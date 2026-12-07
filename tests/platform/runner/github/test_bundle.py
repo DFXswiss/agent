@@ -96,7 +96,9 @@ def a38_run(repo: Path, base: str, out: Path) -> tuple[str, str]:
 
 @needs_git
 def test_a_bundle_of_head_and_base_is_a_clean_clone_for_a38(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
-    github = start_github(world=world())
+    data = world()
+    data["repositories"][0]["private"] = False  # ADR-552: the pre-check notes a public repository
+    github = start_github(world=data)
     head, base = sha(github, "feature"), sha(github, "main")
 
     async def body(r: R10) -> None:
@@ -112,6 +114,8 @@ def test_a_bundle_of_head_and_base_is_a_clean_clone_for_a38(store_dsn: str, star
             "path": "bundles/octo-org/hello/git.bundle",
         }
         assert op.result["objects"] > 0
+        assert op.checked is not None
+        assert op.checked["data"]["public"] is True  # ADR-552: its tests run on GitHub Actions
         assert r.journal() == [
             "GET /user",
             f"GET /repos/{REPO}",
@@ -183,6 +187,8 @@ def test_the_head_of_a_pull_request_from_a_renamed_fork_comes_from_the_target(
             pull.source = fork
         op = await r.run(sid, "github.bundle", {"repo": REPO, "ref": fork_head, "base": base})
         assert op.state == "succeeded", op.answer
+        assert op.checked is not None
+        assert op.checked["data"]["public"] is False  # a private repository keeps its tests in the work VMs (ADR-552)
         repo = clone(r, sid, tmp_path / "clone")
         assert git(repo, "rev-parse", "HEAD") == fork_head
         assert (repo / "src" / "app.py").read_text() == "x = 3\n"

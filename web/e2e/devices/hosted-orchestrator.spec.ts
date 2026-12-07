@@ -59,15 +59,18 @@ test('the menu entry creates, approves and opens the hosted orchestrator in the 
   const user = await PageUser.open(page, ada.recoveryCode);
   expect(await hosted(user)).toBeNull();
 
-  // one click: only the progress, no dialog
+  // one click: only the progress, no dialog; the page shows the state the hub computes (ADR-320 section 1a)
   await openFromMenu(page);
-  await expect(page.getByTestId('hosted.progress')).toContainText('Starting the orchestrator…');
   const found = await created(user);
   expect(found.org_id).toBe(ada.org);
-  await expect(page.getByTestId('hosted.step')).toHaveText('The session is starting');
+  await expect(page.getByTestId('hosted.phase')).toHaveAttribute('data-phase', 'starting');
+  await expect(page.getByTestId('hosted.progress')).toContainText('Starting the orchestrator…');
+  await expect(page.getByTestId('hosted.state.step')).toHaveAttribute('data-step', 'requested');
   await walk(found.session.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });
   const agent = await approve(origin, user, found.session.session_id);
-  await expect(page).toHaveURL(new RegExp(`/o/${ada.org}/t/${found.task_id}$`));
+  await expect(page).toHaveURL(new RegExp(`/o/${ada.org}/t/${found.task_id}\\?tab=terminal$`));
+  // starting an agent opens its tab "Claude Code" (ADR-105 addendum "The plain link opens the task")
+  await expect(page.getByTestId('task.tabs.terminal')).toHaveAttribute('aria-current', 'page');
   await expect(page.getByTestId('orchestrator.dialog')).toHaveCount(0);
   expect((await hosted(user))?.agent).toEqual({ agent_id: agent.id, state: 'active' });
   // the session's agent is Ada's main orchestrator, acting with its own key
@@ -92,8 +95,35 @@ test('the menu entry creates, approves and opens the hosted orchestrator in the 
   // a second click opens the same orchestrator directly
   await navigateInApp(page, `/o/${ada.org}`);
   await openFromMenu(page);
-  await expect(page).toHaveURL(new RegExp(`/o/${ada.org}/t/${found.task_id}$`));
+  await expect(page).toHaveURL(new RegExp(`/o/${ada.org}/t/${found.task_id}\\?tab=terminal$`));
   expect(await hosted(user)).toMatchObject({ task_id: found.task_id, agent: { agent_id: agent.id, state: 'active' } });
+});
+
+test('a paused orchestrator is never shown as starting: the page says why and goes on once it continues', async ({
+  page,
+  baseURL,
+}) => {
+  const origin = baseURL!;
+  const ada = await freshUser(page, origin, { poolReady: 2 });
+  const user = await PageUser.open(page, ada.recoveryCode);
+  await openFromMenu(page);
+  const found = await created(user);
+  await walk(found.session.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });
+  await approve(origin, user, found.session.session_id);
+  await expect(page).toHaveURL(new RegExp(`/o/${ada.org}/t/${found.task_id}\\?tab=terminal$`));
+
+  // paused because the organization's credit ran out: only new credit ends it, so no "Continue now"
+  await walk(found.session.session_id, ['idle', 'suspended'], { reason: 'credit_exhausted' });
+  await navigateInApp(page, `/o/${ada.org}`);
+  await openFromMenu(page);
+  await expect(page.getByTestId('hosted.held')).toBeVisible();
+  await expect(page.getByTestId('hosted.phase')).toHaveAttribute('data-phase', 'paused');
+  await expect(page.getByTestId('hosted.reason')).toHaveAttribute('data-reason', 'credit_exhausted');
+  await expect(page.getByTestId('hosted.screen')).not.toContainText('Starting the orchestrator');
+  await expect(page.getByTestId('hosted.resume')).toHaveCount(0);
+  // the pause ends (the device resumes it): the held page follows live and opens the orchestrator by itself
+  await walk(found.session.session_id, ['resuming', 'working']);
+  await expect(page).toHaveURL(new RegExp(`/o/${ada.org}/t/${found.task_id}\\?tab=terminal$`), { timeout: 30_000 });
 });
 
 test('a failed start says why and starts again', async ({ page, baseURL }) => {
@@ -112,5 +142,5 @@ test('a failed start says why and starts again', async ({ page, baseURL }) => {
   const found = await created(user);
   await walk(found.session.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });
   await approve(origin, user, found.session.session_id);
-  await expect(page).toHaveURL(new RegExp(`/o/${ada.org}/t/${found.task_id}$`));
+  await expect(page).toHaveURL(new RegExp(`/o/${ada.org}/t/${found.task_id}\\?tab=terminal$`));
 });

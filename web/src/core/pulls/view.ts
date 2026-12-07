@@ -14,11 +14,12 @@
 //   own account or a company account – null when the device did not name one;
 // - `canFix`: only for a conflict of a pull request in the same repository and only for a user who may write prompts
 //   to the task (`task:write`);
-// - the migration check of an open or draft pull request (HOT-54, ADR-386 section 2) when the device sent one: blocked
-//   ("not mergeable") with the findings and the number each file has to take, else its new migrations, and the other
-//   pull requests that take one of its numbers as a hint; null for a closed or merged one and without a check.
+// - the migration check of an open or draft pull request (HOT-54, ADR-386 section 2, ADR-504 section 6) when the device
+//   sent one: blocked ("not mergeable") with the findings and the number or ID each file has to take, else its new
+//   migrations (a late one with the ID it applies after), and the other pull requests that take one of its numbers or
+//   IDs as a hint; null for a closed or merged one and without a check.
 import { httpsUrl } from '../operations/view';
-import type { MigrationCheck, PullCode } from './checks';
+import { FIRST_MIGRATION_ID, type MigrationCheck, type PullCode } from './checks';
 import type { PullStatus } from './state';
 import { type PullRef, pullUrl } from './address';
 
@@ -68,8 +69,12 @@ export function displayOf(ref: PullRef, status: PullStatus | null): PullDisplay 
   };
 }
 
-/** A migration number as the files spell it (four digits). */
-export const migrationNumber = (version: number): string => String(version).padStart(4, '0');
+/** A migration number or ID as the files spell it: four digits for a number, fourteen for an ID (ADR-504). */
+export const migrationNumber = (version: number): string =>
+  String(version).padStart(version >= FIRST_MIGRATION_ID ? 14 : 4, '0');
+
+/** Whether a version is a migration ID (ADR-504), not a number. */
+export const isMigrationId = (version: number | null): boolean => version !== null && version >= FIRST_MIGRATION_ID;
 
 /** Whether "Fix conflicts" is offered (module comment). */
 export const canFix = (display: PullDisplay, writer: boolean): boolean =>

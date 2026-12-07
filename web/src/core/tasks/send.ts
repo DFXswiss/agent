@@ -128,18 +128,14 @@ function fail(code: string): never {
   throw new SendError(code);
 }
 
-/**
- * A sealed task-level event of the user (`task.meta`, `prompt`, `task.agent_name`) of a task in workgroup `wg`; the
- * text messages to a local session (`session.input`, ADR-308) also name their `session`.
- */
+/** A sealed task-level event of the user (`task.meta`, `prompt`, `task.agent_name`) of a task in workgroup `wg`. */
 export async function sealWg(
   context: TasksContext,
   org: string,
   wg: string,
   task: string,
-  kind: 'task.meta' | 'prompt' | 'task.agent_name' | 'session.input',
+  kind: 'task.meta' | 'prompt' | 'task.agent_name',
   body: unknown,
-  session = '',
 ): Promise<unknown> {
   const { userId, identity, log } = writer(context.store, org);
   const [epoch, key] = await workgroupKey(context, org, wg);
@@ -156,7 +152,6 @@ export async function sealWg(
     lh: log.head.seq,
     wg,
     task,
-    session,
   });
   return sealEvent(key, header, bodyJson(body), identity.sig.privateKey);
 }

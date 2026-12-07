@@ -921,7 +921,9 @@ class HubFake:
             return 404, {"error": "not_found"}
         if task in self.tasks:
             return 200, {**self.tasks[task]["created"], "replayed": True}
-        if not self._task_events(wg, task, body["events"], ["task.meta", "prompt"]):
+        # `start` (ADR-544): only the task.meta, and the main session starts without a first prompt
+        kinds = ["task.meta"] if body.get("start") is True else ["task.meta", "prompt"]
+        if not self._task_events(wg, task, body["events"], kinds):
             return 400, {"error": "invalid"}
         if wg in self.no_device:
             return 409, {"error": "no_device"}

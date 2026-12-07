@@ -169,6 +169,7 @@ def test_pull_states() -> None:
     missing = {"repo": "Octo/Repo", "number": 7, "found": False, "code": "repo_not_allowed"}
     assert pullstate.valid_response({"step": "done", "pulls": [missing]})
     assert pullstate.valid_pull({**found, "head_repo": None, "url": "http://127.0.0.1:9/a/b/pull/1"})
+    assert pullstate.valid_pull({**found, "head_sha": "a" * 64})  # the head of a SHA-256 repository
     for wrong in (
         "x",
         {**found, "repo": "no repo"},
@@ -183,7 +184,12 @@ def test_pull_states() -> None:
         {**found, "mergeable": 0},
         {**found, "mergeable_state": "Dirty"},
         {**found, "head_ref": ""},
-        {**found, "head_sha": "a" * 64},
+        {**found, "head_sha": "a" * 39},
+        {**found, "head_sha": "a" * 41},
+        {**found, "head_sha": "a" * 63},
+        {**found, "head_sha": "a" * 65},
+        {**found, "head_sha": "A" * 40},
+        {**found, "head_sha": "A" * 64},
         {**found, "head_repo": "x"},
         {**found, "base_ref": "a b"},
         {**found, "url": "ftp://x"},
@@ -230,6 +236,17 @@ def test_pull_states_with_the_migration_check() -> None:
     assert pullstate.valid_pull({**found, "migrations": check})
     changed = {"series": "hub", "code": "changed", "file": "0001_hub.sql", "free": None}
     assert pullstate.valid_pull({**found, "migrations": {**check, "findings": [changed]}})
+    # ADR-504 section 6: an ID of 14 digits, the finding `requires` and a late new migration
+    ids = {
+        "blocked": True,
+        "findings": [
+            {"series": "hub", "code": "requires", "file": "20261203101530_x.sql", "free": None},
+            {"series": "hub", "code": "duplicate", "file": "20261203101530_y.sql", "free": 20261203120001},
+        ],
+        "added": [{"series": "hub", "version": 20261203101530, "late": 20261203120000}],
+        "overlaps": [{"number": 7, "series": "runner", "version": 99_999_999_999_999}],
+    }
+    assert pullstate.valid_pull({**found, "migrations": ids})
     finding, added, overlap = check["findings"][0], check["added"][0], check["overlaps"][0]  # type: ignore[index]
     for wrong in (
         "x",
@@ -243,9 +260,14 @@ def test_pull_states_with_the_migration_check() -> None:
         {**check, "findings": [{**finding, "file": ""}]},
         {**check, "findings": [{**finding, "file": "x" * 256}]},
         {**check, "findings": [{**finding, "free": 0}]},
-        {**check, "added": [{**added, "version": 10000}]},
+        {**check, "added": [{**added, "version": 100_000_000_000_000}]},
         {**check, "added": [{**added, "version": True}]},
         {**check, "added": [{"series": "runner"}]},
+        {**check, "added": [{**added, "late": 9999}]},
+        {**check, "added": [{**added, "late": 100_000_000_000_000}]},
+        {**check, "added": [{**added, "late": True}]},
+        {**check, "added": [{**added, "late": None}]},
+        {**check, "added": [{**added, "other": 1}]},
         {**check, "overlaps": [{**overlap, "number": 0}]},
         {**check, "overlaps": [{**overlap, "series": 1}]},
         {**check, "overlaps": [{**overlap, "version": -1}]},

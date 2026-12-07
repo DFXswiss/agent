@@ -766,10 +766,6 @@
             }
           ],
           "description": "a subagent's place below its main agent (ADR-095 section 1): handle #<task number>.<agent_path>; null for a main session"
-        },
-        "local_session": {
-          "type": "boolean",
-          "description": "a local session on its starter's own computer, on no device (ADR-308): its starter writes text messages into it; absent from an older hub: false"
         }
       },
       "required": [
@@ -829,6 +825,121 @@
         "reason",
         "at",
         "received_at"
+      ],
+      "additionalProperties": false
+    },
+    "session_subscriptions": {
+      "type": "object",
+      "description": "the Claude subscriptions that served one session (ADR-103 section 5, 03-api.md section 4.6; agent_hub.subscriptions.sessions): access is the session's model_access (only subscription is served by a subscription); served every record that served requests of it, the latest use first, with first_at/last_at exact to five minutes and token_share = its tokens over the session's tokens; current the record of the latest use while the access is subscription and the session has not ended, else null; unattributed_tokens the session's tokens no subscription row holds. Record IDs and figures only, never a name or a token",
+      "properties": {
+        "access": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/model_access"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "current": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "subscription_id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "owner_id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "primary": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "subscription_id",
+                "owner_id",
+                "primary"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "served": {
+          "type": "array",
+          "maxItems": 1000,
+          "items": {
+            "type": "object",
+            "properties": {
+              "subscription_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "owner_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "primary": {
+                "type": "boolean"
+              },
+              "first_at": {
+                "$ref": "../common.json#/$defs/time"
+              },
+              "last_at": {
+                "$ref": "../common.json#/$defs/time"
+              },
+              "requests": {
+                "$ref": "../common.json#/$defs/count"
+              },
+              "input_tokens": {
+                "$ref": "../common.json#/$defs/count"
+              },
+              "output_tokens": {
+                "$ref": "../common.json#/$defs/count"
+              },
+              "cache_read_tokens": {
+                "$ref": "../common.json#/$defs/count"
+              },
+              "cache_write_tokens": {
+                "$ref": "../common.json#/$defs/count"
+              },
+              "tokens": {
+                "$ref": "../common.json#/$defs/count"
+              },
+              "token_share": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              }
+            },
+            "required": [
+              "subscription_id",
+              "owner_id",
+              "primary",
+              "first_at",
+              "last_at",
+              "requests",
+              "input_tokens",
+              "output_tokens",
+              "cache_read_tokens",
+              "cache_write_tokens",
+              "tokens",
+              "token_share"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "unattributed_tokens": {
+          "$ref": "../common.json#/$defs/count"
+        }
+      },
+      "required": [
+        "access",
+        "current",
+        "served",
+        "unattributed_tokens"
       ],
       "additionalProperties": false
     },
@@ -2191,6 +2302,17 @@
         },
         "updated_at": {
           "$ref": "../common.json#/$defs/time"
+        },
+        "app": {
+          "description": "the GitHub App a company record holds (ADR-681): its App ID and slug (the bot user is <slug>[bot]); null for a record without; missing from a hub before ADR-681 (a client reads missing as null; this hub always sends it)",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/github_app"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -2204,7 +2326,25 @@
         "updated_at"
       ],
       "additionalProperties": false,
-      "description": "metadata of a GitHub identity (a github credential record, ADR-078); never the login or token"
+      "description": "metadata of a GitHub identity (a github credential record, ADR-078); never a person's login or a token - only a company record that holds a GitHub App names its public app {app_id, slug} (ADR-681)"
+    },
+    "github_app": {
+      "type": "object",
+      "properties": {
+        "app_id": {
+          "$ref": "../common.json#/$defs/positive"
+        },
+        "slug": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,33}$"
+        }
+      },
+      "required": [
+        "app_id",
+        "slug"
+      ],
+      "additionalProperties": false,
+      "description": "the public part of a GitHub App a company GitHub record holds (ADR-681): never its private key, a JWT or a token"
     },
     "github_default": {
       "type": "object",
@@ -3127,6 +3267,54 @@
       ],
       "additionalProperties": false,
       "description": "a mailbox record released to a workgroup, for the device (ADR-099 section 2)"
+    },
+    "personal_rules_meta": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "owner_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "primary": {
+          "type": "boolean"
+        },
+        "wg": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "version": {
+          "$ref": "../common.json#/$defs/positive"
+        },
+        "epoch": {
+          "$ref": "../common.json#/$defs/epoch"
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "updated_at": {
+          "$ref": "../common.json#/$defs/time"
+        }
+      },
+      "required": [
+        "id",
+        "owner_id",
+        "primary",
+        "wg",
+        "version",
+        "epoch",
+        "created_at",
+        "updated_at"
+      ],
+      "additionalProperties": false,
+      "description": "metadata of a personal_rules record (ADR-478 section 3): the general record is primary with wg null, a record of one workgroup names it in wg (the plaintext mirror of the sealed one); never the text"
     }
   }
 }

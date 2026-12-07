@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Sequence
 
 from .readme_only import parse_name_status_z
+from . import object_ids
 
 MAX_CHANGED_LINES = 30  # added + deleted over all files, git numstat
 MAX_FILES = 3  # paths after --no-renames (a rename is a delete plus an add)
@@ -26,7 +27,8 @@ EVIDENCE_PREFIX = "small change at "
 VERDICT_SMALL = "small"
 VERDICT_NOT_SMALL = "not-small"
 
-_FULL_SHA = re.compile(r"[0-9a-f]{40}")
+# A full object id at the start of the evidence tail, never the first 40 digits of a longer hex run.
+_HEAD_AT_START = re.compile(rf"({object_ids.FULL})(?![0-9a-f])")
 _RAW_MODE = re.compile(rb"[0-7]{6}")
 _RAW_SHA = re.compile(rb"[0-9a-f]+")
 _RAW_STATUS = re.compile(rb"[A-Z]")
@@ -215,9 +217,9 @@ class FileStat:
 @dataclass(frozen=True)
 class Verdict:
     verdict: str  # VERDICT_SMALL | VERDICT_NOT_SMALL
-    head: str  # 40 lowercase hex, "" when unknown
+    head: str  # 40 or 64 lowercase hex (SHA-1 or SHA-256 repository), "" when unknown
     base: str  # the pull request base sha (GitHub base.sha)
-    merge_base: str  # 40 hex, "" when unknown
+    merge_base: str  # 40 or 64 hex, "" when unknown
     lines: int  # sum of added + deleted over text files
     files: tuple[FileStat, ...]
     reasons: tuple[str, ...]  # empty iff verdict == small
@@ -646,14 +648,16 @@ def check_repo(repo: Path, base: str, expected_head: str) -> Verdict:
 
 
 def evidence_head(evidence: str | None) -> str | None:
-    """The sha after ``EVIDENCE_PREFIX`` when the evidence is exactly prefixed."""
+    """The sha after ``EVIDENCE_PREFIX`` when the evidence is exactly prefixed: a full object id of a SHA-1 (40
+    hex) or SHA-256 (64 hex) repository, followed by nothing, a space or ``;``."""
     if not isinstance(evidence, str) or not evidence.startswith(EVIDENCE_PREFIX):
         return None
     rest = evidence[len(EVIDENCE_PREFIX):]
-    sha = rest[:40]
-    if not _FULL_SHA.fullmatch(sha):
+    match = _HEAD_AT_START.match(rest)
+    if match is None:
         return None
-    tail = rest[40:]
+    sha = match.group(1)
+    tail = rest[len(sha):]
     if tail and tail[0] not in (" ", ";"):
         return None
     return sha

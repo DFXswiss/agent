@@ -23,12 +23,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/shell/header/org-switcher.tsx': { count: 1, reason: 'organisations the user belongs to (a handful)' },
   'src/ui/subscriptions/SubscriptionManager.tsx': {
     count: 1,
-    reason: 'subscriptions of the user (at most 40, ADR-090)',
+    reason: 'subscriptions of the user (at most 200, ADR-090)',
   },
   'src/ui/subscriptions/UseEditor.tsx': { count: 1, reason: 'organisations the user belongs to (a handful)' },
   'src/ui/subscriptions/AddSeveral.tsx': {
     count: 2,
-    reason: 'the rows and the progress of one batch of subscriptions (at most 40, ADR-090, ADR-100)',
+    reason: 'the rows and the progress of one batch of subscriptions (at most 200, ADR-090, ADR-100)',
   },
   'src/ui/subscriptions/fields.tsx': {
     count: 2,
@@ -96,12 +96,13 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/settings/sections/credentials/Mailbox.tsx': { count: 1, reason: 'the fixed fields of the mailbox form' },
   'src/ui/pulls/PullRow.tsx': {
-    count: 2,
-    reason: 'findings and overlapping pull requests of one migration check (one per migration file, HOT-54)',
+    count: 3,
+    reason:
+      'late migrations, findings and overlapping pull requests of one migration check (one per migration file, at most 20 each: MIGRATION_LIST_MAX, HOT-54, ADR-504)',
   },
   'src/ui/settings/sections/mailboxes/MailboxesView.tsx': {
     count: 1,
-    reason: 'mailboxes of the user (at most 100, ADR-099 section 2)',
+    reason: 'mailboxes of the user (at most 200, ADR-099 section 2)',
   },
   'src/ui/settings/sections/mailboxes/MailboxForm.tsx': { count: 1, reason: 'the fixed fields of the mailbox form' },
   'src/ui/settings/sections/mailboxes/MailboxCard.tsx': {
@@ -193,6 +194,30 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'facts of one operation; one GitHub page of issues or pull requests and one page of comments (per_page at most ' +
       '100) and the labels of one entry (at most 100, runner github/issues.py)',
   },
+  'src/ui/claude-items/parts/Operation.tsx': {
+    count: 3,
+    reason:
+      'the Claude Code form of the operation card (ADR-105 addendum): the labels of one entry (at most 100), one ' +
+      'GitHub page of issues or pull requests (per_page at most 100) and the facts of one operation',
+  },
+  'src/ui/claude-items/parts/File.tsx': {
+    count: 2,
+    reason:
+      'the two parts of a change summary (added, removed) and the rows of one diff: DIFF_ROWS (50) or WRITE_ROWS ' +
+      '(10) until opened, a patch of at most 64 KiB (agent_guest/scanner.py PATCH_LIMIT)',
+  },
+  'src/ui/claude-items/parts/Hook.tsx': {
+    count: 1,
+    reason: 'the denials of one run of tool calls (at most RUN_MAX = 50 items, core/chat/claude.ts groupTools)',
+  },
+  'src/ui/claude-items/tool-group.tsx': {
+    count: 3,
+    reason:
+      'the parts of one summary line (read, searched, ran and one per MCP server) and the calls and hook decisions ' +
+      'of one run (at most RUN_MAX = 50, core/chat/claude.ts groupTools)',
+  },
+  'src/ui/claude-items/mac.state.tsx': { count: 1, reason: 'the at most four fixed lines of one Mac state' },
+  'src/ui/browser/ClaudeState.tsx': { count: 1, reason: 'the at most four fixed lines of one browser state' },
   'src/ui/countdown/CountdownPanel.tsx': { count: 1, reason: 'the fixed steps of the countdown' },
   'src/ui/shell/header/bell.tsx': { count: 1, reason: 'at most 3 toasts (core/store/slices/notifications.ts)' },
   'src/ui/shell/header/credentials.tsx': { count: 1, reason: 'at most 3 toasts (core/store/slices/credentials.ts)' },
@@ -377,7 +402,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/subscriptions/ProviderList.tsx': {
     count: 5,
     reason:
-      "the user's own subscriptions (at most 40, subscriptions-list.response.json) by provider (a closed set) on the " +
+      "the user's own subscriptions (at most 200, subscriptions-list.response.json) by provider (a closed set) on the " +
       'card and within a category of the page, the two categories of the page (DFX Workspace, View only), and the ' +
       'counted windows of one subscription (5 hours and week, or the week of Fable: at most 3)',
   },
@@ -385,12 +410,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 3,
     reason:
       'the counted windows of one subscription (at most 3), and the subscriptions of one total – counted or left ' +
-      "out (the user's own, at most 40, subscriptions-list.response.json)",
+      "out (the user's own, at most 200, subscriptions-list.response.json)",
   },
   'src/ui/subscriptions/SubscriptionRequests.tsx': {
     count: 1,
     reason:
-      "the user's own subscriptions that need a login or a check for humans (at most 40, subscriptions-list.response.json)",
+      "the user's own subscriptions that need a login or a check for humans (at most 200, subscriptions-list.response.json)",
   },
   'src/ui/subscriptions/FreePreview.tsx': {
     count: 2,
@@ -399,10 +424,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'provider (a closed set) – with its three marks (50, 75 and 100 % free)',
   },
   'src/ui/subscriptions/UsageOverview.tsx': {
-    count: 4,
+    count: 5,
     reason:
-      'the three periods and the fixed columns, the subscriptions of one answer (the own ones, at most 40, and those ' +
-      'of others the user used) and the people who used one subscription in the span (ADR-103)',
+      'the three periods and the fixed columns, the subscriptions of one answer (the own ones, at most 200, and those ' +
+      'of others the user used), the people who used one subscription in the span (ADR-103) and the latest sessions ' +
+      'of one person (at most SESSIONS_SHOWN = 10, ADR-103 section 5; the agent tool lists every one)',
   },
 };
 

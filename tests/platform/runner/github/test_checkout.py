@@ -66,6 +66,7 @@ def test_checkout_of_the_default_branch_fills_the_workspace(store_dsn: str, star
         assert r.ok.hub.requests[0]["dedupe"] is not None
         assert op.checked is not None
         assert op.checked["data"]["commit_sha"] == sha
+        assert op.checked["data"]["public"] is False  # private: its tests stay in the work VMs (ADR-552)
         assert op.checked["data"]["identity_owner"] == op.checked["data"]["acting_user"]  # the owner's own record
         root = r.guest.work(sid) / "repos" / "octo-org" / "hello"
         assert sorted(str(p.relative_to(root)) for p in root.rglob("*")) == [

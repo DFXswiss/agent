@@ -17,7 +17,8 @@ only the metadata of 04-crypto.md section 7 (owner, kind, version, epoch). Every
    another record is `409 id_conflict`.
 
 **GitHub identities (ADR-078) and subscriptions (ADR-090).** An owner may hold up to `MAX_RECORDS[kind]` records of a
-kind in `MULTI_KINDS` (`github`; users: `claude_subscription`, `mailbox`); other kinds are one record per owner. The
+kind in `MULTI_KINDS` (`github`; users: `claude_subscription`, `mailbox`, `personal_rules`); other kinds are one
+record per owner. The
 owner is a user (`owner_kind = user`, sealed under the user's `CK`) or an organization (`org`, a company record; never
 primary). A company record is sealed under the **org credential key** (the `cred` scope of the org, KM-35), whose only
 readers are the org's devices assigned to a workgroup: the admin who writes it creates the next epoch with every write
@@ -31,7 +32,11 @@ promoted). `put_identity` / `delete_identity` address one record of a kind in `M
 `github` record) (`agent_hub.github`, `agent_hub.subscriptions`): a new user `github` record becomes primary only when
 the user has no primary record, a new `claude_subscription` record never (ADR-090 section 1: measure only until its
 owner switches it on, and no endpoint moves its mark); more than `MAX_RECORDS[kind]` records of one owner are
-`size_exceeded`. A user's first `mailbox` record becomes primary too (ADR-099 section 2).
+`size_exceeded`. A user's first `mailbox` record becomes primary too (ADR-099 section 2). A `personal_rules` record of
+`put_identity` is the user's record for one workgroup (`wg`, ADR-478 section 3) and never primary: the primary one is
+the general record of ADR-344 that the endpoints from before address; the audit of a workgroup record names `wg_id`.
+A company `github` record may hold a GitHub App (ADR-681): its public part, App ID and slug, is kept in `github_app`
+with the version that names it (removed by a version without it, gone with the record) and shown in the metadata.
 
 `delete_record` removes the row (hard delete: nothing of the record remains; the audit keeps kind and version). `rotate`
 applies a `CK` rotation atomically: the new epoch (current + 1, else `409 version_conflict`), its wraps (W3 of
@@ -70,15 +75,24 @@ CRED = "cred"
 GITHUB = "github"
 SUBSCRIPTION = "claude_subscription"
 MAILBOX = "mailbox"
-MULTI_KINDS = frozenset({GITHUB, SUBSCRIPTION, MAILBOX})
+PERSONAL_RULES = "personal_rules"
+MULTI_KINDS = frozenset({GITHUB, SUBSCRIPTION, MAILBOX, PERSONAL_RULES})
 USER, ORG = "user", "org"
 MAX_GITHUB_RECORDS = 20
 """At most this many `github` records per owner (ADR-078 section 1)."""
-MAX_SUBSCRIPTIONS = 40
-"""At most this many `claude_subscription` records per user (ADR-090 section 1)."""
-MAX_MAILBOXES = 100
-"""At most this many `mailbox` records per user (ADR-099 section 2; a technical bound)."""
-MAX_RECORDS = {GITHUB: MAX_GITHUB_RECORDS, SUBSCRIPTION: MAX_SUBSCRIPTIONS, MAILBOX: MAX_MAILBOXES}
+MAX_SUBSCRIPTIONS = 200
+"""At most this many `claude_subscription` records per user, the primary one included (ADR-090 section 1; 40 until
+2026-12-04)."""
+MAX_MAILBOXES = 200
+"""At most this many `mailbox` records per user (ADR-099 section 2; a technical bound, at least `MAX_SUBSCRIPTIONS`)."""
+MAX_PERSONAL_RULES = 200
+"""At most this many `personal_rules` records per user: the general one and one per workgroup (ADR-478 section 3)."""
+MAX_RECORDS = {
+    GITHUB: MAX_GITHUB_RECORDS,
+    SUBSCRIPTION: MAX_SUBSCRIPTIONS,
+    MAILBOX: MAX_MAILBOXES,
+    PERSONAL_RULES: MAX_PERSONAL_RULES,
+}
 _LEGACY = "owner_kind = 'user' AND is_primary"
 """The records the endpoints from before address: user-owned primary ones (every record of a single kind is)."""
 MAX_CT_CHARS = 87382
@@ -142,6 +156,18 @@ class OrgKey:
 
     epoch: int
     wraps: Sequence[Mapping[str, Any]]
+
+
+@dataclass(frozen=True)
+class GithubApp:
+    """The public part of a company `github` record that holds a GitHub App (ADR-681 section 1): App ID and slug."""
+
+    app_id: int
+    slug: str
+
+    def json(self) -> dict[str, Any]:
+        """The `app` object of `github_identity_meta`."""
+        return {"app_id": self.app_id, "slug": self.slug}
 
 
 @dataclass(frozen=True)
@@ -307,7 +333,16 @@ def _checked_content(
 
 
 def _put_audit(
-    connection: Connection, author: Author, owner: Owner, *, record_id: UUID, version: int, now: datetime, kind: str
+    connection: Connection,
+    author: Author,
+    owner: Owner,
+    *,
+    record_id: UUID,
+    version: int,
+    now: datetime,
+    kind: str,
+    wg: UUID | None = None,
+    app: GithubApp | None = None,
 ) -> None:
     _audit(
         connection,
@@ -316,9 +351,49 @@ def _put_audit(
         now,
         target_kind="credential",
         target_id=str(record_id),
-        detail={"kind": kind, "version": version, "owner_kind": owner.kind},
+        detail={"kind": kind, "version": version, "owner_kind": owner.kind, **_wg_detail(wg), **_app_detail(app)},
         org_id=owner.id if owner.kind == ORG else None,
     )
+
+
+def _app_detail(app: GithubApp | None) -> dict[str, Any]:
+    """`app_id` and `app_slug` of the audit detail of a company record that holds a GitHub App (ADR-681), else
+    nothing."""
+    return {} if app is None else {"app_id": app.app_id, "app_slug": app.slug}
+
+
+def github_app(connection: Connection, record_id: UUID) -> GithubApp | None:
+    """The App of a company `github` record (`hub.github_app`), None for a record without one."""
+    row = connection.execute("SELECT app_id, slug FROM hub.github_app WHERE identity_id = %s", (record_id,)).fetchone()
+    return None if row is None else GithubApp(int(row[0]), row[1])
+
+
+def github_apps(connection: Connection, record_ids: Sequence[UUID]) -> dict[UUID, GithubApp]:
+    """The Apps of the records among `record_ids` that hold one."""
+    rows = connection.execute(
+        "SELECT identity_id, app_id, slug FROM hub.github_app WHERE identity_id = ANY(%s::uuid[])", (list(record_ids),)
+    ).fetchall()
+    return {row[0]: GithubApp(int(row[1]), row[2]) for row in rows}
+
+
+def _store_app(
+    connection: Connection, record_id: UUID, app: GithubApp | None, *, author: Author, now: datetime
+) -> None:
+    """Write or remove the App row of a `github` record with its version (ADR-681 section 1)."""
+    if app is None:
+        connection.execute("DELETE FROM hub.github_app WHERE identity_id = %s", (record_id,))
+        return
+    connection.execute(
+        "INSERT INTO hub.github_app (identity_id, app_id, slug, set_by, set_at) VALUES (%s, %s, %s, %s, %s)"
+        " ON CONFLICT (identity_id) DO UPDATE SET app_id = EXCLUDED.app_id, slug = EXCLUDED.slug,"
+        " set_by = EXCLUDED.set_by, set_at = EXCLUDED.set_at",
+        (record_id, app.app_id, app.slug, author.actor[1], now),
+    )
+
+
+def _wg_detail(wg: UUID | None) -> dict[str, str]:
+    """`wg_id` of the audit detail of a workgroup's `personal_rules` record (ADR-478 section 3), else nothing."""
+    return {} if wg is None else {"wg_id": str(wg)}
 
 
 def put_record(
@@ -396,8 +471,8 @@ class Identity:
     updated_at: datetime
     kind: str = GITHUB
 
-    def meta(self) -> dict[str, Any]:
-        """The `github_identity_meta` object."""
+    def meta(self, app: GithubApp | None = None) -> dict[str, Any]:
+        """The `github_identity_meta` object; `app` the record's GitHub App (ADR-681), None for a record without."""
         return {
             "id": str(self.id),
             "owner_id": str(self.owner.id),
@@ -407,10 +482,11 @@ class Identity:
             "epoch": self.epoch,
             "created_at": format_time(self.created_at),
             "updated_at": format_time(self.updated_at),
+            "app": None if app is None else app.json(),
         }
 
     def answer(self) -> dict[str, Any]:
-        """The body of `GET /v1/github-identities/{id}` and `GET /v1/device/github-identities/{id}`."""
+        """The body of `GET /v1/device/github-identities/{id}` (and the start of `GET /v1/github-identities/{id}`)."""
         return {
             "owner_id": str(self.owner.id),
             "owner_kind": self.owner.kind,
@@ -443,13 +519,19 @@ def identity_of(row: Sequence[Any]) -> Identity:
 
 def owner_identities(connection: Connection, owner_id: UUID, kind: str = GITHUB) -> list[dict[str, Any]]:
     """The metadata of every record of `kind` of an owner (user or organization), newest change first (then ID
-    descending)."""
+    descending), each with its GitHub App (ADR-681)."""
     rows = connection.execute(
         f"SELECT {IDENTITY_COLUMNS} FROM hub.credential WHERE owner_id = %s AND kind = %s"
         " ORDER BY updated_at DESC, id DESC",
         (owner_id, kind),
     ).fetchall()
-    return [identity_of(row).meta() for row in rows]
+    return metas(connection, [identity_of(row) for row in rows])
+
+
+def metas(connection: Connection, found: Sequence[Identity]) -> list[dict[str, Any]]:
+    """The `github_identity_meta` objects of the identities, in their order, each with its GitHub App (ADR-681)."""
+    apps = github_apps(connection, [identity.id for identity in found])
+    return [identity.meta(apps.get(identity.id)) for identity in found]
 
 
 def load_identity(connection: Connection, record_id: UUID, kind: str = GITHUB) -> Identity | None:
@@ -493,12 +575,17 @@ def put_identity(
     root_key: bytes,
     key: OrgKey | None = None,
     kind: str = GITHUB,
+    wg: UUID | None = None,
+    app: GithubApp | None = None,
 ) -> Change:
     """Store a version of the owner's record `record_id` of `kind` (module docstring): the checks of `put_record`, with
     the record addressed by its ID (a record of another owner or kind under the ID is `409 id_conflict`). A user's
     record is sealed under the user's current `CK` epoch; a company record (owner an organization) comes with `key`,
     the next epoch of the org's credential key, which is stored with its wraps in the same transaction (`key` is
-    `request_invalid` for a user's record and required for a company record)."""
+    `request_invalid` for a user's record and required for a company record). `wg`: the workgroup of a
+    `personal_rules` record, named in the audit. `app`: the GitHub App a `github` record holds (ADR-681; the caller
+    checked who may store it), stored with the version and named in the audit; a version without it removes the App
+    of the record. A repeat of the stored bytes with another App is `request_invalid` (pointer `/app`)."""
     lock_owner(connection, owner.id, owner.kind)
     if (key is not None) != (owner.kind == ORG):
         raise HubError("request_invalid", detail={"pointers": ["/key"]})
@@ -514,6 +601,8 @@ def put_identity(
     if row is not None and (row[0], row[1]) != (owner.id, kind):
         raise HubError("id_conflict")
     if row is not None and (row[3], bytes(row[4]), bytes(row[5])) == content:
+        if kind == GITHUB and github_app(connection, record_id) != app:
+            raise HubError("request_invalid", detail={"pointers": ["/app"]})
         unchanged()
         return Change(version=row[2], devices=())
     current = 0 if row is None else row[2]
@@ -527,17 +616,25 @@ def put_identity(
         _insert(connection, owner=owner, kind=kind, header=header, content=content, now=now, primary=primary)
     else:
         _update(connection, record_id, header, content, now)
+    if kind == GITHUB:
+        _store_app(connection, record_id, app, author=author, now=now)
     version = cast(int, header["version"])
-    _put_audit(connection, author, owner, record_id=record_id, version=version, now=now, kind=kind)
+    _put_audit(connection, author, owner, record_id=record_id, version=version, now=now, kind=kind, wg=wg, app=app)
     devices = notices.note_change(connection, owner.id, [kind], now, root_key=root_key, except_device=author.device_id)
     return Change(version=version, devices=tuple(devices), recipients=recipients)
 
 
 def delete_identity(
-    connection: Connection, identity: Identity, *, actor: Author, now: datetime, root_key: bytes
+    connection: Connection,
+    identity: Identity,
+    *,
+    actor: Author,
+    now: datetime,
+    root_key: bytes,
+    wg: UUID | None = None,
 ) -> Change:
-    """Hard-delete a record of a kind in `MULTI_KINDS`; what names it goes with it (foreign keys: defaults, readings),
-    no other record becomes primary."""
+    """Hard-delete a record of a kind in `MULTI_KINDS`; what names it goes with it (foreign keys: defaults, readings,
+    mirrors), no other record becomes primary. `wg`: the workgroup of a `personal_rules` record, named in the audit."""
     lock_owner(connection, identity.owner.id, identity.owner.kind)
     row = connection.execute("DELETE FROM hub.credential WHERE id = %s RETURNING version", (identity.id,)).fetchone()
     if row is None:
@@ -549,7 +646,7 @@ def delete_identity(
         now,
         target_kind="credential",
         target_id=str(identity.id),
-        detail={"kind": identity.kind, "version": row[0], "owner_kind": identity.owner.kind},
+        detail={"kind": identity.kind, "version": row[0], "owner_kind": identity.owner.kind, **_wg_detail(wg)},
         org_id=identity.owner.id if identity.owner.kind == ORG else None,
     )
     devices = notices.note_change(connection, identity.owner.id, [identity.kind], now, root_key=root_key)

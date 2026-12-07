@@ -24,9 +24,18 @@ from agent_hub.backup.restore import (
 from agent_hub.backup.tables import Column, Table
 from agent_hub.config import load_config
 from agent_hub.crypto.encoding import b64u_encode
-from agent_hub.db.migrate import OWNER_VARIABLE, WRITER_VARIABLE
+from agent_hub.db.migrate import OWNER_VARIABLE, WRITER_VARIABLE, run_migrate
 from agent_hub.log.entries import entry_hash
-from tests.platform.hub.backup.support import Estate, Json, find_row, lines, resign, table_rows
+from tests.platform.hub.backup.support import (
+    Estate,
+    Json,
+    find_row,
+    fresh_database,
+    lines,
+    resign,
+    rows_of,
+    table_rows,
+)
 from tests.platform.hub.conftest import HubDatabase, hub_environ
 
 Change = Callable[[list[Json]], None]
@@ -56,6 +65,31 @@ def exported(estate: Estate) -> list[bytes]:
 
 def test_a_single_org_restores_alone(estate: Estate, target: HubDatabase) -> None:
     assert run(target, [estate.export(estate.other_org)]).startswith("restored ")
+
+
+def _reversed_members(table: str) -> Change:
+    """Every row of `table` with its members in the reverse order, as an export of a database whose columns of that
+    table stand in another order (two late `ADD COLUMN` applied in another order, ADR-504 section 4)."""
+
+    def change(body: list[Json]) -> None:
+        for item in body[1:]:
+            if item["table"] == table:
+                item["row"] = dict(reversed(list(item["row"].items())))
+
+    return change
+
+
+def test_rows_restore_by_column_names_not_by_column_order(estate: Estate, target: HubDatabase) -> None:
+    """ADR-504 section 4: column positions may differ between databases with the same migrations; restore copies a row
+    by the names of its members, so a file whose members stand in another order restores to the same rows."""
+    data = estate.export(estate.other_org)
+    assert rows_of(data, "principal")
+    assert run(target, [resign(data, estate.hub, _reversed_members("principal"))]).startswith("restored ")
+    with fresh_database() as plain:
+        line, code = run_migrate(plain.migrate_env())
+        assert code == 0, line
+        assert run(plain, [data]).startswith("restored ")
+        assert table_rows(target, "principal") == table_rows(plain, "principal")
 
 
 def test_restore_into_a_database_that_is_not_empty_is_refused(exported: list[bytes], target: HubDatabase) -> None:
@@ -116,6 +150,13 @@ def _first(table: str, predicate: Callable[[Json], bool] | None = None) -> Calla
 def _set(table: str, column: str, value: object, predicate: Callable[[Json], bool] | None = None) -> Change:
     def change(body: list[Json]) -> None:
         find_row(body, table, predicate)[column] = value
+
+    return change
+
+
+def _unset(table: str, column: str) -> Change:
+    def change(body: list[Json]) -> None:
+        del find_row(body, table)[column]
 
     return change
 
@@ -234,6 +275,7 @@ SIGNED_DAMAGE: list[tuple[str, Change, str]] = [
     ("row members", _replace(1, {"table": "principal"}), "file:row"),
     ("unknown table", _replace(1, {"table": "ceremony", "row": {}}), "file:row"),
     ("row columns", _set("principal", "extra", 1), "file:row"),
+    ("row column missing", _unset("principal", "created_at"), "file:row"),  # by name, but every name (ADR-504 §4)
     ("row type", _replace(1, {"table": "principal", "row": []}), "file:row"),
     ("table order", _swap_lines("principal", "device"), "file:order"),
     ("value form", _set("principal", "created_at", "yesterday"), "file:value"),

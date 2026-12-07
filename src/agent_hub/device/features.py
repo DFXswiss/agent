@@ -22,6 +22,10 @@ announced it (`agent_hub.github.identities.require_feature`, `409 peer_outdated`
 (`github_enablement` of the device state) and never in a private organization. The hub refuses to store a non-empty
 enablement while an active device assigned to a workgroup of the org has not announced it (`409 peer_outdated`).
 
+`github.app` (ADR-681): the runner uses a company record that holds a GitHub App (installation tokens, commits GitHub
+signs). The hub refuses to store a company record with `app` while an active device assigned to a workgroup of the org
+has not announced it (`409 peer_outdated`), so an old runner never holds a record it cannot use.
+
 `log.platform_join` (ADR-471, E-50): the runner verifies the `device_assign_org` a platform device signs for itself
 and, on a platform device, joins every organization of `platform_join` in `GET /v1/device/state`. The hub refuses a
 batch with such an entry, and a batch that adds a device to an org whose log holds one, while an active device of the
@@ -88,6 +92,8 @@ VM_CHOICE = "vm.choice"
 GITHUB_IDENTITIES = "github.identities"
 GITHUB_ENABLEMENT = "github.enablement"
 """The runner applies the enablement of company GitHub accounts per workgroup and the private organization (ADR-113)."""
+GITHUB_APP = "github.app"
+"""The runner uses a company record that holds a GitHub App (ADR-681)."""
 PROMPT_WITHDRAW = "prompt.withdraw"
 AGENT_PROFILES = "agent.profiles"
 PLATFORM_ANALYSIS = "platform.analysis"

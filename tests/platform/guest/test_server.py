@@ -125,6 +125,35 @@ def chunked_close(context: Any, request: Request) -> Response:
     return Response(body=iter([b"x"]), content_type="text/plain")
 
 
+class ClosableBody:
+    """A streamed body with ``close()`` that records the threads that closed it."""
+
+    def __init__(self) -> None:
+        self.closed_by: list[str] = []
+        self.done = threading.Event()
+
+    def __iter__(self) -> Iterator[bytes]:
+        return iter([b"one", b"two"])
+
+    def close(self) -> None:
+        self.closed_by.append(threading.current_thread().name)
+        self.done.set()
+
+
+SENT_BODY = ClosableBody()
+LATE_BODY = ClosableBody()
+
+
+def closable(context: Any, request: Request) -> Response:
+    return Response(body=SENT_BODY, content_type="text/plain")
+
+
+def blocked_closable(context: Any, request: Request) -> Response:
+    """Like ``blocked``, but its late answer is a body with ``close()``."""
+    RELEASE.wait(30)
+    return Response(body=LATE_BODY, content_type="text/plain")
+
+
 TEST_ROUTES = [
     Route("GET", "/slow", slow, body="none"),
     Route("GET", "/slow-allowed", slow, body="none", timeout=3),
@@ -136,6 +165,8 @@ TEST_ROUTES = [
     Route("POST", "/raw", raw, body="raw", max_body=10),
     Route("GET", "/chunked", chunked, body="none"),
     Route("POST", "/chunked", chunked_close, body="raw"),
+    Route("GET", "/closable", closable, body="none"),
+    Route("GET", "/blocked-closable", blocked_closable, body="none"),
 ]
 
 
@@ -167,6 +198,26 @@ def test_handler_timeout(lab_port: int) -> None:
         RELEASE.set()
     assert (status, json.loads(body)) == (503, {"error": "unavailable"})
     assert headers["Connection"] == "close"
+
+
+def test_a_sent_body_is_closed_once_by_the_connection(lab_port: int) -> None:
+    status, _, body = get(lab_port, "GET", "/closable")
+    assert (status, body) == (200, b"onetwo")
+    assert SENT_BODY.done.wait(10)
+    assert len(SENT_BODY.closed_by) == 1
+    assert SENT_BODY.closed_by[0] != "agent-guest-handler"
+
+
+def test_a_late_body_of_a_timed_out_handler_is_closed_in_the_handler(lab_port: int) -> None:
+    RELEASE.clear()
+    try:
+        status, _, body = get(lab_port, "GET", "/blocked-closable")
+        assert not LATE_BODY.done.is_set()
+    finally:
+        RELEASE.set()
+    assert (status, json.loads(body)) == (503, {"error": "unavailable"})
+    assert LATE_BODY.done.wait(10)
+    assert LATE_BODY.closed_by == ["agent-guest-handler"]
 
 
 def test_route_timeout_overrides_the_default(lab_port: int) -> None:
@@ -380,6 +431,9 @@ def test_routing_helpers() -> None:
     body = error_response(HttpError("not_found", detail=["/a"] * 40)).body
     assert isinstance(body, bytes)
     assert json.loads(body)["detail"]["pointers"] == ["/a"] * 32
+    named = error_response(HttpError("unavailable", detail=["/b"], cause="enospc")).body
+    assert isinstance(named, bytes)
+    assert json.loads(named)["detail"] == {"pointers": ["/b"], "cause": "enospc"}
 
 
 def test_api_main_runs_until_sigterm(guest_env: dict[str, str], monkeypatch: pytest.MonkeyPatch) -> None:

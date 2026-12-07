@@ -99,6 +99,7 @@ _WG_ENTRY = {"wg": "scope_id", "ref": "entry"}
 _WG_TASK = {"wg": "scope_id", "task": "set", "session": "empty", "ref": "empty"}
 _SESSION = {"wg": "scope_id", "task": "set", "session": "set"}
 _SESSION_INPUT = {"wg": "scope_id", "task": "set", "session": "set", "ref": "empty"}
+_LEVEL_RULES = {"task": "empty", "session": "empty", "ref": "empty"}
 _ORG_LEVEL = "org level"
 _WG_LEVEL = "wg level: task empty; task level: task set"
 
@@ -120,6 +121,9 @@ KIND_RULES: tuple[KindRule, ...] = (
         )
     ),
     KindRule("settings.workgroup", "wg", (USER,), WG_WRITE, {"wg": "scope_id"}),
+    # the rules of the organization and of the workgroup for every new session there (ADR-478 section 2)
+    KindRule("rules.org", "org", (USER,), ORG_ADMIN, {"wg": "empty", **_LEVEL_RULES}),
+    KindRule("rules.workgroup", "wg", (USER,), WG_WRITE, {"wg": "scope_id", **_LEVEL_RULES}),
     # the names a support person needs (org, workgroup, members), sealed under the workgroup key (ADR-096)
     KindRule(
         "support.info",

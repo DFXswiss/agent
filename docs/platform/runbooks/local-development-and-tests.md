@@ -110,6 +110,12 @@ directory). Nothing else is stored: the certificate and the profile are throwawa
 ## 5. Conventions
 
 Commits: one English sentence ending with a period, signed. New extension points are discovered, never added to
-central lists (ADR-027 §4); schema migrations take the next free number; contract changes are additive with a note
+central lists (ADR-027 §4); schema migrations take the next free number, and in a series that
+`.agent/migration-ids.json` names an ID from `python scripts/new_migration.py <series> <name> --purpose "<one line>"`
+(ADR-504 §2; `--convert` and `--restamp` rename the branch's own, `--restamp <file>... --repair` repairs a duplicate
+on develop, ADR-504 §7). `tests/platform/migrations/` checks `released.txt` and replays the release histories of
+both series against a fresh database (the order test, ADR-504 §4); it needs `AGENT_HUB_TEST_POSTGRES` (a TCP host)
+like the hub suite, and `AGENT_RUNNER_TEST_PG` optionally like the runner suite (without it an ephemeral cluster is
+started). Contract changes are additive with a note
 `contracts/changes/<id>.md`. Decisions: `docs/platform/decisions/<id>.md`; architecture decisions: an ADR numbered by
 the pull request that adds it (`docs/platform/adr/README.md`).

@@ -125,7 +125,6 @@ SESSION_FIELDS = (
     "failover_of",
     "agent_profile",
     "agent_path",
-    "local_session",
     "recovery_of",
     "recovery_cause",
     "recovery_attempt",
@@ -135,7 +134,7 @@ SESSION_COLUMNS = (
     " state_reason, model_access, model_id, agent_kind, agent_version, estimate_ms, created_at, ready_at,"
     " first_working_at, ended_at, context_restore, context_reason, github_identity, triggered_by,"
     " CASE WHEN interruption_ended_at IS NULL OR interruption_ended_at < interrupted_at THEN interrupted_at END,"
-    " failover_of, agent_profile, agent_path, local_session, recovery_of, recovery_cause, recovery_attempt"
+    " failover_of, agent_profile, agent_path, recovery_of, recovery_cause, recovery_attempt"
 )
 USAGE_FIELDS = (
     "requests",

@@ -65,8 +65,8 @@ async def scenario(found: FKit) -> None:  # noqa: PLR0915 - one story, step by s
     assert found.credentials()[-1][1]["auth_value"] == f"Bearer {token(1)}"
     assert found.pool.bindings == {sid: "a"}
     assert found.guest.texts() == [
-        "The platform switched this session's model access from the own Claude subscription to the operator's Claude"
-        " subscription because the own Claude subscription is used up until 2026-11-18 12:07 UTC."
+        "The platform switched this session's model access from the own Claude subscription to the organization's"
+        " Claude subscription because the own Claude subscription is used up until 2026-11-18 12:07 UTC."
         " Continue the interrupted work."
     ]
     await found.state(sid, "working")
@@ -93,7 +93,8 @@ async def scenario(found: FKit) -> None:  # noqa: PLR0915 - one story, step by s
     await fallback.run_once(found.deliverer)
     assert found.credentials()[-1][1]["auth_value"] == KEY
     assert found.guest.texts()[-1].startswith(
-        "The platform switched this session's model access from the operator's Claude subscription to DFX model access"
+        "The platform switched this session's model access from the organization's Claude subscription to DFX model"
+        " access"
     )
     await found.state(sid, "working")
     found.emit(200)

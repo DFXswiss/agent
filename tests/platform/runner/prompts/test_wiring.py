@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -25,8 +26,10 @@ from agent_runner.sessions.extensions import (
     request_amenders,
     state_observers,
 )
+from agent_runner.sessions.records import time_text
 from agent_runner.sessions.service import service_for
 from agent_runner.sessions.start import Starter
+from agent_runner.sync.hints import MAX_SKEW_S
 
 from ..reconcile.rig import Rig
 from ..sessions.kit import KEY, TASK, WG, desired, session_id
@@ -93,6 +96,97 @@ def test_control_hints(rig: Rig) -> None:
         assert not await pk.deliverer.control(sid, "stop")
 
     run(rig, body)
+
+
+def test_an_interrupt_of_the_device_state_is_carried_out_once(rig: Rig) -> None:
+    """2026-12-03: a control whose hint is lost still arrives - the device state names the interrupt (`interrupt_at`)
+    until the session's next transition reaches the hub; this daemon carries it out once."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        sid = await pk.add_session(state="working")
+        other = await pk.add_session(2, state="idle")
+        state = {
+            "sessions": [
+                {"session_id": sid, "interrupt_at": AT},
+                {"session_id": other, "interrupt_at": AT},  # idle here: its turn ended, the report is on its way
+                {"session_id": session_id(9), "interrupt_at": AT},  # not on this device
+                {"session_id": session_id(8)},
+            ]
+        }
+        pk.guest.fail["control"] = GuestUnreachable("control")
+        await pk.deliverer.apply_desired(state)
+        assert any("control_failed" in line for line in pk.lines)
+        assert not any("interrupt_taken" in line for line in pk.lines)  # failed: tried again with the next reconcile
+        del pk.guest.fail["control"]
+        await pk.deliverer.apply_desired(state)
+        await pk.deliverer.apply_desired(state)
+        assert [call for call in pk.guest.calls if call[0] == "control"] == [("control", (sid, "interrupt"))] * 2
+        assert [line for line in pk.lines if "interrupt_taken" in line] == [
+            f"runner.prompts interrupt_taken session_id={sid} at={AT}"
+        ]
+        # an interrupt the hint carried out already counts as the one of the device state
+        third = await pk.add_session(3, state="working")
+        await hints.control(env.context, {"type": "session.control", "session_id": third, "action": "interrupt"})
+        at = time_text(pk.deliverer.interrupted[third] + MAX_SKEW_S - 1)
+        await pk.deliverer.apply_desired({"sessions": [{"session_id": third, "interrupt_at": at}]})
+        assert calls(pk, third) == 1
+        # a later interrupt of the same session is a new one
+        later = time_text(pk.deliverer.interrupted[third] + MAX_SKEW_S + 1)
+        await pk.deliverer.apply_desired({"sessions": [{"session_id": third, "interrupt_at": later}]})
+        assert calls(pk, third) == 2
+        # a session the device state no longer names is forgotten
+        await pk.deliverer.apply_desired({"sessions": []})
+        assert pk.deliverer.interrupted == {}
+
+    run(rig, body)
+
+
+def calls(pk: Any, sid: str) -> int:
+    return len([call for call in pk.guest.calls if call == ("control", (sid, "interrupt"))])
+
+
+def test_an_interrupt_never_ends_a_later_turn(rig: Rig) -> None:
+    """A prompt the guest accepted since the interrupt started a new turn - also when this daemon restarted and knows
+    nothing of the interrupt it carried out (`queue.last_accepted`): that turn is never interrupted. A prompt only
+    handed over and held for the running turn starts nothing; a session still starting has no turn to end."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        new_turn = await pk.add_session(state="working")
+        held = await pk.add_session(2, state="working")
+        starting = await pk.add_session(3, state="prompt_delivering")
+        asked = datetime(2026, 11, 21, 12, 0, 2, tzinfo=UTC)
+        for n, (sid, state, at) in enumerate(
+            [
+                (new_turn, "accepted", asked + timedelta(seconds=1)),
+                (held, "typed", asked + timedelta(seconds=1)),
+                (held, "accepted", asked - timedelta(seconds=MAX_SKEW_S + 1)),
+            ]
+        ):
+            async with env.pool.connection() as conn:
+                await conn.execute(
+                    "INSERT INTO runner.prompt_delivery (event_id, session_id, state, updated_at)"
+                    " VALUES (%s, %s, %s, %s)",
+                    (session_id(20 + n), sid, state, at),
+                )
+        sessions = [{"session_id": sid, "interrupt_at": AT} for sid in (new_turn, held, starting)]
+        await pk.deliverer.apply_desired({"sessions": sessions})
+        assert (calls(pk, new_turn), calls(pk, held), calls(pk, starting)) == (0, 1, 0)
+
+    run(rig, body)
+
+
+def test_interrupt_times_are_checked() -> None:
+    sid = session_id(1)
+    assert deliver.parse_interrupts({}) == {}
+    moment = datetime(2026, 11, 21, 12, 0, 2, tzinfo=UTC).timestamp()
+    assert deliver.parse_interrupts({"sessions": [{"session_id": sid, "interrupt_at": AT}]}) == {sid: moment}
+    for bad in ("2026-11-21T12:00:02Z", 5, "x", "2026-13-45T99:99:99.000Z"):
+        with pytest.raises(ResponseInvalid):
+            deliver.parse_interrupts({"sessions": [{"session_id": sid, "interrupt_at": bad}]})
+    with pytest.raises(ResponseInvalid):
+        deliver.parse_interrupts({"sessions": [{"session_id": "x", "interrupt_at": AT}]})
 
 
 def test_hints_of_a_device_that_is_not_enrolled_do_nothing() -> None:

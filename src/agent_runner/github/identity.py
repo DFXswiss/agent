@@ -65,7 +65,16 @@ identity.
 identity's token must name the GitHub account the record says (`user_id`); another account, or a record without
 `user_id`, is `identity_unavailable` (not held: the record must be connected again), `401` is `github_not_connected`
 (held), any other failure `upstream_error`. A check that passed is remembered per daemon for the record's version
-(`CHECKED`), so a record is asked once per version.
+(`CHECKED`), so a record is asked once per version. A company record in the App form (ADR-681 section 2) is checked
+with `GET /app` and its JWT instead, which must name the record's `app_id` (`OTHER_APP` otherwise).
+
+**GitHub App** (ADR-681): a person's record acts with a valid token; a record owned by an organization acts only in
+the App form or as the operator's account (a token with `source:"operator"`) - a person's token stored as a company
+account does not act (section 7: as an explicit choice it is `github_not_connected` like a record that does not open,
+as a default it holds the operation) (`valid_body`, `company_app`); a person's record in the App form never opens
+(`credentials.acting`). An App record counts as a signer of its commits (`keyed`: GitHub signs them, FIX-03; a
+company record's token signs nothing), and it may write a repository when its installation of that repository grants
+`contents: write` (`may_write`, `app_writes`).
 
 The result (`Resolved.data()`, kept in the pre-check data) names the identity (`github_identity`, its owner and kind,
 whether it is H's primary record) and H (`acting_user`); the executors open exactly that record
@@ -91,10 +100,10 @@ from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused
 from agent_runner.credentials.identities import ORG, USER, Identity
 from agent_runner.crypto.log.platform import CERTIFIED
 from agent_runner.crypto.log.wraps import cred_readers
-from agent_runner.github import fork, ops, people, selection
-from agent_runner.github.client import TOKEN_RE, GitHubError
+from agent_runner.github import app, fork, ops, people, selection
+from agent_runner.github.client import TOKEN_RE, GitHubError, settings_for
 from agent_runner.operations.extensions import CheckFailed, PrecheckRequest, PrecheckResult
-from agent_runner.orgs.book import OrgBook, book_for
+from agent_runner.orgs.book import OrgBook, book_for, user_member
 from agent_runner.orgs.db import session as store_session
 from agent_runner.reconcile import logs, state, wire
 from agent_runner.reconcile.engine import Run
@@ -109,11 +118,16 @@ FORBIDDEN = (
 )
 HUB_FAILED = "The GitHub identity could not be read from the hub."
 OTHER_ACCOUNT = "The GitHub identity's token belongs to another GitHub account than the identity; connect it again."
+OTHER_APP = (
+    "The GitHub App key of the identity belongs to another App than the identity; an admin of the organization stores"
+    " the App again (`github connect --app-id ... --identity <record>`)."
+)
 ACCOUNT_FAILED = "The GitHub account of the identity could not be checked."
 AUTHOR_REVOKED = (
     "The company GitHub account {identity} of organization {org} cannot be used (author_revoked): the agent that"
-    " connected it was revoked, so its record no longer verifies. An admin of the organization connects the account"
-    " again: agent-platform github connect --org {org} --identity {identity} --signing-key"
+    " connected it was revoked, so its record no longer verifies. An admin of the organization connects it again"
+    " into the same record with the agent tool: agent-platform github connect --org {org} --app-id <app_id>"
+    " --private-key <file> --identity {identity} (a GitHub App, ADR-681)"
 )
 NOT_READER = (
     "Your own GitHub connection can never reach this device: the verified membership logs do not make it a reader of"
@@ -262,10 +276,8 @@ async def loaded(context: Any) -> OrgBook:
 
 
 def member(book: OrgBook, org: str, user: str) -> bool:
-    """`user` is an active user member of the acting org `org` (decertified devices are never users)."""
-    log = book.log(org)
-    found = None if log is None else log.state.member(user)
-    return found is not None and found.kind == "user"
+    """`user` is an active user member of the acting org `org` (`orgs.book.user_member`)."""
+    return user_member(book, org, user)
 
 
 def private(book: OrgBook, org_id: str) -> bool:
@@ -303,12 +315,29 @@ def valid_token(body: Mapping[str, Any]) -> bool:
     return isinstance(token, str) and TOKEN_RE.fullmatch(token) is not None
 
 
+def company_app(body: Mapping[str, Any], owner_kind: str) -> bool:
+    """The body is a GitHub App in the App form of a company record (ADR-681 section 1): only a record owned by an
+    organization; a person's record in the App form never counts."""
+    return owner_kind == ORG and app.app_of(body) is not None
+
+
+def valid_body(body: Mapping[str, Any], owner_kind: str) -> bool:
+    """The body can act (ADR-681 section 7): a person's record with a valid token; a record owned by an organization
+    only as its GitHub App (`company_app`) or as the operator's account (a valid token with `source:"operator"`,
+    ADR-078 section 7) - a person's token stored as a company account no longer acts."""
+    if owner_kind == ORG:
+        return company_app(body, owner_kind) or (valid_token(body) and body.get("source") == "operator")
+    return valid_token(body)
+
+
 async def opens(context: Any, operation: Any, found: Identity, *, operator: bool = False) -> bool:
-    """The record opens for the operation with a token (and, with `operator`, is the operator's token); a company
-    record whose author was revoked is `unverifiable` (module docstring)."""
+    """The record opens for the operation with a token or as a company record's App (and, with `operator`, is the
+    operator's token); a company record whose author was revoked is `unverifiable` (module docstring)."""
     try:
         async with acting.opened_identity(context, operation, found) as body:
-            return valid_token(body) and (not operator or body.get("source") == "operator")
+            if operator:
+                return valid_token(body) and body.get("source") == "operator"
+            return valid_body(body, found.owner_kind)
     except CredentialUnavailable as error:
         if error.code == identities.AUTHOR_REVOKED:
             raise unverifiable(found.id, found.owner) from None
@@ -415,7 +444,8 @@ def signer_owners(context: Any, book: OrgBook, user: str, org_id: str) -> list[s
 
 async def keyed(context: Any, operation: Any, session: Any, book: OrgBook, *, listed: bool = False) -> list[Keyed]:
     """Every cached record of a `signer_owners` owner that opens with a valid token and login, holds a signing key and
-    is no copy of the operator's token (FIX-03), in the order of the owners and then by ID. `listed`: every owner's
+    is no copy of the operator's token, or is a company record's App (GitHub signs its commits, ADR-681 section 4)
+    (FIX-03), in the order of the owners and then by ID. `listed`: every owner's
     list is read at the hub first (`identities.sync_owner`), so a record added at the hub since the cache was filled
     is found; else only an owner with nothing cached is listed (`identities.known`)."""
     user = str(operation.actor_id)
@@ -432,7 +462,11 @@ async def keyed(context: Any, operation: Any, session: Any, book: OrgBook, *, li
         try:
             async with acting.opened_identity(context, operation, found) as body:
                 named = people.login_of(body)
-                key = isinstance(body.get("signing_key"), dict) and valid_token(body)
+                # an App record signs through GitHub (ADR-681 section 4): it counts as a signer of its commits
+                # a company record signs only as its App: a token there acts only as the operator's account, which
+                # is no signer of this list (ADR-681 section 7, `valid_body`)
+                signer = isinstance(body.get("signing_key"), dict) and valid_token(body) and found.owner_kind != ORG
+                key = signer or company_app(body, found.owner_kind)
                 copy = body.get("source") == "operator"
         except CredentialUnavailable:
             continue
@@ -444,22 +478,36 @@ async def keyed(context: Any, operation: Any, session: Any, book: OrgBook, *, li
 
 
 async def may_write(context: Any, operation: Any, item: Keyed, repo: str, *, through_fork: bool = False) -> bool:
-    """The token is the record's account at GitHub (`check_account`, asked once per record version) and `GET
-    /repos/{repo}` with it answers and leaves the push to it (`fork.may_push`, as the write types read it). With
+    """The token is the record's account at GitHub (`check_account`, asked once per record version) and - for a
+    company record's App - its installation of `repo` grants `contents: write` (`app_writes`), else `GET
+    /repos/{repo}` with the token answers and leaves the push to it (`fork.may_push`, as the write types read it). With
     `through_fork` a write through the identity's fork counts as well, as the write types decide it (`fork.route`,
     HOT-33: `repo_read_only` when neither is possible). The answers are kept by the client's response cache (HOT-52:
     asked again with `If-None-Match`, a `304` is not counted). Any failure is False."""
     data = item.data(str(operation.actor_id))
     try:
         await check_account(context, operation, data, item.found.version)
+        async with ops.identity_body(context, operation, data) as body:
+            found = app.app_of(body) if item.found.owner_kind == ORG else None
+            if found is not None:  # an App writes what its installation of the repository may write (FIX-03)
+                return await app_writes(context, found, repo)
         async with ops.identity_client(context, operation, data) as client:
             answer = ops.obj((await client.request("GET", f"/repos/{repo}")).data)
             if not through_fork:
                 return fork.may_push(answer)  # only an explicit `push` false is no
             await fork.route(client, repo, answer)
             return True
-    except (CheckFailed, ops.NotConnected, GitHubError):
+    except (CheckFailed, ops.NotConnected, GitHubError, app.NotInstalled):
         return False
+
+
+async def app_writes(context: Any, found: app.App, repo: str) -> bool:
+    """The App's installation of `repo` grants `contents: write` (`app.may_write`); the installation and its
+    permissions are kept by the daemon's `AppTokens`. `app.NotInstalled` when the App is not installed there."""
+    settings = settings_for(context)
+    async with ops.jwt_client(context, found) as signer:
+        _number, granted = await app.tokens_for(settings).installation(signer, found, repo, settings.wall())
+    return app.may_write(granted)
 
 
 async def signs_for(context: Any, operation: Any, item: Keyed, account: object) -> bool:
@@ -592,7 +640,8 @@ async def resolve(request: PrecheckRequest) -> Resolved:
 
 
 async def check_account(context: Any, operation: Any, data: Mapping[str, Any], version: int) -> None:
-    """`GET /user` with the identity's token names the record's GitHub account (module docstring)."""
+    """`GET /user` with the identity's token names the record's GitHub account; for a company record's App `GET /app`
+    with its JWT names the record's App ID (module docstring)."""
     key = (str(data["github_identity"]), version)
     checked: set[tuple[str, int]] | None = getattr(context, CHECKED, None)
     if checked is None:
@@ -600,11 +649,18 @@ async def check_account(context: Any, operation: Any, data: Mapping[str, Any], v
         setattr(context, CHECKED, checked)
     if key in checked:
         return
+    account: object
     try:
         async with ops.identity_body(context, operation, data) as body:
-            account = body.get("user_id")
-            async with ops.client_of(context, body, str(data["identity_owner"])) as client:
-                answer = await client.request("GET", "/user")
+            found = app.app_of(body) if data.get("identity_kind") == ORG else None
+            if found is not None:  # the App: `GET /app` with its JWT names the record's App ID (ADR-681 section 2)
+                account = found.app_id
+                async with ops.jwt_client(context, found) as client:
+                    answer = await client.request("GET", "/app")
+            else:
+                account = body.get("user_id")
+                async with ops.client_of(context, body, str(data["identity_owner"])) as client:
+                    answer = await client.request("GET", "/user")
         named = ops.obj(answer.data).get("id")
     except ops.NotConnected:
         raise not_connected() from None
@@ -613,7 +669,7 @@ async def check_account(context: Any, operation: Any, data: Mapping[str, Any], v
             raise not_connected() from None
         raise CheckFailed("upstream_error", message=ops.SSO_REQUIRED if error.sso else ACCOUNT_FAILED) from None
     if not same_account(named, account):
-        raise CheckFailed("identity_unavailable", message=OTHER_ACCOUNT)
+        raise CheckFailed("identity_unavailable", message=OTHER_ACCOUNT if found is None else OTHER_APP)
     checked.add(key)
 
 

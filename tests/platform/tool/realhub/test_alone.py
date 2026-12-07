@@ -99,13 +99,23 @@ def test_an_agent_alone_registers_works_moves_and_hands_over(real: RealHub, monk
     assert moved["recovery_code"] != made["recovery_code"]
     assert bot.run("status")[1]["error"] == "agent_revoked"
     assert team in str(run_ok(moved_tool, "org", "list"))
-    stale = moved_tool.run("recover", "--hub", real.origin, stdin=made["recovery_code"])[1]
+    # this computer is paired now: a further `recover` replaces it only on purpose (ADR-082 section 9.14)
+    paired = moved_tool.run("recover", "--hub", real.origin, stdin=made["recovery_code"])[1]
+    assert (paired["error"], paired["agent_id"]) == ("already_paired", moved["agent_id"])
+    stale = moved_tool.run(
+        "recover", "--hub", real.origin, "--replace", "--reason", "the old code", stdin=made["recovery_code"]
+    )[1]
     assert (stale["error"], stale["reason"]) == ("invalid_argument", "recovery_code_unknown")
     # 4. it adds the agent of a remote pairing on a third computer next to itself (ADR-432: nobody is replaced)
     third, started = remote_pairing(real, "third")
     confirmed = run_ok(moved_tool, "agents", "confirm", "--link", started["connect_link"], "--code", started["code"])
     pairing_id = dict(parse_qsl(started["connect_link"].split("#")[1]))["p"]
-    assert (confirmed["agent_id"], confirmed["confirmed_by"]) == (pairing_id, moved["agent_id"])
+    # the confirming agent stays: nothing is replaced on its computer, so nothing is journaled (ADR-432)
+    assert (confirmed["agent_id"], confirmed["confirmed_by"], (moved_tool.home / "replacements.jsonl").exists()) == (
+        pairing_id,
+        moved["agent_id"],
+        False,
+    )
     connected = run_ok(third, "pair", "--wait", "--timeout", "5", "--return-code", confirmed["return_code"])
     assert (connected["state"], connected["user_id"]) == ("connected", made["user_id"])
     assert run_ok(moved_tool, "status")["user_id"] == made["user_id"]  # still connected

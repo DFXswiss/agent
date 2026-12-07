@@ -34,7 +34,12 @@ error names the variable and the rule, never the value.
 1. PostgreSQL database `agent_hub`, schema `hub`, two roles: the owner (migrations) and the writer (hub process;
    append-only tables are protected by grants and triggers).
 2. `AGENT_HUB_OWNER_DATABASE=<owner DSN> AGENT_HUB_DATABASE=<writer DSN> agent-hub migrate` – applies new migrations,
-   refuses a changed checksum, prints `unchanged` when nothing is new. Run before every start of a new release.
+   refuses a changed checksum, prints `unchanged` when nothing is new. Run before every start of a new release, right
+   after an export of every organization ([export-restore.md](export-restore.md) §2): the way back from a release with
+   a migration is a restore of that export into a database migrated by the older release (ADR-504 §8). Before it,
+   `agent-hub migrate --plan --list` (same variables, read-only) prints `plan <applied> <pending>` and the pending
+   versions, a late one marked `late`; the release checks that every applied version is in the image and that the
+   image's versions are the applied plus the pending ones (sets, not counts; ADR-504 §9).
 3. `agent-hub serve` (or `python -m agent_hub`). Health: `GET /v1/health`. The web client is served from
    `STATIC_DIR` (`index.html` no-cache, hashed assets immutable).
 4. After a release, compare the build hash on `/security` with the published one.

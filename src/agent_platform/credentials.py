@@ -6,8 +6,11 @@
 A record is written as the user: encrypted under the user's newest verified `CK` (self-wraps signed by the identity
 only), signed by the identity as author, `PUT /v1/me/credentials/{kind}` with `expected_version` (the stored version;
 0 for a new record, which keeps the record ID of the stored one). A stored record is read back only when its author is
-the user and its signature verifies under the identity; its body is opened with the `CK` epoch of its header. A
+the user or the actor and its signature verifies under that key; its body is opened with the `CK` epoch of its header. A
 `guard` may decide from the stored record not to write; a `409 version_conflict` is retried once on a re-read record.
+A stored version that a former agent of the user wrote (replaced or disconnected, `Account.former_agents`) is not
+written over: the write is refused (`author_not_writer`) - the rotation re-signs such a primary record (ADR-082 section
+9.5) - so no field the guard keeps is lost.
 """
 
 from __future__ import annotations
@@ -23,6 +26,7 @@ from agent_runner.crypto.credential import new_header, open_credential, seal_cre
 from agent_runner.crypto.encoding import body_json, format_time, parse_json, parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7, uuid7
+from agent_runner.github.app import app_of, is_app
 
 KINDS = ("github", "anthropic_api_key", "claude_subscription", "mailbox", "dfx_debug", "personal_rules", "kas")
 RULES_MAX_CHARS = 20000
@@ -101,12 +105,31 @@ MINTED = ("ghu_", "gho_")
 def revocable(body: dict[str, Any]) -> bool:
     """Whether the devices revoke the token of a `github` body at GitHub when it is removed: a token the device flow
     minted (`source` device flow and a prefix of `MINTED`). The one rule of `github status`, `github accounts` and
-    the web (`isRevocable`); KOR-67."""
+    the web (`isRevocable`); KOR-67. A body of a GitHub App (ADR-681) holds no token: never."""
     return body.get("source", SOURCES[0]) == SOURCES[0] and str(body["token"]).startswith(MINTED)
 
 
+APP_FIELDS = frozenset({"source", "login", "user_id", "scopes", "created_at", "app"})
+"""The required fields of the App form of a `github` body (ADR-681); `name` is optional."""
+
+
+def valid_github_app(body: dict[str, Any]) -> bool:
+    """A `github` body in the App form (`contracts/credentials/github.json#/$defs/app_form`, ADR-681): the App itself
+    as the runner reads it (`agent_runner.github.app.app_of`), no scopes, the creation time and the optional name."""
+    return (
+        set(body) - {"name"} == APP_FIELDS
+        and body["scopes"] == []
+        and ("name" not in body or _text(body["name"], NAME_RE))
+        and _time(body["created_at"])
+        and app_of(body) is not None
+    )
+
+
 def valid_github(body: dict[str, Any]) -> bool:
-    """A `github` body (one GitHub identity, ADR-078): `source`, `name` and `signing_key` are optional."""
+    """A `github` body (one GitHub identity, ADR-078): the token form, where `source`, `name` and `signing_key` are
+    optional, or the App form of a company account (`valid_github_app`, ADR-681)."""
+    if is_app(body):
+        return valid_github_app(body)
     return (
         set(body) - GITHUB_OPTIONAL == {"token", "login", "user_id", "scopes", "created_at"}
         and _text(body["token"], PRINTABLE_RE)
@@ -230,8 +253,9 @@ def valid_body(kind: str, body: object) -> bool:
 
 
 def read_record(account: Account, kind: str) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-    """`(stored record, its body)`: the body only when the user, this agent or a former agent of the user authored it
-    and a verified `CK` opens it."""
+    """`(stored record, its body)`: the body only when the user or this agent (the actor) authored it and a verified
+    `CK` opens it - the reader's rule of ADR-082 section 9.5; a record a former agent wrote is opened again once the
+    rotation of `CK` re-signed it (section 9.14), so nothing it wrote is kept or shown before."""
     try:
         answer = account.call("GET", f"/v1/me/credentials/{kind}")
     except PlatformError as error:
@@ -241,9 +265,13 @@ def read_record(account: Account, kind: str) -> tuple[dict[str, Any] | None, dic
     record = answer.get("record")
     if not isinstance(record, dict):
         raise unverified("response_invalid")
+    found = record.get("header")
+    writer = found.get("author") if isinstance(found, dict) else None
+    sibling = account.sibling_key(writer)  # any other active agent of the user is a writer too (ADR-432)
+    if writer not in (account.user_id, account.actor) and sibling is None:
+        return record, None
     try:
-        found = record.get("header")
-        author = account.author_key(str(found.get("author") if isinstance(found, dict) else None))
+        author = account.key_of(str(writer)) if sibling is None else sibling
         header = verify_credential(record, author)
         key = account.cred_keys()[int(str(header["epoch"]))]
         body = parse_json(open_credential(key, record, author))
@@ -258,6 +286,11 @@ def _put(
     account: Account, kind: str, body: dict[str, Any], guard: Guard | None, plain: Fields | None
 ) -> dict[str, Any]:
     record, current = read_record(account, kind)
+    found = record.get("header") if record is not None else None
+    if current is None and isinstance(found, dict) and found.get("author") in account.former_agents():
+        # a former agent of the user (replaced or disconnected) wrote the current version: the rotation re-signs it
+        # (section 9.5), so it is never written over and no field the guard keeps is lost
+        raise unverified("author_not_writer")
     skipped = None if guard is None else guard(body, record, current)
     if skipped is not None:
         return skipped

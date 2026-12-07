@@ -2,7 +2,10 @@
 
 Status: Accepted (2026-11-23); amended 2026-11-23 by the owner's decision "Nachtrag 2" (one main orchestrator
 per user, concept idea 34; §4a, §9); §4a superseded by [ADR-432](432-any-number-of-orchestrators.md) (2026-12-02: any
-number of orchestrators per user, a pairing replaces none)
+number of orchestrators per user, a pairing replaces none); §4a and the confirmation exception of §4 superseded by
+ADR-563 §10.4 and §10.5 (rule E-55, 2026-12-04; built by AUTH-07): a new main orchestrator is confirmed by a fresh
+proof of any sign-in method of the account (passkey, password or access key), never by the delegated agent key alone;
+how many orchestrators a user has follows ADR-432.
 
 - [KONZEPT](../KONZEPT.md): §1, §4, §5, §8
 - Deviates from DESIGN.md: no
@@ -166,6 +169,9 @@ inside the registration (§6).
   confirms the pairing and hands over to the loopback.
 - The screens are those of KOR-22 (no recovery-code step); a pairing parameter only removes the name field and adds
   the agent block and the handover.
+- *Superseded in part by ADR-563 §1 (rule E-55, built by AUTH-04 … AUTH-06):* the user creates a sign-in method of
+  their choice – a passkey, an email and password, or a key file – and nothing else; the pairing is confirmed by the
+  fresh proof of that method.
 
 ### 7. The Claude subscription: transfer of the local login token
 - The agent tool reads the access token of the local Claude Code login **read-only** (macOS: the login keychain item
