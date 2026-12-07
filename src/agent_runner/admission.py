@@ -346,11 +346,10 @@ class Admission:
         self.starts.append(at)
         return at
 
-    def unbook(self, at: float | None) -> None:
-        """Give back a booking of `booting` (refused, cancelled, or booked anew at the boot); None: there is none."""
-        if at is not None:
-            with contextlib.suppress(ValueError):  # it expired already (`starting`)
-                self.starts.remove(at)
+    def unbook(self, at: float) -> None:
+        """Give back a booking of `booting` (refused, cancelled, or booked anew at the boot)."""
+        with contextlib.suppress(ValueError):  # it expired already (`starting`)
+            self.starts.remove(at)
 
     def rebook(self, at: float) -> float:
         """Book a booking of `booting` anew at the boot, so its `START_S` runs from now - giving room back under the

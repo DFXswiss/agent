@@ -118,6 +118,8 @@ counts as "no limit" (the behaviour before this ADR).
 > fixed reserve either: the admission starts new VMs while about 1-2 cores stay free for macOS, the runner and the
 > VMs' input and output (an eighth of the cores, at least 1, at most 2, `vm.capacity.host_cpu_ratio`);
 > `CPU_LOAD_MAX_PERCENT`, empty by default, replaces that rule when set. 05-runner.md §1.3, §1.3.1, §3.4, §3.8.
+> *Changed by Release 44, HOT-50 (05-runner.md §3.8): the admission goes by the cores really idle; a session needs 1
+> idle core, a work, browser, test or CI VM that core above the host's reserve and 1 more.*
 
 > **Addendum 5 (2026-11-27, HOT-32): look first, then place; small VMs, more of them.** Finding on the platform
 > device at about 10:00: every session of a workgroup ran in one VM of 4 vCPU and 8 GiB - the device ran without the
