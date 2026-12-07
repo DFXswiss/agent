@@ -491,7 +491,8 @@ function newestOwnBody(state: StoreState, org: string, id: string): Readonly<Rec
 
 /**
  * Changes the own view `id` (`writeOwnView`): `change` turns its newest version into the one written; the views of the
- * org are read to the start first (`loadViews`) for the name check (`nameFree`).
+ * org are read to the start first (`loadViews`) for the name check (`nameFree`), which runs only when the name changes
+ * other than in case (`renamed`) – a change of columns, filters or widths is never refused for names not read.
  */
 export async function changeView(
   context: TasksContext,
@@ -502,9 +503,14 @@ export async function changeView(
   await loadViews(context, org);
   return writeOwnView(context, org, id, (view, _raw, state) => {
     const body = namedBody(change(view));
-    nameFree(state, org, body.name, id);
+    if (renamed(view.name, body.name)) nameFree(state, org, body.name, id);
     return body;
   });
+}
+
+/** Whether `next` is another name than `current` in the one rule of case (`folded`, ADR-455 section 2). */
+function renamed(current: string, next: string): boolean {
+  return folded(current) !== folded(next);
 }
 
 /**
@@ -537,10 +543,10 @@ export async function patchView(
   patch: { readonly name?: string; readonly shared?: boolean },
 ): Promise<void> {
   if (patch.name !== undefined) await loadViews(context, org);
-  return writeOwnView(context, org, id, (_view, raw, state) => {
+  return writeOwnView(context, org, id, (view, raw, state) => {
     const name = patch.name === undefined ? undefined : viewName(patch.name);
     if (name === null) throw new SendError('request_invalid');
-    if (name !== undefined) nameFree(state, org, name, id);
+    if (name !== undefined && renamed(view.name, name)) nameFree(state, org, name, id);
     return {
       ...raw,
       ...(name !== undefined && { name }),

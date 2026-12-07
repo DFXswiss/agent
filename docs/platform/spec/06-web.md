@@ -914,7 +914,8 @@ read: …", `views.load-error`). Its owner is the author of the first event of i
 event of that `ref` to the start (`&ref=<id>`); "Rename" and "Share" change only the name or the flag of the stored
 body and a new version starts from the stored body as well, so keys a newer client wrote stay. Before a name is
 checked against the user's other own views (`view_name_taken`), saving, renaming and changing a view read the views of
-the organization to the start; when that read stops early the name is refused unchecked (`names_unchecked`). An order by consumption
+the organization to the start; when that read stops early a new name is refused unchecked (`names_unchecked`) – a
+change that keeps the name, or changes only its case, checks none. An order by consumption
 (tokens, value, core time, memory, runtime, equivalent) is no column of the hub: a view keeps no such order – it is
 saved with the latest activity first, and a line under "Save view" says so (`views.order-not-kept`). The body is `body_view_profile` of
 `contracts/events/objects.json`: only the set filters (organization and workgroup – the table's filter of the

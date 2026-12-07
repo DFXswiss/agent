@@ -692,12 +692,18 @@ describe('loading, saving and deleting', () => {
     setPage(t.store, list, { before: 5 });
     expect(await rejects(() => saveView(t.context, t.org, { ...BODY, name: 'Other' }))).toBe('names_unchecked');
     expect(await rejects(() => patchView(t.context, t.org, V1, { name: 'Other' }))).toBe('names_unchecked');
-    expect(await rejects(() => changeView(t.context, t.org, V1, (view) => view))).toBe('names_unchecked');
+    expect(await rejects(() => changeView(t.context, t.org, V1, (view) => ({ ...view, name: 'Other' })))).toBe(
+      'names_unchecked',
+    );
     expect(readToStart(t.store.getState(), t.org, 'view.profile')).toBe(false);
     expect(t.client.of('POST /v1/events')).toHaveLength(0);
-    // sharing alone checks no name
-    await patchView(t.context, t.org, V1, { shared: true });
+    // a change that keeps the name, a new case of the own name and sharing alone check no name
+    await changeView(t.context, t.org, V1, (view) => ({ ...view, mode: 'table' }));
     expect(t.client.of('POST /v1/events')).toHaveLength(1);
+    await patchView(t.context, t.org, V1, { name: 'ZETA' });
+    expect(t.client.of('POST /v1/events')).toHaveLength(2);
+    await patchView(t.context, t.org, V1, { shared: true });
+    expect(t.client.of('POST /v1/events')).toHaveLength(3);
   });
 
   it('reads every version of one view by its ref (loadView)', async () => {
