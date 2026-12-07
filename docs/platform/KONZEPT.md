@@ -1757,7 +1757,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Abschnitt „Deviation from DESIGN.md“ von ADR-695); ändert für sie „Completion still requires human merge“ in
   `docs/pull-request-lifecycle.md`, die Regeln zum Merge durch einen Menschen in `docs/a38.md`, `docs/a38-guard.md`,
   `docs/local-ci-v1.md`, `CONTRIBUTING.md`, `AGENTS.md` und `docs/central-operation.md` §15 (Liste in ADR-695 §8
-  Punkt 4) und „Merge stays human“ der Arbeitsweise `a38`
+  Punkt 4) und „Merge stays human“ (Entscheid 7 von `decisions/KOR-72.md`) der Arbeitsweise `a38`
   ([ADR-098](adr/098-working-modes.md) §5); nutzt die Merge-Kriterien und die Trennung der Aufgaben von
   [ADR-094](adr/094-rights-profiles-and-agent-roles.md) §5–§6 und die Reihenfolge von [E-59](#e-59); Konflikte behebt
   weiter „Konflikte beheben“ mit einem Merge-Commit ([A2](#a-2)). Die Release-Branches folgen dem Branch-Ablauf, den der

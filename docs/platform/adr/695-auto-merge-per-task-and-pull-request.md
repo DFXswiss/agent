@@ -139,7 +139,11 @@ content-free notice.
    - `docs/central-operation.md` §15 ("Merging by a program. A human merges.", the explanation of DESIGN.md §25.18)
      and a row of the table in `docs/platform/PLATFORM-DESIGN.md` §5 for the DESIGN.md sections this ADR replaces
      (see "Deviation from DESIGN.md"; DESIGN.md itself stays unchanged);
-   - the row `a38` of ADR-098 ("merge stays human" unless auto-merge is on), the session rules and the guide.
+   - the row `a38` of ADR-098 and decision 7 of `docs/platform/decisions/KOR-72.md` ("merge stays human" unless
+     auto-merge is on), the session rules and the guide.
+
+   ADR-640 stays as it is: there the owner merges the business agent's tasks, which is that concept's own choice and
+   holds because auto-merge is never on by default.
 
    The legacy client stays as it is: its skills (`src/agent_cli/skills/`) and the issue coordinator
    (`docs/issue-coordinator.md`) never merge and wait for a merge by a person. Auto-merge is set only on the platform's
