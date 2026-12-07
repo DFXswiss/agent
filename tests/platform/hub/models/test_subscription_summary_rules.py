@@ -11,6 +11,7 @@ import time
 from dataclasses import replace
 from datetime import timedelta
 from typing import Any
+from uuid import UUID
 
 import pytest
 
@@ -738,6 +739,85 @@ def test_the_course_of_200_subscriptions_over_90_days_takes_little_time() -> Non
     assert elapsed < 2.0
 
 
+def _stored(at: int, used: float, resets: int, usable: bool = True) -> tuple[dict[str, Any], dict[str, Any]]:
+    """A reading and a state as the hub stores them in a sample."""
+    reading = {
+        "fetched_at": summary.when(at),
+        "unreadable": False,
+        "windows": [
+            {"window": "five_hour", "used_percent": used, "resets_at": summary.when(resets)},
+            {"window": "seven_day", "used_percent": used / 2, "resets_at": summary.when(resets + 50 * H)},
+        ],
+    }
+    return reading, {"usable": usable, "binding": None if usable else "five_hour", "release": None}
+
+
+def _database_rows(rows: list[Row], since: int, step: int, steps: int, seed: int) -> list[tuple[Any, ...]]:
+    """The rows `history.own_rows` gives for `rows`: a sample every few steps of each record, oldest first."""
+    chosen = random.Random(seed)
+    found = []
+    for item in rows:
+        for at in range(since + chosen.randrange(0, step), since + steps * step, step * chosen.randrange(1, 4)):
+            resets = at + chosen.randrange(1, 6) * step
+            reading, state = _stored(at, chosen.uniform(0, 100), resets, chosen.random() > 0.2)
+            found.append((item.key, summary.EPOCH + timedelta(milliseconds=at), reading, state, state))
+    return found
+
+
+def test_the_course_from_the_database_rows_is_the_one_from_the_samples() -> None:
+    rows = [row(f"0193002d-0000-7000-8000-{index:012d}") for index in range(12)]
+    step = 1800
+    since = NOW - 30 * step * 1000
+    database = _database_rows(rows, since, step * 1000, 30, 5)
+    files = [[("seat-a", summary.EPOCH + timedelta(milliseconds=since + H), entry("seat-a"))]]
+    now = summary.EPOCH + timedelta(milliseconds=NOW)
+    query = summary.checked({"since": summary.when(since) or "", "step": str(step)}, now)
+    assert query.span is not None
+    # the samples as the hub built them before, inside the read: each time formatted and parsed again
+    records: dict[str, list[RecordSample]] = {}
+    for record, at, reading, state, fable in database:
+        sample = RecordSample(
+            summary.ms_of(parse_time(summary.when(summary.ms_of(at)) or "")),
+            Reading(
+                summary.ms_of(parse_time(reading["fetched_at"])),
+                bool(reading["unreadable"]),
+                tuple(summary._windows(reading["windows"])),
+            ),
+            summary._usage(state, fable=False),
+            summary._usage(fable, fable=True),
+        )
+        records.setdefault(record, []).append(sample)
+    per_org = [history.operator_grouped(found, query.span.until) for found in files]
+    course = Course(records, summary._file_samples(per_org, summary.ms_of(query.span.since), step * 1000))
+    from_rows = summary.compute(summary.Inputs(rows, None, database, files), query, now)
+    assert from_rows == summary.compute(summary.Inputs(rows, course), query, now)
+    assert any(value is not None for value in from_rows["general"]["history"]["lines"][0]["values"])
+    # without the rows of a course: none, as without a span
+    assert summary.compute(summary.Inputs(rows, None), query, now)["general"]["history"] is None
+
+
+@pytest.mark.timing  # it bounds a whole read of 200 subscriptions over 90 days from the database's rows
+def test_the_summary_of_200_subscriptions_over_90_days_from_the_database_rows_takes_little_time() -> None:
+    rows = [row(f"0193002d-0000-7000-8000-{index:012d}") for index in range(MAX_SUBSCRIPTIONS)]
+    step = 21_600
+    since = NOW - 361 * step * 1000
+    # a sample of every subscription in every step: 72 200 rows
+    database = []
+    for item in rows:
+        for at in range(since, NOW, step * 1000):
+            reading, state = _stored(at, 40, at + 5 * H)
+            database.append((item.key, summary.EPOCH + timedelta(milliseconds=at), reading, state, state))
+    now = summary.EPOCH + timedelta(milliseconds=NOW)
+    query = summary.checked(
+        {"since": summary.when(since) or "", "step": str(step), "ahead": str(90 * 86_400)}, now
+    )
+    started = time.perf_counter()
+    found = summary.compute(summary.Inputs(rows, None, database, []), query, now)
+    elapsed = time.perf_counter() - started
+    assert len(found["general"]["history"]["x"]) == 361
+    assert elapsed < 2.5
+
+
 def test_a_token_file_stored_without_a_fable_part_counts_without_one() -> None:
     """A sample an older hub stored has no Fable part (`fable_floor` leaves it as it is): no state and no window for
     Fable, as the page counted it, never an error."""
@@ -756,16 +836,10 @@ def test_a_token_file_stored_without_a_fable_part_counts_without_one() -> None:
 def test_the_samples_of_the_hub_as_the_course_reads_them() -> None:
     reading = {"fetched_at": "2026-11-21T11:00:00.000Z", "unreadable": False, "windows": []}
     state = {"usable": False, "binding": "weekly:Fable", "release": None}
-    records = summary._record_samples(
-        [
-            {
-                "id": ID,
-                "samples": [
-                    {"at": "2026-11-21T11:00:00.000Z", "reading": reading, "state": state, "fable_state": state}
-                ],
-            }
-        ]
-    )
+    at = parse_time("2026-11-21T11:00:00.000Z")
+    records = summary._record_rows([(UUID(ID), at, reading, state, state)])
+    assert records[ID][0].at == summary.ms_of(at)
+    assert records[ID][0].reading.at == summary.ms_text("2026-11-21T11:00:00.000Z")
     assert records[ID][0].usage.binding is None
     assert records[ID][0].fable_usage.binding == "weekly:Fable"
     since, step = NOW - H, 1_800_000

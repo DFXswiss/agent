@@ -66,6 +66,7 @@ from bisect import bisect_left
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from functools import lru_cache
 from typing import Any
 from uuid import UUID
 
@@ -112,8 +113,15 @@ def ms_of(moment: datetime) -> int:
     return (moment - EPOCH) // timedelta(milliseconds=1)
 
 
+@lru_cache(maxsize=65_536)
+def ms_text(text: str) -> int:
+    """Unix ms of a time text, remembered: the samples of a course repeat their times (the resets of the windows, the
+    reading of a record in every step it is newest in)."""
+    return ms_of(parse_time(text))
+
+
 def ms(text: str | None) -> int | None:
-    return None if text is None else ms_of(parse_time(text))
+    return None if text is None else ms_text(text)
 
 
 def when(at: int | None) -> str | None:
@@ -923,24 +931,24 @@ def course_charts(
     }
 
 
-def _record_samples(items: list[dict[str, Any]]) -> dict[str, list[RecordSample]]:
-    """Per own record its samples, oldest first (each with its reading and both states: the hub stores them so)."""
-    return {
-        item["id"]: [
-            RecordSample(
-                ms_of(parse_time(sample["at"])),
-                Reading(
-                    ms_of(parse_time(sample["reading"]["fetched_at"])),
-                    bool(sample["reading"]["unreadable"]),
-                    tuple(_windows(sample["reading"]["windows"])),
-                ),
-                _usage(sample["state"], fable=False),
-                _usage(sample["fable_state"], fable=True),
-            )
-            for sample in item["samples"]
-        ]
-        for item in items
-    }
+def _record_rows(rows: Iterable[tuple[Any, ...]]) -> dict[str, list[RecordSample]]:
+    """Per own record its samples from the rows of `history.own_rows` (its sample before the span first, then oldest
+    first), each with its reading and both states; the time of a sample is the database's, never formatted and parsed
+    again."""
+    found: dict[str, list[RecordSample]] = {}
+    for record, at, reading, state, fable in rows:
+        found.setdefault(str(record), []).append(_record_sample(ms_of(at), reading, state, fable))
+    return found
+
+
+def _record_sample(at: int, reading: dict[str, Any], state: dict[str, Any], fable: dict[str, Any]) -> RecordSample:
+    """One sample of a record: its reading and both states as the hub stores them."""
+    return RecordSample(
+        at,
+        Reading(ms_text(reading["fetched_at"]), bool(reading["unreadable"]), tuple(_windows(reading["windows"]))),
+        _usage(state, fable=False),
+        _usage(fable, fable=True),
+    )
 
 
 def _read_order(sample: FileSample) -> tuple[int, int]:
@@ -1144,32 +1152,45 @@ def variant(
 
 @dataclass(frozen=True)
 class Inputs:
-    """What the figures are computed from, read in one transaction (`read`)."""
+    """What the figures are computed from, read in one transaction (`read`): the rows and, with a span, the course -
+    as the samples themselves (`course`) or as the database's rows of them (`own`: `history.own_rows`, `files`: per
+    organization `history.operator_rows`), which `compute` turns into samples outside the transaction."""
 
     rows: list[Row]
     course: Course | None
+    own: list[tuple[Any, ...]] | None = None
+    files: list[list[tuple[Any, ...]]] | None = None
 
 
 def read(connection: Connection, user: UUID, query: Query, platform: PlatformState | None, now: datetime) -> Inputs:
-    """The rows and, with a span, the samples of the course (module docstring): the reads of the answer, nothing
-    computed yet (`compute` runs outside the transaction)."""
+    """The rows and, with a span, the rows of the samples of the course (module docstring): the reads of the answer,
+    nothing computed yet (`compute` runs outside the transaction, and builds the samples there too: at 200
+    subscriptions over 90 days they are 72 000)."""
     orgs = _granted(connection, user, platform)
     rows = subscription_rows(_records(connection, user, query, now), _files(connection, orgs, now))
     if query.span is None:
         return Inputs(rows, None)
     span = query.span
-    records = _record_samples(history.own_samples(connection, user, span))
-    per_org = (history.operator_samples(connection, org, span) for org in orgs)
-    return Inputs(rows, Course(records, _file_samples(per_org, ms_of(span.since), span.step * 1000)))
+    files = [history.operator_rows(connection, org, span) for org in orgs]
+    return Inputs(rows, None, history.own_rows(connection, user, span), files)
+
+
+def course_of(inputs: Inputs, span: history.Query) -> Course | None:
+    """The samples of the course: as read, or built from the database's rows (`Inputs`)."""
+    if inputs.course is not None or inputs.own is None:
+        return inputs.course
+    per_org = (history.operator_grouped(rows, span.until) for rows in inputs.files or ())
+    return Course(_record_rows(inputs.own), _file_samples(per_org, ms_of(span.since), span.step * 1000))
 
 
 def compute(inputs: Inputs, query: Query, now: datetime) -> dict[str, Any]:
     """`GET /v1/me/subscriptions/summary` from what `read` read (module docstring)."""
     rows, at = inputs.rows, ms_of(now)
     charts: dict[bool, dict[str, Any] | None] = {False: None, True: None}
-    if inputs.course is not None and query.span is not None:
+    course = None if query.span is None else course_of(inputs, query.span)
+    if course is not None and query.span is not None:
         countable = [row for row in rows if not unverifiable(row)]
-        charts = {**course_charts(inputs.course, countable, lines_of(rows, at), query.span, at)}
+        charts = {**course_charts(course, countable, lines_of(rows, at), query.span, at)}
     return {
         "at": when(at),
         "general": variant(rows, False, at, charts[False], query.ahead),

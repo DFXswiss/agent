@@ -239,15 +239,21 @@ def _params(query: Query, **more: Any) -> dict[str, Any]:
     return {"since": query.since, "until": query.until, "step": query.step, "sample": SAMPLE_SECONDS, **more}
 
 
+def own_rows(connection: Connection, user: UUID, query: Query) -> list[tuple[Any, ...]]:
+    """The rows of the caller's own samples in the span as the database gives them (`(record, at, reading, state,
+    fable_state)`, per record its sample before the span first, then oldest first): the read alone, so a transaction
+    holds no work of turning them into anything (`own_samples`, `agent_hub.subscriptions.summary.read`)."""
+    params = _params(query, user=user)
+    return [row for statement in (OWN_BEFORE, OWN_SAMPLES) for row in connection.execute(statement, params)]
+
+
 def own_samples(connection: Connection, user: UUID, query: Query) -> list[dict[str, Any]]:
     """The samples of the caller's own records in the span (module docstring): `[{id, samples: [{at, reading, state,
     fable_state}]}]`."""
     found: dict[str, list[dict[str, Any]]] = {}
-    params = _params(query, user=user)
-    for statement in (OWN_BEFORE, OWN_SAMPLES):
-        for record, at, reading, state, fable in connection.execute(statement, params):
-            sample = {"at": format_time(at), "reading": reading, "state": state, "fable_state": fable}
-            found.setdefault(str(record), []).append(sample)
+    for record, at, reading, state, fable in own_rows(connection, user, query):
+        sample = {"at": format_time(at), "reading": reading, "state": state, "fable_state": fable}
+        found.setdefault(str(record), []).append(sample)
     return [{"id": record, "samples": found[record]} for record in sorted(found)]
 
 
@@ -276,13 +282,23 @@ def _not_earlier(reset: str | None, other: str | None) -> bool:
     return reset is None or (other is not None and parse_time(reset) >= parse_time(other))
 
 
+def operator_rows(connection: Connection, org: UUID, query: Query) -> list[tuple[Any, ...]]:
+    """The rows of an organization's token-file samples in the span as the database gives them (`(label, at, entry)`):
+    the read alone (`operator_grouped` turns them into samples, outside the transaction)."""
+    params = _params(query, org=org)
+    return [row for statement in (OPERATOR_BEFORE, OPERATOR_SAMPLES) for row in connection.execute(statement, params)]
+
+
+def operator_grouped(rows: list[tuple[Any, ...]], until: datetime) -> list[dict[str, Any]]:
+    """The samples of `operator_rows` per label (module docstring): `[{label, samples: [{at, entry, later?}]}]`."""
+    found: dict[str, list[dict[str, Any]]] = {}
+    for label, at, entry in rows:
+        # `file_sample`: today's entry from the snapshot entry, or an older stored entry lifted by `fable_floor`
+        found.setdefault(str(label), []).append(file_sample(at, entry, until))
+    return [{"label": label, "samples": found[label]} for label in sorted(found)]
+
+
 def operator_samples(connection: Connection, org: UUID, query: Query) -> list[dict[str, Any]]:
     """The samples of an organization's token files in the span (module docstring): `[{label, samples: [{at, entry,
     later?}]}]`."""
-    found: dict[str, list[dict[str, Any]]] = {}
-    params = _params(query, org=org)
-    for statement in (OPERATOR_BEFORE, OPERATOR_SAMPLES):
-        for label, at, entry in connection.execute(statement, params):
-            # `file_sample`: today's entry from the snapshot entry, or an older stored entry lifted by `fable_floor`
-            found.setdefault(str(label), []).append(file_sample(at, entry, query.until))
-    return [{"label": label, "samples": found[label]} for label in sorted(found)]
+    return operator_grouped(operator_rows(connection, org, query), query.until)

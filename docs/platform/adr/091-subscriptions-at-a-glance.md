@@ -85,8 +85,8 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
      5 hours 0 % and week 100 % total 0 %, not 25 %); one only to look at (use "measure only": no own sessions, no pool,
      no organization) is shown but not counted.
    - **Only to look at** (2026-11-30: "sollen auch erfasst und im dashboard mit restkontingent angezeigt werden, aber
-     sie sollen nicht genutzt werden können. nur view only"; `viewOnly`): such a subscription is listed with its one
-     figure, its windows and their resets, marked "view only" in place of "usable" or "not usable" and never red; no
+     sie sollen nicht genutzt werden können. nur view only"; the hub's category `view` of the summary, §3e: no row in
+     `hub.subscription_use`): such a subscription is listed with its one figure, its windows and their resets, marked "view only" in place of "usable" or "not usable" and never red; no
      session uses it (the runner binds only what the sealed use allows, ADR-090 §3). It counts in none of the provider's
      totals: not in the net free, not in "usable now: X of N" (neither X nor N), not among the unreadable ones, not in
      the next release; the line names them apart ("2 view only"), and a provider with only such subscriptions shows no

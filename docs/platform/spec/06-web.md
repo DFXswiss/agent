@@ -418,8 +418,8 @@ overview with the list of its chosen tile, the composer, the subscriptions.
      total 0 %); unreadable subscriptions are left out, and those that need their owner are named with their number
      ("action needed: 1") –, "usable now: X
      of N" and, when one waits for a known one, the next release ("next release 14:05 (in 1 h 30 min)"). A
-     subscription only to look at (`viewOnly`: no own sessions, no pool, no organization) counts in none of these: not
-     in the net free, not in X or N, not among the unreadable ones, not in the next release; the line names them apart
+     subscription only to look at (the hub's category `view`: no own sessions, no pool, no organization) counts in
+     none of these: not in the net free, not in X or N, not among the unreadable ones, not in the next release; the line names them apart
      ("2 view only"), and a provider with only such subscriptions shows no "usable now". A subscription whose record
      does not verify (`unverifiable`, ADR-082 §9.14) counts in none of these either – it has no hub state and no need
      in the browser – and the line names them apart ("1 not verifiable"); one the browser only cannot load now (the hub
@@ -462,8 +462,8 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   the own subscription first, then by name –, "least free" – by the net free figure, none last – and "usable again" –
   usable now first, then the soonest usable again; the two orders by a figure are the hub's `orders`).
   The page shows every subscription once (§12.3b, 2026-12-02), in two categories by its use alone – "DFX Workspace"
-  (own sessions, the pool or organizations) and "View only" (`viewOnly`, "Nur Ansicht") –, each with its own first
-  level: its count, its "net x% free" (a subscription only to look at never counts in that of DFX Workspace nor in
+  (own sessions, the pool or organizations) and "View only" (the hub's category `view`, "Nur Ansicht") –, each with
+  its own first level: its count, its "net x% free" (a subscription only to look at never counts in that of DFX Workspace nor in
   "usable now"; that of "View only" is the mean of its own figures, without "usable now"), "action needed", the next
   release and the old mark; a category with one provider names it in its line and lists its subscriptions directly,
   one with several lists a provider line each. The third level of the page adds what the former table showed and the
