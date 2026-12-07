@@ -583,6 +583,43 @@ def test_a_row_of_a_member_of_two_orgs_deleted_without_audit_refuses_the_restore
     assert table_rows(target, "push_subscription") == []
 
 
+def test_a_response_of_a_member_of_two_orgs_deleted_without_audit_refuses_the_restore(
+    estate: Estate, target: HubDatabase
+) -> None:
+    """`device_response` is selected through a subquery on the requests (`_selected_by`): the response to a request
+    of a user of both orgs is in both files; removed between the exports without an audit row, it is missing only from
+    the newer file, so the restore refuses in either order, and a restore of one state keeps no such response."""
+    scene = estate.scene
+    scene.world.join(scene.draft, scene.stranger)
+    request = UUID(int=secrets.randbits(128))
+    now = estate.hub.clock()
+    with estate.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "INSERT INTO hub.device_request (id, user_id, device_id, kind, state, envelope, created_at, expires_at)"
+            " VALUES (%s, %s, %s, 'github.connect', 'answered', 'envelope', %s, %s + interval '15 minutes')",
+            (request, UUID(str(scene.stranger.id)), UUID(str(scene.device.id)), now, now),
+        )
+        connection.execute(
+            "INSERT INTO hub.device_response (request_id, seq, envelope, created_at) VALUES (%s, 1, 'reply', %s)",
+            (request, now),
+        )
+    first = estate.export()
+    estate.hub.clock.advance(60)
+    with estate.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("DELETE FROM hub.device_response WHERE request_id = %s", (request,))
+    second = estate.export(estate.other_org)
+    assert _same_heads(first, second)
+    assert _holds(first, "device_response", "request_id", request)
+    assert not _holds(second, "device_response", "request_id", request)
+    assert _holds(second, "device_request", "id", request)
+    assert run(target, [first, second]) == "failed conflict"
+    assert run(target, [second, first]) == "failed conflict"
+    assert table_rows(target, "device_response") == []
+    assert run(target, [second, estate.export()]).startswith("restored ")
+    with target.admin() as admin:
+        assert admin.execute("SELECT 1 FROM hub.device_response WHERE request_id = %s", (request,)).fetchall() == []
+
+
 def test_a_row_of_a_member_of_one_org_deleted_without_audit_has_the_state_of_its_file(
     estate: Estate, target: HubDatabase
 ) -> None:
