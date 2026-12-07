@@ -33,6 +33,7 @@ import {
   wrapCredentialKey,
   writableWorkgroups,
 } from '../../../src/core/tasks/send';
+import { record as attentionRecord } from '../attention/rows';
 import { candidate, sessionRow, taskRow, type TaskWorld, taskWorld } from './world';
 
 const WG_PATH = (t: TaskWorld) => `GET /v1/workgroups/${t.wg}`;
@@ -568,18 +569,8 @@ describe('loadTask', () => {
     const t = await taskWorld();
     const task = taskRow(t).task_id;
     const served = { at: '2026-11-24T13:05:00.000Z', cause: 'exhausted' };
-    const record = (seq: number) => ({
-      task_id: task,
-      category: 'working',
-      reason: 'working',
-      ref_kind: null,
-      ref_id: null,
-      since: '2026-11-21T12:00:00.000Z',
-      seq,
-      subagents_total: 0,
-      subagents_active: 0,
-      updated_at: '2026-11-21T12:00:00.000Z',
-    });
+    const record = (seq: number) =>
+      attentionRecord(task, { category: 'working', reason: 'working', ref_kind: null, ref_id: null, seq });
     let answer: Record<string, unknown> = { model_switch: served, attention: record(2) };
     t.client.on(`GET /v1/tasks/${task}`, () => ({ task: taskRow(t), sessions: [], transitions: [], ...answer }));
     await loadTask(t.context, task);
