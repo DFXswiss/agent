@@ -12,8 +12,9 @@ follow from the hub being the receiver, not a reader:
 - reader cases run with the hub's own checks as well (E5 at receipt, E6, E7); a reader-valid event whose epoch is not
   current, or whose session is not placed on its device, is refused by the hub - the table `READER_VALID_AT_HUB` holds
   the hub's answer for every reader-valid case;
-- a task-bound event (`prompt`, `task.meta`, `task.agent_name`) names a task of its workgroup at the hub (check 7 of
-  `agent_hub.events.store`), so the reader-valid cases of these kinds are seeded with that task row.
+- a task-bound event (`TASK_KINDS`: `prompt`, `task.meta`, `task.fields`, `task.agent_name`) names a task of its
+  workgroup at the hub (check 7 of `agent_hub.events.store`), so the reader-valid cases of these kinds are seeded with
+  that task row.
 """
 
 from __future__ import annotations

@@ -4,7 +4,7 @@
 write access and a member `reader` with read access to the workgroup `wg`, an org device `device` assigned to `wg`,
 a second org device `other_device` (assigned to `wg` as well) and a `stranger` (a registered user of another org).
 `task`/`session` rows (the tasks area's tables) let device-authored session events pass E7, and a `task` row lets a
-task-bound event (`prompt`, `task.meta`, `task.agent_name`) name its task.
+task-bound event (`TASK_KINDS`: `prompt`, `task.meta`, `task.fields`, `task.agent_name`) name its task.
 """
 
 from __future__ import annotations
