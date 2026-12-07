@@ -25,6 +25,14 @@ What the code does today:
    free RAM. Open pull request #626 (ADR-626) replaces that order with
    the CPU load relative to the bound plus a headroom step and counts the starts in flight. Either way a *new* task
    does not go to the busy device while another one has room.
+
+   *Amended by [ADR-626](626-placement-follows-cpu-load.md): the last resort and a device catching up still go
+   last (the first two keys, as before), then a device over its CPU bound with its starts in flight (`Candidate.cpu_over`), then a
+   device short of memory (`Capacity.memory_short`, the memory reasons of `Capacity.reasons`), then the CPU headroom
+   step and the RAM step. "Busy" in this ADR's terms (section 1) is `cpu_over` or `Capacity.memory_short`, and a new
+   task avoids a busy device only among the devices that are not the last resort and not catching up: when the only
+   other device with room is one of those, the busy device still takes it. The steps of ADR-626 are measured from the
+   best device, not from the bound.*
 2. **Everything else of a task stays where its main session is.**
    - A subagent is created on its parent's device (`agent_hub/operations/children.py`: `parent.device_id`).
    - A follow-up prompt goes to the task's current main session (`agent_hub/sessions/prompts.py`, routing), on the

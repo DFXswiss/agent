@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/monitoring-series.request.json",
   "title": "GET /v1/monitoring/series request",
-  "description": "query parameters",
+  "description": "query parameters: entity_kind, entity_id, metric and either range (the hub answers the window of that range) or all of from, to and step; anything else is 400 request_invalid with the pointer of the parameter (agent_hub.monitoring.read.parse_series)",
   "type": "object",
   "properties": {
     "entity_kind": {
@@ -40,7 +40,21 @@
         "uptime_seconds",
         "reachable",
         "free_vm_slots",
-        "free_mem_bytes"
+        "free_mem_bytes",
+        "net_rx_rate",
+        "net_tx_rate"
+      ]
+    },
+    "range": {
+      "type": "string",
+      "enum": [
+        "15m",
+        "1h",
+        "6h",
+        "24h",
+        "7d",
+        "30d",
+        "90d"
       ]
     },
     "from": {
@@ -54,13 +68,43 @@
       "pattern": "^(1[5-9]|[2-9][0-9]|[1-9][0-9]{2,6})$"
     }
   },
-  "required": [
-    "entity_kind",
-    "entity_id",
-    "metric",
-    "from",
-    "to",
-    "step"
+  "oneOf": [
+    {
+      "description": "a range: the hub answers its window (the parameters are checked by the properties above)",
+      "properties": {
+        "entity_kind": {},
+        "entity_id": {},
+        "metric": {},
+        "range": {}
+      },
+      "required": [
+        "entity_kind",
+        "entity_id",
+        "metric",
+        "range"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "description": "an explicit window: all of from, to and step (the parameters are checked by the properties above)",
+      "properties": {
+        "entity_kind": {},
+        "entity_id": {},
+        "metric": {},
+        "from": {},
+        "to": {},
+        "step": {}
+      },
+      "required": [
+        "entity_kind",
+        "entity_id",
+        "metric",
+        "from",
+        "to",
+        "step"
+      ],
+      "additionalProperties": false
+    }
   ],
   "additionalProperties": false
 }

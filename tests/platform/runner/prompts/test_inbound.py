@@ -2,7 +2,8 @@
 04-crypto.md section 6.4, 03-api.md sections 6.1 and 10).
 
 Prompt events are sealed with the reference builders and served by the rig's hub; the real inbox verifies them
-(E1-E5, author `wg:write` at `lh`) and hands them to the consumer of the prompt area. A forged, unauthorised,
+(E1-E5, author `wg:write` at `lh`) and hands them to the consumer of the prompt area, which checks the author's right
+again in the verified head. A forged, unauthorised,
 misaddressed, misrouted, stale or replayed prompt is never sent to the guest and is audited
 `runner.inbound_rejected`.
 """
@@ -19,7 +20,7 @@ from agent_runner.inbox.dispatch import VerifiedEvent
 from agent_runner.prompts import consumers, queue, verify
 from agent_runner.prompts.deliver import HOLD_S
 
-from ..reconcile.rig import Rig
+from ..reconcile.rig import CERT_SEQ, DEVICE, Rig, pid, prompt, standard_world, wrap_for
 from ..sessions.kit import ORG, TASK, WG, session_id
 from .kit import add_prompt, pull, run, setup
 
@@ -110,6 +111,41 @@ def test_a_prompt_written_before_the_author_was_a_member_is_rejected(rig: Rig) -
         assert len(await pk.audit_codes()) == 2
 
     run(rig, body)
+
+
+def test_a_prompt_of_an_author_without_the_right_in_the_verified_head_is_kept_only_as_history(rig: Rig) -> None:
+    """A prompt naming an `lh` at which its author could still write is refused when the author is removed or only
+    reads the workgroup in the verified head: it never reaches the guest, while the read projection keeps it."""
+    world = standard_world()
+    spec = world.orgs[ORG]
+    two = pid("a/wg/two")
+    spec.log.add("wg_create", "alice", wg=two, epoch=1)  # 5
+    spec.log.invite_user("alice", "carol", wgs={two: "write"})  # 6
+    spec.log.accept("carol")  # 7
+    spec.log.add("device_assign", "alice", device=pid(DEVICE), wg=two, platform_seq=CERT_SEQ)  # 8
+    spec.log.add("grant", "alice", subject=pid("carol"), wg=two, access="read")  # 9
+    spec.log.add("remove", "alice", subject=pid("bob"))  # 10
+    spec.log.add("rotate", "alice", scope="wg", scope_id=WG, epoch=2)  # 11
+    world.wraps += [wrap_for("alice", "wg", WG, 2), wrap_for("alice", "wg", two, 1)]
+    world.add_event(two, 1, prompt(spec, "carol", label="reader", scope_id=two, lh=8))
+    reader = pid("event/a/reader")
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        sid = await pk.add_session()
+        removed = add_prompt(env, 1, "removed", author="bob", lh=3)  # bob writes the default workgroup at 3
+        await pull(env)
+        async with env.pool.connection() as conn:
+            assert await queue.event(conn, removed) is None
+            assert await queue.event(conn, reader) is None
+        history = await env.rows("SELECT event_id::text FROM runner.read_event WHERE kind = 'prompt'")
+        assert sorted(str(row[0]) for row in history) == sorted([removed, reader])
+        await pk.route(sid, 1, removed)
+        await pk.deliverer.advance(sid)
+        assert pk.guest.sent() == []
+        assert await pk.audit_codes() == ["author_not_writer", "author_not_writer", "prompt_unverified"]
+
+    run(rig, body, world)
 
 
 def test_a_prompt_that_addresses_a_session_is_refused(rig: Rig) -> None:
@@ -324,3 +360,39 @@ def test_after_a_wipe_an_older_prompt_left_out_of_the_delivered_list_is_not_repl
         assert await pk.audit_codes() == ["prompt_stale"]
 
     run(rig, body)
+
+
+@pytest.mark.parametrize("adopted_first", [True, False])
+def test_after_a_wipe_a_delivered_prompt_of_a_removed_author_still_makes_an_older_one_stale(
+    rig: Rig, adopted_first: bool
+) -> None:
+    """The delivered prompt is not kept for delivery again (its author was removed since), but its adopted row gets
+    its task and place, whether the hub's delivered list or the pull comes first."""
+    world = standard_world()
+    spec = world.orgs[ORG]
+    spec.log.add("remove", "alice", subject=pid("bob"))  # 5
+    spec.log.add("rotate", "alice", scope="wg", scope_id=WG, epoch=2)  # 6
+    world.wraps.append(wrap_for("alice", "wg", WG, 2))
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        sid = await pk.add_session()
+        p3 = add_prompt(env, 3, "p3")
+        p5 = add_prompt(env, 5, "p5", author="bob", lh=3)  # bob writes the default workgroup at 3
+        delivered = {"pending_prompts": [], "delivered_prompt_event_ids": {sid: [p5]}}
+        if adopted_first:
+            await pk.deliverer.apply_desired(delivered)
+            await pull(env)
+        else:
+            await pull(env)
+            await pk.deliverer.apply_desired(delivered)
+        async with env.pool.connection() as conn:
+            assert await queue.event(conn, p5) is None
+        assert ((await pk.row(p5)).task_id, (await pk.row(p5)).scope_seq) == (TASK, 5)
+        await pk.route(sid, 3, p3)
+        await pk.deliverer.advance(sid)
+        assert pk.guest.sent() == []
+        assert (await pk.row(p3)).state == "refused"
+        assert await pk.audit_codes() == ["author_not_writer", "prompt_stale"]
+
+    run(rig, body, world)

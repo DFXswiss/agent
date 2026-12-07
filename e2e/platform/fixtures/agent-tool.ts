@@ -80,15 +80,14 @@ export async function agentState(
 }
 
 /**
- * Pairs the agent of `home` with the account signed in on `page` (passkey gesture on `/connect`); `replaces`: the
- * account has a main orchestrator, which the page names and the user confirms to replace.
+ * Pairs the agent of `home` with the account signed in on `page` (passkey gesture on `/connect`). The page never asks
+ * to replace another orchestrator: a new one is added next to the account's others (ADR-432).
  */
 export async function pairAgent(
   orchestrator: Orchestrator,
   page: Page,
   hubOrigin: string,
   home: string,
-  replaces = false,
 ): Promise<Record<string, unknown>> {
   // the tool's anonymous requests (config, pairing) and the page's (config, ceremony)
   await anonymousBudget(2 * COST.lookup + COST.page + COST.signIn);
@@ -111,10 +110,7 @@ export async function pairAgent(
   await page.goto(redirect!);
   await expect(page.getByTestId('connect.request')).toBeVisible({ timeout: 30_000 });
   await page.getByTestId('connect.confirm').click();
-  if (replaces) {
-    await expect(page.getByTestId('connect.replace')).toBeVisible({ timeout: 30_000 });
-    await page.getByTestId('connect.replace.confirm').click();
-  }
+  await expect(page.getByTestId('connect.replace')).toHaveCount(0);
   const run = await finished(orchestrator, id, 60_000);
   expect(run.rc, `agent-platform pair: ${run.stderr_tail}`).toBe(0);
   // the tool's listener answers with `303 /settings?agent=connected`; that new document holds no session, so the

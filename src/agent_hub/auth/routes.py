@@ -15,7 +15,7 @@ from starlette.requests import Request
 from agent_hub.auth import jobs, login, passkeys_manage, recovery, register, sessions
 from agent_hub.auth.fields import Empty
 from agent_hub.http.context import Context, CurrentPrincipal
-from agent_hub.http.pipeline import source_address
+from agent_hub.http.pipeline import limit_source
 from agent_hub.http.routing import HubRouter
 
 router = HubRouter()
@@ -64,7 +64,7 @@ def recovery_limit(request: Request) -> recovery.SourceLimit:
 
 @router.post("/v1/recovery/begin", auth="anon", right="anon")
 async def recovery_begin(body: recovery.RecoveryBegin, context: Context, request: Request) -> dict[str, Any]:
-    source = source_address(request.scope)
+    source = limit_source(request.scope)
     return await asyncio.to_thread(recovery.begin, context, body, source, recovery_limit(request))
 
 

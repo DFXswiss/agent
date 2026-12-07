@@ -12,9 +12,10 @@ import pytest
 from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
+from agent_hub.auth import recovery
 from agent_hub.config import ConfigError, load_config
 from agent_hub.http.forwarded import client_address
-from agent_hub.http.pipeline import source_address
+from agent_hub.http.pipeline import limit_source, source_address
 from tests.platform.hub.conftest import HubHarness, hub_environ
 
 PROXIES = (ip_network("127.0.0.1/32"), ip_network("192.0.2.0/25"), ip_network("::1/128"))
@@ -91,6 +92,21 @@ def test_source_address_outside_the_pipeline() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("client", "resolved", "expected"),
+    [
+        (("192.0.2.1", 1), None, "192.0.2.1"),
+        (("192.0.2.1", 1), "2001:db8:28:2::17", "2001:db8:28:2::/64"),
+        (("2001:db8::5", 1), None, "2001:db8::/64"),
+        (("192.0.2.1", 1), "::ffff:198.51.100.1", "198.51.100.1"),
+        (None, None, "unknown"),
+    ],
+)
+def test_the_limit_source(client: tuple[str, int] | None, resolved: str | None, expected: str) -> None:
+    scope = {"type": "http", "client": client} | ({} if resolved is None else {"agent_hub.source": resolved})
+    assert limit_source(scope) == expected
+
+
 def test_configuration() -> None:
     config = load_config(hub_environ())
     assert (config.trusted_proxies, config.forwarded_header) == ((), "x-forwarded-for")
@@ -157,6 +173,44 @@ def test_behind_a_trusted_proxy_each_client_has_its_own_bucket(
     assert proxy.get("/v1/health", headers={"x-forwarded-for": "198.51.100.1"}).status_code == 429
     assert proxy.get("/v1/health", headers={"x-forwarded-for": "198.51.100.2"}).status_code == 200
     assert proxy.get("/v1/health").status_code == 200
+
+
+def test_an_ipv6_client_is_limited_by_its_64_network(hub: HubHarness, monkeypatch: pytest.MonkeyPatch) -> None:
+    trust(hub, monkeypatch)
+    proxy = peer(hub, "127.0.0.1")
+    for number in range(1, 31):
+        assert proxy.get("/v1/health", headers={"x-forwarded-for": f"2001:db8:28:2::{number:x}"}).status_code == 200
+    assert proxy.get("/v1/health", headers={"x-forwarded-for": "2001:db8:28:2:ffff::1"}).status_code == 429
+    assert proxy.get("/v1/health", headers={"x-forwarded-for": "2001:db8:28:3::1"}).status_code == 200
+
+
+def test_failed_signatures_of_one_64_network_share_a_bucket(hub: HubHarness, monkeypatch: pytest.MonkeyPatch) -> None:
+    trust(hub, monkeypatch)
+    proxy = peer(hub, "127.0.0.1")
+    impostor = hub.keys.session()
+    signed = {"Agent-Key": impostor.key_id, "Agent-Time": "2026-11-21T12:00:00Z", "Agent-Nonce": "A" * 22}
+    signed["Agent-Signature"] = "A" * 86
+    for number in range(1, 31):
+        forwarded = {**signed, "x-forwarded-for": f"2001:db8:28:4::{number:x}"}
+        assert proxy.get("/v1/health", headers=forwarded).status_code == 401
+    assert proxy.get("/v1/health", headers={**signed, "x-forwarded-for": "2001:db8:28:4::ff"}).status_code == 429
+    assert proxy.get("/v1/health", headers={**signed, "x-forwarded-for": "2001:db8:28:5::1"}).status_code == 401
+
+
+def test_recovery_begin_counts_an_ipv6_client_by_its_64_network(
+    hub: HubHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    trust(hub, monkeypatch)
+    monkeypatch.setattr(hub.app.state, "recovery_limit", recovery.SourceLimit(limit=2), raising=False)
+    proxy = peer(hub, "127.0.0.1")
+
+    def begin(address: str) -> int:
+        body = {"recovery_id": "A" * 22}
+        return int(proxy.post("/v1/recovery/begin", json=body, headers={"x-forwarded-for": address}).status_code)
+
+    assert [begin("2001:db8:28:6::1"), begin("2001:db8:28:6::2")] == [404, 404]
+    assert begin("2001:db8:28:6::3") == 429
+    assert begin("2001:db8:28:7::1") == 404
 
 
 def test_an_untrusted_peer_cannot_spoof_its_source(hub: HubHarness, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -23,7 +23,8 @@ from .hubfake import HubFake
 def platform_invite(hub: HubFake, *, registered: bool = False) -> tuple[str, str]:
     """A platform invitation known to the hub: its link and its code text."""
     code = secrets.token_bytes(16)
-    hub.invites[invite_format.invite_secrets(code).invite_id] = {"scope": "platform", "registered": registered}
+    found = invite_format.invite_secrets(code)
+    hub.invites[found.invite_id] = {"scope": "platform", "registered": registered, "pk_inv": found.pk_inv}
     text = invite_format.format_code(code)
     return f"{hub.origin}/invite#{text}", text
 

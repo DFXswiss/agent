@@ -19,6 +19,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from typing import Any
 
 from agent_guest import profiler
+from agent_runner import spawner
 
 SUDO = "/usr/bin/sudo"
 LIBEXEC = "/usr/local/libexec/agent-runner-profile"
@@ -39,8 +40,9 @@ def command(options: profiler.Options, wrapper: str = WRAPPER) -> list[str]:
 
 
 async def spawn(argv: Sequence[str]) -> Any:
-    return await asyncio.create_subprocess_exec(
-        *argv, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL
+    """The wrapper through `agent_runner.spawner` (`posix_spawn`, never a `fork` of the runner it profiles)."""
+    return await spawner.start(
+        argv, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL
     )
 
 

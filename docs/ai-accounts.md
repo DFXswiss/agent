@@ -1353,7 +1353,7 @@ or `_`, has at most 32 characters and is neither `first` nor `second`.
 
 | Key | Meaning |
 |---|---|
-| `display_name` | Provider name in A38 review records. Required for a driver with a `lane` section. |
+| `display_name` | Name of the driver in the coordinator's own records; an A38 review record publishes the provider `agent` and the review session instead (ADR-657). Required for a driver with a `lane` section. |
 | `home_env` | Environment variable that selects the account's `config_dir`. Required for a driver that an account names. |
 | `home_default_dir` | Optional `~/...` or absolute path of the CLI's own default profile; for that `config_dir` the role prefix leaves `home_env` unset. |
 | `credential_env` | Optional list of credential variables that every lane, pane and role prefix clears. It must not name any driver's `home_env`. |

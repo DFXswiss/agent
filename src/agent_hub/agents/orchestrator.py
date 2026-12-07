@@ -1,6 +1,7 @@
 """The main orchestrator on platform hardware (ADR-082 sections 6 and 9.6-9.9, 11-agent-access.md section 11).
 
-A running main session of the user becomes the user's main orchestrator. The flow at the hub:
+A running main session of the user becomes one of the user's orchestrators (ADR-432: next to the user's other
+agents, none is replaced). The flow at the hub:
 
 1. **Request** (`request`, `POST /v1/sessions/{id}/orchestrator`): only the browser session of the task owner (the
    route refuses an agent or a device with `403 forbidden`; another reader of the session gets `403 forbidden`, a
@@ -15,7 +16,7 @@ A running main session of the user becomes the user's main orchestrator. The flo
 3. **Approval**: the browser shows the pairing (`view`, `GET /v1/sessions/{id}/orchestrator`), checks `device_sig`
    and the keys against `fp`, runs the login ceremony tagged with the pairing and confirms with `POST /v1/me/agents`
    exactly like every pairing (`store.confirm` calls `check_confirm`: only the task owner, only while the session is
-   still allowed; the replacement of the previous main orchestrator of either form is the same).
+   still allowed; like every confirmation it revokes no other agent of the user).
 4. **Handover** (`store_handover`, `POST /v1/agent-pairings/{id}/orchestrator-handover`): the browser stores the
    handover sealed to the session's key with the owner's signature over it (`orchestrator_handover_text`), checked
    here under the owner's registered identity; the device is hinted and fetches it (`device_view`,

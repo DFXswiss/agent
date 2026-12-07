@@ -84,7 +84,7 @@ Devices do **not** default-pull every visible origin. The website still reads th
 ```
 
 - `events` — this device's own events after the cursor for **this** origin, gapless. Other origins are omitted.
-- `inbox` — row snapshots: each `activity` with `type=message` whose `payload.to_session` this device owns, plus the parent `session` snapshot for that activity's `session_id`.
+- `inbox` — row snapshots: each `activity` with `type=message` whose `payload.to_session` this device owns, plus the parent `session` snapshot for that activity's `session_id`. Only rows whose `github_login` is in `hub.visible(device login)` under the current `teams.yaml` (§6) are returned, so a message and its parent session drop out once a team change separates sender and recipient.
 - `pings` — person-ping row snapshots this login **sent or received** (not every team-visible ping).
 - `subscriptions` — replica snapshots that pass this device's stored matchers and are visible under §6 (`hub.visible`). Always present (empty list when none). Deduplicated by `(table, row_id)`.
 

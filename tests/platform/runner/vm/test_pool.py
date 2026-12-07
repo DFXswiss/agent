@@ -23,6 +23,7 @@ from agent_runner.config import POOL_SIZE
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.client import GuestClient, Health
 from agent_runner.guestlink.errors import GuestUnauthorized
+from agent_runner.spawner import SpawnRefused
 from agent_runner.vm import pool as pool_module
 from agent_runner.vm import records
 from agent_runner.vm.lifecycle import VmManager
@@ -309,6 +310,49 @@ def test_the_pool_is_one_vm_and_is_refilled_to_one(harness: Harness) -> None:
     assert sorted(row["state"] for row in harness.vms()) == ["pool", "running"]
 
 
+def test_the_pool_waits_while_no_core_is_free_for_a_session(harness: Harness) -> None:
+    """Release 44: the warm VM is filled by the sessions' CPU rule - never into a host where not even a session could
+    start (before it was not looked at the CPU at all, while sessions were refused)."""
+    harness.add_golden()
+
+    async def body(manager: VmManager) -> Any:
+        async def busy(kind: str = "session") -> bool:
+            return False
+
+        manager.env.admission.cpu_ok = busy  # type: ignore[method-assign]
+        return await manager.refill()
+
+    assert harness.run(body) == 0
+    assert harness.vms() == []
+
+
+def test_each_pool_clone_holds_its_boot_cores(harness: Harness) -> None:
+    """Review of Release 44: a pool clone boots like every other VM - the admission counts it (`booting`), and a second
+    clone of the same round starts only when the CPU still admits it with the first one booting."""
+    harness.add_golden()
+    harness.settings = VmSettings(**{**SETTINGS.__dict__, "pool_size": 3})
+    in_flight: list[int] = []
+
+    async def body(manager: VmManager) -> Any:
+        gate = manager.env.admission
+        original = manager.provisioner.create
+
+        async def one_core(kind: str = "session") -> bool:
+            return len(gate.starts) < 1  # room for the boot of one VM
+
+        async def create(*args: Any, **kwargs: Any) -> str:
+            in_flight.append(manager.pool.filling)
+            return await original(*args, **kwargs)
+
+        gate.cpu_ok = one_core  # type: ignore[method-assign]
+        manager.provisioner.create = create  # type: ignore[method-assign]
+        return await manager.refill(), len(gate.starts)
+
+    assert harness.run(body) == (1, 1)
+    assert in_flight == [1]
+    assert [row["state"] for row in harness.vms()] == ["pool"]
+
+
 def test_refill_fills_up_to_pool_size_two_in_parallel(harness: Harness) -> None:
     # A larger size than the runner ever uses (it is fixed at 1), only to see the two clones in flight.
     harness.add_golden()
@@ -538,6 +582,26 @@ def test_instance_dir_and_client(harness: Harness) -> None:
     assert code == "vm_instance_missing"
     assert path.endswith(os.path.join("sock", "agent-guest.sock"))
     assert is_client
+
+
+def test_a_refused_lookup_is_no_missing_instance(harness: Harness) -> None:
+    """A `limactl list` the starter refuses (`spawner.SpawnRefused`) is no absent instance: the start fails instead of
+    going ahead without `operator_root_params`, and the stale check does not answer "not stale"."""
+
+    class Refused:
+        def get(self, _name: str) -> Any:
+            raise SpawnRefused("descriptors_unreadable")
+
+    async def body(manager: VmManager) -> Any:
+        env = manager.env
+        env.lima = Refused()  # type: ignore[assignment]
+        name = f"{PREFIX}arp-ffffffff"
+        with pytest.raises(SpawnRefused):
+            await env.guest_params(name)
+        with pytest.raises(SpawnRefused):
+            await env.operator_root_stale(name)
+
+    harness.run(body)
 
 
 def test_destroy_of_a_missing_instance_is_fine(harness: Harness) -> None:

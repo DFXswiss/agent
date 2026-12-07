@@ -149,7 +149,7 @@ describe('operations and devices', () => {
       macs_assigned: 1,
       macs_erasing: 1,
     };
-    expect(capacityDetails(capacity)).toEqual([
+    expect(capacityDetails({ capacity, cpu_use: null })).toEqual([
       ['macs_total', 3],
       ['macs_free', 1],
       ['macs_assigned', 1],

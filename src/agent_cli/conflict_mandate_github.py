@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 import time
+from collections.abc import Iterable
 from typing import Any
 from urllib.parse import quote
 
@@ -15,6 +16,7 @@ from .coordinator_common import (
     redact,
     repository_push_permission,
 )
+from .driver_ids import without_driver_ids
 from .store import StoreError
 from . import object_ids
 
@@ -346,15 +348,20 @@ def post_comment_once(
     login: str,
     comment_id: int,
     body: str,
+    driver_ids: Iterable[str] = (),
 ) -> bool:
-    """Post a marked comment unless the worker already posted that marker."""
+    """Post a marked comment unless the worker already posted that marker.
+
+    The comment names none of ``driver_ids`` (ADR-657, ``driver_ids.without_driver_ids``).
+    """
     marker = result_marker(comment_id)
     if find_result_comment(runner, repo, number, login=login, marker=marker) is not None:
         return False
+    text = without_driver_ids(driver_ids, body)
     _post(
         runner,
         ["gh", "api", "-X", "POST", f"repos/{repo}/issues/{number}/comments",
-         "-f", f"body={marker}\n{redact(body, limit=8000)}"],
+         "-f", f"body={marker}\n{redact(text, limit=8000)}"],
         "comment failed",
     )
     return True

@@ -4,8 +4,8 @@ A running workgroup VM whose root file system has less than `VM_DISK_FREE_MIN_MI
 free takes no new session and no resume that may go elsewhere: the placement passes it over as `disk`
 (`runner.vm.placement … passed_over=<vm>:disk`, `runner.vm.session_room … disk=low`) and the runner logs `runner.alert
 vm_disk_low vm_id= wg_id= disk_free_mib= disk_total_mib= min_mib=`. What exists on that VM alone - a resumed subagent, a
-resume without a complete checkpoint - stays there (`stay=`, `runner.alert vm_placed_full`): moving it would lose its
-work. Its guest frees space by itself: an ended session whose final state the host holds leaves an hour after that,
+resume without a complete checkpoint - waits for it (`code=vm_full` with `stay=`, `runner.alert vm_full_wait`, ADR-364
+addendum 1): moving it would lose its work, and its sandbox could not start there. Its guest frees space by itself: an ended session whose final state the host holds leaves an hour after that,
 and while the disk is short already 15 minutes after it, oldest first (05-runner.md §6.3). The VM takes sessions again
 as soon as its free disk is above the minimum - no step is needed, and no cordon to lift.
 

@@ -18,6 +18,9 @@ Deployment behind the production name is part of the cutover plan ([CUTOVER.md](
 - **Update the hub before the runners.** A release may relax a limit the runners rely on; the hub of a release
   admits the runners of the release before it, not always the other way round. Example (ADR-048): runners that push
   every 100 ms meet `429` at a hub that still admits one push per 250 ms. Roll out the hub first, then the runners.
+  Exception: since the hub answers an org invitation lookup only with the proof of the code (`lookup_sig`, 03-api.md
+  §4.1, `contracts/changes/LOOKUP-PROOF.md`), runners and `agent-platform` tools from before that change must be
+  updated before they enroll in or join an org; their platform invitations are answered as before.
 
 ## 2. Configuration (`AGENT_HUB_*`, fail-closed)
 
@@ -34,9 +37,10 @@ error names the variable and the rule, never the value.
 1. PostgreSQL database `agent_hub`, schema `hub`, two roles: the owner (migrations) and the writer (hub process;
    append-only tables are protected by grants and triggers).
 2. `AGENT_HUB_OWNER_DATABASE=<owner DSN> AGENT_HUB_DATABASE=<writer DSN> agent-hub migrate` – applies new migrations,
-   refuses a changed checksum, prints `unchanged` when nothing is new. Run before every start of a new release, right
-   after an export of every organization ([export-restore.md](export-restore.md) §2): the way back from a release with
-   a migration is a restore of that export into a database migrated by the older release (ADR-504 §8). Before it,
+   refuses a changed checksum, prints `unchanged` when nothing is new. Run before every start of a new release
+   ([platform-release.md](platform-release.md)); when it has a pending migration, right after a restore point of the
+   database (ADR-618 §1): the way back from a release with a migration restores that point and starts the older
+   release. Before it,
    `agent-hub migrate --plan --list` (same variables, read-only) prints `plan <applied> <pending>` and the pending
    versions, a late one marked `late`; the release checks that every applied version is in the image and that the
    image's versions are the applied plus the pending ones (sets, not counts; ADR-504 §9).
@@ -50,8 +54,8 @@ Limits per minute ([03 §1](../spec/03-api.md#1-conventions)), token buckets wit
 
 | Class | Limit | Key |
 |---|---|---|
-| anonymous (unsigned requests, enrollment, invitation lookup, registration and recovery begin) | 30 | **source address** |
-| failed signature checks | 30 | source address |
+| anonymous (unsigned requests, enrollment, invitation lookup, registration and recovery begin) | 30 | **source** (IPv4 address, IPv6 /64) |
+| failed signature checks | 30 | source (IPv4 address, IPv6 /64) |
 | browser session | 600 | session key |
 | device | 6000 | device key |
 | platform root (operator CLI) | 600 | root key |
@@ -61,7 +65,9 @@ needs HTTPS, so production always has a TLS reverse proxy in front: set `AGENT_H
 address or network and, if the proxy writes `Forwarded` instead of `X-Forwarded-For`, `AGENT_HUB_FORWARDED_HEADER=forwarded`.
 The hub then takes the rightmost untrusted address of that one header (KOR-06; prefix length 0, networks with host
 bits and IPv4-mapped networks are refused at start). **Without these settings behind a proxy, all users share one
-anonymous bucket.**
+anonymous bucket.** The per-source limits (anonymous, failed signature checks and the 5 recovery begins per hour)
+count an IPv4 source by its address and an IPv6 source by its /64 network, like the per-source limit of pairings.
+Each class keeps its own bucket store, so many new sources never displace the bucket of a key.
 
 **Idle connections behind a proxy.** `agent-hub serve` keeps an idle HTTP connection for 120 s (uvicorn's default
 would be 5 s). On every hop the client must close an idle connection before the server does, otherwise a request sent
@@ -80,12 +86,14 @@ constants of `agent_hub/http/limits.py` in v1 (no setting); onboarding a team in
 
 - `agent-hub audit verify` checks the global audit chain and the newest checkpoint of the hub key (exit 0 ok, 1 broken,
   2 configuration error, 3 database unavailable). Run it daily and after every incident or restore.
-- **Operator commands run beside the hub, never in it.** `agent-hub audit verify` and `agent-hub export` read the
-  whole audit chain or a whole organization. Run them in a container of their own (a one-off container of the hub
-  image with the hub's environment and its own memory limit, at least 512 MiB), never with `exec` inside the hub's
-  container and never in the memory of the hub process: there they share the hub's memory limit, and an out-of-memory
-  kill ends the live hub. Both commands stream in blocks bounded by bytes, so their memory does not grow with the
-  database ([export-restore.md](export-restore.md) §2).
+- **Operator commands run in a container of their own, never in the hub.** `agent-hub audit verify` and
+  `agent-hub export` read the whole audit chain or a whole organization. Run them in a container of their own (a
+  one-off container of the hub image with the hub's environment and its own memory limit, at least 512 MiB), never
+  with `exec` inside the hub's container and never in the memory of the hub process: there they share the hub's memory
+  limit, and an out-of-memory kill ends the live hub. `audit verify` runs beside the running hub; the exports of all
+  organizations run while the hub is stopped, so that their files show one state of the hub and restore together
+  ([export-restore.md](export-restore.md) §2). Both commands stream in blocks bounded by bytes, so their memory does
+  not grow with the database.
 - A broken chain is an incident: stop the hub, keep the database for analysis, restore from the last verified export
   ([export-restore.md](export-restore.md)).
 

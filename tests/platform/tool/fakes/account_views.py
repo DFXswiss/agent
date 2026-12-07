@@ -6,11 +6,15 @@ section 4):
   with the hub's own `detail` and `target` (`agent_hub.notifications.view`); `POST /v1/notifications/read` with `{ids}`
   (1-200 UUIDv7) or `{all: true[, account]}`, unknown and foreign IDs ignored, answered with the hub's `unread`;
 - `GET /v1/me/quotas` with `unreadable` (`{since}` while the subscription refuses the read, else null; KOR-40);
-- `GET /v1/monitoring/overview?org` (member, else `404`; missing `org` `400`; with the work VMs of KOR-29),
-  `GET /v1/monitoring/series` (every parameter required, `step` at least 15);
+- `GET /v1/monitoring/overview?org` (member, else `404`; missing `org` `400`; with the work VMs of KOR-29 and the
+  `summary`), `GET /v1/monitoring/series` (`range` - one of the hub's ranges, answered with the hub's window of it,
+  `agent_hub.monitoring.read.range_window` - or every one of `from`, `to`, `step`, `step` at least 15; the answer
+  names its window);
 - `GET /v1/orgs/{org}/audit` (member: own rows and rows of readable workgroups; admin: all) with the filters (also
-  `on_behalf_of`, KOR-52) and the page's `actors` (`agent_actors`: session -> `audit_agent`, for the actors
-  `main_agent`/`subagent`), `GET /v1/orgs/{org}/audit/verify` (admins, else `404`), `GET /v1/me/audit`;
+  `on_behalf_of`, KOR-52, and the time window `from`/`to`, both inclusive, rule E-58) and the page's `actors`
+  (`agent_actors`: session -> `audit_agent` with the handles of `agent_hub.audit.agents.handles`, for the actors
+  `main_agent`/`subagent`), `GET /v1/orgs/{org}/audit/verify` (admins, else `404`), `GET /v1/me/audit` (with the time
+  window);
 - `GET /v1/me` with `passkeys`, `platform_roles` and `unread_notifications`; `DELETE /v1/passkeys/{id}` (`404`
   unknown, `403 last_passkey`);
 - `GET|PUT /v1/me/bundles/recovery` (`new_recovery_id` required; an agent needs no assertion; a taken ID is
@@ -32,6 +36,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
 
+from agent_hub.audit.agents import handles
+from agent_hub.monitoring.read import RANGES, range_window
 from agent_hub.notifications import view
 from agent_runner.crypto.encoding import b64u_decode, format_time, parse_time
 from agent_runner.crypto.errors import CryptoError
@@ -42,6 +48,9 @@ from agent_runner.crypto.log.state import WG
 from agent_runner.crypto.log.wraps import WrapSlot, check_cred_wrap, check_wrap
 
 from ..hubfake import HubFake, Json, Request, now_ms_text
+
+SUMMARY = ("capacity_low", "memory_alarms", "unassigned")
+"""The counts of the overview's `summary` (`agent_hub.monitoring.read.overview`)."""
 
 B64U_ID = re.compile(r"[A-Za-z0-9_-]{21}[AQgw]")
 INVITE_FIELDS = {"invite_id", "pk_inv", "kind"}
@@ -72,7 +81,8 @@ class Views:
     points: list[Any] = field(default_factory=list)
     audit: list[Json] = field(default_factory=list)
     agent_actors: dict[str, Json] = field(default_factory=dict)
-    """Session ID -> `{task_id, number, agent_path, parent_session_id}` (KOR-52): the org audit's `actors`."""
+    """Session ID -> `{task_id, number, agent_path, parent_session_id}` (KOR-52): the org audit's `actors`, sent with
+    the hub's handles."""
     passkeys: dict[str, list[Json]] = field(default_factory=dict)
     bundles: dict[str, Json] = field(default_factory=dict)
     platform_invites: dict[str, Json] = field(default_factory=dict)
@@ -206,14 +216,22 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
             return 400, {"error": "request_invalid"}
         if not member_org(request, org):
             return 404, {"error": "not_found"}
-        return 200, found.overview.get(org, {"devices": [], "vms": [], "sessions": [], "workvms": []})
+        empty = {"devices": [], "vms": [], "sessions": [], "workvms": [], "summary": dict.fromkeys(SUMMARY, 0)}
+        return 200, found.overview.get(org, empty)
 
     def series(request: Request, body: Any) -> tuple[int, Any]:
         query = request.query
-        if set(query) != {"entity_kind", "entity_id", "metric", "from", "to", "step"} or int(query["step"]) < 15:
+        named = {"entity_kind", "entity_id", "metric"}
+        if set(query) == named | {"range"} and query["range"] in RANGES:
+            # the hub's window of the range (`agent_hub.monitoring.read.range_window`) at the double's clock
+            start, end, step = range_window(query["range"], datetime.now(UTC))
+        elif set(query) == named | {"from", "to", "step"} and int(query["step"]) >= 15:
+            start, end, step = parse_time(query["from"]), parse_time(query["to"]), int(query["step"])
+        else:
             return 400, {"error": "request_invalid"}
         found.series_queries.append(dict(query))
-        return 200, {"points": found.points}
+        window = {"from": format_time(start), "to": format_time(end), "step": step, "rollup": step >= 300}
+        return 200, {"points": found.points, **window}
 
     def audit_rows(request: Request, org: str) -> list[Json]:
         state = hub.orgs[org].log.state
@@ -223,13 +241,32 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
             return rows
         return [r for r in rows if r["actor_id"] == user or (r["wg_id"] and state.can_read(user, WG, r["wg_id"]))]
 
+    def in_window(query: dict[str, str], rows: list[Json]) -> list[Json] | None:
+        """The rows inside the time window `from`/`to` (both inclusive, as the hub); None for a malformed time."""
+        try:
+            start, end = (parse_time(query[name]) if name in query else None for name in ("from", "to"))
+        except CryptoError:
+            return None
+        return [
+            r
+            for r in rows
+            if (start is None or parse_time(r["at"]) >= start) and (end is None or parse_time(r["at"]) <= end)
+        ]
+
+    def audit_agent(stored: Json) -> Json:
+        """The stored agent with the handles the hub computes (`agent_hub.audit.agents.handles`)."""
+        handle, main = handles(stored["number"], stored["agent_path"])
+        return {**stored, "handle": handle, "main_handle": main}
+
     def audit(request: Request, body: Any, org: str) -> tuple[int, Any]:
         if not member_org(request, org):
             return 404, {"error": "not_found"}
         query = request.query
-        if set(query) - {"before", "limit", "action", "actor", "task", "session", "wg", "on_behalf_of"}:
+        if set(query) - {"before", "limit", "action", "actor", "task", "session", "wg", "on_behalf_of", "from", "to"}:
             return 400, {"error": "request_invalid"}
-        rows = audit_rows(request, org)
+        rows = in_window(query, audit_rows(request, org))
+        if rows is None:
+            return 400, {"error": "request_invalid"}
         if "action" in query:
             rows = [r for r in rows if r["action"] == query["action"] or r["action"].startswith(query["action"] + ".")]
         for name in ("actor", "task", "session", "wg"):
@@ -238,7 +275,7 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
         if "on_behalf_of" in query:
             rows = [r for r in rows if r.get("on_behalf_of") == query["on_behalf_of"]]
         actors = {
-            r["actor_id"]: found.agent_actors[r["actor_id"]]
+            r["actor_id"]: audit_agent(found.agent_actors[r["actor_id"]])
             for r in rows
             if r["actor_kind"] in ("main_agent", "subagent") and r["actor_id"] in found.agent_actors
         }
@@ -251,11 +288,16 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
 
     def account_audit(request: Request, body: Any) -> tuple[int, Any]:
         agents = {row.id for row in hub.agents.values() if row.user == request.user}
-        rows = [
-            row
-            for row in reversed(found.audit)
-            if (row["actor_id"] == request.user and row["org_id"] is None) or row.get("agent_id") in agents
-        ]
+        rows = in_window(
+            request.query,
+            [
+                row
+                for row in reversed(found.audit)
+                if (row["actor_id"] == request.user and row["org_id"] is None) or row.get("agent_id") in agents
+            ],
+        )
+        if rows is None:
+            return 400, {"error": "request_invalid"}
         return 200, {"rows": rows, "next_before": None}
 
     def remove_passkey(request: Request, body: Any, credential: str) -> tuple[int, Any]:
@@ -299,6 +341,7 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
                 "last_used_at": None,
                 "revoked_at": None,
                 "replaces": None,
+                "session_id": row.session_id,
             }
             for row in hub.agents.values()
             if row.user == request.user and row.label_ct is not None

@@ -18,6 +18,17 @@ comment; a pull request text is bound by the rule its repository's `CONTRIBUTING
 their own lines.` (`repo_rule`), else by the team rule as well. A repository rule needs the labels `EN:` (first) and
 optionally `DE:`, each on its own line, once, also for one sentence.
 
+**Sections of a pull request text** (ADR-702, `sections`): after its summary a pull request text may show the two
+sections `Production impact` and `Depends on` (also headed `Depends on / conflicts with`), in either order, each once
+and each at most `SECTION_LIMIT` sentences or lines, counted like the summary. A section starts at a line that is no
+list item, does not continue a list item, a block quote or a paragraph (`_continues`), and reads, without heading
+marks, emphasis and tags, as its name, optionally followed by `:` and text (`## Production impact`, `**Depends on**`,
+`Production impact: none - docs only`); it ends at the next section or where a closed `<details>` outside any other
+starts. After the first section no other heading may be visible - `#`, setext (judged by the block the line above
+belongs to, `_block`) or HTML (`section_unknown`) - and no `EN:` / `DE:` label (`summary_labels`); other visible text
+after a closed `<details>` belongs to the summary, as before. Before the first section everything is the summary, as
+before; a section before the summary is refused (`summary_missing`). A comment has no sections.
+
 **Kinds of text** (`kind`): an A38 review comment (the guard's marker `A38-REVIEW:v1`, or `a38_review: true`) is judged
 by the guard's own parser when it is posted (`github.a38`); an A38 local CI report (the marker `DFX-LOCAL-CI:v1`) by
 the existing parser of its machine block (`agent_cli.local_ci.parse_comment`) and, because the guard reads only that
@@ -49,11 +60,14 @@ CODES = (
     "summary_missing",
     "summary_labels",
     "summary_too_long",
+    "section_unknown",
+    "section_repeated",
+    "section_too_long",
     "review_mixed",
     "review_unmarked",
     "local_ci_report_invalid",
 )
-"""Every reason of a refusal, in the order a refusal names them (ADR-382 section 3)."""
+"""Every reason of a refusal, in the order a refusal names them (ADR-382 section 4, ADR-702)."""
 
 MESSAGE_LIMIT = 1024
 CREATE_PULL = "github.create_pull_request"
@@ -94,6 +108,39 @@ _LIST_MARK = re.compile(r"^\s*\d{1,9}[.)]\s+")
 """The marker of an ordered list item (`1.`, `2)`): no end of a sentence."""
 _ANY_TAG = re.compile(r"<[^>]*>")
 _LABELED = re.compile(r"^(EN|DE):")
+SECTION_LIMIT = 6
+"""The most sentences or lines one section of a pull request text may show (ADR-702): the longest section of the
+template, `Production impact`, has five bullets of one sentence each; one more leaves room for a `none` with its
+reason, and more belongs into `<details>` like a long summary."""
+PRODUCTION_IMPACT = "Production impact"
+DEPENDS_ON = "Depends on"
+_SECTION = re.compile(
+    r"^(?:(?P<impact>production\s+impact)|(?P<depends>depends\s+on(?:\s*/\s*conflicts\s+with)?))"
+    r"\s*(?::(?P<rest>.*))?$",
+    re.IGNORECASE,
+)
+"""The line that starts a section, read without heading marks and emphasis: its name alone, or its name, `:` and the
+section's text on the same line."""
+_HIDDEN = "\x00hidden\x00"
+"""The line `visible` puts where a closed `<details>` outside any other starts, so a section ends there."""
+_START = "\x00start\x00"
+"""The block (`_block`) of a section's first line when it is a paragraph line (`**Depends on**`,
+`Depends on:`) and of the lines that continue it: a setext underline below it belongs to that heading.
+Below a `#` or HTML heading such a line is a thematic break or text and counts as a line."""
+_LIST = "\x00list\x00"
+_QUOTE = "\x00quote\x00"
+_CLOSING_HASHES = re.compile(r"[ \t]+#+[ \t]*$")
+"""The optional closing sequence of a `#` heading (`## Depends on ##`), which GitHub does not show."""
+_UNDERSCORE = re.compile(r"^_(\S(?:.*\S)?)_$")
+"""Single-underscore emphasis around a whole line (`_Depends on_`), which `plain` keeps."""
+_UNDERLINE = re.compile(r"^(?:=+|-+)$")
+"""A setext heading's underline below a paragraph line, else (after a blank line or a list item) a thematic break."""
+_THEMATIC = re.compile(r"^([-*_])[ \t]*(?:\1[ \t]*){2,}$")
+"""A thematic break (`---`, `* * *`, `_ _ _`): no list item, and it ends the paragraph above."""
+_ITEM_TEXT = re.compile(r"^(?: {2,}|\t)")
+"""The indent of a list item's next paragraph after a blank line (`- A.`, a blank line, `  more`)."""
+_LIST_ITEM = re.compile(r"^(?:[-*+]|\d{1,9}[.)])(?:\s|$)")
+_HTML_HEADING = re.compile(r"^<h[1-6]\b", re.IGNORECASE)
 _REPO_RULE = re.compile(
     r"^Visible summary: at most (?P<en>\w+) sentences? of English(?:, then at most (?P<de>\w+) sentences? of German)?,"
     r" labeled `EN:` / `DE:` on their own lines\.",
@@ -232,11 +279,12 @@ def plain(line: str) -> str:
     return _EMPHASIS.sub("", text).strip()
 
 
-def visible(body: str) -> str | None:
+def visible(body: str, *, hidden: str | None = None) -> str | None:
     """What GitHub shows of `body` unfolded; None when a `<details>` tag has no partner. Hidden: HTML comments and the
     content of a closed `<details>`. Shown: everything else, the content of a `<details open>` and the `<summary>` of a
     shown `<details>` (as its own line, `_label`); `<details>`, `<summary>`, `<br>` and `<p>` break the line. Code is
-    text (`without_code`), so a tag inside it is no tag."""
+    text (`without_code`), so a tag inside it is no tag. `hidden`: a line put where a closed `<details>` outside any
+    other starts."""
     text = _BREAK.sub("\n", _COMMENT.sub("", without_code(body)))
     kept: list[str] = []
     shown: list[bool] = []  # per enclosing <details>: True when it is open
@@ -258,7 +306,10 @@ def visible(body: str) -> str | None:
             if closing:
                 shown.pop()
             else:
-                shown.append(_OPEN.search(match.group(3)) is not None)
+                opened = _OPEN.search(match.group(3)) is not None
+                if hidden is not None and not opened and not shown:
+                    kept.append(hidden + "\n")
+                shown.append(opened)
         elif summary and not closing:
             label = match.end()
         start = match.end()
@@ -300,8 +351,9 @@ MISSING = Broken(
 )
 UNCLOSED = Broken(
     "details_unclosed",
-    "A <details> tag has no partner, but the comment rules (ADR-382) hide everything but the summary in closed"
-    " <details>; close every <details> with </details> and open every one.",
+    "A <details> tag has no partner, but the comment rules (ADR-382) hide everything but the summary (and a pull"
+    " request text's sections, ADR-702) in closed <details>; close every <details> with </details> and open every"
+    " one.",
 )
 
 
@@ -330,6 +382,41 @@ def _labels(rule: Rule) -> Broken:
     )
 
 
+_SECTIONS = f"after the summary a pull request text may show only the sections {PRODUCTION_IMPACT} and {DEPENDS_ON}"
+
+
+def _unknown(heading: str) -> Broken:
+    return Broken(
+        "section_unknown",
+        f"The heading {heading[:LABEL_LIMIT] or '<hN>'} is visible after a section, but {_SECTIONS} (ADR-702);"
+        " move it and its text into <details><summary>Details</summary> ... </details>.",
+    )
+
+
+def _after_sections(rule: Rule) -> Broken:
+    return Broken(
+        "summary_missing",
+        f"A section comes before the summary, but {rule.source} asks for the summary first and {_SECTIONS} (ADR-702);"
+        " move the summary above the sections.",
+    )
+
+
+def _repeated(name: str) -> Broken:
+    return Broken(
+        "section_repeated",
+        f"The section {name} is visible more than once, but {_SECTIONS}, each once (ADR-702); merge them into one.",
+    )
+
+
+def _section_too_long(name: str, count: int) -> Broken:
+    return Broken(
+        "section_too_long",
+        f"The section {name} shows {count} sentences or lines outside <details>, but a section may show at most"
+        f" {SECTION_LIMIT} (ADR-702); keep it short and move the rest into <details><summary>Details</summary> ..."
+        " </details>.",
+    )
+
+
 def _labeled(lines: list[str], rule: Rule) -> list[Broken]:
     """The labeled summary: `EN:` first, then English, then optionally `DE:` and German."""
     stray = any(_LABELED.match(line) for line in lines if line not in (EN, DE))
@@ -351,13 +438,22 @@ def _labeled(lines: list[str], rule: Rule) -> list[Broken]:
 
 def summary(body: str, rule: Rule, *, pull: bool = False) -> list[Broken]:
     """The broken visible rules of `body` under `rule`, empty when it keeps them; `pull`: a pull request text, which
-    needs the labels of a rule that has them also for one sentence (module docstring)."""
-    shown = visible(body)
+    needs the labels of a rule that has them also for one sentence and may show the sections (module docstring)."""
+    shown = visible(body, hidden=_HIDDEN)
     if shown is None:
         return [UNCLOSED]
-    lines = [line.strip() for line in shown.splitlines() if line.strip()]
+    if pull:
+        lines, found = sections(shown.splitlines(), rule)
+    else:
+        every = [line.strip() for line in shown.splitlines()]
+        lines, found = [line for line in every if line and line != _HIDDEN], []
     if not lines:
-        return [_missing(rule)]
+        return _once([*found, _missing(rule)])
+    return _once([*found, *_summary(lines, rule, pull=pull)])
+
+
+def _summary(lines: list[str], rule: Rule, *, pull: bool) -> list[Broken]:
+    """The broken rules of the summary lines (`summary`)."""
     if sentences(lines) == 1 and _LABELED.match(lines[0]) is None and not (pull and rule.labels):
         return []
     if EN in lines or DE in lines:
@@ -368,6 +464,127 @@ def summary(body: str, rule: Rule, *, pull: bool = False) -> list[Broken]:
     if sentences(lines) > rule.en:
         found.append(_too_long(sentences(lines), rule.en, "English", rule))
     return found
+
+
+def sections(lines: list[str], rule: Rule) -> tuple[list[str], list[Broken]]:
+    """The non-blank stripped summary lines of a pull request text's visible `lines` (`_HIDDEN` where a closed
+    `<details>` outside any other starts) and the broken rules of its sections (module docstring, ADR-702)."""
+    summary_lines: list[str] = []
+    counted: dict[str, int] = {}
+    found: list[Broken] = []
+    current: str | None = None
+    early = False
+    above = ""  # the stripped line directly above; "" after a blank line and where a closed <details> starts
+    block = ""  # the block the line above belongs to (`_block`)
+    last = ""  # the block of the last non-blank line: a list item's next paragraph keeps its list
+    for raw in lines:
+        line = raw.strip()
+        line_above, above = above, line
+        block_above = _carried(raw, line_above, block, last)
+        block = _block(line, block_above)
+        if line == _HIDDEN:
+            current, above, block, last = None, "", "", ""
+            continue
+        if not line:
+            continue
+        last = block
+        start = None if _continues(raw, line_above, block_above) else _SECTION.match(_text(line))
+        if start is not None:
+            name = PRODUCTION_IMPACT if start.group("impact") else DEPENDS_ON
+            early = early or not (counted or summary_lines)
+            if name in counted:
+                found.append(_repeated(name))
+            rest = (start.group("rest") or "").strip()
+            counted[name] = counted.get(name, 0) + (sentences([rest]) if rest else 0)
+            current = name
+            if not (_HEADING.match(line) or _HTML_HEADING.match(line)):
+                block = _START
+        elif block_above == _START and _UNDERLINE.match(line):
+            continue  # the setext underline of the section's own paragraph heading
+        elif counted and _LABELED.match(line):
+            found.append(_labels(rule))
+        elif counted and _heading(raw, line_above, block_above):
+            found.append(_unknown(_text(line_above if _UNDERLINE.match(line) else line)))
+        elif current is not None:
+            counted[current] += sentences([line])
+        else:
+            summary_lines.append(line)
+    if early and summary_lines:
+        found.append(_after_sections(rule))
+    found += [_section_too_long(name, count) for name, count in counted.items() if count > SECTION_LIMIT]
+    return summary_lines, found
+
+
+def _text(line: str) -> str:
+    """A line as a person reads it: without heading marks (also a closing `##`), emphasis and tags (`<h2>Notes</h2>`:
+    `Notes`)."""
+    text = _ANY_TAG.sub("", plain(line)).strip()
+    if _HEADING.match(line):
+        text = _CLOSING_HASHES.sub("", text)
+    return _UNDERSCORE.sub(r"\1", text).strip()
+
+
+def _block(line: str, block: str) -> str:
+    """The block a stripped visible `line` belongs to for the setext rule, given the `block` of the line
+    above: `_LIST` for a list item and the lines that continue it, `_QUOTE` for a block quote and the lines
+    that continue it, the block above for another paragraph line (`_START` continues a section's own
+    paragraph heading), "" for a blank line, a heading, a rule - also a spaced one, `- - -` - or code
+    (`without_code` made every code line the word `code`)."""
+    if not line or line == "code" or _HEADING.match(line) or _HTML_HEADING.match(line):
+        return ""
+    if _UNDERLINE.match(line) or _THEMATIC.match(line):
+        return ""
+    if _LIST_ITEM.match(line):
+        return _LIST
+    if line.startswith(">"):
+        return _QUOTE
+    return block
+
+
+def _carried(raw: str, above: str, block: str, last: str) -> str:
+    """The block of the line above the visible line `raw`: `_LIST` for a list item's next paragraph - indented,
+    after a blank line `above`, when the last non-blank line belongs to a list item (`last`) - else `block`."""
+    if raw.strip() and not above and last == _LIST and _ITEM_TEXT.match(raw):
+        return _LIST
+    return block
+
+
+def _paragraph(line: str) -> bool:
+    """True when the stripped visible `line` is a paragraph line: not blank, no code, heading or rule."""
+    if not line or line == "code" or _HEADING.match(line) or _HTML_HEADING.match(line):
+        return False
+    return not (_UNDERLINE.match(line) or _THEMATIC.match(line))
+
+
+def _continues(raw: str, above: str, block: str) -> bool:
+    """True when the visible line `raw` cannot start a section: a list item, a line that continues a list item
+    or a block quote (`block`) unless it is a `#` or HTML heading, which ends them, and a line indented by four
+    spaces or a tab below a paragraph line `above`, which continues that paragraph."""
+    line = raw.strip()
+    if _LIST_ITEM.match(line) or (_INDENTED.match(raw) and _paragraph(above)):
+        return True
+    return block in (_LIST, _QUOTE) and not (_HEADING.match(line) or _HTML_HEADING.match(line))
+
+
+def _heading(raw: str, above: str, block: str) -> bool:
+    """True when the visible line `raw` is a heading: `#` marks, an HTML heading, or a setext underline
+    directly below a paragraph line `above` that is not part of a list item or block quote (`block`). Below
+    a blank line, a `#` or HTML heading, a rule, code, a list item or a block quote (also their continuation
+    lines) a line of `-` is a thematic break and a line of `=` text; indented by four spaces or a tab below a
+    paragraph line any line - also `#` marks - continues that paragraph."""
+    line = raw.strip()
+    if _INDENTED.match(raw) and _paragraph(above):
+        return False
+    if _HEADING.match(line) or _HTML_HEADING.match(line):
+        return True
+    if not _UNDERLINE.match(line) or _INDENTED.match(raw) or block in (_LIST, _QUOTE):
+        return False
+    return _paragraph(above)
+
+
+def _once(found: list[Broken]) -> list[Broken]:
+    """`found` without repeated refusals."""
+    return list(dict.fromkeys(found))
 
 
 def shape(body: str, *, a38_review: bool) -> list[Broken]:

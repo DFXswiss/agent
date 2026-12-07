@@ -14,33 +14,36 @@
   left out, ordered five hours, week, then by model; no rows: not available. `unreadable_since` (KOR-40): since when
   the subscription refuses the read (a long-lived token of `claude setup-token` may not read quotas; sessions still
   run), else null. With `--org` the model access of an org (`agent_platform.modelaccess`, ADR-081).
-- `monitoring --org`: `GET /v1/monitoring/overview?org=` (devices, VMs, sessions and their work VMs); with
-  `--entity-kind/--entity-id/--metric` one series of a range of the web's charts (`GET /v1/monitoring/series`, the
-  window aligned to the step like the web).
+- `monitoring --org`: `GET /v1/monitoring/overview?org=` (devices with the hub's capacity figures, VMs, sessions with
+  their VM and `context_share`, their work VMs, every sample with its network rates, its shares of memory and disk and
+  `stale_at`, and the hub's `summary`); with
+  `--entity-kind/--entity-id/--metric` one series of a range (`GET /v1/monitoring/series?range=`: the hub answers the
+  window - `from`, `to`, `step`, `rollup` - which is printed as it came, with the points).
 - `audit`: the account audit (`GET /v1/me/audit`) or with `--org` the org audit with the hub's filters
   (`GET /v1/orgs/{org}/audit`); `--verify` asks the hub to verify the org's audit chain
-  (`GET /v1/orgs/{org}/audit/verify`, org admins). Malformed rows are left out. KOR-52 (ADR-095 section 4):
-  `--on-behalf-of USER` filters the org audit by the person an agent acted for, and every row whose actor is a main
-  agent or a subagent gets `actor_text` ("Main agent <name> #42 on behalf of <person>", "Subagent #42.1 of <name> #42
-  on behalf of <person>", `agentnames.actor_text`) from the page's `actors`.
+  (`GET /v1/orgs/{org}/audit/verify`, org admins). Malformed rows are left out. `--from`/`--to` (ISO-8601 with a time
+  zone, both inclusive) is the hub's time window of either audit (rule E-58: the hub applies it, as for the web).
+  KOR-52 (ADR-095 section 4): `--on-behalf-of USER` filters the org audit by the person an agent acted for, and every
+  row whose actor is a main agent or a subagent gets `actor_text` ("Main agent <name> #42 on behalf of <person>",
+  "Subagent #42.1 of <name> #42 on behalf of <person>", `agentnames.actor_text`) from the page's `actors`, with the
+  handles the hub computed (`handle`, `main_handle`).
 """
 
 from __future__ import annotations
 
 import re
 import time
-from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlencode
 
 from agent_platform.account import Account, unverified
-from agent_platform.agentnames import AUTOMATIC_EMPTY, actor_text, handle, shown, task_names
+from agent_platform.agentnames import AUTOMATIC_EMPTY, actor_text, labeled, task_names
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
 from agent_platform.hub import segment
 from agent_platform.modelaccess import newest_bars, org_quotas, parsed_time
-from agent_runner.crypto.encoding import format_time
+from agent_platform.optimize import iso, parse_time
 from agent_runner.crypto.ids import is_uuid7
 
 NOTIFICATIONS_PAGE = 50
@@ -49,15 +52,6 @@ PUSH_SERVICES = ("apple", "google", "mozilla", "microsoft")
 AUDIT_PAGE = 100
 ACTION_RE = re.compile(r"[a-z_]+(?:\.[a-z_]+)*")
 ACTION_MAX = 96
-RANGES = {
-    "15m": (900, 15),
-    "1h": (3600, 15),
-    "6h": (21_600, 60),
-    "24h": (86_400, 300),
-    "7d": (604_800, 1800),
-    "30d": (2_592_000, 7200),
-    "90d": (7_776_000, 21_600),
-}
 METRICS = (
     "cpu_ratio",
     "mem_used_bytes",
@@ -66,11 +60,17 @@ METRICS = (
     "disk_limit_bytes",
     "net_rx_bytes",
     "net_tx_bytes",
+    "net_rx_rate",
+    "net_tx_rate",
 )
+DEFAULT_RANGE = "1h"
+WINDOW_FIELDS = ("from", "to", "step", "rollup")
 ENTITY_KINDS = ("device", "vm", "session", "workvm")
 ENTITY_ID_RES = {"vm": re.compile(r"vm-[0-9a-f]{8}"), "workvm": re.compile(r"wvm-[0-9a-f]{8}")}
 AGENT_ACTORS = ("main_agent", "subagent")
-AGENT_PATH_RE = re.compile(r"[1-9][0-9]{0,8}(\.[1-9][0-9]{0,8})*")
+# `api/objects.json#/$defs/audit_agent`: the hub's handles of an agent actor
+HANDLE_RE = re.compile(r"#[1-9][0-9]{0,15}(\.[1-9][0-9]{0,8})*")
+MAIN_HANDLE_RE = re.compile(r"#[1-9][0-9]{0,15}")
 AUDIT_NULLABLE = (
     "actor_id",
     "org_id",
@@ -167,19 +167,8 @@ def quotas(account: Account) -> dict[str, Any]:
 # --- monitoring ---
 
 
-def series_window(range_id: str, at_ms: int) -> tuple[int, int, int]:
-    """`(from, to, step)` of a range, ending with the bucket that holds `now` (ms, ms, s)."""
-    seconds, step = RANGES[range_id]
-    to = (at_ms // (step * 1000) + 1) * step * 1000
-    return to - seconds * 1000, to, step
-
-
 def now_ms() -> int:
     return int(time.time() * 1000)
-
-
-def _ms_text(ms: int) -> str:
-    return format_time(datetime.fromtimestamp(ms / 1000, UTC))
 
 
 def monitoring(account: Account, org: str, series: tuple[str, str, str] | None, range_id: str) -> dict[str, Any]:
@@ -189,25 +178,27 @@ def monitoring(account: Account, org: str, series: tuple[str, str, str] | None, 
         listed = {key: rows_of(answer, key) for key in ("devices", "vms", "sessions")}
         # the work VMs (KOR-29) below their sessions; a hub of before KOR-29 sends no list
         workvms = [] if answer.get("workvms") is None else rows_of(answer, "workvms")
-        return {"org_id": org, **listed, "workvms": workvms}
+        summary = answer.get("summary")
+        if not isinstance(summary, dict):
+            raise unverified("response_invalid")
+        return {"org_id": org, **listed, "workvms": workvms, "summary": summary}
     kind, entity, metric = series
     pattern = ENTITY_ID_RES.get(kind)
     if pattern is None:
         uuid_argument(entity)
     elif not pattern.fullmatch(entity):
         raise PlatformError("invalid_argument")
-    start, end, step = series_window(range_id, now_ms())
-    query = {
-        "entity_kind": kind,
-        "entity_id": entity,
-        "metric": metric,
-        "from": _ms_text(start),
-        "to": _ms_text(end),
-        "step": str(step),
-    }
+    query = {"entity_kind": kind, "entity_id": entity, "metric": metric, "range": range_id}
     answer = account.call("GET", f"/v1/monitoring/series?{urlencode(query)}")
     points = rows_of_points(answer)
-    return {"org_id": org, "entity_kind": kind, "entity_id": entity, "metric": metric, "step": step, "points": points}
+    window = {name: answer.get(name) for name in WINDOW_FIELDS}
+    if not (
+        all(parsed_time(window[name]) is not None for name in ("from", "to"))
+        and isinstance(window["step"], int)
+        and isinstance(window["rollup"], bool)
+    ):
+        raise unverified("response_invalid")
+    return {"org_id": org, "entity_kind": kind, "entity_id": entity, "metric": metric, **window, "points": points}
 
 
 def rows_of_points(answer: dict[str, Any]) -> list[list[Any]]:
@@ -255,12 +246,23 @@ def _filters(args: Any) -> dict[str, str]:
     return found
 
 
+def _window(args: Any) -> dict[str, str]:
+    """The hub's time window of the options `--from`/`--to` as header times (`invalid_argument` for another form)."""
+    found: dict[str, str] = {}
+    for name, value in (("from", args.time_from), ("to", args.time_to)):
+        if value is not None:
+            found[name] = iso(parse_time(value))
+    return found
+
+
 def _audit_agent(value: object) -> dict[str, Any] | None:
     """One entry of the org audit's `actors` (`api/objects.json#/$defs/audit_agent`), None when it does not fit."""
-    if not isinstance(value, dict) or handle(value.get("number")) is None or not is_uuid7(str(value.get("task_id"))):
+    if not isinstance(value, dict) or not is_uuid7(str(value.get("task_id"))):
         return None
-    path = value.get("agent_path")
-    return value if path is None or (isinstance(path, str) and AGENT_PATH_RE.fullmatch(path)) else None
+    agent_handle, main = value.get("handle"), value.get("main_handle")
+    if not isinstance(agent_handle, str) or not isinstance(main, str):
+        return None
+    return value if HANDLE_RE.fullmatch(agent_handle) and MAIN_HANDLE_RE.fullmatch(main) else None
 
 
 def _main_text(account: Account, org: str, wg: object, agent: dict[str, Any]) -> str | None:
@@ -269,7 +271,7 @@ def _main_text(account: Account, org: str, wg: object, agent: dict[str, Any]) ->
         return None
     task = str(agent["task_id"])
     try:
-        return shown(task_names(account, org, wg, task).get(task, AUTOMATIC_EMPTY), agent["number"])
+        return labeled(task_names(account, org, wg, task).get(task, AUTOMATIC_EMPTY), agent["main_handle"])
     except PlatformError:
         return None
 
@@ -307,7 +309,7 @@ def audit(account: Account, args: Any) -> dict[str, Any]:
         if not isinstance(answer.get("ok"), bool) or not isinstance(head, dict):
             raise unverified("response_invalid")
         return {"org_id": org, "ok": answer["ok"], "head": head, "checkpoint": answer.get("checkpoint")}
-    query = {**filters, "limit": str(AUDIT_PAGE), **({"before": args.before} if args.before else {})}
+    query = {**filters, **_window(args), "limit": str(AUDIT_PAGE), **({"before": args.before} if args.before else {})}
     path = "/v1/me/audit" if org is None else f"/v1/orgs/{segment(uuid_argument(org))}/audit"
     answer = account.call("GET", f"{path}?{urlencode(query)}")
     following = answer.get("next_before")
@@ -427,7 +429,7 @@ def register(tree: Tree) -> None:
     sub.add_argument("--entity-kind", choices=list(ENTITY_KINDS))
     sub.add_argument("--entity-id")
     sub.add_argument("--metric", choices=list(METRICS))
-    sub.add_argument("--range", choices=list(RANGES), default="1h")
+    sub.add_argument("--range", default=DEFAULT_RANGE, help="a range of the hub's charts, for example 1h or 7d")
     sub = tree.command(
         tree.commands,
         "audit",
@@ -443,4 +445,6 @@ def register(tree: Tree) -> None:
     for name in ("actor", "wg", "task", "session"):
         sub.add_argument(f"--{name}")
     sub.add_argument("--on-behalf-of", help="only what agents did on behalf of this person (user ID, ADR-095)")
+    sub.add_argument("--from", dest="time_from", help="only rows at or after this time, ISO-8601 with a time zone")
+    sub.add_argument("--to", dest="time_to", help="only rows at or before this time, ISO-8601 with a time zone")
     sub.add_argument("--before", help="next_before of the previous page")

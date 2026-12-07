@@ -6,10 +6,11 @@
 // setup token - sealed in Node under the test user's credential key, so the page never holds it - and runs one
 // Haiku-class mini turn through the gateway and the live bridge to the provider. Asserted: the answer, the session's
 // access `subscription` with the chosen model, the cost basis `subscription_equivalent`. Then the runner polls the
-// usage endpoint with the token: quotas shown, or - when the endpoint refuses the token - "not available" (documented
-// in `<iteration>/live/live-03.json`, no failure).
+// usage endpoint with the token: the windows shown on the overview "My subscriptions" (ADR-642), or - when the
+// endpoint refuses the token - none (documented in `<iteration>/live/live-03.json`, no failure).
 import { expect, test } from '../fixtures/test.ts';
-import { chooseModelAccess, expectNoCredentialLeak, mainUsage, openSettings } from '../fixtures/model.ts';
+import { chooseModelAccess, expectNoCredentialLeak, mainUsage } from '../fixtures/model.ts';
+import { navTo } from '../fixtures/nav.ts';
 import { home, onboard, platformDevice, poolReady, sendPrompt, uuid } from '../fixtures/platform.ts';
 import { depositCredential, required, writeResult } from './helpers.ts';
 
@@ -76,9 +77,16 @@ test('@LIVE-03 @R-4.2 @R-6.5 @R-14.4 @R-P.6 @R-P.10 @live @needs-vm subscription
     results.usage_endpoint = windows.length > 0 ? 'quotas available' : 'quotas not available';
     results.quota_windows = windows.map((row) => row.window).sort();
     results.bridged_requests = bridged.bridged ?? 0;
-    await openSettings(page);
-    if (windows.length > 0) await expect(page.getByTestId('quotas.bars')).toBeVisible();
-    else await expect(page.getByTestId('quotas.unavailable')).toBeVisible();
+    // the own subscription is a row of the overview "My subscriptions", its windows on the third level (ADR-642)
+    await navTo(page, 'subscriptions');
+    const category = page.getByTestId('subscriptions.section');
+    await category.getByTestId('subscriptions.section.toggle').click();
+    const account = category.getByTestId('subscriptions.account');
+    await expect(account).toHaveCount(1, { timeout: 60_000 });
+    await account.getByTestId('subscriptions.account.toggle').click();
+    const shown = account.getByTestId('subscriptions.account.window');
+    if (windows.length > 0) await expect(shown.first()).toBeVisible({ timeout: 60_000 });
+    else await expect(shown).toHaveCount(0);
   } finally {
     writeResult(e2e.iterationDir, 'live-03', results);
   }

@@ -26,12 +26,13 @@ import {
   signProof,
 } from '../crypto/recovery';
 import { HubError } from '../net/signedFetch';
-import { creationOptions, requestOptions } from '../passkey/options';
+import { creationOptions } from '../passkey/options';
 import { prfEnabled } from '../passkey/prf';
-import { attestationJson, certificateJson } from '../passkey/response';
+import { attestationJson } from '../passkey/response';
 import { isRecord } from '../registry';
 import { anonClient, type AnonRequest } from './anon';
-import { createCredential, type Credentials, getAssertion } from './ceremony';
+import { createCredential, type Credentials } from './ceremony';
+import { freshAssertion } from './proof';
 
 /** `recovery/begin` was refused by a rate limit; `seconds` until the next attempt (null if the hub named none). */
 export class RecoveryRateLimited extends Error {
@@ -202,9 +203,8 @@ export async function replaceRecoveryCode(request: SignedRequest, prepared: NewR
 }
 
 /**
- * Replaces the recovery code of the signed-in user at any time (06-web.md section 3.2; KOR-01): `POST
- * /v1/me/recovery/begin` (a ceremony of this user), one `get()` over its challenge (any passkey of the user; a
- * cancelled gesture rejects with `CeremonyCancelled` and nothing changes), then `PUT /v1/me/bundles/recovery` with the
+ * Replaces the recovery code of the signed-in user at any time (06-web.md section 3.2; KOR-01): a fresh passkey
+ * assertion (`freshAssertion` of `proof.ts`; a cancelled gesture changes nothing), then `PUT /v1/me/bundles/recovery` with the
  * prepared slot and the assertion. Call it only after the user confirmed the new code; the old code stays valid until
  * the hub accepted the new one.
  */
@@ -213,16 +213,6 @@ export async function rotateRecoveryCode(
   credentials: Credentials,
   prepared: NewRecoveryCode,
 ): Promise<void> {
-  const begun = await request('POST', '/v1/me/recovery/begin', { body: {} });
-  if (!isRecord(begun) || typeof begun.ceremony_id !== 'string') fail('header_invalid');
-  const options = await requestOptions(begun.options, b64uDecode(begun.challenge, CHALLENGE_BYTES));
-  const signed = certificateJson(new Uint8Array(0), await getAssertion(credentials, options));
-  const assertion = {
-    ceremony_id: begun.ceremony_id,
-    credential_id: signed.credential_id,
-    authenticator_data: signed.authenticator_data,
-    client_data_json: signed.client_data_json,
-    signature: signed.signature,
-  };
+  const assertion = await freshAssertion(request, credentials);
   await request('PUT', '/v1/me/bundles/recovery', { body: { ...prepared.body, assertion } });
 }
