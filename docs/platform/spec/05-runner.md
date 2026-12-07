@@ -1678,8 +1678,10 @@ null only for such a session resolved before the label was stored. Deltas of dif
   it runs on is suspended as above at once, without waiting for `SESSION_IDLE_SECONDS`, with the same exceptions (an
   open prompt, the main orchestrator's session, an attached terminal); a prompt that reaches it `idle` first suspends
   and then resumes it. The resume takes the new model (`--resume` with the new `--model`, the same conversation). A
-  `working` session finishes its turn on its model; a suspend that is refused or fails is not repeated at once for the
-  same model while the session stays idle (the prompt goes to it on its model; the idle rule applies). A cleared task
+  `working` session finishes its turn on its model; a suspend the guest refused is not repeated at once for the same
+  model while the session stays idle (the prompt goes to it on its model; the idle rule applies), while one that did not
+  reach the guest (its VM does not run, or the guest did not answer) is tried again by the idle rule's next round or
+  the next prompt. A cleared task
   model (back to the person's default, not required) applies from the next turn the same way: only when the session's
   last resolution on this daemon was made with a required model (the task's) and its entry is no longer required, and
   the session's access kind would resolve the person's default to another model than it runs (the catalog's choice

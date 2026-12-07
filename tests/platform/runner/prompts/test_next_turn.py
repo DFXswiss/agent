@@ -301,6 +301,30 @@ def test_a_suspend_that_did_not_reach_the_guest_is_tried_again_by_the_next_promp
     run(rig, body)
 
 
+def test_a_suspend_while_the_vm_does_not_run_is_tried_again_once_it_runs(rig: Rig) -> None:
+    """A VM that does not run is a guest that was not reached: the switch is not remembered as tried, so the idle rule's
+    next round makes it once the VM runs again (ADR-641 section 3)."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env, idle_seconds=60)
+        sid = await pk.add_session(state="idle")
+        pk.kit.session_env.desired = task_state(1)
+        row = await pk.vm()
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.vm SET state = 'stopped' WHERE id = %s", (row.id,))
+        await pk.deliverer.suspend_idle()
+        assert suspends(pk, sid) == 0
+        assert sid not in pk.deliverer.switched
+        assert (await pk.session(sid)).state == "idle"
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.vm SET state = 'running' WHERE id = %s", (row.id,))
+        await pk.deliverer.suspend_idle()
+        assert suspends(pk, sid) == 1
+        assert (await pk.session(sid)).state == "suspended"
+
+    run(rig, body)
+
+
 def test_a_refused_suspend_before_a_prompt_hands_it_over_on_the_sessions_model(rig: Rig) -> None:
     async def body(env: Any) -> None:
         pk = await setup(env, idle_seconds=60)

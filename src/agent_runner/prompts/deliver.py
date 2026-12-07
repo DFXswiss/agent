@@ -79,9 +79,10 @@
   suspendable without an open prompt - with the same exceptions (the main orchestrator's session, a person's
   terminal); a prompt that reaches such an `idle` session first suspends and then resumes it (`_send_ready`,
   `_resume_then_send`), so the resume runs the new model (`claude --resume` with the new `--model`,
-  `resume.desired_of`). A working session finishes its turn on its model. A suspend that is refused or fails is not
-  tried again at once for the same model while the session stays idle (`switched`): the prompt goes to it on its
-  model, and the idle rule applies. A changed personal default (`PUT /v1/me/settings`) never switches a running
+  `resume.desired_of`). A working session finishes its turn on its model. A suspend the guest refused is not tried
+  again at once for the same model while the session stays idle (`switched`): the prompt goes to it on its model, and
+  the idle rule applies. A suspend that did not reach the guest (its VM does not run, or the guest did not answer)
+  decided nothing and is tried again: by the idle rule's next round or by the next prompt. A changed personal default (`PUT /v1/me/settings`) never switches a running
   session: it applies at its next start or resume.
 - **Wake for a terminal** (`wake_session`): a person opens the window of a suspended main session
   (`terminal.attach`): it is resumed without a prompt, as for a prompt but with nothing to deliver; the person's
@@ -941,6 +942,8 @@ class Deliverer:
             return False
         row = await vm_running(env, current)
         if row is None:
+            # its VM does not run: the guest was not reached, so a switch to the task's model is tried again
+            self.switched.pop(session.id, None)
             return False
         try:
             async with await env.client(row) as guest:
