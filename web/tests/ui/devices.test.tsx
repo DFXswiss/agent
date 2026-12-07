@@ -12,7 +12,7 @@ import { HubError } from '../../src/core/net/signedFetch';
 import type { HubDevice } from '../../src/core/org/devices';
 import { putEvents } from '../../src/core/store/slices/events';
 import { orgEntry, setLog, setPlatform } from '../../src/core/store/slices/orgs';
-import { DevicesScreen, POLL_MS } from '../../src/ui/screens/devices/DevicesScreen';
+import { deviceListRows, DevicesScreen, POLL_MS, sameListRow } from '../../src/ui/screens/devices/DevicesScreen';
 import { idOf } from '../core/log/world';
 import { orgWorld, type OrgWorld } from '../core/org/world';
 import { mount as mountWorld, names } from './org-world';
@@ -1536,6 +1536,37 @@ describe('unassign, unpair, rename', () => {
     expect(event.header).toMatchObject({ kind: 'device.profile', ref: dev2.id });
     fireEvent.click(within(item(w.others.dev1.id)).getByTestId('devices.item.rename'));
     expect(screen.getByTestId('devices.rename.input')).toHaveValue('');
+  });
+});
+
+describe('the rows of the list', () => {
+  it('re-renders a card only when its content changed, a VM row by its fields', async () => {
+    const { w } = await deviceWorld({ as: 'bob' });
+    const row = (online: boolean) => ({
+      id: w.others.dev1.id,
+      label: null,
+      hint: null,
+      kind: 'org' as const,
+      platformSeq: null,
+      decertified: false,
+      workgroups: [],
+      explicit: [],
+      org: false,
+      selfJoined: false,
+      // a presence poll reads every hub row anew: a new object with the same content
+      hub: hubRow(w.others.dev1.id, { online }),
+    });
+    const context = { admin: false, toOrg: false, names: new Map<string, string>(), onOpen: () => undefined };
+    const [first] = deviceListRows([row(true)], context, null);
+    const [again] = deviceListRows([row(true)], context, null);
+    const [offline] = deviceListRows([row(false)], context, null);
+    expect(first).not.toBe(again);
+    expect(sameListRow(first!, again!)).toBe(true);
+    expect(sameListRow(first!, offline!)).toBe(false);
+    const none = { kind: 'none' as const, key: 'nv d', level: 1, of: 'device' as const, id: 'd' };
+    expect(sameListRow(none, { ...none })).toBe(true);
+    expect(sameListRow(none, { ...none, id: 'e' })).toBe(false);
+    expect(sameListRow(first!, none)).toBe(false);
   });
 });
 

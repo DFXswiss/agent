@@ -50,7 +50,7 @@ import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { type RowAttributes, type RowProps, WindowedList } from '../../lists/WindowedList';
 import { ActionDialog, PRIMARY } from '../members/ActionDialog';
-import { MAX_ROWS, PAGE } from '../members/lists';
+import { MAX_ROWS, PAGE, sameValue } from '../members/lists';
 import { PagedNotes } from '../members/PagedNotes';
 import { type PagedList, usePagedList } from '../members/usePagedList';
 import { type TreeActions, TreeContext, TreeRowView, treeRowAttributes } from '../monitoring/rows';
@@ -152,9 +152,10 @@ function DeviceListRowView({ item }: RowProps<DeviceListRow>) {
 const listRowAttributes = (item: DeviceListRow): RowAttributes =>
   item.kind === 'card' ? cardAttributes(item) : treeRowAttributes(item);
 
-/** Whether two builds of a row render the same: every field the same value (`sameRow`). */
-const sameListRow = (a: DeviceListRow, b: DeviceListRow): boolean =>
-  sameRow(a as unknown as TreeRow, b as unknown as TreeRow);
+/** Whether two builds of a row render the same: a card by the content of its device (a presence poll reads every hub
+ *  row anew, so only a card whose content changed re-renders, `sameValue`), a VM row by its fields (`sameRow`). */
+export const sameListRow = (a: DeviceListRow, b: DeviceListRow): boolean =>
+  a.kind === 'card' || b.kind === 'card' ? sameValue(a, b) : sameRow(a, b);
 
 const listRowKey = (item: DeviceListRow): string => item.key;
 
