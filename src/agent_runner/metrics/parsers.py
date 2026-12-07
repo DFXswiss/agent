@@ -366,6 +366,7 @@ def _guest_memory(vm: Mapping[str, Any], values: Mapping[str, int]) -> VmMemory:
         psi_full_avg10=_optional_percent(vm, "mem_psi_full_avg10"),
         psi_full_avg60=_optional_percent(vm, "mem_psi_full_avg60"),
         oom_kills=_optional_count(vm, "oom_kills"),
+        swap_used_bytes=_optional_count(vm, "swap_used_bytes"),
     )
 
 

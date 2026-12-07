@@ -2,8 +2,15 @@
 
 Scope: installing the CI controller next to `agent-runner` on one macOS pool device, creating the GitHub App "agent
 CI" without the platform browser, starting it and checking that the pull requests of a configured repository get their
-`agent/<name>` statuses, whichever pool device created them, and that its release pull requests open by themselves ([16 §18](../spec/16-ci-runners.md) with §17.9, §18.6 and
+commit statuses (`agent/ci` and/or `agent/<name>`, §9), whichever pool device created them, and that its release pull requests open by themselves ([16 §18](../spec/16-ci-runners.md) with §17.9, §18.6 and
 §18.7). Placeholders in angle brackets; nothing here names a device.
+
+**Legacy path until ADR-538 P4** (rule [E-62](../KONZEPT.md#e-62), [ADR-538](../adr/538-a-runner-is-only-hardware.md)
+§2): the App's private key and the GitHub calls belong to the central executor of the platform, never to a pool
+device. From P4 `agent-ci setup` converts the manifest code and reads the installations in the central executor, which
+keeps the key as a record; the steps in the platform browser stay. Until the central executor takes them, the steps
+below that create the App key file and let the controller call GitHub stay as they are; the strip ([runner-installation.md §7](runner-installation.md#7-strip-an-existing-runner-device))
+deletes the key file. Do not put the key on a further device.
 
 ## 1. Prerequisites
 
@@ -253,6 +260,37 @@ below `/var/agent-ci`) is not in the record: once `sudo launchctl print system/s
 running from `<env>`, remove it by hand. Root never runs an interpreter below `/var/agent-ci`, which the controller's
 account owns.
 
+### The page of a head's checks (ADR-691)
+
+Every check of a head the controller accepts is reported on agent.dfx.swiss: the task's tab **CI** lists the heads
+(runs) of its pull requests, and `<task_url>?tab=ci&run=<run>` shows one head alone - per check of `.agent/ci.json`
+its name, state ("Waiting for Review 1", queued, running, passed, failed, timed out, cancelled, error, superseded),
+start, duration, exit code and test counts, and "Open log" once it ended. The log comes only after the end; there is
+no live log. Who may read the task reads the page; nobody else.
+
+- **Deploy order: the hub before the runners**, as for every contract change. A runner of this version against an older
+  hub has each report refused (`runner.sync item_rejected ... item_kind=event error=kind_not_allowed` and the alert
+  `outbox_item_rejected`); the checks and the commit statuses go on unchanged. An older runner next to a newer
+  controller answers `report` with `unknown_op`: the controller logs `ci.report_unsupported` once and reports nothing
+  until it restarts, everything else goes on.
+- **Verify:** for an accepted head the runner's log shows `runner.ci reported run=<run> state=held` (or `queued`), then
+  `state=running` and the final state per check, each followed by an outbox push; the task's tab **CI** shows the head
+  within a few seconds. An ended check with output shows "Open log".
+- **No log on the page:** the runner's log shows `runner.ci capture_failed check_id=<id>` (the log could not be
+  stored) or the hub refused the upload; the state, duration and exit code are still shown.
+- **Refused by the hub** (`author_not_writer` for `item_kind=event`): the device writes checks only for a session
+  that runs on it or that registered its pull request's link at the hub (the same binding as the check's log, CI-02),
+  and only into a run it wrote first. A pull request of a release rule is attributed to the repository's fixed task:
+  its main session must run on this device or have registered a link, or its page stays empty.
+- **After a restart of the controller** a head it follows again is a new run; the tab lists the newest run of each
+  head by this device, and the address of an older run says it was replaced and links to the newest.
+- **The link of the commit statuses:** every status of a check - the aggregate `agent/ci` (§9) and each `agent/<name>`,
+  in every setting of `statuses` - links to the head's page; the controller computes the address with `CiConfig.page`
+  (`page_of`, `target`). Two exceptions link to the task (`<task_url>` alone): the `error` of a definition that does
+  not fit (the head has no checks, so no page), and every status after the runner answered `report` with
+  `unknown_op` (an older runner; its page would stay empty) until the controller restarts. Without `task_url` in the
+  configuration there is no link.
+
 ## 7. Verify
 
 - `sudo launchctl print system/swiss.dfx.agent-ci` shows `state = running`.
@@ -273,8 +311,10 @@ account owns.
   created gives one `refused` row under the fixed task (`pull_request_not_from_agent`), unless a release rule serves it
   (an `accepted` row under the fixed task with reason `release_rule`). A lookup of another device's
   pull request leaves a read row `read.device.pr_link` of this device.
-- On GitHub the head commit carries the statuses `agent/<name>` (and `agent/ci` for a definition that does not fit),
-  each linked to the task.
+- On GitHub the head commit carries, by the repository's setting `statuses` (§9), the aggregate `agent/ci` of all its
+  checks and/or one status `agent/<name>` per check (`agent/ci` also carries the `error` of a definition that does not
+  fit), each linked to the head's page `<task_url>?tab=ci&run=<run>` (the definition error to the task, §6 "The link of
+  the commit statuses").
 - For a repository with a release rule whose head branch is ahead: an open pull request `Release: <head> -> <base>`
   exists (opened by a person or by the app's bot), the log shows `ci.release_opened ...` once when the app opened it,
   and `agent_ci_release_pulls_total{outcome="opened"}` counts the pull requests the app opened since the start.
@@ -293,3 +333,45 @@ half-way: run `install` again or `uninstall` directly), the program environments
 and names every directory it kept because it still holds files (the app key
 stays unless `--purge` is given). The GitHub App itself is uninstalled or deleted by an owner in the organisation's
 settings.
+
+## 9. One status per head instead of one per check
+
+The controller reports the checks of a head to GitHub as one aggregated status `agent/ci` (spec 16 §18.1 step 6):
+`pending` while a check waits for Review 1, is queued or runs, `failure`/`error` as soon as one check ended other than
+`passed` (the description names it), `success` only when every check passed, `error` "superseded by a newer head" when
+the head is superseded while a check was open. The checks keep running separately and in parallel; their detail stays
+on the platform. Per repository of the configuration, `statuses` decides what GitHub gets:
+
+| `statuses` | GitHub gets |
+|---|---|
+| `checks` | one status per check, `agent/<name>` (the behaviour before the aggregate) |
+| `both` (default) | `agent/ci` and one status per check |
+| `aggregate` | only `agent/ci` |
+
+`both` is the default so that nothing that requires an `agent/<name>` context breaks when this version is deployed: it
+adds one status (`agent/ci`) and removes none.
+
+Preconditions before any repository is switched to `aggregate`:
+
+- The per-check detail page is live (ADR-691, "The page of a head's checks" above). Its code is on `develop`; the
+  precondition is met once it is deployed: the hub first (it must accept the event `ci.check`; an older hub refuses
+  each report with `kind_not_allowed`), then the runner and the controller of every pool device that serves the
+  repository (a runner must answer `report`; an older one answers `unknown_op`, and the statuses then link to the
+  task, not to the page). Verify on one head: the link of `agent/ci` opens `?tab=ci&run=<run>` and the page shows its
+  checks and, after the end, "Open log". Until then a failed check shows only its name in the description of
+  `agent/ci`, with no log behind it.
+- The merge gate requires `agent/ci`, not `agent/<name>`: open pull request #574 binds the gate to `agent/<name>` per
+  check and must be changed to require `agent/ci` first, or a switched repository merges nothing through the gate.
+  This is still open.
+
+Then switch a repository to `aggregate` in this order:
+
+1. In the repository's GitHub settings (branch protection and rulesets of every protected branch), replace each
+   required status check `agent/<name>` by `agent/ci`. Where none is required, nothing changes there.
+2. Where this device's merge gate (`merge_gate` in the runner's `ci/area.json`) names the repository, the gate of this
+   version needs no change: it reads the state of all statuses of the head, which `agent/ci` alone carries (a gate
+   that requires `agent/<name>`, as #574 proposes, does need the change of the preconditions).
+3. Set `"statuses": "aggregate"` on the repository's entry in `/var/agent-ci/config.json` - or run install again with
+   `--repository ...,statuses=aggregate` (install writes the whole entry from its options) - and restart the
+   controller (`sudo launchctl kickstart -k system/swiss.dfx.agent-ci`). New heads get `agent/ci` only; statuses
+   already on a commit stay there.

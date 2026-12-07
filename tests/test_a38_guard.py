@@ -6199,7 +6199,7 @@ class A38GuardWorkflowRunTests(unittest.TestCase):
         self.assertIn('workflows: ["a38 pr event", "REPLACE_WITH_CI_WORKFLOW_NAME"]', text)
         self.assertNotIn("pull_request_target:", text)
         self.assertIn("a38-pr-guard-sweep-", text)
-        self.assertIn("github.event.workflow_run.head_sha", text)
+        self.assertIn("github.event.workflow_run.head_repository.full_name", text)
         self.assertIn("cancel-in-progress: false", text)
         self.assertNotIn("actions/checkout", text)
 

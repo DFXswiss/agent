@@ -12,12 +12,13 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 | `result` | `check_id` | `state`; once final `exit_code`, `duration_ms`, `ready_ms`, `summary`, `log`, `reason`, VM |
 | `cancel` | `check_id`, `reason` | the check ends `cancelled` within one poll |
 | `audit` | `task_id`, `target_id`, `result`, `detail` | an audit row `ci.job` through the outbox |
+| `report` | `owner`, `run`, `head`, `check`, `state`, `reason`, `check_id`, `queued_at` | an event `ci.check` |
 | `vms` | - | `vms`: the CI VMs that are not deleted, with their state |
 | `browser` | `owner`, `tool`, `arguments` | `url`, `title`, `ok`, `error` of one platform browser action (setup) |
 
 - **pull**: a pull request counts only when a session of the platform created it: a succeeded
   `github.create_pull_request` of `runner.operation` with that repository (case-insensitive) and number that did not
-  adopt a pull request open already (`result.existing`, D-12), else - a
+  adopt a pull request open already (`result.existing`, D-12), the newest one, else - a
   session of another device - the link that session's runner registered at the hub, read and opened with the
   workgroup key (`ci.links.HubPulls`, spec 16 section 18.6; `hub_unavailable` when the hub cannot answer). The owner
   is that operation's (or link's) task, workgroup and organization, and its session bears the runtime.
@@ -34,9 +35,19 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
      it every `POLL_S` seconds until it ended, `timeout_seconds` passed on the **host clock** (`timed_out`: the job is
      killed), the credit of the organization was used up (`cancelled`, `credit_exhausted`), the controller cancelled
      it (`cancelled`, e.g. `superseded` by a newer head) or the VM stopped answering (`error`, `vm_lost`);
-  4. **always**: the output is stored as an encrypted log of the owner's task (`capture`, like a test run's; the
-     commit status never carries output) and the VM is deleted - in a `finally`, shielded from cancellation. The
-     state is `passed` (exit code 0), `failed`, `timed_out`, `cancelled` or `error`.
+  4. **always**: the output is stored as an encrypted log of the owner's task (`capture`, like a work VM job's: its
+     `ref` is the job ID `j-<12 hex>`, 04-crypto.md section 4.12; the commit status never carries output) and the VM is
+     deleted - in a `finally`, shielded from cancellation. The state is `passed` (exit code 0), `failed`, `timed_out`,
+     `cancelled` or `error`.
+- **report** (ADR-691): one state of one check for the page of the head on agent.dfx.swiss - an event `ci.check` of
+  the owner's workgroup, task and session with `ref` = `run` (the head as the controller follows it; `head` names its
+  `repo`, `number` and `sha`), sealed and signed like every event of this device (`emit`). The controller names the
+  head, the check, its state (`REPORT_STATES`: also `held` for Review 1 and `superseded`), the reason and when the head
+  was queued; everything the area knows itself it takes from its own record of `check_id` - start and end, duration,
+  exit code, the summary counts, the log reference and the job ID the log names (`job_id`) - and a `check_id` of
+  another owner or check is refused. A final report of a check the area has not ended yet (it still keeps the log and
+  deletes the VM) is answered `not_ready` (`NOT_READY`) and asked again. A reason off the closed list is `other`. No
+  command, no environment and no line of output goes into the event.
 - A final result stays readable for `KEEP_S` seconds. After a restart of the runner every check is gone (`result`
   answers `not_found`) and the work VM reconciliation deletes the VMs left over; the controller marks the status
   `error` and never repeats a check silently (decision D-14 is open).
@@ -63,6 +74,7 @@ from agent_runner.admission import CI
 from agent_runner.ci.definition import COMMAND_MAX, CWD, NAME, TIMEOUT_MAX, TIMEOUT_MIN
 from agent_runner.ci.link import LinkRefused
 from agent_runner.ci.repos import repo_name
+from agent_runner.crypto.encoding import format_time
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.sessions.records import LocalSession
 from agent_runner.workvm import full_suite, jobs, records
@@ -90,6 +102,34 @@ REFUSALS = frozenset({"workvm_unavailable", "timeout", "limit_exceeded", "credit
 FINAL = frozenset({"passed", "failed", "timed_out", "cancelled", "error"})
 BROWSER_TOOLS = frozenset({"browser_navigate", "browser_evaluate", "browser_click", "browser_snapshot", "browser_wait"})
 """The actions `agent-ci setup` needs; never typing, uploads or downloads."""
+REPORT_KIND = "ci.check"
+NOT_READY = "not_ready"
+"""The answer to a final report of a check the area has not ended yet (it still keeps the log): ask again."""
+REPORT_STATES = frozenset({"held", "queued", "running", "superseded"}) | FINAL
+"""The states of a `ci.check` event (`contracts/events/objects.json#/$defs/body_ci_check`)."""
+REPORT_FINAL = REPORT_STATES - {"held", "queued", "running"}
+REPORT_REASONS = frozenset(
+    {
+        "superseded",
+        "closed",
+        "stopped",
+        "cancelled",
+        "credit_exhausted",
+        "vm_lost",
+        "transfer_failed",
+        "start_failed",
+        "workvm_unavailable",
+        "timeout",
+        "limit_exceeded",
+        "runner_restarted",
+        "archive_missing",
+        "checks_unavailable",
+    }
+)
+"""The closed reasons of a `ci.check` event; any other code is reported as `other`."""
+REASON = re.compile(r"[a-z_]{1,40}")
+TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z")
+"""The contracts' time (`crypto.encoding.format_time`)."""
 
 
 @dataclass(frozen=True)
@@ -190,6 +230,10 @@ class Check:
     cancel: str | None = None
     ended_at: float | None = None
     task: asyncio.Task[None] | None = None
+    started: str | None = None
+    """When the check's VM was ready and its command began (wall clock, `format_time`)."""
+    finished: str | None = None
+    """When the check ended (wall clock, `format_time`)."""
 
     def end(self, state: str, *, reason: str | None = None, exit_code: int | None = None) -> None:
         self.state, self.reason, self.exit_code = state, reason, exit_code
@@ -228,6 +272,8 @@ class Area:
     pulls: Any = None
     """The pull requests other devices' sessions created (`ci.links.HubPulls`, spec 16 section 18.6); None: only this
     device's records count."""
+    emit: Callable[[Owner, str, Mapping[str, Any]], Awaitable[None]] | None = None
+    """Writes an event `ci.check` of the owner's session with `ref` = the run (`report`); None: no reports."""
 
     @property
     def db(self) -> Any:
@@ -242,6 +288,7 @@ class Area:
             "result": self.result,
             "cancel": self.cancel,
             "audit": self.audit,
+            "report": self.report,
             "vms": self.vms,
             "browser": self.browser,
         }
@@ -253,6 +300,10 @@ class Area:
     # -- lookups ---------------------------------------------------------------------------------------------------
 
     async def pull(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
+        """The owner of the `github.create_pull_request` operation of this device that opened the pull request; a
+        request that only found it already open (`existing`, `github/pulls.py`) is not its creator and never takes it
+        over (D-12). Of several that opened one, the newest counts: a repository name reused after a deletion or a
+        rename numbers its pull requests anew."""
         repo, number, org = repo_name(body.get("repo")), body.get("number"), body.get("org_id")
         if repo is None or not isinstance(number, int) or isinstance(number, bool) or not 0 < number <= NUMBER_MAX:
             raise LinkRefused("request_invalid")
@@ -348,11 +399,16 @@ class Area:
                 found.task.cancel()  # still waiting for its VM: nothing ran
         return {}
 
+    def _closed(self, found: Check) -> None:
+        """The check ended now: monotonic for `KEEP_S`, wall clock for its report."""
+        found.ended_at = self.clock()
+        found.finished = format_time(self.workvms.deps.now())
+
     def _settled(self, found: Check, task: asyncio.Task[None]) -> None:
         """A check whose task was cancelled before it began ends `cancelled` too (nothing ran)."""
         if task.cancelled() and found.state not in FINAL:
             found.end("cancelled", reason=found.cancel or "stopped")
-            found.ended_at = self.clock()
+            self._closed(found)
 
     async def _run(self, found: Check) -> None:
         begun = self.clock()
@@ -362,14 +418,15 @@ class Area:
             )
         except asyncio.CancelledError:
             found.end("cancelled", reason=found.cancel or "stopped")
-            found.ended_at = self.clock()
+            self._closed(found)
             return
         except OperationFailed as failed:
             code = failed.code if failed.code in REFUSALS else "workvm_unavailable"
             found.end("error", reason=code)
-            found.ended_at = self.clock()
+            self._closed(found)
             self.log(f"runner.ci vm_refused check_id={found.check_id} code={code}")
             return
+        found.started = format_time(self.workvms.deps.now())
         found.workvm_id, found.ready_ms, found.state = vm.id, int((self.clock() - begun) * 1000), "running"
         self.log(f"runner.ci vm_ready check_id={found.check_id} workvm_id={vm.id} ready_ms={found.ready_ms}")
         try:  # from here on the VM goes on every path
@@ -461,8 +518,8 @@ class Area:
             owner = found.owner
             identity = Identity(owner.org_id, owner.wg_id, owner.task_id, owner.session_id)
             try:
-                found.log = await asyncio.wait_for(
-                    self.capture(vm, identity, job_id, found.output_bytes, found.check_id), CAPTURE_TIMEOUT
+                found.log = await asyncio.wait_for(  # the log's ref is the job ID (04-crypto.md section 4.12)
+                    self.capture(vm, identity, job_id, found.output_bytes, job_id), CAPTURE_TIMEOUT
                 )
             except Exception as error:  # the status keeps the state; the log line keeps the fact
                 self.log(f"runner.ci capture_failed check_id={found.check_id} error={type(error).__name__}")
@@ -476,7 +533,7 @@ class Area:
                 await self._keep(vm, found, found.job_id)
         finally:
             await self.workvms.delete(vm, reason="ci_ended")
-            found.ended_at = self.clock()
+            self._closed(found)
             self.log(
                 f"runner.ci check_ended check_id={found.check_id} workvm_id={vm.id} state={found.state}"
                 f" exit_code={found.exit_code} logged={int(found.log is not None)}"
@@ -529,6 +586,69 @@ class Area:
             "detail": {key: detail[key] for key in DETAIL_KEYS},
         }
         await self.enqueue_audit(item)
+        return {}
+
+    # -- the page of a head (ADR-691) ------------------------------------------------------------------------------
+
+    async def report(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
+        """One state of one check as an event `ci.check` (module docstring, **report**)."""
+        owner, run, head = owner_of(body.get("owner")), body.get("run"), body.get("head")
+        name, state, reason = body.get("check"), body.get("state"), body.get("reason")
+        check_id, queued_at = body.get("check_id"), body.get("queued_at")
+        if not isinstance(head, dict):
+            raise LinkRefused("request_invalid")
+        repo, number, sha = repo_name(head.get("repo")), head.get("number"), head.get("sha")
+        if (
+            not isinstance(run, str)
+            or UUID.fullmatch(run) is None
+            or repo is None
+            or not isinstance(number, int)
+            or isinstance(number, bool)
+            or not 0 < number <= NUMBER_MAX
+            or not isinstance(sha, str)
+            or SHA.fullmatch(sha) is None
+            or not isinstance(name, str)
+            or NAME.fullmatch(name) is None
+            or state not in REPORT_STATES
+            or (reason is not None and (not isinstance(reason, str) or REASON.fullmatch(reason) is None))
+            or (check_id is not None and (not isinstance(check_id, str) or CHECK_ID.fullmatch(check_id) is None))
+            or not isinstance(queued_at, str)
+            or TIME.fullmatch(queued_at) is None
+        ):
+            raise LinkRefused("request_invalid")
+        if self.emit is None:
+            raise LinkRefused("checks_unavailable")
+        found = None if check_id is None else self.checks.get(check_id)
+        if found is not None and (found.owner != owner or found.spec.name != name):
+            raise LinkRefused("request_invalid")  # a check of another task or name is never reported under this one
+        final = state in REPORT_FINAL
+        if final and found is not None and found.ended_at is None:
+            # the area still keeps the check's log and deletes its VM: the controller asks again on its next tick
+            raise LinkRefused(NOT_READY)
+        ended = None
+        if final:  # the area's own end when it has one, else now (a check that never ran, or ended at the controller)
+            ended = found.finished if found is not None else None
+            ended = ended or format_time(self.workvms.deps.now())
+        event = {
+            "repo": repo,
+            "number": number,
+            "sha": sha,
+            "check": name,
+            "state": state,
+            "reason": None if reason is None else (reason if reason in REPORT_REASONS else "other"),
+            "check_id": None if found is None else found.check_id,
+            "job_id": found.job_id if found is not None and found.log is not None and final else None,
+            "queued_at": queued_at,
+            "started_at": None if found is None else found.started,
+            "ended_at": ended,
+            # an open check has no duration yet (a report is not repeated while it runs)
+            "duration_ms": found.duration_ms if found is not None and found.started is not None and final else None,
+            "exit_code": found.exit_code if found is not None and final else None,
+            "summary": found.summary if found is not None and final else None,
+            "log": found.log if found is not None and final else None,
+        }
+        await self.emit(owner, run, event)
+        self.log(f"runner.ci reported run={run} state={state} check_id={event['check_id']}")
         return {}
 
     async def close(self) -> None:

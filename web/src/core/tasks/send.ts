@@ -42,7 +42,7 @@ import { isRecord } from '../registry';
 import { isAttentionRow, putAttention } from '../store/slices/attention';
 import { findEvents } from '../store/slices/events';
 import { orgEntry, setLog } from '../store/slices/orgs';
-import { putTaskUsage } from '../store/slices/usage';
+import { putTaskTotals, putTaskUsage } from '../store/slices/usage';
 import {
   isSessionRow,
   isTaskRow,
@@ -128,13 +128,16 @@ function fail(code: string): never {
   throw new SendError(code);
 }
 
-/** A sealed task-level event of the user (`task.meta`, `prompt`, `task.agent_name`) of a task in workgroup `wg`. */
+/**
+ * A sealed task-level event of the user (`task.meta`, `task.fields`, `prompt`, `task.agent_name`) of a task in
+ * workgroup `wg`.
+ */
 export async function sealWg(
   context: TasksContext,
   org: string,
   wg: string,
   task: string,
-  kind: 'task.meta' | 'prompt' | 'task.agent_name',
+  kind: 'task.meta' | 'task.fields' | 'prompt' | 'task.agent_name',
   body: unknown,
 ): Promise<unknown> {
   const { userId, identity, log } = writer(context.store, org);
@@ -493,8 +496,9 @@ export async function sendTask(
 }
 
 /**
- * Loads a task with its sessions and transitions (`GET /v1/tasks/{task}`) into the `tasks` slice, and its attention
- * record (the state of its agent; absent from an older hub, null before the hub derived it) into `attention`.
+ * Loads a task with its sessions and transitions (`GET /v1/tasks/{task}`) into the `tasks` slice, its attention
+ * record (the state of its agent; absent from an older hub, null before the hub derived it) into `attention`, and the
+ * usage counters per session and the task totals of the chat's usage strip into `usage`.
  */
 export async function loadTask(context: TasksContext, task: string): Promise<TaskRow> {
   const generation = context.store.generation;
@@ -508,6 +512,8 @@ export async function loadTask(context: TasksContext, task: string): Promise<Tas
     putAttention(context.store, body.task.org_id, body.attention);
   }
   putTaskUsage(context.store, body.task.task_id, body.sessions);
+  // the task totals of the chat's usage strip, computed by the hub (a malformed or absent object stores nothing)
+  putTaskTotals(context.store, body.task.task_id, body.usage);
   for (const item of body.sessions) {
     if (!isRecord(item) || !isSessionRow(item.session)) continue;
     const transitions = Array.isArray(item.transitions) ? item.transitions.filter(isTransition) : [];

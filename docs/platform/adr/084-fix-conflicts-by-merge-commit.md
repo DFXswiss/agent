@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-11-24); amended by [ADR-681](681-github-app-company-identity.md) (2026-12-05): with a GitHub
 App company record GitHub signs the merge commit (section 4).
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): `github.pull_status` and the merge commit's GitHub calls run in the central executor for sessions on platform devices, never on the device assigned to the workgroup; the workspace transfers are sealed between the guest and the central executor (§4, P4); devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [Idee 40](../KONZEPT.md#k-idee-40), [Idee 41](../KONZEPT.md#k-idee-41), [A2](../KONZEPT.md#a-2), [E-04](../KONZEPT.md#e-04), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
@@ -242,6 +243,12 @@ type and code; parameters and results stay sealed.
   stream: more than the button needs (§11 Punkt 7).
 - The client reading pull-request results from all task events: does not cover linked foreign pull requests and
   scales with the history instead of the number of links.
+
+## Addendum (ADR-650, 2026-12-04)
+A link (section 1) stays the one task a pull request belongs to. Beside it,
+[ADR-650](650-from-a-pull-request-to-every-involved-task-and-session.md) records every task and session that touched
+the pull request (`hub.pr_involvement`, same tag and sealed body) and shows them from the pull request; "Fix conflicts"
+and `pr fix-conflicts` record the person's request there as `asked`.
 
 ## Deviation from DESIGN.md
 None (DESIGN §24.5 "pull requests are read, not owned" stays: the platform updates a branch, it does not own the

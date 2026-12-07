@@ -80,6 +80,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         # --- one row per key, replaced ---
         "schema_version": ("latest", "one row per applied migration"),
         "metric_rollup_cursor": ("latest", "one row: how far the rollup looked"),
+        "prompt_steps_by_time": ("latest", "one row: since when steps are matched to prompts by time"),
         "event_audit_cover": ("latest", "one row per scope: how far the audit job summarised"),
         "scope_head": ("latest", "one row per scope: its newest seq"),
         "device_stream": ("latest", "one row per device: its outbox position"),
@@ -145,6 +146,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "scope_epoch": ("entity", "one per key epoch of a scope"),
         "key_wrap": ("entity", "one per wrapped key of a member and epoch"),
         "task": ("entity", "one per task"),
+        "task_link": ("entity", "one per link between two tasks; goes with its tasks (ADR-455)"),
         "session": ("entity", "one per session of a task"),
         "vm": ("entity", "one per VM, removed when deleted"),
         "operation": ("entity", "one per operation of a session"),
@@ -158,6 +160,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "mailbox_use": ("entity", "one per released mailbox"),
         "personal_rules_use": ("entity", "one per personal rules record of a workgroup"),
         "pr_link": ("entity", "one per pull request of a task"),
+        "pr_involvement": (
+            "entity",
+            "one per succeeded operation that touched a pull request, or per request of a person",
+        ),
         "attachment_object": ("entity", "one per attachment of a prompt, within AGENT_HUB_ATTACHMENT_ORG_BYTES"),
         "attachment_chunk": ("entity", "the chunks of attachment_object (cascade)"),
         "prompt_withdrawal": ("entity", "one per withdrawn prompt"),

@@ -2,31 +2,29 @@
 // title, workgroup, the signed owner, last activity) extended by the attention line – the card's one state
 // (`AgentStateLine`: "Agent is working", "Result ready – waiting for you", "Question for you", …, with the reason in
 // plain words only where it says more; a wait for model quota names when it continues, ADR-081 section 5), how long
-// the task is in that state (in the words of the state, `SINCE`), while an agent works the active subagents – the
-// next step (`Actions.tsx`, for users who may write in the workgroup), the task's linked pull requests with "Fix
+// the task is in that state (in the words of the state, the hub's `since_kind`), while an agent works the active
+// subagents – the next step (the hub's `next_action`, `Actions.tsx`, for users who may write in the workgroup), the task's linked pull requests with "Fix
 // conflicts" (`PullLine.tsx`, KOR-48), "Open task", and the agent tree on demand.
 //
 // A record whose task row is not known yet (a live frame of a new task) loads the row first; a task of a workgroup the
 // verified log does not let the user read is never shown (the hub does not send one; this is the second check).
 import { memo, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { SINCE } from '../../../core/attention/agent-state';
 import { ensureTask } from '../../../core/attention/load';
-import { actionOf } from '../../../core/attention/view';
 import { parseTime } from '../../../core/encoding/time';
 import { formatEventTime, localTimeZone } from '../../../core/i18n';
 import { type OrgState, WG } from '../../../core/log/state';
 import type { Directory } from '../../../core/tasks/directory';
-import { taskPlacement } from '../../../core/tasks/placement';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { knownPersonName } from '../../names/names';
 import { useAppEnv } from '../../shell/context';
 import { durationLabel, TaskEntry } from '../tasks/TaskItem';
 import { Actions } from './Actions';
-import { AgentStateLine, useAgentState } from './AgentStateLine';
+import { AgentStateLine } from './AgentStateLine';
 import { PullLine } from './PullLine';
 import { SessionTree } from './SessionTree';
+import '../../../core/i18n/lazy/tasks';
 
 export interface AttentionItemProps {
   readonly org: string;
@@ -42,8 +40,9 @@ function Item({ org, id, state, userId, directory, now }: AttentionItemProps) {
   const { t, locale } = useI18n();
   const row = useStore((store) => store.attention.rows[id]!, app.store);
   const task = useStore((store) => store.tasks.tasks[id], app.store);
-  // the card's one state; its "since" line and the subagents follow it, never the list the card stands in
-  const agent = useAgentState(row, task);
+  // the card's one state (the hub's word); its "since" line and the subagents follow it, never the list the card
+  // stands in
+  const agent = row.agent_state;
   const [open, setOpen] = useState(false);
   useEffect(() => {
     if (task === undefined) void ensureTask(app.tasks, id);
@@ -61,7 +60,7 @@ function Item({ org, id, state, userId, directory, now }: AttentionItemProps) {
     );
   if (!state.canRead(userId, WG, task.wg_id)) return null;
   const since = parseTime(row.since);
-  const action = actionOf(row, taskPlacement(task) !== null);
+  const action = row.next_action;
   const writer = state.canWriteWg(userId, task.wg_id);
   const assign = state.isAdmin(userId) || (state.private && writer);
   const target = `/o/${encodeURIComponent(org)}/t/${encodeURIComponent(id)}`;
@@ -77,17 +76,16 @@ function Item({ org, id, state, userId, directory, now }: AttentionItemProps) {
       <div className="flex flex-col gap-1 px-2 pb-2 text-sm sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-3">
         <AgentStateLine
           attention={row}
-          task={task}
           now={now}
           testId="attention.item"
           person={row.reason === 'assigned' ? knownPersonName(t, directory, row.ref_id) : undefined}
         />
         <span className="text-gray-700" data-testid="attention.item.since">
-          {SINCE[agent] === 'done' || SINCE[agent] === 'none'
-            ? t(`attention.since.${SINCE[agent]}`, {
+          {row.since_kind === 'done' || row.since_kind === 'none'
+            ? t(`attention.since.${row.since_kind}`, {
                 time: formatEventTime(since, { locale, timeZone: localTimeZone(), now }),
               })
-            : t(`attention.since.${SINCE[agent]}`, { duration: durationLabel(locale, now - since) })}
+            : t(`attention.since.${row.since_kind}`, { duration: durationLabel(locale, now - since) })}
         </span>
         {agent === 'working' && row.subagents_total > 0 && (
           <span className="text-gray-700" data-testid="attention.item.subagents" data-active={row.subagents_active}>

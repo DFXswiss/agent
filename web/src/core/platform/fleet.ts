@@ -9,11 +9,22 @@
 // and device labels are end-to-end encrypted, and the client shows one only where the admin decrypts it itself
 // (`fleetNames`); anything else is its ID with "private" or "team".
 //
-// The VMs of a device are shown in groups (`groupOf`): agent VMs, the pool (reserve), work VMs, CI VMs (reserved for
-// 16-ci-runners.md, no runner reports them yet), stopped VMs and the VMs set aside after a failed restart (`broken`).
+// The VMs of a device are shown in the groups the hub gives them (`group`): agent VMs, the pool (reserve), work VMs, CI
+// VMs (reserved for 16-ci-runners.md, no runner reports them yet), stopped VMs and the VMs set aside after a failed
+// restart (`broken`). The hub also counts them per device (`group_counts`), gives each device its CPU share
+// (`cpu_share`), each VM the share of its RAM its footprint takes (`memory_share`), every sample its shares of memory
+// and disk, and sums up the whole platform before any cap (`summary`); the client computes none of them.
 import { isSample, type MetricSample } from '../monitoring/overview';
 import { HubError, type SignedClient } from '../net/signedFetch';
-import { type Capacity, isCapacity } from '../org/capacity';
+import {
+  type Capacity,
+  type CapacityFigures,
+  capacityFigures,
+  type CapacityReason,
+  capacityReasons,
+  count,
+  isCapacity,
+} from '../org/capacity';
 import { withNameHint } from '../org/name-hint';
 import { isRecord } from '../registry';
 
@@ -22,7 +33,11 @@ type Client = Pick<SignedClient, 'request'>;
 /** The platform admin right (`admin.ts`, kept apart from this module for the first load). */
 export { ADMIN_ROLES, isPlatformAdmin } from './admin';
 
-export interface FleetDevice {
+/** The groups of a device's VMs, in display order. */
+export const GROUPS = ['agent', 'pool', 'work', 'ci', 'stopped', 'broken'] as const;
+export type VmGroup = (typeof GROUPS)[number];
+
+export interface FleetDevice extends CapacityFigures {
   readonly device_id: string;
   readonly kind: 'platform' | 'org';
   readonly state: string;
@@ -35,11 +50,15 @@ export interface FleetDevice {
   readonly agent_version: string;
   readonly capacity: Capacity;
   readonly capacity_low: boolean;
+  /** What the hub found short (`capacityReasons`, CAPACITY-STATE; null from an older hub). */
+  readonly capacity_reasons: readonly CapacityReason[] | null;
   readonly name_hint?: string;
   readonly latest: MetricSample | null;
-  /** The sample before `latest` from an earlier read (`carryFleet`), for the network rate. */
-  readonly previous: MetricSample | null;
   readonly stale: boolean;
+  /** CPU in use as a share of the device's CPUs (the hub's), null without both or above 100 %. */
+  readonly cpu_share: number | null;
+  /** The listed VMs of the device per group (the hub's). */
+  readonly group_counts: Readonly<Record<VmGroup, number>>;
 }
 
 export type VmKind = 'agent' | 'pool' | 'work' | 'ci';
@@ -62,8 +81,11 @@ export interface FleetVm {
   readonly sessions: number | null;
   readonly session_id: string | null;
   readonly latest: MetricSample | null;
-  readonly previous: MetricSample | null;
   readonly stale: boolean;
+  /** The VM's host footprint as a share of its configured RAM (the hub's), null without both or above 100 %. */
+  readonly memory_share: number | null;
+  /** The group the hub gives the VM: `broken`, `stopped` for a stopping or stopped one, else its kind. */
+  readonly group: VmGroup;
 }
 
 export interface FleetOrg {
@@ -72,10 +94,20 @@ export interface FleetOrg {
   readonly owner_id: string | null;
 }
 
+/** The whole platform as the hub counts it, before any cap. */
+export interface FleetSummary {
+  readonly devices: number;
+  readonly online: number;
+  readonly vms: number;
+  /** VMs whose fresh memory sample raised an alarm (08-monitoring.md section 1.1). */
+  readonly memory_alarms: number;
+}
+
 export interface Fleet {
   readonly devices: readonly FleetDevice[];
   readonly vms: readonly FleetVm[];
   readonly orgs: readonly FleetOrg[];
+  readonly summary: FleetSummary;
   readonly devices_truncated?: boolean;
   readonly vms_truncated?: boolean;
   /** The hub cut the orgs it describes: an org it did not describe is shown as a team (its ID). */
@@ -90,13 +122,23 @@ const KINDS: readonly string[] = ['agent', 'pool', 'work', 'ci'];
 const latestOf = (value: unknown): MetricSample | null | undefined =>
   value === null ? null : isSample(value) ? value : undefined;
 
+const isShareOrNull = (value: unknown): value is number | null =>
+  value === null || (typeof value === 'number' && value >= 0 && value <= 1);
+
+function groupCountsOf(value: unknown): Record<VmGroup, number> | null {
+  if (!isRecord(value) || !GROUPS.every((group) => count(value[group]))) return null;
+  return Object.fromEntries(GROUPS.map((group) => [group, value[group]])) as Record<VmGroup, number>;
+}
+
 function device(item: unknown): FleetDevice | null {
   if (!isRecord(item) || !isText(item.device_id) || (item.kind !== 'platform' && item.kind !== 'org')) return null;
   if (!isText(item.state) || !isTextOrNull(item.owner_org) || !Array.isArray(item.org_ids)) return null;
   if (!item.org_ids.every(isText) || typeof item.online !== 'boolean' || !isTextOrNull(item.last_seen_at)) return null;
   if (!isText(item.agent_version) || !isCapacity(item.capacity) || typeof item.capacity_low !== 'boolean') return null;
   const latest = latestOf(item.latest);
-  if (latest === undefined) return null;
+  const figures = capacityFigures(item);
+  const counts = groupCountsOf(item.group_counts);
+  if (latest === undefined || figures === null || counts === null || !isShareOrNull(item.cpu_share)) return null;
   return {
     device_id: item.device_id,
     kind: item.kind,
@@ -109,10 +151,13 @@ function device(item: unknown): FleetDevice | null {
     agent_version: item.agent_version,
     capacity: item.capacity,
     capacity_low: item.capacity_low,
+    ...figures,
+    capacity_reasons: capacityReasons(item.capacity_reasons),
     ...withNameHint(item.name_hint),
     latest,
-    previous: null,
     stale: item.stale === true || latest === null,
+    cpu_share: item.cpu_share,
+    group_counts: counts,
   };
 }
 
@@ -128,6 +173,7 @@ function vm(item: unknown): FleetVm | null {
   }
   if (!isText(item.state) || typeof item.broken !== 'boolean' || !isTextOrNull(item.org_id)) return null;
   if (!isTextOrNull(item.wg_id) || !isCountOrNull(item.sessions) || !isTextOrNull(item.session_id)) return null;
+  if (!GROUPS.includes(item.group as VmGroup) || !isShareOrNull(item.memory_share)) return null;
   const found = size(item.size);
   const latest = latestOf(item.latest);
   if (found === null || latest === undefined) return null;
@@ -143,8 +189,9 @@ function vm(item: unknown): FleetVm | null {
     sessions: item.sessions,
     session_id: item.session_id,
     latest,
-    previous: null,
     stale: item.stale === true || latest === null,
+    memory_share: item.memory_share,
+    group: item.group as VmGroup,
   };
 }
 
@@ -158,13 +205,23 @@ function items<T>(value: unknown, parse: (item: unknown) => T | null): T[] {
   return value.map(parse).filter((item): item is T => item !== null);
 }
 
-/** The body of `GET /v1/platform/fleet`; malformed items are left out, a malformed body is `unavailable`. */
+function summaryOf(value: unknown): FleetSummary | null {
+  if (!isRecord(value) || !count(value.devices) || !count(value.online) || !count(value.vms)) return null;
+  if (!count(value.memory_alarms)) return null;
+  return { devices: value.devices, online: value.online, vms: value.vms, memory_alarms: value.memory_alarms };
+}
+
+/** The body of `GET /v1/platform/fleet`; malformed items are left out, a malformed body (also its `summary`) is
+ *  `unavailable`. */
 export function parseFleet(body: unknown): Fleet {
   if (!isRecord(body)) throw new HubError('unavailable', 200);
+  const summary = summaryOf(body.summary);
+  if (summary === null) throw new HubError('unavailable', 200);
   return {
     devices: items(body.devices, device),
     vms: items(body.vms, vm),
     orgs: items(body.orgs, org),
+    summary,
     ...(body.devices_truncated === true && { devices_truncated: true }),
     ...(body.vms_truncated === true && { vms_truncated: true }),
     ...(body.orgs_truncated === true && { orgs_truncated: true }),
@@ -176,61 +233,23 @@ export async function readFleet(client: Client): Promise<Fleet> {
   return parseFleet(await client.request('GET', '/v1/platform/fleet'));
 }
 
-const tsOf = (sample: MetricSample): number => Date.parse(sample.ts);
-
-function carry<T extends FleetDevice | FleetVm>(old: T | undefined, item: T): T {
-  if (old === undefined || old.latest === null || item.latest === null) return item;
-  const now = tsOf(item.latest);
-  const before = tsOf(old.latest);
-  if (now > before) return { ...item, previous: old.latest };
-  return now === before ? { ...item, previous: old.previous } : item;
-}
-
-/**
- * A new read with the sample before each entity's newest one from the previous read (the screen reads the overview
- * every few seconds; two consecutive samples give the network rate, `netRates`).
- */
-export function carryFleet(previous: Fleet | null, next: Fleet): Fleet {
-  if (previous === null) return next;
-  const devices = new Map(previous.devices.map((item) => [item.device_id, item]));
-  const vms = new Map(previous.vms.map((item) => [item.vm_id, item]));
-  return {
-    ...next,
-    devices: next.devices.map((item) => carry(devices.get(item.device_id), item)),
-    vms: next.vms.map((item) => carry(vms.get(item.vm_id), item)),
-  };
-}
-
 // --- groups ---
-
-/** The groups of a device's VMs, in display order. */
-export const GROUPS = ['agent', 'pool', 'work', 'ci', 'stopped', 'broken'] as const;
-export type VmGroup = (typeof GROUPS)[number];
-
-const STOPPED: ReadonlySet<string> = new Set(['stopping', 'stopped', 'deleting']);
-
-/** A VM set aside after a failed restart is `broken`, a stopping or stopped one `stopped`, any other its kind. */
-export function groupOf(item: FleetVm): VmGroup {
-  if (item.broken) return 'broken';
-  return STOPPED.has(item.state) ? 'stopped' : item.kind;
-}
 
 export interface VmGroupEntry {
   readonly group: VmGroup;
+  /** The hub's count of the device's VMs in the group. */
+  readonly count: number;
   readonly vms: readonly FleetVm[];
 }
 
-/** The VMs of one device in their groups (every group, empty ones too), each in the hub's order. */
-export function groupsOf(fleet: Fleet, deviceId: string): VmGroupEntry[] {
-  const mine = fleet.vms.filter((item) => item.device_id === deviceId);
-  return GROUPS.map((group) => ({ group, vms: mine.filter((item) => groupOf(item) === group) }));
-}
-
-/** The number of VMs of a device per group. */
-export function groupCounts(fleet: Fleet, deviceId: string): Record<VmGroup, number> {
-  const counts = Object.fromEntries(GROUPS.map((group) => [group, 0])) as Record<VmGroup, number>;
-  for (const item of fleet.vms) if (item.device_id === deviceId) counts[groupOf(item)] += 1;
-  return counts;
+/** The VMs of one device in the groups the hub gave them (every group, empty ones too), each in the hub's order. */
+export function groupsOf(fleet: Fleet, device: FleetDevice): VmGroupEntry[] {
+  const mine = fleet.vms.filter((item) => item.device_id === device.device_id);
+  return GROUPS.map((group) => ({
+    group,
+    count: device.group_counts[group],
+    vms: mine.filter((item) => item.group === group),
+  }));
 }
 
 // --- names ---
@@ -280,13 +299,3 @@ export function mergeNames(parts: readonly KnownNames[]): KnownNames {
 }
 
 export const NO_NAMES: KnownNames = { orgs: new Map(), workgroups: new Map(), members: new Map(), devices: new Map() };
-
-// --- values ---
-
-/** CPU in use as a share of the device's CPUs (`cpu_ratio` 1.0 = one core), null without both or above 100 %. */
-export function cpuShare(item: FleetDevice): number | null {
-  const ratio = item.latest?.cpu_ratio ?? null;
-  const cpus = item.capacity.cpus ?? null;
-  if (ratio === null || cpus === null || cpus <= 0 || ratio > cpus) return null;
-  return ratio / cpus;
-}

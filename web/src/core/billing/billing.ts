@@ -1,7 +1,9 @@
 // Credit and usage charges (12-billing.md sections 6 and 9, ADR-062): the organization's balance and history
 // (`GET /v1/orgs/{org}/billing`) and the charges of a task (`GET /v1/tasks/{task}/charges`). Amounts arrive in
 // micro-USD. There is no payment method and no top-up: the operator adds credit, the web only shows it. A malformed
-// answer is `unavailable` (the hub of an older release has no billing routes and answers `not_found`).
+// answer is `unavailable` (the hub of an older release has no billing routes and answers `not_found`). The hub computes
+// every figure shown here: the total of each consumption row (`total_micro_usd`) and the customer prices of the price
+// list in force (`price_list.customer`); the web computes none of them.
 //
 // Both answers may carry `people` (ADR-083 section 2): the consumption per person who triggered it, `user_id` null for
 // unattributed consumption. The charges stay booked to the organization; an older hub sends no `people` (null here,
@@ -17,6 +19,8 @@ import type { RequestsContext } from '../requests/client';
 export interface Consumption {
   readonly tokensMicroUsd: number;
   readonly runtimeMicroUsd: number;
+  /** The hub's total of the row (tokens plus runtime). */
+  readonly totalMicroUsd: number;
   readonly tokens: number;
   readonly runtimeMs: number;
 }
@@ -74,6 +78,7 @@ function consumption(value: Record<string, unknown>): Consumption | null {
   const found = {
     tokensMicroUsd: num(value.tokens_micro_usd),
     runtimeMicroUsd: num(value.runtime_micro_usd),
+    totalMicroUsd: num(value.total_micro_usd),
     tokens: num(value.tokens),
     runtimeMs: num(value.runtime_ms),
   };
@@ -98,24 +103,21 @@ export function people(value: unknown): PersonConsumption[] | null {
   });
 }
 
-/** The customer prices of the price list in force: per million tokens after the factor, per VM hour. */
-export function priceRows(document: unknown): Pick<OrgBilling, 'tokenPrices' | 'hourly'> {
-  if (!isRecord(document) || !isRecord(document.tokens) || !isRecord(document.runtime)) {
-    return { tokenPrices: [], hourly: [] };
-  }
-  const { tokens, runtime } = document;
-  const factors = isRecord(tokens.factors) ? tokens.factors : {};
-  const factor = num(factors.platform);
-  const models = isRecord(tokens.models) ? tokens.models : {};
-  const tokenPrices = Object.entries(models).flatMap(([label, price]) => {
-    if (!isRecord(price)) return [];
-    const input = num(price.input) * factor;
-    const output = num(price.output) * factor;
-    return Number.isFinite(input) && Number.isFinite(output) ? [{ label, input, output }] : [];
+/** The customer prices the hub computed for the price list in force (`price_list.customer`): per million tokens, per
+ * VM hour; malformed rows are left out. */
+export function customerPrices(customer: unknown): Pick<OrgBilling, 'tokenPrices' | 'hourly'> {
+  const found = isRecord(customer) ? customer : {};
+  const tokenPrices = rows(found.tokens, (row) => {
+    const input = num(row.input_usd_per_million);
+    const output = num(row.output_usd_per_million);
+    return typeof row.model === 'string' && Number.isFinite(input) && Number.isFinite(output)
+      ? { label: row.model, input, output }
+      : null;
   });
-  const hours = isRecord(runtime.per_hour) ? runtime.per_hour : {};
-  const hourly = Object.entries(hours).flatMap(([size, usd]) =>
-    size !== 'default' && Number.isFinite(num(usd)) ? [{ size, usd: num(usd) }] : [],
+  const hourly = rows(found.hourly, (row) =>
+    typeof row.size === 'string' && Number.isFinite(num(row.usd_per_hour))
+      ? { size: row.size, usd: num(row.usd_per_hour) }
+      : null,
   );
   return { tokenPrices, hourly };
 }
@@ -130,7 +132,7 @@ export function orgBilling(body: unknown): OrgBilling | null {
     exhausted: body.exhausted,
     active: body.billing_active,
     version: list === null ? null : num(list.version),
-    ...priceRows(list === null ? null : list.body),
+    ...customerPrices(list === null ? null : list.customer),
     credits: rows(body.credits, (row) =>
       typeof row.at === 'string' && typeof row.kind === 'string'
         ? {

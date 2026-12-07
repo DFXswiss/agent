@@ -232,12 +232,10 @@ describe('situation view', () => {
     fireEvent.click(screen.getByTestId('overview.count.working'));
     await waitFor(() => expect(screen.getAllByTestId('attention.item')).toHaveLength(3));
     expect(within(entry('w')).getByTestId('attention.item.subagents')).toHaveTextContent('2 of 3 helpers active');
-    // under "Running" a card whose agent ended its turn says so twice alike: never "Running for …" beside "Result ready"
-    expect(within(entry('w3')).getByTestId('attention.item.state')).toHaveTextContent(
-      /^Result ready – waiting for you$/,
-    );
-    expect(within(entry('w3')).getByTestId('attention.item.since')).toHaveTextContent(/^Finished /);
-    expect(within(entry('w3')).queryByTestId('attention.item.subagents')).toBeNull();
+    // the card says the hub's word and its "since" line, whatever the main session's row says meanwhile (the hub
+    // sends the record again with the session's change)
+    expect(within(entry('w3')).getByTestId('attention.item.state')).toHaveTextContent(/^Agent is working$/);
+    expect(within(entry('w3')).getByTestId('attention.item.since')).toHaveTextContent(/^Running for /);
     // helpers work while the main agent waits for them: a session works, and the card says so once
     expect(within(entry('w')).getByTestId('attention.item.state')).toHaveTextContent(
       /^Agent is working · Helpers are working$/,
@@ -508,7 +506,7 @@ describe('situation view', () => {
       t.client.on(`POST /v1/tasks/${task}/prompts`, () => ({ scope_seq: 9, session_id: 's9' }));
     mount(t, `/o/${t.org}?show=decision`);
     await waitFor(() => expect(screen.getAllByTestId('attention.item')).toHaveLength(3));
-    expect(within(entry('c')).getByTestId('attention.connect')).toHaveAttribute('href', '/settings');
+    expect(within(entry('c')).getByTestId('attention.connect')).toHaveAttribute('href', '/settings/connections');
     expect(within(entry('d')).getByTestId('attention.assign')).toHaveAttribute('href', `/o/${t.org}/devices`);
     expect(within(entry(E)).getByTestId('attention.credit')).toHaveTextContent('Credit has been requested from DFX');
     fireEvent.click(within(entry(E)).getByTestId('attention.continue'));
@@ -516,7 +514,7 @@ describe('situation view', () => {
     expect(await sent(t, E)).toEqual(['Continue.']);
     fireEvent.click(screen.getByTestId('overview.count.stuck'));
     await waitFor(() => expect(screen.getAllByTestId('attention.item')).toHaveLength(2));
-    expect(within(entry('m')).getByTestId('attention.model')).toHaveAttribute('href', '/settings');
+    expect(within(entry('m')).getByTestId('attention.model')).toHaveAttribute('href', '/subscriptions/access');
     fireEvent.click(within(entry(F)).getByTestId('attention.retry'));
     await waitFor(() => expect(within(entry(F)).getByTestId('attention.sent')).toBeInTheDocument());
     expect(await sent(t, F)).toEqual(['Build it']);
@@ -526,7 +524,8 @@ describe('situation view', () => {
     const placement = { device_id: DEVICE, vm_id: null };
     const failed = { category: 'blocked', reason: 'device_failed', ref_id: null, ref_kind: null };
     const t = await world((w) => ({
-      'situation:stuck': [item(w, E, failed, { placement }), item(w, F, failed)],
+      // the hub offers "Choose automatically" only on the pinned task's record (`next_action`)
+      'situation:stuck': [item(w, E, { ...failed, next_action: 'automatic' }, { placement }), item(w, F, failed)],
     }));
     t.client.on(`PUT /v1/tasks/${E}/placement`, () => ({ task: taskRow(t, { task_id: E, main_session_id: null }) }));
     mount(t, `/o/${t.org}?show=stuck`);
@@ -795,15 +794,25 @@ describe('agent tree', () => {
     t.client.on('GET /v1/tasks/d', () => ({ task: taskRow(t, { task_id: 'd', main_session_id: null }), sessions: [] }));
     mount(t, `/o/${t.org}?show=done`);
     await waitFor(() => expect(screen.getAllByTestId('attention.item.toggle')).toHaveLength(2));
-    // never started: the hub's done/idle reads "No agent started" and when it was captured, never "Finished"
-    expect(within(entry('d')).getByTestId('attention.item.state')).toHaveTextContent(/^No agent started$/);
-    expect(within(entry('d')).getByTestId('attention.item.since')).toHaveTextContent(/^Captured /);
+    // a closed task reads the hub's "Closed" and when it was finished
+    expect(within(entry('d')).getByTestId('attention.item.state')).toHaveTextContent(/^Closed$/);
+    expect(within(entry('d')).getByTestId('attention.item.since')).toHaveTextContent(/^Finished /);
     fireEvent.click(within(entry('d')).getByTestId('attention.item.toggle'));
     await waitFor(() =>
       expect(within(entry('d')).getByTestId('attention.tree')).toHaveTextContent('No agent has started yet.'),
     );
     fireEvent.click(within(entry('x')).getByTestId('attention.item.toggle'));
     expect(await within(entry('x')).findByTestId('attention.tree.error')).toBeInTheDocument();
+  });
+
+  it('names a task nobody started "No agent started" with the time it was captured', async () => {
+    const t = await world((w) => ({
+      'situation:todo': [item(w, 'u', { category: 'done', reason: 'unstarted', ref_kind: null, ref_id: null })],
+    }));
+    mount(t, `/o/${t.org}?show=todo`);
+    await waitFor(() => expect(screen.getAllByTestId('attention.item')).toHaveLength(1));
+    expect(within(entry('u')).getByTestId('attention.item.state')).toHaveTextContent(/^No agent started$/);
+    expect(within(entry('u')).getByTestId('attention.item.since')).toHaveTextContent(/^Captured /);
   });
 });
 
@@ -1150,16 +1159,19 @@ describe('badge and notifications', () => {
       org_id: t.org,
       wg_id: t.wg,
       task_id: 'q',
-      ref: 'needs_decision:question:2',
+      ref: null,
+      detail: { category: 'needs_decision', reason: 'question', occasion: 2 },
+      target: { kind: 'org', org: t.org },
       created_at: at(0),
       read_at: null,
     };
+    const blocked = { category: 'blocked', reason: 'no_capacity', occasion: 'wg' };
     render(
       wrap(
         t,
         <MemoryRouter>
           <NotificationText row={row} />
-          <NotificationText row={{ ...row, ref: 'blocked:no_capacity:wg' }} />
+          <NotificationText row={{ ...row, detail: blocked }} />
         </MemoryRouter>,
       ),
     );
@@ -1178,7 +1190,9 @@ describe('badge and notifications', () => {
       org_id: t.org,
       wg_id: t.wg,
       task_id: 'q',
-      ref: `subscription:platform:${until}`,
+      ref: null,
+      detail: { from: 'subscription', to: 'platform', until },
+      target: { kind: 'task', org: t.org, task: 'q' },
       created_at: at(0),
       read_at: null,
     };
@@ -1187,9 +1201,9 @@ describe('badge and notifications', () => {
         t,
         <MemoryRouter>
           <NotificationText row={row} />
-          <NotificationText row={{ ...row, ref: 'platform:api_key:' }} />
-          <NotificationText row={{ ...row, ref: 'operator:platform:' }} />
-          <NotificationText row={{ ...row, ref: 'broken' }} />
+          <NotificationText row={{ ...row, detail: { from: 'platform', to: 'api_key', until: null } }} />
+          <NotificationText row={{ ...row, detail: { from: 'operator', to: 'platform', until: null } }} />
+          <NotificationText row={{ ...row, detail: null }} />
         </MemoryRouter>,
       ),
     );

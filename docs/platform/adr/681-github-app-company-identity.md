@@ -1,6 +1,7 @@
 # ADR-681: A GitHub App is the company identity of a team organization
 
 Status: Accepted (2026-12-05)
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): for sessions on platform devices the central executor, not the runner, holds the App's private key and mints the installation tokens (§4, P4), and the organization's `cred` scope is rotated at the strip (§5, P6); on devices of an organization the runner keeps doing it until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [A15](../KONZEPT.md#a-15), [Idee 37](../KONZEPT.md#k-idee-37), [E-05](../KONZEPT.md#e-05)
 - Deviates from DESIGN.md: no
@@ -91,7 +92,10 @@ both):
   refuses a pull request's number before `PATCH /issues/{n}`, so it never needs `pull_requests`);
   `github.list_issues`, `github.get_issue`: `issues` read; `github.get_pull_request`, `github.list_pull_requests`, `github.list_reviews`, `github.list_commits`:
   `pull_requests` read, a brief `github.get_pull_request` also `checks` and `statuses` read; `github.get_checks`:
-  `checks` and `statuses` read; `github.checkout`, `github.bundle`: `contents` read; the background readers: the pull
+  `checks` and `statuses` read; `github.get_job_logs`: `actions` read, for a pull request `number` also
+  `pull_requests` read and for a `ref` also `contents` read (the head commit whose runs it lists; ADR-552);
+  `github.rerun`: `actions` write and `pull_requests` read (the run, the task's pull requests, the re-run);
+  `github.checkout`, `github.bundle`: `contents` read; the background readers: the pull
   status with its migration check `contents` and `pull_requests` read, the outcomes and the moved-target check
   `pull_requests` read, the keeper's watch of a pull request from a fork and an upstream's tip `contents` read; any
   other type, and a token without repository (`github.list_repositories` reads `GET /installation/repositories`):
@@ -171,12 +175,18 @@ bot is never counted as that human.
   --org <org> --app-id <app_id> --private-key <file> --identity <record>`; `--org --identity` alone applies only to the
   operator's account; the web shows that agent-tool command instead of a reconnect.
 - ADR-078 section 1: a company record may hold the App form; section 4/5: an App commit carries no author, committer or
-  own signature; addendum FIX-03: an App commit counts as signed.
+  own signature; addendum FIX-03: an App commit counts as signed. Section 1 (`github.connect` for an organization): a
+  device ends a `github.connect` whose `org_id` is not the operator's organization with `flow_unavailable`, right after
+  the admin check and before any call to GitHub; the flow "as for a user" runs only for the operator's organization.
 - ADR-113 section 2: the company account of a team organization is a GitHub App; a person's user token as company
   account is no longer the way (the records of that kind were removed on 2026-12-05): the web no longer offers to
   connect a token as a company account, and `github connect --org` without `--app-id` stores only the operator's
   account of ADR-078 section 7 (`source:"operator"`) and refuses any other token (`github_app_refused`), storing
-  nothing. Section 3: for an App the signature is GitHub's, not a key of the record.
+  nothing. The device refuses first: a `github.connect` with an `org_id` that is not the operator's organization
+  (`operator.for_org`) ends `flow_unavailable` right after the admin check, before any call to GitHub - no device
+  code, no token minted or checked, no signing key registered, nothing remembered for revocation - and the agent tool
+  reports it as `github_app_refused` (`token_company`); the tool's check of the body stays for an older device that
+  still runs the flow. Section 3: for an App the signature is GitHub's, not a key of the record.
 - ADR-370 section 6: the App part is decided - for every type, not only reads, and per organization (its own App), not
   one platform App.
 

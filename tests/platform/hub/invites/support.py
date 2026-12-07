@@ -36,6 +36,11 @@ class Invitation:
     def invite_id(self) -> str:
         return self.secrets.invite_id
 
+    @property
+    def lookup_body(self) -> Json:
+        """The body of `POST /v1/invites/lookup` with the proof of the code (an org invitation requires it)."""
+        return {"invite_id": self.invite_id, "lookup_sig": invite_format.sign_lookup(self.secrets)}
+
 
 def package_of(draft: OrgDraft, found: invite_format.InviteSecrets, wgs: list[str]) -> str:
     """A sealed package for the invitee: OK and the WK of the given workgroups, the head after the `invite`."""

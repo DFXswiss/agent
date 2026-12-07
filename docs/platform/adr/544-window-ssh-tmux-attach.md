@@ -32,8 +32,9 @@ Decision for [E-56](../KONZEPT.md#e-56). (Numbered after its pull request, `adr/
    paired, starts in the VM `agent-guest-attach.sh sshd SESSION ACCESS KEY` over the VM's `limactl shell` and joins its
    standard input and output with the tunnel. The hub's relay is the one of the VNC tunnels (`agent_hub.vnc.relay`,
    generalized for the pairing text and the audit names); the records are those of `agent_runner.vnc.tunnel`; the
-   tool's local end is the one of the VNC viewer (`agent_platform.vnc.join`, generalized for the starter and the
-   check of the pairing message), with its time limits.
+   tool's local end is `agent_platform.vnc.join` (with the starter and the check of the pairing message), with the
+   time limits of the VNC viewer; the VNC viewer itself has its own local end, which first takes the one-time password
+   (`agent_platform.vnc.bridge`).
 2. **The VM side: one `sshd -i` per connection, a forced command.** `agent_guest.attach` writes a private directory
    below `/run/agent-guest/attach` with an `sshd_config` and the one allowed key (`restrict,pty,command=...`) and runs
    `sshd -i`: public key only, only `root` and only with the forced command (`PermitRootLogin forced-commands-only`,
@@ -173,7 +174,8 @@ said "ja". Now:
 - **A window nobody types into:** a main session started (or woken) without a prompt waits in `prompt_delivering`;
   with no open prompt and no terminal attached, the runner suspends it after `SESSION_IDLE_SECONDS` like an idle one
   (`agent_runner.prompts.deliver.SUSPENDABLE`; on a guest with the change `ADR-544`, whose `suspend` takes
-  `prompt_delivering` too - an older guest's waiting session is not asked and keeps its VM until it moves), so it
+  `prompt_delivering` too - an older guest's waiting session is not asked; it holds its VM, which the VM switch then
+  counts as active, until a prompt reaches it or it is stopped), so it
   holds no VM share and cost for ever; opening the window again wakes it. Nothing is stopped, as E-56 says. The VM
   switch still pauses `idle` sessions only.
 

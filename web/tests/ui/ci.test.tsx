@@ -1,0 +1,255 @@
+// U-WEB-ui-ci (ADR-691): the task tab "CI" in jsdom - every state of a check, the run's state, one run alone by its
+// stable address (`?tab=ci&run=<run>`) and back to all runs, an unknown run, no run yet, a failed load and "Try
+// again", and the log of an ended check: untrusted output is shown as text only (no markup, no link), one page at a
+// time - against the core task world with a sealed log signed by an org device.
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { useParams } from 'react-router-dom';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { CI_CHECK_KIND, type CiCheck } from '../../src/core/ci/checks';
+import { HubError } from '../../src/core/net/signedFetch';
+import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
+import { putTasks } from '../../src/core/store/slices/tasks';
+import { tab } from '../../src/ui/task-tabs/ci';
+import { CiTab } from '../../src/ui/task-tabs/ci/CiTab';
+import { buildLog, logWorld, OBJECT } from '../core/logs/world';
+import { taskRow, type TaskWorld } from '../core/tasks/world';
+import { mount } from './chat-world';
+
+afterEach(() => vi.useRealTimers());
+
+const TASK = '0190f000-0000-7000-8000-000000000001';
+const RUN = '0190f000-0000-7000-8000-00000000e001';
+const NEXT = '0190f000-0000-7000-8000-00000000e002';
+const CHECK_ID = 'ck-0123456789ab';
+const JOB_ID = 'j-0123456789ab';
+const SHA = 'a'.repeat(40);
+
+const body = (overrides: Partial<Record<keyof CiCheck, unknown>> = {}): CiCheck =>
+  ({
+    repo: 'example-org/example-repo',
+    number: 7,
+    sha: SHA,
+    check: 'unit',
+    state: 'held',
+    reason: null,
+    check_id: null,
+    job_id: null,
+    queued_at: '2026-12-06T12:00:00.000Z',
+    started_at: null,
+    ended_at: null,
+    duration_ms: null,
+    exit_code: null,
+    summary: null,
+    log: null,
+    ...overrides,
+  }) as CiCheck;
+
+let seq = 1;
+function entry(t: TaskWorld, value: unknown, ref = RUN): EventEntry {
+  const header = { id: `ci-${seq}`, kind: CI_CHECK_KIND, task: TASK, session: '', ref, author: t.devices[0]!.id };
+  return {
+    org: t.org,
+    scopeId: t.wg,
+    scopeSeq: seq++,
+    receivedAt: null,
+    event: { header },
+    status: 'verified',
+    code: null,
+    header,
+    body: value,
+  } as unknown as EventEntry;
+}
+
+function Tab() {
+  const { org, task } = useParams() as { readonly org: string; readonly task: string };
+  return <CiTab orgId={org} taskId={task} />;
+}
+
+function show(
+  t: TaskWorld,
+  search = '?tab=ci',
+  events: (() => unknown) | null = () => ({ events: [], next_before: null, head: 0 }),
+) {
+  putTasks(t.store, [taskRow(t)]);
+  if (events !== null) t.client.on(`GET /v1/scopes/${t.wg}/events`, events);
+  return mount(t, [{ path: '/o/:org/t/:task', element: <Tab /> }], `/o/${t.org}/t/${TASK}${search}`);
+}
+
+const rows = () =>
+  screen.getAllByTestId('ci.check').map((row) => [row.dataset.check, row.dataset.state, row.dataset.failed]);
+
+describe('task tab CI', () => {
+  it('is the tab "CI" of the task', () => {
+    expect([tab.id, tab.labelKey, tab.Component]).toEqual(['ci', 'ci.tab', CiTab]);
+  });
+
+  it('shows every state of a check with its reason, exit code, counts, start and duration', async () => {
+    const { t } = await logWorld();
+    show(t);
+    await waitFor(() => expect(screen.getByTestId('ci.empty')).toHaveTextContent('No CI check has run'));
+    const states = ['held', 'queued', 'running', 'passed', 'failed', 'timed_out', 'cancelled', 'error', 'superseded'];
+    act(() =>
+      putEvents(
+        t.store,
+        t.wg,
+        states.map((state, index) =>
+          entry(
+            t,
+            body({
+              check: `c${index}`,
+              state,
+              reason: state === 'superseded' ? 'superseded' : state === 'error' ? 'vm_lost' : null,
+              started_at: index > 1 ? '2026-12-06T12:00:20.000Z' : null,
+              duration_ms: index > 1 ? 125_000 : null,
+              exit_code: state === 'failed' ? 1 : null,
+              summary: state === 'failed' ? { passed: 12, failed: 3, skipped: null, errors: null } : null,
+            }),
+          ),
+        ),
+      ),
+    );
+    expect(rows()).toEqual(states.map((state, index) => [`c${index}`, state, String(index > 3)]));
+    const [held, , running, , failed, , , error, superseded] = screen.getAllByTestId('ci.check');
+    expect(within(held!).getByTestId('ci.check.state')).toHaveTextContent('Waiting for Review 1');
+    expect(within(held!).getByTestId('ci.check.started')).toHaveTextContent('–');
+    expect(within(held!).getByTestId('ci.check.log')).toHaveTextContent('After the end');
+    expect(within(running!).getByTestId('ci.check.duration')).toHaveTextContent('125.0 s');
+    expect(within(failed!).getByTestId('ci.check.exit')).toHaveTextContent('Exit code 1');
+    expect(within(failed!).getByTestId('ci.check.summary')).toHaveTextContent('Tests: 3 failed, 12 passed');
+    expect(within(failed!).getByTestId('ci.check.log')).toHaveTextContent('No log');
+    expect(within(error!).getByTestId('ci.check.reason')).toHaveTextContent('Reason: the VM was lost');
+    expect(within(superseded!).getByTestId('ci.check.state')).toHaveTextContent('Superseded');
+    const run = screen.getByTestId('ci.run');
+    expect(run).toHaveAttribute('data-state', 'failed');
+    expect(within(run).getByTestId('ci.run.head')).toHaveTextContent(
+      `example-org/example-repo #7 at ${SHA.slice(0, 12)}`,
+    );
+    expect(within(run).getByTestId('ci.run.state')).toHaveTextContent('Not passed');
+  });
+
+  it('opens one run by its stable address and goes back to all runs', async () => {
+    const { t } = await logWorld();
+    const { router } = show(t);
+    act(() =>
+      putEvents(t.store, t.wg, [
+        entry(t, body({ state: 'passed' })),
+        entry(t, body({ sha: 'b'.repeat(40), queued_at: '2026-12-06T13:00:00.000Z', state: 'running' }), NEXT),
+      ]),
+    );
+    expect(screen.getAllByTestId('ci.run').map((run) => [run.dataset.run, run.dataset.state])).toEqual([
+      [NEXT, 'running'],
+      [RUN, 'passed'],
+    ]);
+    fireEvent.click(within(screen.getAllByTestId('ci.run')[1]!).getByTestId('ci.run.open'));
+    await waitFor(() => expect(router.state.location.search).toBe(`?tab=ci&run=${RUN}`));
+    expect(screen.getAllByTestId('ci.run').map((run) => run.dataset.run)).toEqual([RUN]);
+    expect(screen.queryByTestId('ci.run.open')).toBeNull();
+    expect(screen.getByTestId('ci.run.state')).toHaveTextContent('All checks passed');
+    const pulls = t.client.of(`GET /v1/scopes/${t.wg}/events`).map((call) => call.target);
+    expect(pulls.some((target) => target.includes(`ref=${RUN}`) && target.includes('kinds=ci.check'))).toBe(true);
+    fireEvent.click(screen.getByTestId('ci.all'));
+    await waitFor(() => expect(router.state.location.search).toBe('?tab=ci'));
+    expect(screen.getAllByTestId('ci.run')).toHaveLength(2);
+  });
+
+  it('lists the newest run of a head only and sends an older one to it', async () => {
+    const { t } = await logWorld();
+    const { router } = show(t);
+    act(() =>
+      putEvents(t.store, t.wg, [
+        entry(t, body({ state: 'running' })),
+        entry(t, body({ queued_at: '2026-12-06T13:00:00.000Z', state: 'passed' }), NEXT),
+      ]),
+    );
+    expect(screen.getAllByTestId('ci.run').map((run) => run.dataset.run)).toEqual([NEXT]);
+    await act(() => router.navigate(`/o/${t.org}/t/${TASK}?tab=ci&run=${RUN}`));
+    expect(screen.getByTestId('ci.run.replaced')).toHaveTextContent('checked again in a newer run');
+    fireEvent.click(screen.getByTestId('ci.run.newest'));
+    await waitFor(() => expect(router.state.location.search).toBe(`?tab=ci&run=${NEXT}`));
+    expect(screen.queryByTestId('ci.run.replaced')).toBeNull();
+  });
+
+  it('opened at the address of an older run, it also reads the newest runs of the task and says it was replaced', async () => {
+    const { t } = await logWorld();
+    show(t, `?tab=ci&run=${RUN}`);
+    const route = `GET /v1/scopes/${t.wg}/events`;
+    await waitFor(() => expect(t.client.of(route)).toHaveLength(2));
+    const refs = t.client.of(route).map((call) => new URL(call.target, 'https://hub.example').searchParams.get('ref'));
+    expect(refs.sort()).toEqual([RUN, null].sort());
+    act(() =>
+      putEvents(t.store, t.wg, [
+        entry(t, body({ state: 'running' })),
+        entry(t, body({ queued_at: '2026-12-06T13:00:00.000Z', state: 'passed' }), NEXT),
+      ]),
+    );
+    expect(screen.getAllByTestId('ci.run').map((run) => run.dataset.run)).toEqual([RUN]);
+    expect(screen.getByTestId('ci.run.replaced')).toBeInTheDocument();
+  });
+
+  it('names a run it does not know and loads nothing else', async () => {
+    const { t } = await logWorld();
+    show(t, `?tab=ci&run=${NEXT}`);
+    act(() => putEvents(t.store, t.wg, [entry(t, body())]));
+    await waitFor(() =>
+      expect(screen.getByTestId('ci.empty')).toHaveTextContent('This run of the CI checks is not known'),
+    );
+  });
+
+  it('says when the checks could not be loaded and tries again', async () => {
+    const { t } = await logWorld();
+    let fail = true;
+    show(t, '?tab=ci', () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return { events: [], next_before: null, head: 0 };
+    });
+    // the shared error of a failed load (`LoadError`): its reason, its code and "Try again"
+    await waitFor(() => expect(screen.getByTestId('ci.failed')).toBeInTheDocument());
+    expect(screen.getByTestId('load-error.code')).toHaveTextContent('unavailable');
+    fail = false;
+    fireEvent.click(screen.getByTestId('load-error.retry'));
+    await waitFor(() => expect(screen.getByTestId('ci.empty')).toBeInTheDocument());
+    expect(screen.queryByTestId('ci.failed')).toBeNull();
+  });
+
+  it('waits for the task row before it loads', async () => {
+    const { t } = await logWorld();
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null, head: 0 }));
+    mount(t, [{ path: '/o/:org/t/:task', element: <Tab /> }], `/o/${t.org}/t/${TASK}?tab=ci`);
+    expect(screen.getByTestId('task.ci')).toHaveAttribute('data-status', 'loading');
+    expect(screen.getByTestId('ci.loading')).toHaveTextContent('Loading the CI checks');
+    expect(t.client.calls).toEqual([]);
+  });
+
+  it('shows the log of an ended check as text only: no markup and no link from the output', async () => {
+    const w = await logWorld();
+    const output = new TextEncoder().encode(
+      '<script>alert(1)</script><b>bold</b> <a href="https://evil.example">x</a>\n3 passed\n',
+    );
+    const built = await buildLog(w, output, { manifest: { ref: JOB_ID } });
+    show(w.t);
+    act(() =>
+      putEvents(w.t.store, w.t.wg, [
+        entry(
+          w.t,
+          body({
+            state: 'passed',
+            check_id: CHECK_ID,
+            job_id: JOB_ID,
+            started_at: '2026-12-06T12:00:20.000Z',
+            ended_at: '2026-12-06T12:02:25.000Z',
+            duration_ms: 125_000,
+            exit_code: 0,
+            log: built.source.log,
+          }),
+        ),
+      ]),
+    );
+    expect(built.source.log.object_id).toBe(OBJECT);
+    fireEvent.click(screen.getByTestId('log.open'));
+    const text = await screen.findByTestId('log.text');
+    await waitFor(() => expect(text.textContent).toContain('<script>alert(1)</script>'));
+    expect(text.textContent).toContain('<a href="https://evil.example">x</a>');
+    const viewer = screen.getByTestId('log.viewer');
+    expect(viewer.querySelector('script, b, a')).toBeNull();
+  });
+});

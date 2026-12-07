@@ -38,7 +38,7 @@ export function DeviceFailureNotice({ row }: { readonly row: TaskRow }) {
             time: formatEventTime(failure.interruptedAt, { locale, timeZone: localTimeZone(), now }),
           })}
         </p>
-        <WaitingAction task={row} reason="device_failed" />
+        <WaitingAction task={row} />
       </div>
     );
   if (restarted !== null)

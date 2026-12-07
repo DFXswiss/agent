@@ -1,15 +1,14 @@
-// The audit view (03-api.md section 4.11, 06-web.md section 9.2): filters, pages, the time filter and the chain
-// verification. The hub filters by `action` (an action or a dotted group: `operation` matches `operation.*`), `actor`,
-// `task`, `session`, `wg` and `on_behalf_of` (the person whose instruction an agent followed, ADR-095 section 4), and
-// pages newest first with the opaque cursor `before`; it has no time parameter
-// (decision HUB-16 15), so the time filter is applied here: rows outside `[from, to]` are not shown, and paging stops
-// once the oldest row of a page is older than `from` (rows are newest first, nothing older can match).
+// The audit view (03-api.md section 4.11, 06-web.md section 9.2): filters, pages and the chain verification. The hub
+// filters by `action` (an action or a dotted group: `operation` matches `operation.*`), `actor`, `task`, `session`,
+// `wg`, `on_behalf_of` (the person whose instruction an agent followed, ADR-095 section 4) and the time window
+// `from`/`to` (both inclusive; rule E-58: the hub applies it, this client only sends it), and pages newest first with
+// the opaque cursor `before`.
 //
 // Filters live in the URL query of the screen (`?action=log&wg=…&from=…`), so a filtered view can be linked; values
 // that are not well-formed are dropped before any request.
 //
-// An actor `main_agent` / `subagent` is a session (ADR-095 section 4); the page's `actors` map names its task, number
-// and place (`agentActor`), from which the view writes "Main agent <name> #42 on behalf of <person>".
+// An actor `main_agent` / `subagent` is a session (ADR-095 section 4); the page's `actors` map names its task and the
+// handles the hub computed (`agentActor`), from which the view writes "Main agent <name> #42 on behalf of <person>".
 import { formatTime } from '../encoding/time';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
@@ -130,6 +129,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'platform.user_invite',
   'platform_key.put',
   'platform_key.wraps',
+  'pr.involved',
   'pr.linked',
   'pr.outcome',
   'pr.unlinked',
@@ -244,6 +244,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.task.charges',
   'read.task.consumption',
   'read.task.contexts',
+  'read.task.links',
   'read.task.log',
   'read.task.log.chunk',
   'read.task.operations',
@@ -258,6 +259,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.workgroup.charges',
   'read.workgroup.device_candidates',
   'read.workgroup.placement',
+  'read.workgroup.pr_involvement',
   'read.workgroup.pr_link',
   'read.workgroup.pr_links',
   'read.workgroup.tasks',
@@ -308,12 +310,14 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'task.create',
   'task.fields',
   'task.github_identity',
+  'task.link',
   'task.mode_driver',
   'task.mode_off',
   'task.mode_on',
   'task.model_consent',
   'task.moved',
   'task.placement',
+  'task.unlink',
   'terminal.close',
   'terminal.connect',
   'vm.switch_requested',
@@ -404,14 +408,9 @@ export function filterQuery(filters: AuditFilters): string {
   return query.toString();
 }
 
-/** The filters the hub applies, as its query (the store key of a view together with the org). */
-export function hubQuery(filters: AuditFilters): string {
-  return filterQuery({ ...filters, from: null, to: null });
-}
-
-/** `GET /v1/orgs/{org}/audit` for a page (`before`: the cursor of the previous page). */
+/** `GET /v1/orgs/{org}/audit` for a page with every filter (`before`: the cursor of the previous page). */
 export function auditTarget(org: string, filters: AuditFilters, before: string | null): string {
-  const query = new URLSearchParams(hubQuery(filters));
+  const query = new URLSearchParams(filterQuery(filters));
   query.set('limit', String(AUDIT_PAGE));
   if (before !== null) query.set('before', before);
   return `/v1/orgs/${encodeURIComponent(org)}/audit?${query.toString()}`;
@@ -498,18 +497,6 @@ export function accountAuditTarget(before: string | null): string {
   const query = new URLSearchParams({ limit: String(AUDIT_PAGE) });
   if (before !== null) query.set('before', before);
   return `/v1/me/audit?${query.toString()}`;
-}
-
-/** Whether the row is inside the time filter. */
-export function inTime(row: AuditRow, filters: AuditFilters): boolean {
-  const at = Date.parse(row.at);
-  return (filters.from === null || at >= filters.from) && (filters.to === null || at <= filters.to);
-}
-
-/** Whether no further page can hold a row of the time filter (the oldest row is already older than `from`). */
-export function pastRange(rows: readonly AuditRow[], filters: AuditFilters): boolean {
-  const oldest = rows.at(-1);
-  return filters.from !== null && oldest !== undefined && Date.parse(oldest.at) < filters.from;
 }
 
 export interface Checkpoint {

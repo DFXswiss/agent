@@ -69,6 +69,8 @@ class VmMemory:
     psi_full_avg10: float | None = None
     psi_full_avg60: float | None = None
     oom_kills: int | None = None
+    swap_used_bytes: int | None = None
+    """`SwapTotal - SwapFree` (the swap limit of the placement, `vm.room.SWAP_USED_MIB`); None: not reported."""
 
 
 @dataclass(frozen=True)

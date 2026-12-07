@@ -430,6 +430,10 @@
       "group": "pr"
     },
     {
+      "action": "pr.involved",
+      "group": "pr"
+    },
+    {
       "action": "model.provider_outside_allowlist",
       "group": "runner"
     },
@@ -870,6 +874,10 @@
       "group": "read"
     },
     {
+      "action": "read.workgroup.pr_involvement",
+      "group": "read"
+    },
+    {
       "action": "read.workgroup.pr_links",
       "group": "read"
     },
@@ -1024,6 +1032,18 @@
     {
       "action": "task.fields",
       "group": "task"
+    },
+    {
+      "action": "task.link",
+      "group": "task"
+    },
+    {
+      "action": "task.unlink",
+      "group": "task"
+    },
+    {
+      "action": "read.task.links",
+      "group": "read"
     },
     {
       "action": "read.me.github_identities",

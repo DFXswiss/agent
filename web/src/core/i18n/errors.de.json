@@ -60,8 +60,8 @@
     "action": "Erhöhe das Budget oder warte auf die nächste Periode."
   },
   "capacity_exhausted": {
-    "title": "Geräte ausgelastet",
-    "body": "Kein Ausführungsgerät hat gerade genug freien Arbeitsspeicher oder CPU – der Task startet, sobald wieder Platz ist.",
+    "title": "Wartet auf ein freies Gerät",
+    "body": "Kein Ausführungsgerät konnte die Sitzung gerade starten (Arbeitsspeicher, CPU oder Platte belegt) – die Plattform startet den Task erneut, sobald wieder Platz ist.",
     "action": "Keine Aktion nötig."
   },
   "ceremony_invalid": {
@@ -114,6 +114,11 @@
     "body": "Dieser Browser ist der Community noch nicht beigetreten.",
     "action": "Lade die Seite neu und versuche es noch einmal."
   },
+  "conflict": {
+    "title": "Schon vorhanden",
+    "body": "Ein gleicher Eintrag besteht schon.",
+    "action": "Lade die Seite neu, um ihn zu sehen."
+  },
   "conflict_markers": {
     "title": "Marker übrig",
     "body": "Eine Datei hat Konfliktmarker.",
@@ -165,8 +170,8 @@
     "action": "Keine Aktion nötig."
   },
   "device_short": {
-    "title": "Auf ein Gerät mit Platz verschoben",
-    "body": "Das Gerät, auf dem dies lief, hatte keinen Platz, ein anderes Gerät schon. Die Aufgabe läuft dort vom letzten gesicherten Stand aus weiter.",
+    "title": "Für einen Umzug auf ein Gerät mit Platz beendet",
+    "body": "Diese Session wurde beendet, weil ihr Gerät keinen Platz hatte und die Aufgabe auf ein Gerät mit Platz umziehen soll. Die Aufgabe läuft vom letzten gesicherten Stand aus weiter.",
     "action": "Nichts zu tun – die Aufgabe geht von selbst weiter."
   },
   "device_shutdown": {
@@ -432,12 +437,12 @@
   "model_access_unavailable": {
     "title": "Kein Modellzugang",
     "body": "Für diesen Task ist kein nutzbarer Modellzugang eingerichtet.",
-    "action": "Richte in den Einstellungen einen Modellzugang ein."
+    "action": "Richte unter „KI-Abos › Modellzugang“ einen Modellzugang ein."
   },
   "model_not_allowed": {
     "title": "Modell nicht erlaubt",
     "body": "Das gewählte Modell ist für diese Zugangsart nicht erlaubt.",
-    "action": "Wähle in den Einstellungen ein anderes Modell."
+    "action": "Wähle unter „KI-Abos › Modellzugang“ ein anderes Modell."
   },
   "model_quota_exhausted": {
     "title": "Modellkontingent erschöpft",

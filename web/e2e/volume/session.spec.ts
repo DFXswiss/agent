@@ -4,13 +4,7 @@ import { orgPath, test } from './fixtures.ts';
 import { measureHere, openView } from './views.ts';
 import { knownGap } from './gaps.ts';
 
-export const COVERS = [
-  'route:/o/:org/s/:session',
-  'list:session.workvm.runs',
-  'session:chat',
-  'list:session.chat',
-  'session:children',
-];
+export const COVERS = ['route:/o/:org/s/:session', 'session:chat', 'list:session.chat', 'session:children'];
 
 test('route:/o/:org/s/:session', async ({ volume }, info) => {
   await openView(volume, info, {
@@ -32,16 +26,5 @@ test('session:children', async ({ volume }, info) => {
     id: 'session:children',
     ready: () => page.getByTestId('session.child').first(),
     primary: () => page.getByTestId('session.child.link').first(),
-  });
-});
-
-test('list:session.workvm.runs', async ({ volume }, info) => {
-  await volume.open(orgPath(volume.data, `/s/${volume.data.big_session}`));
-  const page = volume.page;
-  // the runs of the work VM are a collapsed list of the session's work-VM panel
-  await page.getByTestId('workvm.panel.runs').locator(':scope > summary').click({ timeout: 60_000 });
-  await measureHere(volume, info, Date.now(), {
-    id: 'list:session.workvm.runs',
-    primary: () => page.getByTestId('workvm.panel.runs').locator(':scope > summary'),
   });
 });
