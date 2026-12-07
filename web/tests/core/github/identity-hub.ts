@@ -117,7 +117,7 @@ export class IdentityHub {
         )?.identity_id,
     );
     const automatic = this.isPrivate ? null : (named.find((id) => id !== undefined && enabled(id)) ?? null);
-    return { wg_id: wg, usable: [...own, ...company], automatic };
+    return { wg_id: wg, usable: [...own, ...company], usable_others: company, automatic };
   }
 
   handle(method: string, id: string, body: Record<string, unknown>) {

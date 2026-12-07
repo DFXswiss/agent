@@ -838,7 +838,8 @@ def test_a_duplicate_s_original_counts_for_task_pulls_only_with_the_duplicate_s_
         same, other, bare = (
             await request("example-org/a"),
             await request("example-org/b"),
-            await request("example-org/a"),
+            # a repository of its own: counted wrongly, the untagged duplicate would add ("example-org/e", 5)
+            await request("example-org/e"),
         )
         remote_same, remote_other = await request("example-org/c"), await request("example-org/d")
         stored_same = remote_result(kit_, 1, {**succeeded(pull_result(7)), "dedupe_tag": TAG}, task=OTHER_TASK)

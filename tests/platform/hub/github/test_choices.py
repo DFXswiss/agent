@@ -64,9 +64,20 @@ def test_the_hub_serves_the_choice_of_each_workgroup(studio: Studio) -> None:
     produce(FIXTURE, named(answer, names))
     assert named(answer, names) == json.loads(FIXTURE.read_text())
     choices = _choices(studio)
-    assert choices[scene.wg] == {"wg_id": scene.wg, "usable": [own, company], "automatic": company}
+    # a task of another owner offers the company record alone (ADR-628: never the caller's own record)
+    assert choices[scene.wg] == {
+        "wg_id": scene.wg,
+        "usable": [own, company],
+        "usable_others": [company],
+        "automatic": company,
+    }
     # a workgroup the company record is not enabled for offers the own record only, "Automatic" is the own account
-    assert choices[_default_wg(studio)] == {"wg_id": _default_wg(studio), "usable": [own], "automatic": None}
+    assert choices[_default_wg(studio)] == {
+        "wg_id": _default_wg(studio),
+        "usable": [own],
+        "usable_others": [],
+        "automatic": None,
+    }
 
 
 def test_automatic_falls_back_to_the_organization_default(studio: Studio) -> None:
@@ -77,9 +88,19 @@ def test_automatic_falls_back_to_the_organization_default(studio: Studio) -> Non
     put = scene.admin.browser.put(f"/v1/github-defaults/org/{studio.org}", json={"identity_id": company})
     assert put.status_code == 200
     choices = _choices(studio)
-    assert choices[scene.wg] == {"wg_id": scene.wg, "usable": [company], "automatic": company}
+    assert choices[scene.wg] == {
+        "wg_id": scene.wg,
+        "usable": [company],
+        "usable_others": [company],
+        "automatic": company,
+    }
     # the organization's default acts only where it is enabled
-    assert choices[_default_wg(studio)] == {"wg_id": _default_wg(studio), "usable": [], "automatic": None}
+    assert choices[_default_wg(studio)] == {
+        "wg_id": _default_wg(studio),
+        "usable": [],
+        "usable_others": [],
+        "automatic": None,
+    }
 
 
 def test_a_private_organization_offers_the_own_records_only(studio: Studio) -> None:
@@ -92,7 +113,7 @@ def test_a_private_organization_offers_the_own_records_only(studio: Studio) -> N
         scene.writer.browser.put(f"/v1/github-defaults/wg/{scene.wg}", json={"identity_id": company}).status_code == 200
     )
     studio.execute("UPDATE hub.org SET private = true WHERE id = %s", studio.org)
-    assert _choices(studio)[scene.wg] == {"wg_id": scene.wg, "usable": [own], "automatic": None}
+    assert _choices(studio)[scene.wg] == {"wg_id": scene.wg, "usable": [own], "usable_others": [], "automatic": None}
     # a person outside the organization lists no workgroup of it
     listed = scene.stranger.browser.get("/v1/me/github-identities").json()["choices"]
     assert not {item["wg_id"] for item in listed} & {scene.wg, _default_wg(studio)}

@@ -138,7 +138,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/o/:org/audit` | audit (§9.2) | org:member (scope per `03-api.md` §4.11) |
 | `/o/:org/github` | company GitHub accounts of the organization (§8.1, KOR-47) | org:admin |
 | `/notifications` | notification center (§6.2) | user |
-| `/orchestrator` | the hosted orchestrator: its state as the hub computes it (`status`: starting with its step, paused with the reason, since when and when it continues, "Jetzt fortsetzen" where possible) while it is found, created, continued and approved in the background, then its task page (ADR-320 §1a, 11-agent-access.md §11a) | user |
+| `/orchestrator` | the user's hosted orchestrators (ADR-320, ADR-432 §7, 11-agent-access.md §11a): the list (the numbered name "Orchestrator", "Orchestrator 2", ..., the sealed title where it differs, state, device, last use; a hint when the hub cut the list at 100) with "New orchestrator", "Open" and "Close" (asks first); opening the page only reads the list. "New orchestrator" and "Open" show its state as the hub computes it (`status`: starting with its step, paused with the reason, since when and when it continues, "Jetzt fortsetzen" where possible) while that one is created or started, continued and approved in the background, then open its task page (ADR-320 §1a) | user |
 | `/settings` | account and security: the account ID, passkeys and recovery code, connected agents, sign out (§3.6, §8.3; ADR-642: a former anchor `/settings#<section>` leads to the page of that section) | user |
 | `/settings/preferences` | personal rules, push notifications, language (§2.5, §8.2a, §10.6) | user |
 | `/settings/connections` | GitHub, mailboxes (§8.1) | user |
@@ -1509,8 +1509,9 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
 
 - **Links.** A pull request belongs to a task through a link: the device registers one after
   `github.create_pull_request`, a person links one by its address. `GET /v1/workgroups/{wg}/pr-links` (`?task=` for
-  one task; newest first, 100 per page, "Load more") lists `{epoch, tag, sealed, task_id, session_id, linked_by}`;
-  the browser opens `sealed` with the workgroup key of the row's epoch, bound to the row's workgroup, epoch, tag,
+  one task; newest first, 100 per page, "Load more") lists `{epoch, tag, sealed, task_id, session_id, linked_by,
+  outcome, outcome_at}`; a row without `outcome` and `outcome_at` (the form before contracts/changes/PR-LINKS.md) is
+  refused; the browser opens `sealed` with the workgroup key of the row's epoch, bound to the row's workgroup, epoch, tag,
   task and origin (`device:<session_id>` / `user:<linked_by>`), and recomputes the tag (04-crypto.md §4.11a). A
   row without a body (older runner), without the epoch's key or whose body does not open is shown as "Pull request
   (details unavailable)" with its task (`core/pulls/links.ts`).
@@ -1523,7 +1524,10 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   (`mergeable: null` – never "No conflict"; read once more after 10 s by itself, then "Check again") or "No
   conflict"; the link to GitHub (https only) and the task. `github_not_connected` offers "Connect GitHub" in the row
   (§8.1, E-05); other failures show their reason and "Check again". A pull request whose head is in another
-  repository (a fork) says that "Fix conflicts" is not available.
+  repository (a fork) says that "Fix conflicts" is not available. A link the hub knows as merged or closed (its
+  `outcome`, reported by the device that registered it; [KONZEPT E-58](../KONZEPT.md#e-58)) is shown as "Merged" /
+  "Closed" with the address on GitHub and is never read by itself (`core/pulls/view.ts` `displayOf`, `ended`);
+  "Check again" still reads it.
 - **Fix conflicts** (users with `task:write`, only for a conflict in the same repository) posts the fixed platform
   instruction v1 (`core/pulls/instruction.ts`, equal to `agent_platform/pulls.py`) as an ordinary prompt to the
   linked task (`POST /v1/tasks/{task}/prompts`), so the task's own conversation resumes (ADR-072). After the send it
@@ -1551,15 +1555,19 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   the page "Pull requests" of the category "Tasks" (its sub-navigation; on phones the bar's Tasks, then the
   sub-navigation, ADR-642); the task tab "Pull requests"; in the situation view
   (§4.0) an entry whose task has links shows a compact line per pull request with "Fix conflicts" (states read only
-  for the entries on screen). "Paste a pull-request address" (`https://github.com/<owner>/<repo>/pull/<n>` or
+  for the entries on screen). Whether a task has links, and how many, the hub says on the task row (`pr_links`,
+  `pr_open`): the entry loads only its task's own links (`?task=`, again when either number changes, so a link that
+  ended shows its outcome at once) and never reads the
+  links of the whole workgroup to filter them (`ui/screens/home/PullLine.tsx`). "Paste a pull-request address" (`https://github.com/<owner>/<repo>/pull/<n>` or
   `<owner>/<repo>#<n>`, writers) looks the pull request up under every epoch the browser holds first: a linked one
   is shown with its task and nothing changes; else `POST /v1/workgroups/{wg}/pr-links` under the current epoch. A
   person's link can be removed ("Unlink"); a device's link stays.
 - **Volume** (ADR-086 §1): the rows of the view and of the tab are windowed lists (lists `pulls` and `task.pulls`,
   50 rows added per move, at most 200 rendered; only rendered rows read their state) over the hub's cursor pages
-  ("Load more"). A situation-view entry names at most 3 links of its task and counts the rest with a link to the
-  task's tab; the task choice of "Paste a pull-request address" offers the first page of the workgroup's tasks (50).
-- Test IDs: `pulls.screen`, `pulls.level`, `pulls.item` (`data-pull`, `data-state`, `data-conflict`), `pulls.state`,
+  ("Load more"). A situation-view entry names at most 3 links of its task and counts the rest of the hub's `pr_links`
+  with a link to the task's tab; the task choice of "Paste a pull-request address" offers the first page of the workgroup's tasks (50).
+- Test IDs: `pulls.screen`, `pulls.level`, `pulls.item` (`data-pull`, `data-state`, `data-conflict`), `pulls.state`
+  (`data-at`: the hub's time of an outcome),
   `pulls.conflict`, `pulls.github`, `pulls.task`, `pulls.fix`, `pulls.fix.sent`, `pulls.recheck`, `pulls.fixed`,
   `pulls.fork`, `pulls.connect`, `pulls.unlink`, `pulls.unavailable`, `pulls.more`, `pulls.link.input`,
   `pulls.link.task`, `pulls.link.submit`, `pulls.link.created`, `pulls.link.exists`, `pulls.link.invalid`,
@@ -1920,15 +1928,16 @@ newest `CK` after a rotation.
 workgroups it is enabled for ("Enabled for", "Every workgroup (set by an older hub)" while the hub sends no
 enablement); admins choose them ("Choose workgroups", checkboxes of the organization's active workgroups,
 `PUT /v1/github-identities/{id}/workgroups`). A private organization shows instead that every GitHub action uses the
-own account of the person who gives the instruction, and offers no company account. The workgroup's default and the
+own account of the task owner (ADR-628), and offers no company account. The workgroup's default and the
 composer's "GitHub account" offer only company accounts enabled for the workgroup, none in a private organization,
-where a line says that commits, pushes, pull requests and comments always use the person's own account. The task
+where a line says that commits, pushes, pull requests and comments always use the task owner's own account. The task
 header names the account that acts – the chosen one or, for "Automatic", the enabled workgroup or organization default,
-else "the own GitHub account of the person who gives the instruction" – and, for a company account, that it commits
-and opens the pull requests (GitHub signs a GitHub App's commits, ADR-681) and names that person as co-author. Which
-accounts a workgroup offers and which account "Automatic" names the hub computes per workgroup (`choices` of
-`GET /v1/me/github-identities`, rule E-58); the browser only leaves out an own record it could not verify, a company
-account a revoked agent wrote and, while the verified log does not name a team organization, every company account.
+else "the own GitHub account of the task owner" – and, for a company account, that it commits and opens the pull
+requests (GitHub signs a GitHub App's commits, ADR-681) and names the person who gave the instruction as co-author.
+Which accounts a workgroup offers and which account "Automatic" names the hub computes per workgroup (`choices` of
+`GET /v1/me/github-identities`, rule E-58; a task of another owner takes `usable_others`, which holds no own account
+of the viewer, ADR-628); the browser only leaves out an own record it could not verify, a company account a revoked
+agent wrote and, while the verified log does not name a team organization, every company account.
 Each row of the pull-request list says which
 GitHub account opened it ("Opened by the GitHub account <login>", `opened_by` of `github.pull_status`). German and
 English.
@@ -2409,7 +2418,9 @@ Firefox also that a changed lazy chunk or stylesheet is refused (§10.2, automat
 ### 12.8 Community
 
 The community screen (`/community`), its navigation entry with the unread badge, the settings section "Account" and
-the background job are specified in `14-community.md` §6 (KOR-26, ADR-069).
+the background job are specified in `14-community.md` §6 (KOR-26, ADR-069). The badge shows the hub's unread count,
+the message menu the hub's actions of the message and the first-post notice the hub's `posted`; the client computes none
+of them (`14-community.md` §4.2).
 
 ### 12.8a Support release (ADR-096, KOR-56)
 

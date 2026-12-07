@@ -40,7 +40,8 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
 | `user_identity` | `user_id` PK→principal, `kem_pub` bytea(32), `sig_pub` bytea(32), `recovery_id` text UNIQUE, `created_at`, `id_sig` bytea(64) NULL, `id_invite_seq` NULL (both or neither) | identity public keys; `id_sig` = the identity proof of a registration through the platform invitation at `id_invite_seq` (ADR-060) |
 | `user_settings` | `user_id` PK, `model_access` text CHECK in (`auto`,`subscription`,`api_key`,`platform`) default `auto`, `model_id` text NULL, `locale` text CHECK in (`de`,`en`) default `en`, `fallback_own_to_dfx` bool default false, `fallback_operator_to_platform` bool default true (KOR-50, [ADR-081](../adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md) §1), `updated_at` | plaintext preferences |
 | `identity_bundle` | (`user_id`,`slot`) PK, `ct` bytea, `updated_at` | slots `passkey:<b64u id>`, `recovery`; with [ADR-563](../adr/563-one-account-model.md) (AUTH-03) also `password`, `passphrase:<b64u id>` and `key:<key_id>` (`04-crypto.md` §4.1), each written with `method_sig` |
-| `hosted_orchestrator` | `user_id` PK, `task_id` unique FK task (cascade), `created_at` | the user's one hosted orchestrator (ADR-320, migration 0053) |
+| `hosted_orchestrator` | `user_id` PK, `task_id` UNIQUE FK task (cascade), `created_at` | the user's newest hosted orchestrator, kept for the hub code of the previous release (ADR-320, ADR-432 §7; migration `0053_hosted_orchestrator`) |
+| `hosted_orchestrator_task` | `task_id` PK FK task (cascade), `user_id` (index with `created_at`), `created_at`, `number` (≥ 1, the smallest no open one of the user holds) | one row per hosted orchestrator of a user, any number per user (ADR-432 §7; migration `0088_hosted_orchestrator_tasks`); the hub reads it together with `hosted_orchestrator` |
 | `passkey` | `credential_id` bytea PK, `user_id`, `public_key` bytea(65) (uncompressed P-256 point; only ES256 is offered and accepted), `sign_count` bigint, `transports` text[], `prf_seen` bool, `created_at`, `last_used_at`, `removed_at` NULL | verification via `agent_core.passkey` |
 | `ceremony` | `id` PK, `kind` CHECK in (`register`,`login`,`add_passkey`,`recovery`,`recovery_rotate`), `challenge` bytea(32), `user_id` NULL, `invite_id` NULL, `hub_value` bytea NULL, `created_at`, `expires_at` (= +300 s), `used_at` NULL, `pairing_id` NULL (a login that confirms an agent pairing, KOR-24) | purged after 1 day; `recovery_rotate`: passkey proof before a recovery code is replaced or a further passkey is added (`03-api.md` §4.1, KOR-01, `04-crypto.md` §5.6) |
 | `browser_session` | `key_id` text PK (`session.<32 hex>`), `user_id`, `credential_id`, `public_key` bytea (P-256 point), `statement` text, `created_at`, `expires_at`, `ended_at` NULL, `pairing_id` NULL (KOR-24) | with [ADR-563](../adr/563-one-account-model.md) (AUTH-03) the session names its sign-in method (`method_id`, a new table of the methods) instead of requiring `credential_id`; the recovery session has none (`04-crypto.md` §5.14.6) |
@@ -103,7 +104,7 @@ Model access with fallback (KOR-50, migration `0025_model_fallback`,
 default false (a person allowed DFX access for the task while its own access is used up), `session.wait_until`
 timestamptz NULL and `session.dfx_choice` bool default false (the wait of a session suspended with
 `model_quota_exhausted`) and `task_attention.wait_until` timestamptz NULL (the time a `quota_wait` / `quota_choice`
-record continues by itself). The model of a task (KONZEPT E-64, hub migration `0088_task_model`,
+record continues by itself). The model of a task (KONZEPT E-65, hub migration `0089_task_model`,
 [ADR-641](../adr/641-choose-the-model-of-every-task.md) §1) adds `task.model_id` text NULL (the form of a model ID):
 the model chosen for the task, NULL for the owner's default (`user_settings.model_id`). HOT-52 (hub migration `0074_github_wait`): `session.github_wait_until` and
 `session.github_wait_at` timestamptz NULL - the earliest end of the GitHub quota waits of the session's operations and
@@ -138,6 +139,8 @@ all ended, or its own agent; NULL while it is open and for a task closed before 
 `task_completed_by`: set only while `closed`; every path that leaves `closed` clears it). `pr_link.outcome` text NULL
 (`merged`, `closed`), `pr_link.outcome_at` (GitHub's time of it) and `pr_link.outcome_seen_at` (the hub's time of the
 device's report) record what became of a pull request a task opened (check `pr_link_outcome`: all three or none).
+The hub serves `outcome` and `outcome_at` on every link row and counts a task's links on its row (`pr_links`, and
+`pr_open` = those whose `outcome` is NULL; contracts/changes/PR-LINKS.md); nothing of it is stored twice.
 
 The "no PR" mark (contracts/changes/DRAFT-PR.md, migration `0066_pr_missing`): `session.draft_missing_since` timestamptz
 NULL is the first change of a repository the session's task made without a pull request its guest knew, as the device

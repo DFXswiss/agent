@@ -166,7 +166,7 @@ class Given:
     start: bool = False
     """The request named `start: true` (KONZEPT E-56): the task it repeats has its main session."""
     model_id: str | None = None
-    """The task's model the request named (KONZEPT E-64, ADR-641 section 1): a repetition names the same."""
+    """The task's model the request named (KONZEPT E-65, ADR-641 section 1): a repetition names the same."""
     imported: bool = False
     """A captured task from a bulk import (ADR-455 section 7): a repetition names the same value."""
 
@@ -275,10 +275,10 @@ class NewTask:
 def _profile_snapshot(
     connection: Connection, new: NewTask, checked: analysis_request.Analysis | None, *, orchestrator: bool
 ) -> Jsonb | None:
-    """The task's profile snapshot at its creation: an analysis's (ADR-097); for the user's hosted orchestrator
+    """The task's profile snapshot at its creation: an analysis's (ADR-097); for a hosted orchestrator of the user
     (ADR-320) the built-in `orchestrator`, after its checks (never captured or an analysis, `400 request_invalid`; only
-    in the user's private organization and one per user, `hosted.check_new`) and with its row (`hosted.mark`, checked
-    against the task at the commit); else none."""
+    in the user's private organization, any number per user, `hosted.check_new`) and with its row (`hosted.mark`,
+    checked against the task at the commit); else none."""
     if orchestrator:
         if new.captured or checked is not None:
             raise HubError("request_invalid", detail={"pointers": ["/orchestrator"]})
@@ -369,14 +369,15 @@ def create_task(
     """`POST /v1/tasks` (module docstring); `requested` is the chosen device and VM of the request, `author` the
     author of the events (the user's own-identity agent, ADR-082; default the user), `analysis` the request's
     analysis (ADR-097), `modes` the working modes the creating person chooses and `principal` the request's principal
-    (ADR-098 section 3, `agent_hub.modes.choice`), `ticket` its ticket fields (ADR-107), `orchestrator` the user's
-    hosted orchestrator (ADR-320: only in the user's private organization, one per user, with the built-in profile
-    `orchestrator`; never captured or an analysis). `events` holds the `task.meta` and the `prompt`, or only the
+    (ADR-098 section 3, `agent_hub.modes.choice`), `ticket` its ticket fields (ADR-107), `orchestrator` one more
+    hosted orchestrator of the user (ADR-320: only in the user's private organization, any number per user, ADR-432
+    section 7, with the built-in profile `orchestrator`; never captured or an analysis).
+    `events` holds the `task.meta` and the `prompt`, or only the
     `task.meta` of a captured task: no session, no scheduler decision, state `idle`, status `todo`. `start` (KONZEPT
     E-56, ADR-544: the window of the agent tool) takes only the `task.meta` and starts the main session all the same,
     without a first prompt: Claude Code waits in its terminal for the person, who attaches to it and types (never with
     an analysis or for the hosted orchestrator, `400 request_invalid` at `/start`). `model_id` is the task's model
-    (KONZEPT E-64, ADR-641 section 1; null: the owner's default), a model the catalog allows for some access kind
+    (KONZEPT E-65, ADR-641 section 1; null: the owner's default), a model the catalog allows for some access kind
     (`400 params_invalid` at `/model_id`, `agent_hub.models.allowed.check`) and passes the feature gate `task.model`
     of the org (`409 peer_outdated`, `agent_hub.models.allowed.require_feature`). `imported` (ADR-455 section 7): a
     captured task from a bulk import, recorded in its audit row (`400 request_invalid` with the pointer `/imported`

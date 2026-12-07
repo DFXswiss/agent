@@ -454,6 +454,10 @@ its runner copy; `open_pr_link_body` also answers `adopted`), `sealPrLink`/`open
 
 ### 4.12 Log of a test run or work VM job **(new, KOR-43)**
 
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of
+> P7): the central executor seals the log under `k_log` and signs its manifest; the runner carries what the VM gives
+> it sealed to the central executor's key. This section describes today's state.
+
 A log (ADR-080 §3) is the kept output of one `test.run` or one long work VM job: at most `LOG_MAX_MIB` (the last part
 of a longer output), split into pieces of at most 256 KiB **uncompressed** bytes, so a reader can fetch any window:
 
@@ -475,6 +479,11 @@ the runner's copy `agent_runner.crypto.runlog`, the web's `src/core/crypto/runlo
 `contracts/vectors/runlog.json`.
 
 ### 4.13 Live frame of a browser session **(new, KOR-44)**
+
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of
+> P7): the browser VM's guest hands each frame sealed to the central executor, which seals it under `k_frame`; the
+> guest builds the `browser.action` record, and the party open decision D-538-3 names for the session's events
+> signs it. The runner device no longer seals a frame or signs the record. This section describes today's state.
 
 A live frame (ADR-085 §6) is one JPEG picture of the page a session's platform browser shows, sent only while someone
 watches and never stored beyond the latest frame per session:
@@ -499,6 +508,11 @@ event, a log chunk or a checkpoint chunk. Implementations: `agent_hub.crypto.bro
 `contracts/vectors/browserframe.json`.
 
 ### 4.14 Attachment of a prompt **(new, ATT-01)**
+
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), step P7): the
+> reader of an attachment and of a file of the window is the party that seals the prompt to the session key; it
+> fetches, checks and opens the object with `WK` and seals the files to the session's guest. A runner device of the
+> platform opens nothing with `WK` and carries ciphertext. This section describes today's state.
 
 An attachment (ADR-109) is one file of 1 byte to 32 MiB that a member attaches to a prompt, sealed by the browser and
 stored at the hub as an object of its own:
@@ -1112,7 +1126,7 @@ Log: `seq_conflict`, `log_empty`, `log_chain`, `log_genesis`, `log_accept`, `log
 | XSS | CSP, no inline script, keys non-extractable after import | XSS can use keys while the page is open |
 | Compromised Claude Code session | Two sandbox layers (`05-runner.md` §4); no credentials, keys or network in the sandbox | Session can corrupt its own workspace and produce misleading output |
 | Compromised guest agent or VM | VM holds only its workgroup's plaintext and the in-memory model credential of running sessions; no device/scope keys; host only initiates connections | That workgroup's data and the provider credential in use. Target of ADR-538 (E-62): from P3 no provider credential reaches the VM (session grant only), from P7 the guest holds only the session keys of its own sessions (ADR-538 §8) |
-| Compromised runner device | per §5 the user trusts the device with plaintext | All workgroups assigned to the device - for a platform device every organization with platform access it joined by itself (ADR-471); mitigated by assigning org devices per workgroup, by an admin removing a platform device from the organization, and by decertification + rotation. A compromised **platform** device also opens the credentials of every user while it is certified (platform key, ADR-470, rule E-50); decertification ends its hub access at once and the next epoch excludes it. Target of ADR-538 (E-62): from P6 a runner device of the platform holds no credential and no platform key, from P7 no organization or workgroup key; what remains is the session content of its own running VMs and, from the VM of a hosted orchestrator running on it, the agent's key pair in that guest's memory, which opens what the agent's user can read, also that user's `CK` (KOR-57, KM-40; accepted until D-538-2, ADR-538 §8); and, since it still registers the operations of its own sessions, it can have the central executor run `github.*`, `mail.find` and `dfx.debug` with the acting users' credentials and read the results, bounded by their rights and the workgroups of its sessions, until its decertification |
+| Compromised runner device | per §5 the user trusts the device with plaintext | All workgroups assigned to the device - for a platform device every organization with platform access it joined by itself (ADR-471); mitigated by assigning org devices per workgroup, by an admin removing a platform device from the organization, and by decertification + rotation. A compromised **platform** device also opens the credentials of every user while it is certified (platform key, ADR-470, rule E-50); decertification ends its hub access at once and the next epoch excludes it. Target of ADR-538 (E-62): from P6 a runner device of the platform holds no credential and no platform key, from P7 no organization or workgroup key; what remains is the session content of its own running VMs and, from the VM of a hosted orchestrator running on it, the agent's key pair in that guest's memory, which opens what the agent's user can read, also that user's `CK` (KOR-57, KM-40; accepted until D-538-2, ADR-538 §8); and, since it still registers the operations of its own sessions, it can have the central executor run `github.*`, `mail.find` and `dfx.debug` with the credentials the operations of its sessions may use (for `github.*` those of the task owners, ADR-628) and read the results, bounded by their rights and the workgroups of its sessions, until its decertification |
 | Active hub against the platform key (ADR-470) | certificates signed by the root; device keys only from the verified platform log; key confirmation of every opened `PK` against the certificate; `CK` wrappers only certified platform devices (keys from the verified platform log), and a `CK` taken from a wrapper is dropped once the reader's log decertifies it; the epoch follows the device decertifications of the operator's verified log (never the hub's list) and is usable only when it does in the reader's log as well and no decertification follows its `seq` | withholding certificates or wraps (denial); a hub that also withholds a decertification from the readers keeps the old epoch in use (as for decertified devices); a decertification rotates no user's `CK`: a decertified platform device keeps every `CK` epoch it held, only the hub's refusal keeps it from the records until the users rotate |
 | Support person, the hub or a former support person (ADR-096) | release only by a signed entry of an admin or writer; wraps only to the root-certified keys of the current roster for a released workgroup, never `OK`/`CK`; support writes only prompts and the whiteboard under a `write` release; revocation rotates in the same batch; a role end makes the hub refuse the person at once and owes the rotation of the workgroups whose current epoch it held | what support read stays read; a hub that withholds a role end from clients and still serves the former person keeps it reading until the next rotation (as for decertified devices, hardening with KOR-55); support sees the org log's IDs and public keys |
 | Community (`14-community.md`, ADR-069) | messages end-to-end encrypted under the community key, signed by the author; authors pinned on first sight | Not confidential: every user (and an active hub, which can obtain the key like a new user) reads them; an active hub serving other author keys can forge messages for readers who have not pinned that author yet |

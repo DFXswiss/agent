@@ -8,7 +8,7 @@ newest `task.meta` event of the task. A session row also names how a new main se
 (`context_restore`: `restored` from the task's checkpoint, `fallback` with `context_reason` when it had to start a new
 conversation, null while nothing was reported; ADR-072 section 7). `github_identity` is the GitHub identity chosen
 for the session (ADR-078 section 3, null without a choice); a task row's `model_id` the model chosen for the task
-(KONZEPT E-64, ADR-641 section 1; null: the owner's default), a session row's `model_id` the model it runs on;
+(KONZEPT E-65, ADR-641 section 1; null: the owner's default), a session row's `model_id` the model it runs on;
 `triggered_by` who triggered it (the author of the prompt
 a main session was created for, the triggering person of a child session's `subagent.request`, null when unknown;
 ADR-083 section 2). `interrupted_at` is set while the session's device has failed (ADR-087 section 2, null otherwise;
@@ -33,7 +33,11 @@ It is left out while none is reported, for a closed task (the mark steers a task
 task has a linked pull request that is open or merged (a `pr_link` whose `outcome` is not `closed`). The time needs
 no write when it passes, so a session that stops writing before the limit is marked as well. `waiting_action` is the
 step a person may take while the task waits for a place to run (`agent_hub.attention.derive.waiting_action`: `assign`
-a device, or let the platform choose, `automatic`); it is left out for every other task.
+a device, or let the platform choose, `automatic`); it is left out for every other task. `pr_links` is the number of
+pull requests linked to the task (`hub.pr_link`, a device's and a person's links) and `pr_open` the number of those
+without an outcome (open, or nothing reported; `agent_hub.contexts.store`): a client shows a task's links from these
+counts and the task's own list (`GET /v1/workgroups/{wg}/pr-links?task=`) and never filters the links of the whole
+workgroup (contracts/changes/PR-LINKS.md, rule E-58 of the concept, `KONZEPT.md#e-58`).
 """
 
 from __future__ import annotations
@@ -94,13 +98,15 @@ TASK_COLUMNS = (
     " FROM hub.task_mode m WHERE m.task_id = t.id AND m.state = 'on'),"
     " t.completed_by,"
     " (SELECT min(s.draft_missing_since) FROM hub.session s WHERE s.task_id = t.id AND t.state <> 'closed'"
-    " AND NOT EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.task_id = t.id AND l.outcome IS DISTINCT FROM 'closed'))"
+    " AND NOT EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.task_id = t.id AND l.outcome IS DISTINCT FROM 'closed')),"
+    " (SELECT count(*) FROM hub.pr_link l WHERE l.task_id = t.id),"
+    " (SELECT count(*) FROM hub.pr_link l WHERE l.task_id = t.id AND l.outcome IS NULL)"
 )
 """The task columns: `TASK_FIELDS`, then the chosen device and VM (ADR-075; `placement` only when one is chosen) and
 the working modes that are on (ADR-098 section 3; `modes` only when there is one), who booked a closed task as
-completed (HOT-53; `completed_by` only when known) and the "no PR" mark (contracts/changes/DRAFT-PR.md;
+completed (HOT-53; `completed_by` only when known), the "no PR" mark (contracts/changes/DRAFT-PR.md;
 `no_pr_at` only while a session reported a first change and the task has no linked pull request that is open or
-merged)."""
+merged) and the numbers of the task's links and of those without an outcome (`pr_links`, `pr_open`, always)."""
 SESSION_FIELDS = (
     "session_id",
     "task_id",
@@ -185,7 +191,7 @@ def _zip(names: tuple[str, ...], row: tuple[Any, ...]) -> dict[str, Any]:
 
 def _task(row: tuple[Any, ...]) -> dict[str, Any]:
     found = _zip(TASK_FIELDS, row[: len(TASK_FIELDS)])
-    device, vm, modes, completed_by, first_change = row[len(TASK_FIELDS) :]
+    device, vm, modes, completed_by, first_change, links, unended = row[len(TASK_FIELDS) :]
     if device is not None:
         found["placement"] = {"device_id": str(device), "vm_id": vm}
     if modes is not None:
@@ -197,6 +203,7 @@ def _task(row: tuple[Any, ...]) -> dict[str, Any]:
     action = waiting_action(found["state"], found["state_reason"], device is not None)
     if action is not None:
         found["waiting_action"] = action
+    found["pr_links"], found["pr_open"] = links, unended
     return found
 
 

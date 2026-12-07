@@ -1,4 +1,4 @@
-"""U-HUB-models (KONZEPT E-64, ADR-641 sections 4 and 6): `GET /v1/orgs/{org}/models`, the one list of the models a
+"""U-HUB-models (KONZEPT E-65, ADR-641 sections 4 and 6): `GET /v1/orgs/{org}/models`, the one list of the models a
 person may choose for a task - every model of the catalog with, per access, whether it offers the model now and why
 not (`not_offered`, `no_access`, `quota_used_up` with the earliest known release of a window that counts for the
 model's family) - and the models the provider withholds; and the state of a subscription for a model family."""

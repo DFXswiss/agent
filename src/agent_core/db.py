@@ -28,7 +28,8 @@ CREATE TABLE IF NOT EXISTS pending_pair (
   device_name TEXT NOT NULL,
   created_at TEXT NOT NULL,
   token TEXT,
-  github_login TEXT
+  github_login TEXT,
+  pair_code TEXT
 );
 
 CREATE TABLE IF NOT EXISTS ledger_event (
@@ -111,6 +112,10 @@ class Store:
         device_columns = {row[1] for row in self._conn.execute("PRAGMA table_info(device)")}
         if "confirmed_by" not in device_columns:
             self._conn.execute("ALTER TABLE device ADD COLUMN confirmed_by TEXT")
+        pending_columns = {row[1] for row in self._conn.execute("PRAGMA table_info(pending_pair)")}
+        if "pair_code" not in pending_columns:
+            # A challenge prepared before this column has no code and can no longer be confirmed.
+            self._conn.execute("ALTER TABLE pending_pair ADD COLUMN pair_code TEXT")
         self._migrate_request_reservation()
 
     def _migrate_request_reservation(self) -> None:

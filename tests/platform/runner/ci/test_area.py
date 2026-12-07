@@ -10,15 +10,26 @@ import tarfile
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from psycopg.types.json import Jsonb
 
 from agent_runner.admission import CI
 from agent_runner.ci.area import NOT_READY, TIME, UNPACK_SCRIPT, Area, Owner, bearer, owner_of
+from agent_runner.ci.controller import target_of
 from agent_runner.ci.link import LinkRefused
+from agent_runner.crypto.encoding import b64u_encode, body_json
+from agent_runner.crypto.event import new_header, seal_event
+from agent_runner.crypto.ids import uuid7
+from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.extensions import OperationFailed
+from agent_runner.orgs.keys import store_scope_key
+from agent_runner.sessions import records as session_records
+from agent_runner.sessions.records import LocalSession
 from agent_runner.store.migrate import migrate
 from agent_runner.workvm import records
 from agent_runner.workvm.billing_vms import work_vms
@@ -27,9 +38,25 @@ from agent_runner.workvm.manager import CallFailed, WorkVms
 from tests.platform.contracts.harness import Contracts
 
 from ..workvm.kit import START, World, review_body
-from .kit import ORG, OTHER_OWNER, PR_OWNER, PR_SESSION, PR_TASK, REPO, SHA, WG
+from .kit import (
+    FIXED_SESSION,
+    FIXED_TASK,
+    ORG,
+    OTHER_OWNER,
+    OTHER_SESSION,
+    OTHER_TASK,
+    PR_OWNER,
+    PR_SESSION,
+    PR_TASK,
+    REPO,
+    SHA,
+    WG,
+)
 
 OWNER = {"org_id": ORG, "wg_id": WG, "task_id": PR_TASK, "session_id": PR_SESSION}
+FIXED_OWNER = {"org_id": ORG, "wg_id": WG, "task_id": FIXED_TASK, "session_id": FIXED_SESSION}
+STORAGE_KEY = bytes(range(32))
+WG_KEY = bytes(range(32, 64))
 ARCHIVE = "0123456789abcdef01234567.tar.gz"
 PASSING = "pytest -q"
 TAIL = b"collected 3 items\n...\n============ 3 passed in 0.12s ============\n"
@@ -614,41 +641,140 @@ def test_a_work_vm_is_no_ci_vm(world: World) -> None:
     _run(world, body)
 
 
+class Browsers:
+    """The device's platform browser as the area calls it: records the session each action runs for."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[LocalSession, str, dict[str, Any]]] = []
+
+    async def call(self, env: Any, session: LocalSession, tool: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        if arguments.get("url") == "https://down.test/":
+            raise CallFailed("unavailable", "no browser")
+        self.calls.append((session, tool, dict(arguments)))
+        return {"url": "https://github.com/x?code=abc", "title": "t", "ok": True, "error": None, "snapshot": "s"}
+
+
+async def _local_session(area: Area, session_id: str, task_id: str, *, parent_id: str | None = None) -> None:
+    """A row of `runner.session`: a session this device runs."""
+    async with area.db.connection() as conn:
+        await session_records.insert(
+            conn,
+            session_id=session_id,
+            task_id=task_id,
+            org_id=ORG,
+            wg_id=WG,
+            parent_id=parent_id,
+            depth=0 if parent_id is None else 1,
+            owner_id=uuid7(),
+            created_at=START,
+        )
+
+
+async def _workgroup_settings(area: Area, body: Mapping[str, Any], *, seq: int) -> None:
+    """A verified `settings.workgroup` event of the workgroup as the inbox keeps it: sealed with the workgroup key the
+    device holds and signed by its author."""
+    author = Ed25519PrivateKey.generate()
+    header = new_header(
+        id=uuid7(),
+        org=ORG,
+        scope="wg",
+        scope_id=WG,
+        epoch=1,
+        author=uuid7(),
+        kind="settings.workgroup",
+        ts="2026-11-23T10:00:00.000Z",
+        lh=1,
+        wg=WG,
+    )
+    sealed = seal_event(WG_KEY, header, body_json(dict(body)), author)
+    public = b64u_encode(author.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw))
+    async with area.db.connection() as conn:
+        await store_scope_key(conn, STORAGE_KEY, ("wg", WG, 1), WG_KEY, source="wrap")
+        assert await workgroup_settings.keep(
+            conn, org_id=ORG, wg_id=WG, event_id=uuid7(), scope_seq=seq, author_sig=public, sealed=sealed
+        )
+
+
+def _settings_body(**fixed: str) -> dict[str, Any]:
+    body: dict[str, Any] = {"repositories": [], "protected_branches": [], "pr_draft_default": True}
+    return {**body, "fixed_tasks": fixed} if fixed else body
+
+
 def test_the_platform_browser_for_the_app_setup(world: World) -> None:
-    class Browsers:
-        def __init__(self) -> None:
-            self.calls: list[tuple[str, str, dict[str, Any]]] = []
-
-        async def call(self, env: Any, session: Any, tool: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
-            if arguments.get("url") == "https://down.test/":
-                raise CallFailed("unavailable", "no browser")
-            self.calls.append((session.id, tool, dict(arguments)))
-            return {"url": "https://github.com/x?code=abc", "title": "t", "ok": True, "error": None, "snapshot": "s"}
-
     browsers = Browsers()
 
     async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
         with pytest.raises(LinkRefused, match="browser_unavailable"):
-            await area.handle("browser", {"owner": OWNER, "tool": "browser_snapshot", "arguments": {}})
+            await area.handle("browser", {"owner": FIXED_OWNER, "tool": "browser_snapshot", "arguments": {}})
         area.browsers = browsers
+        await _local_session(area, FIXED_SESSION, FIXED_TASK)
+        await _workgroup_settings(area, _settings_body(**{REPO: FIXED_TASK}), seq=1)
         answer = await area.handle(
-            "browser", {"owner": OWNER, "tool": "browser_navigate", "arguments": {"url": "https://github.com/"}}
+            "browser", {"owner": FIXED_OWNER, "tool": "browser_navigate", "arguments": {"url": "https://github.com/"}}
         )
         assert answer == {"url": "https://github.com/x?code=abc", "title": "t", "ok": True, "error": None}
         with pytest.raises(LinkRefused, match="unavailable"):
             await area.handle(
-                "browser", {"owner": OWNER, "tool": "browser_navigate", "arguments": {"url": "https://down.test/"}}
+                "browser",
+                {"owner": FIXED_OWNER, "tool": "browser_navigate", "arguments": {"url": "https://down.test/"}},
             )
         for bad in (
-            {"owner": OWNER, "tool": "browser_type", "arguments": {}},
-            {"owner": OWNER, "tool": "browser_click", "arguments": "x"},
+            {"owner": FIXED_OWNER, "tool": "browser_type", "arguments": {}},
+            {"owner": FIXED_OWNER, "tool": "browser_click", "arguments": "x"},
+            {"owner": {**FIXED_OWNER, "task_id": "nope"}, "tool": "browser_snapshot", "arguments": {}},
         ):
             with pytest.raises(LinkRefused, match="request_invalid"):
                 await area.handle("browser", bad)
 
-    _run(world, body)
-    assert browsers.calls == [(PR_SESSION, "browser_navigate", {"url": "https://github.com/"})]
+    _run(world, body, env=SimpleNamespace(storage_key=STORAGE_KEY))
+    assert [(session.id, tool, arguments) for session, tool, arguments in browsers.calls] == [
+        (FIXED_SESSION, "browser_navigate", {"url": "https://github.com/"})
+    ]
+    session = browsers.calls[0][0]
+    assert (session.task_id, session.wg_id, session.org_id, session.parent_id) == (FIXED_TASK, WG, ORG, None)
     assert not any("code=" in line for line in world.logs)
+
+
+def test_the_browser_acts_only_for_the_main_session_of_a_fixed_task(world: World) -> None:
+    """CI-04: `owner` is taken only when this device runs it as the open main session of a task that the workgroup's
+    latest verified settings name in `fixed_tasks`; every other owner is refused before the browser is called."""
+    browsers = Browsers()
+    subagent = "0193000c-0000-7000-8000-0000000000c5"
+    snapshot = {"tool": "browser_snapshot", "arguments": {}}
+
+    async def refused(area: Area, owner: Mapping[str, str]) -> None:
+        with pytest.raises(LinkRefused, match="owner_not_fixed"):
+            await area.handle("browser", {"owner": dict(owner), **snapshot})
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
+        area.browsers = browsers
+        await _local_session(area, FIXED_SESSION, FIXED_TASK)
+        await _local_session(area, PR_SESSION, PR_TASK)
+        await _local_session(area, subagent, FIXED_TASK, parent_id=FIXED_SESSION)
+        await refused(area, FIXED_OWNER)  # no settings: no fixed task
+        await _workgroup_settings(area, _settings_body(), seq=1)
+        await refused(area, FIXED_OWNER)  # settings without fixed tasks
+        await _workgroup_settings(area, _settings_body(**{REPO: FIXED_TASK}), seq=2)
+        await refused(area, OWNER)  # a session of the device, but not of a fixed task
+        await refused(area, {**OWNER, "session_id": OTHER_SESSION})  # a session the device does not run
+        await refused(area, {**FIXED_OWNER, "session_id": PR_SESSION})  # the fixed task with a session of another
+        await refused(area, {**FIXED_OWNER, "wg_id": OTHER_TASK})  # another workgroup named for the session
+        await refused(area, {**FIXED_OWNER, "org_id": OTHER_TASK})  # another organization named for the session
+        await refused(area, {**FIXED_OWNER, "session_id": subagent})  # a subagent session of the fixed task
+        assert browsers.calls == []
+        await area.handle("browser", {"owner": FIXED_OWNER, **snapshot})
+        assert [session.id for session, _tool, _arguments in browsers.calls] == [FIXED_SESSION]
+        async with area.db.connection() as conn:
+            await conn.execute("UPDATE runner.session SET state = 'stopped' WHERE id = %s", (FIXED_SESSION,))
+        await refused(area, FIXED_OWNER)  # the main session ended
+        async with area.db.connection() as conn:
+            await conn.execute("UPDATE runner.session SET state = 'working' WHERE id = %s", (FIXED_SESSION,))
+        await _workgroup_settings(area, _settings_body(**{REPO: PR_TASK}), seq=3)
+        await refused(area, FIXED_OWNER)  # the newest settings name another task
+        await area.handle("browser", {"owner": OWNER, **snapshot})
+        assert [session.id for session, _tool, _arguments in browsers.calls] == [FIXED_SESSION, PR_SESSION]
+
+    _run(world, body, env=SimpleNamespace(storage_key=STORAGE_KEY))
 
 
 def test_audit_rows_go_through_the_outbox_with_ids_only(world: World) -> None:
@@ -662,7 +788,7 @@ def test_audit_rows_go_through_the_outbox_with_ids_only(world: World) -> None:
         "duration_ms": None,
         "workvm_id": None,
     }
-    target = f"pull:7:{SHA[:12]}"
+    target = target_of(b"k" * 32, REPO, 7, SHA)
 
     async def body(area: Area, audits: list[Mapping[str, Any]]) -> None:
         await area.handle("audit", {"task_id": PR_TASK, "target_id": target, "result": "denied", "detail": detail})
@@ -679,6 +805,10 @@ def test_audit_rows_go_through_the_outbox_with_ids_only(world: World) -> None:
         for bad in (
             {"task_id": "x", "target_id": target, "result": "ok", "detail": detail},
             {"task_id": PR_TASK, "target_id": "bad target", "result": "ok", "detail": detail},
+            {"task_id": PR_TASK, "target_id": f"pull:7:{SHA[:12]}", "result": "ok", "detail": detail},
+            {"task_id": PR_TASK, "target_id": f"pull:7:{SHA[:12]}:unit", "result": "ok", "detail": detail},
+            {"task_id": PR_TASK, "target_id": f"{target}:unit", "result": "ok", "detail": detail},
+            {"task_id": PR_TASK, "target_id": "run:4711:42", "result": "ok", "detail": detail},
             {"task_id": PR_TASK, "target_id": target, "result": "maybe", "detail": detail},
             {"task_id": PR_TASK, "target_id": target, "result": "ok", "detail": {**detail, "repo": REPO}},
             {"task_id": PR_TASK, "target_id": target, "result": "ok", "detail": "x"},

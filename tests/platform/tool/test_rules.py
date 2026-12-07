@@ -94,7 +94,7 @@ def test_rules_another_author_wrote_name_the_code_and_the_repair_only_when_it_re
     shown = tool.run("rules", "show")[1]
     assert (shown["status"], shown["code"], shown["text"]) == ("unverifiable", "author_not_writer", None)
     assert "next" not in shown  # a foreign author: nothing repairs it
-    monkeypatch.setattr(Resigner, "key", lambda _self, _author, _ts: account.identity.sig_public())
+    monkeypatch.setattr(Resigner, "key", lambda _self, _author, _ts, _epoch: account.identity.sig_public())
     opened = Account.open(Home.from_env(tool.env))
     try:
         assert rules.stored(opened)["next"] == REPAIR
