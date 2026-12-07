@@ -353,10 +353,29 @@ appears in no group. Query values outside their form are `400 request_invalid` w
 
 #### 4.6.2 Scheduler (deterministic)
 
-Candidates = devices assigned to the workgroup, `active`, online. Order: (1) device with a VM of this workgroup
-in state `running`; (2) device with a `stopped` VM of this workgroup; (3) highest `capacity.vm_slots_free`, then
-highest free VM memory budget; (4) smallest device ID. A device with `vm_slots_free = 0` and no VM of the
-workgroup is skipped. Estimates: (1) 2500 ms, (2) 6500 ms, (3) with `pool_ready > 0` 3000 ms else 8000 ms.
+Candidates = devices assigned to the workgroup, `active`, online. Levels: (1) device with a VM of this workgroup
+in state `running`; (2) device with a `stopped` VM of this workgroup; (3) a new VM. A device with `vm_slots_free = 0`
+and no VM of the workgroup is skipped. **Order** (ADR-471 §4, ADR-626; `agent_hub.scheduler.core.ranked`, the first
+key that differs decides): a device that would take the session only as the last resort (level 4, below) after all
+others; a device whose inbox is catching up (below) after one that is not; a device whose **CPU load with its starts
+in flight** is over its admission's bound after one that is not - the load is the reported `cpu_load_pct` plus
+`ceil(starting x 75 / cpus)` points, `starting` being the sessions the hub placed there that do not work yet (states
+`requested` … `prompt_delivering` and `resuming`, every workgroup; not a main session that started without a first
+prompt and waits in `prompt_delivering` for the person until a prompt waits for its delivery), each 75 % of one core;
+a device short of memory (the memory half of the capacity warning below) after one that is not; the **CPU headroom** (`cpu_load_max_pct` less that load) measured from the device with
+the most of it, in steps of 20 points; the free RAM of the real host (`memory_free_mib` less
+`memory_queued_mib`, `Capacity.host_free_mib`) measured from the device with the most of it, in steps of one session VM (8 GiB) - each step measured from the best device among those that tie on
+every key before it (last resort, catching up, CPU over, memory short, and for the RAM step the CPU step); the level; the most `vm_slots_free`; the most
+free VM memory budget; the smallest device ID. A runner that does not report `cpu_load_pct` with `cpu_load_max_pct` counts as on its
+bound (headroom 0, not over); one without `cpus` adds nothing for its starts. So among the devices that are not the last
+resort and not catching up, a running VM of the workgroup (level 1) never wins on a device over its CPU bound while
+another such device is under its own, and within 20 points of headroom
+and one VM of RAM the level decides (no new VM elsewhere, no flapping, for a small difference). Every placement writes
+the hub's log line `scheduler.placed session= device= level= new_vm= cpu=<reported>+<starts_pct>/<bound> starting=
+memory_free_mib= passed_over=<device>:<key>,…` (`<starts_pct>`: the percentage points the starts in flight add,
+`starting`: their number, `memory_free_mib`: the free host RAM the order uses, the reported `memory_free_mib` less
+`memory_queued_mib`) naming, for every other usable device, the first key it lost on (INFO on the logger `agent_hub.scheduler`, which the hub's log configuration writes to stderr).
+Estimates: (1) 2500 ms, (2) 6500 ms, (3) with `pool_ready > 0` 3000 ms else 8000 ms.
 No candidate: task stays `scheduling` with reason `device_offline` or `capacity_exhausted`; the hub re-runs the
 scheduler when a device of the workgroup connects or reports capacity, and the browser shows the real reason.
 **Several VMs per workgroup (ADR-075 §3):** candidates include devices assigned through the organization
@@ -367,7 +386,8 @@ only with a stopped VM with room, and otherwise at level (3) a new VM: a ready p
 the runner measures it itself (`05-runner.md` §3.3); only for an older runner that still reports `sessions_per_vm`
 the room is that number minus its occupying sessions (states `requested` … `stopping` without `suspended`, after the
 workgroup's sessions placed there without a VM yet). The former `AGENT_HUB_VMS_PER_WG` is ignored. Each placement of
-a re-scheduling round is booked on its device (a pending session; at level (3) also a slot). A task with a chosen
+a re-scheduling round is booked on its device (a pending session; at level (3) also a slot; and a start in flight, its
+CPU, ADR-626). A task with a chosen
 device (`placement`) considers only that device and, with a VM, only that VM's room; when the device is no longer a
 candidate the choice is ignored (automatic). **Inbox catch-up:** a device whose last pull with cursors and without
 `kinds` (§6.1 `GET /v1/device/pull`) did not drain the workgroup's scope (`device_presence.inbox_drained`; empty

@@ -136,6 +136,13 @@ chose are unchanged. (Addendum 2026-12-05, ADR-631, behind the hub's `AGENT_HUB_
 check of a device short of room may run on a device with room; ADR-631 §8, 13-work-vm.md §12.2a, 16-ci-runners.md
 §18.1.)
 
+*Amended by [ADR-626](626-placement-follows-cpu-load.md): the capacity warning is split into its two halves, and the
+CPU comes before the RAM - after the last resort and the catch-up, which stay the first two keys, a device whose CPU
+load with its starts in flight is over its bound after every device that is not, then a device short of memory, then the CPU headroom in steps of 20 points measured from the best device, then the
+free RAM in whole session VMs as above. Each step is measured from the best device among those that tie on every key
+before it (last resort, catching up, CPU over, memory short, and for the RAM step also the CPU step), not among all
+candidates.*
+
 ### 5. Visible
 
 `GET /v1/orgs/{org}/devices` adds to every platform device `serves {orgs, joined_by_itself, sessions, vms}`: in how
