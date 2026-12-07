@@ -291,6 +291,14 @@ MANDATORY = [
     "Read why a check failed with `github.get_job_logs` (the logs of the failed jobs, cut to the places of failure),"
     " and re-run a run of your pull request with `github.rerun`",
     "the logs and the re-run need a sign-in at GitHub, so never ask a person for them.",
+    # ADR-655: the full test suite of a pull request runs only after its defect-free Review 1 comment
+    "## The full test suite runs only after Review 1",
+    "The full test suite of a pull request runs only after the Review 1 comment of the same head is posted and reports"
+    " no defect",
+    "A new head needs a new Review 1 comment before its next full run.",
+    "Review 2 may run in parallel to the full suite or after it.",
+    "The platform holds `agent a38 run` and `agent a38 job` in `workvm_exec` and `test.run` (`params_invalid`)",
+    "The A38 guard refuses a local CI report whose run started before that comment.",
 ]
 FORBIDDEN = [
     "say so in your answer",

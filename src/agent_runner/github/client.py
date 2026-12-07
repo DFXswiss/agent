@@ -351,10 +351,23 @@ class GitHubClient:
         """The kind of the token (`token_kind`), kept after `aclose` for the next step of a refusal (KOR-65)."""
         self.source: str | None = None
         """How the connection was made (`device_flow`, `token`; credential body), set by `ops.actor_client`."""
+        self.account: int | None = None
+        """The GitHub account ID of the token (the credential body's `user_id`, confirmed by the identity check of
+        ADR-078 section 4), set by `ops.client_of`; None when the body names none."""
         self.oauth_client_id: str | None = None
         self.app_slug: str | None = None
         """The OAuth App's client ID and the GitHub App's URL name of the settings (`GitHubSettings.client`), for the
         next step of an access refusal (`reach`)."""
+        self.company_app: str | None = None
+        """The URL name of the company account's GitHub App whose installation token the client carries (ADR-681,
+        `ops.app_client`), for the next step of an access refusal (`reach.install_step`); None for any other token."""
+        self.bot_id: int | None = None
+        """The account ID of that App's bot user (the record's `user_id`), which the client acts as: an installation
+        token cannot read `GET /user` (`a38.poster_id`); None for any other token."""
+        self.app_permissions: dict[str, str] = {}
+        """The permissions that App's installation token holds (`app.Grant.permissions`: the scope's narrowed to what
+        the installation grants), so a caller sees a widening the installation does not grant (`keeper.act`); empty
+        for any other token."""
         self.wall = wall
         self.sleep = sleep
         self.gate = gate
