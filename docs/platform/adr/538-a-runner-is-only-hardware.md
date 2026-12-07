@@ -56,7 +56,9 @@ request, `adr/README.md`.)
 ## Decision
 
 **Scope of the words.** In this decision and in every note that points to it, "runner device" means a runner device
-of the platform (a platform device that runs VMs). A device of an organization - a customer's own hardware, also the
+of the platform: a platform device that provides VMs for the sessions and the work of the platform (session, work,
+browser, test and CI VMs, dedicated Macs). The login VMs a central executor starts on its own host for its own logins
+(section 2) do not make that host a runner device. A device of an organization - a customer's own hardware, also the
 own Mac of ADR-074 - falls under rule E-58 as well, but every step below applies to it only with open decision
 D-538-1 (section 9); until then it is the recorded exception of section 6 and keeps what it runs today. Where a
 sentence names devices of an organization itself, that sentence holds.
@@ -70,7 +72,8 @@ sentence names devices of an organization itself, that sentence holds.
   installed on its host. `GUEST_OPERATOR_ROOT` stays: it concerns the VMs only ([ADR-465](465-operator-profiles.md)
   §6).
 - **Central executor.** A principal of the platform that runs on a host the platform operates – never on a runner
-  device; which host is open decision D-538-2 (recommendation: a host of its own, not the hub host). It is the only holder of the
+  device; its host must run the login VMs of section 2 (virtualization, the work image, room for parallel logins);
+  which host is open decision D-538-2 (recommendation: a host of its own, not the hub host). It is the only holder of the
   central platform key (section 5), the only holder of any platform key after the strip (P6), and runs every
   function of section 2. It is enrolled and certified in the platform log exactly as a
   platform device today (`device_certify`, [04-crypto.md](../spec/04-crypto.md) §4.8), so every existing verifier and
@@ -410,10 +413,14 @@ path is removed only after every running session moved over by itself.
   rule. Recommendation: (b) for both, because the purpose of an organization device is that the content and the
   credentials stay with the customer; it keeps E-58 (no runner device holds a credential) without handing the
   customer's keys to DFX.
-- **D-538-2** Where the central executor runs: (a) a process under its own account on the hub host, (b) a service VM
-  on the hub host, or (c) a host of its own that the platform operates (neither the hub host nor a runner device).
-  Recommendation: (c), because with (a) or (b) a compromised hub host would reach every credential and every
-  organization key (section 8), against [§5](../KONZEPT.md#k-5).
+- **D-538-2** Where the central executor runs. Its host must run the login VMs of section 2: hardware
+  virtualization for Lima, the work image with its updates, and room for the parallel logins of ADR-100. Options:
+  (a) a process under its own account on the hub host - meets it only if the hub host can run Lima VMs; (b) a service
+  VM on the hub host - would need VMs inside a VM, so it meets it only with nested virtualization, which the platform's
+  hosts do not offer today; (c) a host of its own that the platform operates (neither the hub host nor a runner
+  device), chosen with virtualization - meets it. Recommendation: (c), because it meets the requirement and because
+  with (a) or (b) a compromised hub host would reach every credential and every organization key (section 8), against
+  [§5](../KONZEPT.md#k-5).
 - **D-538-3** Sealed session content (P7, section 4a): (a) the central executor is the session's executing principal
   towards the readers - it checks each prompt's author signature (B2) before it seals the prompt to the session key,
   seals and signs the session's events under the workgroup key (E3/E5 of 04-crypto.md §6.4 extended to central
