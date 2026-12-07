@@ -935,9 +935,11 @@ The task itself as a ticket: everything the platform knows about the task as an 
 sessions (`ui/task-tabs/details/`). Since the owner's decision of 2026-12-02 ("nein, ich will dass es der default der
 plattform so macht"; ADR-105 addendum, KONZEPT E-43) it is the first tab and opens for the plain link of a task – a
 link without `tab` or with an unknown one, wherever it comes from: the app's own links and the push notification give
-the plain link, a link pasted from outside resolves the same, and a commit status gives the link its CI configuration
-names (its documented example is now the plain task link `/o/<org id>/t/{task_id}`, which opens "Details"; the old
-example `/tasks/{task_id}` was no route of the client, ADR-105 addendum);
+the plain link, a link pasted from outside resolves the same, and a commit status that is not one of a check - the
+error of a CI definition that does not fit, or every status while the runner takes no CI reports - gives the link its
+CI configuration names (its documented example is now the plain task link `/o/<org id>/t/{task_id}`, which opens
+"Details"; the old example `/tasks/{task_id}` was no route of the client, ADR-105 addendum); the statuses of a head's
+checks link to its CI page instead (§5.6a "One head");
 the UI health report names it `task.details`. "Claude Code" (§5.2a) and Chat follow it. The task list links here
 (a row of §5.1 and §5.1a opens `?tab=details`); every link with a `tab` keeps opening that tab.
 
@@ -1186,8 +1188,10 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   task and origin (`device:<session_id>` / `user:<linked_by>`), and recomputes the tag (04-crypto.md §4.11a). A
   row without a body (older runner), without the epoch's key or whose body does not open is shown as "Pull request
   (details unavailable)" with its task (`core/pulls/links.ts`).
-- **State.** Repository, number and state are read by a device: device request `github.pull_status` to the task's
-  device, else an (online) device of the workgroup, with every pull request of the view batched into one request
+- **State.** Repository, number and state are read by a device: device request `github.pull_status` to the device the
+  hub prefers (`GET /v1/me/devices?purpose=pull_status&wg=…&task=…`, rule E-58: the task's device, else a device of
+  the workgroup, online ones first; one whose keys the verified logs do not confirm is not used), with every pull
+  request of the view batched into one request
   (≤ 50, one request at a time; the task is named when the batch has one, `core/pulls/status.ts`). Rows show open /
   draft / merged / closed and, for an open one, "Conflict" (`mergeable: false` alone), "Being checked"
   (`mergeable: null` – never "No conflict"; read once more after 10 s by itself, then "Check again") or "No
@@ -1251,7 +1255,8 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   kind for the task (with `ref` = the run for one head) are read when the tab opens, the live channel adds the rest. A
   body that does not follow `body_ci_check` is left out; a later body of a run that names another head is left out.
 - **One head.** `?tab=ci&run=<run>` (a UUIDv7; anything else is ignored) shows that run alone with "All runs of this
-  task"; the CI controller gives this address to the head's aggregated status. An unknown run says so. A restarted
+  task"; the CI controller gives this address to every status of the head's checks (`agent/ci` and each
+  `agent/<name>`). An unknown run says so. A restarted
   controller follows a head again under a new run: the list shows the newest run of each head by the same device (a
   run of another device never replaces one), and an older run reached by its address - its pages are read together
   with the task's newest - says it was replaced and links to the newest (`ci.run.replaced`, `ci.run.newest`).
@@ -1292,19 +1297,24 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
 
 ### 6.2 Notifications
 
-- Bell with unread badge (from `GET /v1/me.unread_notifications`, updated by SSE `notification`).
-- Center (`/notifications`): newest first, content-free texts built client-side from kind + decrypted target names
+- Bell with unread badge: the hub's count (rule E-58) – `unread_notifications` of `GET /v1/me`, then the `unread` of
+  each SSE `notification` frame and of the answer of `POST /v1/notifications/read`, the latest of them; the client
+  counts nothing itself.
+- Center (`/notifications`): newest first, content-free texts built client-side from kind, the hub's `detail` (the
+  hub splits the reference once, 03-api.md §4.9; the client reads no `ref`) and decrypted target names
   ("New whiteboard entry in workgroup X", "Task Y is waiting for you", "Task Y failed", "Z accepted the invitation",
   and, for rows of the retired kind `rotation.required` that the hub no longer creates (ADR-058 §3), the neutral
   "Access in X is being updated"; `task.attention`: "Task Y needs your decision" / "Task Y is stuck" with the reason
-  from `ref`, KOR-39; `device.needed` to admins: "Workgroup X in Y needs a computer – assign one", to the devices
+  from the detail, KOR-39; `device.needed` to admins: "Workgroup X in Y needs a computer – assign one", to the devices
   screen; `operator.request` to operators, account level: "Organization <id> has used up its credit and requests
   more" / "… waits for access to the platform's computers", ADR-079; `model.switched` to the task's owner: "Task Y:
-  model switched: own subscription → DFX access over OpenRouter (own subscription used up until 14:05)" from `ref` =
-  `<from>:<to>:<until or empty>` (access values `subscription` – "own subscription" / "eigenes Abo" –, `operator` –
-  "organization's subscription" / "Abo der Organisation" –, `api_key`, `platform`; a malformed ref: "Task Y: model switched"), to the task, ADR-081 §5); click
-  marks read and navigates
-  (`task.attention`: to the situation view entry); "Mark all read".
+  model switched: own subscription → DFX access over OpenRouter (own subscription used up until 14:05)" from the
+  detail `{from,to,until}` (access values `subscription` – "own subscription" / "eigenes Abo" –, `operator` –
+  "organization's subscription" / "Abo der Organisation" –, `api_key`, `platform`; without a detail: "Task Y: model
+  switched"), to the task, ADR-081 §5); click marks read and navigates to the route of the hub's `target`
+  (`task.attention`: to the situation view entry); only a support person who is no member of the row's organization
+  (membership as the client verified it from the signed log) opens the support area instead – the one check that stays
+  in the client; "Mark all read".
   The rows are a windowed list (ADR-086 §1): 100 rows at first, 50 more per "show older" or loaded page, at most 200
   rendered; older pages come from the hub (`before` cursor) only through "Load more", offered when the window reaches the
   loaded end. The names of all rows come from one selector of the list.
@@ -1515,14 +1525,16 @@ Anyone else gets the neutral "not available" page (§12.6); the hub refuses them
 
 - `/settings` → GitHub: state from `GET /v1/me/credentials` (`github`, login shown after decrypting the record).
 - **Connect:** if `GET /v1/me/devices` is empty (fresh private org), first run the device auto-assign batch of §4
-  (`03-api.md` §4.6.1 step 1) for the default workgroup; then pick an eligible online device (preselect a device of
-  the default workgroup)
+  (`03-api.md` §4.6.1 step 1) for the default workgroup; then the device the hub prefers for the way is preselected
+  (`GET /v1/me/devices?purpose=github_sign_in|github_oauth_app|request&wg=<default workgroup>`, `preferred`: online,
+  of the default workgroup first; rule E-58: the browser chooses no device itself and only drops a device whose keys
+  the verified logs do not confirm, also from the preselection)
   → device request `github.connect` (`POST /v1/device-requests`) → response 1 shows `user_code` large with copy
   and the verification link (opens in a new tab) and a countdown until code expiry → response 2 shows success with
   the GitHub login, or the error. Hint to allow the organisations or repositories the agents need. "Connect GitHub"
-  is offered only while an eligible device announces a sign-in (`features` of `GET /v1/me/devices`: `github.device_flow`
-  or `github.operator`, or no GitHub ways at all from an older runner; KOR-65), and the flow lists only such devices;
-  otherwise the section says the sign-in is not set up and offers the token alone.
+  is offered only while an eligible device can run a sign-in (`can` of `GET /v1/me/devices`, which the hub computes:
+  `github.device_flow` or `github.operator`, or no GitHub ways at all from an older runner; KOR-65), and the flow lists
+  only such devices; otherwise the section says the sign-in is not set up and offers the token alone.
 - **Store an existing token (KOR-25):** paste field for an existing GitHub token (GitHub CLI login, personal access
   token); it leaves the browser only HPKE-encrypted to the device in the device request `github.connect` `{token}`;
   the device checks and stores it (`05-runner.md` §11.4). Afterwards "Connected as `<login>`" with the origin (device
@@ -1567,7 +1579,11 @@ composer's "GitHub account" offer only company accounts enabled for the workgrou
 where a line says that commits, pushes, pull requests and comments always use the person's own account. The task
 header names the account that acts – the chosen one or, for "Automatic", the enabled workgroup or organization default,
 else "the own GitHub account of the person who gives the instruction" – and, for a company account, that it commits
-and opens the pull requests (GitHub signs a GitHub App's commits, ADR-681) and names that person as co-author. Each row of the pull-request list says which
+and opens the pull requests (GitHub signs a GitHub App's commits, ADR-681) and names that person as co-author. Which
+accounts a workgroup offers and which account "Automatic" names the hub computes per workgroup (`choices` of
+`GET /v1/me/github-identities`, rule E-58); the browser only leaves out an own record it could not verify, a company
+account a revoked agent wrote and, while the verified log does not name a team organization, every company account.
+Each row of the pull-request list says which
 GitHub account opened it ("Opened by the GitHub account <login>", `opened_by` of `github.pull_status`). German and
 English.
 
@@ -1621,8 +1637,9 @@ enabling it for workgroups, the default and "Remove" stay as for every company a
 "Claude subscriptions" (`settings/subscription-logins`, components `ui/subscriptions/`): every own subscription
 (`core/credentials/subscriptions.ts`: list, each record verified and opened in the browser; never the token) as a card
 with status, address and note; "Add a subscription" (name, note, optionally "sign in through my mailbox" with an
-address) and "Log in now"/"Log in again" start `claude.login` with the subscription's ID on an online device that
-announced `subscriptions` – no device choice – and continue as the relay of the credentials section (link in a new
+address) and "Log in now"/"Log in again" start `claude.login` with the subscription's ID on the device the hub prefers
+for it (`GET /v1/me/devices?purpose=subscription_login`: online, able to run the login by its announced
+`subscriptions`, rule E-58) – no device choice – and continue as the relay of the credentials section (link in a new
 tab, paste the code); "Name and note", "Use" (only measure, for sessions of the user's organizations, "The shared
 pool of DFX" for the role `operator`; an organization or the pool already chosen stays visible to be switched off), "Log out"
 (with the place to revoke the token at the provider) and "Remove" (with a confirmation; also for a record that does
@@ -1643,7 +1660,8 @@ sealed to the device) and "Remove" (one confirmation). Sessions of a released wo
 of their own loaded when the settings show the section, so the first load keeps its budget.
 
 **Subscriptions side by side (KOR-73, [ADR-100](../adr/100-parallel-subscription-logins.md)).** When the preselected
-device announced `subscriptions.parallel` (`subscriptionDevices().parallel`; otherwise everything above stays):
+device can run logins side by side (`can` `subscription_parallel`: it announced `subscriptions.parallel`;
+`subscriptionDevices().parallel`; otherwise everything above stays):
 - "Add a subscription" also takes the subscription's **own mailbox** (IMAP host, port 993, user, password, address –
   `MailboxFields`), the address to sign in with, the **organizations** that may use it (`use.orgs`, E-31) and, with a
   mailbox, the data of a **new account** (full name, date of birth, and three consents – terms, minimum age, product

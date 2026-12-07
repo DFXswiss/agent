@@ -11,7 +11,8 @@ The payload holds no content (the hub sees no task titles or texts in plaintext,
 all: the payload is encrypted for the browser, RFC 8291): `v`, the notification `kind`, a `variant` the service worker
 turns into a fixed sentence in the subscription's language, the in-app path `url` (`/o/<org>/t/<task>`, else
 `/notifications`), a `tag` (`<kind>:<task>`, so a newer notification of the task replaces the older one), the
-`notification_id`, `lang` and the recipient's unread count `unread` (the app badge).
+`notification_id`, `lang` and the recipient's unread count `unread` (the app badge: the number `publish_rows` read after
+the commit, which the row's stream frame carries as well).
 
 A push service that answers 404 or 410 no longer knows the subscription: it is deleted. Every other failure is logged
 with the subscription ID and the status only (an endpoint is an address anybody could send to and is never logged) and
@@ -104,14 +105,14 @@ def send(context: Any, rows: list[Any], client: httpx.Client) -> int:
     with transaction(context.pool) as connection:
         private, _public = store.key(connection, context.clock())
         targets = store.targets(connection, [row.recipient_id for row in rows])
-        unread = {user: store.unread(connection, user) for user in {target.user_id for target in targets}}
     signer = webpush.private_key(private)
     subject = context.config.public.origin
     accepted = 0
     for row in rows:
         kind_variant = variant(row.kind, row.ref)
         for target in (target for target in targets if target.user_id == row.recipient_id):
-            body = webpush.encrypt(payload(row, target.lang, unread[target.user_id]), target.p256dh, target.auth)
+            # the count `publish_rows` read after the commit, the same number as the row's stream frame
+            body = webpush.encrypt(payload(row, target.lang, row.unread), target.p256dh, target.auth)
             vapid = webpush.vapid_header(target.endpoint, signer, subject)
             status = _post(client, target, body, str(kind_variant), vapid)
             accepted += _settle(context, target, status)

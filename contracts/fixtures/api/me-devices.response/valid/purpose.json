@@ -1,0 +1,42 @@
+{
+  "devices": [
+    {
+      "device_id": "01930014-0000-7000-8000-000000000014",
+      "kind": "org",
+      "org_id": "01930001-0000-7000-8000-000000000001",
+      "wg_ids": [
+        "01930002-0000-7000-8000-000000000002"
+      ],
+      "online": true,
+      "last_seen_at": "2026-11-21T11:59:55.123Z",
+      "features": [
+        "github.device_flow",
+        "github.ways",
+        "subscriptions",
+        "subscriptions.parallel"
+      ],
+      "can": [
+        "github_sign_in",
+        "subscription_login",
+        "subscription_parallel"
+      ],
+      "in_wg": true
+    },
+    {
+      "device_id": "01930015-0000-7000-8000-000000000015",
+      "kind": "org",
+      "org_id": "01930001-0000-7000-8000-000000000001",
+      "wg_ids": [
+        "01930002-0000-7000-8000-000000000002"
+      ],
+      "online": false,
+      "last_seen_at": "2026-11-21T11:58:00.123Z",
+      "features": [],
+      "can": [
+        "github_sign_in"
+      ],
+      "in_wg": true
+    }
+  ],
+  "preferred": "01930014-0000-7000-8000-000000000014"
+}
