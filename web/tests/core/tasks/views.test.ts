@@ -263,7 +263,8 @@ describe('writing the filters', () => {
       title: 'keys',
       not_unique: true,
     });
-    // a malformed organisation, repository, search or title stays out
+    // a malformed organisation, repository, search or title stays out of the body; saving a view refuses it before
+    // (`request_invalid`, 'saves exactly the fields of the view …'), so nothing is ever saved emptied
     const bad = filtersBody({
       ...all,
       github_org: '-acme',
@@ -322,7 +323,8 @@ describe('writing the filters', () => {
       // a bound of no form is a problem of the whole range (`checkRange`; saving refuses it, `range_invalid`)
       h: { from: '2026-01-01' },
     });
-    // nothing to write: empty or malformed filters, and filters of columns that are no custom field
+    // nothing to write: empty or malformed filters, and filters of columns that are no custom field (a malformed text
+    // or range never gets here on save: `saveView` refuses it, `request_invalid` / `range_invalid`)
     expect(
       fields(text('a', '  '), text('b', 'two\nlines'), options('c'), range('d', ' ', ''), range('e', 'soon', 'later'), {
         column: 'title',
@@ -585,6 +587,17 @@ describe('loading, saving and deleting', () => {
     const fields = [options(V1, ...ids(50, 0x100)), ...ids(19).map((id) => text(id, 'x'.repeat(200)))];
     await saveView(t.context, t.org, { ...BODY, filters: { ...BODY.filters, fields } });
     expect(t.client.of('POST /v1/events')).toHaveLength(1);
+    // the sealed body holds every filter whole: 20 entries, the 50 options, the 200 characters
+    const key = t.world.held.get(t.me.id)!.get(epochKey(ORG, t.org, t.world.state.epoch(ORG, t.org)))!;
+    const event = (t.client.of('POST /v1/events')[0]!.body as { events: { event: unknown }[] }).events[0]!.event;
+    const body = JSON.parse(fromUtf8(await openEvent(key, event, b64uDecode(t.me.identity.public().sig)))) as {
+      filters: { fields: Record<string, unknown> };
+    };
+    expect(body.filters.fields).toEqual({
+      [V1]: { options: ids(50, 0x100) },
+      ...Object.fromEntries(ids(19).map((id) => [id, { text: 'x'.repeat(200) }])),
+    });
+    expect(Object.keys(body.filters.fields)).toHaveLength(20);
   });
 
   it('reads every version of one view by its ref (loadView)', async () => {

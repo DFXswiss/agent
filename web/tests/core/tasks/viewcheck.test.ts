@@ -119,7 +119,7 @@ describe('the body of a saved view', () => {
     expect(filterProblem({ number: { min: 1.5 } })).toBe('filters.number');
     expect(filterProblem({ created: { from: '2026-13-01' } })).toBe('filters.created');
     expect(filterProblem({ activity: { since: '2026-01-01' } })).toBe('filters.activity');
-    // the custom field filters: field IDs, at most 50, each a rule of the contract
+    // the custom field filters: field IDs, at most 20, each a rule of the contract
     expect(filterProblem({ fields: [] })).toBe('filters.fields');
     expect(filterProblem({ fields: { f1: { min: 1 } } })).toBe('filters.fields');
     expect(filterProblem({ fields: { [F]: {} } })).toBe('filters.fields');
@@ -130,13 +130,15 @@ describe('the body of a saved view', () => {
     expect(filterProblem({ fields: { [F]: { text: 'a\nb' } } })).toBe('filters.fields');
     expect(filterProblem({ fields: { [F]: { min: Number.MAX_SAFE_INTEGER + 2 } } })).toBe('filters.fields');
     expect(filterProblem({ fields: { [F]: { between: 1 } } })).toBe('filters.fields');
-    const many = Object.fromEntries(
-      Array.from({ length: 51 }, (_, index) => [
-        `0190f000-0000-7000-8000-0000000004${String(index).padStart(2, '0')}`,
-        { min: 1 },
-      ]),
-    );
-    expect(filterProblem({ fields: many })).toBe('filters.fields');
+    const many = (count: number) =>
+      Object.fromEntries(
+        Array.from({ length: count }, (_, index) => [
+          `0190f000-0000-7000-8000-0000000004${String(index).padStart(2, '0')}`,
+          { min: 1 },
+        ]),
+      );
+    expect(filterProblem({ fields: many(21) })).toBe('filters.fields');
+    expect(filterProblem({ fields: many(20) })).toBeNull();
   });
 
   it('knows the column keys of the contract', () => {
