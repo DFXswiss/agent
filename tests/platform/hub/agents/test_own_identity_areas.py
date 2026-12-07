@@ -382,13 +382,33 @@ def test_a_user_granted_moderator_after_a_mute_through_its_agent_is_free(communi
     agent.join()
     assert founder.client.put(f"/v1/community/mutes/{agent.id}", json={}).json() == {"muted": True}
     assert person.state()["member"]["muted"] is True
+    assert [item["user"] for item in founder.client.get("/v1/community/mutes").json()["mutes"]] == [agent.id]
     community.moderator(person)
     assert person.state()["member"]["muted"] is False
     assert agent.state()["member"]["muted"] is False
     assert person.post().status_code == 200
+    assert founder.client.get("/v1/community/mutes").json() == {"mutes": []}  # the list names who is muted
     revoked = community.hub.root.post("/v1/community/moderators", json={"user": person.id, "granted": False})
     assert revoked.status_code == 200
     assert person.state()["member"]["muted"] is True
+    assert [item["user"] for item in founder.client.get("/v1/community/mutes").json()["mutes"]] == [agent.id]
+
+
+def test_a_mute_through_the_user_binds_when_only_its_agent_joined(community: Community) -> None:
+    """The person is a member when any of its IDs joined: a mute and an unmute named through the user's ID work
+    while only its agent is a member, and the mute is stored and listed on the agent's row."""
+    founder = community.founder()
+    community.moderator(founder)
+    person = community.member(join=False)
+    _own, agent = community_agent(community, person)
+    assert founder.client.put(f"/v1/community/mutes/{person.id}", json={}).json() == {"error": "not_found"}
+    assert founder.client.delete(f"/v1/community/mutes/{person.id}").json() == {"error": "not_found"}
+    agent.join()
+    assert founder.client.put(f"/v1/community/mutes/{person.id}", json={}).json() == {"muted": True}
+    assert agent.state()["member"]["muted"] is True
+    assert [item["user"] for item in founder.client.get("/v1/community/mutes").json()["mutes"]] == [agent.id]
+    assert founder.client.delete(f"/v1/community/mutes/{person.id}").json() == {"muted": False}
+    assert agent.state()["member"]["muted"] is False
 
 
 def test_only_an_active_agent_with_a_valid_certificate_has_community_keys(community: Community) -> None:
