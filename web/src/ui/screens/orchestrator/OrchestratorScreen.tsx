@@ -1,6 +1,7 @@
 // The page behind the menu entry "Orchestrator" (ADR-320 sections 1 and 1a, ADR-432 section 7): the list of the user's
-// hosted orchestrators (the numbered name, the sealed title when it differs, state, device, last use; `loadHosted`, with
-// a hint when the hub cut the list) - opening the page reads the list and does nothing else.
+// hosted orchestrators (the numbered name, the sealed title when it differs, state, device, created; `loadHosted`, with
+// a hint when the hub cut the list; the last use of each one's agent stands in the settings list "Connected agents",
+// the one place for it, ADR-642) - opening the page reads the list and does nothing else.
 // "New orchestrator" creates one more, "Open" starts the chosen one: both show the orchestrator's state as the hub
 // computes it (`status` of `GET /v1/me/orchestrator`: starting with its real step and since when, paused with the
 // reason in plain words, since when and when it continues, ended, being approved, running) while `startHosted` creates
@@ -10,7 +11,9 @@
 // held (paused and not resumable now, still paused after the resume prompt, or a state that lasts longer than a start)
 // shows the status and follows it live (`HELD_POLL_MS`): once its phase changes, or it becomes resumable, the page goes
 // on by itself, and "Continue now" stands where a resume is possible; a prompt that already waits for the orchestrator
-// is named and never sent again. A refusal shows its message, "Try again" (for the same task once it was created) and
+// is named and never sent again; an orchestrator that left the list meanwhile (closed elsewhere) ends the held start
+// with `unavailable`. A refusal shows its message, "Try again" (for the same task once it was prepared: after a failed
+// creation the start asks the hub first whether it stored the task and creates a new one only when it did not) and
 // "Back to the list", which a held start offers as well. "Close" asks first and then closes only that orchestrator's
 // task (`closeHosted`). The route needs the unlocked identity (`shell/guard.ts`): an expired sign-in signs in again and
 // comes back here.
@@ -128,7 +131,6 @@ function Entry({
   const now = useNow(false);
   const time = (at: number) => formatEventTime(at, { locale, timeZone: localTimeZone(), now });
   const device = entry.session?.deviceId ?? null;
-  const used = entry.agent?.lastUsedAt ?? null;
   const name = numberedTitle(t('hosted.task.title'), entry.number);
   const sealed = title.status === 'verified' && title.text !== name ? title.text : null;
   return (
@@ -150,9 +152,6 @@ function Entry({
         </span>
         <span className="text-sm text-gray-600" data-testid="hosted.item.created">
           {t('hosted.created', { time: time(entry.createdAt) })}
-        </span>
-        <span className="text-sm text-gray-600" data-testid="hosted.item.last-used">
-          {used === null ? t('hosted.never-used') : t('hosted.last-used', { time: time(used) })}
         </span>
       </div>
       <div className="flex flex-wrap gap-2">
@@ -199,8 +198,9 @@ export function OrchestratorScreen() {
   useEffect(load, [load]);
 
   const begin = useCallback(
-    (target: string | null) => {
-      // a start runs until it ends or the page is left ("Back to the list" is offered once it ended or is held)
+    (target: string | null, unsure = false) => {
+      // a start runs until it ends or the page is left ("Back to the list" is offered once it ended or is held);
+      // `unsure`: the creation of `target` failed, so the start first asks the hub whether it stored the task
       const current = () => live.current;
       setStart({ target, step: target === null ? 'create' : 'find', status: null, held: null, failed: null });
       const env = {
@@ -216,9 +216,14 @@ export function OrchestratorScreen() {
         title: t('hosted.task.title'),
         label: t('hosted.label'),
       };
-      startHosted(env, target, (step, task, status) => {
-        if (current()) setStart({ target: task, step, status, held: null, failed: null });
-      }).then(
+      startHosted(
+        env,
+        target,
+        (step, task, status) => {
+          if (current()) setStart({ target: task, step, status, held: null, failed: null });
+        },
+        unsure,
+      ).then(
         (outcome) => {
           if (!current()) return;
           if ('held' in outcome) {
@@ -243,8 +248,13 @@ export function OrchestratorScreen() {
     const timer = setInterval(() => {
       loadHosted(app.tasks.client).then(
         (found) => {
+          if (!active) return;
           const entry = found.entries.find((item) => item.taskId === target);
-          if (!active || entry === undefined) return;
+          if (entry === undefined) {
+            // closed elsewhere, or no longer among the listed ones: nothing is left to follow
+            setStart((last) => (last === null ? last : { ...last, held: null, failed: 'unavailable' }));
+            return;
+          }
           if (goesOn(held, entry.status)) begin(target);
           else setStart((last) => (last === null ? last : { ...last, held: { ...held, held: entry.status } }));
         },
@@ -326,7 +336,13 @@ export function OrchestratorScreen() {
             <p className="font-semibold">{error(start.failed).title}</p>
             <p>{error(start.failed).body}</p>
             <div className="flex flex-wrap gap-2">
-              <button type="button" className={PRIMARY} onClick={() => begin(start.target)} data-testid="hosted.retry">
+              <button
+                type="button"
+                className={PRIMARY}
+                // a start that failed while creating: the hub may or may not have stored its task
+                onClick={() => begin(start.target, start.step === 'create')}
+                data-testid="hosted.retry"
+              >
                 {t('hosted.retry')}
               </button>
               {backButton}

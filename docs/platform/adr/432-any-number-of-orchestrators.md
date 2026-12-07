@@ -124,7 +124,7 @@ opening exactly one; the hosted orchestrators are kept by task, not by user. Bui
   the previous code wrote is listed with the number it will get and is taken over at the user's next creation. While
   both releases run, the previous code knows only the newest one of a user (profile lock, pairing without the extra
   gesture and the pause rule apply on its instances to that one); a later migration may drop the old table once no
-  hub of the previous release runs. `POST /v1/tasks` with `orchestrator: true` keeps its checks (the user's private
+  hub of the previous release runs, and copies the rows that were not taken over yet first. `POST /v1/tasks` with `orchestrator: true` keeps its checks (the user's private
   organization, never captured, an analysis or local; the creations of one user are serialised by the user's lock) but
   no longer refuses a second one: `409 id_conflict` for an open one goes, every creation adds a row. The profile lock,
   the pairing without the extra gesture and the pause rule work per task as before.
@@ -138,7 +138,8 @@ opening exactly one; the hosted orchestrators are kept by task, not by user. Bui
   its agent is revoked (`session_ended`, §4); the user's other hosted orchestrators, their sessions and agents stay as
   they are. The closed task keeps its row (its profile stays fixed) and leaves the list.
 - **Web.** "Orchestrator" shows the list (the default name from the number - "Orchestrator", "Orchestrator 2", ... -
-  the sealed title where it differs, state, device, last use; a hint when the list was cut) with "New orchestrator",
+  the sealed title where it differs, state, device, created; a hint when the list was cut; the last use of each one's
+  agent stands only in the settings list "Connected agents", ADR-642) with "New orchestrator",
   "Open" and "Close" per entry; opening the page reads the list and does nothing else. "New orchestrator" creates one
   more, with the numbered default name as its sealed title (the number the hub will give it, read from the list just
   before: titles are end-to-end encrypted and the hub never reads them, so the hub decides the number and the list
