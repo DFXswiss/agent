@@ -590,7 +590,8 @@ def view_save(account: Account, org: str, name: str, change: ViewChange, view: s
         "collapsed": grouping.checked_collapsed(change.collapsed) if change.collapsed else stored.get("collapsed"),
         "titles": parse_titles(change.titles) or stored.get("titles"),
     }
-    check_name_free(account, org, text, ref)
+    if not base or folded(base["name"]) != folded(text):  # only a new name is checked, as in the web
+        check_name_free(account, org, text, ref)
     return _write(account, org, ref, {**body, **{key: value for key, value in extra.items() if value}})
 
 
@@ -600,7 +601,8 @@ def view_rename(account: Account, org: str, view: str, name: str) -> dict[str, A
     if NAME_RE.fullmatch(text) is None:
         raise invalid("view_name_invalid")
     ref, current = fresh_own_view(account, org, view)
-    check_name_free(account, org, text, ref)
+    if folded(current["name"]) != folded(text):  # a change of case only keeps the name: not checked, as in the web
+        check_name_free(account, org, text, ref)
     return _write(account, org, ref, {**stored_body(current), "name": text})
 
 

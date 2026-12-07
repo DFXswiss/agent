@@ -419,7 +419,8 @@ agent-platform task view list --org <org_id>
 agent-platform task view apply --org <org_id> --view Security    # the rows of the view's columns, in its sort
 # complete false: a list was cut after `read` rows (cut names the filters or the sort applied only to those rows)
 agent-platform task view rename --org <org_id> --view Security --name "Security list"
-# a name another of your own views has (any case) is refused: view_name_taken (save and rename)
+# a new name another of your own views has (any case) is refused: view_name_taken (save and rename); an unchanged
+# name or a change of its case only is never checked
 agent-platform task view share --org <org_id> --view Security    # --private makes it private again
 agent-platform task view delete --org <org_id> --view Security
 ```

@@ -250,6 +250,11 @@ def test_new_versions_of_a_view_keep_its_body(
             taken()
         assert error.value.fields["reason"] == "view_name_taken"
         assert "Another of your own views" in str(error.value.to_json()["next"])
+    # only a new name is checked (the web alike): an unchanged name and a change of case only are kept beside an
+    # older duplicate among the user's own views
+    found[L2] = {**STORED, "name": "security"}
+    assert taskviews.view_save(_account(), ORG, "Security", taskviews.ViewChange(), L1)["name"] == "Security"
+    assert taskviews.view_rename(_account(), ORG, L1, "SECURITY")["name"] == "SECURITY"
     for other in ({"mine": False, "shared": True}, {"deleted": True}):
         found[L2] = {**STORED, "name": "Triage", **other}
         assert taskviews.view_rename(_account(), ORG, L1, "Triage")["name"] == "Triage"
