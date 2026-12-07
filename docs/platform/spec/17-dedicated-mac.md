@@ -169,7 +169,7 @@ physical Mac mini of a stock of boxes the operator released for it. This chapter
   never assigned needs none); otherwise the box keeps its state with the problem "no erase confirmed by its source
   since the last task: run agent-runner mac erase <box>" and neither the host key nor the box's answers are checked.
 
-## 7. Data (runner migrations 0052_dedicated_mac and 0069_mac_erase_confirmed)
+## 7. Data (runner migrations 0052_dedicated_mac and 0072_mac_erase_confirmed)
 `runner.mac_box`, `runner.mac`, `runner.mac_mirror`, `runner.mac_erase` (see the migrations). Runtime of a dedicated Mac
 = `released_at − created_at`.
 
