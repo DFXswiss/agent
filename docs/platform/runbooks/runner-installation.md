@@ -265,9 +265,11 @@ lose model access.
    `agent-runner doctor` (`hardware_only`) still names `store:orchestrator_state`, restart the runner once
    (`sudo launchctl kickstart -k system/swiss.dfx.agent-runner`) and check again before the strip.
 7. `runner.subscription_renewal` of the device is empty: a row there holds a provider's new refresh token that the
-   hub has not confirmed yet (ADR-092 §2), and the provider no longer accepts the old one. The runner retries such a
-   row by itself; if `hardware_only` still names `store:subscription_renewal`, wait for the next round (or restart
-   the runner once) and check again. Deleting the row would force a new login of that subscription.
+   hub has not confirmed yet (ADR-092 §2), and the provider no longer accepts the old one. From the release of P2 the
+   runner hands such a row sealed to the central executor, which writes it to the hub, and deletes it once the
+   central executor confirms; if `hardware_only` still names `store:subscription_renewal`, restart the runner once
+   (it hands the rows over at its start) and check again. Never delete the row by hand: that would force a new login
+   of that subscription.
 8. The release of P4 has handed the device's `github_minted` hashes to the central executor (ADR-538 §6), so a
    `github disconnect` after the strip still revokes the tokens this device minted. The central executor's list
    names this device's hashes; without that hand-over do not strip the device.
