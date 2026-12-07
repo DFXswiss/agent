@@ -88,7 +88,8 @@ Status: Accepted (2026-12-04, AUTH-01; the owner's rule E-55 and the owner's dec
    `KEK_pw`. Authentication alone opens nothing: the hub never holds the export key.
 5. **Unknown handles** get a fake answer (RFC 9807 §10.9) that has the same form and timing class as a real one, so a
    login does not tell whether an account exists.
-6. **Online attempts** are limited like the recovery: 5 per hour per source address and 20 per day per handle (every
+6. **Online attempts** are limited like the recovery: 5 per hour per source (an IPv4 address or an IPv6 /64 network, `03-api.md` §1) and 20
+   per day per handle (every
    `begin` counts, a successful `finish` returns its count), on top of the anonymous limit (`03-api.md` §1). Every
    OPAQUE login counts against these limits, whatever endpoint carries it: `password/login/begin`, a proof ceremony
    with a password (`me/proof/begin` with `ke1`, §7.2) and the passphrase unlock (per credential, §6.2). A signed-in
@@ -229,7 +230,9 @@ Status: Accepted (2026-12-04, AUTH-01; the owner's rule E-55 and the owner's dec
    access key. Its registering agent tool holds the access key; it is the account's holder, not a delegated agent.
 3. **Delegated agents stay** ([Idee 34](../KONZEPT.md#k-idee-34), ADR-056, ADR-082): a delegated agent key
    (`agent.<32 hex>`, `hub.agent`) is a technical difference between clients, allowed by the requirement because it is
-   bound to the delegation, not to a kind of account. Exactly one main orchestrator per account stays.
+   bound to the delegation, not to a kind of account. Exactly one main orchestrator per account stays
+   (amended by [ADR-432](432-any-number-of-orchestrators.md): any number of orchestrators per account; §10.4 applies to
+   each new one).
 4. **Confirming a new main orchestrator** needs the fresh proof of §7.2 by a sign-in method of the account – a passkey
    gesture, a password login or an access-key signature –, never the delegated agent key alone. This replaces "only
    with the person's passkey approval" (ADR-056 §4a, idea 34 read through [E-55](../KONZEPT.md#e-55)) and the

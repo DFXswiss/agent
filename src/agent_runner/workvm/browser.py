@@ -247,7 +247,7 @@ class Browsers:
                 if "idle_seconds" in params:
                     await rows.update(self.db, row.browser_id, idle_seconds=idle)
                     row = replace(row, idle_seconds=idle)
-                vm, restarted = await self._ensure(session, row)
+                vm, restarted = await self._ensure(session, row, wait=True)
                 notices = [RESTART_NOTICE] if restarted else []
             ready_ms = int((self.clock() - begun) * 1000)
             url, title = row.url, ""
@@ -307,7 +307,7 @@ class Browsers:
                 notices.append(IMPLICIT_NOTICE)
             else:
                 try:
-                    vm, restarted = await self._ensure(session, row)
+                    vm, restarted = await self._ensure(session, row, wait=False)
                 except OperationFailed as failed:
                     message = failed.message or failed.code
                     raise CallFailed("unavailable", f"The browser VM could not be started again: {message}") from None
@@ -527,9 +527,11 @@ class Browsers:
     async def _create(
         self, session: LocalSession, *, operation_id: str | None, idle_seconds: int
     ) -> tuple[BrowserRow, WorkVm]:
-        """A new browser session with a running browser (`browser.state` `starting`, then `open`)."""
+        """A new browser session with a running browser (`browser.state` `starting`, then `open`). Opened inside a tool
+        call (no `operation_id`), it does not wait for the volume of the slot homes: the guest waits less than that."""
         begun = self.clock()
-        await self.workvms.check_new(session, size="standard")
+        wait = operation_id is not None
+        await self.workvms.check_new(session, size="standard", wait=wait)
         opened = self.now()
         draft = BrowserRow(
             browser_id=new_browser_id(),
@@ -553,7 +555,7 @@ class Browsers:
         )
         await self._state(draft, "starting")
         try:
-            vm = await self._start_vm(session, implicit=draft.implicit, workvm_id=draft.workvm_id)
+            vm = await self._start_vm(session, implicit=draft.implicit, workvm_id=draft.workvm_id, wait=wait)
             try:
                 row = await rows.insert(self.db, replace(draft, ready_ms=int((self.clock() - begun) * 1000)))
             except BaseException:
@@ -566,9 +568,11 @@ class Browsers:
         self.log(f"opened browser_id={row.browser_id} ready_ms={row.ready_ms} workvm_id={vm.id}")
         return row, vm
 
-    async def _start_vm(self, session: LocalSession, *, implicit: bool, workvm_id: str | None) -> WorkVm:
+    async def _start_vm(
+        self, session: LocalSession, *, implicit: bool, workvm_id: str | None, wait: bool = True
+    ) -> WorkVm:
         vm = await self.workvms.obtain(
-            session, scope=BROWSER_SCOPE, size="standard", implicit=implicit, workvm_id=workvm_id
+            session, scope=BROWSER_SCOPE, size="standard", implicit=implicit, workvm_id=workvm_id, wait=wait
         )
         try:
             ready = await self._probe(vm, START_PROBE_TIMEOUT)
@@ -600,8 +604,9 @@ class Browsers:
         vm = None if row.workvm_id is None else await vm_records.get(self.db, row.workvm_id)
         return vm if vm is not None and vm.state == "running" else None
 
-    async def _ensure(self, session: LocalSession, row: BrowserRow) -> tuple[WorkVm, bool]:
-        """The running VM of an open browser session, or a fresh one (`True`: restarted)."""
+    async def _ensure(self, session: LocalSession, row: BrowserRow, *, wait: bool) -> tuple[WorkVm, bool]:
+        """The running VM of an open browser session, or a fresh one (`True`: restarted); `wait` False inside a tool
+        call: no wait for the volume of the slot homes."""
         vm = await self._running(row)
         if vm is not None:
             return vm, False
@@ -612,7 +617,7 @@ class Browsers:
                 reason = "restart"
             elif old.state not in ("deleted", "deleting"):
                 await self.workvms.delete(old, reason="vm_lost")
-        vm = await self._start_vm(session, implicit=row.implicit, workvm_id=None)
+        vm = await self._start_vm(session, implicit=row.implicit, workvm_id=None, wait=wait)
         if not await rows.update(self.db, row.browser_id, workvm_id=vm.id):  # closed meanwhile: the VM goes
             await self.workvms.delete(vm, reason="browser_closed")
             raise OperationFailed("upstream_error", retryable=True, message=CLOSED_TEXT)
@@ -673,12 +678,19 @@ class Browsers:
         return await self._close_all("task_closed", lambda row: row.task_id == task_id)
 
     async def credit_pass(self) -> list[str]:
-        """The browser sessions of organizations whose credit is used up close (`credit_exhausted`)."""
+        """The browser sessions of organizations whose credit is used up close (`credit_exhausted`). Nothing while the
+        volume of the slot homes is away (`WorkVms.volume_away`, as `idle_pass`); the next desired state closes them."""
+        if await self.workvms.volume_away():
+            return []
         return await self._close_all("credit_exhausted", lambda row: self.workvms.deps.exhausted(row.org_id))
 
     async def idle_pass(self) -> list[str]:
         """Browser sessions without a call for their `idle_seconds` close (`browser_idle`); a session whose call
-        runs now is skipped. Then browser VMs no open browser session refers to go (`sweep`)."""
+        runs now is skipped. Then browser VMs no open browser session refers to go (`sweep`). Nothing while the volume
+        of the slot homes is away (`WorkVms.volume_away`): a deletion would count as done and mark the VM deleted
+        while its disk stays; the next round closes them."""
+        if await self.workvms.volume_away():
+            return []
         now = self.now()
         closed = await self._close_all(
             "browser_idle",
@@ -710,7 +722,10 @@ class Browsers:
 
     async def sweep(self) -> list[str]:
         """Delete live browser VMs that no open browser session refers to (left by a race with a teardown) unless
-        their session is starting one now; returns their IDs."""
+        their session is starting one now; returns their IDs. Nothing while the volume of the slot homes is away
+        (`WorkVms.volume_away`)."""
+        if await self.workvms.volume_away():
+            return []
         referenced = {row.workvm_id for row in await rows.open_rows(self.db)}
         removed: list[str] = []
         for vm in await vm_records.live(self.db, "starting", "running", "stopping", "stopped"):

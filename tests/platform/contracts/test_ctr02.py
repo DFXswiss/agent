@@ -789,7 +789,7 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
         "",
         None,
     ),
-    "workvm.release": ("scope", "released workvm_id", "", None),
+    "workvm.release": ("scope", "released workvm_id in_use", "", None),
     # KOR-43 (ADR-080 section 1; 13-work-vm.md section 12)
     "test.run": (
         "kind command cwd timeout_seconds size",

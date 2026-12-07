@@ -533,6 +533,8 @@ TABLES = {
         "mdm_command",
         "mdm_sent_at",
         "package_command",
+        # 0072_mac_erase_confirmed: when the erase's source confirmed it
+        "confirmed_at",
     ],
     # 0053 (KOR-75, ADR-098 sections 3 and 4): the modes of the device's tasks, their drivers and the rate budget
     "task_mode": ["task_id", "mode", "version", "chosen_by", "way", "changed_at", "driver"],
