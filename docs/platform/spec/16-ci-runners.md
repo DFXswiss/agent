@@ -1268,7 +1268,10 @@ of the operation and, for a pull request created on another device, the hub's op
   job only while this holds (§6.6: no job without capacity); a check the area refuses with `handover_deferred` (the
   hub took no handover after all) stays queued, and the hint no longer counts for its size until it comes on again
   or 5 minutes passed (`DEFER_S`). The area asks the hub (`POST /v1/device/ci-handovers/room`, no write) before
-  it uploads a check, so a refusal costs no upload.
+  it uploads a check, so a refusal costs no upload. A check whose owner `pull` resolved through the hub's pull links
+  (a session of another device, §18.6) is never handed - the hub hands only checks of the calling device's own
+  sessions (`403 forbidden`) - and sets no back-off: it waits for this device's VM as before, and the other checks of
+  its size are still handed.
 - `vm`: `WorkVms.obtain(scope=ci, kind=ci)`; the row names the job's task, workgroup, organization and the session
   that bears its runtime. An organization without credit gets none (`credit_exhausted`).
 - `run`: the runner starts as a job of the VM's job helper; the JIT configuration goes on standard input into
@@ -1422,7 +1425,8 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    stores the log for the owner's task (`agent_runner.handover.ci`). The controller's `result` and `cancel` go through
    this runner and the hub to the target; after a restart of either runner the check is gone and `result` answers
    `not_found` (D-14 open); the controller sets the commit status as before. Without a device with room
-   (`target: null`) the check waits here as before. The area then obtains a fresh work VM of scope `ci` whose row
+   (`target: null`) the check waits here as before; so does a check whose owner is a session of another device (the
+   hub's pull links, §18.6), which is never handed and backs off no size (§17.4). The area then obtains a fresh work VM of scope `ci` whose row
    names the pull request's task and creating session (D-13), unpacks the head archive into `/workspace`
    (`sudo -n /bin/sh -c 'tar -xz --strip-components=1 …'`), runs the command as a job of the VM's job helper
    (`bash -lc` as root in `/workspace/<cwd>`) and follows it like a test run

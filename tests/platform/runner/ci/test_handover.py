@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from agent_runner.ci.area import DEFER_S, Area
+from agent_runner.ci.area import DEFER_S, Area, owner_of
 from agent_runner.ci.controller import Controller
 from agent_runner.ci.link import LinkRefused
 from agent_runner.handover.objects import Owner as HandedOwner
@@ -284,14 +284,126 @@ def test_a_handed_check_cancelled_before_its_vm_ends_cancelled(world: World, tmp
     assert reports[-1][1]["reason"] == "closed"
 
 
+def test_a_handed_check_cancelled_while_it_runs_ends_cancelled(world: World, tmp_path: Path) -> None:
+    """A cancel the source forwards after the check reported `running`: its job is killed and it ends `cancelled`."""
+    archive = tmp_path / "head.tar.gz"
+    archive.write_bytes(head_archive())
+    reports: list[tuple[str, Mapping[str, Any]]] = []
+
+    async def report(state: str, answer: Mapping[str, Any]) -> None:
+        reports.append((state, dict(answer)))
+
+    async def body(area: Area) -> None:
+        # no script for the command: its job runs until it is killed
+        assert await area.take(HANDOVER, HandedOwner(**OWNER), check(command="sleep 600"), archive, report)
+        [found] = area.checks.values()
+        while not reports:
+            await asyncio.sleep(0)
+        assert reports[0][0] == "running"
+        assert found.workvm_id is not None
+        area.cancel_handed(HANDOVER, "superseded")
+        assert found.task is not None
+        assert not found.task.cancelled()  # the VM is there: the loop kills the job and ends the check
+        await found.task
+        assert found.state == "cancelled"
+        assert world.helper.jobs[str(found.job_id)].state == "killed"
+
+    _run(world, body)
+    assert [state for state, _answer in reports] == ["running", "ended"]
+    assert reports[-1][1]["state"] == "cancelled"
+    assert reports[-1][1]["reason"] == "superseded"
+
+
+def test_a_check_of_a_session_on_another_device_is_never_handed_and_backs_off_no_size(
+    world: World, spool: Path
+) -> None:
+    """Spec 16 section 18.6: the hub hands only checks of the calling device's own sessions (403 for another device's
+    session), so a check whose owner `pull` found through the hub's pull links runs here without a room request, an
+    upload or a back-off; a check of a local session of the same size is still handed."""
+    world.scripts[PASSING] = (TAIL, "exited", 0)
+    remote = {**OWNER, "session_id": "0193000c-0000-7000-8000-0000000000e4"}
+    handover = Handover()
+
+    class Pulls:
+        async def find(self, _repo: str, _number: int, _org_id: str | None = None) -> Any:
+            return owner_of(remote)
+
+    async def body(area: Area) -> str:
+        await _full(area)
+        assert (await area.handle("pull", {"repo": REPO, "number": 8}))["owner"] == remote
+        check_id = (await area.handle("check", {**request(key=f"{REPO}#8@{SHA}/unit"), "owner": remote}))["check_id"]
+        assert handover.handed == []  # no room request, no upload
+        assert area.checks[check_id].handover_id is None
+        assert (await area.handle("capacity", {"size": "standard"}))["fits"] is True  # no back-off of the size
+        handed = (await area.handle("check", request()))["check_id"]  # a local session's check of the same size
+        assert area.checks[handed].handover_id == HANDOVER
+        assert len(handover.handed) == 1
+        task = area.checks[check_id].task
+        assert task is not None
+        await task
+        return str((await area.handle("result", {"check_id": check_id}))["state"])
+
+    assert _run(world, body, spool=spool, handover=handover, pulls=Pulls()) == "passed"
+    assert any(line.startswith("runner.ci check_kept") and "reason=remote_owner" in line for line in world.logs)
+
+
 class AreaLink:
-    """The controller's socket to the runner, straight to the area."""
+    """The controller's socket to the runner, straight to the area; `ops` records every operation asked."""
 
     def __init__(self, area: Area) -> None:
         self.area = area
+        self.ops: list[str] = []
 
     async def call(self, op: str, **body: Any) -> dict[str, Any]:
+        self.ops.append(op)
         return dict(await self.area.handle(op, body))
+
+
+def test_a_held_check_never_reaches_the_handover(world: World, tmp_path: Path) -> None:
+    """ADR-655: a check whose head has no defect-free Review 1 comment yet stays queued - no `capacity`, no `check`,
+    no room request and no upload on the handover path - and is handed only once the comment exists."""
+    from .test_area import _pull_operation  # noqa: PLC0415
+    from .test_controller import TASK_URL, FakeGitHub, _statuses  # noqa: PLC0415
+
+    spool = tmp_path / "controller-spool"
+    spool.mkdir()
+    handover = Handover()
+    rooms: list[bool] = []
+    hint = handover.room
+
+    def room() -> bool:
+        rooms.append(True)
+        return hint()
+
+    handover.room = room  # type: ignore[method-assign]
+    github = FakeGitHub(spool)  # no Review 1 comment of the head
+    clock = [100.0]
+
+    async def body(area: Area) -> list[str]:
+        await _full(area)
+        await _pull_operation(area, REPO, 7)
+        link = AreaLink(area)
+        settings = config(spool=str(spool), task_url=TASK_URL)
+        control = Controller(settings, link, github, world.logs.append, clock=lambda: clock[0], wall=lambda: 1e6)
+        await control.poll()
+        for tick in range(3):
+            clock[0] = 103.0 + tick * 1000
+            await control.advance()
+        assert "capacity" not in link.ops
+        assert "check" not in link.ops
+        assert (handover.handed, rooms, area.checks) == ([], [], {})
+        assert control.metrics.held > 0
+        github.reviewed.add(SHA)  # the comment is there: the same checks go the handover path
+        clock[0] = 10_000.0
+        await control.advance()
+        return link.ops
+
+    ops = _run(world, body, spool=spool, handover=handover)
+    assert "capacity" in ops
+    assert "check" in ops
+    assert len(handover.handed) == 2
+    assert rooms
+    assert any(state == "pending" for state, _description in _statuses(github, "agent/unit"))
 
 
 def test_the_short_devices_controller_sets_the_status_of_a_handed_check(world: World, tmp_path: Path) -> None:

@@ -98,6 +98,29 @@ def test_the_size_and_memory_a_handover_books(world: World) -> None:
     assert world.run(body) > 0
 
 
+def test_a_handover_chooses_the_size_a_local_run_chooses(world: World, tmp_path: Path) -> None:
+    """`choose` (what `handover.runs` books a target with) is the run's own size choice (ADR-390) on the same copy."""
+    world.workspace["repos/o/r/run.sh"] = b"#!/bin/sh\n# agent-resources: cpus=8 memory=16GiB\npytest -q\n"
+    copy = tmp_path / "copy.tar"
+
+    async def body(vms: WorkVms) -> list[tuple[Any, Any]]:
+        runs = runs_for(vms)
+        await runs.export("env", session(), copy)
+        found = []
+        for params, size in (
+            (dict(PARAMS), "standard"),
+            ({**PARAMS, "command": "bash run.sh"}, "standard"),
+            ({**PARAMS, "command": "bash run.sh", "size": "standard"}, "standard"),
+        ):
+            found.append((await runs.choose(copy, params, size), await runs._choice(copy, params, size)))
+        return found
+
+    found = world.run(body)
+    assert all(chosen == expected for chosen, expected in found)
+    assert found[0][0].size == "standard"
+    assert found[1][0].size != "standard"  # the declaration enlarged it
+
+
 def test_an_export_that_fails_fails_the_copy(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     async def refused(*_args: Any) -> None:
         raise CallFailed("workvm_unavailable", "The guest did not answer.")
