@@ -847,6 +847,37 @@ def test_concurrent_fresh_looks_share_a_look_begun_after_they_asked() -> None:
     assert len(disk.calls) == 3
 
 
+def test_a_look_that_raises_does_not_count_for_a_fresh_caller_that_waited_for_it() -> None:
+    """Review 2 of #604: the begin of a look was recorded before the look returned. A fresh caller that asked before
+    the look began and waited for the lock took a look that raised for its own and answered the old cached "in place"
+    without looking. Now only a look that returned counts: that caller looks itself."""
+    disk = Disk(accounts.HOME_ROOT)
+    raised: list[Sequence[str]] = []
+
+    def hangs_once(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
+        if not raised:
+            raised.append(argv)
+            raise OSError("diskutil hangs")
+        return disk(argv, timeout)
+
+    check = service.VolumeCheck(False, disk, ttl=3600.0)
+
+    async def body() -> list[Any]:
+        assert await check.fresh() is True
+        disk.mountpoint, disk.refuse = "", True  # unmounted meanwhile, and it cannot be mounted back
+        check.run = hangs_once
+        async with check.lock:  # both ask while another look holds the lock
+            first = asyncio.ensure_future(check.fresh())
+            second = asyncio.ensure_future(check.fresh())
+            await asyncio.sleep(0)
+        return list(await asyncio.gather(first, second, return_exceptions=True))
+
+    first, second = asyncio.run(body())
+    assert isinstance(first, OSError)
+    assert second is False  # its own look, not the cached "in place"
+    assert len(raised) == 1
+
+
 def test_the_volume_alarm_failure_is_logged_not_raised() -> None:
     lines: list[str] = []
 

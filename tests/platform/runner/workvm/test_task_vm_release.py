@@ -161,6 +161,52 @@ def test_a_call_that_begins_during_the_check_holds_the_task_vm(world: World) -> 
     assert not any("job_lost" in line for line in world.logs)
 
 
+class Gate:
+    """Holds the clone of a cold start (`Deps.base_for`) until it is opened."""
+
+    def __init__(self) -> None:
+        self.event = asyncio.Event()
+        self.waiting = 0
+
+    async def base_for(self, slot: int, image: str) -> str:
+        self.waiting += 1
+        await self.event.wait()
+        return image
+
+
+def test_an_implicit_start_another_main_session_waits_for_holds_the_task_vm(world: World) -> None:
+    """Review 2 of #604: a call of another live main session waits in `_implicit` for the start of the task VM (row
+    `starting`). It is counted in `calls` only once the start is done, and the start does not take the VM's lock, so
+    nothing held the VM and the release deleted the row under the waiting call. Now the start in flight holds it: the
+    answer is `in_use`, and the waiting call gets the VM and runs its command."""
+    live_session(world, OTHER)
+    gate = Gate()
+
+    async def body(vms: WorkVms) -> tuple[Any, ...]:
+        vms.deps.base_for = gate.base_for
+        waiting = asyncio.ensure_future(
+            vms.call(None, session(OTHER), "workvm_exec", {"command": "true", "sync": "none", "wait_seconds": 30})
+        )
+        while gate.waiting == 0:  # the row is inserted, the start waits at the clone
+            await asyncio.sleep(0.01)
+        (row,) = await records.live(vms.deps.db)
+        calls = dict(vms.calls)
+        refused = await vms.release(session(), {})
+        kept = states(world)
+        gate.event.set()
+        return row, calls, refused, kept, await waiting
+
+    row, calls, refused, kept, ran = world.run(body)
+    assert (row.state, calls) == ("starting", {})  # what the probe saw: no call counted
+    assert refused == {"released": False, "workvm_id": row.id, "in_use": True}
+    assert kept == {"task": "starting"}
+    assert ran["state"] == "running"  # the fake helper ends only scripted commands
+    assert states(world) == {"task": "running"}
+    assert f"runner.workvm release_refused workvm_id={row.id} session_id={SESSION} cause=in_use holders=1" in (
+        world.logs
+    )
+
+
 def test_a_job_from_before_a_restart_holds_the_task_vm_while_another_session_lives(world: World) -> None:
     """After a restart of the runner its runs are gone from memory, the jobs in the VM run on: a job the daemon does
     not know holds the VM while another live session of the task may own it; without one it ends with the VM."""

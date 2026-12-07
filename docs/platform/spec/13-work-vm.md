@@ -48,7 +48,8 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
 - `workvm.release` deletes the VM (`limactl delete -f`), its jobs and its mirror. A subagent's release reaches only
   its own `session` VM, whatever `scope` it names (it never works in the task VM). The task VM stays while another
   session holds it - a job of another live session, a tool call in progress, or, while another live main session of
-  the task exists, a job the runner did not start (one from before its restart) or a job list it cannot read; checked
+  the task exists, the VM's implicit start in flight (a call of that session may wait for it), a job the runner did
+  not start (one from before its restart) or a job list it cannot read; checked
   under the VM's lock -
   and the answer is `{released: false, workvm_id, in_use: true}` (log `runner.workvm release_refused ...
   cause=in_use holders=<n>`); a guest without the change `WORKVM-RELEASE-IN-USE` gets it without `in_use`. A job still

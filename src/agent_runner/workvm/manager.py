@@ -1665,8 +1665,9 @@ class WorkVms:
         `request`), so its release only ever reaches that one, whatever `scope` it names - before, a subagent's
         release without `scope` (`task` by default) deleted the task VM of its main session in the middle of its jobs.
         The task VM stays while another session holds it (`_held_by`: a job of another live session, a tool call in
-        progress, a job from before a restart or a job list that cannot be read while another live main session
-        exists): the answer is `released: false`
+        progress, or - while another live main session exists - the VM's implicit start in flight, which a call of that
+        session may wait for, a job from before a restart or a job list that cannot be read): the answer is
+        `released: false`
         with `in_use` (log `release_refused ... holders=<n>`); a running job of another session is never ended by a
         release. The check runs under the VM's lock in `_delete` (`keep_for`), and the calls are looked at again after
         the VM is marked `deleting`, as `unless_busy` does: a call that began meanwhile keeps the VM as well."""
@@ -1693,13 +1694,19 @@ class WorkVms:
 
     async def _held_by(self, vm: WorkVm, session: LocalSession) -> set[str]:
         """What holds the VM for another session now (called under the VM's lock): a tool call in progress (`call`),
-        and every job running in the VM's job list that belongs to another live session (its run) or that this daemon
-        did not start - a job from before a restart - while another live main session of the task exists (`job:<id>`;
-        a subagent never works in the task VM). A
+        the implicit start of the VM in flight while another live main session of the task exists (`start`: a call
+        that waits for the start in `_implicit` is counted in `calls` only once the start is done, and the start does
+        not take the VM's lock), and every job running in the VM's job list that belongs to another live session (its
+        run) or that this daemon did not start - a job from before a restart - while another live main session of the
+        task exists (`job:<id>`; a subagent never works in the task VM). A
         list that cannot be read keeps every run of another session, and - as a job the daemon does not know - the VM
         itself while another live main session of the task exists (`jobs_unreadable`; after a restart the daemon knows
         no run at all): nothing is ended on a guess."""
         holders = {"call"} if self.calls[vm.id] else set()
+        if any(start.vm.id == vm.id for start in self.starting.values()) and await records.live_main_sessions(
+            self.deps.db, vm.task_id, except_id=session.id
+        ):
+            holders.add("start")
         if vm.state != "running":
             return holders  # no job runs in a VM that does not run
         known = {job_id: run.identity.session_id for job_id, run in self.runs.items() if run.workvm_id == vm.id}

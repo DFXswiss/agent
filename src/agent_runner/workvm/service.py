@@ -606,8 +606,10 @@ class VolumeCheck:
         if self._stale(asked):
             async with self.lock:
                 if self._stale(asked):  # a concurrent caller may have looked (and mounted) while this one waited
-                    self.looked_from = time.monotonic()
+                    begun = time.monotonic()
                     placed = await asyncio.to_thread(volume.keep_in_place, self.run)
+                    # only a look that returned counts: one that raised leaves a fresh caller to look again
+                    self.looked_from = begun
                     self.checked_at = time.monotonic()
                     if not placed.ok or placed.remount is not None:  # away during the look, mounted back or not
                         self.away_at = self.checked_at
