@@ -153,6 +153,23 @@ describe('the sealed fields', () => {
     for (const change of invalid) expect(() => metaBody({ ...INPUT, ...change })).toThrow(SendError);
   });
 
+  it('trims and counts as the agent tool: strip() and code points', () => {
+    // U+0085 is white space to strip(), U+FEFF is not (JavaScript's trim() does the opposite)
+    expect(metaBody({ ...INPUT, title: '\u0085Title\u0085', description: '\uFEFFText\u0085' })).toMatchObject({
+      title: 'Title',
+      description: '\uFEFFText',
+    });
+    expect(metaBody({ ...INPUT, title: '\uFEFF' }).title).toBe('\uFEFF');
+    expect(() => metaBody({ ...INPUT, title: '\u0085' })).toThrow(SendError);
+    // a title of 120 characters beyond U+FFFF (240 UTF-16 code units) is valid, 121 are not
+    expect(metaBody({ ...INPUT, title: '😀'.repeat(120) }).title).toBe('😀'.repeat(120));
+    expect(() => metaBody({ ...INPUT, title: '😀'.repeat(121) })).toThrow(SendError);
+    expect(metaBody({ ...INPUT, description: '😀'.repeat(4096) }).description).toHaveLength(8192);
+    expect(() => metaBody({ ...INPUT, description: '😀'.repeat(4097) })).toThrow(SendError);
+    expect(startPrompt({ title: 'Title', description: '\u0085' })).toBe('Title');
+    expect(startPrompt({ title: 'Title', description: '\uFEFF' })).toBe('Title\n\n\uFEFF');
+  });
+
   it('compares sealed fields and builds the start prompt', () => {
     expect(metaChanged(EMPTY_META, { ...EMPTY_META })).toBe(false);
     expect(metaChanged(EMPTY_META, { ...EMPTY_META, github_repo: 'a/b' })).toBe(true);
@@ -490,11 +507,33 @@ describe('topics', () => {
     ]);
   });
 
+  it('sorts topics by the raw name in code-point order, as the agent tool', async () => {
+    const t = await taskWorld();
+    const ids = ['c4', 'c5', 'c6', 'c7', 'c8'].map((end) => `0190f000-0000-7000-8000-0000000000${end}`);
+    // the locale puts "b" before "C" and "é" before "f"; the code points put upper case first, U+FFFD before an astral
+    // character (UTF-16 order would put it after)
+    const names = ['b', 'C', '😀', '�', 'é'];
+    putEvents(
+      t.store,
+      t.org,
+      names.map((name, index) => entry(t, t.org, index + 1, { kind: 'topic.profile', ref: ids[index] }, { name })),
+    );
+    expect(selectTopics(t.org)(t.store.getState()).map((topic) => topic.name)).toEqual(['C', 'b', 'é', '�', '😀']);
+  });
+
   it('checks topic names', () => {
     expect(topicName('  Billing ')).toBe('Billing');
     expect(topicName(' ')).toBeNull();
     expect(topicName('x'.repeat(101))).toBeNull();
     expect(topicName('a\nb')).toBeNull();
+    // trimmed as the agent tool's strip(): U+0085 is white space, U+FEFF is not
+    expect(topicName('\u0085Billing\u0085')).toBe('Billing');
+    expect(topicName('\uFEFFBilling')).toBe('\uFEFFBilling');
+    expect(topicName(' \uFEFF ')).toBe('\uFEFF');
+    expect(topicName('\u0085 ')).toBeNull();
+    // 100 characters beyond U+FFFF are 200 UTF-16 code units, and still a name
+    expect(topicName('😀'.repeat(100))).toBe('😀'.repeat(100));
+    expect(topicName('😀'.repeat(101))).toBeNull();
   });
 
   it('pulls the topics of the org once', async () => {

@@ -32,6 +32,7 @@ import { orgEntry } from '../store/slices/orgs';
 import { isTaskRow, putTasks, type TaskRow } from '../store/slices/tasks';
 import type { StoreState } from '../store/store';
 import { TITLE_KIND } from './directory';
+import { byCodePoints, codePoints, stripped } from './fields';
 import { rowStatus } from './filters';
 import { settled, writeOrgEvent } from './org-events';
 import type { TasksContext } from './pull';
@@ -118,20 +119,21 @@ export interface MetaInput {
 }
 
 /**
- * The `task.meta` body of the input (trimmed; the full set, "" clears a field), or `request_invalid`: a title of 1–120
- * characters on one line, a description of at most 4 096 characters, a GitHub login and an `owner/name` whose owner is
- * the organisation when both are set (any case).
+ * The `task.meta` body of the input (trimmed as the agent tool's `strip()`, `stripped`; the full set, "" clears a
+ * field), or `request_invalid`: a title of 1–120 characters (code points, as the tool counts) on one line, a
+ * description of at most 4 096 characters, a GitHub login and an `owner/name` whose owner is the organisation when both
+ * are set (any case).
  */
 export function metaBody(input: MetaInput): TicketMeta {
-  const title = input.title.trim();
-  const description = input.description.trim();
-  const org = input.githubOrg.trim();
-  const repo = input.githubRepo.trim();
+  const title = stripped(input.title);
+  const description = stripped(input.description);
+  const org = stripped(input.githubOrg);
+  const repo = stripped(input.githubRepo);
   const valid =
-    title.length >= 1 &&
-    title.length <= TITLE_MAX &&
+    title !== '' &&
+    codePoints(title) <= TITLE_MAX &&
     !/[\r\n]/.test(title) &&
-    description.length <= DESCRIPTION_MAX &&
+    codePoints(description) <= DESCRIPTION_MAX &&
     (org === '' || GITHUB_ORG_RE.test(org)) &&
     (repo === '' || GITHUB_REPO_RE.test(repo)) &&
     (org === '' || repo === '' || repo.split('/')[0]!.toLowerCase() === org.toLowerCase());
@@ -146,7 +148,8 @@ function sealedBody(meta: TicketMeta, clear: boolean): Record<string, string> {
 
 /** The default text of "Start agent": the title, a blank line and the description. */
 export function startPrompt(meta: Pick<TicketMeta, 'title' | 'description'>): string {
-  return meta.description.trim() === '' ? meta.title : `${meta.title}\n\n${meta.description.trim()}`;
+  const description = stripped(meta.description);
+  return description === '' ? meta.title : `${meta.title}\n\n${description}`;
 }
 
 // --- capture ---
@@ -427,9 +430,12 @@ const topicsOf = memoize((scope: ScopeEvents): readonly Topic[] => {
     const name = isRecord(entry.body) ? entry.body.name : undefined;
     if (typeof name === 'string') names.set(entry.header!.ref as string, name);
   }
-  return [...names]
-    .map(([id, name]) => ({ id, name }))
-    .sort((a, b) => a.name.localeCompare(b.name) || Number(a.id > b.id) - Number(a.id < b.id));
+  return (
+    [...names]
+      .map(([id, name]) => ({ id, name }))
+      // by the raw name in code-point order, as the agent tool sorts them (never by the browser's locale)
+      .sort((a, b) => byCodePoints(a.name, b.name) || byCodePoints(a.id, b.id))
+  );
 });
 
 const NO_TOPICS: readonly Topic[] = [];
@@ -447,10 +453,13 @@ export function loadTopics(context: TasksContext, org: string): Promise<number> 
   return pullOnce(context, org, org, { kinds: [TOPIC_KIND], pages: TOPIC_PAGES });
 }
 
-/** The trimmed topic name, or null when it is empty, longer than 100 characters or not one line. */
+/**
+ * The topic name trimmed as the agent tool's `strip()` (`stripped`), or null when it is empty, longer than 100
+ * characters (code points, as the tool counts) or not one line.
+ */
 export function topicName(input: string): string | null {
-  const name = input.trim();
-  return name.length >= 1 && name.length <= TOPIC_MAX && !/[\r\n]/.test(name) ? name : null;
+  const name = stripped(input);
+  return name !== '' && codePoints(name) <= TOPIC_MAX && !/[\r\n]/.test(name) ? name : null;
 }
 
 /** Creates a topic (`ref` = a new topic ID) or renames `id`; returns the topic ID. Any member of the org. */
