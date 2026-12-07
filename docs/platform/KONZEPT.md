@@ -1145,7 +1145,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   speichern alles in Textform. Claude Code muss in Textform protokolliert werden.“
 - **Bezug:** hebt die gespeicherte Terminalansicht ([ADR-016](adr/016-stored-read-only-terminal.md)) und die
   Claude-Code-Ansicht als Standard ([ADR-105](adr/105-claude-code-view-as-task-default.md)) auf, soweit sie auf einer
-  Terminalaufzeichnung beruhen; die Ansicht einer Session zeigt ihr Textprotokoll.
+  Terminalaufzeichnung beruhen; die Ansicht einer Session zeigt ihr Textprotokoll. Das Fenster von
+  [E-56](#e-56) ist ein `tmux attach` über SSH; nach der Klarstellung vom 2026-12-04 ist das keine Ausnahme: seine
+  Bytes gehen live und Ende-zu-Ende verschlüsselt zwischen dem Rechner der Person und der VM und werden nirgends
+  gespeichert oder aufgezeichnet.
 - **Umsetzung:** gebaut – Aufzeichnung in Gast, Runner, Hub und Web entfernt; der Tab „Claude Code“ und die
   Session-Ansicht zeigen das Textprotokoll; vorhandene Aufzeichnungen löscht der Gast beim Start (Journal,
   `terminal.cast`), der Runner vor seinem ersten Push (Outbox) und der Hub mit `agent-hub storage-cleanup --phase
@@ -1318,7 +1321,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   `via_agent`. Die lokale Session von E-47 ist
   entfernt (ADR-484, Abschnitt „The local session is removed“): `window install` entfernt das Icon „DFX Agent“ und
   beendet den alten tmux-Server der lokalen Sessions mit ihrem Claude Code und die alte Bridge; der Hub beendet noch
-  laufende lokale Sessions mit dem Grund `local_session_removed` (Migration `0076_local_sessions_removed`).
+  laufende lokale Sessions mit dem Grund `local_session_removed` (Migration `0076_local_sessions_removed`). **Geändert
+  durch [E-56](#e-56):** das Fenster ist ein echtes `tmux attach` über SSH an die Pane der Hauptsession, `window new`
+  fragt nicht mehr nach einem Text; das Textprotokoll bleibt als `window log`.
 
 <a id="e-52"></a>
 
@@ -1334,7 +1339,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   wer in einen Task schreiben darf (Rechte), der signierte Nachweis, wer was über die Plattform geschrieben hat
   (Prompts bleiben signierte Ereignisse, ein getippter Turn handelt für niemanden: keine persönlichen Zugangsdaten),
   die Verschlüsselung gegenüber dem Hub und [E-46](#e-46) (nur Text: nichts von Bildschirm, Terminal oder Video wird
-  aufgezeichnet oder übertragen).
+  aufgezeichnet oder gespeichert; die Live-Übertragung des Fensters von [E-56](#e-56) ist nach der Klarstellung vom
+  2026-12-04 erlaubt).
 - **Wortlaut:** auf die Regel, dass die Plattform kein direktes Tippen ins Terminal einer Plattform-Session erlaubt
   ([§6 Punkt 7](#k-6-b7) und was daraus folgt): „die regel ist dumm und muss vollständig entfernt werden“
 - **Bezug:** **ersetzt [§6 Punkt 7](#k-6-b7)** in seinem Verbot („ausdrücklich read-only“, „Prompts werden nur über die
@@ -1575,6 +1581,158 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   [Schlüsselmodell](key-model.md); gebaut wird in den Paketen AUTH-02 … AUTH-08 (ADR-563 §16); offene Abweichung in
   [Teil D](#d-offen).
 
+<a id="e-56"></a>
+
+### E-56 – Das lokale Fenster ist ein echtes `tmux attach` über SSH an die Cloud-Session
+
+- **Datum:** 2026-12-03
+- **Regel:** Das lokale Fenster ([E-51](#e-51)) – ein Doppelklick auf das Programm „DFX Cloud Task“, `window new` und
+  `window open <task>` – ist ein echtes `tmux attach` über OpenSSH an die tmux-Pane der Hauptsession in ihrer VM: die
+  Person arbeitet im echten Claude Code des Tasks, genau wie mit einem lokalen `claude` in tmux (ganze Fläche,
+  Farben, Grösse, Scrollen, Maus, Kopieren und Einfügen, alle Tasten, weil es tmux über SSH ist). Claude Code läuft in
+  der VM des Tasks auf den Claude-Abos der Plattform, nie auf dem Rechner der Person. `window new` fragt nichts: es
+  legt den Task an, dessen Hauptsession ohne ersten Prompt startet, und hängt das Fenster an, sobald ihre Pane da ist
+  (bis dahin sagt eine Zeile, dass sie startet). Schliessen, Ruhezustand oder ein ausgeschalteter Rechner halten die
+  Session nicht an; erneutes Öffnen hängt wieder an. Schreibend hängt nur an, wer in den Task schreiben darf; wer ihn
+  nur lesen darf, bekommt `tmux attach -r`; wer ihn nicht lesen darf, wird abgewiesen. Es gibt kein selbstgebautes
+  Terminal-Rendering, kein Abgreifen der Pane und kein eigenes Tastenprotokoll: der Weg ist Standard-OpenSSH und tmux.
+  Die VMs sind nicht direkt erreichbar; der Hub und das Gerät leiten nur die verschlüsselten Bytes der
+  SSH-Verbindung weiter (SSH ist die Ende-zu-Ende-Verschlüsselung), speichern nichts davon und sehen weder Bildschirm
+  noch Tasten.
+- **Wortlaut:** Hintergrund: Der Auftraggeber arbeitete mit Claude Code auf einem entfernten Mac über ein Skript von
+  rund 97 Zeilen (Doppelklick, SSH, `tmux new -A`, das echte Claude-Code-TUI lokal, alles läuft entfernt); es
+  funktionierte sofort. Die Plattform baute stattdessen ein Textprotokoll-Fenster ([E-51](#e-51)) und plante eine
+  selbstgebaute Bildschirm-Übertragung (Pull Request #537, dort als E-53 geführt; auf `develop` trägt E-53 die
+  Landing-Page). Die Worte des Auftraggebers (der interne Name des entfernten Macs ist wie in Teil B üblich durch
+  „[…]“ ersetzt):
+  > es muss zwingend auf agent laufen mit den claude abos die bei agent hinterlegt sind, […] steht nicht zur option
+
+  auf die Frage, ob es sich genau so anfühlen muss wie mit dem Skript für den entfernten Mac:
+  > ich bin nicht dein versuchskaninchen
+
+  und auf den Vorschlag „dein Rechner hängt sich per SSH direkt an das tmux in der Cloud-VM, wo Claude Code auf den
+  Abos der Plattform läuft; nichts wird nachgebaut; die nachgebaute Bildschirm-Übertragung entfällt; dafür braucht es
+  einen direkten Zugang von deinem Rechner zur VM, den die Plattform heute nicht hat“:
+  > ja das will ich!
+- **Bezug:** **ersetzt den Übertragungsweg der in #537 geplanten Bildschirm-Übertragung** (dort E-53): kein
+  selbstgebautes Rendering, kein Abgreifen der Pane, kein eigener Tastentransport. **Ändert [E-51](#e-51):** das
+  Fenster zeigt nicht mehr das Textprotokoll mit einer Eingabezeile, sondern ist das Terminal von Claude Code selbst;
+  das Textprotokoll bleibt als `window log`; `window new` fragt nicht mehr nach einem Text. **Folgt der
+  Klarstellung zu [E-46](#e-46) vom 2026-12-04** (verboten sind nur Aufzeichnen und Speichern): Die Bytes des Terminals gehen live und Ende-zu-Ende verschlüsselt zwischen
+  dem `ssh` der Person und dem `sshd` der VM hin und her; gespeichert, aufgezeichnet oder protokolliert wird davon
+  nichts (kein `pipe-pane`, kein Abgreifen der Verbindung durch die Plattform, nichts in Gast, Runner, Hub, Checkpoints, Sicherungen oder Web; zum Fenster auf dem Rechner der Person siehe den Nachtrag vom 2026-12-04), die
+  Session wird weiter in Textform protokolliert. Folgt [E-52](#e-52) (Tippen ins Terminal ist erlaubt; ein getippter
+  Turn handelt für niemanden) und [E-49](#e-49) (das Fenster ist das Agentenwerkzeug der Person: was die Person darf,
+  darf es), [E-50](#e-50) (die Schlüssel einer Verbindung entstehen für sie und vergehen mit ihr; nichts liegt nur auf
+  einem Gerät) und [§10](#k-10) (die Person bekommt keine Shell in der VM, nur die Pane von Claude Code).
+- **Umsetzung:** gebaut – [ADR-544](adr/544-window-ssh-tmux-attach.md): Gerätanfrage `terminal.attach`, der Tunnel
+  des Hubs (das Relais der VNC-Tunnel von [ADR-106](adr/106-vnc-when-a-human-is-needed.md)), je Verbindung ein
+  `sshd -i` in der VM mit erzwungenem `tmux attach`, `window new` mit einer Hauptsession ohne ersten Prompt.
+- **Nachtrag 2026-12-04 – Bilder und Dateien ins Fenster:** Nachdem Claude Code in der Cloud einen ins Fenster
+  gezogenen Bildschirmfoto-Pfad des Macs nicht öffnen konnte, wurde dem Auftraggeber erklärt: „Claude läuft nicht auf
+  deinem Mac, sondern in der Cloud, und kann deshalb deine Bilder nicht sehen, wenn du sie ins Fenster ziehst ... Soll
+  ich in Auftrag geben, dass Hineinziehen und Einfügen von Bildern im Fenster einfach funktionieren?“ Seine Antwort:
+  > ja
+
+  Seither gilt: Eine ins Fenster gezogene Datei und ein mit Ctrl+V eingefügtes Bild aus der Zwischenablage des Macs
+  kommen in der Session an wie bei einem lokalen Claude Code. Das Fenster erkennt auf dem Rechner der Person einen
+  hineingezogenen Pfad einer vorhandenen Datei, lädt die Datei als Anhang hoch (versiegelt, Rechte wie bei einem
+  Prompt) und gibt der Pane den Pfad, den sie in der VM hat. Nur die Datei geht diesen Weg; die Bytes des Terminals
+  werden weiter nur durchgereicht, nirgends gespeichert und nicht an die Plattform gegeben ([E-46](#e-46)). Umsetzung:
+  [ADR-544](adr/544-window-ssh-tmux-attach.md), Abschnitt „Files into the window“.
+
+<a id="e-57"></a>
+
+### E-57 – Ein Business-Agent arbeitet rund um die Uhr am wirtschaftlichen Erfolg von agent.dfx.swiss und mailt dem Owner einmal am Tag
+
+- **Datum:** 2026-12-04
+- **Regel (vorgeschlagen):** Ein Agent arbeitet ständig und ausschliesslich daran, dass agent.dfx.swiss echtes Geld
+  verdient: Er analysiert die Daten und den Zustand der Plattform, Preise, Markt und Marketing und schlägt vor, was die
+  Wirtschaftlichkeit verbessert. Er ist ein gewöhnlicher Task mit der Arbeitsweise `business`, deren Treiber ihn in
+  einem festen Rhythmus weckt. Er liest Zahlen, keine Inhalte von Kunden, und keine Personendaten über das Nötige
+  hinaus. Einmal alle 24 Stunden schreibt er dem Owner eine E-Mail mit dem, was seiner Meinung nach am dringendsten
+  ist; das ist die einzige geschriebene Ausnahme davon, dass Nachrichten an Personen ausserhalb der Plattform
+  inhaltsfrei sind ([ADR-098](adr/098-working-modes.md) §5, nach dem Vorbild der Pings von [§12 Punkt 5](#k-12-b5)):
+  nur für diesen Task, nur an die eigene Adresse des Owners, nur Zahlen, Befunde und Empfehlungen. Der Owner spricht mit ihm wie mit jedem
+  Task im Web oder im Terminal ([E-56](#e-56)). Er ändert selbst nichts: Jede Änderung an Produktion, Preisen, Kunden,
+  Geld, öffentlichen Inhalten oder Repositories wird ein gewöhnlicher Task, den der Owner beauftragt; Geld gibt er nie
+  ohne den Owner aus. Bisher ist das **nur ein Konzept**
+  ([ADR-640](adr/640-business-agent.md), Status „Proposed“); gebaut wird erst nach den Entscheiden des Owners dort
+  (§10).
+- **Wortlaut:** „Ich brauche einen Agent, der 24/7 in Betrieb ist und der sich ausschließlich um die
+  Business-Erfolge von agent.dfx.swiss kümmert. Also er ist dafür zuständig, dass wir mit agent.dfx.swiss effektiv
+  echtes Geld verdienen und er ist für alles zuständig. Also er soll die ganzen Daten analysieren, den ganzen Zustand
+  analysieren, Marketing, wie wir einfach alles, was damit zusammenhängt, damit wir damit Geld verdienen. Das ist sein
+  Job. Er hat die Möglichkeit, mir einmal am Tag, also alle 24 Stunden, einmal eine E-Mail zu schreiben, wo er
+  zusammenfasst, was seiner Meinung nach jetzt am dringendsten ist. Und wenn ich Zeit habe, dann schreibe ich mit ihm
+  ganz normal übers Terminal. Genau. Aber er soll grundsätzlich den ganzen Tag sich Gedanken machen, wie man die
+  Wirtschaftlichkeit von agent.dfx.swiss verbessern kann, sodass man richtig gut Geld damit verdient und soll dann
+  immer einmal am Tag mit seinem täglichen Reporting dazu Stellung nehmen. Genau. Überlegt ihr bitte, also macht das
+  nicht selber, gibt es auch einem Agent zum Ausarbeiten und er soll da Konzept ausarbeiten, wie baut man das richtig
+  ein, damit der da 24/7 bei Agent läuft, damit der auf alle Daten Zugriff hat, die relevant sind und damit er mir
+  E-Mails schreiben kann und so weiter und so fort. Das Ganze soll konsistent sein zu unseren bestehenden Prozessen.“
+- **Bezug:** eine Arbeitsweise nach [E-32](#e-32) ([ADR-098](adr/098-working-modes.md)), nie Pflicht und nie von
+  selbst an; liest nach [§8 Punkt 5](#k-8-b5) und [§8 Punkt 6](#k-8-b6) und baut auf der Prozessanalyse
+  ([Idee 33](#k-idee-33), [ADR-097](adr/097-process-analysis.md)) auf; ergänzt mit der Annahme
+  [ADR-098](adr/098-working-modes.md) §5 um die eine Tages-E-Mail, [§12 Punkt 5](#k-12-b5) bleibt unverändert; [§5 Punkt 2](#k-5-b2) bleibt (das Gerät verschickt sie, der Hub sieht den Text nie); Abrechnung nach
+  [E-14](#e-14) (die Organisation des Betreibers trägt die Kosten); Preise nach [E-15](#e-15).
+- **Umsetzung:** nicht beauftragt – Konzept [ADR-640](adr/640-business-agent.md) mit Schritten (§9) und den
+  Entscheiden des Owners (§10).
+
+<a id="e-57"></a>
+
+### E-57 – Die ganze Testsuite eines Pull Requests läuft erst nach dem mängelfreien Review 1
+
+- **Datum:** 2026-12-04
+- **Regel:** Die ganze Testsuite eines Pull Requests (der lokale A38-Lauf, ein Job des A38-Manifests, ein CI-Skript
+  unter beliebigem Namen, die CI-Prüfungen des Pull Requests) läuft erst, wenn der Kommentar von Review 1 für
+  denselben Head veröffentlicht ist und keine Mängel meldet. Vorher laufen nur gezielte Tests der geänderten Dateien.
+  Ein neuer Head braucht vor seinem nächsten ganzen Lauf einen neuen mängelfreien Review 1. Review 2 darf parallel zur
+  Testsuite oder danach laufen. Ein Pull Request, der nur Markdown ändert, braucht keine Testsuite; die Regeln für
+  zurückgehaltene Läufe von Forks bleiben. Zwingend, nicht nur als Text: der A38-Guard weist einen lokalen CI-Bericht
+  zurück, dessen Lauf vor dem Review-1-Kommentar begann, und die Plattform hält ihre eigenen ganzen Läufe bis dahin an.
+- **Wortlaut:** „Ich bin der Meinung, muss so sein. Also nur wenn der Review 1 Comment fertig ist und das Ding
+  mängelfrei ist, erst dann laufen die Tests, vorher nicht.“ Auf die Rückfrage zum Umfang: „Ja, zwingend so umsetzen.
+  Zwingend.“ (Vorgabe des Auftraggebers)
+- **Bezug:** ändert die Reihenfolge von `docs/a38.md`, das den lokalen CI-Bericht und den Review-Kommentar „in either
+  order“ zuliess. Steht neben [E-54](#e-54): dort geht es darum, wo die Tests eines öffentlichen Repositories laufen,
+  hier darum, wann die ganze Testsuite eines Pull Requests läuft.
+- **Umsetzung:** gebaut – [ADR-655](adr/655-full-suite-after-review-1.md): Grund des Guards, Halt von
+  `agent a38 run` und `agent a38 job` in `workvm_exec` und `test.run`, Halt der CI-Prüfungen eines Heads;
+  [ADR-692](adr/692-pull-request-ci-of-this-repository-after-review-1.md): Halt der GitHub-Actions-Prüfungen der Pull
+  Requests dieses Repositories.
+- **Ausnahme seit 2026-12-06** (Anordnung des Owners, sinngemäss: „Ich möchte, dass dort CI wieder läuft“, zum
+  Release-Pull-Request eines konfigurierten Repositories; Erweiterung von D-12,
+  [spec 16 §18.2](spec/16-ci-runners.md#182-release-develop--main)): die CI-Prüfungen des Release-Pull-Requests einer
+  Release-Regel des Repositories (zum Beispiel `develop` → `main` aus dem eigenen Branch des Repositories, nie ein
+  Fork) werden nicht bis zum Review 1 angehalten; jeder seiner Commits wurde in seinem eigenen Pull Request geprüft.
+
+<a id="e-58"></a>
+
+### E-58 – Fachliche Berechnungen gehören in den Hub, nicht in den Client
+
+- **Datum:** 2026-12-04
+- **Regel:** Jede fachliche Grösse, jeder fachliche Zustand und jede fachliche Regel (Kontingente und Abos, Guthaben,
+  Preise und Verbrauch, Zustände von Tasks und Sessions mit ihrem Wortlaut, Platzierung, was eine Person tun darf,
+  Überwachungszahlen, Zustände von Pull Requests, Grenzen) wird einmal berechnet, vom Hub, und auf einer Route
+  ausgeliefert. Der Web-Client zeigt den Wert des Hubs, das Agentenwerkzeug gibt dasselbe Feld aus; keiner der beiden
+  berechnet ihn ein zweites Mal. Im Client bleiben nur Ende-zu-Ende versiegelte Inhalte, die der Hub nicht lesen kann,
+  die vom Hub unabhängige Prüfung des verifizierten Logs (Zero Trust) und reine Darstellung (Layout, Formatierung
+  eines Werts des Hubs, Sprache).
+- **Wortlaut:** Nachdem sich zeigte, dass die Seite „Abos“ „netto frei“ selbst aus Rohwerten berechnet:
+  > wenn nettofrei allein die Web-App aus den Rohwerten berechnet, dann denke ich, ist es ein Fehler. Das gehört doch
+  > in die API. Das gehört doch nicht ins Frontend.
+
+  und
+  > Schau bitte, ob es noch vergleichbare andere falsche Designentscheidungen gibt. Untersuch das in der gesamten
+  > Applikation und bring es in der gesamten Applikation auf den richtigen professionellen Stand. Kann nicht sein,
+  > dass irgendwas im Frontend berechnet wird, was ins Backend gehört.
+- **Bezug:** ergänzt [E-26](#e-26) und [E-49](#e-49) (ein KI-Agent mit dem Agentenwerkzeug sieht dieselben Zahlen
+  wie eine Person im Web, ohne sie selbst auszurechnen) und [E-50](#e-50) (alles liegt zentral). Die Ausnahmen folgen
+  dem Zero-Trust-Grundsatz des Konzepts: was versiegelt ist oder gegen den Hub geprüft wird, bleibt im Client.
+- **Umsetzung:** offen – Bestandsaufnahme und Plan in
+  [frontend-logic-inventory.md](frontend-logic-inventory.md), ein Pull Request je Bereich.
+
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
 **Dies sind Auslegungen, keine Entscheide des Auftraggebers.** Sie lösen Widersprüche zwischen Konzept und Regeln und
@@ -1745,6 +1903,7 @@ Stand 2026-12-04. Was hier steht, widerspricht dem gebauten Stand noch und wird 
 | [E-50](#e-50) ohne Zustimmung keine Zugangsdaten | teils – entschieden und gebaut für Plattform-Geräte: Die Zustimmungsregel von [ADR-060](adr/060-direct-admission-of-existing-accounts.md) Punkt 3 gilt nur noch für Geräte einer Organisation (eigene Hardware eines Kunden; Begründung [ADR-470](adr/470-platform-key.md)); Plattform-Geräte öffnen den `CK` jeder Person über den Plattform-Schlüssel, auch per `admit` Aufgenommener. Das wirkt, sobald ein Plattform-Gerät den `CK` der Person hält; sonst erst mit ADR-470 Schritt b (Browser bzw. Agent-Werkzeug der Person) | ADR-470 Schritt b |
 | [E-50](#e-50) Geheimnisse des Betreibers auf der Platte eines Geräts | Die Betreiber-Abos sind Token-Dateien (`OPERATOR_SUBSCRIPTION_DIR`, [ADR-052](adr/052-operator-subscriptions.md); der Umzug auf zentrale Anmeldungen, [ADR-090](adr/090-every-subscription-logged-in-centrally.md) §5, ist nicht abgeschlossen), das Betreiber-GitHub-Token ist eine Datei (`OPERATOR_GITHUB_TOKEN_FILE`, [ADR-053](adr/053-operator-github-account.md), [ADR-078](adr/078-github-identities.md) §7), die Schlüssel des Modell-Zugangs sind Dateien (`OPENROUTER_KEY_FILE`, `AGENT_RUNNER_OPENROUTER_MANAGEMENT_KEY_FILE`, [ADR-081](adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md); [spec/05-runner.md](spec/05-runner.md) §2). Jedes Plattform-Gerät braucht sie von Hand kopiert, und ein Prozess auf einem Rechner des Betreibers erneuert und kopiert die Abo-Dateien. Der Plattform-Schlüssel, unter dem sie zentral liegen werden, steht ([ADR-470](adr/470-platform-key.md)) | ADR-470 Schritt c |
 | [E-50](#e-50) Kopplung und Schlüssel eines lokalen Agenten | Die Kopplung und die privaten Schlüssel eines Agenten liegen nur auf seinem Rechner (`~/.agent-platform` oder Schlüsselbund, [spec/11-agent-access.md](spec/11-agent-access.md) §8.1). Ein anderer Rechner oder ein neuer Agent beginnt ohne sie und muss neu gekoppelt werden; bei einem Widerruf löscht das Werkzeug sie | Entscheid des Owners (eigener Schlüssel je Agent oder zentral), dann Paket |
-| [E-50](#e-50) Konten der Organisation hängen am eintragenden Agenten | Ein Firmen-Datensatz (GitHub-Konto mit Signierschlüssel) gilt nur, solange sein Verfasser ein aktiver Admin oder dessen nicht widerrufener Agent ist ([spec/04-crypto.md](spec/04-crypto.md) §4.4, [ADR-078](adr/078-github-identities.md), `src/agent_runner/credentials/identities.py` `_author_key`). Ersetzt eine neue Kopplung den Agenten ([ADR-082](adr/082-agent-own-identity.md) §3, [ADR-320](adr/320-hosted-orchestrator.md) §1), werden alle diese Konten auf jedem Gerät ungültig (so am 2026-12-02) | Paket in Arbeit (beliebig viele Orchestratoren je Person, nichts ersetzt einen anderen Agenten) |
+| [E-50](#e-50) Konten der Organisation hängen am eintragenden Agenten | Ein Firmen-Datensatz (GitHub-Konto mit Signierschlüssel; seit [ADR-681](adr/681-github-app-company-identity.md) die GitHub App der Organisation mit ihrem privaten Schlüssel) gilt nur, solange sein Verfasser ein aktiver Admin oder dessen nicht widerrufener Agent ist ([spec/04-crypto.md](spec/04-crypto.md) §4.4, [ADR-078](adr/078-github-identities.md), `src/agent_runner/credentials/identities.py` `_author_key`). Ersetzt eine neue Kopplung den Agenten ([ADR-082](adr/082-agent-own-identity.md) §3, [ADR-320](adr/320-hosted-orchestrator.md) §1), werden alle diese Konten auf jedem Gerät ungültig (so am 2026-12-02) | Paket in Arbeit (beliebig viele Orchestratoren je Person, nichts ersetzt einen anderen Agenten) |
 | [E-55](#e-55) Ein Kontomodell | Nur der Passkey meldet im Browser an, ein Passkey ohne PRF wird abgewiesen ([E-12](#e-12)); es gibt weder E-Mail noch Passwort; ein Schlüssel meldet nur über das Agenten-Werkzeug an; ob ein Konto einen aktiven Passkey hat, unterscheidet heute Konten von Menschen und Konten eines Agenten allein (Wiederherstellung zu einem neuen Agenten, Ersetzen des Hauptorchestrators, alte Bestätigungsform; [ADR-071](adr/071-agent-own-account.md) §4, [ADR-082](adr/082-agent-own-identity.md) §9.10) | AUTH-02 … AUTH-08 ([ADR-563](adr/563-one-account-model.md) §16) |
+| [E-58](#e-58) Berechnungen im Client | Der Web-Client und das Agentenwerkzeug berechnen noch fachliche Grössen, Zustände und Regeln selbst aus Rohwerten des Hubs (Liste mit Stellen und Zielfeldern in [frontend-logic-inventory.md](frontend-logic-inventory.md)); Spezifikationstexte, die eine solche Berechnung im Browser beschreiben (etwa [spec/03-api.md](spec/03-api.md) und [spec/06-web.md](spec/06-web.md) zu „netto frei“, [ADR-091](adr/091-subscriptions-at-a-glance.md) §3b/§3c), gelten bis zu ihrem Umzug | Die Pull Requests je Bereich in frontend-logic-inventory.md |
 | Ideen 27–47, §16 | Stand je Idee in [spec/01-requirements.md](spec/01-requirements.md) Block R-16 | dort genannt |

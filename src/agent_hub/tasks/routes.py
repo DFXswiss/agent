@@ -36,6 +36,7 @@ from agent_hub.errors import HubError
 from agent_hub.events.routes import parse_count, parse_uuid
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
+from agent_hub.notifications.rules import publish_rows
 from agent_hub.orgs import rights
 from agent_hub.scheduler import settings as scheduler_settings
 from agent_hub.scheduler import signals as scheduler_signals
@@ -78,6 +79,8 @@ class CreateTaskRequest(BaseModel):
     topic_id: str | None = None
     orchestrator: StrictBool = False
     """The user's hosted orchestrator (ADR-320 section 1)."""
+    start: StrictBool = False
+    """Start the main session without a first prompt (only `task.meta`; KONZEPT E-56, ADR-544)."""
 
 
 class FieldsRequest(BaseModel):
@@ -143,11 +146,13 @@ def body_id(text: str, pointer: str) -> UUID:
 
 
 def _run(context: HubContext, write: Any, *args: Any) -> dict[str, Any]:
-    """Run a write of the service, then announce its effects (after the commit)."""
+    """Run a write of the service, then announce its effects and publish its notification rows with their recipients'
+    unread counts (after the commit, on this worker thread: `agent_hub.notifications.rules.publish_rows`)."""
     scheduler_signals.bind(context)
     scheduler_settings.bind(context.config)
     outcome: service.Outcome = write(context, *args)
     outcome.announce()
+    publish_rows(outcome.notices, context.pool)
     return outcome.body
 
 
@@ -179,6 +184,7 @@ async def create_task(context: Context, principal: CurrentPrincipal, body: Creat
         principal=principal,
         ticket=ticket,
         orchestrator=body.orchestrator,
+        start=body.start,
     )
     return await asyncio.to_thread(_run, context, write, user, task_id, wg_id, body.events)
 
