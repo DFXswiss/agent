@@ -103,7 +103,8 @@ def _offline_everywhere(hub: HubHarness, scene: Scene, device: UUID, last_seen: 
     with hub.pool.connection() as connection:
         assert not presence.is_online(connection, device, now, window)
         assert presence.online_devices(connection, [device], now, window) == set()
-        candidate = next(item for item in load.candidates(connection, scene.wg, now, window) if item.device_id == str(device))
+        candidates = load.candidates(connection, scene.wg, now, window)
+        candidate = next(item for item in candidates if item.device_id == str(device))
         assert not candidate.online
         assert candidate.catching_up
         assert fleet._summary(connection, now, window)["online"] == 0
@@ -115,7 +116,8 @@ def test_the_last_heartbeat_survives_a_disconnect(hub: HubHarness, scene: Scene)
     assert was_online is False
     hub.clock.advance(5)
     beat = hub.clock()
-    assert _do(hub, presence.heartbeat, device, instance=ONE, connected_at=connected, now=beat, capacity=CAPACITY).current
+    beaten = _do(hub, presence.heartbeat, device, instance=ONE, connected_at=connected, now=beat, capacity=CAPACITY)
+    assert beaten.current
     _do(hub, pull.record_drained, device, [scene.wg])  # drained while connected: void once the connection ended
     ended = hub.clock.advance(3)  # within the online window of the last heartbeat
     assert _do(hub, presence.disconnect, device, ONE, connected, ended) is True
@@ -268,7 +270,9 @@ def test_the_dfx_issuer_must_hold_a_connection_that_has_not_ended(hub: HubHarnes
     issuer = scene.world.device("platform")
     device = UUID(issuer.id)
     with hub.pool.connection() as connection, connection.transaction():
-        connection.execute("INSERT INTO hub.dfx_issuer (device_id, announced_at) VALUES (%s, %s)", (device, hub.clock()))
+        connection.execute(
+            "INSERT INTO hub.dfx_issuer (device_id, announced_at) VALUES (%s, %s)", (device, hub.clock())
+        )
     connected, _ = _connect(hub, device, ONE)
     with hub.pool.connection() as connection:
         assert dfx.issuer(connection, hub.clock(), _window(hub)) == device

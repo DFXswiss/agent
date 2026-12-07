@@ -83,7 +83,8 @@ class Desk:
         self.set_capacity(device, capacity or CAPACITY)
 
     def offline(self, device: Actor) -> None:
-        """The device's connection ends: the hub keeps the row with its last contact time (agent_hub.stream.presence)."""
+        """The device's connection ends: the hub keeps the row with its last contact time
+        (agent_hub.stream.presence)."""
         self.execute(
             "UPDATE hub.device_presence SET disconnected_at = %s WHERE device_id = %s AND disconnected_at IS NULL",
             self.hub.clock(),

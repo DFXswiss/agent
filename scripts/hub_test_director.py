@@ -355,7 +355,8 @@ class Director:
             with self.pool.connection() as connection, connection.transaction():
                 # the hub keeps the row with the last contact time and ends its connection (agent_hub.stream.presence)
                 connection.execute(
-                    "UPDATE hub.device_presence SET disconnected_at = %s WHERE device_id = %s AND disconnected_at IS NULL",
+                    "UPDATE hub.device_presence SET disconnected_at = %s"
+                    " WHERE device_id = %s AND disconnected_at IS NULL",
                     (now(), device_id),
                 )
 

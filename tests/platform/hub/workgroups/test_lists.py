@@ -173,8 +173,8 @@ def test_candidates_are_ordered_by_availability(world: World, fleet: Fleet) -> N
 
 
 def test_a_candidate_whose_connection_ended_is_offline(world: World, fleet: Fleet) -> None:
-    """The hub keeps the presence row of an ended connection (`agent_hub.stream.presence`): its heartbeat is still within
-    the online window, yet the candidate is offline and comes after an online one with fewer free slots."""
+    """The hub keeps the presence row of an ended connection (`agent_hub.stream.presence`): its heartbeat is still
+    within the online window, yet the candidate is offline and comes after an online one with fewer free slots."""
     draft = world.private_org()
     desk = Desk.build(world)
     ended = platform_ready(fleet, desk, 8)

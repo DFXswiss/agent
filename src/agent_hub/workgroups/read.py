@@ -99,7 +99,8 @@ def workgroup(connection: Connection, wg_id: UUID, now: datetime, online_seconds
         )
     devices = []
     for found in connection.execute(
-        "SELECT d.id, d.kind, p.disconnected_at IS NULL AND p.last_heartbeat_at > %s, d.capacity, EXISTS (SELECT 1 FROM hub.org_device o"
+        "SELECT d.id, d.kind, p.disconnected_at IS NULL AND p.last_heartbeat_at > %s, d.capacity,"
+        " EXISTS (SELECT 1 FROM hub.org_device o"
         " WHERE o.org_id = m.org_id AND o.device_id = d.id AND o.unassigned_seq IS NULL), d.name_hint"
         " FROM hub.wg_device a"
         " JOIN hub.org_member m ON m.org_id = %s AND m.principal_id = a.device_id AND m.removed_seq IS NULL"

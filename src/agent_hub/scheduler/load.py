@@ -4,8 +4,8 @@ Candidates are the devices assigned to the workgroup (`wg_device` without `unass
 assignments through the organization) that are active members of its org and whose `device.state` is `active`; a
 device is online while its `device_presence` row belongs to a connection that has not ended (`disconnected_at` NULL)
 and its `last_heartbeat_at` is less than `AGENT_HUB_DEVICE_ONLINE_SECONDS` before the hub clock (the presence rule of
-HUB-07, `agent_hub.stream.presence`; the row of an ended connection stays with the last contact time). The workgroup's VMs on a device come from `hub.vm` (rows reported by the
-runner; every state but `deleted`: `running`, `stopped`, any other counts as `other`), each with its occupying
+HUB-07, `agent_hub.stream.presence`; the row of an ended connection stays with the last contact time). The
+workgroup's VMs on a device come from `hub.vm` (rows reported by the runner; every state but `deleted`: `running`, `stopped`, any other counts as `other`), each with its occupying
 sessions (`hub.session` with that `vm_id` in a state of `OCCUPYING`); the sessions of the workgroup placed on the
 device without a VM yet are its *pending* sessions. A device assigned only through the organization (`org_device`, no
 explicit assignment batch delivered its keys) needs the wraps of the workgroup's and the org's current keys for itself
@@ -32,8 +32,8 @@ longer a live VM there counts as not chosen. Without any candidate the decision 
 
 Inbox (05-runner.md section 2.3): a device whose last pull in the runner's form did not drain the workgroup's scope
 (`device_presence.inbox_drained`, written by `agent_hub.device.pull.record_drained`; NULL after a connect until the
-next pull, and void while the connection has ended) counts with `Candidate.catching_up`. The choice uses what the device already sends: the cursors of its
-pull, with the hub's answer telling whether events were left behind. A comparison of the cursor with the scope head
+next pull, and void while the connection has ended) counts with `Candidate.catching_up`. The choice uses what the
+device already sends: the cursors of its pull, with the hub's answer telling whether events were left behind. A comparison of the cursor with the scope head
 would not do, because the pull leaves out watched kinds and the epochs the device never held.
 
 Starts in flight (ADR-626): the sessions of every workgroup placed on a device in a state of `STARTING` count as
