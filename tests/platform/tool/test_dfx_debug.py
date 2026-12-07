@@ -75,6 +75,36 @@ def test_wrong_input_is_refused_and_never_echoed(
     assert SIGNATURE not in json.dumps(answer)
 
 
+def test_the_release_shares_the_github_release_and_never_overwrites_a_newer_version(
+    tool: Tool, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`release-dfx-debug` and `release-github` are one job (`creds.release_record`, ADR-636): a version stored
+    between the opening and the write is never overwritten with the older body, and a record that does not open is
+    refused like a missing one."""
+    code, _answer = tool.run(*SET, API, "--release", WG, stdin=SIGNATURE)
+    assert code == 0
+    put = credentials.put_record
+
+    def raced(account_: Any, kind: str, body: dict[str, Any], guard: Any = None) -> dict[str, Any]:
+        # another tool stores a new version (a renewed signature, the old release)
+        put(account_, kind, {**body, "signature": f"renewed-{SIGNATURE}", "use": {"wgs": [WG]}})
+        return put(account_, kind, body, guard)
+
+    monkeypatch.setattr(creds, "put_record", raced)
+    code, answer = tool.run("credentials", "release-dfx-debug", "--wg", WG2)
+    assert (code != 0, answer["error"], answer["reason"]) == (True, "hub_refused", "dfx_debug_changed")
+    assert "again" in answer["next"]
+    monkeypatch.setattr(creds, "put_record", put)
+    assert stored(tool)["wgs"] == [WG]
+
+    def unopened(_account: Any, _kind: str, _record: object) -> Any:
+        raise creds.Unverifiable("epoch_stale")
+
+    monkeypatch.setattr(creds, "opened_body", unopened)
+    code, answer = tool.run("credentials", "release-dfx-debug", "--wg", WG2)
+    assert (code != 0, answer["error"], answer["reason"]) == (True, "invalid_argument", "dfx_debug_missing")
+
+
 def test_too_many_workgroups_are_refused(tool: Tool, account: User) -> None:
     wgs = [f"01930001-0000-7000-8000-0000000001{index:02x}" for index in range(51)]
     argv = [arg for wg in wgs for arg in ("--release", wg)]

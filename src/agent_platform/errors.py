@@ -297,6 +297,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "A device stored a new version of the GitHub connection while the release was written; nothing was changed. "
         "Run the command again."
     ),
+    ("hub_refused", "dfx_debug_changed"): (
+        "A new version of the DFX debug sign-in was stored while the release was written; nothing was changed. Run "
+        "the command again."
+    ),
     ("not_found", "mode_or_task"): (
         "The task or the mode is not known: check the task ID with `task list --wg <wg_id>` and the mode's name with "
         "`modes list`."

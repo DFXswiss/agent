@@ -14,10 +14,11 @@
   `credentials release-dfx-debug --wg <wg>... | --none` changes only the release; it does the job of `mailbox release`
   for the one `dfx_debug` record of the user, which has no `--id` and no hub release mirror (ADR-110 section 2). The
   list shows the API URL and the released workgroups, never the address or the signature.
-- `credentials release-github --wg <wg>... | --none` (KONZEPT E-58, ADR-636): the release of the own GitHub connection
-  (the primary `github` record, `use.wgs`): only in these workgroups do the agents of the user's tasks act with it.
-  The record is opened (also when the device that made the connection wrote it), changed and sealed again as the user;
-  `github status` and the list show the released workgroups.
+- `credentials release-github --wg <wg>... | --none` (KONZEPT E-58, ADR-636): the same job for the own GitHub
+  connection (the primary `github` record, `use.wgs`): only in these workgroups do the agents of the user's tasks act
+  with it. Both commands are `release_record` for their kind: the record is opened (also when the device that made a
+  connection wrote it), changed and sealed again as the user, pinned to the version read; `github status` and the list
+  show the released workgroups.
 - `credentials delete --kind`: `DELETE /v1/me/credentials/{kind}` (`404` counts as done).
 - `credentials check --kind`: the device request `credential.check` (API key, subscription) or `mailbox.check`.
 - `github status|connect|disconnect`: the GitHub connection (the `github` record, written by the device that made the
@@ -70,7 +71,6 @@ from agent_platform.credentials import (
     PRINTABLE_RE,
     SOURCES,
     put_record,
-    read_record,
     revocable,
     valid_body,
     valid_dfx_debug,
@@ -277,58 +277,60 @@ def set_dfx_debug(account: Account, args: Any, text: str) -> dict[str, Any]:
     return {**result, "kind": DFX_DEBUG, "api_url": args.api_url.strip().rstrip("/"), "wgs": released}
 
 
-def release_dfx_debug(account: Account, args: Any) -> dict[str, Any]:
-    """`credentials release-dfx-debug`: release the stored debug sign-in to exactly these workgroups (`--none`:
-    to none); the record is opened, changed and sealed again, the sign-in itself is not asked for again."""
-    wgs = _releases(args.wg)
-    if args.none == bool(wgs):
-        raise PlatformError("invalid_argument", reason="wg")
-    _record, body = read_record(account, DFX_DEBUG)
-    if body is None or not valid_dfx_debug(body):
-        raise PlatformError("invalid_argument", reason="dfx_debug_missing")
-    body.pop("use", None)
-    if wgs:
-        body["use"] = {"wgs": wgs}
-    result = put_record(account, DFX_DEBUG, body)
-    body.clear()
-    return {**result, "kind": DFX_DEBUG, "wgs": wgs}
-
-
 GITHUB = "github"
 
 
-def release_github(account: Account, args: Any) -> dict[str, Any]:
-    """`credentials release-github`: release the own GitHub connection (the primary `github` record) to exactly these
-    workgroups (`--none`: to none), so the agents of the user's tasks there may act with it (KONZEPT E-58, ADR-636).
-    The record - written by the device that made the connection, or by the user's agent - is opened, its release
-    changed and sealed again as the user; the token is not asked for again. No connection is `not_found`
-    (`github_missing`, the next step connects it), a record that does not open `not_found` (`github_<its code>`); a
-    version written by a device meanwhile is never overwritten with the older body (`hub_refused`, `github_changed`:
-    run the command again)."""
+def _not_releasable(kind: str, code: str) -> PlatformError:
+    """The refusal of a release whose record is missing (`missing`) or does not open (its code), as each command
+    answered before it shared `release_record`: the debug sign-in `invalid_argument` `dfx_debug_missing`, the GitHub
+    connection `not_found` `github_missing` (the next step connects it) or `github_<its code>`."""
+    if kind == DFX_DEBUG:
+        return PlatformError("invalid_argument", reason="dfx_debug_missing")
+    return PlatformError("not_found", reason="github_missing" if code == "missing" else f"github_{code}")
+
+
+def release_record(account: Account, kind: str, args: Any) -> dict[str, Any]:
+    """The one job of `credentials release-dfx-debug` and `credentials release-github`: release the user's record of
+    `kind` - the debug sign-in (ADR-110 section 2) or the own GitHub connection, its primary record (KONZEPT E-58,
+    ADR-636) - to exactly these workgroups (`--none`: to none), so the agents of the user's tasks there may use it.
+    The record - also one the device that made a GitHub connection wrote - is opened, its release (`use.wgs`) changed
+    and sealed again as the user; the secret is not asked for again. A missing record or one that does not open is
+    refused (`_not_releasable`); a version written meanwhile (by a device or another tool) is never overwritten with
+    the older body (`hub_refused`, `<kind>_changed`: run the command again)."""
     wgs = _releases(args.wg)
     if args.none == bool(wgs):
         raise PlatformError("invalid_argument", reason="wg")
-    record = fetch_record(account, GITHUB)
-    if record is None:
-        raise PlatformError("not_found", reason="github_missing")
+    record = fetch_record(account, kind)
     try:
-        version, _header, body = opened_body(account, GITHUB, record)
+        if record is None:
+            raise Unverifiable("missing")
+        version, _header, body = opened_body(account, kind, record)
     except Unverifiable as error:
-        raise PlatformError("not_found", reason=f"github_{error.code}") from None
+        raise _not_releasable(kind, error.code) from None
 
     def unchanged(_body: Mapping[str, Any], stored: object, _current: Mapping[str, Any] | None) -> None:
         header = stored.get("header") if isinstance(stored, dict) else None
         if not isinstance(header, dict) or header.get("version") != version:
-            raise PlatformError("hub_refused", reason="github_changed")
+            raise PlatformError("hub_refused", reason=f"{kind}_changed")
 
     body.pop("use", None)
     if wgs:
         body["use"] = {"wgs": wgs}
     try:
-        result = put_record(account, GITHUB, body, unchanged)
+        result = put_record(account, kind, body, unchanged)
     finally:
         body.clear()
-    return {**result, "kind": GITHUB, "wgs": wgs}
+    return {**result, "kind": kind, "wgs": wgs}
+
+
+def release_dfx_debug(account: Account, args: Any) -> dict[str, Any]:
+    """`credentials release-dfx-debug` (`release_record` for the debug sign-in)."""
+    return release_record(account, DFX_DEBUG, args)
+
+
+def release_github(account: Account, args: Any) -> dict[str, Any]:
+    """`credentials release-github` (`release_record` for the own GitHub connection)."""
+    return release_record(account, GITHUB, args)
 
 
 # --- device flows ---
