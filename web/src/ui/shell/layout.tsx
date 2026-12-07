@@ -1,6 +1,6 @@
 // The app shell (registration point `src/ui/shell/layout.tsx`, export `Layout`, see `ui/router.tsx`): skip link,
 // header, navigation, the banners (connection, an orchestrator on another computer, session renewal, recovery
-// reminder), the screen and the footer.
+// reminder), the sub-navigation of the current page's category (`CategoryNav`, ADR-642), the screen and the footer.
 // Responsive layout of 06-web.md section 12.1: below `md` a bottom navigation (hidden while the on-screen keyboard is
 // open; the page is then padded by the keyboard's height so a composer can stay above it), from `md` a navigation row,
 // from `lg` a left sidebar. Routes that need an unlocked identity send a locked or anonymous browser to
@@ -27,6 +27,7 @@ import { BottomNav } from '../responsive/BottomNav';
 import { Footer } from '../responsive/Footer';
 import { useKeyboardInset } from '../responsive/keyboard';
 import { BlockedOrg } from './BlockedOrg';
+import { CategoryNav } from './CategoryNav';
 import { ConnectionBanner } from './ConnectionBanner';
 import { useAppEnv } from './context';
 import { loginTarget, needsUnlock } from './guard';
@@ -111,6 +112,7 @@ export function Layout() {
       <div className="flex flex-1 flex-col lg:flex-row">
         <Nav />
         <div id={CONTENT_ID} tabIndex={-1} className="min-w-0 flex-1 focus:outline-none">
+          {unlocked && block === null && <CategoryNav />}
           {block === null ? <Outlet /> : <BlockedOrg block={block} />}
         </div>
       </div>

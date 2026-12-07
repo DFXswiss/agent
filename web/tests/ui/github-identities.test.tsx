@@ -259,7 +259,9 @@ const companyPage = (t: CredWorld) => mount(t, companyRoutes as never, `/o/${t.o
 
 describe('company accounts', () => {
   it('is in the navigation and shows members the accounts without controls', async () => {
-    expect(nav).toEqual([{ id: 'github', order: 63, to: '/o/:org/github', labelKey: 'githubnav.nav' }]);
+    expect(nav).toEqual([
+      { id: 'github', order: 63, to: '/o/:org/github', labelKey: 'githubnav.nav', category: 'org' },
+    ]);
     const { t, hub } = await setup({ member: true });
     company(hub, COMPANY);
     hub.defaults = [{ scope: 'org', scope_id: t.org, identity_id: COMPANY, set_by: t.ada.id, set_at: TS }];

@@ -19,7 +19,7 @@ keys, their scope (§6) and the one main orchestrator stay. The changes per sect
 | Term | Meaning |
 |---|---|
 | Agent | A delegated access of one user, held by an AI agent on the user's computer, with its own key pair. |
-| Main orchestrator | ("Orchestrator" in the interface) a `confirmed` or `active` agent of a user. A user has any number of them at once, local and on the platform (E-61, ADR-432); a new pairing adds one and replaces none. |
+| Main orchestrator | ("Orchestrator" in the interface) a `confirmed` or `active` agent of a user. A user has any number of them at once, local and on the platform (E-62, ADR-432); a new pairing adds one and replaces none. |
 | Pairing | The agent's request to be connected; becomes the agent row once confirmed. Pairing ID = agent ID (UUIDv7, drawn by the agent). |
 | Label | `{"name","host"}` chosen by the agent (e.g. `Claude Code`, the computer's name); only sealed at the hub. |
 | Request message | The requester's optional personal message (rule E-28, KOR-64): the agent's in a pairing link (`t`), the inviter's in an org invitation package (`04-crypto.md` §4.6). Shown where the user approves, quoted as the requester's words, as plain text only. |

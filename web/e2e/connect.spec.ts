@@ -32,6 +32,7 @@ import { joinWithCode } from './helpers/members.ts';
 import { navigateInApp, onboard } from './helpers/onboard.ts';
 import { platformInvite } from './helpers/platform.ts';
 import { PageUser } from './helpers/user.ts';
+import { openPage } from './helpers/nav.ts';
 
 // at most 3 open pairings per source address (11-agent-access.md section 2): one test of this file at a time
 test.describe.configure({ mode: 'default' });
@@ -377,7 +378,7 @@ test('a member without admin right adds a second orchestrator next to the first 
   await addAuthenticator(page);
   const ada = await onboard(page, { origin, name: 'Ada Admin' });
   const admin = await PageUser.open(page, ada.recoveryCode);
-  await page.getByTestId('shell.nav.members').click();
+  await openPage(page, 'members');
   await page.getByTestId('members.invite.open').click();
   await page.getByTestId('members.invite.name').fill('Invited person');
   await page.getByTestId('members.invite.submit').click();

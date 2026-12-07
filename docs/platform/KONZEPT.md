@@ -799,7 +799,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Regel von [ADR-081](adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md) §6 im Hub (auf alle Abos
   erweitert), „frei“ gemeinsam für Seite, Karte und die Einstellungsabschnitte (ein Fenster mit vergangenem Reset
   gilt als frei). Die Zeile je Anbieter zeigt als „frei“ das Mittel dessen, was jedes Abo in seinem bindenden Fenster
-  noch frei hat (ein Abo mit vollem 5-Stunden-Fenster oder voller Woche zählt 0 %, 2026-11-27).
+  noch frei hat (ein Abo mit vollem 5-Stunden-Fenster oder voller Woche zählt 0 %, 2026-11-27). **Geändert durch
+  [E-61](#e-61)** (2026-12-04): Die Abos mit ihrem verbleibenden Kontingent stehen nur noch an einem Ort, der Seite
+  „Meine Abos“ (Kategorie „KI-Abos“); die Startseite zeigt statt der Karte den Link „Zu deinen KI-Abos“
+  ([ADR-642](adr/642-every-view-in-one-place.md) §3).
 
 <a id="e-31"></a>
 
@@ -816,7 +819,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** gebaut – [ADR-090](adr/090-every-subscription-logged-in-centrally.md) (KOR-69): mehrere
   Anmeldungen je Inhaber und Messung, Verwendung je Abo und Umzug von den Token-Dateien; die Ansicht in der
   Oberfläche: [ADR-091](adr/091-subscriptions-at-a-glance.md) (KOR-68); Anmeldung auf der Seite „Meine Abos“ („Abo
-  hinzufügen“, „Jetzt anmelden“) und Verwaltung im Abschnitt „Claude-Abos“ der Einstellungen.
+  hinzufügen“, „Jetzt anmelden“) und Verwaltung im Abschnitt „Claude-Abos“ der Einstellungen. **Geändert durch
+  [E-61](#e-61)** (2026-12-04): „Abo hinzufügen“ und die Verwaltung stehen auf der Seite „Abos verwalten“
+  (`/subscriptions/manage`) der Kategorie „KI-Abos“; „Meine Abos“ verlinkt dorthin und behält „Jetzt anmelden“ für ein
+  Abo, das eine Anmeldung braucht ([ADR-642](adr/642-every-view-in-one-place.md) §3, §6).
 
 <a id="e-32"></a>
 
@@ -1769,7 +1775,40 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 <a id="e-61"></a>
 
-### E-61 – Beliebig viele Orchestratoren je Person
+### E-61 – Jede Ansicht der Web-App gibt es genau einmal, an einem Ort; Seiten nach Kategorien und Unterkategorien
+
+- **Datum:** 2026-12-04
+- **Regel:** Harte Regel: Jede Ansicht einer Sache in der Web-App – eine Übersicht, eine Liste, eine Kennzahl, ein
+  Formular – gibt es genau einmal, an einem Ort. Wo jemand sie sonst erwarten würde, steht höchstens ein Link dorthin
+  („Zu deinen KI-Abos“), nie eine zweite Darstellung. Eine Seite zeigt nur, was zusammengehört; alles andere ist nach
+  Kategorien mit Unterkategorien geordnet (und, wo nötig, Unter-Unterkategorien). Die Aufräumarbeit ändert nur, was wo
+  und wie erreichbar ist (Navigation, Kategorien, Unterkategorien, Routen, Links), keine Funktion, kein Verhalten,
+  keine Daten, kein Design, keine Farben; alte Adressen führen an den neuen Ort. Die Regel gilt im Agent-Repository
+  allgemein: `REVIEW.md` macht ihren Bruch zum Review-Befund.
+- **Wortlaut:** „Die Web-Oberfläche von agent.dfx.sys gefällt mir überhaupt nicht. Es ist sehr viel zusammengewürfelt,
+  ganz viele Sachen stehen zusammen auf einer Webseite, die überhaupt nichts miteinander zu tun haben. Ich möchte, dass
+  du einen Task anlegst, der das komplett aufräumt. Also nur Dinge auf derselben Webseite darstellen, die wirklich auch
+  auf dieselbe Webseite gehören, sonst mit Subkategorien arbeiten. Also dass man halt eine Kategorie hat, /
+  Subkategorie oder nochmal Subkategorie geht auch. Und genau, und ich möchte, dass alles schön übersichtlich
+  dargestellt wird. Und ganz wichtig, es gibt eine harte Regel, grundsätzlich soll eine Sache immer nur einmal
+  dargestellt werden. Also eine Übersicht über bestimmte Dinge, zum Beispiel über Cloud-Abos oder so, es soll immer
+  alles nur einmal geben. Und man kann es vielleicht, wenn man es irgendwo erwarten würde, auch mal verlinken. Hey,
+  keine Ahnung, wo kann man auch mal einen Link machen, geh zu den geh zu deinen KI-Abos oder weiß Gott was. Aber
+  grundsätzlich, alles wird immer nur an einem Ort einmal dargestellt und nicht keine doppelten Sachen. Und das soll
+  auch als Regel im Agent-Repo generell erfasst werden. Genau, also keine Funktion verändern, nur die Darstellung
+  verändern, auch nicht das Design verändern, auch nicht die Farben oder so, sondern nur, was ist wo wie abgebildet.“
+- **Bezug:** verschärft die Regel vom 2026-12-02 „eine Darstellung je Information auf einer Seite“
+  ([spec/06-web.md §12.3b](spec/06-web.md#123b-one-presentation-per-piece-of-information)): nicht nur auf einer Seite,
+  sondern in der ganzen Web-App; deren Ausnahme „eine andere Seite darf dieselbe Information in ihrem Zusammenhang
+  zeigen (die Karte ‚Meine Abos‘ der Startseite und die Seite `/subscriptions`)“ entfällt. Ergänzt [E-30](#e-30) (die
+  Abos haben ihre eigene Seite): sie ist jetzt die Kategorie „KI-Abos“ und der einzige Ort der Abos.
+- **Umsetzung:** gebaut – [ADR-642](adr/642-every-view-in-one-place.md): der Navigationsbaum mit Kategorien und
+  Unterkategorien, jede verschobene oder entfernte Ansicht mit altem und neuem Ort, die Weiterleitungen der alten
+  Adressen und die Prüfung `web/tests/ui/one-place.test.tsx`.
+
+<a id="e-62"></a>
+
+### E-62 – Beliebig viele Orchestratoren je Person
 
 - **Datum:** 2026-12-02
 - **Regel:** Eine Person darf beliebig viele Orchestratoren gleichzeitig haben: lokale Agenten auf einem oder mehreren
@@ -1802,7 +1841,7 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 - **A2 – „Konflikte beheben“:** Der PR-Branch wird per Merge-Commit aktualisiert, nichts wird überschrieben
   ([Idee 41](#k-idee-41)). Rebase mit `--force-with-lease` nur nach ausdrücklichem Entscheid.
 <a id="a-3"></a>
-- **A3 – Agent des Nutzers:** beliebig viele Orchestratoren je Nutzer ([E-61](#e-61), vorher genau einer nach
+- **A3 – Agent des Nutzers:** beliebig viele Orchestratoren je Nutzer ([E-62](#e-62), vorher genau einer nach
   [Idee 34](#k-idee-34)); Koppeln und Widerrufen nur
   mit einer Passkey-Geste, soweit es um das Konto eines Menschen geht (ein Konto ohne Mensch regelt [E-27](#e-27));
   der Agent kann alles, was der Nutzer kann ([E-04](#e-04)), und hält dazu dessen Identität.
@@ -1956,7 +1995,7 @@ Stand 2026-12-04. Was hier steht, widerspricht dem gebauten Stand noch und wird 
 | [E-50](#e-50) ohne Zustimmung keine Zugangsdaten | teils – entschieden und gebaut für Plattform-Geräte: Die Zustimmungsregel von [ADR-060](adr/060-direct-admission-of-existing-accounts.md) Punkt 3 gilt nur noch für Geräte einer Organisation (eigene Hardware eines Kunden; Begründung [ADR-470](adr/470-platform-key.md)); Plattform-Geräte öffnen den `CK` jeder Person über den Plattform-Schlüssel, auch per `admit` Aufgenommener. Das wirkt, sobald ein Plattform-Gerät den `CK` der Person hält; sonst erst mit ADR-470 Schritt b (Browser bzw. Agent-Werkzeug der Person) | ADR-470 Schritt b |
 | [E-50](#e-50) Geheimnisse des Betreibers auf der Platte eines Geräts | Die Betreiber-Abos sind Token-Dateien (`OPERATOR_SUBSCRIPTION_DIR`, [ADR-052](adr/052-operator-subscriptions.md); der Umzug auf zentrale Anmeldungen, [ADR-090](adr/090-every-subscription-logged-in-centrally.md) §5, ist nicht abgeschlossen), das Betreiber-GitHub-Token ist eine Datei (`OPERATOR_GITHUB_TOKEN_FILE`, [ADR-053](adr/053-operator-github-account.md), [ADR-078](adr/078-github-identities.md) §7), die Schlüssel des Modell-Zugangs sind Dateien (`OPENROUTER_KEY_FILE`, `AGENT_RUNNER_OPENROUTER_MANAGEMENT_KEY_FILE`, [ADR-081](adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md); [spec/05-runner.md](spec/05-runner.md) §2). Jedes Plattform-Gerät braucht sie von Hand kopiert, und ein Prozess auf einem Rechner des Betreibers erneuert und kopiert die Abo-Dateien. Der Plattform-Schlüssel, unter dem sie zentral liegen werden, steht ([ADR-470](adr/470-platform-key.md)) | ADR-470 Schritt c |
 | [E-50](#e-50) Kopplung und Schlüssel eines lokalen Agenten | Die Kopplung und die privaten Schlüssel eines Agenten liegen nur auf seinem Rechner (`~/.agent-platform` oder Schlüsselbund, [spec/11-agent-access.md](spec/11-agent-access.md) §8.1). Ein anderer Rechner oder ein neuer Agent beginnt ohne sie und muss neu gekoppelt werden; bei einem Widerruf löscht das Werkzeug sie | Entscheid des Owners (eigener Schlüssel je Agent oder zentral), dann Paket |
-| [E-50](#e-50), [E-61](#e-61) Konten der Organisation hängen am eintragenden Agenten | Ein Firmen-Datensatz (GitHub-Konto mit Signierschlüssel; seit [ADR-681](adr/681-github-app-company-identity.md) die GitHub App der Organisation mit ihrem privaten Schlüssel) gilt nur, solange sein Verfasser ein aktiver Admin oder ein nicht widerrufener Agent eines aktiven Admins ist ([spec/04-crypto.md](spec/04-crypto.md) §4.4, [ADR-078](adr/078-github-identities.md), `src/agent_runner/credentials/identities.py` `_author_key`). Eine neue Kopplung ersetzt seit [ADR-432](adr/432-any-number-of-orchestrators.md) keinen Agenten mehr; ungültig wird ein solcher Datensatz nur noch durch den ausdrücklichen Widerruf seines Verfassers (oder dessen Austritt), und Web und Werkzeug nennen ihn dann „nicht prüfbar“ mit dem einen Schritt zur Behebung | Ersetzen behoben ([ADR-432](adr/432-any-number-of-orchestrators.md)); Datensätze, die den Widerruf ihres Verfassers überdauern: Paket noch nicht vergeben |
+| [E-50](#e-50), [E-62](#e-62) Konten der Organisation hängen am eintragenden Agenten | Ein Firmen-Datensatz (GitHub-Konto mit Signierschlüssel; seit [ADR-681](adr/681-github-app-company-identity.md) die GitHub App der Organisation mit ihrem privaten Schlüssel) gilt nur, solange sein Verfasser ein aktiver Admin oder ein nicht widerrufener Agent eines aktiven Admins ist ([spec/04-crypto.md](spec/04-crypto.md) §4.4, [ADR-078](adr/078-github-identities.md), `src/agent_runner/credentials/identities.py` `_author_key`). Eine neue Kopplung ersetzt seit [ADR-432](adr/432-any-number-of-orchestrators.md) keinen Agenten mehr; ungültig wird ein solcher Datensatz nur noch durch den ausdrücklichen Widerruf seines Verfassers (oder dessen Austritt), und Web und Werkzeug nennen ihn dann „nicht prüfbar“ mit dem einen Schritt zur Behebung | Ersetzen behoben ([ADR-432](adr/432-any-number-of-orchestrators.md)); Datensätze, die den Widerruf ihres Verfassers überdauern: Paket noch nicht vergeben |
 | [E-55](#e-55) Ein Kontomodell | Nur der Passkey meldet im Browser an, ein Passkey ohne PRF wird abgewiesen ([E-12](#e-12)); es gibt weder E-Mail noch Passwort; ein Schlüssel meldet nur über das Agenten-Werkzeug an; ob ein Konto einen aktiven Passkey hat, unterscheidet heute Konten von Menschen und Konten eines Agenten allein (Wiederherstellung zu einem neuen Agenten, Ersetzen des Hauptorchestrators, alte Bestätigungsform; [ADR-071](adr/071-agent-own-account.md) §4, [ADR-082](adr/082-agent-own-identity.md) §9.10) | AUTH-02 … AUTH-08 ([ADR-563](adr/563-one-account-model.md) §16) |
 | [E-58](#e-58) Berechnungen im Client | Der Web-Client und das Agentenwerkzeug berechnen noch fachliche Grössen, Zustände und Regeln selbst aus Rohwerten des Hubs (Liste mit Stellen und Zielfeldern in [frontend-logic-inventory.md](frontend-logic-inventory.md)); Spezifikationstexte, die eine solche Berechnung im Browser beschreiben (etwa [spec/03-api.md](spec/03-api.md) und [spec/06-web.md](spec/06-web.md) zu „netto frei“, [ADR-091](adr/091-subscriptions-at-a-glance.md) §3b/§3c), gelten bis zu ihrem Umzug | Die Pull Requests je Bereich in frontend-logic-inventory.md |
 | Ideen 27–47, §16 | Stand je Idee in [spec/01-requirements.md](spec/01-requirements.md) Block R-16 | dort genannt |

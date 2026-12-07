@@ -39,5 +39,19 @@
   "offline.announce": "Sie sind offline",
   "remote-agent": "Einer deiner Orchestratoren läuft auf einem anderen Computer ({host}), verbunden {time}.",
   "remote-agent.unknown-host": "unbekannter Computer",
-  "remote-agent.disconnect": "Trennen"
+  "remote-agent.disconnect": "Trennen",
+  "category.work": "Tasks",
+  "category.ai": "KI-Abos",
+  "category.org": "Organisation",
+  "category.watch": "Überwachung",
+  "category.account": "Konto",
+  "page.tasks": "Alle Tasks",
+  "page.subscriptions": "Übersicht",
+  "page.usage": "Wer hat wie viel genutzt",
+  "page.manage": "Abos verwalten",
+  "page.access": "Modellzugang",
+  "page.account": "Konto und Sicherheit",
+  "page.preferences": "Präferenzen",
+  "page.connections": "Verbindungen",
+  "link.subscriptions": "Zu deinen KI-Abos"
 }
