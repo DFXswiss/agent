@@ -2,9 +2,11 @@
 // session's device played by the device double: opening the menu entry creates it in the private organization on first
 // use, the session starts, the device registers its keys and the page approves them in the background (no dialog, no
 // passkey gesture), hands over and waits for the claim, then opens the orchestrator's task (Claude Code view); opening
-// the menu entry again opens the same task without a new pairing; a pause of the session keeps the orchestrator; the hub
-// refuses a second one; closing its task keeps it the same one, and the next opening reopens it; the task's profile
-// `orchestrator` withholds the development types and can never be changed; a failed read offers "Try again".
+// the menu entry again opens the same task without a new pairing; a pause of the session keeps the orchestrator;
+// closing its task keeps it the same one, and the next opening reopens it; the task's profile `orchestrator` withholds
+// the development types and can never be changed; a failed read offers "Try again". (The hub's refusal of a second one
+// is tested in tests/platform/hub/agents/test_hosted.py and against the real hub in
+// tests/platform/tool/realhub/test_hosted_realhub.py: the page offers no way to create one.)
 import type { Page } from '@playwright/test';
 import { expect, test } from '../fixtures/test.ts';
 import { TestAgent } from '../helpers/agent.ts';
@@ -64,7 +66,7 @@ async function openFromMenu(page: Page): Promise<void> {
   await page.getByTestId('shell.nav.orchestrator').click();
 }
 
-test('the menu entry always opens the same hosted orchestrator, created on first use; a second one is refused', async ({
+test('the menu entry always opens the same hosted orchestrator, created on first use and reopened after a close', async ({
   page,
   baseURL,
 }) => {

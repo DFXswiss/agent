@@ -78,7 +78,8 @@ developing itself.
 `paused`, `connecting`, `running`), the `step` of a start (the session state), `since` when (the watchdog's
 `SINCE_SQL`), the `reason` (the failure reason, the pause reason or the task's waiting reason), `until` (when a
 model-quota pause ends by itself), `prompt_waiting` (a prompt already waits undelivered for the session) and
-`resumable` (a prompt of the user continues it now: an ended one, or a paused one unless only new credit ends the pause
+`resumable` (a prompt of the user continues it now: an ended one, a closed one - the prompt reopens its task, ADR-763
+§5 -, or a paused one unless only new credit ends the pause
 or its quota is still used up - and never while a prompt already waits, so no page, tab or click sends a second one).
 A quota pause whose `until` has passed, or that the runner reported ended, is resumable: an idle session paused for
 quota stays suspended until its next prompt (`agent_runner.model.fallback`), and the runner delivers that prompt once

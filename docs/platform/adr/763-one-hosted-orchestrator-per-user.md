@@ -73,7 +73,8 @@ prompt on a closed task reopens it) - the same task, its chat and its title. The
 its session is the task page's "Stop" or "Close".
 
 This replaces ADR-432 §7 "Closing one is closing its task ... The closed task keeps its row and leaves the list" and
-ADR-320 §1a's "`closed`: its task is closed; the page sets up a new one".
+the rule of `agent_hub.agents.hosted.status` before this decision ("`closed`: its task is closed; the page sets up a
+new one"); ADR-320 §1a now counts a closed one as `resumable`.
 
 ## Consequences
 - Hub: `agents/hosted.py` (`check_new`, `mark` with number 1, `view` of the one, `status` of a closed one resumable).
