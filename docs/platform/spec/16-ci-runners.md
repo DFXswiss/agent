@@ -1448,8 +1448,9 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    longer lists it. Each lost send restarts its clock: only a device state received an hour after the last lost send
    (the hub's `checks.KEEP`, the shortest time a booking stays listed) that does not list it drops it, never the clock
    alone, and its size then no longer fits. One listed open whose key the controller no longer asks for ten minutes
-   is cancelled `superseded` (no controller `cancel` can reach a check the source refused). Else the source gives it up only when the hub refuses the repeat with a `4xx` (the handover is then cancelled at the
-   hub) or answers it with `target: null`. The kept handover lives in the runner's memory only: after a restart of the
+   is cancelled `superseded` (no controller `cancel` can reach a check the source refused). Else the source gives it
+   up only when the hub refuses the repeat with a `4xx` (the handover is then cancelled at the hub) or answers it with
+   `target: null`. The kept handover lives in the runner's memory only: after a restart of the
    runner a lost answer can let the check run twice (as D-14). Without a device with room (`target: null`) the check
    stays queued in the controller (`handover_deferred`); so does a check whose owner is a session of another device (not in the
    runner's `runner.session`; the hub's pull links, §18.6) or that the room request refuses with `403`: it is never
