@@ -22,7 +22,9 @@
   -> the type's code, `410` (the repository's issues are disabled, KOR-25) -> `not_found` with `ISSUES_DISABLED`,
   retryable errors (network, `5xx`, `429`, secondary and primary rate limits) -> `upstream_error` with `retryable`
   and `retry_after`, a `403` that names an organisation requiring SSO authorisation of the token -> `upstream_error`
-  with `SSO_REQUIRED` (GitHub's authorisation URL is never passed on), anything else -> `upstream_error`.
+  with `SSO_REQUIRED` (GitHub's authorisation URL is never passed on), a write the client refused for a vendor or
+  model name of AI (`client.TextRefused`, ADR-657) -> `params_invalid` with the place and the fix, anything else ->
+  `upstream_error`.
 - validators of the GitHub answer fields a result carries (`contracts/ops/objects.json`): an answer that does not fit
   the result contract is `upstream_error`, never passed on.
 """
@@ -37,7 +39,7 @@ from typing import Any
 from agent_runner.credentials import acting, identities
 from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused
 from agent_runner.github import app, gitobj, reach
-from agent_runner.github.client import TOKEN_RE, GitHubClient, GitHubError, settings_for
+from agent_runner.github.client import TOKEN_RE, GitHubClient, GitHubError, TextRefused, settings_for
 from agent_runner.operations.extensions import CheckFailed, OperationContext, OperationFailed
 from agent_runner.operations.records import Operation
 from agent_runner.orgs.db import session
@@ -255,6 +257,12 @@ def data_client(
 
 
 def failure(error: GitHubError, *, not_found: str = "not_found") -> OperationFailed:
+    if isinstance(error, TextRefused):  # refused before it was sent (ADR-657): the session corrects its text
+        return OperationFailed("params_invalid", message=error.refusal)
+    return _github_failure(error, not_found=not_found)
+
+
+def _github_failure(error: GitHubError, *, not_found: str) -> OperationFailed:
     if error.kind == "unauthorized":
         return OperationFailed("github_not_connected", message=NOT_CONNECTED)
     if error.kind == "not_found":
