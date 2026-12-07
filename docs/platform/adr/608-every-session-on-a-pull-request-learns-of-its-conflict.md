@@ -64,11 +64,13 @@ that task is not started again for it; the task that holds the link is told as a
 ### 2. The device reads and tells (`agent_runner.github.watch`, in the keeper's tick before the keeper)
 
 Each tick (`keeper.TICK_S`, 120 s) the device reads each assigned pull request (`GET /pulls/{n}`, `304` while
-unchanged, under the keeper's quota rules of HOT-52) and, for a conflict, its base tip, with the identity of the person of the
-session's last turn while that person still writes in the workgroup (`acting.still_acting`), else of the person sealed
+unchanged, under the keeper's quota rules of HOT-52) and, for a conflict, its base tip, acting for the person of the
+session's last turn while that person still writes in the workgroup (`acting.still_acting`), else for the person sealed
 into a notice the hub relays for the link while that person does (a session the hub started has no turn of its own
-until it takes a prompt) - never the task's owner as such, because a personal connection is used only for the person a turn acts
-for (HOT-14, ADR-070); neither: nothing is read and the link is reported `checking`. A company App
+until it takes a prompt) - never for the task's owner as such, because a read needs a person a turn acts
+for (HOT-14, ADR-070); neither: nothing is read and the link is reported `checking`. The identity the read opens is
+the one the task's operations use: since ADR-628 one of the task or of its owner, and only while the owner still
+writes in the workgroup (`keeper.owner_writes`, as the keeper's round; else nothing is read either). A company App
 identity gets a token for exactly that repository with `contents: read` (ADR-681). GitHub's `mergeable` false or
 `dirty` is a conflict; its opaque key is an HMAC over base tip, head and tag under a key of the workgroup used for
 nothing else (04-crypto.md section 4.11b); `merged` and `closed` are reported too. A new conflict - a base tip without a keeper row, or a new head whose conflicting files differ or are not named (a fork's, or not computed here) - gets a

@@ -25,10 +25,11 @@ differently on the same tip was never told.
    the keeper's candidate: the keeper would merge into a branch of a pull request that belongs to another task). It
    is never reported to the hub and never sealed for it (the hub keeps state and notices per link of a task, and this
    task has none); a failed session of such a task is not started again for it.
-2. **State**: per link, with the identity the task's operations use (as the keeper, `keeper._client_data`) for the
+2. **State**: per link, with the identity the task's operations use (as the keeper, `keeper._client_data`: one of the
+   task or of its owner, ADR-628, while the owner still writes in the workgroup, else `owner_gone`), acting for the
    person of the session's last turn while that person still writes in the workgroup (`acting.still_acting`), else for
-   the person sealed into a notice the hub relays for the link while that person does (`_reader`; never the task's
-   owner as such, HOT-14; neither: `actor_gone`, no connection is used), scoped to the
+   the person sealed into a notice the hub relays for the link while that person does (`_reader`; a read needs such a
+   person, the owner as such is none, HOT-14; neither: `actor_gone`, no connection is used), scoped to the
    repository with `contents: read` (`ops.on_repo`, a company App's token, ADR-681): one read of the pull request
    (`GET /pulls/{n}`, answered `304` while unchanged) and, for a conflict, of its base tip: `merged` or `closed` when
    it ended,
@@ -626,10 +627,10 @@ async def _actor(env: SessionEnv, session_id: str) -> str | None:
 
 
 async def _reader(env: SessionEnv, session: LocalSession, relay_actor: str | None = None) -> str | None:
-    """The person whose GitHub identity reads the pull request (step 2): the person of the last turn (`_actor`), else
-    the person sealed into a notice the hub relays for the link (the person a session the hub started acts for) while
-    that person still writes in the workgroup; None when neither may act. Never the task's owner as such: a personal
-    connection is used only for the person a turn acts for (HOT-14, ADR-070)."""
+    """The person the read of the pull request acts for (step 2): the person of the last turn (`_actor`), else the
+    person sealed into a notice the hub relays for the link (the person a session the hub started acts for) while
+    that person still writes in the workgroup; None when neither may act. Never the task's owner as such: a read
+    needs a person a turn acts for (HOT-14, ADR-070); the identity it opens is the task's or its owner's (ADR-628)."""
     found = await _actor(env, session.id)
     if found is not None or relay_actor is None:
         return found
@@ -934,14 +935,18 @@ async def _scope(
 ) -> tuple[LocalSession, Any, Any, Any] | None:
     """The link's session, the operation scoped to its repository, the identity's data and the workgroup's settings
     (step 2); None for a session this device does not hold or a repository outside the workgroup's list;
-    `Skip("actor_gone")` when nobody may act in the session's workgroup (no connection is used)."""
+    `Skip("actor_gone")` when nobody may act in the session's workgroup and `Skip("owner_gone")` when the task owner,
+    whose identities the read uses (ADR-628), no longer writes there, as the keeper's round (no connection is used)."""
     async with env.transaction() as conn:
         session = await records.get(conn, link.session_id)
+        owner_acts = session is not None and await keeper.owner_writes(env.context, conn, session)
     if session is None:
         return None
     reader = await _reader(env, session, relay_actor)
     if reader is None:
         raise keeper.Skip("actor_gone")
+    if not owner_acts:
+        raise keeper.Skip("owner_gone")
     operation, data, settings = await keeper._client_data(env, session, reader)
     if not settings.allows(link.repo):
         return None

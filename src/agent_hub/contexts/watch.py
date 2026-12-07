@@ -541,7 +541,8 @@ def watches(
     behind (a `clean` of a merged pull request). `current` is the hub's decision, on its own clock, whether the state
     may be shown as it is (KONZEPT E-58: a client computes no state rule): `merged` always (it never changes), `clean`,
     `conflict` and `closed` while the report that read them is at most `CURRENT_S` old, `checking` never (it is no
-    state yet); a client reads a state that is not current fresh through a device."""
+    state yet); a client reads a state that is not current fresh through a device - except that of a link with an
+    outcome, which the link row carries itself and no client reads (contracts/changes/PR-LINKS.md)."""
     if not links:
         return {}
     rows = connection.execute(

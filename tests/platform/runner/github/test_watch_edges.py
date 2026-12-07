@@ -146,8 +146,9 @@ def test_the_person_acted_for_is_checked_again(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Defect 2 of review 1 (and conformity 3/5): a person who no longer writes in the workgroup is never read for
-    and never acted for - the notice's turn acts for nobody -; then the person sealed into a notice the hub relays for
-    the link reads while that person writes in the workgroup, never the task's owner as such (HOT-14)."""
+    and never acted for - the notice's turn acts for nobody -; then the read acts for the person sealed into a notice
+    the hub relays for the link while that person writes in the workgroup, never for the task's owner as such
+    (HOT-14); the identity it opens is the task owner's (ADR-628): nothing is read once the owner no longer writes."""
     github = start_github(world=world())
     hub = Hub()
     with_hub(monkeypatch, hub)
@@ -179,8 +180,8 @@ def test_the_person_acted_for_is_checked_again(
         async with r.ok.env.pool.connection() as conn:
             session = await records.get(conn, sid)
         assert session is not None
-        # the turn's person no longer writes: the person sealed into a relayed notice reads (defect 2 of round 9),
-        # never the task's owner as such (HOT-14: the owner writes, the owner is not the person of a turn)
+        # the turn's person no longer writes: the read acts for the person sealed into a relayed notice (defect 2 of
+        # round 9), never for the task's owner as such (HOT-14: the owner writes, the owner is not the person of a turn)
         owner = "01930005-0000-7000-8000-0000000000ee"
         session = dataclasses.replace(session, owner_id=owner)
         relay = "01930005-0000-7000-8000-0000000000ab"
@@ -192,6 +193,14 @@ def test_the_person_acted_for_is_checked_again(
         assert await watch._reader(r.ok.kit.session_env, session) is None
         assert await watch._reader(r.ok.kit.session_env, session, relay) == relay
         monkeypatch.setattr(acting, "still_acting", real)
+
+        # the task owner, whose identities the read uses (ADR-628), no longer writes in the workgroup: no read
+        async def gone(*_args: Any) -> bool:
+            return False
+
+        monkeypatch.setattr(keeper, "owner_writes", gone)
+        with pytest.raises(keeper.Skip, match="owner_gone"):
+            await watch._link_round(deliverer, link)
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
