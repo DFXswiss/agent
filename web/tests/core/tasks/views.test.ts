@@ -556,7 +556,8 @@ describe('loading, saving and deleting', () => {
       expect(await rejects(() => saveView(t.context, t.org, view as ViewBody))).toBe('range_invalid');
     }
     expect(t.client.of('POST /v1/events')).toHaveLength(2);
-    // the grouping with its collapsed groups (contract keys, each once, at most COLLAPSED_MAX = 200)
+    // the grouping with its collapsed groups (contract keys, each once, at most COLLAPSED_MAX = 200): the screen never
+    // collapses more (`toggleCollapsed` refuses), so only a body beyond the contract is cut here
     const many = Array.from(
       { length: COLLAPSED_MAX + 5 },
       (_, index) => `0190f000-0000-7000-8000-${index.toString(16).padStart(12, '0')}`,
@@ -703,5 +704,14 @@ describe('loading, saving and deleting', () => {
     ]);
     expect(await rejects(() => changeView(t.context, t.org, V1, (view) => view))).toBe('view_locked');
     expect(t.client.of('POST /v1/events')).toHaveLength(0);
+  });
+});
+
+describe('view names beyond U+FFFF', () => {
+  it('counts code points: 100 astral characters are a name, 101 are not', () => {
+    const smile = '\u{1F600}';
+    expect(VIEW_NAME_MAX).toBe(100);
+    expect(viewName(smile.repeat(100))).toBe(smile.repeat(100));
+    expect(viewName(smile.repeat(101))).toBeNull();
   });
 });

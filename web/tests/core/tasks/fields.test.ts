@@ -51,6 +51,7 @@ import {
   selectFieldDefs,
   selectTaskFields,
   type TaskFieldSet,
+  TEXT_MAX,
   TOPIC_OPTIONS_MAX,
   uniqueText,
   valueFits,
@@ -1590,5 +1591,22 @@ describe('findHolders', () => {
       ]),
     ]).toEqual(['t1', 't2', 't3', 't8']);
     expect(duplicateTasks([]).size).toBe(0);
+  });
+});
+
+describe('limits beyond U+FFFF', () => {
+  const smile = '\u{1F600}';
+
+  it('counts code points in a field name and an option label (60)', () => {
+    expect(checkDefs([{ ...BOOL, name: smile.repeat(60) }])[0]!.name).toBe(smile.repeat(60));
+    expect(() => checkDefs([{ ...BOOL, name: smile.repeat(61) }])).toThrow();
+    const label = (text: string) => [{ ...SINGLE, options: [{ id: id('a'), label: text }] }];
+    expect(checkDefs(label(smile.repeat(60)))[0]!.options![0]!.label).toBe(smile.repeat(60));
+    expect(() => checkDefs(label(smile.repeat(61)))).toThrow();
+  });
+
+  it('counts code points in a text value (TEXT_MAX)', () => {
+    expect(valueFits(TEXT, smile.repeat(TEXT_MAX))).toBe(true);
+    expect(valueFits(TEXT, smile.repeat(TEXT_MAX + 1))).toBe(false);
   });
 });

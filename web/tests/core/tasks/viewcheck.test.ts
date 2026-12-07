@@ -147,3 +147,15 @@ describe('the body of a saved view', () => {
     expect(isViewColumn(1)).toBe(false);
   });
 });
+
+describe('limits beyond U+FFFF', () => {
+  it('counts code points in the name (100), a column title (60) and the search (200)', () => {
+    const smile = '\u{1F600}';
+    expect(problem({ name: smile.repeat(100) })).toBeNull();
+    expect(problem({ name: smile.repeat(101) })).toBe('name');
+    expect(problem({ titles: { title: smile.repeat(60) } })).toBeNull();
+    expect(problem({ titles: { title: smile.repeat(61) } })).toBe('titles');
+    expect(filterProblem({ search: smile.repeat(200) })).toBeNull();
+    expect(filterProblem({ search: smile.repeat(201) })).toBe('filters.search');
+  });
+});

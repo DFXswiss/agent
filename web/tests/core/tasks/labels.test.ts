@@ -200,3 +200,11 @@ describe('labels', () => {
     expect(await opened(t, 1)).toEqual({ name: 'Defect', color: 'blue' });
   });
 });
+
+describe('label names beyond U+FFFF', () => {
+  it('counts code points: 50 astral characters are a name, 51 are not', () => {
+    const smile = '\u{1F600}';
+    expect(labelName(smile.repeat(50))).toBe(smile.repeat(50));
+    expect(labelName(smile.repeat(51))).toBeNull();
+  });
+});

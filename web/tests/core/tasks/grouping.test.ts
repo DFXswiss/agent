@@ -61,7 +61,7 @@ describe('groupings', () => {
     expect(COLLAPSED_MAX).toBe(200);
   });
 
-  it('keeps the collapsed groups of a view: contract keys only, each once, at most COLLAPSED_MAX', () => {
+  it('keeps the collapsed groups of a view: contract keys only, each once; beyond COLLAPSED_MAX only a view of another client is cut (the screen refuses the collapse, toggleCollapsed)', () => {
     expect(collapsedKeys(['todo', 'gone', 5, 'todo', NO_VALUE, PERSON])).toEqual(['todo', NO_VALUE, PERSON]);
     const many = Array.from({ length: COLLAPSED_MAX + 5 }, (_, index) => uuid(index));
     expect(collapsedKeys(many)).toEqual(many.slice(0, COLLAPSED_MAX));
