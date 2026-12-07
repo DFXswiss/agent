@@ -114,6 +114,12 @@ def test_every_link_of_an_open_task_goes_to_the_device_of_its_newest_main_sessio
     assert [entry["tag"] for entry in watched(checkpoints)["items"]] == [person, TAG]
     assert report(checkpoints, item("clean", tag=person))[0] == 200
     assert [entry["tag"] for entry in watched(checkpoints)["items"]] == [TAG, person]
+    # a link the device could not read (`checking`) goes behind the others but keeps the time its state was read, so
+    # `pr list` does not take an old state for a recent one (defect 2 of review 1 round 4)
+    read = {entry["tag"]: entry["watch"]["checked_at"] for entry in links(checkpoints)}
+    assert report(checkpoints, item("checking"))[0] == 200
+    assert [entry["tag"] for entry in watched(checkpoints)["items"]] == [person, TAG]
+    assert {entry["tag"]: entry["watch"]["checked_at"] for entry in links(checkpoints)} == read
 
 
 def test_closed_tasks_ended_pull_requests_and_links_without_a_body_are_not_watched(checkpoints: Checkpoints) -> None:
@@ -319,11 +325,19 @@ def test_a_start_is_decided_again_under_the_task_lock(checkpoints: Checkpoints) 
     desk = checkpoints.outbox.desk
     task, session = scene(checkpoints)
     hub = desk.hub
-    with hub.pool.connection() as connection, connection.transaction():
-        found = watch._wake(
-            connection, UUID(task), UUID(session), now=hub.clock(), online_seconds=60, effects=Effects()
-        )
-    assert found == "waits"  # the session works
+
+    def wake(session_id: str) -> str:
+        with hub.pool.connection() as connection, connection.transaction():
+            return watch._wake(
+                connection, UUID(task), UUID(session_id), now=hub.clock(), online_seconds=60, effects=Effects()
+            )
+
+    assert wake(session) == "waits"  # the session lives (it works again)
+    failed(checkpoints, session, "guest_unreachable")
+    assert wake("01930033-0000-7000-8000-0000000000ee") == "waits"  # a report of a session that is not the newest
+    closed = checkpoints.scene.writer.browser.post(f"/v1/tasks/{task}/close", json={})
+    assert closed.status_code == 200, closed.text
+    assert wake(session) == "waits"  # the task was closed meanwhile
     assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(1,)]
 
 

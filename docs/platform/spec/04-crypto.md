@@ -90,6 +90,8 @@ their vectors: [key model](../key-model.md)** (§11).
 | `k_frame` **(new, KOR-44)** | `HKDF(ikm=WK_e, salt=frame.salt (32 B random per frame), info=P‖"browser-frame\0"‖browser_id)`: the key of one live frame of a browser session (§4.13) |
 | `k_log` **(new, KOR-43)** | `HKDF(ikm=WK_e, salt=manifest.salt (32 B random per object), info=P‖"run-log\0"‖object_id)`: the key of one log of a test run or work VM job (§4.12) |
 | `k_body` **(new, KOR-48)** | `HKDF(ikm=WK_e, info=P‖"pr-link-body")`: the AES-256-GCM key of sealed pull-request link bodies (§4.11a) |
+| `k_conflict` **(new, ADR-608)** | `HKDF(ikm=WK_e, info=P‖"pr-notice-key")`: the HMAC key of the conflict key of a linked pull request (§4.11b) |
+| `k_notice` **(new, ADR-608)** | `HKDF(ikm=WK_e, info=P‖"pr-notice-body")`: the AES-256-GCM key of a sealed conflict notice (§4.11b) |
 | `k_att` **(new, ATT-01)** | `HKDF(ikm=WK_e, salt=salt (32 B random per object), info=P‖"attachment\0"‖object_id)`: the key of one attachment of a prompt (§4.14) |
 | storage key **(new)** | `HKDF(ikm=device_sig_seed, info=P‖"runner-storage")` |
 | `PK_e` **(new, ADR-470)** | `HKDF(ikm=root_seed, info=P‖"platform-key\0"‖ascii(e))`: the platform key of epoch e, derived by the operator CLI from the 32-byte Ed25519 seed of the platform root |

@@ -4,9 +4,11 @@
 --
 -- The hub still cannot read the index: a row names its link only by `(wg_id, epoch, tag)` of `hub.pr_link`.
 -- `pr_link_watch` is what the device of the task's newest main session last read at GitHub: `state` (`clean`,
--- `conflict`, `checking` while GitHub has not computed it, or `merged`/`closed` once it ended), `conflict_key` (an opaque HMAC under a key of the
--- workgroup over the base tip and the head of a conflict, never the SHAs themselves; equal keys are the same
--- conflict), `checked_at` (the hub's time of the newest report), `conflict_since` (the hub's time the current conflict
+-- `conflict`, `checking` while GitHub has not computed it or the device could not read the link, or `merged`/`closed`
+-- once it ended), `conflict_key` (an opaque HMAC under a key of the workgroup over the base tip, the head and the
+-- link's tag of a conflict, never the SHAs themselves; equal keys are the same conflict), `checked_at` (the hub's time of the newest report that read the pull request), `polled_at` (the hub's time
+-- of the newest report at all, also of a `checking` one that read nothing new; it orders the assignment, so a link that
+-- cannot be read does not stay first), `conflict_since` (the hub's time the current conflict
 -- was first reported) and `told_key`/`told_at`/`told_session_id`: the conflict a session of the task was told of, when
 -- and which session. `pr_link_notice` holds at most one conflict notice per link that waits for a session: the text
 -- and the person it acts for, sealed by the device under a key of the workgroup and bound to the link and the task
@@ -21,6 +23,7 @@ CREATE TABLE hub.pr_link_watch (
   state           text        NOT NULL CHECK (state IN ('clean', 'conflict', 'checking', 'merged', 'closed')),
   conflict_key    text        NULL CHECK (length(conflict_key) = 43 AND conflict_key ~ '^[A-Za-z0-9_-]*[AEIMQUYcgkosw048]$'),
   checked_at      timestamptz NOT NULL,
+  polled_at       timestamptz NOT NULL,
   conflict_since  timestamptz NULL,
   told_key        text        NULL CHECK (length(told_key) = 43 AND told_key ~ '^[A-Za-z0-9_-]*[AEIMQUYcgkosw048]$'),
   told_at         timestamptz NULL,

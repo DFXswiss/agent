@@ -46,7 +46,7 @@ of an open task in a workgroup it serves, whose task's **newest main session** i
 device holds the session's records, the person of its last turn and the workgroup key: it can open the link and read the
 pull request with the identity the task's operations use (ADR-078). When the task gets a new main session on another
 device, the next read assigns the link there. The hub stays blind: links are opened on the device. A merged pull
-request is no longer assigned; the least recently checked links come first (at most 500 per read).
+request is no longer assigned; the least recently reported links come first (`polled_at`, at most 500 per read).
 
 A link belongs to one task (the first; ADR-084 §1, CI-02). A task that continues a pull request another task opened
 has no link of its own: its device also watches every pull request the task's live newest main session brought its
@@ -87,10 +87,12 @@ never by the keeper, which must not merge into a branch of another task's pull r
 same time, at most eight at once (`PARALLEL`), so one tick of many links costs `ceil(links / 8)` rounds. A notice acts
 for the person of the session's last turn, else for the person sealed into a notice the hub relays for the link (a
 session the hub started has no turn yet), also when the conflict changed since. A link the device could not read or
-open this round is reported `checking`, which keeps the stored state and only renews `checked_at`, so such links go
-behind the others and never hold the head of every assignment of at most 500. Every state goes
-to the hub (`POST /v1/device/pr-watch`) with the session told, if any; `checking` changes nothing at the hub but the
-time of the check.
+open this round is reported `checking`. Every state goes to the hub (`POST /v1/device/pr-watch`) with the session
+told, if any. The hub keeps two times per link: `checked_at`, the newest report that read the pull request (shown,
+and what `pr list` ages a stored state by), and `polled_at`, the newest report at all (internal, the order of the
+assignment). `checking` changes nothing at the hub but `polled_at`: a link that cannot be read keeps the time its
+state was read, so `pr list` reads it fresh after 15 minutes, and it goes behind the others, so such links never hold
+the head of every assignment of at most 500.
 
 ### 3. A conflict without a live session (`hub.pr_link_notice`)
 
@@ -102,7 +104,8 @@ prompt wait for a person) and only while HOT-51 has not given up on the task (`r
 stays `failed` for a person's "Retry"), and not when that session was itself started for a notice (no restart loop),
 starts a new main session like a follow-up, first transition `requested` with the reason `platform_branch`. The
 device it is placed on gets the notice in `notices` of its next read and hands it over as a platform prompt (sender
-line `speaker.PLATFORM_BRANCH`) acting for the person sealed into it (re-checked) - the hub never chooses who a session
+line `speaker.PLATFORM_BRANCH`) acting for the person of the session's last turn, else for the person sealed into it
+(re-checked) - the hub never chooses who a session
 acts for. The device hands it over in the round of its link and only while that round reads the same conflict, instead
 of a notice of its own: a conflict is told once, and a resolved or replaced one is never told late. The hub hands out a
 kept notice only while the link's stored state is the conflict it names. A notice that cannot be delivered now (a

@@ -350,7 +350,8 @@ def _with_states(
     fresh: bool = False,
 ) -> None:
     """Add `pull`, `merge_state`, `state_source` and `status_error` to the items that name a pull request: the state
-    the platform keeps (`watch`, ADR-608) for a link of an open task, else - and always with `fresh` - the fresh read
+    the platform keeps (`watch`, ADR-608) for a link of an open task while it is a settled state at most `STORED_MAX_S`
+    old, else - and always with `fresh` - the fresh read
     through a device, in batches of `PULLS_MAX` whose failure names only its own items."""
     named = [item for item in items if item["repo"] is not None]
     for item in items:
@@ -359,7 +360,8 @@ def _with_states(
     now = time.time()
     for item in named:
         kept = item.get("watch")
-        if fresh or kept is None or _age(kept["checked_at"], now) > STORED_MAX_S:
+        # a kept `checking` is no state yet (GitHub computes it, or the device could not read the link): read fresh
+        if fresh or kept is None or kept["state"] == "checking" or _age(kept["checked_at"], now) > STORED_MAX_S:
             unread.append(item)
         else:
             item.update(merge_state=kept["state"], state_source="platform")

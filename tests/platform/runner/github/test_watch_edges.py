@@ -22,7 +22,8 @@ from agent_runner.github import keeper, ops, pulls, watch
 from agent_runner.github.client import GitHubError
 from agent_runner.guestlink.errors import GuestUnreachable
 from agent_runner.operations.extensions import CheckFailed
-from agent_runner.prompts import speaker
+from agent_runner.prompts import queue, speaker
+from agent_runner.prompts.resume import RESUMED
 from agent_runner.sessions import records
 from agent_runner.sync.http import HubRefusal
 
@@ -228,6 +229,101 @@ def test_a_session_without_a_person_of_its_own_is_told_by_the_watch(
         await watch.run_once(deliverer)
         assert [prompt[2] for prompt in files.prompts if prompt[2] == "Old."] == []
         assert (len(files.prompts), acted) == (2, [None, person])
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_prompt_of_a_person_comes_first_also_when_it_arrives_during_the_resume(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Defect 3 of review 1 round 4: a person who writes while the watch resumes a session for its notice, a prompt
+    stored for the task and not routed yet, a prompt routed to the session, and one that reaches the session just
+    before the lock is taken each come first - the notice waits for a later round (as the keeper's `_switch`)."""
+    github = start_github(world=world())
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        prompt = watch.relayed_id(sid, TAG, KEY)
+        await state(r, sid, "suspended")
+
+        async def resume_while_a_person_writes(session: Any) -> str:
+            deliverer.resumed.append(session.id)
+            deliverer.wanted.add(session.id)
+            return RESUMED
+
+        monkeypatch.setattr(deliverer, "resume", resume_while_a_person_writes)
+        assert await watch._hand(deliverer, sid, prompt, "Fix it.", None) is False
+        assert (deliverer.resumed, files.prompts) == ([sid], [])
+        deliverer.wanted.clear()
+        await state(r, sid, "idle")
+        unrouted = queue.unrouted_recent
+
+        async def stored_for_the_task(*_args: Any) -> bool:
+            return True
+
+        monkeypatch.setattr(queue, "unrouted_recent", stored_for_the_task)
+        assert await watch._hand(deliverer, sid, prompt, "Fix it.", None) is False
+        monkeypatch.setattr(queue, "unrouted_recent", unrouted)
+        open_rows = queue.open_rows
+
+        async def routed_to_the_session(*_args: Any) -> list[Any]:
+            return [object()]
+
+        monkeypatch.setattr(queue, "open_rows", routed_to_the_session)
+        assert await watch._hand(deliverer, sid, prompt, "Fix it.", None) is False
+        monkeypatch.setattr(queue, "open_rows", open_rows)
+        waits = iter([False, False, True])  # `_ready`, before the lock, inside the lock
+
+        async def arrives_at_the_lock(*_args: Any) -> bool:
+            return next(waits)
+
+        monkeypatch.setattr(watch, "_waits", arrives_at_the_lock)
+        assert await watch._hand(deliverer, sid, prompt, "Fix it.", None) is False
+        assert files.prompts == []
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_relayed_notice_acts_for_the_person_of_the_sessions_last_turn(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Defect 1 of review 1 round 4: a person wrote in the task after the notice was sealed for another one; the
+    relayed notice acts for the person of the session's last turn, who drives it now - the sealed person only for a
+    session without one."""
+    github = start_github(world=world())
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+    other = "01930005-0000-7000-8000-0000000000aa"
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        person = await watch._actor(r.ok.kit.session_env, sid)
+        assert person not in (None, other)
+        await assign(r, hub, sid)
+        [link] = (await watch.assignment(deliverer) or ([], []))[0]
+        acted: list[str | None] = []
+        continuation = acting.continuation
+
+        async def recorded(conn: Any, **kwargs: Any) -> None:
+            acted.append(kwargs["actor_id"])
+            await continuation(conn, **kwargs)
+
+        async def everybody_writes(_context: Any, _conn: Any, _sid: str, who: str | None) -> str | None:
+            return who
+
+        monkeypatch.setattr(acting, "continuation", recorded)
+        monkeypatch.setattr(acting, "still_acting", everybody_writes)
+        notice = sealed_notice(link)
+        notice["sealed"] = prnotice.seal_notice(
+            link.key, wg_id=WG, epoch=1, tag=link.tag, task_id=TASK, actor=other, conflict=KEY, text="Fix it."
+        )
+        found = watch.Found(watch.CONFLICT, conflict_key=KEY, base_sha="c" * 40)
+        assert await watch.relayed(deliverer, link, notice, found) is True
+        assert acted == [person]
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
@@ -447,6 +543,12 @@ def test_a_round_reads_nothing_it_may_not_or_cannot_read(
         assert await watch._link_round(deliverer, other) is None  # not in the workgroup's repository list
         monkeypatch.setattr(pulls, "read_pull", lambda *_a: _async({"state": "closed", "merged": False}))
         assert (await watch._link_round(deliverer, link) or watch.Found("")).state == watch.CLOSED
+        # a conflicting pull request whose base ref no branch can have is refused as the keeper refuses it
+        head = {"ref": "feature", "sha": "a" * 40, "repo": {"full_name": REPO}}
+        bad = {"state": "open", "mergeable": False, "head": head, "base": {"ref": "bad..ref"}}
+        monkeypatch.setattr(pulls, "read_pull", lambda *_a: _async(bad))
+        with pytest.raises(GitHubError, match="invalid_response"):
+            await watch._link_round(deliverer, link)
         monkeypatch.undo()
         with_hub(monkeypatch, hub)
 
@@ -570,7 +672,7 @@ def test_local_links_skip_what_they_cannot_name(
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
-def test_reports_the_hub_does_not_take_are_tried_again(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_report_without_a_hub_or_refused_by_it_is_dropped_and_logged(monkeypatch: pytest.MonkeyPatch) -> None:
     lines: list[str] = []
     deliverer = SimpleNamespace(env=SimpleNamespace(context=object(), log=lines.append))
     item = {"wg_id": WG, "epoch": 1, "tag": TAG, "state": "clean", "conflict_key": None}

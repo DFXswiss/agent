@@ -449,6 +449,11 @@ def test_the_state_the_platform_keeps_needs_no_device(tool: Tool, hub: HubFake, 
         shown = tool.run("pr", "show", "Octo/Repo#5")[1]
         assert (shown["merge_state"], shown["state_source"], shown["fixable"]) == (value, "platform", False)
         assert len(requests_of(hub)) == before
+    # a kept `checking` is no state yet (GitHub computes it, or the device could not read the link): read fresh
+    kept["watch"] = {**kept["watch"], "state": "checking"}
+    script(hub, answers())
+    found = {i["number"]: i for i in tool.run("pr", "list", "--wg", wg)[1]["links"]}
+    assert (found[5]["merge_state"], found[5]["state_source"]) == ("conflict", "device")
     # a watch that does not have the contract's shape is not used
     for wrong in ({"state": "dirty"}, {"checked_at": 5}, {"told_at": 5}, {"checked_at": "never"}):
         kept["watch"] = {"state": "conflict", "checked_at": recent, "conflict_since": None, "told_at": None, **wrong}

@@ -432,6 +432,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("state", T),
         ("conflict_key", T),
         ("checked_at", TS),
+        ("polled_at", TS),
         ("conflict_since", TS),
         ("told_key", T),
         ("told_at", TS),

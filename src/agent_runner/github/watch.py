@@ -60,14 +60,16 @@ differently on the same tip was never told.
    `notify`): a person who no longer writes in the workgroup is acted for by nobody, the notice still arrives.
 5. **Report**: `POST /v1/device/pr-watch` with every link's state, its key and - when the row's notice reached the
    session and its head is the current one - the session told (`told_session_id`). A link the round could not read or
-   this device could not open is reported `checking`: the hub keeps its stored state and only renews `checked_at`, so
-   the link goes behind the ones not checked for longer and never holds the head of every assignment. A conflict the
+   this device could not open is reported `checking`: the hub keeps its stored state and its time and renews only
+   `polled_at`, so the link goes behind the ones not reported for longer and never holds the head of every
+   assignment. A conflict the
    hub reports as told already (`told_key`) is not told again here: the session that took it handed its context on.
 6. **Relayed notices** (`notices` of the assignment): the notice the hub keeps for a link is handed over in that link's
    round, and only when the round read the same conflict (same key, not told yet) for the link's session - then
    instead of the round's own notice, so a conflict is told once; a resolved or newer conflict leaves it alone (the
-   hub drops it on the round's report). It is opened with the workgroup key, acts for the person sealed into it
-   (re-checked) and is reported as told in the link's own item.
+   hub drops it on the round's report). It is opened with the workgroup key, acts like every notice of the round
+   (`_acting`: the person of the session's last turn, else the person sealed into it; re-checked) and is reported as
+   told in the link's own item.
 
 The rounds of the links run at the same time, at most `PARALLEL` at once. Every failure is logged per link and ends
 only that link's round; a hub that cannot be reached ends the round (the
@@ -95,8 +97,10 @@ from agent_runner.github import keeper, merge_base, ops, pulls, quota, snapshot
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.guestlink.errors import GuestError
 from agent_runner.operations.extensions import CheckFailed
+from agent_runner.operations.rules import branch_valid
 from agent_runner.orgs.keys import load_scope_key
 from agent_runner.prompts import queue, speaker
+from agent_runner.prompts.deliver import HOLD_S
 from agent_runner.prompts.resume import RESUMED, vm_running
 from agent_runner.sessions import records
 from agent_runner.sessions.env import SessionEnv
@@ -321,32 +325,48 @@ async def assignment(deliverer: Any) -> tuple[list[Link], list[dict[str, Any]], 
 # -- step 4: handing a notice over -----------------------------------------------------------------------------------
 
 
+async def _waits(deliverer: Any, session_id: str) -> bool:
+    """A prompt of a person comes first (as the keeper's `_interrupted`): one waits for the session - wanted by the
+    deliverer, routed to it, or stored for its task and not routed yet (its routing follows within `HOLD_S`) -,
+    or the session is no longer live on this device in `ACTIVE` or `HELD`."""
+    env: SessionEnv = deliverer.env
+    if session_id in deliverer.wanted:
+        return True
+    async with env.transaction() as conn:
+        session = await records.get(conn, session_id)
+        rows = [] if session is None else await queue.open_rows(conn, session_id)
+        coming = session is not None and await queue.unrouted_recent(conn, session.task_id, HOLD_S)
+    return session is None or session.state not in keeper.ACTIVE | HELD or bool(rows) or coming
+
+
 async def _ready(deliverer: Any, session_id: str) -> bool:
     """The session may take a notice now (`_hand`): live on this device in `ACTIVE` or `HELD`, no pause holding it, no
-    prompt of a person waiting for it (that one comes first), and resumed when it was suspended."""
+    prompt of a person waiting for it (`_waits`: that one comes first), and resumed when it was suspended."""
     env: SessionEnv = deliverer.env
     async with env.transaction() as conn:
         session = await records.get(conn, session_id)
-        waiting = [] if session is None else await queue.open_rows(conn, session_id)
-    if session is None or session.state not in keeper.ACTIVE | HELD or credit.deferred(env, session):
+    if session is None or credit.deferred(env, session) or await _waits(deliverer, session_id):
         return False
-    if waiting or session_id in deliverer.wanted:
-        return False
+    # the resume (a VM start) runs without the session's lock: an instruction never waits for it
     return session.state != "suspended" or await deliverer.resumer.resume(session) == RESUMED
 
 
 async def _hand(deliverer: Any, session_id: str, prompt_id: str, text: str, actor: str | None) -> bool:
     """Hand a notice to a live session of this device (step 4): an `idle`/`suspended` one (resumed for it), or one in
     `HELD`, whose guest holds it until the agent can take it. False when it must wait for a later round: a prompt of a
-    person waits, a pause holds the session, the deliverer's lock is taken, the guest refused."""
+    person waits - also one that arrived while the session was resumed (checked again before and inside the lock, as
+    the keeper's `_switch`) -, a pause holds the session, the deliverer's lock is taken, the guest refused."""
     env: SessionEnv = deliverer.env
-    if not await _ready(deliverer, session_id):
+    if not await _ready(deliverer, session_id) or (lock := deliverer.lock(session_id)).locked():
         return False
-    lock = deliverer.lock(session_id)
-    if lock.locked():
+    # a prompt that arrived while `_ready` resumed the session comes first; the lock and the deliverer's wish are read
+    # again with no await before the acquire: a delivery that took or queued for the lock meanwhile comes first
+    if await _waits(deliverer, session_id) or lock.locked() or session_id in deliverer.wanted:
         return False
     try:
         async with lock:
+            if await _waits(deliverer, session_id):
+                return False
             async with env.transaction() as conn:
                 current = await records.get(conn, session_id)
             row = None if current is None else await vm_running(env, current)
@@ -387,7 +407,8 @@ async def _paths(env: SessionEnv, client: GitHubClient, item: keeper.Candidate) 
     if pull is None or pull.merge_base_sha == pull.base_sha:
         return None
     head = await merge_base.tree_files(client, item.repo, pull.head_sha)
-    name = f"watch-{item.session_id}-{item.number}"
+    # one scratch per session and pull request: links of one session to two repositories run at the same time
+    name = f"watch-{item.session_id}-{hashlib.sha256(item.repo.lower().encode()).hexdigest()[:12]}-{item.number}"
     scratch = await bulkio.run(snapshot.fresh, env.context, name)
     try:
         found = await keeper.compute(env.context, client, item.repo, pull, head, scratch=scratch)
@@ -529,7 +550,10 @@ async def _deliver(
     sealed into it, whom this round's own notice acts for when the conflict changed since and the session has no
     person of its own (`_acting`)."""
     env: SessionEnv = deliverer.env
-    head, base_ref = pulls.ref_of(pull.get("head")), str(ops.obj(pull.get("base")).get("ref"))
+    head, base_ref = pulls.ref_of(pull.get("head")), ops.obj(pull.get("base")).get("ref")
+    if not branch_valid(base_ref):
+        raise ops.invalid()  # as the keeper's `read`: a base ref GitHub should never answer
+    base_ref = str(base_ref)
     base_sha = await merge_base._tip(client, item.repo, base_ref)
     found.base_sha = base_sha
     found.conflict_key = prnotice.conflict_key(link.mac, base_sha=base_sha, head_sha=head["sha"], tag=link.tag)
@@ -717,8 +741,11 @@ async def relayed(deliverer: Any, link: Link, notice: dict[str, Any], found: Fou
     opened = _opened(env, link, notice, found)
     if opened is None:
         return False
-    actor, conflict, text = opened
-    if not await _hand(deliverer, link.session_id, relayed_id(link.session_id, link.tag, conflict), text, actor):
+    sealed_actor, conflict, text = opened
+    # the person of the session's last turn first, as every notice of the round (`_acting`): a person who wrote in the
+    # task since the notice was sealed drives the session
+    _actor_now, acts = await _acting(env, link.session_id, sealed_actor)
+    if not await _hand(deliverer, link.session_id, relayed_id(link.session_id, link.tag, conflict), text, acts):
         return False
     async with env.transaction() as conn:
         await conn.execute(
@@ -768,7 +795,7 @@ async def _one(deliverer: Any, link: Link, notice: dict[str, Any] | None = None)
 
 def _unread(item: dict[str, Any]) -> dict[str, Any] | None:
     """The report of an assigned link this device could not open (step 5): `checking`, so the hub keeps its state and
-    moves it behind the links not checked for longer (`ORDER BY checked_at`); None for an item without its names."""
+    moves it behind the links not checked for longer (`polled_at`); None for an item without its names."""
     key = _notice_key(item)
     if key is None:
         return None

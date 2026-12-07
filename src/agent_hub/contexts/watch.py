@@ -17,11 +17,13 @@ itself. It decides centrally **who** watches what and keeps the result:
   The answer also carries the notices that wait for the task (`notices`): those of tasks whose newest main session is
   on the device and live (not `failed`, `stopped` or `stopping`).
 - **Report** (`report`, `POST /v1/device/pr-watch`): the watching device sends the state it read per link - `clean`,
-  `conflict` with its opaque `conflict_key`, or `checking` - and, when it told a session of the conflict, that session
+  `conflict` with its opaque `conflict_key`, `checking` (GitHub has not computed it, or the device could not read the
+  link this round), `merged` or `closed` - and, when it told a session of the conflict, that session
   (`told_session_id`). An item of a link the device does not watch (unknown link, another device's task, a closed task
   or a session that is no longer the newest) answers `found: false` and changes nothing. The hub keeps the state in
   `hub.pr_link_watch` (`checked_at`, `conflict_since`, `told_*`), which `GET /v1/workgroups/{wg}/pr-links` shows as
-  `watch`.
+  `watch`; `checked_at` is the time of the newest report that read the pull request, `polled_at` (internal) the time
+  of the newest report at all, which orders the assignment.
 - **A conflict without a live session** (an item with `notice`, the sealed notice text): the hub keeps the notice for
   the task (`hub.pr_link_notice`, one per link, a newer conflict replaces it) and starts a new main session of an open
   task whose newest main session ended `failed` or `stopped` - not one a person stopped (audit `session.control`
@@ -40,7 +42,9 @@ itself. It decides centrally **who** watches what and keeps the result:
   session is told.
 - **Once per conflict**: a notice is kept only for a `conflict_key` that was not told for the link (`told_key`); a
   report of a told session ends the link's waiting notice; a report that settles the state otherwise (`clean`, or the
-  pull request `merged` or `closed`) drops it, while `checking` (pending data) changes nothing but `checked_at`. A
+  pull request `merged` or `closed`) drops it, while `checking` (pending data, or a link the device could not read
+  this round) changes nothing but `polled_at` - the stored state keeps the time it was read, so `pr list` reads it
+  fresh once it is older than 15 minutes. A
   kept notice is handed out only while the link's stored state is the conflict it names, of an open task whose link
   has no final outcome. The device dedupes its own notices the same way (`agent_runner.github.watch`).
 - **Ended pull requests**: the device reports `merged` or `closed` for every link it watches, also for links nobody's
@@ -94,7 +98,7 @@ _ASSIGNED = (
     " LEFT JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
     " WHERE l.wg_id = ANY(%s) AND t.state <> 'closed' AND l.outcome IS NULL AND l.sealed IS NOT NULL"
     " AND w.state IS DISTINCT FROM 'merged'"
-    " AND n.device_id = %s ORDER BY w.checked_at ASC NULLS FIRST, l.created_at DESC, l.epoch DESC,"
+    " AND n.device_id = %s ORDER BY w.polled_at ASC NULLS FIRST, l.created_at DESC, l.epoch DESC,"
     ' l.tag COLLATE "C" DESC LIMIT %s'
 )
 _NOTICES = (
@@ -167,9 +171,10 @@ def assigned(connection: Connection, view: DeviceView, device: UUID) -> dict[str
 
 def _watch(connection: Connection, item: Item, now: datetime) -> str | None:
     """Store the state of the item; the conflict key the link's session was told of (None: none). `checking` is
-    pending data (GitHub has not computed the state, or the device's merge has not confirmed it): it only renews
-    `checked_at` of a stored state and changes nothing else - a kept conflict, its start and its notice stay. Only a
-    state that settles it (`clean`, `merged`, `closed`) drops the waiting notice."""
+    pending data (GitHub has not computed the state, the device's merge has not confirmed it, or the device could not
+    read the link this round): it only renews `polled_at` (the assignment order) of a stored state and changes nothing
+    else - a kept conflict, its start, its notice and the time it was read (`checked_at`) stay. Only a state that
+    settles it (`clean`, `merged`, `closed`) drops the waiting notice."""
     previous = connection.execute(
         "SELECT state, conflict_key, conflict_since, told_key FROM hub.pr_link_watch"
         " WHERE wg_id = %s AND epoch = %s AND tag = %s FOR UPDATE",
@@ -177,7 +182,7 @@ def _watch(connection: Connection, item: Item, now: datetime) -> str | None:
     ).fetchone()
     if item.state == "checking" and previous is not None:
         connection.execute(
-            "UPDATE hub.pr_link_watch SET checked_at = %s WHERE wg_id = %s AND epoch = %s AND tag = %s",
+            "UPDATE hub.pr_link_watch SET polled_at = %s WHERE wg_id = %s AND epoch = %s AND tag = %s",
             (now, item.wg_id, item.epoch, item.tag),
         )
         return cast(str | None, previous[3])
@@ -186,11 +191,11 @@ def _watch(connection: Connection, item: Item, now: datetime) -> str | None:
     if conflict:
         since = previous[2] if previous is not None and previous[0] == "conflict" else now
     connection.execute(
-        "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, conflict_key, checked_at, conflict_since)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (wg_id, epoch, tag) DO UPDATE SET state = EXCLUDED.state,"
-        " conflict_key = EXCLUDED.conflict_key, checked_at = EXCLUDED.checked_at,"
+        "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, conflict_key, checked_at, polled_at, conflict_since)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (wg_id, epoch, tag) DO UPDATE SET state = EXCLUDED.state,"
+        " conflict_key = EXCLUDED.conflict_key, checked_at = EXCLUDED.checked_at, polled_at = EXCLUDED.polled_at,"
         " conflict_since = EXCLUDED.conflict_since",
-        (item.wg_id, item.epoch, item.tag, item.state, item.conflict_key if conflict else None, now, since),
+        (item.wg_id, item.epoch, item.tag, item.state, item.conflict_key if conflict else None, now, now, since),
     )
     if item.state in ("clean", *ENDED_STATES):
         _drop_notice(connection, item)
