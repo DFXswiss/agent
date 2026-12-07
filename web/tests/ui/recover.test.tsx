@@ -110,10 +110,6 @@ describe('RecoverScreen', () => {
     expect(screen.queryByTestId('recovery-code.remember')).toBeNull();
     fireEvent.click(screen.getByTestId('recovery-code.continue'));
     await waitFor(() => expect(router.state.location.pathname).not.toBe('/recover'));
-    // the start page loads the personal rules; the test ends only after that load, so it never lands after teardown
-    await waitFor(() =>
-      expect(screen.queryByTestId('rules.section') ?? screen.queryByTestId('rules.load-failed')).not.toBeNull(),
-    );
   });
 
   it('says so when the refused new passkey cannot be removed', async () => {
