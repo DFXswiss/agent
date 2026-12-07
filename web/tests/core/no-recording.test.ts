@@ -94,7 +94,9 @@ describe('no terminal recording in the web client (KONZEPT E-46)', () => {
     const texts = files(join(WEB_DIR, 'src')).filter((path) => /lazy\/terminal\.(de|en)\.json$/.test(path));
     expect(texts).toHaveLength(2);
     for (const path of texts) {
-      expect(readFileSync(join(WEB_DIR, path), 'utf8'), path).not.toMatch(/record|replay|playback|history|aufzeichn|verlauf/i);
+      expect(readFileSync(join(WEB_DIR, path), 'utf8'), path).not.toMatch(
+        /record|replay|playback|history|aufzeichn|verlauf/i,
+      );
     }
   });
 
@@ -113,7 +115,8 @@ describe('no terminal recording in the web client (KONZEPT E-46)', () => {
       'src/ui/terminal/session.ts',
       'src/ui/terminal/xterm.ts',
     ]);
-    const keeping = /indexedDB|localStorage|sessionStorage|\/persist\/|store\/slices|putEvents|caches\.|asciicast|new Blob/;
+    const keeping =
+      /indexedDB|localStorage|sessionStorage|\/persist\/|store\/slices|putEvents|caches\.|asciicast|new Blob/;
     for (const path of live) expect(readFileSync(join(WEB_DIR, path), 'utf8'), path).not.toMatch(keeping);
   });
 

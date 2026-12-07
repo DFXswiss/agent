@@ -14,19 +14,7 @@ import { string } from '../../../src/core/ssh/wire';
 import { connectionKey } from '../../../src/core/ssh/key';
 import { attachGranted, type AttachState, pairedAccess, POLICY_VIOLATION } from '../../../src/core/terminal/attach';
 import { hostKey } from '../ssh/server';
-import {
-  closeAll,
-  FakeSocket,
-  lineOf,
-  NONE,
-  rig,
-  type RigOptions,
-  SESSION,
-  settle,
-  typed,
-  until,
-  WINDOW,
-} from './rig';
+import { closeAll, FakeSocket, lineOf, NONE, rig, type RigOptions, SESSION, settle, typed, until, WINDOW } from './rig';
 
 afterEach(closeAll);
 
