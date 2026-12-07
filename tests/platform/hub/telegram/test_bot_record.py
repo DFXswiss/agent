@@ -131,12 +131,13 @@ def test_another_unique_violation_is_not_a_bot_in_use(bot: Bot) -> None:
     record = bot.created()
     with bot.hub.pool.connection() as connection, connection.transaction(force_rollback=True):
         stray = uuid7()
-        # any other record of the owner (a non-primary record must be of a kind that allows several,
-        # `credential_primary_check`); only the mirror row it gets matters here
+        # any other record of the owner: a copy of the stored row (so every column check holds) as a non-primary
+        # record of a kind that allows several (`credential_primary_check`); only the mirror row it gets matters here
         connection.execute(
             "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-            " created_at, is_primary) VALUES (%s, %s, 'github', 1, 1, '{}', '\\x00', '\\x00', %s, %s, false)",
-            (stray, bot.user.id, bot.hub.clock(), bot.hub.clock()),
+            " created_at, is_primary) SELECT %s, owner_id, 'github', version, epoch, header_text, ct, sig, updated_at,"
+            " created_at, false FROM hub.credential WHERE id = %s",
+            (stray, record["header"]["id"]),
         )
         # a second mirror row of the same owner with another bot breaks `owner_id UNIQUE`, not the bot's constraint
         with pytest.raises(psycopg.errors.UniqueViolation) as raised:
