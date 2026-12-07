@@ -495,4 +495,6 @@ rule of section 6), and "Automatic" over a workgroup default needed a second req
 - `POST /v1/tasks` takes `placement: "automatic"`; a repetition compares it with "no stored choice".
   `PUT /v1/tasks/{task}/placement` stays for "Choose automatically" of a waiting task.
 - The web client preselects and shows `effective_placement` and sends "Automatic" as `"automatic"`; the agent tool
-  prints `effective_placement` and `default_stale` with `wg placement`. What a person sees does not change.
+  prints `effective_placement` and `default_stale` with `wg placement`. One visible change: "Automatic" picked in a
+  workgroup's default device dialog now stands over a default that holds and clears it (before, the dialog fell back
+  to the default).
