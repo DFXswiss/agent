@@ -24,6 +24,7 @@ Transport: the Unix socket `<lima instance dir>/sock/agent-guest.sock` that Lima
 | `orchestrator_handover(session_id, request)` | `POST /v1/sessions/{id}/orchestrator/handover` |
 | `orchestrator_export(session_id)` | `POST /v1/sessions/{id}/orchestrator/export` (ADR-320 section 4) |
 | `orchestrator_import(session_id, state)` | `POST /v1/sessions/{id}/orchestrator/import` |
+| `orchestrator_telegram(session_id, text)` | `POST /v1/sessions/{id}/orchestrator/telegram` (a Telegram text) |
 | `answer_relay(pending_id, answer)` | `POST /v1/relay/{id}/answer` (the hub's answer to a `hub.relay` record) |
 | `metrics()` | `GET /v1/metrics` |
 | `profile(request)` | `POST /v1/profile` (a py-spy profile of the control or API process, 05-runner.md section 5.6) |
@@ -68,6 +69,9 @@ workspace of many files."""
 ORCHESTRATOR_TIMEOUT_S = 60.0
 """Limit of the orchestrator keys call (the guest runs the agent tool, which draws the keys) and of a relay answer
 (up to 8 MiB of the hub's answer, b64u)."""
+TELEGRAM_TIMEOUT_S = 130.0
+"""Read limit of a Telegram text handed to the hosted orchestrator: the guest runs the agent tool for up to 120 s
+(`agent_guest.orchestrator.TOOL_TIMEOUT_SECONDS`), whose hub requests go through the relay; 10 s for the answer."""
 PROFILE_MARGIN_S = profiler.GRACE_SECONDS + 30.0
 """Read limit of a profile beyond its duration: py-spy's grace (`profiler.GRACE_SECONDS`) and 30 s for packing and
 sending up to 64 MiB compressed."""
@@ -422,6 +426,19 @@ class GuestClient:
         """Put an exported orchestrator state into this VM for the session (ADR-320 section 4)."""
         path = f"/v1/sessions/{_segment(session_id, 'orchestrator')}/orchestrator/import"
         await self._json("orchestrator", "POST", path, json=dict(state))
+
+    async def orchestrator_telegram(self, session_id: str, text: str) -> dict[str, Any]:
+        """Hand a text the user sent over Telegram to the session's claimed hosted orchestrator, which signs it as a
+        prompt of its own task; the answer `{event_id, scope_seq, session_id}` names that prompt. `GuestRefused` with
+        `state_conflict` or `not_found` (or `request_invalid`): nothing was sent; `unavailable` or `GuestUnreachable`
+        (a timeout among them): the outcome is unknown. The text is the user's content: only in the body, never in a
+        log line or an error."""
+        path = f"/v1/sessions/{_segment(session_id, 'orchestrator')}/orchestrator/telegram"
+        answer = await self._json("orchestrator", "POST", path, json={"text": text}, timeout=TELEGRAM_TIMEOUT_S)
+        event_id, scope_seq, session = (answer.get(key) for key in ("event_id", "scope_seq", "session_id"))
+        if not isinstance(event_id, str) or type(scope_seq) is not int or not isinstance(session, str):
+            raise GuestProtocolError("orchestrator")
+        return {"event_id": event_id, "scope_seq": scope_seq, "session_id": session}
 
     async def answer_relay(self, pending_id: str, answer: Mapping[str, Any]) -> None:
         path = f"/v1/relay/{_segment(pending_id, 'relay')}/answer"

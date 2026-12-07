@@ -46,6 +46,8 @@ EXCEPTIONS = {
     "passkey add": "opens the user's browser for the new passkey (test_security)",
     "github connect": "would take the token of the GitHub CLI logged in on the computer of the test (test_devicereq)",
     "subscriptions add-many": "reads the user's file of subscriptions and mailboxes (test_subscriptions_parallel)",
+    "telegram-prompt": "the guest's own command in the hosted orchestrator's session VM, its input from the guest and "
+    "its hub requests through the relay (test_telegram_prompt, guest orchestrator test_telegram)",
 }
 # Commands that change the account for the ones after them: run in this order at the end.
 LAST = ("task close", "wg archive", "member remove", "org leave", "agents revoke", "recover")

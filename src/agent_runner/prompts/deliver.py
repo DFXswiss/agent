@@ -517,7 +517,12 @@ class Deliverer:
                         # withdrawn meanwhile (a concurrent reconcile): never handed over
                         continue
                     line = await speaker.for_prompt(
-                        conn, self.env.storage_key, head.event_id, text, via_agent=head.via_agent
+                        conn,
+                        self.env.storage_key,
+                        head.event_id,
+                        text,
+                        via_agent=head.via_agent,
+                        channel=opened.channel,
                     )
                 self.line(f"first_prompt session_id={session.id} event_id={head.event_id}")
                 return InitialPrompt(prompt_id=head.event_id, text=text, speaker=line)
@@ -671,7 +676,9 @@ class Deliverer:
                 attempt=True,
                 session_id=session.id,
             )
-            line = await speaker.for_prompt(conn, env.storage_key, head.event_id, opened.text, via_agent=head.via_agent)
+            line = await speaker.for_prompt(
+                conn, env.storage_key, head.event_id, opened.text, via_agent=head.via_agent, channel=opened.channel
+            )
         if not handed:
             # the row ended meanwhile (accepted, refused, withdrawn): never silent, the log names it
             self.line(f"not_handed session_id={session.id} event_id={head.event_id}")

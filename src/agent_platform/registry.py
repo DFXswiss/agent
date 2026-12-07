@@ -45,6 +45,7 @@ from agent_platform import (
     taskimport,
     tasklinks,
     taskviews,
+    telegramprompt,
     testruns,
     vmswitch,
     vnc,
@@ -97,4 +98,5 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     taskhistory.register,
     taskviews.register,
     taskimport.register,
+    telegramprompt.register,
 )

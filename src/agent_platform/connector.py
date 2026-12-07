@@ -48,8 +48,9 @@ META_CAPABILITIES = "io.modelcontextprotocol/clientCapabilities"
 MAX_BODY = 1024 * 1024
 SOCKET_MODE = 0o666
 PARSE_ERROR, INVALID_REQUEST, NO_METHOD, INVALID_PARAMS, UNSUPPORTED_VERSION = -32700, -32600, -32601, -32602, -32022
-# Commands that make no sense through the server: the server itself, its installation, and an endless loop.
-REFUSED = (["mcp"], ["install-connector"], ["claude", "watch"])
+# Commands that make no sense through the server: the server itself, its installation, an endless loop, and the
+# guest's own command for a Telegram text of the user (`telegramprompt`: the model never sends a prompt as Telegram).
+REFUSED = (["mcp"], ["install-connector"], ["claude", "watch"], ["telegram-prompt"])
 INSTRUCTIONS = (
     "The agent tool of agent.dfx.swiss: tasks, organizations, workgroups and devices of the user's account. Start "
     'with the tool run and args ["guide"], find the command for a job with search, then call it with run.'

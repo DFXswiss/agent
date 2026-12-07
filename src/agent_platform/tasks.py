@@ -16,7 +16,9 @@ and against an older hub the reader halves a page that is too large (`reader`).
 The tool seals what the web client seals: a new task is `POST /v1/tasks` with the events `task.meta` (`{"title"}`,
 derived from the prompt as `web/src/core/tasks/title.ts`, vectors `contracts/tasks/title.json`) and `prompt`
 (`{"attachments": [], "text"}`) and, when one is chosen, the task's GitHub identity (`github_identity`, ADR-078 section
-3; without it the identity is automatic), a further prompt is `POST /v1/tasks/{task}/prompts`. Events are sealed for the
+3; without it the identity is automatic), a further prompt is `POST /v1/tasks/{task}/prompts` (a Telegram text of the
+hosted orchestrator, `telegramprompt`, adds `"channel": "telegram"` to the body; every reader here passes a prompt body
+on as it is, so it shows the channel). Events are sealed for the
 workgroup under its current epoch (`eventio.seal`: the key from the user's own wraps, checked against the verified
 org log; refused while the workgroup's rotation is owed) and signed by the user's identity. Reading opens the task's
 events of the workgroup scope with the one reader (`reader.settle`); an event whose key the user does not hold is
@@ -360,21 +362,39 @@ def last_change(row: dict[str, Any]) -> str | None:
     return max(times)[1] if times else None
 
 
+CHANNELS = ("telegram",)
+"""The `channel` of a prompt body (`events/objects.json#/$defs/body_prompt`): where the text came from when it was
+not typed in the web or by the agent itself. Absent for those; only `telegram-prompt --session` sets one."""
+
+
 def task_prompt(account: Account, task: str, text: str, files: list[str] | None = None) -> dict[str, Any]:
     """A further prompt to the task's session, with the given files attached (`agent_platform.attachments`). Every
     file and the prompt are sealed first, so a refusal on this computer leaves nothing at the hub; then the files are
     uploaded and committed, and only then the prompt names them."""
+    return send_prompt(account, task, text, files)[1]
+
+
+def send_prompt(
+    account: Account, task: str, text: str, files: list[str] | None = None, *, channel: str | None = None
+) -> tuple[str, dict[str, Any]]:
+    """`task_prompt` with the ID of the prompt event it sent and the body's `channel` (`CHANNELS`, None for none)."""
+    if channel is not None and channel not in CHANNELS:
+        raise PlatformError("invalid_argument")
     row = _task_row(account, task)
     wg = str(row["wg_id"])
     org = find_org(account, wg)
     prompt = _prompt(text)
     sealed = attachments.seal(account, org, wg, files) if files else []
     refs = [ref for ref, _object, _chunks in sealed]
-    event = _seal(account, (org, wg, task), "prompt", {"attachments": refs, "text": prompt})
+    body: dict[str, object] = {"attachments": refs, "text": prompt}
+    if channel is not None:
+        body["channel"] = channel
+    event = _seal(account, (org, wg, task), "prompt", body)
     attachments.send(account, wg, sealed)
     answer = account.call("POST", f"/v1/tasks/{segment(task)}/prompts", {"event": event})
     found = {"task_id": task, "scope_seq": answer.get("scope_seq"), "session_id": answer.get("session_id")}
-    return {**found, "attachments": [{key: ref[key] for key in ("object", "name", "type", "bytes")} for ref in refs]}
+    listed = [{key: ref[key] for key in ("object", "name", "type", "bytes")} for ref in refs]
+    return str(cast(dict[str, Any], event["header"])["id"]), {**found, "attachments": listed}
 
 
 def task_attachment(account: Account, task: str, object_id: str, output: str) -> dict[str, Any]:

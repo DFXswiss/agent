@@ -1,0 +1,320 @@
+"""`telegram-prompt --session` (ADR-320, 05-runner.md section 17): the hosted orchestrator's agent tool turns a Telegram
+text of its user into a prompt of its own task, sealed and signed here with `"channel": "telegram"`, through the relay.
+
+The guest's `orch.sock` and the runner are played by `test_session.RelayFake` (each relay line forwarded to the hub
+double unchanged); the hub double answers `GET /v1/me/orchestrator` as the hub does (`agent_hub.agents.hosted.view`).
+Also pinned here: the command adds no permission - the session's agent cannot run it (MCP `run`, session mode), and
+`relay.SESSION_ALLOWED`, the runner's `relay_allowed` and the guest's withheld tools of the profile `orchestrator` are
+exactly as before."""
+
+from __future__ import annotations
+
+import argparse
+import io
+import json
+import shutil
+import tempfile
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agent_guest import profiles
+from agent_platform import connector, relay, tasks, telegramprompt
+from agent_platform.commands import Context
+from agent_platform.errors import PlatformError
+from agent_runner.crypto.encoding import b64u_encode
+from agent_runner.orchestrator import scope
+
+from .conftest import Tool, make_tool
+from .hubfake import HubFake, User
+from .test_session import SESSION, RelayFake, approve, start
+from .test_tasks import default_wg
+
+TEXT = "Please look at the failing build, the secret word is zebra-quartz."
+SECRET = "zebra-quartz"
+OTHER = "0193000a-0000-7000-8000-0000000000ff"
+
+
+@pytest.fixture
+def vm_relay(hub: HubFake) -> Iterator[RelayFake]:
+    path = Path(tempfile.mkdtemp(prefix="ttel", dir="/tmp"))
+    fake = RelayFake(str(path / "orch.sock"), hub)
+    try:
+        yield fake
+    finally:
+        fake.close()
+        shutil.rmtree(path, ignore_errors=True)
+
+
+@pytest.fixture
+def placed(tool: Tool, hub: HubFake, account: User) -> dict[str, str]:
+    """The hosted orchestrator's task, created by the user's computer: `{task, wg}`."""
+    wg = default_wg(hub, account)
+    code, created = tool.run("task", "create", "--wg", wg, "--text", "Orchestrate my work")
+    assert code == 0, created
+    return {"task": created["task_id"], "wg": wg}
+
+
+@pytest.fixture
+def orch(tmp_path: Path, hub: HubFake, account: User, vm_relay: RelayFake, placed: dict[str, str]) -> Tool:
+    """The tool in the session VM, paired as the session's orchestrator of the user, and the hub naming that session
+    and the task as the user's hosted orchestrator."""
+    found = make_tool(tmp_path / "vm")
+    found.env[relay.RELAY_ENV] = vm_relay.path
+    started = start(found, hub)
+    code, done = found.run("pair", "--session", "--handover", stdin=approve(hub, account, started))
+    assert code == 0, done
+    answer(hub, view(placed["task"], SESSION))
+    return found
+
+
+def view(task: str | None, session: str | None) -> dict[str, Any]:
+    """`GET /v1/me/orchestrator` as `agent_hub.agents.hosted.view` answers it."""
+    if task is None:
+        return {"orchestrator": None}
+    return {
+        "orchestrator": {
+            "task_id": task,
+            "org_id": OTHER,
+            "wg_id": OTHER,
+            "task_state": "open",
+            "created_at": "2026-12-07T10:00:00.000Z",
+            "session": None if session is None else {"session_id": session, "state": "idle", "device_id": None},
+            "agent": None,
+            "status": {"phase": "running"},
+        }
+    }
+
+
+def answer(hub: HubFake, body: object) -> None:
+    hub.routes[:] = [route for route in hub.routes if route[1] != r"/v1/me/orchestrator"]
+    hub.add_route("GET", r"/v1/me/orchestrator", lambda request, _body: (200, body))
+
+
+def stdin(task: str, session: str = SESSION, text: str = TEXT, **change: Any) -> str:
+    return json.dumps({"session_id": session, "task_id": task, "text": text, **change})
+
+
+def writes(hub: HubFake, since: int) -> list[tuple[str, str]]:
+    return [(r.method, r.path) for r in hub.requests[since:] if r.method != "GET"]
+
+
+# --- the command ----------------------------------------------------------------------------------------------------
+
+
+def test_the_text_becomes_a_signed_prompt_of_the_orchestrators_task_with_the_channel(
+    orch: Tool, tool: Tool, hub: HubFake, account: User, vm_relay: RelayFake, placed: dict[str, str]
+) -> None:
+    lines = len(vm_relay.lines)
+    since = len(hub.requests)
+    code, document = orch.run("telegram-prompt", "--session", stdin=stdin(placed["task"]))
+    assert code == 0, document
+    stored = hub.events[placed["wg"]][-1]
+    task_row = hub.tasks[placed["task"]]
+    assert document == {
+        "ok": True,
+        "event_id": stored["event"]["header"]["id"],
+        "scope_seq": stored["scope_seq"],
+        "session_id": task_row["created"]["session"]["session_id"],
+    }
+    # the one write: the prompt of the orchestrator's own task, after the check at the hub
+    assert writes(hub, since) == [("POST", f"/v1/tasks/{placed['task']}/prompts")]
+    paths = [(r.method, r.path) for r in hub.requests[since:]]
+    assert paths.index(("GET", "/v1/me/orchestrator")) < paths.index(("POST", f"/v1/tasks/{placed['task']}/prompts"))
+    # every hub request went through the relay
+    assert {line["op"] for line in vm_relay.lines[lines:]} == {"relay"}
+    # opened and verified with the keys of the user's computer: a prompt with the channel, authored by the user
+    code, shown = tool.run("task", "show", "--task", placed["task"])
+    assert code == 0, shown
+    assert shown["unverified"] == 0
+    prompt = shown["events"][-1]
+    assert (prompt["id"], prompt["kind"], prompt["author"]) == (document["event_id"], "prompt", account.id)
+    assert prompt["body"] == {"attachments": [], "text": TEXT, "channel": "telegram"}
+    # the text left the VM sealed only: not in the relay lines (what the guest journals), the hub's bodies or the answer
+    relayed = json.dumps(vm_relay.lines)
+    assert SECRET not in relayed
+    assert b64u_encode(TEXT.encode()) not in relayed
+    assert SECRET.encode() not in b"".join(hub.bodies)
+    assert SECRET not in json.dumps(document)
+
+
+@pytest.mark.parametrize(
+    "found",
+    [
+        "NONE",
+        "OTHER_TASK",
+        "OTHER_SESSION",
+        "NO_SESSION",
+        "MALFORMED",
+        "SESSION_NOT_OBJECT",
+    ],
+)
+def test_no_hosted_orchestrator_of_this_session_and_task_writes_nothing(
+    orch: Tool, hub: HubFake, placed: dict[str, str], found: str
+) -> None:
+    bodies: dict[str, object] = {
+        "NONE": view(None, None),
+        "OTHER_TASK": view(OTHER, SESSION),
+        "OTHER_SESSION": view(placed["task"], OTHER),
+        "NO_SESSION": view(placed["task"], None),
+        "MALFORMED": {"orchestrator": "x"},
+        "SESSION_NOT_OBJECT": {"orchestrator": {**view(placed["task"], SESSION)["orchestrator"], "session": "s"}},
+    }
+    answer(hub, bodies[found])
+    events = len(hub.events[placed["wg"]])
+    since = len(hub.requests)
+    code, document = orch.run("telegram-prompt", "--session", stdin=stdin(placed["task"]))
+    assert (code, document["error"]) == (1, "not_orchestrator")
+    assert writes(hub, since) == []
+    assert len(hub.events[placed["wg"]]) == events
+
+
+def test_is_orchestrator_needs_an_object_answer() -> None:
+    assert telegramprompt.is_orchestrator([], SESSION, OTHER) is False
+    assert telegramprompt.is_orchestrator(view(OTHER, SESSION), SESSION, OTHER) is True
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "no json",
+        "[]",
+        json.dumps({"session_id": SESSION, "task_id": OTHER}),
+        "BAD_SESSION",
+        "BAD_TASK",
+        "TEXT_NOT_STRING",
+        "BLANK",
+        "EMPTY",
+        "TOO_LONG",
+        "EXTRA",
+    ],
+)
+def test_a_malformed_input_is_refused_before_the_hub_is_asked(
+    orch: Tool, hub: HubFake, vm_relay: RelayFake, placed: dict[str, str], text: str
+) -> None:
+    task = placed["task"]
+    changes: dict[str, str] = {
+        "BAD_SESSION": stdin(task, session="not-a-uuid"),
+        "BAD_TASK": stdin("x"),
+        "TEXT_NOT_STRING": json.dumps({"session_id": SESSION, "task_id": task, "text": 5}),
+        "BLANK": stdin(task, text=" \n "),
+        "EMPTY": stdin(task, text=""),
+        "TOO_LONG": stdin(task, text="x" * (tasks.PROMPT_MAX + 1)),
+        "EXTRA": stdin(task, chat_id=7),
+    }
+    lines = len(vm_relay.lines)
+    code, document = orch.run("telegram-prompt", "--session", stdin=changes.get(text, text))
+    assert (code, document["error"]) == (1, "invalid_argument")
+    assert len(vm_relay.lines) == lines
+
+
+def test_only_the_guests_exact_command_line_in_session_mode(
+    orch: Tool, tool: Tool, placed: dict[str, str]
+) -> None:
+    given = stdin(placed["task"])
+    for argv in (["telegram-prompt"], ["telegram-prompt", "--session", "--x"], ["telegram-prompt", "-h", "--session"]):
+        assert orch.run(*argv, stdin=given)[1]["error"] == "not_in_session", argv
+    # outside session mode (a computer of the user) it does nothing
+    assert tool.run("telegram-prompt", "--session", stdin=given)[1]["error"] == "invalid_argument"
+    assert tool.run("telegram-prompt", stdin=given)[1]["error"] == "invalid_argument"
+
+
+def test_a_prompt_body_names_only_a_known_channel(tool: Tool, hub: HubFake, account: User) -> None:
+    wg = default_wg(hub, account)
+    task = tool.run("task", "create", "--wg", wg, "--text", "Hello")[1]["task_id"]
+    opened = Context(tool.env, io.StringIO()).account(argparse.Namespace(platform_root_key=None))
+    try:
+        since = len(hub.requests)
+        with pytest.raises(PlatformError) as refused:
+            tasks.send_prompt(opened, task, "x", channel="sms")
+        assert refused.value.code == "invalid_argument"
+        assert len(hub.requests) == since
+        event_id, sent = tasks.send_prompt(opened, task, "From the web")
+    finally:
+        opened.close()
+    assert sent["task_id"] == task
+    assert hub.events[wg][-1]["event"]["header"]["id"] == event_id
+    shown = tool.run("task", "show", "--task", task)[1]
+    assert shown["events"][-1]["body"] == {"attachments": [], "text": "From the web"}
+
+
+# --- no added permission (acceptance 4) -----------------------------------------------------------------------------
+
+
+def test_the_models_mcp_run_refuses_the_command(orch: Tool, tool: Tool, placed: dict[str, str]) -> None:
+    given = stdin(placed["task"])
+    for env in (orch.env, tool.env):
+        for argv in (["telegram-prompt", "--session"], ["telegram-prompt"], ["telegram-prompt", "--session", "-h"]):
+            document = connector.tool_run({"args": argv, "stdin": given}, env)
+            assert document["error"] == "invalid_argument", (argv, document)
+    assert ["telegram-prompt"] in connector.REFUSED
+
+
+def test_the_command_is_the_guests_own_and_not_in_the_allow_list() -> None:
+    assert relay.guest_command(["telegram-prompt", "--session"]) is True
+    assert relay.refused_in_session(["telegram-prompt", "--session"]) is False
+    for argv in (["telegram-prompt"], ["telegram-prompt", "--session", "--handover"], ["telegram-prompt", "-x"]):
+        assert relay.guest_command(argv) is False
+        assert relay.refused_in_session(argv) is True
+
+
+def test_session_allowed_is_unchanged() -> None:
+    assert relay.SESSION_ALLOWED == (
+        ("guide",),
+        ("search",),
+        ("status",),
+        ("task", "create"),
+        ("task", "capture"),
+        ("task", "start"),
+        ("task", "prompt"),
+        ("task", "queue"),
+        ("task", "show"),
+        ("task", "follow"),
+        ("task", "wait"),
+        ("task", "list"),
+        ("task", "overview"),
+        ("task", "close"),
+        ("session", "show"),
+        ("session", "stop"),
+        ("session", "interrupt"),
+        ("modes", "list"),
+        ("task", "mode"),
+    )
+
+
+def test_the_runners_relay_rule_for_the_orchestrator_is_unchanged() -> None:
+    assert set(scope.ORCHESTRATION_WRITES) == {
+        ("POST", "/v1/tasks"),
+        ("POST", "/v1/tasks/{task}/prompts"),
+        ("POST", "/v1/tasks/{task}/prompts/{event}/withdraw"),
+        ("POST", "/v1/tasks/{task}/close"),
+        ("POST", "/v1/sessions/{session}/control"),
+        ("PUT", "/v1/tasks/{task}/modes/{mode}"),
+        ("DELETE", "/v1/tasks/{task}/modes/{mode}"),
+    }
+    task = "0193000a-0000-7000-8000-00000000000e"
+    assert scope.relay_allowed("orchestrator", "POST", f"/v1/tasks/{task}/prompts")
+    assert scope.relay_allowed("orchestrator", "GET", "/v1/me/orchestrator")
+    for method, target in (
+        ("PUT", "/v1/me/credentials/telegram_bot"),
+        ("POST", "/v1/me/telegram"),
+        ("POST", f"/v1/orgs/{task}/log"),
+        ("POST", "/v1/events"),
+    ):
+        assert not scope.relay_allowed("orchestrator", method, target), (method, target)
+
+
+def test_the_guests_withheld_tools_of_the_orchestrator_are_unchanged() -> None:
+    assert profiles.ORCHESTRATOR == "orchestrator"
+    withheld = ("AskUserQuestion", "Edit", "Glob", "Grep", "NotebookEdit", "Read", "Write")
+    assert profiles.ORCHESTRATOR_WITHHELD == withheld
+    assert frozenset({"get_context", "get_notifications", "get_task", "get_task_messages", "list_tasks"}) == (
+        profiles.ORCHESTRATOR_READS
+    )
+    assert frozenset({"analysis", "orchestrator"}) == profiles.NO_WEB_SEARCH
+    hidden = set(profiles.disallowed_tools({"name": "orchestrator", "operations": []}))
+    kept = {f"mcp__platform__{tool}" for tool in profiles.ORCHESTRATOR_READS}
+    assert hidden.isdisjoint(kept)
+    assert {"Read", "Write", "Edit", "WebSearch", "mcp__platform__request_operation"} <= hidden

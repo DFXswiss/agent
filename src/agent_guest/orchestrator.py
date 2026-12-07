@@ -24,6 +24,18 @@ session users (and Claude Code) can neither read the key nor start the tool.
   or the runner's refusal (``refused``, ``hub_unreachable``, ``too_large``) or ``timeout`` as the error code.
 * ``mcp_socket(session_id)`` (op ``orchestrator.mcp`` on ``api.sock``): the tool's MCP socket for the session that is
   the claimed orchestrator, ``not_found`` for every other session.
+* ``telegram(session_id, text)`` (``POST /v1/sessions/{id}/orchestrator/telegram``): a text the runner received over
+  Telegram from the user's linked account. Only for the session that is the claimed orchestrator of this VM in a
+  running state (``not_found`` for every other session, ``state_conflict`` for the orchestrator's session while it is
+  not claimed or not running, or while the guest does not know its task). The tool (``agent-platform telegram-prompt
+  --session``, the guest's own command that the session's agent cannot run) reads the text on stdin with the session
+  and its task, checks at the hub that this session is the user's hosted orchestrator of that task and signs the text
+  as a prompt of the task with ``channel: "telegram"``; its answer ``{event_id, scope_seq, session_id}`` is returned.
+  The text is the user's content: never on a command line, in a log or in the journal (its relayed hub request carries
+  the sealed event only). The tool runs outside the lock, as its hub requests go through ``relay``. A refusal of the
+  tool keeps its code as ``cause``: ``not_orchestrator`` is ``state_conflict`` and ``invalid_argument`` is
+  ``request_invalid`` (no prompt was sent); anything else is ``unavailable``, whose outcome the runner treats as
+  unknown.
 * the end (``Tool.stop``: the unit stopped, the state directory's content deleted, keys included; the record removed):
   when the session's agent run ends because the session is stopped or failed (``agent_ended`` with the session
   ``stopping``, ``stopped``, ``failed`` or unknown; never for a suspend or the orchestrator's own reload: the hub keeps
@@ -51,6 +63,7 @@ import hashlib
 import json
 import os
 import pwd
+import re
 import shutil
 import subprocess
 import sys
@@ -82,6 +95,11 @@ TOOL_TIMEOUT_SECONDS = 120.0
 RELOAD_POLL_SECONDS = 1.0
 RELOAD_MAX_SECONDS = 24 * 3600.0
 SYSTEM_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"}
+TELEGRAM_COMMAND = ("telegram-prompt", "--session")
+TELEGRAM_REFUSALS = {"not_orchestrator": "state_conflict", "invalid_argument": "request_invalid"}
+"""Tool codes that mean no prompt was sent, with the guest's code; every other failure is ``unavailable``."""
+CAUSE_RE = re.compile(r"[a-z][a-z0-9_]{0,63}")
+"""``common.json#/$defs/error_code``: a tool code that does not fit is named ``tool_failed``."""
 SENTENCE = (
     "You are now the user's main orchestrator: the tools of the MCP server orchestrator (search and run) act for the "
     "user on agent.dfx.swiss, every call a signed request of the user's agent. Read its guide first: run with args "
@@ -90,11 +108,13 @@ SENTENCE = (
 
 
 class OrchestratorError(Exception):
-    """A refusal with a control-protocol code (``state_conflict``, ``not_found``, ``unavailable``, ...)."""
+    """A refusal with a control-protocol code (``state_conflict``, ``not_found``, ``unavailable``, ...) and, for a
+    refusal of the tool, the tool's code as ``cause``."""
 
-    def __init__(self, code: str) -> None:
+    def __init__(self, code: str, cause: str | None = None) -> None:
         super().__init__(code)
         self.code = code
+        self.cause = cause
 
 
 class ToolFailed(Exception):
@@ -332,6 +352,7 @@ class Orchestrator:
     sleep: Callable[[float], None] = time.sleep
     monotonic: Callable[[], float] = time.monotonic
     depth: Callable[[str], int | None] | None = None
+    task: Callable[[str], str | None] | None = None
     _lock: threading.RLock = field(default_factory=threading.RLock, init=False)
     _reloading: set[str] = field(default_factory=set, init=False)
 
@@ -483,6 +504,30 @@ class Orchestrator:
             raise OrchestratorError("not_found")
         return str(self.context.config.orch_mcp_socket)
 
+    # -- Telegram (runner) ------------------------------------------------------------------------------------------
+
+    def telegram(self, session_id: str, text: str) -> dict[str, Any]:
+        """The text as a prompt of the orchestrator's own task, signed by its tool (module docstring)."""
+        with self._lock:
+            record = self.record()
+            if record is None or record.session_id != session_id:
+                raise OrchestratorError("not_found")
+            if record.phase != "claimed" or self._session_state(session_id) not in RUNNING_STATES:
+                raise OrchestratorError("state_conflict")
+            task_id = self.task(session_id) if self.task is not None else _task(self.context, session_id)
+            if task_id is None:
+                raise OrchestratorError("state_conflict")
+        given = {"session_id": session_id, "task_id": task_id, "text": text}
+        try:
+            result = self.tool.run(list(TELEGRAM_COMMAND), given)
+        except ToolFailed as failed:
+            cause = failed.code if CAUSE_RE.fullmatch(failed.code) else "tool_failed"
+            raise OrchestratorError(TELEGRAM_REFUSALS.get(cause, "unavailable"), cause) from None
+        answer = {name: result.get(name) for name in ("event_id", "scope_seq", "session_id")}
+        if self.context.schemas.errors("guest/orchestrator-telegram.response.json", answer):
+            raise OrchestratorError("unavailable", "tool_failed")
+        return answer
+
     # -- end ------------------------------------------------------------------------------------------------------
 
     def ended(self, session_id: str) -> None:
@@ -595,6 +640,12 @@ def _depth(context: Any, session_id: str) -> int | None:
     from agent_guest import sessions  # noqa: PLC0415 - sessions imports the control routes, which import this
 
     return sessions.manager(context).depth(session_id)
+
+
+def _task(context: Any, session_id: str) -> str | None:
+    from agent_guest import sessions  # noqa: PLC0415 - sessions imports the control routes, which import this
+
+    return sessions.manager(context).task_id(session_id)
 
 
 _ATTRIBUTE = "_orchestrator"

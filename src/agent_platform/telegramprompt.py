@@ -1,0 +1,86 @@
+"""`telegram-prompt --session`: a text the user sent over Telegram, as a prompt of the hosted orchestrator's own task
+(ADR-320; 05-runner.md section 17).
+
+The runner of the device that runs the user's hosted orchestrator receives the text from the user's linked Telegram
+account and hands it to the guest (`POST /v1/sessions/{id}/orchestrator/telegram`), which runs this command as the
+account `agent-orch` with the input on stdin. It is the guest's own command (`relay.guest_command`): the session's
+agent cannot run it, neither on a command line of the session (`relay.refused_in_session`) nor through the MCP
+server's `run` (`connector.REFUSED`), and it is not in `relay.SESSION_ALLOWED`.
+
+1. stdin `{session_id, task_id, text}`: the session the guest runs the orchestrator in, that session's task as the
+   guest recorded it, and the text (`tasks.PROMPT_MAX` characters, not blank); anything else is `invalid_argument`
+   before the hub is asked.
+2. `GET /v1/me/orchestrator` through the relay: unless the hub names exactly this task as the user's hosted
+   orchestrator and this session as its newest main session, `not_orchestrator` - nothing is written.
+3. The text goes as an ordinary prompt of that task, sealed and signed by this agent (`tasks.send_prompt`) with
+   `"channel": "telegram"` in its body, through `POST /v1/tasks/{task}/prompts` (a write of
+   `agent_hub.agents.scope.ORCHESTRATION_WRITES`). The answer is `{event_id, scope_seq, session_id}`; the text is never
+   printed. No upkeep runs around it (`upkeep.around`): its writes are no orchestration writes, and the check of step 2
+   comes before any write.
+"""
+
+from __future__ import annotations
+
+import argparse
+from typing import Any
+
+from agent_platform import relay, tasks
+from agent_platform.account import Account
+from agent_platform.commands import Context, Tree
+from agent_platform.errors import PlatformError
+from agent_platform.session import _input, _uuid
+
+COMMAND = "telegram-prompt"
+CHANNEL = "telegram"
+
+
+def is_orchestrator(answer: object, session_id: str, task_id: str) -> bool:
+    """Whether `GET /v1/me/orchestrator` names `task_id` as the user's hosted orchestrator with `session_id` as its
+    newest main session."""
+    found = answer.get("orchestrator") if isinstance(answer, dict) else None
+    session = found.get("session") if isinstance(found, dict) else None
+    return (
+        isinstance(found, dict)
+        and isinstance(session, dict)
+        and found.get("task_id") == task_id
+        and session.get("session_id") == session_id
+    )
+
+
+def telegram_prompt(account: Account, given: dict[str, Any]) -> dict[str, Any]:
+    """Steps 2 and 3 of the module docstring for the checked input `given`."""
+    session_id, task_id = given["session_id"], given["task_id"]
+    if not is_orchestrator(account.call("GET", "/v1/me/orchestrator"), session_id, task_id):
+        raise PlatformError("not_orchestrator")
+    event_id, sent = tasks.send_prompt(account, task_id, given["text"], channel=CHANNEL)
+    return {"event_id": event_id, "scope_seq": sent["scope_seq"], "session_id": sent["session_id"]}
+
+
+def cmd_telegram_prompt(args: argparse.Namespace, context: Context) -> dict[str, Any]:
+    """Step 1, then the rest on the paired account (module docstring)."""
+    if not args.session or relay.relay_path() is None:
+        raise PlatformError("invalid_argument")
+    given = _input(context.read_stdin(), {"session_id", "task_id", "text"})
+    _uuid(given["session_id"])
+    _uuid(given["task_id"])
+    if not isinstance(given["text"], str):
+        raise PlatformError("invalid_argument")
+    tasks._prompt(given["text"])
+    account = context.account(args)
+    try:
+        return telegram_prompt(account, given)
+    finally:
+        account.close()
+
+
+def register(tree: Tree) -> None:
+    sub = tree.add(
+        tree.commands,
+        COMMAND,
+        cmd_telegram_prompt,
+        "the guest's own command: a Telegram text of the user as a prompt of the hosted orchestrator's task",
+        common=False,
+        example="agent-platform telegram-prompt --session",
+        words="telegram nachricht orchestrator gast guest message",
+    )
+    sub.add_argument("--session", action="store_true", help=argparse.SUPPRESS)

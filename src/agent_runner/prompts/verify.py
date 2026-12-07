@@ -16,7 +16,9 @@ A prompt is delivered only when **all** of these hold:
    the event was not delivered before (final delivery rows, the hub's delivered list after a wipe).
 4. `open_prompt`: the stored event is opened again with the author's verified key and the scope key (signature and
    decryption into memory only); the body is `{text, attachments}` with a non-empty text and at most ten checked
-   attachment references (ADR-109; the files themselves are fetched and checked by `prompts.attachments`).
+   attachment references (ADR-109; the files themselves are fetched and checked by `prompts.attachments`), and an
+   optional `channel` that is exactly `telegram` (a text the user sent over Telegram to the hosted orchestrator, signed
+   by the orchestrator's agent; the sender line names it, `speaker.VIA_TELEGRAM`).
 
 A failed check means: not delivered, audited `runner.inbound_rejected` (source `event`, metadata only) and counted.
 """
@@ -37,6 +39,8 @@ from agent_runner.orgs.keys import load_scope_key
 from agent_runner.prompts.queue import StoredPrompt
 from agent_runner.sessions.records import LocalSession
 
+CHANNELS = frozenset({"telegram"})
+"""The values of a prompt body's optional `channel` (`events/objects.json#/$defs/body_prompt`)."""
 MISROUTED = "prompt_misrouted"
 STALE = "prompt_stale"
 UNREADABLE = "prompt_unreadable"
@@ -74,10 +78,12 @@ def check_route(
 
 @dataclass(frozen=True)
 class Opened:
-    """A verified prompt: its text and its checked attachment references (ADR-109; empty for text only)."""
+    """A verified prompt: its text, its checked attachment references (ADR-109; empty for text only) and its channel
+    (`CHANNELS`; None for the web or the agent)."""
 
     text: str
     attachments: tuple[dict[str, object], ...] = ()
+    channel: str | None = None
 
 
 async def open_text(conn: AsyncConnection[Any], storage_key: bytes, prompt: StoredPrompt) -> str:
@@ -89,7 +95,7 @@ async def open_prompt(conn: AsyncConnection[Any], storage_key: bytes, prompt: St
     """The prompt's text and attachment references, opened into memory (signature with the stored verified author
     key, scope key of the header's epoch); `PromptRefused(prompt_unreadable)` when that fails or the body is not a
     prompt body (a text that is empty or only whitespace, attachments that are not a list of at most ten distinct
-    references of `agent_runner.crypto.attachment.check_refs`)."""
+    references of `agent_runner.crypto.attachment.check_refs`, a `channel` that is not one of `CHANNELS`)."""
     header = prompt.sealed.get("header") if isinstance(prompt.sealed, Mapping) else None
     if not isinstance(header, Mapping) or header.get("id") != prompt.event_id or not addresses_task(header):
         raise PromptRefused(UNREADABLE)
@@ -111,4 +117,8 @@ async def open_prompt(conn: AsyncConnection[Any], storage_key: bytes, prompt: St
         refs = check_refs(cast(dict[str, object], body).get("attachments", []))
     except CryptoError:
         raise PromptRefused(UNREADABLE) from None
-    return Opened(text=text, attachments=tuple(refs))
+    given = cast(dict[str, object], body).get("channel")
+    channel = given if isinstance(given, str) and given in CHANNELS else None
+    if given is not None and channel is None:
+        raise PromptRefused(UNREADABLE)
+    return Opened(text=text, attachments=tuple(refs), channel=channel)

@@ -12,6 +12,10 @@
 * ``POST /v1/sessions/{id}/orchestrator/import`` - ``{}``; the state exported from the session's previous VM
   (``not_found`` unknown or ended session, ``state_conflict`` not a running main session or another orchestrator,
   ``request_invalid`` a path outside the state directory, ``unavailable`` the tool failed)
+* ``POST /v1/sessions/{id}/orchestrator/telegram`` - ``{event_id, scope_seq, session_id}`` of the prompt the claimed
+  orchestrator's tool signed from the Telegram text (``not_found`` another session, ``state_conflict`` not claimed or
+  not running or the tool found no hosted orchestrator of the session's task, ``request_invalid`` a text the tool
+  refuses, ``unavailable`` the tool failed: an unknown outcome; the tool's code as ``detail.cause``)
 * ``POST /v1/relay/{id}/answer`` - ``{}``; answers a ``relay`` pending call only (``not_found`` for any other ID or
   kind, ``state_conflict`` for a second, different answer); bodies up to ``RELAY_ANSWER_MAX_BODY`` (the hub's answer
   of at most 8 MiB as b64u)
@@ -77,6 +81,14 @@ def import_state(context: ControlContext, request: Request) -> Response:
     except OrchestratorError as error:
         raise HttpError(error.code) from None
     return json_response({})
+
+
+def telegram(context: ControlContext, request: Request) -> Response:
+    try:
+        result = orchestrator.orchestrator(context).telegram(request.params["id"], request.data["text"])
+    except OrchestratorError as error:
+        raise HttpError(error.code, cause=error.cause) from None
+    return json_response(result)
 
 
 def relay_answer(context: ControlContext, request: Request) -> Response:
@@ -165,6 +177,13 @@ ROUTES = [
         request_schema="guest/orchestrator-import.request.json",
         path_params=UUID,
         max_body=IMPORT_MAX_BODY,
+    ),
+    Route(
+        "POST",
+        "/v1/sessions/{id}/orchestrator/telegram",
+        telegram,
+        request_schema="guest/orchestrator-telegram.request.json",
+        path_params=UUID,
     ),
     Route(
         "POST",
