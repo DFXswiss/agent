@@ -247,8 +247,8 @@ subscriptions of the operator, records measured by the central executor, and end
      there dashed and as steps (the value holds until the next reset, then jumps), with a dot where it first reaches
      100 %. A switch "Preview" ("Vorschau"; until 2026-12-07 "Preview as long as the range", "Vorschau gleich lang wie
      der Zeitraum"; until 2026-12-04 "Preview next 7 days") next to the range switch, on by default; off, the chart is
-     exactly the chart of §3c. While it is on, one sentence above the chart says that right of "now" is the recovery without further use and that every step
-     is the reset of a window or a release; below the chart, per line, when it reaches 50 %, 75 % and 100 % free
+     exactly the chart of §3c. While it is on, one sentence above the chart says that right of "now" is the recovery
+     without further use and that every step is the reset of a window or a release; below the chart, per line, when it reaches 50 %, 75 % and 100 % free
      within the next 7 days, whatever the range – the time and the time to it as the page writes a release (`formatClock`:
      the time of day, with the date when it is not today – "from 12/06/2026 13:00 (in 3 d 18 h)"), "already now" for a mark it holds now, "not within 7 days" for one it does not reach; a line
      without a figure has none. The tooltip, the legend ("… · preview") and the data table (the time "… · preview", now
@@ -283,8 +283,8 @@ subscriptions of the operator, records measured by the central executor, and end
      left out (`withoutLead`), so the chart is the range as before. The axis moves with the page's
      clock, so "now" stays in the middle; the chart takes the new axis without being built again. The switch is called
      "Preview" ("Vorschau"; 2026-12-07: "'Vorschau gleich lang wie der Zeitraum' ersetzen mit 'Vorschau'").
-     The axis ticks are uPlot's for the whole span, with the date beyond a day, and each tick gets the room of its widest label, so labels never overlap;
-     the line "now" is labelled "now" at its top whenever the area of the preview leaves room for it, and the caption
+     The axis ticks are uPlot's for the whole span, with the date beyond a day, and each tick gets the room of its
+     widest label, so labels never overlap; the line "now" is labelled "now" at its top whenever the area of the preview leaves room for it, and the caption
      shrinks as above. The milestones below the chart keep the next 7 days, whatever the range. Switching the preview
      off gives the past the whole width again, "now" at the right end, as before. No second scale.
    - Parity: `agent-platform subscriptions history --preview [--fable]` adds `preview` – per line its points and its
