@@ -356,14 +356,14 @@ state file while it waits and asks systemd once, for its answer.
   start reconciliation and the sweep, that VM or run for the idle pass and the test runs' reconciliation, which
   gather evidence per VM or run - the next VM never decides on a look that was not taken. The pass decides again in
   the next round. A pass whose evidence is complete before its first deletion (the slot pass, the start
-  reconciliation, the sweep) looks once per pass, the sweep outside the VM locks. The one exception is the boundary guard (`guard_pass`, §6.4): a boundary that no
-  longer holds tears every VM down at once, whatever the volume. Not passes, and not held: the teardowns of one VM
-  that its own event decides (a release, a pause or the end of its session, the end of its task, test run, login or
-  CI job, a failed start or resize, a start that makes room). An instance a deletion leaves on the volume meanwhile
-  is deleted by the sweep as an orphan once the volume is back. One look at a time mounts (a lock: waiting starts and
-  the daemon round never mount twice); a failed mount is logged once per absence, and a start waits up to 90 s for it
-  before it answers `workvm_unavailable` with a sentence that names the volume (log `runner.workvm unavailable
-  cause=volume`).
+  reconciliation, the sweep) looks once per pass, the sweep outside the VM locks. The one exception is the boundary
+  guard (`guard_pass`, §6.4): a boundary that no longer holds tears every VM down at once, whatever the volume. Not
+  passes, and not held: the teardowns of one VM that its own event decides (a release, a pause or the end of its
+  session, the end of its task, test run, login or CI job, a failed start or resize, a start that makes room). An
+  instance a deletion leaves on the volume meanwhile is deleted by the sweep as an orphan once the volume is back.
+  One look at a time mounts (a lock: waiting starts and the daemon round never mount twice); a failed mount is logged
+  once per absence, and a start waits up to 90 s for it before it answers `workvm_unavailable` with a sentence that
+  names the volume (log `runner.workvm unavailable cause=volume`).
   `doctor` fails `workvm_volume` `missing`/`not_mounted`/`unreadable` (warn `fstab_missing` while the entry for this
   volume's UUID is not the only one for the path); `workvm status` prints `runner.workvm.volume name=AgentWorkVM
   mountpoint=<where it hangs|-> ok=yes|no`.
