@@ -665,7 +665,7 @@ The recommendation flips (research 2 §7):
 | Approval is no test result (`:156,182`) | Monitoring separates "approved" from "green" |
 | Head/base are checked again before the POST; a residual race remains (`:184`) | VM isolation must hold even after a wrong approval |
 | Same-repository PRs get no fork approval (`:159`) | Approval is no general protection |
-| Workflow changes are policy migrations (`:124,130`) | Label changes need maintainer approval, also in a guard-docs change set that touches only `.github/workflows/a38-guard.yml` and/or markdown (`docs/a38-guard.md:129`); the pool B switch also needs its own review |
+| Workflow changes are policy migrations (`:124,130`) | Label changes need maintainer approval, also in a guard-docs change set that touches only `.github/workflows/a38-guard.yml` and/or markdown (`docs/a38-guard.md:133`); the pool B switch also needs its own review |
 
 ### 9.3 Guest → host isolation
 - Present: slot account per VM, pf anchor fail-closed, no mounts and no forwards (`13-work-vm.md` §6.1, §6.2, §6.5).
