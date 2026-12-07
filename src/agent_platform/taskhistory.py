@@ -151,9 +151,9 @@ class Join:
             if action == "task.create":
                 made = "imported" if detail.get("imported") else "captured" if detail.get("captured") else "created"
                 self.add(at, actor, "task", (None, made), source="audit", creation=True)
-                # a captured or imported task starts as todo; a task created with an agent records no initial status
-                # (its first status follows from the runner's work): not recorded, never an asserted one
-                current["status"] = "todo" if made != "created" else NOT_RECORDED
+                # a captured or imported task starts as todo, a task created with an agent as inProgress: the status
+                # the hub stores in that case (`agent_hub.tasks.service`, the column default of `0044_captured_tasks`)
+                current["status"] = "todo" if made != "created" else "inProgress"
                 if "urgency" in detail:  # a hub of ADR-455 records the initial values
                     current.update({key: detail.get(key) for key in ("urgency", "assignee_id", "topic_id")})
                 for key, name in PLAIN.items():

@@ -819,12 +819,13 @@ def test_history_from_the_audit_rows() -> None:
             _row("2026-12-01T12:00:00.000Z", "task.fields", {"status": "completed"}),
         ]
     )
-    # a task created with an agent: no initial status is asserted, its first one comes from "not recorded"
+    # a task created with an agent starts as inProgress, the status the hub stores for it
     assert [(e["field"], e["old"], e["new"]) for e in older.sorted()] == [
         ("task", None, "created"),
+        ("status", None, "inProgress"),
         ("urgency", "not recorded", "low"),
         ("topic", "not recorded", B),
-        ("status", "not recorded", "completed"),
+        ("status", "inProgress", "completed"),
     ]
     captured = _join()
     captured.audit(
