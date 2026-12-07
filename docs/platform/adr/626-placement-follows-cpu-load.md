@@ -79,8 +79,11 @@ adds nothing for its starts. A device a person chose (`placement`) is the only c
 the reasons for waiting, the refusal path (level 4, `refused`), the keys rule (`keys_pending`) and the inbox catch-up
 are unchanged, and the result still follows from the inputs alone (no clock, no randomness).
 
-So level 1 never wins on a device over its CPU bound while another device is under its own, and when every device is
-over its bound the least loaded one takes the session.
+So among the devices that are not the last resort and not catching up, level 1 never wins on a device over its CPU
+bound while another such device is under its own, and when every such device is over its bound the least loaded one
+takes the session. Keys 1 and 2 stay first on purpose: a device that is catching up gets no session before its inbox
+has caught up, also when its CPU has room (the catch-up rule is kept unchanged); that window ends with the device's
+next pull after it connects.
 
 ### 2. The placement log
 

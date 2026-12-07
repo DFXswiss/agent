@@ -203,8 +203,9 @@ def test_the_simulation_is_deterministic() -> None:
 
 
 def test_the_simulation_without_cpu_in_the_order_overloads_one_device() -> None:
-    """The same world, placed by the order of ADR-471 (free RAM, then the level; the CPU only through the binary
-    warning): the comparison the ADR records."""
+    """The same world, placed by an order without any CPU input (free RAM, then the level; the CPU only through the
+    runner's free slots, which it reports as 0 over its bound). It stands in for the order before ADR-626; the ADR's
+    "Order before" column was measured with the `core.py` of develop at the base of the change."""
 
     def ram_then_level(found: list[Candidate]) -> object:
         blind = [

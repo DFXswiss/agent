@@ -349,8 +349,9 @@ below) after one that is not; the **CPU headroom** (`cpu_load_max_pct` less that
 the most of it, in steps of 20 points; the free RAM of the real host (`memory_free_mib`) measured from the device with
 the most of it, in steps of one session VM (8 GiB); the level; the most `vm_slots_free`; the most free VM memory
 budget; the smallest device ID. A runner that does not report `cpu_load_pct` with `cpu_load_max_pct` counts as on its
-bound (headroom 0, not over); one without `cpus` adds nothing for its starts. So a running VM of the workgroup (level
-1) never wins on a device over its CPU bound while another device is under its own, and within 20 points of headroom
+bound (headroom 0, not over); one without `cpus` adds nothing for its starts. So among the devices that are not the last
+resort and not catching up, a running VM of the workgroup (level 1) never wins on a device over its CPU bound while
+another such device is under its own, and within 20 points of headroom
 and one VM of RAM the level decides (no new VM elsewhere, no flapping, for a small difference). Every placement writes
 the hub's log line `scheduler.placed session= device= level= new_vm= cpu=<reported>+<starts>/<bound> starting=
 memory_free_mib= passed_over=<device>:<key>,…` naming, for every other usable device, the first key it lost on.
