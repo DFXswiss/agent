@@ -5,7 +5,7 @@
   author device assigned to the workgroup at `lh`) to this store. The header's `ref` must name the operation of the
   body and the body must be a final result (`succeeded` with `result`, or `failed`/`rejected`/`denied`/`expired` with
   an `error`), else it is refused (`result_invalid`). Every such event is kept, keyed by its event ID (migration
-  `0074_operation_result_per_event`): a result another device of the workgroup forged first for an operation never
+  `0075_operation_result_per_event`): a result another device of the workgroup forged first for an operation never
   withholds the one its author or the hub attests (`attested_outcome`, `original_outcome` with `author`). Where no
   author or event is named, the first one received counts. Per operation only the first event of each author is kept
   (a device writes one final result per operation), so the rows of an operation stay bounded by the devices of its
