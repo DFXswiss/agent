@@ -224,7 +224,7 @@ def review_body(
 
 
 def gate_body(text="logic defect"):
-    return f"**driver-a logic — rejected** at `{HEAD[:7]}`\n\n{text}"
+    return f"**review-1 logic — rejected** at `{HEAD[:7]}`\n\n{text}"
 
 
 def second_review_body():

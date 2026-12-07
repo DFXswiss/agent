@@ -12,7 +12,8 @@ reviewed with the unification; they may change but not disappear. The CI files t
 4 December (`ORDERED_CI_FILES`: the A38 guard installation without `pull_request_target`, `test.yml`,
 `.github/pr-guard.json`, `.github/a38.json`, the coverage floor of `CONTRIBUTING.md` and the guard groups the docstring
 of `src/agent_cli/pr_lifecycle.py` names) may change as well, and so may the legacy files the owner ordered changed
-the same day so that no review comment names a model (`ORDERED_NAME_FILES`, ADR-657).
+the same day so that no review comment, review or analysis names a vendor or a model (`ORDERED_NAME_FILES`,
+ADR-657).
 """
 
 from __future__ import annotations
@@ -87,12 +88,18 @@ ORDERED_NAME_FILES = frozenset(
     {
         "docs/ai-accounts.md",
         "docs/issue-coordinator.md",
+        "docs/runner.md",
         "examples/a38-review-comments.md",
         "src/agent_cli/coordinator_a38.py",
+        "src/agent_cli/coordinator_lanes.py",
+        "src/agent_cli/main.py",
+        "src/agent_cli/runner_worker.py",
         "src/agent_cli/skills/pr-review/SKILL.md",
+        "tests/test_coordinator.py",
         "tests/test_coordinator_a38.py",
         "tests/test_coordinator_a38_model.py",
         "tests/test_order_report.py",
+        "tests/test_runner_worker.py",
     }
 )
 # Tables of pyproject.toml that may gain keys; every key that exists on develop keeps its value.

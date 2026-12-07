@@ -3983,7 +3983,7 @@ def phase_pr_gates(
                     committed_task,
                     gate_id=str(gate["id"]),
                     body=(
-                        f"**{vendor} {gate.get('dimension')} — rejected** "
+                        f"**{stage} {gate.get('dimension')} — rejected** "
                         f"at `{head[:7]}`\n\n{evidence}"
                     ),
                 )
@@ -4482,7 +4482,7 @@ def phase_pr_gates(
                     committed_task,
                     gate_id=gate_id,
                     body=(
-                        f"**{vendor} {dimension} — rejected** at `{head[:7]}`\n\n"
+                        f"**{stage} {dimension} — rejected** at `{head[:7]}`\n\n"
                         f"{evidence}"
                     ),
                 )

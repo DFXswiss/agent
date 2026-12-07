@@ -64,9 +64,13 @@ Status: Accepted (2026-12-04, the owner's rule of 2026-12-04); amends
    `coordinator_a38.review_session`). The guard keeps reading the slot without judging it, so older comments that name
    a model stay valid on running pull requests; a new one cannot carry a name because the rule refuses it.
    `docs/a38.md`, `docs/a38-guard.md`, the worked comments, the fixture, the harness rules and the review skill say
-   so. The legacy files this changes outside the platform areas (the coordinator and its tests, the guides, the
-   worked comments and the review skill) are named as ordered by the owner in
-   `tests/platform/test_legacy_untouched.py` (`ORDERED_NAME_FILES`, next to `ORDERED_CI_FILES`).
+   so. The other texts `agent_cli` posts through its own path name neither the driver nor the model either: a
+   rejected gate's review reads `**<stage> <dimension> — rejected** at <head>` (`coordinator_lanes`, `agent gate
+   record` in `main.py`), and the runner worker's review and analysis read `Review at <head>: <result>` and
+   `Analysis at <head>: <result>` (`runner_worker`, `docs/runner.md`). The legacy files this changes outside the
+   platform areas (the coordinator, the runner worker and their tests, the guides, the worked comments and the review
+   skill) are named as ordered by the owner in `tests/platform/test_legacy_untouched.py` (`ORDERED_NAME_FILES`, next
+   to `ORDERED_CI_FILES`).
 6. **No attribution.** The managed settings of every session VM and of the work image set `includeCoAuthoredBy` false
    and both `attribution` texts empty (`agent_guest/sandbox/settings.py`, and the managed settings file of the work
    image below `images/workvm/files/etc/`, installed by `images/workvm/provision.sh`).
