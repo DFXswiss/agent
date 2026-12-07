@@ -261,6 +261,18 @@
       "dedupe": false
     },
     {
+      "type": "github.get_job_logs",
+      "params": "ops/github.get_job_logs.params.json",
+      "result": "ops/github.get_job_logs.result.json",
+      "dedupe": false
+    },
+    {
+      "type": "github.rerun",
+      "params": "ops/github.rerun.params.json",
+      "result": "ops/github.rerun.result.json",
+      "dedupe": true
+    },
+    {
       "type": "cloudflare.pages_deploy",
       "params": "ops/cloudflare.pages_deploy.params.json",
       "result": "ops/cloudflare.pages_deploy.result.json",

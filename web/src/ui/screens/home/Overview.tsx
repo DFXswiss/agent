@@ -19,6 +19,7 @@ import { orgEntry } from '../../../core/store/slices/orgs';
 import { useLiveReload } from '../../hooks/useLiveReload';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
+import { ToggleGroup } from '../../responsive/ToggleGroup';
 import { useAppEnv } from '../../shell/context';
 import { useDirectory } from '../tasks/hooks';
 import { useSummary } from './hooks';
@@ -47,29 +48,20 @@ function OrgName({ org }: { readonly org: string }) {
   return <>{directory.orgName ?? t('attention.overview.org.unnamed')}</>;
 }
 
+const GROUP_BYS: readonly GroupBy[] = ['situation', 'person'];
+
 function GroupSwitch({ by, onChange }: { readonly by: GroupBy; readonly onChange: (by: GroupBy) => void }) {
   const { t } = useI18n();
   return (
-    <div
-      role="group"
-      aria-label={t('mainagent.switch.label')}
-      className="flex self-start rounded border border-gray-300"
-      data-testid="agents.switch"
-      data-by={by}
-    >
-      {(['situation', 'person'] as const).map((value) => (
-        <button
-          key={value}
-          type="button"
-          className={`min-h-11 px-4 text-sm ${by === value ? 'bg-blue-700 text-white' : 'text-gray-800'}`}
-          aria-pressed={by === value}
-          onClick={() => onChange(value)}
-          data-testid={`agents.switch.${value}`}
-        >
-          {t(`mainagent.switch.${value}`)}
-        </button>
-      ))}
-    </div>
+    <ToggleGroup
+      value={by}
+      values={GROUP_BYS}
+      label={t('mainagent.switch.label')}
+      text={(value) => t(`mainagent.switch.${value}`)}
+      onChange={onChange}
+      testId="agents.switch"
+      data={{ 'data-by': by }}
+    />
   );
 }
 

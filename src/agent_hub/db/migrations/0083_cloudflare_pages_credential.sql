@@ -1,4 +1,4 @@
--- 0082_cloudflare_pages_credential: the credential kind cloudflare_pages (CFP-01, ADR-524 section 2; 02-data-model.md
+-- 0083_cloudflare_pages_credential: the credential kind cloudflare_pages (CFP-01, ADR-524 section 2; 02-data-model.md
 -- section 2.7).
 --
 -- A `cloudflare_pages` record is one user's Cloudflare API token for Pages deployments (token, account ID, the list of

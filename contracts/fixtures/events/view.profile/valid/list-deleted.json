@@ -1,0 +1,12 @@
+{
+  "name": "Meine",
+  "shared": false,
+  "mode": "list",
+  "filters": {},
+  "columns": [],
+  "sort": {
+    "column": "activity",
+    "direction": "desc"
+  },
+  "deleted": true
+}

@@ -1,0 +1,15 @@
+{
+  "name": "x",
+  "shared": false,
+  "mode": "list",
+  "filters": {},
+  "columns": [],
+  "sort": {
+    "column": "title",
+    "direction": "asc"
+  },
+  "group_by": "status",
+  "collapsed": [
+    "Erledigt"
+  ]
+}
