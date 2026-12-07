@@ -20,7 +20,7 @@ transaction of its own after the refused one was rolled back. A malformed path I
 (`404 not_found`); a malformed query parameter of the list is `400 request_invalid` with its pointer. A new link of a
 person answers `201`, one that exists already `200`. Browser routes are open to the user's agent like every browser
 route (ADR-056, `agent_hub.agents.scope`). The three routes that change links send, after the commit, the `task` frame
-of a task with a "no PR" mark (`store.mark_frame`, contracts/changes/DRAFT-PR.md).
+of the task with its link counts and "no PR" mark (`store.mark_frame`, contracts/changes/PR-LINKS.md, DRAFT-PR.md).
 A chunk upload carries up to 2 MiB of ciphertext as b64u, so it may use the batch body limit (4 MiB). Device routes
 read the device's view from the verified logs (`agent_hub.device.access`) in their transaction.
 """

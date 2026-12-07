@@ -23,10 +23,12 @@ ref update, the workspace import and the notice - and only when nobody waits for
 safe point to a prompt that arrived (`Deliverer.wanted`, an open delivery, any prompt since the export: `_marker`);
 then the round does nothing for the candidate (`skipped reason=prompt_waiting`) and the next round tries again:
 
-1. the identity: the ADR-078 resolution of an operation of the task (`github.identity.resolve`) whose acting user is
-   the person of the session's last turn (`credentials.acting.turn_actor`, as for the continuations of HOT-28) while
-   that person still writes in the session's workgroup (`credentials.acting.still_acting`; else `actor_gone`);
-   none, or no usable identity, is a round without action; the workgroup's repository list and protected branches
+1. the identity: the ADR-078 resolution of an operation of the task (`github.identity.resolve`) for the task owner
+   (`Stand.owner_id`, ADR-628), whose acting user is the person of the session's last turn
+   (`credentials.acting.turn_actor`, as for the continuations of HOT-28) while that person still writes in the
+   session's workgroup (`credentials.acting.still_acting`; else `actor_gone`) and the task owner does too (else
+   `owner_gone`); none, or no usable identity, is a round without action; the workgroup's repository list and
+   protected branches
    apply (`operations.settings`);
 2. a base tip seen before for the pull request (`Seen`, in memory) is checked with one `GET /git/ref` only (after a
    quiet round, step 4a, also the branch head: two): unchanged means nothing to do. Otherwise `GET /pulls/{n}`:
@@ -145,7 +147,7 @@ import hashlib
 import json
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
@@ -358,10 +360,15 @@ class Stand:
     params: Mapping[str, Any] = field(default_factory=dict)
     """`repo` of the candidate a round's client is opened for: the scope of a company account's App token (ADR-681,
     `app.scope_of`; the merge's permissions on that repository, `MERGE_TYPE`)."""
+    owner_id: str | None = None
+    """The task owner, whose identities alone the round may use (ADR-628)."""
+    task_id: str | None = None
+    session_id: str | None = None
+    """The session the round reads for (named by the alarm line, `identity.foreign`)."""
 
     def on(self, repo: str) -> Stand:
         """The stand-in for one candidate's repository, scoped as the keeper's merge (`MERGE_TYPE`)."""
-        return Stand(self.actor_id, MERGE_TYPE, self.id, {"repo": repo})
+        return replace(self, type=MERGE_TYPE, params={"repo": repo})
 
 
 class Skip(Exception):
@@ -1099,7 +1106,7 @@ async def _client_data(
 ) -> tuple[Any, dict[str, Any], WorkgroupSettings]:
     async with env.transaction() as conn:
         settings = await workgroup_settings.load(conn, env.storage_key, session.wg_id)
-    operation = cast(Any, Stand(actor))
+    operation = cast(Any, Stand(actor, owner_id=session.owner_id, task_id=session.task_id, session_id=session.id))
     try:
         found = await identity.resolve(PrecheckRequest(env.context, operation, session, settings, {}))
     except (CheckFailed, HubTransportError):
@@ -1107,6 +1114,14 @@ async def _client_data(
     if found is None:
         raise Skip("identity")
     return operation, found.data(), settings
+
+
+async def owner_writes(context: Any, conn: Any, session: LocalSession) -> bool:
+    """The task owner, whose identities the keeper's rounds and the moved-target check use (ADR-628), still writes in
+    the session's workgroup (`acting.still_acting`); a session without a known owner counts as writing here, because
+    the identity resolution refuses it anyway (`identity.OWNER_UNKNOWN`)."""
+    owner = session.owner_id
+    return owner is None or await acting.still_acting(context, conn, session.id, owner) is not None
 
 
 async def keep(deliverer: Any, item: Candidate) -> str | None:
@@ -1119,12 +1134,15 @@ async def keep(deliverer: Any, item: Candidate) -> str | None:
         session = await records.get(conn, item.session_id)
         actor = None if session is None else await acting.turn_actor(conn, item.session_id)
         acts = None if session is None else await acting.still_acting(env.context, conn, item.session_id, actor)
+        owner_acts = session is not None and await owner_writes(env.context, conn, session)
     if session is None or session.state not in ACTIVE:
         return None
     if actor is None:
         raise Skip("no_actor")
     if acts is None:
         raise Skip("actor_gone")  # that person no longer writes in the session's workgroup
+    if not owner_acts:
+        raise Skip("owner_gone")  # the task owner, whose identities the round uses, no longer writes there (ADR-628)
     operation, data, settings = await _client_data(env, session, actor)
     if not settings.allows(item.repo):
         raise Skip("repo_not_allowed")

@@ -55,6 +55,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     "identity_bundle": [("user_id", U), ("slot", T), ("ct", B), ("updated_at", TS)],
     # the hosted orchestrator of a user (ADR-320, migration 0053)
     "hosted_orchestrator": [("user_id", U), ("task_id", U), ("created_at", TS)],
+    # the user's hosted orchestrators, one row per task (ADR-432 section 7, migration 0088_hosted_orchestrator_tasks)
+    "hosted_orchestrator_task": [("task_id", U), ("user_id", U), ("created_at", TS), ("number", INT)],
     "passkey": [
         ("credential_id", B),
         ("user_id", U),
@@ -434,7 +436,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("outcome_at", TS),
         ("outcome_seen_at", TS),
     ],
-    # ADR-608, migration 0088_pr_watch: the merge state of a link and the conflict notice that waits for a session
+    # ADR-608, migration 0089_pr_watch: the merge state of a link and the conflict notice that waits for a session
     "pr_link_watch": [
         ("wg_id", U),
         ("epoch", INT),
@@ -1078,6 +1080,7 @@ APPEND_ONLY = (
 PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "identity_bundle": ("user_id", "slot"),
     "hosted_orchestrator": ("user_id",),
+    "hosted_orchestrator_task": ("task_id",),
     "request_nonce": ("key_id", "nonce"),
     "membership_entry": ("org_id", "seq"),
     "org_member": ("org_id", "principal_id"),
@@ -1299,7 +1302,7 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("push_subscription", "(user_id, created_at)"),  # migration 0067 (ADR-456)
         ("pr_link", '(wg_id, created_at DESC, epoch DESC, tag COLLATE "C" DESC)'),
         ("pr_link", "(session_id)"),  # spec 16 section 18.6, migration 0079_pr_link_session
-        ("pr_link_notice", "(task_id)"),  # ADR-608, migration 0088_pr_watch
+        ("pr_link_notice", "(task_id)"),  # ADR-608, migration 0089_pr_watch
         ("pr_involvement", "(wg_id, epoch, tag, at, id)"),  # ADR-650, migration 0081_pr_involvement
         ("pr_involvement", "(task_id)"),
         ("task", "(org_id, owner_id, last_activity_at DESC, id DESC) WHERE (state <> 'closed'::text)"),  # KOR-52

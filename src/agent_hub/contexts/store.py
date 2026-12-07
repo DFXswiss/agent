@@ -74,17 +74,21 @@ any other workgroup the tag names nothing (`404 not_found`).
 Members read (`wg:read`, checked by the route) one tag with `pr_link` and the links of a workgroup or of one of its
 tasks with `list_links`: newest first by `created_at`, then epoch and tag descending, pages of at most `LIST_MAX`
 rows with an opaque cursor (the position of the last row; a malformed cursor is `400 request_invalid` at `/cursor`).
-A row is `pr_link_row`: `{epoch, tag, sealed, task_id, session_id, linked_by, created_at, watch}`, exactly one of
-`session_id` and `linked_by` set; `watch` is the merge state the conflict watch keeps for the link (ADR-608,
-`agent_hub.contexts.watch.watches`, null before its first report) - the only thing in clear about it; nothing about
-the pull request itself (repository, number, title, URL) is. The list and the single read carry `watch`; the row a
-person's link answers with (`link_by_user`) and the CI-02 device route's row do not (`watch` is optional in the
-contract).
+A row is `pr_link_row`: `{epoch, tag, sealed, task_id, session_id, linked_by, created_at, outcome, outcome_at, watch}`,
+exactly one of `session_id` and `linked_by` set. `outcome` (`merged` or `closed`) and `outcome_at` (GitHub's time of
+it) are what the device that registered the link reported (`agent_hub.tasks.completion`), both null while the pull
+request is open or nothing was reported (a person's link always): a client shows a link with an outcome as it is and
+asks no device for its state (contracts/changes/PR-LINKS.md, rule E-58 of the concept, `KONZEPT.md#e-58`). `watch` is
+the merge state the conflict watch keeps for the link (ADR-608, `agent_hub.contexts.watch.watches`, null before its
+first report). These are the only things in clear about it; nothing about the pull request itself (repository,
+number, title, URL) is. The list and the single read carry `watch`; the row a person's link answers with
+(`link_by_user`) and the CI-02 device route's row do not (`watch` is optional in the contract).
 
-The "no PR" mark (contracts/changes/DRAFT-PR.md) is derived from the links (`agent_hub.sessions.rows`, `no_pr_at`), so
-every change of a task's links - a device's new or replacing link, a person's link or unlink, and an outcome
-(`agent_hub.tasks.completion`) - records the `task` frame of a task that carries a reported first change
-(`mark_frame`), and the task list drops or shows the badge at once. A task without one gets no extra frame.
+The task row carries the number of the task's links and of those without an outcome (`agent_hub.sessions.rows`,
+`pr_links`, `pr_open`), and the "no PR" mark (contracts/changes/DRAFT-PR.md, `no_pr_at`) is derived from the links as
+well, so every change of a task's links - a device's new or replacing link, a person's link or unlink, and an outcome
+(`agent_hub.tasks.completion`) - records the task's `task` frame (`mark_frame`), and the task list and the situation
+view show the new counts and drop or show the badge at once.
 """
 
 from __future__ import annotations
@@ -133,7 +137,7 @@ LINKED = "pr.linked"
 UNLINKED = "pr.unlinked"
 LIST_DEFAULT = 100
 LIST_MAX = 200
-_LINK_COLUMNS = "epoch, tag, sealed, task_id, session_id, linked_by, created_at"
+_LINK_COLUMNS = "epoch, tag, sealed, task_id, session_id, linked_by, created_at, outcome, outcome_at"
 _LINK_ORDER = ' ORDER BY created_at DESC, epoch DESC, tag COLLATE "C" DESC'
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 REFUSED = "session.context_refused"
@@ -528,6 +532,8 @@ def _link_row(row: tuple[Any, ...]) -> dict[str, Any]:
         "session_id": None if row[4] is None else str(row[4]),
         "linked_by": None if row[5] is None else str(row[5]),
         "created_at": format_time(row[6]),
+        "outcome": row[7],
+        "outcome_at": None if row[8] is None else format_time(row[8]),
     }
 
 
@@ -587,17 +593,12 @@ def complete_checkpoint(connection: Connection, task_id: str, object_id: str) ->
 
 
 def mark_frame(connection: Connection, effects: Effects | None, task_id: UUID) -> None:
-    """The `task` frame of a task with a reported first change after its links changed (module docstring); nothing
-    without `effects` (a caller outside a request, e.g. the volume script) or for a task without a first change."""
+    """The `task` frame of a task after its links changed (module docstring); nothing without `effects` (a caller
+    outside a request, e.g. the volume script)."""
     if effects is None:
         return
-    found = connection.execute(
-        "SELECT t.org_id FROM hub.task t WHERE t.id = %s"
-        " AND EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = t.id AND s.draft_missing_since IS NOT NULL)",
-        (task_id,),
-    ).fetchone()
-    if found is not None:
-        effects.org_frame(found[0], "task", rows.task_json(connection, task_id) or {})
+    row = cast(dict[str, Any], rows.task_json(connection, task_id))  # a link's task exists (foreign key)
+    effects.org_frame(row["org_id"], "task", row)
 
 
 def link_pr(
@@ -667,10 +668,20 @@ def link_pr(
 
 
 def pr_link(connection: Connection, wg_id: UUID, epoch: int, tag: str) -> dict[str, Any]:
-    """`{task_id, session_id, linked_by, sealed, created_at}` of a tag, `404 not_found` for an unknown one."""
+    """`{task_id, session_id, linked_by, sealed, created_at, outcome, outcome_at}` of a tag, `404 not_found` for an
+    unknown one."""
+    found = tag_link(connection, wg_id, epoch, tag)
+    if found is None:
+        raise HubError("not_found")
+    return found
+
+
+def tag_link(connection: Connection, wg_id: UUID, epoch: int, tag: str) -> dict[str, Any] | None:
+    """The `pr_link_row` of a tag without its epoch and tag (the form of `pr_link` and of the involvement read's
+    `link`), None for an unknown one."""
     row = _find(connection, wg_id, epoch, tag)
     if row is None:
-        raise HubError("not_found")
+        return None
     found = _link_row(row)
     del found["epoch"], found["tag"]
     return found

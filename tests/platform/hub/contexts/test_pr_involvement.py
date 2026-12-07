@@ -146,6 +146,8 @@ def test_a_pull_request_leads_to_every_task_and_session(checkpoints: Checkpoints
         "sealed": link_body,
         "created_at": found["link"]["created_at"],
         "watch": None,  # no report of the conflict watch yet (ADR-608)
+        "outcome": None,
+        "outcome_at": None,
     }
     roles = [(row["task_id"], row["session_id"], row["role"]) for row in found["involved"]]
     assert roles == [

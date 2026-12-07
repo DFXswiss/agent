@@ -13,7 +13,10 @@ the row's epoch: a row whose key the user does not hold is `locked`, one without
 runner) has its details `unavailable`, and one that does not open, names another pull request than its tag or does not
 fit the row shape is left out and counted (`unverified`). An opened link says whether its session `adopted` the pull
 request (found it open already, CI-02) instead of creating it (`crypto.context.open_pr_link_body`; null while locked
-or unavailable).
+or unavailable). Every link carries what the hub knows became of its pull request (`outcome`: `merged` or `closed`,
+with GitHub's time `outcome_at`; both null while it is open or nothing was reported, and from an older hub without
+the fields): the tool prints them as the hub serves them (contracts/changes/PR-LINKS.md, rule E-58 of the concept,
+`KONZEPT.md#e-58`). A row whose outcome is of another form is left out and counted like one that does not open.
 
 - `pr list --wg|--task|--org` pages through `GET /v1/workgroups/{wg}/pr-links` (newest first, `cursor`), for `--org`
   in every workgroup of the org the user can read, and adds each task's verified title.
@@ -40,11 +43,14 @@ or unavailable).
   online first; E-58), at most `PULLS_MAX` pull requests per request.
   A pull request whose `mergeable` GitHub has not computed yet (`checking`) is asked once more after `RECHECK_S`
   seconds. `pr list` and `pr show` report a failed read as `status_error` (a failure code of the device request, or
-  `no_device`) instead of failing - a failed batch names only its own links; `--no-status` skips the read.
+  `no_device`) instead of failing - a failed batch names only its own links; `--no-status` skips the read. A link the
+  hub knows as merged or closed (`outcome`) is never read, also with `--fresh`: its `merge_state` is that outcome
+  (`state_source: platform`) and its `pull` null.
 - `pr fix-conflicts` sends the fixed platform instruction (`instruction`, version `INSTRUCTION_VERSION`; the same
   text as `web/src/core/pulls/instruction.ts`) as an ordinary prompt to the linked task (`tasks.task_prompt`), so the
   task's own session resolves the conflicts with a merge commit. It needs a conflict (`pullstate.fixable`;
-  `pr_no_conflict` with the `reason` otherwise) unless `--anyway`, and a linked task (`pr_not_linked`) unless
+  `pr_no_conflict` with the `reason` otherwise; for a link the hub knows as merged or closed that outcome, without a
+  read) unless `--anyway`, and a linked task (`pr_not_linked`) unless
   `--task` names one; a pull request linked to several tasks needs `--task`.
 """
 
@@ -101,6 +107,8 @@ SHORT = re.compile(rf"({OWNER})/({NAME})#{NUMBER}")
 """The two forms of `web/src/core/pulls/address.ts`."""
 TAG = re.compile(r"[A-Za-z0-9_-]{43}")
 NUMBER_MAX = 2**31 - 1
+OUTCOMES = (None, "merged", "closed")
+"""The `outcome` of a link row (`pr_link_outcome` of contracts/api/objects.json, or none)."""
 
 Pull = tuple[str, int]
 """`(repo, number)` with the repository as given or as GitHub spells it."""
@@ -164,6 +172,7 @@ def open_row(
 ) -> dict[str, Any] | None:
     """The link item of a hub row of workgroup `wg` (module docstring), None when it does not verify."""
     task, origin, sealed = row.get("task_id"), _origin(row), row.get("sealed")
+    outcome, outcome_at = row.get("outcome"), row.get("outcome_at")
     if (
         not isinstance(epoch, int)
         or isinstance(epoch, bool)
@@ -174,6 +183,9 @@ def open_row(
         or not is_uuid7(task)
         or origin is None
         or not (sealed is None or isinstance(sealed, str))
+        or outcome not in OUTCOMES
+        or (outcome is None) != (outcome_at is None)
+        or not (outcome_at is None or isinstance(outcome_at, str))
     ):
         return None
     item: dict[str, Any] = {
@@ -186,6 +198,8 @@ def open_row(
         "linked_by": row.get("linked_by"),
         "origin": "device" if origin.startswith("device:") else "person",
         "created_at": row.get("created_at"),
+        "outcome": outcome,
+        "outcome_at": outcome_at,
         "repo": None,
         "number": None,
         "watch": _watch(row.get("watch")),
@@ -346,13 +360,16 @@ def _with_states(
     *,
     fresh: bool = False,
 ) -> None:
-    """Add `pull`, `merge_state`, `state_source` and `status_error` to the items that name a pull request: the state
-    the platform keeps (`watch`, ADR-608) while the hub says it is current (`watch.current`: the hub decides that on
-    its own clock, KONZEPT E-58 - this tool computes no such rule), else - and always with `fresh` - the fresh read
-    through a device, in batches of `PULLS_MAX` whose failure names only its own items."""
-    named = [item for item in items if item["repo"] is not None]
+    """Add `pull`, `merge_state`, `state_source` and `status_error` to the items: one the hub knows as merged or
+    closed takes that `outcome` as its `merge_state` and is never read; of the others that name a pull request, the
+    state the platform keeps (`watch`, ADR-608) while the hub says it is current (`watch.current`: the hub decides
+    that on its own clock, KONZEPT E-58 - this tool computes no such rule), else - and always with `fresh` - the
+    fresh read through a device, in batches of `PULLS_MAX` whose failure names only its own items."""
     for item in items:
-        item.update(pull=None, merge_state=None, state_source=None, status_error=None)
+        ended = item.get("outcome")
+        source = None if ended is None else "platform"
+        item.update(pull=None, merge_state=ended, state_source=source, status_error=None)
+    named = [item for item in items if item["repo"] is not None and item["merge_state"] is None]
     unread: list[dict[str, Any]] = []
     for item in named:
         kept = item.get("watch")
@@ -416,9 +433,9 @@ def pr_list(
 def pr_show(
     account: Account, ref: str, wg: str | None, status: bool, seconds: int, *, fresh: bool = False
 ) -> dict[str, Any]:
-    """A pull request: its links (task, session, who linked it), every task and session involved in it with their
-    roles (ADR-650, `involvement.read`) and its state: the one the platform keeps (`watch`, ADR-608) or the fresh
-    read through a device."""
+    """A pull request: its links (task, session, who linked it, the hub's outcome), every task and session involved in
+    it with their roles (ADR-650, `involvement.read`) and its state: the outcome of its link, else the one the
+    platform keeps (`watch`, ADR-608) or the fresh read through a device."""
     repo, number = parse_ref(ref)
     found = involvement.read(account, _places(account, wg), (repo, number), ref, open_row)
     links = found["links"]
@@ -430,7 +447,13 @@ def pr_show(
         "unverified": found["unverified"],
     }
     kept = next((link["watch"] for link in links if link.get("watch") is not None), None)
-    shown: dict[str, Any] = {"repo": links[0]["repo"] if links else repo, "number": number, "watch": kept}
+    # a pull request the hub knows as merged or closed (the outcome of its link) is not read through a device
+    shown: dict[str, Any] = {
+        "repo": links[0]["repo"] if links else repo,
+        "number": number,
+        "outcome": links[0]["outcome"] if links else None,
+        "watch": kept,
+    }
     if not status:
         return result
     tasks_found = found["tasks"]
@@ -534,6 +557,9 @@ def fix_conflicts(
     task_wg = str(_task_row(account, chosen)["wg_id"])
     pull: dict[str, Any] | None = None
     if not anyway:
+        ended = mine[0]["outcome"] if mine else None
+        if ended is not None:  # the hub knows it merged or closed: nothing to fix, no device read
+            raise PlatformError("pr_no_conflict", reason=ended)
         place = (find_org(account, task_wg), task_wg, chosen)
         pull = read_states(account, place, [(shown, number)], seconds)[key_of(shown, number)]
         if not fixable(pull):
