@@ -4,7 +4,8 @@
   max_bucket}}}` with at most `views_per_report` views → `{}`. The web client sends it at most once an hour and only
   when it counted a main-thread block over 200 ms; it carries no cookie, no signature and no ID. A malformed version,
   view name or counter is `400 request_invalid`; the counters are added to the day's rows (`agent_hub.telemetry.store`).
-  The anonymous rate limit per source address of the pipeline applies; the address is never stored.
+  The anonymous rate limit per source of the pipeline (an IPv4 address or an IPv6 /64 network) applies; the address
+  is never stored.
 - `GET /v1/platform/ui-health?days=` (browser, `platform:inviter`; `days` 1-90, default 7) → `{from, rows[,
   truncated]}` (`store.rows`); read log `read.platform.ui_health`.
 """
