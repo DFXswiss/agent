@@ -166,8 +166,7 @@ _INTEGERS: dict[str, tuple[int, int, int]] = {
     "CONTEXT_WAIT_SECONDS": (180, 0, 3600),
     # live DFX keys one issuer creates per organization (ADR-081 section 7): a compromised hub cannot ask for more
     "DFX_KEY_MAX_PER_ORG": (50, 1, 100_000),
-    # ... and in total, and the USD of room it grants all keys together per UTC day: bounds that do not depend on the
-    # organization and device IDs the hub names
+    # ... and in total, and the USD of room it grants all keys together per UTC day (ADR-081 section 7)
     "DFX_KEY_MAX_KEYS": (1000, 1, 1_000_000),
     "DFX_KEY_MAX_USD_PER_DAY": (500, 1, 1_000_000),
     # KOR-44 platform browser (ADR-085 sections 2 and 6): idle teardown and the cap of the live picture (kbit/s).
@@ -288,7 +287,7 @@ class Config:
     included), which is why it never leaves the issuing device; the issuer touches only keys named `dfx-...`."""
     dfx_key_max_headroom_micro_usd: int = DEFAULT_DFX_KEY_MAX_HEADROOM_MICRO_USD
     """The issuer's own cap of a key's headroom above its spend (`DFX_KEY_MAX_HEADROOM_USD`, default 5 USD), so a
-    compromised hub cannot raise a limit beyond it in one poll (ADR-081 section 7)."""
+    compromised hub cannot raise a limit beyond it (ADR-081 section 7)."""
     dfx_key_max_per_org: int = 50
     """Live keys the issuer keeps per organization at most (`DFX_KEY_MAX_PER_ORG`); further requests are refused."""
     dfx_key_max_keys: int = 1000

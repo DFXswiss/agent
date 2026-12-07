@@ -16,9 +16,8 @@ knows none of the items and lists no requests).
   `revoke` (`device_has_key`), when its organization has `AGENT_RUNNER_DFX_KEY_MAX_PER_ORG` (default 50) live keys
   that are not being revoked (`org_limit`), when this issuer holds `AGENT_RUNNER_DFX_KEY_MAX_KEYS` (default 1000) keys
   in total, those being revoked included until they are deleted, by it or at the provider (see **Sweep**)
-  (`issuer_limit`; the organization and device IDs are
-  the hub's, so only this count does not depend on them) and while the room of the day is used up (`day_limit`, see
-  **Room of the day**): a compromised hub cannot make the issuer create keys without bound.
+  (`issuer_limit`) and while the room of the day is used up (`day_limit`, see **Room of the day**): a compromised
+  hub cannot make the issuer create keys without bound.
   Otherwise the issuer deletes every key named for the request (a crash between creating a key and committing its
   item left it behind), creates one key named `dfx-<request_id>` with the limit `min(headroom_usd, cap)` (at most the
   room left of the day), seals it to `device_kem`
@@ -37,8 +36,8 @@ knows none of the items and lists no requests).
     restart, `404`) is reported the same way with the last known spend of this daemon, else 0;
   - `disabled`: the key is switched off at the provider (`PATCH disabled: true`);
   - otherwise the key is switched on and its limit set to `spent + min(headroom_usd, cap)`, with `cap` =
-    `AGENT_RUNNER_DFX_KEY_MAX_HEADROOM_USD` (default 5 USD): a compromised hub cannot raise a limit beyond it in one
-    poll. A raise takes at most the room left of the day; a lower limit is set as it is.
+    `AGENT_RUNNER_DFX_KEY_MAX_HEADROOM_USD` (default 5 USD): a compromised hub cannot raise a limit beyond it. A
+    raise takes at most the room left of the day; a lower limit is set as it is.
   A malformed entry is skipped (logged); a malformed headroom counts as 0. A key the provider does not know is logged
   once per daemon (`key_missing`), not at every poll. **Only keys named `dfx-...` are touched**: the name is read
   first (`GET`), and a listed key with another name (the platform key, say - the management key can manage every key
@@ -51,11 +50,10 @@ knows none of the items and lists no requests).
   (`issued_dropped`), so it counts no more against `AGENT_RUNNER_DFX_KEY_MAX_KEYS`.
 - **Room of the day**: the limit of a new key and every raise of a limit count against
   `AGENT_RUNNER_DFX_KEY_MAX_USD_PER_DAY` (default 500 USD) per UTC day of this issuer, kept in `sync_state`
-  `dfx_key_granted` (`<day> <micro-USD>`), so a restart does not reset it. The cap above bounds the room of one poll,
-  which the next poll grants again on top of the spend; this sum bounds the room granted to all keys of this issuer
-  together per day, whatever the hub lists, so their spend up to a day is at most the room granted up to that day
-  (room of an earlier day left unspent may be spent later; each platform device with the management key is an issuer
-  with its own sum).
+  `dfx_key_granted` (`<day> <micro-USD>`), so a restart does not reset it. This sum bounds the room granted to all
+  keys of this issuer together per day, whatever the hub lists, so their spend up to a day is at most the room granted
+  up to that day (room of an earlier day left unspent may be spent later; each platform device with the management
+  key is an issuer with its own sum).
   A new key counts its limit with its row; a raise counts before the change, only above the highest limit this
   daemon counted for the key (a key never spends more than its highest limit, so a lower limit and a repeated raise
   count nothing). When the room of the day is used up, a new request is refused (`day_limit`) and the limits stay where

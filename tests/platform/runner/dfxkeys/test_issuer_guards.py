@@ -116,7 +116,7 @@ def test_live_keys_per_organization_are_bounded(store_dsn: str, tmp_path: Path) 
 
 
 def test_live_keys_of_the_issuer_are_bounded_in_total(store_dsn: str, tmp_path: Path) -> None:
-    """The organization IDs are the hub's: a request of yet another organization still counts against the total."""
+    """Requests of several organizations count together against the issuer's total."""
 
     async def main() -> None:
         with double() as started:
@@ -143,12 +143,14 @@ def test_live_keys_of_the_issuer_are_bounded_in_total(store_dsn: str, tmp_path: 
                 await found.tick(NOW + 80)
                 assert len(await issued_refs(issuing)) == 2
                 assert started.keys.get(first) is not None
-                # deleted: the waiting request is answered
+                # deleted: the hub lists the requests still waiting, and the refused one is answered
                 faults.faults = {}
                 await found.tick(NOW + 140)
                 assert started.keys.get(first) is None
+                await found.observe(issuer_state(requests[1:]))
                 await found.tick(NOW + 145)
-                assert len(await issued_refs(issuing)) == 3
+                issued = await issuing.items("dfx_key_issued")
+                assert [item["request_id"] for item in issued] == [REQUEST, REQUEST_TWO, REQUEST_THREE]
                 assert len(started.keys.documents()) == 2
 
     asyncio.run(main())
@@ -214,8 +216,8 @@ def limit_of(issuing: Issuing, key_ref: str) -> float | None:
 
 
 def test_the_room_of_a_day_bounds_every_limit(store_dsn: str, tmp_path: Path) -> None:
-    """The cap bounds one poll; the room of the day bounds the sum of the new limits and raises of all keys, across a
-    restart of the daemon, and starts again on the next UTC day."""
+    """The room of the day bounds the sum of the new limits and raises of all keys, across a restart of the daemon,
+    and starts again on the next UTC day."""
 
     async def main() -> None:
         with double() as started:

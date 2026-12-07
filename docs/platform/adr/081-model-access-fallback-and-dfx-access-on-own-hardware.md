@@ -272,9 +272,8 @@ operator needs one of an organization account.)
 - **Bounding the cost**: on every poll the issuer sets `limit = spent + headroom_usd`. The hub divides the org's
   balance (divided by the `platform` factor) evenly over the org's keys, at most `AGENT_HUB_DFX_KEY_HEADROOM_USD`
   (default 5) each, so the sum of all keys' room never exceeds the credit; the issuer caps it once more at
-  `AGENT_RUNNER_DFX_KEY_MAX_HEADROOM_USD` (default 5), so a compromised hub cannot raise a limit beyond that in one
-  poll. Because the next poll grants that room again on top of the spend, and the organization and device IDs of a
-  request are the hub's, each issuer also keeps two bounds of its own: at most `AGENT_RUNNER_DFX_KEY_MAX_KEYS` (default
+  `AGENT_RUNNER_DFX_KEY_MAX_HEADROOM_USD` (default 5), so a compromised hub cannot raise a limit beyond that. Each
+  issuer also keeps two bounds of its own: at most `AGENT_RUNNER_DFX_KEY_MAX_KEYS` (default
   1000) keys in total, those being revoked included until they are deleted, by the issuer or at the provider
   (further requests are refused), and at
   most `AGENT_RUNNER_DFX_KEY_MAX_USD_PER_DAY` (default 500) of room granted to all its keys together per UTC day (a new
@@ -334,11 +333,9 @@ still. The hub never sees a token, so whoever holds one names its account:
   account and places it on the issuing platform device; without it own hardware simply has no DFX access (as before).
 - Guest unchanged: the runner learns the release time from the usage endpoint, not from the `429` headers (the guest
   journal carries the status only).
-- Residual risk: a compromised hub could obtain limited keys by naming a key of its own as `device_kem` – money up
-  to the room of the day (`AGENT_RUNNER_DFX_KEY_MAX_USD_PER_DAY`) of each platform device that holds the management
-  key, for as long as it stays compromised, in at most `AGENT_RUNNER_DFX_KEY_MAX_KEYS` keys per such device, booked
-  and visible, never content (the issuer does not hold the org log
-  to check the KEM key against the device's enrolment).
+- Residual risk: a compromised hub could obtain a limited key by naming a key of its own as `device_kem` – money
+  within each issuer's bounds (`AGENT_RUNNER_DFX_KEY_MAX_USD_PER_DAY`, `AGENT_RUNNER_DFX_KEY_MAX_KEYS`), booked and
+  visible, never content (the issuer does not hold the org log to check the KEM key against the device's enrolment).
 - Each device learns an exhaustion itself (one provider check at its first `429`); the limits are not shared through
   the hub.
 - §8: hub migration 0047 (`hub.subscription_account`), the error `subscription_duplicate_account`, the request field
