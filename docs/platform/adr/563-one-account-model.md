@@ -88,7 +88,8 @@ Status: Accepted (2026-12-04, AUTH-01; the owner's rule E-55 and the owner's dec
    `KEK_pw`. Authentication alone opens nothing: the hub never holds the export key.
 5. **Unknown handles** get a fake answer (RFC 9807 §10.9) that has the same form and timing class as a real one, so a
    login does not tell whether an account exists.
-6. **Online attempts** are limited like the recovery: 5 per hour per source address and 20 per day per handle (every
+6. **Online attempts** are limited like the recovery: 5 per hour per source (an IPv4 address or an IPv6 /64 network, `03-api.md` §1) and 20
+   per day per handle (every
    `begin` counts, a successful `finish` returns its count), on top of the anonymous limit (`03-api.md` §1). Every
    OPAQUE login counts against these limits, whatever endpoint carries it: `password/login/begin`, a proof ceremony
    with a password (`me/proof/begin` with `ke1`, §7.2) and the passphrase unlock (per credential, §6.2). A signed-in
