@@ -34,7 +34,7 @@ NUMBER_MAX = 2**53 - 1
 ID_LISTS = {"orgs": 100, "workgroups": 100, "labels": 20}
 """The ID lists of `view_filters` and their `maxItems`."""
 FIELDS_MAX = 50
-OPTIONS_MAX = 100
+OPTIONS_MAX = customfields.OPTIONS_MAX
 COLUMNS_MAX = 100
 COLLAPSED_MAX = 200
 WIDTH_MIN, WIDTH_MAX = 20, 2000
@@ -74,8 +74,8 @@ def _line(pattern: re.Pattern[str]) -> Callable[[object], bool]:
 
 
 def field_filter_fits(rule: object) -> bool:
-    """`view_field_filter`: at least one of min/max (integers), from/to (dates), options (1-100 IDs), bool
-    (yes/no/empty), text (1-1000 characters on one line), and nothing else."""
+    """`view_field_filter`: at least one of min/max (integers), from/to (dates), options (1-50 IDs, the options a
+    field has at most), bool (yes/no/empty), text (1-500 characters on one line, as a value), and nothing else."""
     checks: dict[str, Callable[[object], bool]] = {
         "min": _integer,
         "max": _integer,

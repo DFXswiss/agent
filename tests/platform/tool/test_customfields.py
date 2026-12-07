@@ -129,6 +129,18 @@ def test_checked_definitions() -> None:
     _refused("field_name_taken", cf.checked_definitions, [SEVERITY, {**KEY, "name": "severity"}])
     _refused("field_invalid", cf.checked_definitions, [SEVERITY, {**KEY, "id": F1}])
     _refused("fields_too_many", cf.checked_definitions, [{**KEY, "id": uuid7(), "name": f"F{n}"} for n in range(51)])
+
+    # at most TOPIC_OPTIONS_MAX options in all fields of a topic (a writer's rule; a reader takes what the contract
+    # allows)
+    def choice(n: int, count: int) -> dict[str, Any]:
+        options = [{"id": uuid7(), "label": f"O{item}"} for item in range(count)]
+        return {"id": uuid7(), "name": f"C{n}", "type": "multi", "options": options}
+
+    full = [choice(n, cf.OPTIONS_MAX) for n in range(cf.TOPIC_OPTIONS_MAX // cf.OPTIONS_MAX)]
+    assert len(cf.checked_definitions(full)) == len(full)
+    over = [*full, choice(len(full), 1)]
+    _refused("options_too_many", cf.checked_definitions, over)
+    assert len(cf.checked_definitions(over, strict=False)) == len(over)
     assert cf.stored_definitions({"fields": [SEVERITY]}) == [SEVERITY]
     assert cf.stored_definitions({"fields": "x"}) is None
     assert cf.stored_definitions({"fields": [{"id": "x"}]}) is None
@@ -288,8 +300,8 @@ def test_new_and_changed_fields() -> None:
     _refused("field_range_invalid", cf.changed_field, SEVERITY, cf.FieldChange(min="one"))
     # one bound form in both clients (the web's `INTEGER_BOUND`): ASCII digits with an optional sign, nothing `int()`
     # takes beyond it
-    for good, number in (("12", 12), ("-5", -5), ("+7", 7)):
-        assert cf.changed_field(SEVERITY, cf.FieldChange(min=good))["min"] == number
+    for good, expected in (("12", 12), ("-5", -5), ("+7", 7)):
+        assert cf.changed_field(SEVERITY, cf.FieldChange(min=good))["min"] == expected
     for bad in (" 12 ", "1_000", "\u0661\u0662", "\uff11\uff12", "1.0", "1e3", "0x10", "-", "12a"):
         _refused("field_range_invalid", cf.changed_field, SEVERITY, cf.FieldChange(min=bad))
     # a bound or the uniqueness of a field of another type: refused, also as a clearing (no unchanged event posted)

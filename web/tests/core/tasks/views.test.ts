@@ -535,8 +535,8 @@ describe('loading, saving and deleting', () => {
     const filters = BODY.filters;
     for (const view of [
       { ...BODY, filters: { ...filters, labels: ids(21) } },
-      { ...BODY, filters: { ...filters, fields: [options(V1, ...ids(101))] } },
-      { ...BODY, filters: { ...filters, fields: [text(V1, 'x'.repeat(1001))] } },
+      { ...BODY, filters: { ...filters, fields: [options(V1, ...ids(51))] } },
+      { ...BODY, filters: { ...filters, fields: [text(V1, 'x'.repeat(501))] } },
       { ...BODY, filters: { ...filters, fields: ids(51).map((id) => text(id, 'x')) } },
       { ...BODY, columns: ids(101).map((id) => `field:${id}`) },
     ]) {

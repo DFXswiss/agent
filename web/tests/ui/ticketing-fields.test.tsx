@@ -323,7 +323,7 @@ describe('the field kit', () => {
 
     show(<Input def={CODE} initial="" />);
     expect(screen.getByTestId('in')).toHaveAttribute('type', 'text');
-    expect(screen.getByTestId('in')).toHaveAttribute('maxlength', '1000');
+    expect(screen.getByTestId('in')).toHaveAttribute('maxlength', '500');
     expect(screen.getByTestId('in')).not.toHaveAttribute('inputmode');
   });
 

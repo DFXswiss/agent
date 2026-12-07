@@ -19,12 +19,13 @@ kinds (`kind_not_allowed`) and the link routes (`404`), and the clients then say
   (`event_kind`, `event_header_other.kind`) and `vectors/log-events.json` (the matrix, generated).
 - Bodies in `events/objects.json`:
   - `body_topic_fields {fields}`: at most 50 fields, each one of `ticket_field_integer {id, name, type: integer, min?,
-    max?, archived?}`, `ticket_field_choice {id, name, type: single|multi, options, archived?}` (at most 100 options
-    `{id, label, archived?}`), `ticket_field_text {id, name, type: text, unique?, archived?}` and `ticket_field_plain
+    max?, archived?}`, `ticket_field_choice {id, name, type: single|multi, options, archived?}` (at most 50 options
+    `{id, label, archived?}`; at most 400 options in all fields together, a client rule), `ticket_field_text {id, name, type: text, unique?, archived?}` and `ticket_field_plain
     {id, name, type: date|bool, archived?}`. Names 1-60 characters on one line, labels 1-60; integers within
-    ±(2^53 - 1). Unique names (case-insensitive), unique IDs and `min <= max` are checked by the clients.
-  - `body_task_fields {values, labels}`: `values` field ID → integer, string (an option ID, a text of 1-1000
-    characters on one line, or a date `YYYY-MM-DD`), array of option IDs (at most 100) or boolean; at most 100 values;
+    ±(2^53 - 1). Unique names (case-insensitive), unique IDs and `min <= max` are checked by the clients. The bounds keep the
+    largest body below `max_ct_bytes` (TICKETS decision 2).
+  - `body_task_fields {values, labels}`: `values` field ID → integer, string (an option ID, a text of 1-500
+    characters on one line, or a date `YYYY-MM-DD`), array of option IDs (at most 50) or boolean; at most 50 values;
     `labels` at most 20 label IDs. Both required (the full set every time).
   - `body_label_profile {name, color?, archived?}`: name 1-50 characters on one line, `color` one of `gray`, `red`,
     `orange`, `yellow`, `green`, `blue`, `purple`, `pink` (`label_color`).
@@ -39,7 +40,7 @@ kinds (`kind_not_allowed`) and the link routes (`404`), and the clients then say
     hub's query `situation`, HOT-53; the web's dashboard filters by situations, the tool by either), `status`,
     `urgency`, `assignee` and `topic` (an ID or `none`), `github_org`, `github_repo`, `labels` (every one of them),
     `fields` (field ID → `view_field_filter {min?, max?, from?, to?, options?, bool?: yes|no|empty, text?}`, at
-    least one key), `mine`, `search` (1-200 characters). `view_filters` also takes `title` (the
+    least one key; `options` 1-50 IDs, `text` 1-500 characters), `mine`, `search` (1-200 characters). `view_filters` also takes `title` (the
     title column's filter, 1-200 characters), `not_unique` (`true` only: tasks whose unique value is held twice) and
     three ranges, each with at least one key and both bounds included: `number` (`view_number_range {min?, max?}`,
     task numbers 1 to 2^53 - 1), `created` and `activity` (`view_date_range {from?, to?}`, days `YYYY-MM-DD`).

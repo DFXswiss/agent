@@ -18,6 +18,7 @@ import {
   selectFieldsLocked,
   selectTaskFields,
   type TaskFieldSet,
+  TEXT_MAX,
   valueFits,
 } from '../../../core/tasks/fields';
 import { type Label, loadLabels, selectLabels } from '../../../core/tasks/labels';
@@ -452,7 +453,7 @@ export function FieldInput({
       min={def.min}
       max={def.max}
       step={def.type === 'integer' ? 1 : undefined}
-      maxLength={def.type === 'text' ? 1000 : undefined}
+      maxLength={def.type === 'text' ? TEXT_MAX : undefined}
       value={text}
       disabled={disabled}
       onChange={(event) => onChange(event.target.value)}

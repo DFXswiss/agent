@@ -6,8 +6,8 @@ typed parsing from the command line (`task edit|capture --field`) and their view
   a topic wins and carries the full set `{fields: [{id, name, type, min?, max?, options?, unique?, archived?}]}`. A
   field or option is never removed, only archived (`archived: true`); renaming keeps every value, because values are
   keyed by IDs. Names are 1-60 characters on one line and unique in the topic (case-insensitive, archived ones
-  included); option labels 1-60 characters and unique in their field; at most `FIELDS_MAX` fields and `OPTIONS_MAX`
-  options per field.
+  included); option labels 1-60 characters and unique in their field; at most `FIELDS_MAX` fields, `OPTIONS_MAX`
+  options per field and `TOPIC_OPTIONS_MAX` options in the topic.
 - **Values** are the sealed workgroup-scope `task.fields` events of a task, `{values: {<field id>: value}, labels:
   [<label id>]}`; the newest verified one wins and every writer sends the full set. A task whose newest `task.fields`
   this user cannot open is `locked`: its values are shown as locked and never overwritten from here.
@@ -44,12 +44,19 @@ VALUES_KIND = "task.fields"
 TYPES = ("integer", "single", "multi", "text", "date", "bool")
 CHOICES = ("single", "multi")
 NAME_RE = re.compile("[^\r\n]{1,60}")
-TEXT_RE = re.compile("[^\r\n]{1,1000}")
+TEXT_MAX = 500
+TEXT_RE = re.compile(f"[^\r\n]{{1,{TEXT_MAX}}}")
 DATE_RE = re.compile("[0-9]{4}-[0-9]{2}-[0-9]{2}")
+# The bounds keep the largest body below the 256 KiB ciphertext limit of the event kinds (`contracts/events/kinds.json`
+# `max_ct_bytes`), with a character escaped as `\u0001` (6 bytes) the worst case: a `topic.fields` of 50 fields and
+# 400 options about 197 000 bytes, a `task.fields` of 50 texts of 500 characters about 153 000 bytes (TICKETS
+# decision 2, `tests/platform/contracts/test_ticket_sizes.py`).
 FIELDS_MAX = 50
-OPTIONS_MAX = 100
+OPTIONS_MAX = 50
+TOPIC_OPTIONS_MAX = 400
+"""At most this many options in all fields of a topic together (a rule of the clients, `options_too_many`)."""
 LABELS_MAX = 20
-VALUES_MAX = 100
+VALUES_MAX = 50
 """At most this many values in one `task.fields` (a task keeps the values of the topics it moved through)."""
 PER_TASK = 10
 """Up to this many tasks the values are read task by task (`Values`)."""
@@ -211,6 +218,8 @@ def checked_definitions(fields: Sequence[object], strict: bool = True) -> list[d
     if len(fields) > FIELDS_MAX:
         raise invalid("fields_too_many")
     found = [checked_field(field, strict) for field in fields]
+    if strict and sum(len(field.get("options", [])) for field in found) > TOPIC_OPTIONS_MAX:
+        raise invalid("options_too_many")
     names = [folded(field["name"]) for field in found]
     if strict and len(set(names)) != len(names):
         raise invalid("field_name_taken")
@@ -486,8 +495,8 @@ INVALID = Stored({}, [], locked=True, invalid=True)
 
 
 def stored_value(value: object) -> bool:
-    """Whether a value has a form of `body_task_fields`: an integer within ±(2^53 - 1), a text of 1-1000 characters on
-    one line (an option ID, a text or a date), at most `OPTIONS_MAX` option IDs, or a boolean."""
+    """Whether a value has a form of `body_task_fields`: an integer within ±(2^53 - 1), a text of 1-`TEXT_MAX`
+    characters on one line (an option ID, a text or a date), at most `OPTIONS_MAX` option IDs, or a boolean."""
     if isinstance(value, bool) or _integer(value):
         return True
     if isinstance(value, str):

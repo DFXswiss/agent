@@ -10,8 +10,13 @@ Design in [ADR-455](../adr/455-jira-like-tickets.md); contract changes in
    runner's store stays as it is. The org kinds were never pulled (`ORG_KINDS` is a closed list).
 2. **The hub checks the form, the clients the meaning.** Unique field names, unique IDs, `min <= max`, an option ID
    that belongs to the field, the view's ownership by the author of the first event of its `ref` and the uniqueness of
-   a `unique` text are client rules (the bodies are sealed). The schemas bound every list and string so that a body
-   stays far below the ciphertext limit.
+   a `unique` text are client rules (the bodies are sealed). The bounds keep the largest body below the ciphertext
+   limit of 256 KiB (`max_ct_bytes`), counted with every character escaped as `\u0001` (6 bytes): a `topic.fields`
+   holds at most 50 fields of at most 50 options each and at most 400 options together (the total is a client rule,
+   `options_too_many`; largest body about 197 000 bytes), a `task.fields` at most 50 values, texts of at most 500
+   characters and multi-choice values of at most 50 option IDs (about 153 000 bytes). A view's field filter follows
+   (at most 50 options, a text of at most 500 characters). `tests/platform/contracts/test_ticket_sizes.py` builds the
+   largest bodies and checks them against the limit.
 3. **View columns are a closed pattern.** `view_column` names the twelve columns of ADR-455 §5 with the keys the task
    row already uses (`assignee`, `github_org`, `github_repo`, `activity`) plus `field:<uuid>`; a client that knows a
    further column needs a contract change, as for every closed list.

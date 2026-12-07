@@ -115,7 +115,7 @@ exactly like `topic.profile`. The body is the full set:
 - **Values** live in the task-scope event kind **`task.fields`** (workgroup scope, header `wg` = the workgroup, `task`
   = the task, `session` and `ref` empty, author a user, right `wg_write` – the rule of `task.meta`). The body is the full
   current set: `{"values": {"<field id>": <value>}, "labels": ["<label id>"]}` with an integer, a string (an option ID, a
-  text of at most 1000 characters on one line, or a date), an array of option IDs or a boolean per field; a field
+  text of at most 500 characters on one line, or a date), an array of option IDs or a boolean per field; a field
   without a value is absent. The newest verified `task.fields` of a task wins; writers send the full set every time.
   The values belong to the task, not to the topic: moving a task to another topic keeps them (shown under "fields of
   another topic").

@@ -608,7 +608,7 @@
     },
     "ticket_field_choice": {
       "type": "object",
-      "description": "a single or multi choice field with its options (at most 100; option IDs unique in the field, checked by the clients)",
+      "description": "a single or multi choice field with its options (at most 50; option IDs unique in the field and at most 400 options in all fields of the topic, checked by the clients)",
       "properties": {
         "id": {
           "$ref": "../common.json#/$defs/uuid"
@@ -629,7 +629,7 @@
             "$ref": "#/$defs/ticket_field_option"
           },
           "minItems": 0,
-          "maxItems": 100
+          "maxItems": 50
         },
         "archived": {
           "type": "boolean",
@@ -704,7 +704,7 @@
     },
     "body_topic_fields": {
       "type": "object",
-      "description": "The custom fields of a topic (ADR-455 section 2), the full set; header ref = the topic ID, the newest verified event of a ref wins. A field or option is never removed but archived; field IDs are unique in the set (checked by the clients).",
+      "description": "The custom fields of a topic (ADR-455 section 2), the full set; header ref = the topic ID, the newest verified event of a ref wins. A field or option is never removed but archived; field IDs are unique in the set and the fields hold at most 400 options together (checked by the clients). The bounds keep the largest body below max_ct_bytes (docs/platform/decisions/TICKETS.md decision 2).",
       "properties": {
         "fields": {
           "type": "array",
@@ -734,14 +734,14 @@
       "additionalProperties": false
     },
     "ticket_field_value": {
-      "description": "the value of one custom field (ADR-455 section 2): an integer, a string (an option ID of a single choice field, a text of 1-1000 characters on one line or a date YYYY-MM-DD), the option IDs of a multi choice field, or a boolean",
+      "description": "the value of one custom field (ADR-455 section 2): an integer, a string (an option ID of a single choice field, a text of 1-500 characters on one line or a date YYYY-MM-DD), the option IDs of a multi choice field, or a boolean",
       "anyOf": [
         {
           "$ref": "#/$defs/ticket_integer"
         },
         {
           "type": "string",
-          "pattern": "^[^\r\n]{1,1000}$"
+          "pattern": "^[^\r\n]{1,500}$"
         },
         {
           "type": "array",
@@ -749,7 +749,7 @@
             "$ref": "../common.json#/$defs/uuid"
           },
           "minItems": 0,
-          "maxItems": 100
+          "maxItems": 50
         },
         {
           "type": "boolean"
@@ -762,14 +762,14 @@
       "properties": {
         "values": {
           "type": "object",
-          "description": "field ID -> value",
+          "description": "field ID -> value, at most 50 (the bounds keep the largest body below max_ct_bytes, docs/platform/decisions/TICKETS.md decision 2)",
           "propertyNames": {
             "$ref": "../common.json#/$defs/uuid"
           },
           "additionalProperties": {
             "$ref": "#/$defs/ticket_field_value"
           },
-          "maxProperties": 100
+          "maxProperties": 50
         },
         "labels": {
           "type": "array",
@@ -860,7 +860,7 @@
             "$ref": "../common.json#/$defs/uuid"
           },
           "minItems": 1,
-          "maxItems": 100
+          "maxItems": 50
         },
         "bool": {
           "type": "string",
@@ -872,7 +872,7 @@
         },
         "text": {
           "type": "string",
-          "pattern": "^[^\r\n]{1,1000}$"
+          "pattern": "^[^\r\n]{1,500}$"
         }
       },
       "minProperties": 1,

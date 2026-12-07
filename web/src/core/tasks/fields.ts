@@ -4,7 +4,7 @@
 //   it, `org-events.ts`). The body is the full set `{fields: [...]}`; the newest verified event of a topic wins
 //   (`selectFieldDefs`). A field or option is never removed, only `archived`; IDs carry the meaning, so a rename keeps
 //   every value. `checkDefs` holds the limits: names 1–60 characters on one line, unique in the topic (any case), at
-//   most 50 fields and 100 options per field, option labels 1–60 characters and unique in the field (any case), `min` ≤ `max`.
+//   most 50 fields, 50 options per field and 400 in the topic, option labels 1–60 characters and unique in the field (any case), `min` ≤ `max`.
 // - Values and labels of a task: the task-level kind `task.fields` (workgroup scope, the rule of `task.meta`). The body
 //   is the full current set `{values: {<field id>: value}, labels: [<label id>]}`; the newest one of a task wins
 //   (`selectTaskFields`; a locked newest one, or one this client cannot read completely, `setComplete`, leaves the
@@ -64,12 +64,18 @@ export const FIELD_TYPES = ['integer', 'single', 'multi', 'text', 'date', 'bool'
 export type FieldType = (typeof FIELD_TYPES)[number];
 export const FIELD_NAME_MAX = 60;
 export const OPTION_LABEL_MAX = 60;
+// The bounds keep the largest body below the 256 KiB ciphertext limit of the event kinds (`max_ct_bytes`), with a
+// character escaped as `\u0001` (6 bytes) the worst case: a `topic.fields` of 50 fields and 400 options about 197 000
+// bytes, a `task.fields` of 50 texts of 500 characters about 153 000 bytes (TICKETS decision 2; the agent tool's
+// `customfields.py` has the same numbers).
 export const FIELDS_MAX = 50;
-export const OPTIONS_MAX = 100;
-export const TEXT_MAX = 1000;
+export const OPTIONS_MAX = 50;
+/** At most this many options in all fields of a topic together (a rule of the clients, `options_too_many`). */
+export const TOPIC_OPTIONS_MAX = 400;
+export const TEXT_MAX = 500;
 export const LABELS_PER_TASK = 20;
 /** At most this many values in one `task.fields` (a task keeps the values of the topics it moved through). */
-export const VALUES_MAX = 100;
+export const VALUES_MAX = 50;
 /** `task.fields` pages one read takes at most per workgroup (ADR-086: bounded). */
 export const FIELD_PAGES = 10;
 
@@ -164,7 +170,7 @@ const optionComplete = (value: unknown): boolean =>
 /**
  * Whether a field definition fits the contract whole, as the agent tool reads it (`checked_field` without `strict`):
  * a UUIDv7, a name of 1–60 characters on one line, a known type with only the keys of that type, a range of safe
- * integers only on an integer field, `unique` only on a text field, 1–100 complete options only on a choice field,
+ * integers only on an integer field, `unique` only on a text field, 1–50 complete options only on a choice field,
  * the flags booleans.
  */
 function fieldComplete(value: unknown): boolean {
@@ -237,6 +243,8 @@ function checkOption(option: FieldOption): FieldOption {
 /** The definitions as written (trimmed), or `request_invalid` (module comment). */
 export function checkDefs(defs: readonly FieldDef[]): FieldDef[] {
   if (defs.length > FIELDS_MAX) invalid();
+  // the options of all fields together (the agent tool's `options_too_many`): the body stays below `max_ct_bytes`
+  if (defs.reduce((sum, def) => sum + (def.options?.length ?? 0), 0) > TOPIC_OPTIONS_MAX) invalid();
   const names = new Set<string>();
   const ids = new Set<string>();
   return defs.map((def) => {
@@ -365,8 +373,8 @@ export const newOption = (now: number, label: string): FieldOption => ({ id: uui
 // --- values ---
 
 /**
- * A value of the contract's forms (the agent tool's `stored_value`): a safe integer, a text of 1–1000 characters on one
- * line (an option ID, a text or a date), at most 100 option IDs (UUIDv7), or a boolean.
+ * A value of the contract's forms (the agent tool's `stored_value`): a safe integer, a text of 1–500 characters on one
+ * line (an option ID, a text or a date), at most 50 option IDs (UUIDv7), or a boolean.
  */
 const isValue = (value: unknown): value is FieldValue =>
   Number.isSafeInteger(value) ||
@@ -390,7 +398,7 @@ const SET_KEYS: ReadonlySet<string> = new Set(['values', 'labels']);
 
 /**
  * Whether a `task.fields` body fits the contract whole, as the agent tool reads it (`stored_values`): exactly `values`
- * and `labels`, at most 100 values of field IDs (UUIDv7) in the contract's forms (`isValue`), at most 20 label IDs. A
+ * and `labels`, at most 50 values of field IDs (UUIDv7) in the contract's forms (`isValue`), at most 20 label IDs. A
  * newest set that does not is treated like a locked one (shown as locked, never written over: `readTaskFields` refuses
  * with `fields_locked`), as in the agent tool – nothing of another or newer client is dropped silently.
  */
@@ -556,7 +564,7 @@ export function valueFits(def: FieldDef, value: FieldValue): boolean {
 /**
  * The value of a form input for `def` (null: clear the field, also of an archived field, which takes no new value),
  * or `request_invalid` when it does not fit: an integer
- * in its range, an option ID that is not archived, option IDs, a text of 1–1000 characters on one line, a date, or
+ * in its range, an option ID that is not archived, option IDs, a text of 1–500 characters on one line, a date, or
  * `true`/`false`. `previous` is the task's current value: an archived option it already holds may stay.
  */
 export function inputValue(def: FieldDef, raw: string | readonly string[], previous?: FieldValue): FieldValue | null {
@@ -610,8 +618,8 @@ export function sameSet(a: TaskFieldSet, b: TaskFieldSet): boolean {
 
 /**
  * Writes the full set as a new `task.fields` of `task` (a writer of the workgroup), read into the store at once;
- * returns its `scope_seq`. More than 100 values are `values_too_many`, more than 20 labels `labels_too_many` (the
- * contract's bounds, as the agent tool refuses them before writing), a text value of more than 1000 characters or
+ * returns its `scope_seq`. More than 50 values are `values_too_many`, more than 20 labels `labels_too_many` (the
+ * contract's bounds, as the agent tool refuses them before writing), a text value of more than 500 characters or
  * several lines (also one the set held already) `text_invalid`, a label twice `request_invalid`.
  */
 export async function writeTaskFields(context: TasksContext, task: TaskRow, set: TaskFieldSet): Promise<number> {

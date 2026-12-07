@@ -78,7 +78,7 @@ BAD_FILTERS: list[tuple[str, object]] = [
     ("fields", {F1: {"min": 1.5}}),
     ("fields", {F1: {"max": 2**53}}),
     ("fields", {F1: {"options": []}}),
-    ("fields", {F1: {"options": [O1] * 101}}),
+    ("fields", {F1: {"options": [O1] * 51}}),
     ("fields", {F1: {"bool": "maybe"}}),
     ("fields", {F1: {"text": "a\nb"}}),
     ("fields", {F1: {"other": 1}}),

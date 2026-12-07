@@ -45,7 +45,10 @@ const GROUP_KEYS: readonly string[] = [...STATUSES, ...URGENCIES, 'none'];
 const NUMBER_MAX = Number.MAX_SAFE_INTEGER;
 const ID_LISTS = { orgs: 100, workgroups: 100, labels: 20 } as const;
 const FIELDS_MAX = 50;
-const OPTIONS_MAX = 100;
+/** The options a field has at most (`view_field_filter.options`, as `ticket_field_choice.options`). */
+const OPTIONS_MAX = 50;
+/** A filter text is at most as long as a value (`view_field_filter.text`, as `ticket_field_value`). */
+const TEXT_MAX = 500;
 const COLUMNS_MAX = 100;
 const COLLAPSED_MAX = 200;
 const WIDTH_MIN = 20;
@@ -107,7 +110,7 @@ const FIELD_FILTER: Readonly<Record<string, Check>> = {
   to: date,
   options: (value) => ids(OPTIONS_MAX)(value) && (value as unknown[]).length > 0,
   bool: oneOf(['yes', 'no', 'empty']),
-  text: line(1000),
+  text: line(TEXT_MAX),
 };
 const taskNumber: Check = (value) => integer(value) && (value as number) >= 1;
 

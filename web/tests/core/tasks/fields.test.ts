@@ -51,6 +51,7 @@ import {
   selectFieldDefs,
   selectTaskFields,
   type TaskFieldSet,
+  TOPIC_OPTIONS_MAX,
   uniqueText,
   valueFits,
   mergeDefs,
@@ -257,6 +258,17 @@ describe('definitions', () => {
     const options = (count: number) =>
       Array.from({ length: count }, (_, index) => ({ id: id(`o${index}`), label: `Option ${index}` }));
     expect(checkDefs([{ ...MULTI, options: options(OPTIONS_MAX) }])[0]!.options).toHaveLength(OPTIONS_MAX);
+    // at most TOPIC_OPTIONS_MAX options in all fields together (the agent tool's `options_too_many`)
+    const choices = (count: number) =>
+      Array.from({ length: count }, (_, index) => ({
+        ...MULTI,
+        id: id(`c${index}`),
+        name: `C${index}`,
+        options: options(OPTIONS_MAX),
+      }));
+    const full = choices(TOPIC_OPTIONS_MAX / OPTIONS_MAX);
+    expect(checkDefs(full)).toHaveLength(full.length);
+    expect(() => checkDefs([...full, { ...SINGLE, id: id('extra'), name: 'Extra', options: options(1) }])).toThrow();
     const invalid: (readonly FieldDef[])[] = [
       many(FIELDS_MAX + 1),
       [{ ...BOOL, id: '' }],
