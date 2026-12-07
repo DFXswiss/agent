@@ -18,7 +18,8 @@ Writes of a record follow `agent_hub.credentials.records.put_identity`: a person
 is signed by the caller's identity - or by the caller's own-identity agent as its author (ADR-082 section 9.5) - and
 sealed under the caller's current `CK` epoch; a company record (`owner_id` = an organization the caller is an active
 admin of; `403 forbidden` for anybody else) is signed by the admin or the admin's own-identity agent and sealed
-under a fresh epoch of the org credential key that the request creates (`key`). A device writes a user's record only
+under a fresh epoch of the org credential key that the request creates (`key`); its optional `app {app_id, slug}`
+names the GitHub App the company record holds (ADR-681, `identities.require_app`). A device writes a user's record only
 (a company record or an organization owner is `403 forbidden`) while answering an active `github.connect` of that user
 that names no organization (`agent_hub.requests.store.authorizes_write`). Reads, deletes and the primary mark answer
 `404 not_found` for an identity the caller cannot see; a visible company record that only an admin may change is
@@ -56,7 +57,7 @@ from agent_hub.errors import HubError
 from agent_hub.github import identities
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
-from agent_hub.notifications.rules import Notification, publish_rows
+from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.orgs import rights
 from agent_hub.orgs.routes import parse_id, user_id
 from agent_hub.requests.store import authorizes_write, request_org
@@ -82,6 +83,14 @@ class KeyBody(BaseModel):
     wraps: list[dict[str, Any]] = Field(min_length=1, max_length=1000)
 
 
+class AppBody(BaseModel):
+    """`app` of a company record write: the public part of the GitHub App the record holds (ADR-681)."""
+
+    model_config = ConfigDict(extra="forbid")
+    app_id: Annotated[int, Field(strict=True, ge=1, le=MAX_SAFE_INTEGER)]
+    slug: Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]{0,33}$")]
+
+
 class PutBody(BaseModel):
     """Body of `PUT /v1/github-identities/{id}` (the record form is checked by `records`)."""
 
@@ -90,6 +99,7 @@ class PutBody(BaseModel):
     record: dict[str, Any]
     expected_version: Version
     key: KeyBody | None = None
+    app: AppBody | None = None
 
 
 class DevicePutBody(BaseModel):
@@ -146,11 +156,11 @@ def _owner(connection: Any, owner_id: UUID, user: UUID) -> records.Owner:
     return records.Owner(owner_id, records.ORG)
 
 
-def _after_change(change: records.Change, owner: UUID, account: list[Notification]) -> None:
+async def _after_change(context: HubContext, change: records.Change, owner: UUID, account: list[Notification]) -> None:
     notices.hint_devices(change.devices, owner)
     for recipient in sorted(change.recipients):
         publish(Audience("device", UUID(recipient)), "wraps", {})
-    publish_rows(account)
+    await publish_rows_async(context, account)
 
 
 @router.get("/v1/me/github-identities", auth="browser", right="user", read_resource="me.github_identities")
@@ -162,16 +172,19 @@ async def get_identities(context: Context, principal: CurrentPrincipal) -> dict[
 @router.get("/v1/github-identities/{id}", auth="browser", right="user", read_resource="github_identity")
 async def get_identity(context: Context, principal: CurrentPrincipal, id: str) -> dict[str, Any]:
     user, record_id = user_id(principal), _path(id)
-    return await _in_transaction(context, lambda c: identities.find_visible(c, record_id, user).answer())
+    return await _in_transaction(context, lambda c: identities.visible_answer(c, record_id, user))
 
 
 @router.put("/v1/github-identities/{id}", auth="browser", right="user", max_body=EVENT_BATCH_BYTES)
 async def put_identity(context: Context, principal: CurrentPrincipal, id: str, body: PutBody) -> dict[str, Any]:
     user, record_id, now = user_id(principal), _path(id), context.clock()
     key = None if body.key is None else records.OrgKey(body.key.epoch, body.key.wraps)
+    app = None if body.app is None else records.GithubApp(body.app.app_id, body.app.slug)
+    root_key = context.config.platform_root_key
 
     def work(connection: Any) -> tuple[records.Change, records.Owner, list[Notification]]:
         owner = _owner(connection, UUID(body.owner_id), user)
+        identities.require_app(connection, owner, app, root_key)
         author = user_author(connection, principal)
         change = records.put_identity(
             connection,
@@ -182,12 +195,13 @@ async def put_identity(context: Context, principal: CurrentPrincipal, id: str, b
             author=author,
             now=now,
             key=key,
-            root_key=context.config.platform_root_key,
+            root_key=root_key,
+            app=app,
         )
         return change, owner, account_change(connection, user, "credential_changed", now, target=GITHUB)
 
     change, owner, account = await _in_transaction(context, work)
-    _after_change(change, owner.id, account)
+    await _after_change(context, change, owner.id, account)
     return {"version": change.version}
 
 
@@ -214,7 +228,7 @@ async def delete_identity(context: Context, principal: CurrentPrincipal, id: str
         return change, identity, account_change(connection, user, "credential_changed", now, target=GITHUB)
 
     change, identity, account = await _in_transaction(context, work)
-    _after_change(change, identity.owner.id, account)
+    await _after_change(context, change, identity.owner.id, account)
     return {}
 
 
@@ -233,7 +247,7 @@ async def put_primary(context: Context, principal: CurrentPrincipal, id: str, bo
         return change, account_change(connection, user, "credential_changed", now, target=GITHUB)
 
     change, account = await _in_transaction(context, work)
-    _after_change(change, user, account)
+    await _after_change(context, change, user, account)
     return {}
 
 

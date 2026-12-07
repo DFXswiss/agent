@@ -6,23 +6,21 @@ import type { AttentionRow } from '../../../src/core/store/slices/attention';
 import type { TaskRow } from '../../../src/core/store/slices/tasks';
 import { lastChange } from '../../../src/core/tasks/details';
 import { loadTask } from '../../../src/core/tasks/send';
+import { record as attentionRecord } from '../attention/rows';
 import { taskRow, taskWorld } from './world';
 
 const TASK = '0190f000-0000-7000-8000-000000000001';
 
-const record = (category: string, reason: string, overrides: Partial<AttentionRow> = {}): AttentionRow => ({
-  task_id: TASK,
-  category,
-  reason,
-  ref_kind: null,
-  ref_id: null,
-  since: '2026-11-21T12:00:01.000Z',
-  seq: 1,
-  subagents_total: 0,
-  subagents_active: 0,
-  updated_at: '2026-11-21T12:00:01.000Z',
-  ...overrides,
-});
+const record = (category: string, reason: string, overrides: Partial<AttentionRow> = {}): AttentionRow =>
+  attentionRecord(TASK, {
+    category,
+    reason,
+    ref_kind: null,
+    ref_id: null,
+    since: '2026-11-21T12:00:01.000Z',
+    updated_at: '2026-11-21T12:00:01.000Z',
+    ...overrides,
+  });
 
 const row = (overrides: Partial<TaskRow> = {}): TaskRow =>
   ({

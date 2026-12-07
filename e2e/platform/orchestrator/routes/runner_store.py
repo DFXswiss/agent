@@ -15,8 +15,11 @@ QUERY_TIMEOUT_S = 60.0
 SCRIPT = """import json, sys
 from pathlib import Path
 import psycopg
-port = (Path(sys.argv[1]).expanduser() / "pg" / "port").read_text(encoding="utf-8").strip()
-with psycopg.connect(f"host=127.0.0.1 port={port} user=agent dbname=agent_runner") as conn:
+pg = Path(sys.argv[1]).expanduser() / "pg"
+port = (pg / "port").read_text(encoding="utf-8").strip()
+with psycopg.connect(
+    host="127.0.0.1", port=port, user="agent", dbname="agent_runner", passfile=str(pg / "pgpass")
+) as conn:
     conn.execute("SET TRANSACTION READ ONLY")
     row = conn.execute("SELECT coalesce(json_agg(q), '[]'::json) FROM (" + sys.argv[2] + ") AS q").fetchone()
 print(json.dumps(row[0]))

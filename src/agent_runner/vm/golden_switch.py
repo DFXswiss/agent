@@ -11,7 +11,8 @@ retire, row)` says whether it may move (`Verdict.holds` empty) and which paused 
   an outdated VM while a VM of the newest golden can be had, also when its parent works there (`vm.lifecycle`, ADR-075
   addendum 9). An `idle` main session works no more than a suspended one (HOT-38): once nothing else keeps the VM,
   the switch pauses it first (`Retire.pause`, the prompts area: the guest's `suspend` like after the session's idle
-  time, never for a session with an open prompt or the main orchestrator's session) and judges again - the paused
+  time, never for a session with an open prompt, the main orchestrator's session or a session a person's terminal
+  is attached to, ADR-544) and judges again - the paused
   session's checkpoint is taken at the stop of step 3 (`flush_vm`). A session that cannot be paused holds the VM
   as `session_active`; a working session is never touched. A `suspended` child whose parent rests (`suspended`,
   ending or ended, or idle on this VM and paused first) can only run again when its parent resumes and instructs it
@@ -50,7 +51,13 @@ no session start chooses the VM meanwhile:
    (`runner.golden_switch_attempt`, `runner.golden_switch_request`), so a restart neither starts the VM again nor
    counts a request still listed as new (HOT-24);
 3. a running VM is stopped first (`VmManager._stop`: the retire hooks take the final checkpoints of its sessions) and
-   judged again; a hold now leaves it stopped and as it is;
+   judged again; a hold now leaves it stopped and as it is. Right before `limactl stop`, after those checkpoints, the
+   switch reads the agent units that run in a VM with live sessions (`_still_free`, `VmManager.active_agents`): a unit
+   of a session on the VM that has not ended, or a VM that cannot be asked (at most `MAX_UNREAD` passes in a row, then
+   `vm.golden_stop_unread` and the store decides), leaves the VM **running** - reported `waiting` with
+   `session_active`, logged `vm.golden_stop_held {vm_id, reason: agent_running|agent_unknown, holds}` - and the next
+   pass tries again; a unit of an ended session holds nothing (`vm.golden_stop_strays {vm_id, units}`) and ends with
+   the stop. The switch never ends a running agent of a live session, also one the store shows paused (2026-12-04);
 4. the new VM - a pool VM of the newest golden, else a clone (no other workgroup's VM is stopped for it) - is
    assigned and running; only then the old VM is deleted (`vm_state` `deleted` with `replaced_by`) and the switch
    recorded (`runner.golden_switch`). A failure deletes nothing: `capacity` or `switch_failed`, the next attempt after
@@ -113,6 +120,9 @@ MAX_REFRESHES = 3
 """Starts of a stopped VM for fresh checkpoints before the switch gives up until a new request by hand (a checkpoint
 that keeps being dropped never becomes complete; the VM is not started and stopped forever, also not across
 restarts)."""
+MAX_UNREAD = 3
+"""Passes in a row in which the last check before the stop may fail to read the agent units of a VM with live
+sessions and keep it running (`GoldenSwitch._still_free`); the next one stops it on the store's judgement."""
 RETRY_BASE_S = 300.0
 RETRY_CAP_S = 3600.0
 _VM_ID_RE = re.compile(r"^vm-[0-9a-f]{8}$")
@@ -215,6 +225,8 @@ class GoldenSwitch:
     hub_reads_impossible: bool = False
     """The hub knows `checkpoint_impossible` and `checkpoint_at` (its desired state has `vm_upgrade_version` >= 2)."""
     _reported: dict[str, dict[str, Any] | None] = field(default_factory=dict)
+    _unread: dict[str, int] = field(default_factory=dict)
+    """VM ID -> passes in a row whose last check could not read the agent units (`_still_free`, `MAX_UNREAD`)."""
     _loaded: bool = False
 
     @property
@@ -346,9 +358,22 @@ class GoldenSwitch:
                 return False
             row = started
         if row.state == "running":
-            await self._report(row, golden, "switching", verdict)
-            row = await manager.stop_for_switch(row)
+            busy: list[Hold] = []
+
+            async def still(current: VmRow) -> bool:
+                # `switching` only once the last check let the stop go on: a VM held there keeps one `waiting` status
+                # (its holds and their `since`) from pass to pass instead of alternating with `switching`
+                free = await self._still_free(current, busy)
+                if free:
+                    await self._report(current, golden, "switching", verdict)
+                return free
+
+            row = await manager.stop_for_switch(row, still=still)
             verdict = await judge(env, manager.retire, row)
+            if row.state == "running":
+                # an agent still runs on the VM: it keeps running, the switch waits (never ends a working session)
+                await self._report(row, golden, "waiting", verdict, *busy)
+                return False
             if verdict.blocking(await self.covered(row, verdict), releasing=True):
                 await self._report(row, golden, "waiting", verdict)
                 return False
@@ -360,6 +385,42 @@ class GoldenSwitch:
                 await self._report(row, golden, "waiting", verdict)
                 return False
         return await self._replace(row, golden, verdict)
+
+    async def _still_free(self, row: VmRow, busy: list[Hold]) -> bool:
+        """The last check before the switch stops the running VM, after its final checkpoints (`stop_for_switch`): no
+        agent of a session on the VM that has not ended runs in it (`VmManager.active_agents`, read past the session
+        store, which follows the guest's journal: an agent the store shows paused still runs there; a VM that cannot be
+        asked counts as busy, at most `MAX_UNREAD` passes in a row). The store's own judgement needs no second look:
+        every start or resume on the VM waits for the workgroup lock the switch holds. A VM without a live session is
+        not asked at all: no unit there could hold it. A unit of an ended (or unknown) session holds nothing - it
+        outlived a stop of its guest session that nobody waited for - and ends with the stop (`vm.golden_stop_strays`).
+        A VM whose units cannot be read `MAX_UNREAD` passes in a row is stopped on the store's judgement alone
+        (`vm.golden_stop_unread`): a read that keeps failing must not keep a VM on its old golden for ever, also not
+        against a request by hand. What keeps the VM goes to `busy`; False leaves it running (ADR-093 addendum of
+        2026-12-04)."""
+        live = {session.id for session in await records.sessions_on(self.env.db, row.id)}
+        if not live:
+            self._unread.pop(row.id, None)
+            return True
+        units = await self.manager.active_agents(row)
+        if units is None:
+            unread = self._unread[row.id] = self._unread.get(row.id, 0) + 1
+            if unread > MAX_UNREAD:
+                self._unread.pop(row.id, None)
+                self.env.log("vm.golden_stop_unread", {"vm_id": row.id, "passes": unread})
+                return True
+            why, held = "agent_unknown", [Hold("session_active")]
+        else:
+            self._unread.pop(row.id, None)
+            strays = sorted(units - live)
+            if strays:
+                self.env.log("vm.golden_stop_strays", {"vm_id": row.id, "units": len(strays)})
+            why, held = "agent_running", [Hold("session_active", sid) for sid in sorted(units & live)]
+        if not held:
+            return True
+        busy.extend(held)
+        self.env.log("vm.golden_stop_held", {"vm_id": row.id, "reason": why, "holds": len(held)})
+        return False
 
     async def _pause(self, row: VmRow, verdict: Verdict) -> None:
         """Pause the idle sessions of the VM before it moves (the retire hooks' `pause`, HOT-38)."""
@@ -507,6 +568,7 @@ class GoldenSwitch:
 
     async def _forget(self, vm_id: str) -> None:
         self._reported.pop(vm_id, None)
+        self._unread.pop(vm_id, None)
         await records.forget_attempts(self.env.db, vm_id)
         await records.forget_holds(self.env.db, vm_id)
 

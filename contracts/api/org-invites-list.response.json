@@ -25,6 +25,30 @@
               "expired"
             ]
           },
+          "status": {
+            "description": "Where the invitation stands for its inviter, computed by the hub (KOR-36, ADR-073; 03-api.md section 4.2): revoked > expired (an accepted one too, once its expiry passed) > accepted > settled (the registered account is an active member now) > registered > opened > open.",
+            "type": "string",
+            "enum": [
+              "open",
+              "opened",
+              "registered",
+              "settled",
+              "accepted",
+              "revoked",
+              "expired"
+            ]
+          },
+          "accepted_by": {
+            "description": "The member who joined with the invitation: the principal its accept admitted (status accepted) or the registered account admitted directly (status settled); null for every other status.",
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "log_seq": {
             "$ref": "../common.json#/$defs/seq"
           },
@@ -97,6 +121,8 @@
           "invite_id",
           "kind",
           "state",
+          "status",
+          "accepted_by",
           "log_seq",
           "created_by",
           "created_at",

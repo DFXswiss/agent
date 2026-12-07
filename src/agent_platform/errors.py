@@ -137,19 +137,23 @@ NEXT: dict[str, str] = {
         "supported; `clean`, `closed`, `merged` or a code such as `not_found` need nothing. `--anyway` sends the "
         "instruction without this check."
     ),
-    "tmux_missing": (
-        "This Mac has no tmux, which the window of a cloud task needs: run `agent-platform window install`, which "
-        "installs it with Homebrew; without Homebrew install Homebrew (https://brew.sh) first."
-    ),
-    "local_unavailable": (
-        "The window could not be opened on this Mac: the directory /tmp/dfx-agent-<uid> belongs to another account or "
-        "is open to others - remove it and run the command again. The task on agent.dfx.swiss is not affected."
+    "ssh_missing": (
+        "This computer has no `ssh`, which the window of a cloud task needs to reach Claude Code: macOS has it at "
+        "/usr/bin/ssh; elsewhere install the OpenSSH client and run the command again. The task on agent.dfx.swiss is "
+        "not affected."
     ),
     "kas_refused": (
         "The KAS API of the mail provider refused the stored KAS login or answered in a form this tool does not read "
         "(see `reason`), so nothing was changed. Check the login with `agent-platform credentials list` and store it "
         "again with `agent-platform credentials set-kas --login <login>` (password on stdin); `unreachable` means "
         "the provider could not be reached: run the command again later."
+    ),
+    "github_app_refused": (
+        "GitHub refused the App or answered in a form this tool does not read (see `reason`), so nothing was stored. "
+        "`jwt_refused`: the key file is no key of this App (or `--client-id` names another App); `app_mismatch`: "
+        "`--app-id` names another App than the key's; `owner_not_organization`: the App does not belong to a GitHub "
+        "organization, register it under the organization; `installation_unknown`: an `--installation` is not one of "
+        "the App's; `bot_unknown`, `response_invalid` or `unreachable`: run the command again later."
     ),
     "kas_incomplete": (
         "At least one subscription failed (see `subscriptions`: `result` `failed` with its `reason`); the others are "
@@ -177,6 +181,15 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The pairing may have completed at the hub while its answer was lost, so the hub may list this agent as "
         "connected although it kept nothing. Ask your user to disconnect it in the settings (Connected agents), "
         "then pair again."
+    ),
+    ("invalid_argument", "view_name_taken"): (
+        "Another of your own views already has this name (any case): choose another name, or save into that view with "
+        "`--view <name>`; the list of views shows their names."
+    ),
+    ("invalid_argument", "map_invalid"): (
+        "A `--map COLUMN=TARGET` names no standard column or field, or a `--map` or `--ignore-column` names a column "
+        "the file does not have, or one column is mapped twice: correct the column names (as in the file's header row, "
+        "any case) and run the import again."
     ),
     ("invalid_argument", "org_ambiguous"): (
         "More than one organization fits (`orgs` names them when known): name one with `--org <org_id>` and, for "
@@ -241,16 +254,56 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "Name exactly one screen: `--login <request_id>` (a Claude login waiting for a check for humans), "
         "`--session <session_id>` or `--task <task_id>` (an open platform browser)."
     ),
-    ("tmux_missing", "window_no_homebrew"): (
-        "This Mac has neither tmux nor Homebrew: install Homebrew (https://brew.sh), then run "
-        "`agent-platform window install` again."
-    ),
-    ("tmux_missing", "window_brew_failed"): (
-        "`brew install tmux` did not finish: run it in a terminal to see why, then run `agent-platform window install` "
-        "again."
+    ("no_device", "device_offline"): (
+        "A device can serve this, but none of them is online now; wait until one is back (`agent-platform device "
+        "list`) and run the command again."
     ),
     ("no_device", "session_not_running"): (
         "The session runs on no device now; start it again (`agent-platform task prompt`) and run the command again."
+    ),
+    ("hub_refused", "hub_outdated"): (
+        "The hub does not support this yet (custom fields, labels, saved views, links or the import of ADR-455); "
+        "nothing was changed. Run the command again once the platform is updated."
+    ),
+    ("not_found", "topic_unknown"): (
+        "The organization has no topic with this ID: find it with `agent-platform topic list --org <org_id>`, or "
+        "create one with `agent-platform topic create`."
+    ),
+    ("not_found", "link_unknown"): "The link is not known: list the task's links with `agent-platform task links`.",
+    ("hub_refused", "link_exists"): (
+        "The two tasks are linked with this kind already, in this direction or the other way round (every kind refuses "
+        "the reverse pair): the refusal names that link (`link_id`, `relation`, when it could be read), and "
+        "`agent-platform task links --task <task_id>` lists them all; nothing was changed."
+    ),
+    ("hub_refused", "link_limit"): (
+        "The task has as many links as the platform allows: remove one it no longer needs with "
+        "`agent-platform task unlink --task <task_id> --link <link_id>`, then link again."
+    ),
+    ("invalid_argument", "link_other_org"): (
+        "The two tasks belong to different organizations, and a link joins two tasks of one organization only; "
+        "nothing was changed."
+    ),
+    ("invalid_argument", "key_column_missing"): (
+        "The file has no column for the key of the import (the topic's unique field, or the one `--key` names): every "
+        "run would create every task again. Add the key column (or name it with `--map`), then run the import again."
+    ),
+    ("invalid_argument", "unique_taken"): (
+        "Another task of the topic already holds this value of a unique field; choose another value, or find that task "
+        "with `agent-platform task list --org <org_id> --topic <topic_id>`."
+    ),
+    ("invalid_argument", "unique_unchecked"): (
+        "Another task of the topic has custom field values that cannot be opened with the keys held here, so whether "
+        "it holds this unique value cannot be checked; nothing was changed. A member who holds that key (or that "
+        "member's agent) can make the change."
+    ),
+    ("invalid_argument", "meta_locked"): (
+        "The task's newest title and description cannot be opened with the keys held here (a key of an older epoch is "
+        "missing), so they are not overwritten from an older version; nothing was changed. A member who holds that key "
+        "(or that member's agent) can change them."
+    ),
+    ("invalid_argument", "fields_locked"): (
+        "The task's custom fields cannot be opened with the keys held here (a key of an older epoch is missing), so "
+        "they are not overwritten from here; a member who holds that key (or that member's agent) can change them."
     ),
     ("hub_refused", "author_not_writer"): (
         "The newest version of this record was written by an author this account does not accept now, so it does not "
@@ -259,6 +312,25 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "rotate --force` re-signs what a replaced agent of this account wrote; a company account is connected again). "
         "Without a `next` the author may be removed or foreign, or the verdict waits for an organization log the hub "
         "does not serve now: list it again later, and remove and add the record only when it stays so."
+    ),
+    ("github_app_refused", "token_company"): (
+        "A token of a GitHub account is no company account (ADR-681), so nothing was stored: register the "
+        "organization's GitHub App instead - the same command with `--org <org_id> --app-id <app_id> --private-key "
+        "<file>` (the setup guide is docs/github-app-company-identity.md). Only the operator's account is still stored "
+        "through `--org` without `--app-id`."
+    ),
+    ("invalid_argument", "app_options"): (
+        "A GitHub App as company account takes `--org <org_id> --app-id <id> --private-key <file>`, optionally "
+        "`--client-id <id>`, `--installation <id>` (repeatable, at most 100) and `--identity <record>`, and none of "
+        "`--token`, `--from-gh`, `--app`, `--signing-key`, `--device` or `--request`; `--private-key`, `--client-id` "
+        "and `--installation` go only with `--app-id`."
+    ),
+    ("invalid_argument", "key_unreadable"): (
+        "The file of `--private-key` cannot be read on this computer; check its path and its permissions."
+    ),
+    ("invalid_argument", "key_invalid"): (
+        "The file of `--private-key` is no RSA private key in PEM (at most 8192 bytes): take the `.pem` file GitHub "
+        "gave for the App (the App's settings, Private keys)."
     ),
     ("invalid_argument", "replace_reason"): (
         '`--replace` and `--reason "<why>"` go together: the reason is one line of 1 to 200 characters. With '
@@ -274,6 +346,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "mode needs). Switch them on together, the needed ones first: `task mode on --task <task_id> --mode <needed> "
         "--mode <name>`, or with a new task `task create --mode <needed> --mode <name>`."
     ),
+    ("invalid_argument", "rows_invalid"): (
+        "Rows of the file have errors (`rows`: the row numbers with their reasons), so nothing was written: run the "
+        "same `task import` without `--apply` for the full report, correct the file and run it again with `--apply`."
+    ),
     ("not_found", "mode_or_task"): (
         "The task or the mode is not known: check the task ID with `task list --wg <wg_id>` and the mode's name with "
         "`modes list`."
@@ -281,6 +357,26 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("device_request_failed", "github_not_connected"): (
         "No GitHub connection may read this pull request: connect one with `agent-platform github connect --from-gh` "
         "or `agent-platform github connect --token -`, then run the command again."
+    ),
+    ("invalid_argument", "too_many_files"): (
+        "At most 10 files go with one prompt or one drop into the window of a task; send the others separately."
+    ),
+    ("invalid_argument", "size_exceeded"): (
+        "The file (`file`) is empty or larger than 32 MiB, the limit of an attachment; send a smaller one."
+    ),
+    ("invalid_argument", "file_unreadable"): (
+        "The file (`file`) cannot be read on this computer; check its path and its permissions, then send it again."
+    ),
+    ("device_request_failed", "timeout"): (
+        "The session's device did not answer in time; do it again in a moment (`agent-platform task show --task "
+        "<task_id>` shows whether the session still runs)."
+    ),
+    ("device_request_failed", "upstream_error"): (
+        "The session's device could not open the file or put it into the session's workspace; do it again, or attach "
+        "the file to a prompt instead (`agent-platform task prompt --task <task_id> --file <path>`)."
+    ),
+    ("device_request_failed", "upstream_unreachable"): (
+        "The session's device could not reach the hub, the session's VM or its guest; do it again in a moment."
     ),
 }
 

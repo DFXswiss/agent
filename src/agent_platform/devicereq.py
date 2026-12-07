@@ -4,6 +4,12 @@ and `credentials/login.ts`). The hub relays opaque envelopes only; everything is
 
 - The device's keys come from the verified membership logs (an active device that may read the user's `CK`,
   decertified platform devices excluded), never from the hub; anything else is `device_not_assigned`.
+- Which device a request goes to without `--device` the hub decides (`GET /v1/me/devices?purpose=...`, its
+  `preferred` device; 03-api.md section 4.1, E-58), the same choice the web shows: `request` for any request
+  (`choose_device`, preferring the default workgroup), `github_sign_in`/`github_oauth_app` for a connection,
+  `subscription_*` for a subscription's login and `pull_status` for pull-request states. The tool keeps only its own
+  check of the device's keys against the verified logs: a preferred device they do not confirm is not used
+  (`no_device`).
 - Without a device (a fresh private org) the tool assigns one to the default workgroup first, as the web does: a
   missing connection is started, not explained.
 - A request is sealed with HPKE to the device and signed by the actor (`POST /v1/device-requests`): the agent with
@@ -26,6 +32,7 @@ import sys
 import time
 from collections.abc import Callable
 from typing import Any, cast
+from urllib.parse import urlencode
 
 from agent_guest import profiler
 from agent_platform.account import Account, unverified
@@ -60,12 +67,19 @@ FAILURE_CODES = frozenset(
         "token_refused",
         "scope_missing",
         "sso_required",
+        "flow_unavailable",
         "github_not_connected",
         "forbidden",
         "no_screen",
+        "no_terminal",
     }
 )
 REQUEST_FAILED = "request_failed"
+REQUEST = "request"
+"""The purpose of `GET /v1/me/devices` for any device request (03-api.md section 4.1)."""
+GITHUB_SIGN_IN = "github_sign_in"
+GITHUB_OAUTH_APP = "github_oauth_app"
+PULL_STATUS = "pull_status"
 SIGNING_OUTCOMES = ("registered", "scope_missing", "refused")
 PROGRESS_STAGES = frozenset(
     {
@@ -106,6 +120,15 @@ VNC_PASSWORD_RE = re.compile(r"[A-Za-z0-9]{8}")
 VNC_IDLE_MAX = 900
 VNC_REASONS = frozenset({"ended", "idle", "closed", "unpaired", "timeout", "broken", "unreachable"})
 """Why a VNC connection ended (`vnc.open` `done.reason`, ADR-106)."""
+TERMINAL_KIND = "terminal.attach"
+SSH_KEY_RE = re.compile(r"ssh-ed25519 [A-Za-z0-9+/]{68}")
+TERMINAL_REASONS = frozenset({"closed", "refused", "unpaired", "timeout", "broken", "unreachable"})
+"""Why the person's terminal on a session's pane ended (`terminal.attach` `done.reason`, ADR-544)."""
+TERMINAL_PATH_RE = re.compile(r"/[A-Za-z0-9._/-]{1,1023}")
+"""A path of a file in the session's sandbox (`terminal.attach` `files.paths`): typed into the pane as it is, so no
+space, quote or control character."""
+MAX_TERMINAL_FILES = 10
+"""At most this many files per follow-up (`agent_runner.crypto.attachment.MAX_ATTACHMENTS`)."""
 
 Keys = tuple[bytes, bytes]
 
@@ -198,6 +221,26 @@ def _vnc(body: dict[str, Any]) -> bool:
     return body.get("step") == "done" and _keys(body, {"step", "reason"}) and body.get("reason") in VNC_REASONS
 
 
+def _terminal(body: dict[str, Any]) -> bool:
+    """A response to `terminal.attach` (ADR-544): the tunnel key and the VM's SSH host key, the paths of the files of a
+    follow-up in the session's sandbox (section "Files into the window"), or why it ended."""
+    if body.get("step") == "terminal":
+        return (
+            _keys(body, {"step", "key", "host_key"})
+            and _match(body.get("key"), VNC_KEY_RE)
+            and _match(body.get("host_key"), SSH_KEY_RE)
+        )
+    if body.get("step") == "files":
+        paths = body.get("paths")
+        return (
+            _keys(body, {"step", "paths"})
+            and isinstance(paths, list)
+            and 1 <= len(paths) <= MAX_TERMINAL_FILES
+            and all(_match(path, TERMINAL_PATH_RE, 1024) for path in paths)
+        )
+    return body.get("step") == "done" and _keys(body, {"step", "reason"}) and body.get("reason") in TERMINAL_REASONS
+
+
 def _mac_restore(body: dict[str, Any]) -> bool:
     """`contracts/requests/mac.restore.response.json` (`done`; `failed` is checked for every kind)."""
     problem = body.get("problem")
@@ -254,6 +297,7 @@ CHECKS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "vnc.open": _vnc,
     "mac.restore": _mac_restore,
     PROFILE_KIND: _profile,
+    TERMINAL_KIND: _terminal,
 }
 
 
@@ -285,44 +329,62 @@ def device_keys(account: Account, device: str) -> Keys | None:
     return None
 
 
-def _home(account: Account) -> str | None:
+def home_wg(account: Account) -> str | None:
     """The default workgroup of the user's private org (else of the first org)."""
     orgs = [item for item in account.me().get("orgs", []) if isinstance(item, dict)]
     orgs.sort(key=lambda item: item.get("private") is not True)
     return str(orgs[0]["default_wg"]) if orgs else None
 
 
-def eligible(account: Account) -> list[tuple[dict[str, Any], Keys]]:
-    """The devices of `GET /v1/me/devices` whose keys the verified logs confirm, online first."""
-    found: dict[str, tuple[dict[str, Any], Keys]] = {}
-    for row in rows_of(account.call("GET", "/v1/me/devices"), "devices"):
-        device = row.get("device_id")
-        keys = device_keys(account, device) if isinstance(device, str) else None
-        if keys is None:
-            continue
-        known = found.get(str(device))
-        online = row.get("online") is True or (known is not None and known[0]["online"])
-        found[str(device)] = ({"device_id": device, "online": online}, keys)
-    return sorted(found.values(), key=lambda item: (not item[0]["online"], item[0]["device_id"]))
+def for_purpose(
+    account: Account, purpose: str, *, org: str | None = None, wg: str | None = None, task: str | None = None
+) -> tuple[list[dict[str, Any]], str | None]:
+    """`GET /v1/me/devices?purpose=...`: the rows in the hub's order for the purpose and the device the hub prefers
+    (03-api.md section 4.1, E-58: the hub chooses, the tool shows); `response_invalid` for a malformed `preferred` or
+    a row whose `can` is not a list of texts (the web's `isTexts(value.can)`)."""
+    query = {"purpose": purpose, **{name: value for name, value in (("org", org), ("wg", wg), ("task", task)) if value}}
+    answer = account.call("GET", f"/v1/me/devices?{urlencode(query)}")
+    preferred = answer.get("preferred")
+    if preferred is not None and not isinstance(preferred, str):
+        raise unverified("response_invalid")
+    rows = rows_of(answer, "devices")
+    if not all(isinstance(row.get("can"), list) and all(isinstance(name, str) for name in row["can"]) for row in rows):
+        raise unverified("response_invalid")
+    return rows, preferred
 
 
-def choose_device(account: Account, device: str | None) -> tuple[str, Keys]:
-    """The named device, else the first eligible one; without any, one is assigned to the default workgroup."""
+def preferred_device(
+    account: Account, purpose: str, *, org: str | None = None, wg: str | None = None, task: str | None = None
+) -> tuple[str, Keys] | None:
+    """The device the hub prefers for the purpose with its keys from the verified logs; None without one or when the
+    verified logs do not confirm it (the tool's own zero-trust check, module docstring)."""
+    return confirmed(account, for_purpose(account, purpose, org=org, wg=wg, task=task)[1])
+
+
+def confirmed(account: Account, chosen: str | None) -> tuple[str, Keys] | None:
+    """The device with its keys when the verified logs confirm it (module docstring), None otherwise."""
+    keys = None if chosen is None else device_keys(account, chosen)
+    return None if chosen is None or keys is None else (chosen, keys)
+
+
+def choose_device(account: Account, device: str | None, purpose: str = REQUEST) -> tuple[str, Keys]:
+    """The named device, else the one the hub prefers for the purpose (preferring the default workgroup); without any
+    device one is assigned to the default workgroup first."""
     if device is not None:
         keys = device_keys(account, uuid_argument(device))
         if keys is None:
             raise PlatformError("no_device", reason="device_not_assigned")
         return device, keys
-    devices = eligible(account)
-    home = _home(account)
-    if not devices and home is not None:
+    home = home_wg(account)
+    rows, chosen = for_purpose(account, purpose, wg=home)
+    if not rows and home is not None:
         print("agent-platform: no device yet; assigning one to the default workgroup", file=sys.stderr)
         device_assign(account, home)
-        devices = eligible(account)
-    if not devices:
+        rows, chosen = for_purpose(account, purpose, wg=home)
+    found = confirmed(account, chosen)
+    if found is None:
         raise PlatformError("no_device")
-    row, keys = devices[0]
-    return str(row["device_id"]), keys
+    return found
 
 
 # --- requests ---

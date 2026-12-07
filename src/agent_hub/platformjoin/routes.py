@@ -37,7 +37,7 @@ def _join(context: HubContext, device: UUID, body: JoinRequest) -> dict[str, Any
     with context.pool.connection() as connection, connection.transaction():
         joined = store.join(connection, device, UUID(str(body.org_id)), body.entry, now=now, root_key=root)
     if joined.append is not None:
-        publish_append(joined.append)
+        publish_append(joined.append, context.pool)
     return {"head": joined.head.to_json()}
 
 

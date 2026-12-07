@@ -118,16 +118,16 @@ async def base_sha(conn: Any, session_id: str, repo: str) -> str | None:
     return None if row is None else str(row[0])
 
 
-def listed(plain: Path) -> tuple[dict[str, str], frozenset[str]]:
-    """`path -> blob` of the files of a plain tar (the workspace digest, `merge_prep`) and the paths of its executable
-    files (owner execute bit, HOT-62)."""
+def listed(plain: Path, fmt: str = gitobj.SHA1) -> tuple[dict[str, str], frozenset[str]]:
+    """`path -> blob` of the files of a plain tar (the workspace digest, `merge_prep`; blob SHAs of the repository's
+    object format `fmt`) and the paths of its executable files (owner execute bit, HOT-62)."""
     files: dict[str, str] = {}
     executable: set[str] = set()
     with plain.open("rb") as source:
         for entry in tarsafe.entries(source, limits=CONTENT_LIMITS, links="refuse", compressed=False):
             if entry.reader is None:
                 continue
-            files[entry.path] = gitobj.blob_sha_stream(cast(BinaryIO, entry.reader), entry.size)
+            files[entry.path] = gitobj.blob_sha_stream(cast(BinaryIO, entry.reader), entry.size, fmt=fmt)
             if entry.mode & 0o100:
                 executable.add(entry.path)
     return files, frozenset(executable)
@@ -223,7 +223,8 @@ async def _fetch_and_import(
     executable paths, the stats."""
     found = await archives.plain(ctx.context, github, repo, sha, scratch / "import.tar")
     imported = await import_tar(ctx, directory(repo), found.path)
-    files = await bulkio.run(listed, found.path)  # a whole-repository walk: in the growing pool (review of HOT-43)
+    # a whole-repository walk: in the growing pool (review of HOT-43); blobs in the format of the commit's ID
+    files = await bulkio.run(listed, found.path, gitobj.object_format(sha))
     return imported, files, found
 
 

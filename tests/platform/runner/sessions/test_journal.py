@@ -64,6 +64,14 @@ async def started(env: Any, **options: Any) -> tuple[Kit, VmJournal]:
     assert row is not None
     found.guest.calls.clear()
     reader = VmJournal(found.session_env, row, handlers=HANDLERS, reached=starter.observe)
+    async with env.pool.connection() as conn:
+        # the prompt the conversations of this suite accept (`prompt_id` TASK) is one the runner delivered: a prompt
+        # nobody delivered is text typed into the pane (`journal.TYPED_TURN`, ADR-544)
+        await conn.execute(
+            "INSERT INTO runner.prompt_delivery (event_id, session_id, state) VALUES (%s, %s, 'typed')"
+            " ON CONFLICT DO NOTHING",
+            (TASK, session_id()),
+        )
     return found, reader
 
 

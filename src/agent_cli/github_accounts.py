@@ -19,6 +19,7 @@ from urllib.parse import urlparse
 
 from .runtime import Completed
 from .store import StoreError
+from . import object_ids
 
 Runner = Callable[[list[str]], Completed]
 CONFIG_FILE = "github-accounts.json"
@@ -341,7 +342,7 @@ def _network_remote_targets(
                 or len(ref) == len("refs/heads/")
                 or any(character.isspace() for character in ref)
                 or ":" in ref
-                or re.fullmatch(r"[0-9a-fA-F]{40}", expected) is None
+                or object_ids.FULL_ANY_CASE_RE.fullmatch(expected) is None
             ):
                 raise GitHubHttpsRemoteError("invalid force-with-lease argument")
             index += 1
