@@ -187,6 +187,10 @@ describe('the uPlot chart as bars', () => {
     fireEvent.mouseDown(chart);
     act(() => chart.focus());
     expect(record.cursors).toHaveLength(before);
+    // the mouse over a bar of the focused chart shows its tooltip, but only a bar chosen with the keys is read out
+    act(() => (record.plot as { setCursor: (cursor: object) => void }).setCursor({ left: 300, top: 50 }));
+    expect(tooltip.textContent).toBe('hour 0\nTokens: 1250 tokens');
+    expect(live).toHaveTextContent('hour 7200 Tokens: 37 tokens');
     act(() => chart.blur());
     act(() => chart.focus());
     expect(record.cursors.at(-1)).toEqual({ left: (7200 + 1800) / 10, top: 75 });

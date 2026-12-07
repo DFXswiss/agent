@@ -32,11 +32,7 @@ export function pointIndex(
   return props.bars === undefined ? stepIndex(x, seconds, props.preview, closest) : barIndex(x, seconds, closest);
 }
 
-function tooltipPlugin(
-  current: { readonly current: ChartProps },
-  tooltip: HTMLDivElement,
-  live: HTMLElement | null,
-): uPlot.Plugin {
+function tooltipPlugin(current: { readonly current: ChartProps }, tooltip: HTMLDivElement): uPlot.Plugin {
   return {
     hooks: {
       setCursor: (plot) => {
@@ -56,8 +52,6 @@ function tooltipPlugin(
           lines.push(`${props.labels[position]}: ${typeof value === 'number' ? props.format(value) : '–'}`);
         });
         tooltip.textContent = lines.join('\n');
-        // a bar chosen with the keyboard (the chart has the focus): its text is read out as well (the live region)
-        if (live !== null && live.parentElement === document.activeElement) live.textContent = tooltip.textContent;
         tooltip.hidden = false;
         tooltip.style.left = `${Math.round(plot.cursor.left as number) + 8}px`;
         tooltip.style.top = `${Math.round(plot.cursor.top as number) + 8}px`;
@@ -258,7 +252,7 @@ export default function UPlotChart(props: ChartProps) {
         // axis)
         y: { range: (_plot, _min, max) => [0, yMax ?? Math.max(max * 1.1, 1)] },
       },
-      plugins: [tooltipPlugin(latest, tooltip, live.current), ...(ahead ? [previewPlugin(latest)] : [])],
+      plugins: [tooltipPlugin(latest, tooltip), ...(ahead ? [previewPlugin(latest)] : [])],
     };
     const plot = new uPlot(options, aligned(latest.current), element);
     built.current = plot;
@@ -287,7 +281,8 @@ export default function UPlotChart(props: ChartProps) {
     );
   }
   // a bar chart: the chart takes the focus, the arrow keys (Home, End) choose a bar, and its tooltip – its time and
-  // value – shows and is read out as it does under the mouse; leaving the chart hides it
+  // value – shows as it does under the mouse and is read out (the live region; a bar under the mouse is not read
+  // out); leaving the chart hides it
   const show = (index: number) => {
     const plot = built.current!;
     const x = plot.data[0];
@@ -296,6 +291,7 @@ export default function UPlotChart(props: ChartProps) {
       left: plot.valToPos(x[index]! + bars / 2, 'x'),
       top: plot.bbox.height / uPlot.pxRatio / 2,
     });
+    live.current!.textContent = plot.over.querySelector('[role="tooltip"]')!.textContent;
   };
   const keys = (event: KeyboardEvent<HTMLDivElement>) => {
     const next = barKey(event.key, chosen.current, built.current!.data[0].length);

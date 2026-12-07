@@ -181,6 +181,12 @@ describe('the token use per hour', () => {
     const section = await screen.findByTestId('subscriptions.hours');
     expect(await within(section).findByTestId('monitoring.chart.empty')).toHaveTextContent('No data');
     expect(within(section).queryByTestId('uplot')).toBeNull();
+    // its data table lists the hours alone: no column of values without a series
+    fireEvent.click(within(section).getByTestId('monitoring.chart.table-toggle'));
+    expect(within(section).getAllByRole('columnheader')).toHaveLength(1);
+    const rows = within(section).getAllByTestId('monitoring.chart.table.row');
+    expect(rows).toHaveLength(25);
+    expect(rows[0]!.querySelector('td')).toBeNull();
   });
 
   it('shows loading and failure, reloads, refreshes and drops answers after the page was left', async () => {

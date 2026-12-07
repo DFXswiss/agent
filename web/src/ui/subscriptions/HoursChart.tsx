@@ -107,7 +107,8 @@ export function HoursChart({
           id="subscriptions-hours"
           title={title}
           data={data}
-          labels={[t('subscriptions.hours.series')]}
+          // one label per series: a range without use has none, so its data table lists the hours alone
+          labels={data.series.map(() => t('subscriptions.hours.series'))}
           format={units.number}
           formatTime={(seconds) => hourLabel(seconds * 1000, time)}
           formatTick={units.tick}
