@@ -12,6 +12,7 @@ import { createI18n } from '../../src/core/i18n';
 import { epochKey, ORG } from '../../src/core/log/state';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import type { TaskRow } from '../../src/core/store/slices/tasks';
+import { COLLAPSED_MAX } from '../../src/core/tasks/grouping';
 import { fieldColumn } from '../../src/core/tasks/table';
 import { I18nProvider } from '../../src/ui/i18n';
 import { OverviewScreen } from '../../src/ui/screens/tasks/OverviewScreen';
@@ -301,6 +302,51 @@ describe('grouping the dashboard (ADR-455 section 5a)', () => {
       ),
     );
     await waitFor(() => expect(screen.queryByTestId('tasks.more')).toBeNull());
+  });
+
+  it('says that at most 200 groups collapse and refuses one more until a group is expanded', async () => {
+    const t = await world();
+    const FULL = '0190f000-0000-7000-8000-0000000000d2';
+    // 199 groups of other options plus "Completed": the bound of a view's collapsed groups
+    const others = Array.from(
+      { length: COLLAPSED_MAX - 1 },
+      (_, n) => `0190f000-0000-7000-8000-${String(n).padStart(12, '0')}`,
+    );
+    putEvents(t.store, t.org, [
+      event(
+        t,
+        t.org,
+        { kind: 'view.profile', ref: FULL },
+        {
+          name: 'Full',
+          shared: false,
+          mode: 'list',
+          filters: {},
+          columns: [],
+          sort: { column: 'activity', direction: 'desc' },
+          group_by: 'status',
+          collapsed: ['completed', ...others],
+        },
+      ),
+    ]);
+    mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(4));
+    expect(screen.queryByTestId('tasks.group.collapsed-max')).toBeNull();
+    fireEvent.click(screen.getAllByTestId('views.option').find((node) => node.getAttribute('data-view') === FULL)!);
+    await waitFor(() => expect(header('completed')).toHaveAttribute('aria-expanded', 'false'));
+    // the message names the bound as a formatted number
+    expect(screen.getByTestId('tasks.group.collapsed-max').textContent).toBe(
+      'At most 200 groups can be collapsed. Expand one to collapse another.',
+    );
+    // one more collapse is refused: "To do" stays open
+    fireEvent.click(header('todo'));
+    expect(header('todo')).toHaveAttribute('aria-expanded', 'true');
+    // a group expanded: below the bound again, the message is gone and a collapse is taken
+    fireEvent.click(header('completed'));
+    await waitFor(() => expect(screen.queryByTestId('tasks.group.collapsed-max')).toBeNull());
+    fireEvent.click(header('todo'));
+    expect(header('todo')).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByTestId('tasks.group.collapsed-max')).toBeInTheDocument();
   });
 
   it('groups the table, keeps the grouping in a saved view and applies it again', async () => {
