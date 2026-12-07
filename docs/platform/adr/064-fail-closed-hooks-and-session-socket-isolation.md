@@ -94,6 +94,18 @@ Changed 2026-12-02 by [E-52](../KONZEPT.md#e-52): a prompt typed into the pane i
   slot meanwhile, so other decision hooks of the VM get the closed answer sooner; a request that took its decision
   before 8.5 s and then stalled 1.5 s more, until the router's own 10 s, sends the router's closed answer while the
   decision is recorded.
+- **Amended 2026-12-04 (a short outage of the control process ends no session).** On 2026-12-04 a session VM short
+  of memory took the control path away for seconds, and sessions ended `hook_unavailable` and their tools answered
+  "The platform is not reachable right now". Now a call over `api.sock` that finds the control process away (its
+  socket missing or refusing, or a new connection broken before the request left) waits for it, every 0.25 s, at most
+  10 s and never longer than its own limit (`apisock.RECONNECT_SECONDS`); such a failure is marked `apisock.NOT_SENT`.
+  A `prompt.check` marked `NOT_SENT` (the control process stayed away longer than the wait) accepted nothing: Claude
+  Code has its `block` and the session goes on, like the refusal above; a check that was sent, or one the control
+  process answered `unavailable` itself (possibly after the acceptance was committed), still ends the session. The
+  retries of a turn's end wait no further once their attempts and waits used `hooks.TURN_RETRY_BUDGET_SECONDS` (the
+  31 s of the waits), since each attempt may itself wait for the control process: within about a minute instead of
+  the two minutes above; attempts that fail at once keep every wait. Both guest services are protected from the OOM
+  killer of a VM short of memory (`OOMScoreAdjust=-900`) and bounded on their own (`MemoryMax`, 05-runner.md §5.1).
 - A failure of another hook (`PostToolUse`, `Notification`, ...) only journals `guest.error hook_handler_failed` (now a
   visible `session.error`, §5); it decides nothing.
 - Without the API process there is no gateway either, so no model request at all; prompts are refused

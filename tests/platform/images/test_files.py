@@ -165,6 +165,8 @@ def test_control_unit() -> None:
     assert service["NoNewPrivileges"] == ["yes"]
     # a VM out of memory ends a session's process, not the control path of every session (2026-12-04)
     assert service["OOMScoreAdjust"] == ["-900"]
+    # ... with a bound of its own, so the protection never turns its own growth into kills of sessions
+    assert service["MemoryMax"] == ["2G"]
     # two malloc arenas for all threads (agent_guest/memory.py, HOT-55)
     assert service["Environment"] == ["MALLOC_ARENA_MAX=2"]
     assert "agent-guest-harden.service" in sections["Unit"]["After"][0].split()
@@ -183,6 +185,7 @@ def test_api_unit() -> None:
     for key, value in (
         ("Restart", "always"),
         ("OOMScoreAdjust", "-900"),
+        ("MemoryMax", "1G"),
         ("NoNewPrivileges", "yes"),
         ("ProtectSystem", "strict"),
         ("ProtectHome", "yes"),

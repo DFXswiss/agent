@@ -83,8 +83,8 @@ def test_health_asks_with_its_own_short_limit(guest_config: GuestConfig, schemas
     asked: list[tuple[str, float | None]] = []
 
     class Control:
-        def call(self, op: str, args: Any = None, timeout: float | None = None) -> dict[str, Any]:
-            asked.append((op, timeout))
+        def hello(self, timeout: float | None = None) -> dict[str, Any]:
+            asked.append(("hello", timeout))
             return {"guest_version": "1"}
 
     context = ApiContext(config=guest_config, schemas=schemas, control=Control())  # type: ignore[arg-type]

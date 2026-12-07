@@ -22,6 +22,8 @@ RestartSec=1s
 # When the whole VM runs out of memory the kernel kills a session's process, not the process that answers every
 # session's hooks and tools (as agent-guest-control.service).
 OOMScoreAdjust=-900
+# Its own bound, as agent-guest-control.service: a growth of this process ends this process, never sessions.
+MemoryMax=1G
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes

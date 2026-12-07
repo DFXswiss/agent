@@ -1196,7 +1196,11 @@ Failure ⇒ guest health `state:"broken"`, VM never assigned.
 
 Group `agent-ctl` contains the Lima default user (so Lima's socket forwarder can connect) and nobody else.
 Both services: `Restart=always`, `NoNewPrivileges=yes`, `OOMScoreAdjust=-900` (when the whole VM runs out of memory
-the kernel ends a session's process, not the path every session's hooks and tools take); api additionally
+the kernel ends a session's process, not the path every session's hooks and tools take) with a bound of their own,
+`MemoryMax=2G` for control (with the tmux server in its unit) and `1G` for api, so the protection never turns a growth
+of these services into kills of sessions (both hold about 50 MB on a fresh VM, the alert
+`agent-runner-guest-memory-high` fires above 300 MB; above the bound the unit's largest process ends and is started
+again while the sessions' calls wait for it); api additionally
 `ProtectSystem=strict`, `ProtectHome=yes`, `PrivateTmp=yes`, no write paths. Hook and MCP handlers time out after 10 s
 internally (below the 15 s hook timeout). A request over `api.sock` that finds the control process away (its socket
 missing or refusing, or a new connection broken before the request left: it is starting again) waits for it, every

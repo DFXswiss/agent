@@ -17,7 +17,7 @@ HEALTH_SECONDS = 1.0
 
 def health(context: ApiContext, request: Request) -> Response:
     try:
-        hello = context.control.call("hello", timeout=HEALTH_SECONDS)
+        hello = context.control.hello(timeout=HEALTH_SECONDS)
     except ApiSockError:
         raise HttpError("unavailable") from None
     return json_response({"state": "ok", "guest_version": hello["guest_version"]})

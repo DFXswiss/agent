@@ -277,8 +277,8 @@ class ApiClient:
             raise ApiSockError(str(answer.get("error")), list(answer.get("detail", [])))
         return dict(answer["result"])
 
-    def hello(self) -> dict[str, Any]:
-        return self.call("hello")
+    def hello(self, timeout: float | None = None) -> dict[str, Any]:
+        return self.call("hello", timeout=timeout)
 
     def resolve_session(self, token: str | None, peer_uid: int | None = None) -> dict[str, Any] | None:
         """The active session of a bearer token, or ``None``; only the token's SHA-256 leaves this process.
