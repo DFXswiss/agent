@@ -52,8 +52,9 @@ the controller's head archive through the hub to a device with room (the owner r
 not in this runner's own records (`runner.session`: a session of another device, which `pull` resolved through the
 hub's pull links, spec 16 section 18.6 - decided from the records, so also after a restart of the runner while the
 controller kept its heads) is never handed - the hub hands only checks of the calling device's own sessions (`403`,
-which keeps a check here the same way) - and sets no back-off: it waits for this device's VM as before ADR-631, and
-the other checks of its size are handed as usual. A handed check that is
+which refuses a check the same way): `check` refuses it with `handover_deferred` but sets no back-off, so it stays
+queued at the controller (never in this device's VM queue, which ends after `WORKVM_QUEUE_SECONDS`), the other checks
+of its size are handed as usual, and it starts here once the admission would start its VM. A handed check that is
 `gone` without `started_at` never ran there and runs here. The device with room runs a handed check with `take` like
 a local one and reports `running` and `ended`; `cancel_handed` ends it on a forwarded cancel. The controller sets the
 commit status as today.
@@ -404,9 +405,11 @@ class Area:
         if not local:
             # spec 16 section 18.6: the owner's session is none of this device's (the runner's own records, which
             # outlive a restart of the runner and of the controller), and the hub's `room` and `hand` refuse it (403):
-            # no request, no upload and no back-off of the size, which would delay the handable checks too
+            # no request and no back-off of the size, which would delay the handable checks too. It stays queued at
+            # the controller (not in this device's VM queue, which would end it `error` after `WORKVM_QUEUE_SECONDS`)
+            # and starts here once `can_start` holds (the first line above)
             self.log(f"runner.ci check_kept check_id={found.check_id} reason=remote_owner")
-            return None
+            raise LinkRefused(DEFERRED)
         try:
             handed = cast(
                 str | None,
@@ -417,9 +420,9 @@ class Area:
                     SIZES[found.spec.size][1],
                 ),
             )
-        except Forbidden:  # the hub says so after all (403 of `room`): kept here as above, no back-off
+        except Forbidden:  # the hub says so after all (403 of `room`): queued at the controller as above, no back-off
             self.log(f"runner.ci check_kept check_id={found.check_id} reason=forbidden")
-            return None
+            raise LinkRefused(DEFERRED) from None
         if handed is None:  # the hub has no device with room (or the handover failed): queued at the controller
             self._deferred[found.spec.size] = (self.clock(), self.handover.room_epoch)
             self.log(f"runner.ci check_deferred check_id={found.check_id}")

@@ -52,6 +52,7 @@ from pydantic import Field, StringConstraints
 from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, DetailValue, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.auth.fields import Strict, Uuid7
+from agent_hub.contexts.store import own_session
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.access import DeviceView
 from agent_hub.errors import HubError
@@ -141,14 +142,10 @@ class CancelRequest(Strict):
 
 
 def _session(connection: Connection, view: DeviceView, device: UUID, session_id: str) -> TaskRow:
-    row = connection.execute(
-        "SELECT device_id, wg_id, task_id FROM hub.session WHERE id = %s", (session_id,)
-    ).fetchone()
-    if row is None:
-        raise HubError("not_found")
-    if row[0] != device or not view.reads_wg(row[1]):
-        raise HubError("forbidden")
-    return runs.task_row(connection, row[2])
+    """The task of the owner's session, which runs on the calling device in an assigned workgroup (`404 not_found` /
+    `403 forbidden`); a subagent's session counts too."""
+    session = own_session(connection, view, device, session_id, main=False)
+    return runs.task_row(connection, session.task_id)
 
 
 def _check_object(connection: Connection, device: UUID, request: HandRequest) -> None:

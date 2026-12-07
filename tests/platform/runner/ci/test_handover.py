@@ -322,13 +322,40 @@ def test_a_handed_check_cancelled_while_it_runs_ends_cancelled(world: World, tmp
     assert reports[-1][1]["reason"] == "superseded"
 
 
+async def _room_here(area: Area) -> None:
+    """The admission would start a CI VM now (the counterpart of `_full`)."""
+
+    async def yes(_size: str, *, kind: str = "work") -> bool:
+        return True
+
+    area.workvms.can_start = yes  # type: ignore[method-assign,assignment]
+
+
+async def _kept_then_started(area: Area, kept: Mapping[str, Any]) -> str:
+    """`kept` is refused `handover_deferred` while `can_start` is false - so it stays queued at the controller, never
+    in this device's VM queue - with no back-off of its size; once `can_start` holds it starts here."""
+    with pytest.raises(LinkRefused, match="handover_deferred"):
+        await area.handle("check", kept)
+    assert all(found.key != kept["key"] for found in area.checks.values())  # nothing queued for a VM here
+    assert area._deferred == {}  # no back-off
+    assert (await area.handle("capacity", {"size": "standard"}))["fits"] is True  # the hint still counts for the size
+    await _room_here(area)
+    check_id = (await area.handle("check", kept))["check_id"]
+    assert area.checks[check_id].handover_id is None
+    task = area.checks[check_id].task
+    assert task is not None
+    await task
+    return str((await area.handle("result", {"check_id": check_id}))["state"])
+
+
 @pytest.mark.parametrize("pulled", [True, False], ids=["after_pull", "after_restart"])
-def test_a_check_of_a_session_on_another_device_is_never_handed_and_backs_off_no_size(
+def test_a_check_of_a_session_on_another_device_stays_queued_at_the_controller_and_backs_off_no_size(
     world: World, spool: Path, pulled: bool
 ) -> None:
     """Spec 16 section 18.6: the hub hands only checks of the calling device's own sessions (403 for another device's
-    session), so a check whose owner's session is not in the runner's records runs here without a room request, an
-    upload or a back-off; a check of a local session of the same size is still handed. The records decide, not what
+    session), so a check whose owner's session is not in the runner's records is refused `handover_deferred` without
+    a room request, an upload or a back-off: it stays queued at the controller, a check of a local session of the same
+    size is still handed, and it starts here once the admission would start its VM. The records decide, not what
     `pull` saw: after a restart of the runner the controller asks a fresh area for the check of a head it kept, with
     no `pull` before."""
     world.scripts[PASSING] = (TAIL, "exited", 0)
@@ -343,26 +370,30 @@ def test_a_check_of_a_session_on_another_device_is_never_handed_and_backs_off_no
         await _full(area)
         if pulled:
             assert (await area.handle("pull", {"repo": REPO, "number": 8}))["owner"] == remote
-        check_id = (await area.handle("check", {**request(key=f"{REPO}#8@{SHA}/unit"), "owner": remote}))["check_id"]
+        kept = {**request(key=f"{REPO}#8@{SHA}/unit"), "owner": remote}
+        with pytest.raises(LinkRefused, match="handover_deferred"):
+            await area.handle("check", kept)
         assert handover.handed == []  # no room request, no upload
-        assert area.checks[check_id].handover_id is None
-        assert (await area.handle("capacity", {"size": "standard"}))["fits"] is True  # no back-off of the size
         handed = (await area.handle("check", request()))["check_id"]  # a local session's check of the same size
         assert area.checks[handed].handover_id == HANDOVER
         assert len(handover.handed) == 1
-        task = area.checks[check_id].task
-        assert task is not None
-        await task
-        return str((await area.handle("result", {"check_id": check_id}))["state"])
+        state = await _kept_then_started(area, kept)
+        assert len(handover.handed) == 1  # started here: never handed
+        return state
 
     assert _run(world, body, spool=spool, handover=handover, pulls=Pulls()) == "passed"
     assert any(line.startswith("runner.ci check_kept") and "reason=remote_owner" in line for line in world.logs)
     assert not any(line.startswith("runner.ci check_deferred") for line in world.logs)
+    assert any(line.startswith("runner.ci check_started") for line in world.logs)
 
 
-def test_a_403_of_the_room_request_keeps_the_check_here_without_a_back_off(world: World, spool: Path) -> None:
+def test_a_403_of_the_room_request_keeps_the_check_queued_at_the_controller_without_a_back_off(
+    world: World, spool: Path
+) -> None:
     """Defence in depth: the records name the owner's session as this device's, but the hub refuses it (`403` of `POST
-    /v1/device/ci-handovers/room`, `Forbidden`): the check runs here and no size is backed off."""
+    /v1/device/ci-handovers/room`, `Forbidden`): the check is refused `handover_deferred` and stays queued at the
+    controller, no size is backed off, another check of the size is still handed, and it starts here once the
+    admission would start its VM."""
     world.scripts[PASSING] = (TAIL, "exited", 0)
     handover = Handover()
     forbidden = [True]
@@ -377,20 +408,20 @@ def test_a_403_of_the_room_request_keeps_the_check_here_without_a_back_off(world
 
     async def body(area: Area) -> str:
         await _full(area)
-        check_id = (await area.handle("check", request()))["check_id"]
-        assert area.checks[check_id].handover_id is None
-        assert (await area.handle("capacity", {"size": "standard"}))["fits"] is True  # no back-off of the size
+        with pytest.raises(LinkRefused, match="handover_deferred"):
+            await area.handle("check", request())
+        assert area.checks == {}  # nothing queued for a VM here
+        assert area._deferred == {}  # no back-off
         forbidden.append(False)
-        handed = (await area.handle("check", request("lint")))["check_id"]
+        handed = (await area.handle("check", request("lint")))["check_id"]  # the same size, still handed
         assert area.checks[handed].handover_id == HANDOVER
-        task = area.checks[check_id].task
-        assert task is not None
-        await task
-        return str((await area.handle("result", {"check_id": check_id}))["state"])
+        forbidden.append(True)
+        return await _kept_then_started(area, request())
 
     assert _run(world, body, spool=spool, handover=handover) == "passed"
     assert any(line.startswith("runner.ci check_kept") and "reason=forbidden" in line for line in world.logs)
     assert not any(line.startswith("runner.ci check_deferred") for line in world.logs)
+    assert any(line.startswith("runner.ci check_started") for line in world.logs)
 
 
 class AreaLink:

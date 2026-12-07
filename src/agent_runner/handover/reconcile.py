@@ -2,8 +2,9 @@
 environment; ADR-631 section 8): the test runs of `handed_runs`, each recorded once for the operation pipeline
 (`agent_runner.handover.runs.take`), and the CI checks of the device state (`ci_handovers`, `ci_handovers_out`)
 through the CI area of this daemon (`agent_runner.handover.ci`). A device without a CI area (no CI controller
-configured) cannot run a handed check: it reports each one `gone` at once, so its source answers the controller
-`not_found` instead of waiting for the hub to give up on it.
+configured) cannot run a handed check: it reports each one `gone` at once, before it started (no `started_at`), so
+its source takes the check back and runs it itself (`agent_runner.ci.area.Area.result`, `CiHandover.never_ran`)
+instead of waiting for the hub to give up on it.
 """
 
 from __future__ import annotations

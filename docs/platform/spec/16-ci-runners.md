@@ -1270,10 +1270,11 @@ of the operation and, for a pull request created on another device, the hub's op
   or 5 minutes passed (`DEFER_S`). The area asks the hub (`POST /v1/device/ci-handovers/room`, no write) before
   it uploads a check, so a refusal costs no upload. A check whose owner's session is not in the runner's own records
   (`runner.session`; a session of another device, which `pull` resolved through the hub's pull links, §18.6) is never
-  handed - the hub hands only checks of the calling device's own sessions (`403 forbidden`) - and sets no back-off: it
-  waits for this device's VM as before, and the other checks of its size are still handed. The records outlive a
-  restart of the runner, so this holds also for the heads the controller kept across it; a `403` of the room request
-  keeps a check here the same way, without a back-off.
+  handed - the hub hands only checks of the calling device's own sessions (`403 forbidden`): the area refuses it with
+  `handover_deferred` but sets no back-off, so it stays queued at the controller (never in this device's VM queue,
+  which would end it `error` after `WORKVM_QUEUE_SECONDS`), the other checks of its size are still handed, and it
+  starts here once `can_start` holds. The records outlive a restart of the runner, so this holds also for the heads
+  the controller kept across it; a `403` of the room request refuses a check the same way, without a back-off.
 - `vm`: `WorkVms.obtain(scope=ci, kind=ci)`; the row names the job's task, workgroup, organization and the session
   that bears its runtime. An organization without credit gets none (`credit_exhausted`).
 - `run`: the runner starts as a job of the VM's job helper; the JIT configuration goes on standard input into
@@ -1432,9 +1433,10 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    `started_at` from `ci_handovers_out` of its device state. After a restart of this runner, or of the target once the
    check started there (`started_at` set), the check is gone and `result` answers `not_found` (D-14 open); a check the
    target lost (`gone`) before it started there the source may run itself; the controller sets the commit status as
-   before. Without a device with room (`target: null`) the check waits here as before; so does a check whose owner is
-   a session of another device (not in the runner's `runner.session`; the hub's pull links, §18.6), which is never
-   handed and backs off no size, also after a restart of the runner (§17.4). The
+   before. Without a device with room (`target: null`) the check stays queued in the controller (`handover_deferred`);
+   so does a check whose owner is a session of another device (not in the runner's `runner.session`; the hub's pull
+   links, §18.6) or that the room request refuses with `403`: it is never handed and backs off no size, also after a
+   restart of the runner, and it starts here once a CI VM of its size would start (`can_start`, §17.4). The
    area then obtains a fresh work VM of scope `ci` whose row names the pull request's task and creating session
    (D-13), unpacks the head archive into `/workspace` (`sudo -n /bin/sh -c 'tar -xz --strip-components=1 …'`), runs
    the command as a job of the VM's job helper (`bash -lc` as root in `/workspace/<cwd>`) and follows it like a test
