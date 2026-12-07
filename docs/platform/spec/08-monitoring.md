@@ -331,7 +331,7 @@ The hub accepts at most 64 views and 8 KiB per report, clamps each view's values
 stored (no user, org, device, address); only the version the hub serves (its own, the web client's `config.version`)
 is kept by name, every other version (a tab of an older build, an invented one) counts as `other`; the reports of a
 day are added under an advisory lock of that day; rows older than 90 days are deleted (job
-`telemetry.ui_health_purge`, hourly); the anonymous rate limit (30/min per source address) applies. With very few users a day's counter may in practice belong to one
+`telemetry.ui_health_purge`, hourly); the anonymous rate limit (30/min per source: an IPv4 address or an IPv6 /64 network) applies. With very few users a day's counter may in practice belong to one
 person; it still names no person, task or content.
 
 Platform operators (`platform:inviter`) read the counters with `GET /v1/platform/ui-health?days=` (1–90, default 7;
