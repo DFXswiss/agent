@@ -290,6 +290,9 @@ class Planned:
     """The plaintext fields an update changes (`status`, `urgency`, `assignee_id`)."""
     custom: bool = False
     """An update changes custom field values or labels."""
+    archived: dict[str, tuple[str, dict[str, str]]] = field(default_factory=dict)
+    """Field ID -> the cell's text and its error of a cell refused for an archived field or option: the task the row
+    updates may hold that value already (`reparse`)."""
 
     def fail(self, column: str, reason: str) -> None:
         self.errors.append({"column": column, "reason": reason})
@@ -379,6 +382,9 @@ def plain_cell(context: Known, target: str, text: str) -> tuple[str, object] | N
 
 SEALED = {"title": "title", "description": "description", "repo": "github_repo"}
 
+ARCHIVED = frozenset(("field_archived", "option_archived"))
+"""The refusals of a field cell that the value of the task the row updates may lift (`reparse`)."""
+
 
 def parse_row(
     context: Known, number: int, cells: Mapping[str, str], mapped: Mapping[str, str], options: Options
@@ -406,6 +412,8 @@ def parse_row(
                 planned.plain[found[0]] = found[1]
         except PlatformError as error:
             planned.fail(column, _reason(error))
+            if target.startswith("field:") and _reason(error) in ARCHIVED:
+                planned.archived[target.removeprefix("field:")] = (text, planned.errors[-1])
     try:
         planned.meta = tickets.checked_meta(sealed)
     except PlatformError as error:
@@ -426,6 +434,18 @@ def label_ids(context: Known, names: Sequence[str]) -> list[str | None]:
         except PlatformError:
             found.append(None)
     return found
+
+
+def reparse(context: Known, planned: Planned, stored: customfields.Stored) -> None:
+    """The cells refused for an archived field or option, parsed again with the value the task holds: the same value
+    stays (a file imported again after an archive is `unchanged`), only a new one keeps its refusal."""
+    for field_id, (text, error) in planned.archived.items():
+        try:
+            value = customfields.parse_value(context.by_id[field_id], text, stored.values.get(field_id))
+        except PlatformError:
+            continue
+        planned.values[field_id] = value
+        planned.errors = [item for item in planned.errors if item is not error]
 
 
 def compare(context: Known, planned: Planned, held: tuple[dict[str, Any], customfields.Stored]) -> None:
@@ -544,6 +564,7 @@ def plan(
         elif held is not None:
             item.task_id = str(held[1]["task_id"])
             claimed.add(item.task_id)
+            reparse(context, item, held[2])
             compare(context, item, (held[1], held[2]))
         elif "title" not in item.meta and not item.errors:
             item.fail("title", "title_missing")

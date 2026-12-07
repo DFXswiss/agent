@@ -550,6 +550,35 @@ def _plan(known: Known, rows: list[dict[str, str]]) -> list[taskimport.Planned]:
     return taskimport.plan(known, rows, mapped, taskimport.Options(), F1)  # type: ignore[arg-type]
 
 
+def test_a_file_imported_again_after_an_archive_is_unchanged() -> None:
+    """The same file imported again after an option and a field were archived: the values the tasks hold stay
+    (`unchanged`, nothing for `--apply` to refuse or write); a new value of either is still refused."""
+    known = Known([])
+    bug = {"id": "o1", "label": "Bug", "archived": True}
+    single: dict[str, Any] = {"id": F2, "name": "Kind", "type": "single", "options": [bug]}
+    areas = [{"id": "a1", "label": "Web"}, {"id": "a2", "label": "Hub"}]
+    multi: dict[str, Any] = {"id": L1, "name": "Areas", "type": "multi", "archived": True, "options": areas}
+    known.fields = [known.fields[0], single, multi]
+    known.by_id = {field["id"]: field for field in known.fields}
+    held = customfields.Stored({F1: "K-1", F2: "o1", L1: ["a2", "a1"]}, [])
+    known.tasks = [(WG, {"task_id": T1, "status": "todo"}, held)]
+    mapped = {"ID": f"field:{F1}", "Kind": f"field:{F2}", "Areas": f"field:{L1}"}
+    rows = [{"ID": "K-1", "Kind": "Bug", "Areas": "Web; Hub"}, {"ID": "K-2", "Kind": "Bug", "Areas": "Web"}]
+    planned = taskimport.plan(known, rows, mapped, taskimport.Options(), F1)  # type: ignore[arg-type]
+    assert [(item.action, item.errors, item.changes) for item in planned[:1]] == [("unchanged", [], [])]
+    # a new task cannot take an archived option or a value of an archived field
+    assert [error["reason"] for error in planned[1].errors] == ["option_archived", "field_archived"]
+    # a new value of the archived field or option on the task found is refused as before
+    for cells, reason in (({"Kind": "Bug", "Areas": "Web"}, "field_archived"), ({"Kind": "Bug"}, None)):
+        again = taskimport.plan(known, [{"ID": "K-1", **cells}], mapped, taskimport.Options(), F1)  # type: ignore[arg-type]
+        assert [error["reason"] for error in again[0].errors] == ([reason] if reason else [])
+    with pytest.raises(PlatformError) as error:
+        customfields.parse_value(multi, "Web", ["a1", "a2"])
+    assert _reason(error) == "field_archived"
+    assert customfields.parse_value(multi, "Hub;Web", ["a1", "a2"]) == ["a1", "a2"]
+    assert customfields.parse_value(multi, "", ["a1"]) is None  # clearing an archived field stays allowed
+
+
 def test_import_people_and_labels() -> None:
     known = Known([])
     assert taskimport.person(known, " ") is None  # type: ignore[arg-type]

@@ -656,7 +656,17 @@ def parse_value(field: Mapping[str, Any], text: str, held: object = None) -> obj
     if not text.strip() or (field["type"] == "multi" and not parts):
         return None
     if field.get("archived"):
-        raise invalid("field_archived")
+        # the value the task holds already is no new value: it stays (a re-imported file), any other is refused
+        if held is None:
+            raise invalid("field_archived")
+        try:
+            again = parse_value({**field, "archived": False}, text, held)
+        except PlatformError:
+            raise invalid("field_archived") from None
+        same = isinstance(again, list) and isinstance(held, list) and set(again) == set(held)
+        if again != held and not same:
+            raise invalid("field_archived")
+        return held
     kind = field["type"]
     value: object
     if kind == "integer":
