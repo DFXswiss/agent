@@ -342,6 +342,6 @@ def test_the_browser_terminal_is_a_real_tmux_attach_over_ssh(
     outsider = stage.tab(700, 400)
     stage.connect(outsider, person=desk.scene.writer, signer=desk.scene.stranger, serve=False)
     assert wait(lambda: outsider.data("step") == "ended")
-    assert outsider.data("reason") in ("refused", "unavailable")
+    assert outsider.data("reason") == "not_joined"  # refused before the upgrade is accepted
     assert outsider.data("rows").strip() == ""
     assert not any(guest.run.iterdir())  # every connection's directory is gone, none was made

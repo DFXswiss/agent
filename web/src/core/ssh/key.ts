@@ -9,11 +9,11 @@
 // client compares with what the server presents (`client.ts`).
 import { concat } from '../encoding/bytes';
 import { subtle } from '../crypto/subtle';
+import { SSH_KEY_RE } from '../requests/bodies';
 import { Reader, SshError, string } from './wire';
 
 export const KEY_TYPE = 'ssh-ed25519';
 export const PUBLIC_BYTES = 32;
-const LINE_RE = /^ssh-ed25519 ([A-Za-z0-9+/]{68})$/;
 
 export interface ConnectionKey {
   /** Non-extractable; signs the user authentication of this connection. */
@@ -33,9 +33,8 @@ export async function connectionKey(): Promise<ConnectionKey> {
 
 /** The wire form of a public line `ssh-ed25519 <base64>`; `host_key` for anything else. */
 export function publicBlob(line: string): Uint8Array<ArrayBuffer> {
-  const found = LINE_RE.exec(line);
-  if (found === null) throw new SshError('host_key');
-  const blob = Uint8Array.from(atob(found[1]!), (char) => char.charCodeAt(0));
+  if (!SSH_KEY_RE.test(line)) throw new SshError('host_key');
+  const blob = Uint8Array.from(atob(line.slice(KEY_TYPE.length + 1)), (char) => char.charCodeAt(0));
   try {
     const fields = new Reader(blob);
     const named = fields.text() === KEY_TYPE;

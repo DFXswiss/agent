@@ -5,16 +5,14 @@
   "reconnect": "Neu verbinden",
   "encrypted": "Ende-zu-Ende verschlüsselt: der Schlüssel entsteht in diesem Browser und verlässt ihn nie, der Hub leitet nur verschlüsselte Bytes weiter, gespeichert wird nichts.",
   "screen": "Terminal von Claude Code",
-  "unavailable": "Das Terminal konnte nicht geladen werden.",
   "state.requesting": "Das Gerät der Session wird gefragt …",
   "state.connecting": "Die verschlüsselte Verbindung wird aufgebaut …",
   "state.write": "Verbunden – du arbeitest direkt in Claude Code.",
   "state.read": "Nur lesen: du darfst diesen Task lesen, nicht schreiben – du siehst zu, deine Tasten werden nicht übernommen.",
   "end.closed": "Die Verbindung ist beendet. Claude Code läuft in seiner VM weiter.",
-  "end.no_terminal": "Die Session hat hier (noch) kein Terminal: sie startet vielleicht noch, ist pausiert oder ihr Gerät bietet es nicht an.",
-  "end.refused": "Der Hub hat die Verbindung beendet: dein Recht auf diesen Task reicht nicht oder hat sich geändert.",
+  "end.refused": "Der Hub hat die Verbindung beendet: dein Recht auf diesen Task reicht nicht mehr oder hat sich geändert.",
+  "end.not_joined": "Der Hub hat die Verbindung nicht angenommen: dein Recht auf diesen Task reicht nicht, oder der Hub ist gerade nicht erreichbar.",
   "end.host_key": "Der Server der VM hat sich nicht mit dem erwarteten Schlüssel ausgewiesen. Es wurde nichts übertragen.",
-  "end.timeout": "Das Gerät der Session hat nicht rechtzeitig geantwortet.",
   "end.lost": "Die Verbindung ist abgebrochen. Claude Code läuft in seiner VM weiter.",
-  "end.other": "Die Verbindung kam nicht zustande oder ist abgebrochen ({reason}). Claude Code läuft in seiner VM weiter."
+  "end.failed": "Die verschlüsselte Verbindung kam nicht zustande oder ist abgebrochen ({reason}). Claude Code läuft in seiner VM weiter."
 }

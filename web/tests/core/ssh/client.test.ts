@@ -140,6 +140,28 @@ describe('a connection', () => {
     made.client.resize(80, 24);
     await made.attached();
     expect(made.server.sizes).toEqual([[80, 24]]);
+    // the size the pty has already is not sent again
+    made.client.resize(80, 24);
+    made.client.resize(81, 24);
+    await until(() => made.server.sizes.length === 2);
+    expect(made.server.sizes[1]).toEqual([81, 24]);
+  });
+
+  it('sends a size that changed while the pty and the program were started once the program runs', async () => {
+    const made = await scene({
+      intercept: (type, message) => {
+        if (type !== MSG.CHANNEL_REQUEST) return false;
+        message.uint32();
+        if (message.text() === 'pty-req') made.client.resize(90, 20);
+        return false;
+      },
+    });
+    await made.attached();
+    await until(() => made.server.sizes.length === 2);
+    expect(made.server.sizes).toEqual([
+      [100, 30],
+      [90, 20],
+    ]);
   });
 
   it('sends typed bytes only as far as the window of the server and its packet size allow', async () => {

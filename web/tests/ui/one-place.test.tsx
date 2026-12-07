@@ -48,6 +48,9 @@ const VIEWS: Readonly<Record<string, string>> = {
   AddSeveral: 'src/ui/subscriptions/SubscriptionManager.tsx',
   SubscriptionRequests: 'src/ui/screens/home/HomeScreen.tsx',
   PeopleView: 'src/ui/screens/home/HomeScreen.tsx',
+  // the session's Claude Code in the page (ADR-647): opened from the session header only
+  BrowserTerminal: 'src/ui/screens/session/TerminalAction.tsx',
+  TerminalAction: 'src/ui/screens/session/SessionScreen.tsx',
 };
 
 /** View components rendered by several modules, with why that is one place. */

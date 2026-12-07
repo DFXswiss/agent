@@ -9,7 +9,6 @@ import { b64uEncode } from '../../../src/core/encoding/b64u';
 import { concat, fromUtf8, utf8 } from '../../../src/core/encoding/bytes';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { SSH_KEY_RE } from '../../../src/core/requests/bodies';
-import { noteResponse } from '../../../src/core/store/slices/requests';
 import { string } from '../../../src/core/ssh/wire';
 import { connectionKey } from '../../../src/core/ssh/key';
 import { attachGranted, type AttachState, pairedAccess, POLICY_VIOLATION } from '../../../src/core/terminal/attach';
@@ -42,7 +41,7 @@ describe('a request the device granted already', () => {
     expect(states).toEqual([{ step: 'connecting' }]);
     sockets[0]!.onclose!({ code: POLICY_VIOLATION });
     attachment.close();
-    expect(states.slice(1)).toEqual([{ step: 'ended', reason: 'refused' }]);
+    expect(states.slice(1)).toEqual([{ step: 'ended', reason: 'not_joined' }]);
   });
 });
 
@@ -76,20 +75,20 @@ describe('a connection of the browser terminal', () => {
     expect(server.sizes[1]).toEqual([120, 40]);
     const wire = fromUtf8(concat(...socket.sent.map((record) => record.map((value) => value & 0x7f))));
     expect(wire).not.toContain('typed-marker');
-    // another answer of the device opens no second tunnel; the start deadline no longer counts
+    // once paired, the device's answers are read no more (no reads of the hub for the hours a connection lasts): a
+    // further answer opens no second tunnel, and the start deadline no longer counts
+    const reads = made.t.client.of(`GET /v1/device-requests/${made.id()}`).length;
     await made.respond({ step: 'terminal', key: b64uEncode(random(32)), host_key: lineOf(made.host.blob) });
+    await made.respond({ step: 'done', reason: 'timeout' }, true);
     await settle(20);
     made.deadline.run();
+    expect(made.t.client.of(`GET /v1/device-requests/${made.id()}`)).toHaveLength(reads);
     expect([made.sockets.length, made.last().step]).toEqual([1, 'attached']);
-    // closing the view: ended once, the socket closed, the deadline and the watch stopped
+    // closing the view: ended once, the socket closed, the deadline stopped
     made.attachment.close();
     made.attachment.close();
     expect(made.states.slice(3)).toEqual([{ step: 'ended', reason: 'closed' }]);
     expect([socket.closed, made.deadline.stopped]).toEqual([true, 1]);
-    const reads = made.t.client.of(`GET /v1/device-requests/${made.id()}`).length;
-    noteResponse(made.t.store, made.id(), 9);
-    await settle(10);
-    expect(made.t.client.of(`GET /v1/device-requests/${made.id()}`)).toHaveLength(reads);
     expect(made.attachment.write(utf8('late'))).toBe(false);
   });
 
@@ -216,14 +215,17 @@ describe('the tunnel', () => {
   });
 
   it('ends with its reason when the socket closes, a record does not open or the device ends its side', async () => {
+    // before the pairing a browser cannot tell a refusal from a hub it does not reach: both are `not_joined`
+    for (const code of [POLICY_VIOLATION, 1006]) {
+      const early = await rig();
+      early.start();
+      (await early.terminal()).onclose!({ code });
+      expect(await early.reason()).toBe('not_joined');
+    }
+    // the hub's recheck of the person's right closes an open tunnel with a policy violation
     const refused = await rig();
-    refused.start();
-    (await refused.terminal()).onclose!({ code: POLICY_VIOLATION });
+    (await refused.attached()).socket.onclose!({ code: POLICY_VIOLATION });
     expect(await refused.reason()).toBe('refused');
-    const unavailable = await rig();
-    unavailable.start();
-    (await unavailable.terminal()).onclose!({ code: 1006 });
-    expect(await unavailable.reason()).toBe('unavailable');
     const lost = await rig();
     (await lost.attached()).socket.onclose!({ code: 1006 });
     expect(await lost.reason()).toBe('lost');

@@ -16,10 +16,13 @@
 //    runner relay ciphertext only; nothing of the stream is stored anywhere (KONZEPT E-46).
 //
 // How it ends (`ended`, once): `closed` (detached, the program ended, the view closed), the SSH client's failures
-// (`host_key`, `auth`, `protocol`, `rekey`), `refused` (the hub closed the tunnel for the person's rights, also at its
-// recheck every minute), `lost` and `unavailable` (the socket went, after or before the pairing), `broken` (a record
+// (`host_key`, `auth`, `protocol`, `rekey`), `refused` (the hub closed the open tunnel for the person's rights at its
+// recheck every minute, close code 1008, or its pairing message was not for this session), `not_joined` (the socket
+// closed before the pairing: the hub refuses a person without the right before it accepts the upgrade, which a
+// browser cannot tell from a hub it does not reach), `lost` (the socket went after the pairing), `broken` (a record
 // did not open), the device's failure code or the reason of its final answer, `timeout`, or the code of a refused
-// request. A person with `read` access watches: nothing typed is sent.
+// request. Once the tunnel is paired the device's answers are read no more. A person with `read` access watches:
+// nothing typed is sent.
 import { b64uDecode } from '../encoding/b64u';
 import type { SignedClient } from '../net/signedFetch';
 import { isRecord } from '../registry';
@@ -193,12 +196,15 @@ function connect(
         outbound = outbound.then(async () => made.send(await record)).catch(() => end('lost'));
       }
     };
-    made.onclose = (event) => end(event.code === POLICY_VIOLATION ? 'refused' : ssh === null ? 'unavailable' : 'lost');
+    made.onclose = (event) => end(ssh === null ? 'not_joined' : event.code === POLICY_VIOLATION ? 'refused' : 'lost');
     made.onmessage = (event) => {
       if (typeof event.data === 'string') {
         access = ssh === null ? pairedAccess(event.data, input.session) : null;
         if (access === null) return end('refused');
         const granted = access;
+        // from here on the tunnel itself says how the connection ends: the device's answers are read no more (a
+        // watch reads the hub every few seconds, and a connection may last twelve hours)
+        stopWatch();
         ssh = new SshClient(
           { hostKey, key, user: USER, term: TERM, cols: size.cols, rows: size.rows },
           {

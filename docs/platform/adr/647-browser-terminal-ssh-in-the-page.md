@@ -56,7 +56,10 @@ Decision for the change of [E-56](../KONZEPT.md#e-56) of 2026-12-04. (Numbered a
    [06-web.md](../spec/06-web.md) section 2.1 names. The size of the screen is the size of the pty and follows the page.
    Keys, paste and mouse reports go to the pty only for a person the hub granted `write`; a reader's screen takes no
    input (and tmux's read-only client would take none). A line says what is going on and why a connection ended;
-   "Connect again" starts a new one. Scrolling, selecting and copying are tmux's and xterm's own, as in a local
+   "Connect again" starts a new one. A person the hub refuses at the start is refused before the upgrade is accepted,
+   which a browser cannot tell from a hub it does not reach: the view says both in one text (`not_joined`); `refused`
+   is the hub closing an open tunnel at its recheck. A failure of the device request is said in the texts every device
+   request flow uses (`useReason`). Once the tunnel is paired the page reads the device request no more. Scrolling, selecting and copying are tmux's and xterm's own, as in a local
    terminal.
 7. **Nothing is stored.** The stream exists in the records of the tunnel and in xterm's buffer in the page's memory;
    neither the page, the hub, the runner nor the guest writes it anywhere ([E-46](../KONZEPT.md#e-46) as clarified
@@ -107,8 +110,8 @@ The two tests that need root and `sshd` are skipped in the ordinary CI run, like
   server are unchanged. Files dragged into the window (its section "Files into the window") stay the agent tool's.
 - **[03-api.md](../spec/03-api.md) section 1**: a browser's WebSocket upgrade carries its signature in the
   subprotocol offer.
-- **[06-web.md](../spec/06-web.md) sections 2.1, 5.5 and 8**: the terminal packages are in use again; the session page
-  has "Open in browser"; the browser sends `terminal.attach`.
+- **[06-web.md](../spec/06-web.md) sections 2.1, 5.5 and 10.2**: the terminal packages are in use again; the session
+  page has "Open in browser" and the browser sends `terminal.attach`; the policy needs no change.
 - **ADR-019**: unchanged.
 - **The E-46 guards** (for the owner to confirm): `tests/platform/test_text_only.py` and
   `web/tests/core/no-recording.test.ts` treated any xterm.js dependency as a marker of the recorded terminal. Its

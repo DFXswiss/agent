@@ -143,6 +143,9 @@ export class SshClient {
   #pendingBytes = 0;
   #cols: number;
   #rows: number;
+  /** The size the server was told last (0 before the pty is asked for). */
+  #ptyCols = 0;
+  #ptyRows = 0;
 
   constructor(config: SshConfig, handlers: SshHandlers) {
     this.#config = config;
@@ -189,11 +192,21 @@ export class SshClient {
     return true;
   }
 
-  /** The new size of the terminal (also before the pty exists: it then starts with it). */
+  /**
+   * The new size of the terminal. Before the pty is asked for, the pty starts with it; while the pty or the program
+   * is being started, it is sent as soon as the program runs; afterwards at once.
+   */
   resize(cols: number, rows: number): void {
     this.#cols = size(cols);
     this.#rows = size(rows);
-    if (this.#state !== 'ready' || this.#ended) return;
+    if (this.#state === 'ready' && !this.#ended) this.#post(this.#sized());
+  }
+
+  /** Tells the server the size of the terminal when it is not the size the pty has. */
+  async #sized(): Promise<void> {
+    if (this.#cols === this.#ptyCols && this.#rows === this.#ptyRows) return;
+    this.#ptyCols = this.#cols;
+    this.#ptyRows = this.#rows;
     const change = concat(
       string('window-change'),
       byte(0),
@@ -202,7 +215,7 @@ export class SshClient {
       uint32(0),
       uint32(0),
     );
-    this.#post(this.#send(concat(byte(MSG.CHANNEL_REQUEST), uint32(this.#remote), change)));
+    await this.#send(concat(byte(MSG.CHANNEL_REQUEST), uint32(this.#remote), change));
   }
 
   /** Ends the connection from this side (the caller closes the transport, which ends the server). */
@@ -384,6 +397,8 @@ export class SshClient {
       this.#window = message.uint32();
       this.#maxPacket = message.uint32();
       if (this.#maxPacket === 0) throw new SshError('protocol');
+      this.#ptyCols = this.#cols;
+      this.#ptyRows = this.#rows;
       const pty = concat(string(this.#config.term), uint32(this.#cols), uint32(this.#rows), uint32(0), uint32(0));
       await this.#request('pty-req', concat(pty, string(byte(0))));
       this.#state = 'pty';
@@ -393,6 +408,7 @@ export class SshClient {
     } else if (type === MSG.CHANNEL_SUCCESS && this.#state === 'shell') {
       this.#state = 'ready';
       this.#handlers.onReady();
+      await this.#sized(); // a size that changed while the pty and the program were started
     } else if (type === MSG.CHANNEL_WINDOW_ADJUST) {
       this.#window += message.uint32();
       await this.#flush();

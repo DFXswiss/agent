@@ -168,6 +168,7 @@ describe('"Open in browser" on the session page', () => {
     for (const [row, depth] of [
       [{}, 1],
       [{ device_id: null }, 0],
+      [{ state: 'stopping' }, 0],
       [{ state: 'stopped' }, 0],
       [{ state: 'failed' }, 0],
     ] as const) {
@@ -247,20 +248,36 @@ describe('the terminal view', () => {
     expect(screen.queryByTestId('terminal.reconnect')).toBeNull();
   });
 
-  it('names an end it has no words for by its code, and the steps before the connection', async () => {
-    const t = createI18n('en').t;
+  it('says a failure of the device request in the words of every device request flow', async () => {
+    const made = await scene();
+    fireEvent.click(screen.getByTestId('terminal.open'));
+    await waitFor(() => expect(made.posted).toHaveLength(1));
+    await act(() => made.respond({ step: 'failed', code: 'no_terminal' }, true));
+    await waitFor(() => expect(view()).toHaveAttribute('data-reason', 'no_terminal'));
+    expect(screen.getByTestId('terminal.state')).toHaveTextContent(
+      'The session does not run on this device with its terminal.',
+    );
+  });
+
+  it('names the steps before the connection and each kind of end', async () => {
+    const { t, error } = createI18n('en');
+    const reason = (code: string) => `reason:${error(code).title}`;
     const texts = (
       [
         { step: 'requesting' },
         { step: 'connecting' },
         { step: 'ended', reason: 'closed' },
+        { step: 'ended', reason: 'not_joined' },
         { step: 'ended', reason: 'broken' },
+        { step: 'ended', reason: 'device_not_assigned' },
       ] as AttachState[]
-    ).map((state) => stateText(t, state));
+    ).map((state) => stateText(t, reason, state));
     expect(texts[0]).toBe("Asking the session's device…");
     expect(texts[1]).toBe('Setting up the encrypted connection…');
     expect(texts[2]).toContain('has ended');
-    expect(texts[3]).toContain('(broken)');
+    expect(texts[3]).toContain('did not take the connection');
+    expect(texts[4]).toContain('(broken)');
+    expect(texts[5]).toBe(`reason:${error('device_not_assigned').title}`);
   });
 });
 

@@ -1,7 +1,7 @@
 // "Im Browser öffnen" on the session page (KONZEPT E-56 change of 2026-12-04, ADR-647): offered for a session a
-// person can attach to - the task's main session (the hub joins no other, ADR-544) that has a device and has not
-// ended. Whether the person may write or only read is the hub's decision at the tunnel; a person who may not read the
-// task does not see the session at all. The button opens the terminal view over the whole page
+// person can attach to - the task's main session (the hub joins no other, ADR-544) that has a device and is not
+// ending or ended. Whether the person may write or only read is the hub's decision at the tunnel; a person who may
+// not read the task does not see the session at all. The button opens the terminal view over the whole page
 // (`terminal/BrowserTerminal.tsx`), loaded lazily like the platform browser's view because it brings xterm.js.
 import { lazy, Suspense, useState } from 'react';
 import type { SessionEntry } from '../../../core/store/slices/tasks';
@@ -11,8 +11,8 @@ import '../../../core/i18n/lazy/terminal';
 
 const BrowserTerminal = lazy(() => import('../../terminal/BrowserTerminal'));
 
-/** The states after which a session has no pane any more (`agent_hub.sessions.derive.FINAL`). */
-export const ENDED: readonly string[] = ['stopped', 'failed'];
+/** The states in which a session's pane is going or gone (`agent_hub.sessions.derive.ENDING`). */
+export const ENDED: readonly string[] = ['stopping', 'stopped', 'failed'];
 const BUTTON = 'min-h-11 self-start rounded border border-gray-900 px-4';
 
 export function TerminalAction({ entry, depth }: { readonly entry: SessionEntry; readonly depth: number }) {
@@ -29,7 +29,7 @@ export function TerminalAction({ entry, depth }: { readonly entry: SessionEntry;
         <ChunkBoundary
           fallback={
             <p className="text-sm text-red-800" role="alert" data-testid="terminal.chunk-unavailable">
-              {t('terminal.unavailable')}
+              {t('app.screen-unavailable.title')}
             </p>
           }
         >

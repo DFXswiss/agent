@@ -11,27 +11,35 @@ import { uuid7 } from '../../core/encoding/ids';
 import type { I18n } from '../../core/i18n';
 import { attach, type AttachState, type TunnelSocket } from '../../core/terminal/attach';
 import { useI18n } from '../i18n';
+import { useReason } from '../settings/sections/github/reason';
 import { useAppEnv } from '../shell/context';
 import { terminalSession } from './session';
 import '../../core/i18n/lazy/terminal';
 
-/** The ends the view names in words of their own; every other one is named by its code. */
-export const END_TEXTS: ReadonlySet<string> = new Set([
-  'closed',
-  'no_terminal',
-  'refused',
-  'host_key',
-  'timeout',
-  'lost',
+/** The ends only a terminal connection has, each with words of its own (`terminal.end.<reason>`). */
+export const END_TEXTS: ReadonlySet<string> = new Set(['closed', 'refused', 'not_joined', 'host_key', 'lost']);
+/** The ends of the SSH connection or the tunnel that say nothing to a person: one text that names the code. */
+export const TECHNICAL_ENDS: ReadonlySet<string> = new Set([
+  'auth',
+  'protocol',
+  'rekey',
+  'broken',
+  'unpaired',
+  'unreachable',
 ]);
 const BUTTON = 'min-h-11 rounded border border-gray-400 px-4 text-sm';
 
-/** What the line above the screen says for `state`. */
-export function stateText(t: I18n['t'], state: AttachState): string {
+/**
+ * What the line above the screen says for `state`. An end that is a failure code of the device request or a code of
+ * the hub (`no_terminal`, `timeout`, `request_failed`, `device_not_assigned`, ...) is said by `reason`, the texts of
+ * every device request flow (`useReason`).
+ */
+export function stateText(t: I18n['t'], reason: (code: string) => string, state: AttachState): string {
   if (state.step === 'attached') return t(`terminal.state.${state.access}`);
   if (state.step !== 'ended') return t(`terminal.state.${state.step}`);
   if (END_TEXTS.has(state.reason)) return t(`terminal.end.${state.reason}`);
-  return t('terminal.end.other', { reason: state.reason });
+  if (TECHNICAL_ENDS.has(state.reason)) return t('terminal.end.failed', { reason: state.reason });
+  return reason(state.reason);
 }
 
 export interface BrowserTerminalProps {
@@ -44,6 +52,7 @@ export interface BrowserTerminalProps {
 export default function BrowserTerminal({ session, device, onClose }: BrowserTerminalProps) {
   const { app, origin } = useAppEnv();
   const { t } = useI18n();
+  const reason = useReason();
   const host = useRef<HTMLDivElement>(null);
   const view = useMemo(() => uuid7(), []);
   const [state, setState] = useState<AttachState>({ step: 'requesting' });
@@ -75,7 +84,7 @@ export default function BrowserTerminal({ session, device, onClose }: BrowserTer
       <header className="flex flex-wrap items-center gap-2 border-b border-gray-600 px-3 py-1">
         <h2 className="text-sm font-semibold">{t('terminal.title')}</h2>
         <p className="min-w-0 flex-1 text-sm" role="status" data-testid="terminal.state">
-          {stateText(t, state)}
+          {stateText(t, reason, state)}
         </p>
         {ended && (
           <button type="button" className={BUTTON} onClick={() => setRound(round + 1)} data-testid="terminal.reconnect">
