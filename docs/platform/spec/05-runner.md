@@ -2858,6 +2858,12 @@ A new need of sessions is checked against this rule before a VM tool is offered 
 
 ## 13. Subagents (ADR-088, ADR-038)
 
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of
+> P7): the content of `subagent.*` - the purpose and prompt of a new child, each further instruction and the child's
+> answer that becomes the result - is sealed between the parent's guest and the child's guest; the runner starts,
+> resumes and ends the child and keeps the IDs, states and limits, and no longer builds or reads the prompt or the
+> result. Until then this section describes today's state.
+
 - Created only after hub acceptance of `subagent.request` (the limits depth and total are settings of the hub,
   ADR-088 §2, enforced in check H4; the runner pre-checks them with the values of the device state's `limits`). How
   many children run at once is no fixed number (ADR-075 addendum 2); an older hub's `subagent_max_running` is read

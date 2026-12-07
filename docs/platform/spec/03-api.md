@@ -1104,8 +1104,10 @@ as `workvm.call` and are not reads (no `platform.read`, no read audit).
 
 > Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of
 > P7): the central executor, which holds the workgroup keys, evaluates and answers the read tools of a session on a
-> platform device and seals the answer under the session key; the runner carries the request and the answer. Until
-> then the paragraph below describes today's state.
+> platform device and seals the answer under the session key; the runner carries the request and the answer. The
+> read scope of the paragraph below does not change with it, including the condition that the session's device is
+> assigned to W and the answer `unavailable` otherwise; only who evaluates it changes
+> (`agent_runner.queries.rights` today).
 
 Read scope (ADR-089): a session reads what both the task owner and the instructing human of the read's turn may
 read, evaluated on the verified membership log at call time (`agent_runner.queries.rights`). The instructing human
