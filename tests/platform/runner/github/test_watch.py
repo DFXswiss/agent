@@ -401,7 +401,8 @@ def test_a_fixed_conflict_that_comes_back_on_the_same_tip_is_told_again(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A conflict the session fixed (the pull request read `clean`) that comes back in the same files while the base has
-    not moved is a new one: told again, not taken for the conflict the row was told of (review 1 round 19)."""
+    not moved is a new one: told again, not taken for the conflict the row was told of (review 1 round 19) - also when
+    the first round could not hand it."""
     github = start_github(world=world())
     hub = Hub()
     with_hub(monkeypatch, hub)
@@ -421,12 +422,19 @@ def test_a_fixed_conflict_that_comes_back_on_the_same_tip_is_told_again(
         await watch.run_once(deliverer)
         assert hub.reports[-1]["state"] == "clean"
         advance(github, "feature", {APP: "x = 2\n"})  # the change comes back; the base did not move
+        kept = watch.memory(r.ok.kit.session_env.context)
+        deliverer.wanted.add(sid)  # a person's prompt waits: nothing is handed in this round
+        await watch.run_once(deliverer)
+        assert len(files.prompts) == 1
+        # the conflict stays one that came back until its notice was handed (review 1 round 20)
+        assert kept.states[(sid, REPO.lower(), 1)] == "clean"
+        deliverer.wanted.clear()
         await watch.run_once(deliverer)
         assert len(files.prompts) == 2
+        assert kept.states[(sid, REPO.lower(), 1)] == "conflict"
         assert "Conflicting files (1): src/app.py" in files.prompts[1][2]
         assert [row[:3] for row in await rows(r)] == [("conflict", ["src/app.py"], True)]
         # what the rounds keep per pull request goes with its link (review 1 round 19: it grew with every session)
-        kept = watch.memory(r.ok.kit.session_env.context)
         assert (len(kept.states), len(kept.forks)) == (1, 1)
         hub.items = []
         await watch.run_once(deliverer)

@@ -204,7 +204,8 @@ class Memory:
     (`keeper.FORK_CANDIDATES`): the notices of the watch and the keeper name one fork, so one prompt ID has one text."""
     states: dict[tuple[str, str, int], str] = field(default_factory=dict)
     """Candidate key -> the last settled state a round read (`clean` or `conflict`): a conflict after `clean` is a new
-    one, also on a base tip and with files the session was told before (`_conflict_row`)."""
+    one, also on a base tip and with files the session was told before (`_conflict_row`); it becomes `conflict` only
+    once the notice of such a conflict was handed or told."""
 
 
 def memory(context: Any) -> Memory:
@@ -917,6 +918,7 @@ async def _link_round(
                 fork = kept.own_forks.get(link.candidate_key, fork)
             kept.forks[link.candidate_key] = fork
             found = Found(_mergeable(pull), fork=fork)
+            returned = kept.states.get(link.candidate_key, link.state) == CLEAN
             if found.state == CONFLICT:
                 item = keeper.Candidate(link.session_id, link.repo, link.number, fork)
                 await _deliver(
@@ -931,9 +933,11 @@ async def _link_round(
                     # the keeper never acts on a pull request whose head branch is protected (`keeper._keep`)
                     keeper_skips=protected(pulls.ref_of(pull.get("head"))["ref"], settings.protected_branches),
                     relaying=relaying,
-                    returned=kept.states.get(link.candidate_key, link.state) == CLEAN,
+                    returned=returned,
                 )
-            if found.state in (CLEAN, CONFLICT):
+            # a conflict that came back stays new until its notice was handed or told: a round that could not hand it (a
+            # person's prompt waits, the lock is taken) keeps the mark for the next one
+            if found.state == CLEAN or (found.state == CONFLICT and (found.handed or found.told or not returned)):
                 kept.states[link.candidate_key] = found.state
             return found
     except ops.NotConnected:

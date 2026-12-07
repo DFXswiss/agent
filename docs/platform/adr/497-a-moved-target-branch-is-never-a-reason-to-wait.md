@@ -157,3 +157,16 @@ that this decision does not make; the text check is kept narrow and is only one 
   evidence to the base it measured (`coordinator_common.reopen_base_bound_checklist`) and measures again after a base
   move. It reruns rather than waits, and its evidence binding is part of the A38 protection; it is left unchanged
   here and named for the owner.
+
+## Amendment (2026-12-04, ADR-608)
+
+Decision, bullet "A pull request from the identity's fork": "handed over, once per base tip" and "a turn in progress
+gets it in the first round after the turn" are replaced. The central watch
+([ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md), `github.watch`) reads every linked pull
+request of an open task, a fork's included, and tells its conflict to the task's session in any state: idle or
+suspended through the keeper's round as before, in a turn at once - the guest holds the notice for the agent's next
+step (#498) -, and for a session that failed or stopped through the hub, which starts the next session for it. A fork's
+conflict has no file list (the keeper computes no merge into a fork), so it is told again on every new head, but not
+while the notice already handed for it still waits for the agent (ADR-608 section 2). The keeper's own round of a
+fork's pull request keeps its rule of once per base tip; the watch writes into the same row, so a conflict is told once
+by whichever reaches the session first.
