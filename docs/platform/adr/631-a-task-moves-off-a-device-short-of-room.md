@@ -24,7 +24,10 @@ What the code does today:
    `memory_free_mib` less `memory_queued_mib` since CAPACITY-STATE, `agent_runner/vm/capacity.py`) and then by that
    free RAM. Open pull request #626 (ADR-626) replaces that order with
    the CPU load relative to the bound plus a headroom step and counts the starts in flight. Either way a *new* task
-   does not go to the busy device while another one has room.
+   does not go to the busy device while another one has room. *Note of 2026-12-07: before the capacity warning the
+   scheduler now also ranks a device whose VM start queue holds a work start that had waited longer than 60 s
+   (`work_waits`) after every other device with room ([ADR-471](471-platform-devices-serve-every-organization.md)
+   addendum of 2026-12-07); it only reorders new placements until this decision moves tasks.*
 2. **Everything else of a task stays where its main session is.**
    - A subagent is created on its parent's device (`agent_hub/operations/children.py`: `parent.device_id`).
    - A follow-up prompt goes to the task's current main session (`agent_hub/sessions/prompts.py`, routing), on the
