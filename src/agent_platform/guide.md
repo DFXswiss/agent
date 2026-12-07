@@ -114,7 +114,10 @@ agent-platform pair --hub https://agent.dfx.swiss --name "Claude Code"
 ```
 
 This opens a page in your user's browser. Tell your user: "A page from agent.dfx.swiss opened. Please confirm with
-your passkey (fingerprint or face). Nothing else is needed." The command waits up to 10 minutes and returns
+your passkey (fingerprint or face). Nothing else is needed." The browser opens a private file of the state directory
+that forwards to the page. If your user sees an error page or no page instead (a browser installed as a snap or
+Flatpak package cannot read that directory), stop the command and run it again with `--no-browser`: it prints the
+link on stderr; give it to your user to open. The command waits up to 10 minutes and returns
 `{"ok":true,"agent_id":…,"user_id":…,"display_name":…}` once your user confirmed. Then tell your user which account
 you joined ("I am connected to the account <display_name>") and ask them to disconnect you in the settings at once if
 that is not their account.
