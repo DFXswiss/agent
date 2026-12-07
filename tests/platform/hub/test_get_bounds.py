@@ -49,8 +49,9 @@ BOUNDS: dict[str, str] = {
     ),
     "/v1/device/credentials/{owner}/{kind}": ONE,
     "/v1/device/github-identities": (
-        "structural: the GitHub accounts of one owner, each one connected by an explicit sign-in at GitHub"
-        " (administrative set, complete by design: the device needs every one of them)"
+        "structural: the GitHub accounts of one owner, each one connected explicitly (an own one by a sign-in at"
+        " GitHub, a company one by an admin: the organization's GitHub App registered with the agent tool, ADR-681, or"
+        " the operator's account; administrative set, complete by design: the device needs every one of them)"
     ),
     "/v1/device/github-identities/{id}": ONE,
     "/v1/device/subscriptions": "capped:200",  # agent_hub.credentials.records.MAX_SUBSCRIPTIONS
@@ -93,8 +94,9 @@ BOUNDS: dict[str, str] = {
     "/v1/me/credentials/{kind}": ONE,
     "/v1/me/devices": "structural: the devices assigned to the user's workgroups (administrative assignments)",
     "/v1/me/github-identities": (
-        "structural: the GitHub accounts, each one connected by an explicit sign-in at GitHub (own ones and company"
-        " ones of the user's organizations; administrative set), and the defaults admins or writers set"
+        "structural: the GitHub accounts, each one connected explicitly (own ones by a sign-in at GitHub; company ones"
+        " of the user's organizations by an admin: the organization's GitHub App registered with the agent tool,"
+        " ADR-681, or the operator's account; administrative set), and the defaults admins or writers set"
     ),
     "/v1/me/invitees": "capped:1000",
     "/v1/me/quotas": "structural: one row per quota window",
@@ -168,6 +170,8 @@ BOUNDS: dict[str, str] = {
     "/v1/workgroups/{wg}/placement": "structural: the workgroup's one default device and VM",
     "/v1/workgroups/{wg}/pr-links": "paged",
     "/v1/workgroups/{wg}/pr-links/{epoch}/{tag}": ONE,
+    # ADR-650: at most 1000 rows, 100 tasks and 200 sessions per task, each cut said with its `*truncated` flag
+    "/v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}": "capped:1000",
     "/v1/workgroups/{wg}/device-candidates": "paged",
     "/v1/workgroups/{wg}/tasks": "paged",
     "/v1/wraps": KEYS,

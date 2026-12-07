@@ -122,6 +122,8 @@ another pair of branches, or a fork with the same branch names - is held as abov
   such a comment only under every condition of section 4 (decided by the orchestrator on 2026-12-05 under the owner's
   order to finish the work without him).
 - GitHub Actions that a repository starts on every push are no run of the author and are not held by this rule.
+  This repository holds its own: since [ADR-692](692-pull-request-ci-of-this-repository-after-review-1.md) its pull
+  request suites on GitHub Actions wait for the defect-free Review 1 comment of the head as well.
 - The script-owned issue coordinator (`agent_cli`, `docs/issue-coordinator.md`) still runs its suite (phase `tests`)
   before the first review pair and comment. Reordering it touches every phase transition of the coordinator and is a
   change of its own; until then the guard refuses the report it publishes before the first review comment, so its A38
