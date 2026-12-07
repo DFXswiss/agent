@@ -12,6 +12,7 @@ bundles, the own-device package) and the runner's import closure is checked on t
 | `web/src/` (`web/tests/` nothing) | hub, web |
 | `src/agent_runner/` | runner, own-device package; golden only for what the orchestrator tool or the guest loads |
 | `src/agent_runner/workvm/cli.py` and what the installation uses | runner, work VM installation, own-device |
+| `src/agent_runner/vm/`, `workvm/`, `config.py` (what builds the images) | golden and work image as well |
 | `src/agent_guest/` module the runner does not import | golden, own-device package |
 | `src/agent_guest/` module the runner imports, or data its package declares | runner as well |
 | web lint, format, test and dev-server files | nothing |
@@ -206,17 +207,26 @@ def with_pyproject(old: str, new: str) -> dict[str, str | None]:
         # a release back to an older commit lacks a migration: the new daemon migrates nothing
         ({"src/agent_runner/store/migrations/0001_runner.sql": None}, expect("runner", "own_device")),
         ({"src/agent_runner/store/migrations/released.txt": "0001\n"}, expect("runner", "own_device")),
-        # the golden's builder and what it imports: the golden is built again (the runner switches too)
+        # what builds the images (the golden's builder, all of vm/ and workvm/, the settings): both images are
+        # built again - when in doubt, rebuild (the runner switches too)
         (
             {"src/agent_runner/vm/golden.py": BASE_FILES["src/agent_runner/vm/golden.py"] + "SEAL = 1\n"},
-            expect("runner", "golden", "own_device"),
+            expect("runner", "golden", "workvm", "own_device"),
+        ),
+        ({"src/agent_runner/vm/cli.py": "SIZE = 2\n"}, expect("runner", "golden", "workvm", "own_device")),
+        (
+            {"src/agent_runner/config.py": "VM_DISK_GIB = 30\n"},
+            expect("runner", "golden", "workvm", "workvm_host", "own_device"),  # the installation reads it too
         ),
         (
             {"src/agent_guest/contract_version.py": "def version(): return 2\n"},
             expect("runner", "golden", "own_device"),
         ),
         # the work VM installation's own code: it runs again (and the runner switches)
-        ({"src/agent_runner/workvm/cli.py": "X = 1\n"}, expect("runner", "workvm_host", "own_device")),
+        (
+            {"src/agent_runner/workvm/cli.py": "X = 1\n"},
+            expect("runner", "golden", "workvm", "workvm_host", "own_device"),
+        ),
         ({"src/agent_guest/control.py": "import os\n"}, expect("golden", "own_device")),
         ({"src/agent_guest/control_routes/notes.txt": "other\n"}, expect("golden", "own_device")),
         ({"src/agent_guest/sandbox.py": "def run(): return 1\n"}, expect("runner", "golden", "own_device")),
@@ -240,14 +250,15 @@ def with_pyproject(old: str, new: str) -> dict[str, str | None]:
         # the pins: the images (and the doctor command) read them, the daemon does not - no runner restart
         ({"images/versions.json": "{}\n"}, expect("golden", "workvm", "own_device")),
         # the work image's builder makes the image as much as images/ does
-        ({"src/agent_runner/workvm/image.py": "SEAL = 1\n"}, expect("runner", "workvm", "own_device")),
+        ({"src/agent_runner/workvm/image.py": "SEAL = 1\n"}, expect("runner", "golden", "workvm", "own_device")),
         ({"web/src/ä b.ts": "x\n"}, expect("hub", "web")),  # a name git would quote without -z
         # data of a package the runner loads but does not declare (the guest's own files, e.g. its journal schema):
         # the golden only; not a skipped cache either
         ({"src/agent_guest/prompt_cache/a.txt": "x\n"}, expect("golden", "own_device")),
         ({"src/agent_guest/schema.sql": "create table z();\n"}, expect("golden", "own_device")),
         # any file of a runner package the daemon loads
-        ({"src/agent_runner/vm/notes.txt": "x\n"}, expect("runner", "own_device")),
+        ({"src/agent_runner/vm/notes.txt": "x\n"}, expect("runner", "golden", "workvm", "own_device")),
+        ({"src/agent_runner/vm/.notes.txt": "x\n"}, expect()),  # hidden: no part of anything
         # lint, format, test and dev-server files of the web: no build reads them
         ({"web/eslint.config.js": "x\n", "web/vitest.config.ts": "x\n", "web/local/start.ts": "x\n"}, expect()),
         ({"web/.prettierrc": "{}\n", "web/playwright.config.ts": "x\n", "web/eslint/i18n.js": "x\n"}, expect()),

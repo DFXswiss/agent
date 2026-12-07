@@ -28,13 +28,15 @@ against a bare clone. Every rule names what the component is built or loaded fro
   template and what its provisioning reads), `src/agent_guest/`, the JSON contracts the guest validates (not below
   `tools/`, `changes/`, `node_modules`, `fixtures`, `vectors`) and of the trees the golden copies for the orchestrator
   tool (`TOOL_PARTS`) what the tool or the guest loads (`GOLDEN_PROGRAMS`: their import closures), plus `TOOL_FILES`,
-  and its builder (`GOLDEN_BUILDER`) with every first-party module it imports; a runner change elsewhere in
-  `src/agent_runner/` builds no golden.
+  and its builder (`GOLDEN_BUILDER`) with every first-party module it imports, and what builds both images
+  (`IMAGE_BUILD`); a runner change elsewhere in `src/agent_runner/` builds no golden.
 - `workvm` (base: the commit the device's ready work image was built from): the part of its bundle
   (`agent_runner/workvm/image.py`) it is made of (`WORKVM_IMAGES`: `images/workvm.yaml`, `images/workvm/`, the
   pins), and its builder (`WORKVM_BUILDER`) with every first-party module the builder imports, transitively (the
-  bundle filter of the golden, the Lima calls, the shell of the build VM). A change of one image's files builds only
-  that image.
+  bundle filter of the golden, the Lima calls, the shell of the build VM), and what builds both images
+  (`IMAGE_BUILD`: all of `src/agent_runner/vm/`, `src/agent_runner/workvm/` and `src/agent_runner/config.py`). A
+  change of one image's files builds only that image. When in doubt, rebuild: a rule may count a file that does not
+  change an image (an unneeded build is safe), never leave out one that does (a stale image would stay in service).
 - `workvm_host` (base: the commit the device's work VM installation last ran with): `WORKVM_HOST_FILE` and the modules
   `agent-runner workvm install` uses with what they import (`WORKVM_HOST_MODULES`); the device runs the installation
   again only when they changed.
@@ -111,6 +113,11 @@ GOLDEN_BUILDER = "agent_runner.vm.golden"
 """The golden's builder module: it and the modules it imports (`runner_closure` from it) - the provisioning call, the
 inspection and self-test it runs in the build VM, the seal, the Lima calls - make the golden as much as its bundle does
 (as `WORKVM_BUILDER` for the work image)."""
+IMAGE_BUILD = ("src/agent_runner/vm", "src/agent_runner/workvm", "src/agent_runner/config.py")
+"""What builds the images, counted for both of them on top of their builders' import closures: every file below the
+VM and work VM packages (the builders, the `image build` and `workvm image build` commands with the sizes and paths they
+pass) and the runner's settings with their defaults. When in doubt, rebuild: building an image that did not need it is
+safe, keeping an image that should have been built is not."""
 GOLDEN_PROGRAMS = ("agent_platform", "agent_guest")
 """What the golden runs of the trees it copies (`TOOL_PARTS`): the orchestrator tool (`images/orchestrator/
 agent-platform` runs `agent_platform`) and the guest. A file below `TOOL_PARTS` changes the golden only when one of
@@ -506,7 +513,14 @@ def _loads(path: str, closure: Closure) -> bool:
     return any(glob_pattern(glob).fullmatch(below) for glob in data.get(name, []))
 
 
+def in_image_build(path: str) -> bool:
+    """What builds the images (`IMAGE_BUILD`): it changes the golden and the work image."""
+    return any(under(path, top) for top in IMAGE_BUILD) and not hidden(path)
+
+
 def _belongs(name: str, path: str, closure: Closure | None, golden: Sequence[Closure] = ()) -> bool:
+    if name in ("golden", "workvm") and in_image_build(path):
+        return True
     if closure is not None:  # the runner daemon and the operator CLI: what the program loads
         return (name == "runner" and path in RUNNER_TREE_FILES) or _loads(path, closure)
     if name == "golden" and any(under(path, top) for top in TOOL_PARTS):
