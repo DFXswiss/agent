@@ -2,9 +2,10 @@
 // invalid token and username refused, connecting (the token never in the DOM afterwards), another account's bot
 // (`bot_in_use`), the link of a Telegram account (done, expired, too many wrong codes, other failures, no hosted
 // orchestrator, no username, a refused start), removing a linked account, disconnecting, every state of the bot the hub
-// reports, a record that does not open, and a failed load in German.
+// reports, a record that does not open, and a failed load in German. The token canary: the fake token never appears
+// in the DOM, the console, an error text, the store, the web storage or a request body after it was typed.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { bodyJson } from '../../src/core/encoding/json';
 import { sealResponse } from '../../src/core/crypto/request';
 import { HubError } from '../../src/core/net/signedFetch';
@@ -36,13 +37,14 @@ interface Sent {
 /** The device side of device requests: answers are sealed by `t.device` and read by the browser on a frame. */
 function device(t: CredWorld) {
   const sent: Sent[] = [];
-  const state = { refuse: null as HubError | null };
+  const state = { refuse: null as HubError | null, failRead: null as HubError | null };
   t.client.on('POST /v1/device-requests', (posted) => {
     if (state.refuse !== null) throw state.refuse;
     const header = (posted as { envelope: { header: { id: string; kind: string } } }).envelope.header;
     const request: Sent = { id: header.id, posted, bodies: [], tick: 0, state: 'delivered' };
     sent.push(request);
     t.client.on(`GET /v1/device-requests/${header.id}`, async () => {
+      if (state.failRead !== null) throw state.failRead;
       const responses = [];
       for (const [index, item] of request.bodies.entries()) {
         const response = {
@@ -90,11 +92,11 @@ function device(t: CredWorld) {
     sent[index]!.state = 'expired';
     await tick(index);
   };
-  return { sent, respond, expire, state };
+  return { sent, tick, respond, expire, state };
 }
 
 async function page(
-  options: { seed?: (hub: TelegramHub, t: CredWorld) => Promise<void> | void; locale?: 'en' | 'de' } = {},
+  options: { seed?: (hub: TelegramHub, t: CredWorld) => Promise<unknown> | void; locale?: 'en' | 'de' } = {},
 ) {
   const { t, hub } = await telegramWorld();
   await options.seed?.(hub, t);
@@ -122,6 +124,15 @@ describe('TelegramView', () => {
     expect(section).toMatchObject({ id: 'telegram', page: 'connections', order: 64, titleKey: 'telegram.title' });
   });
 
+  it('loads its view lazily from the entry of the settings registry', async () => {
+    const { t } = await telegramWorld();
+    const Section = section.Component;
+    mount(t, [{ path: '/s', element: <Section /> }], '/s');
+    expect(await screen.findByTestId('telegram.section')).toBeVisible();
+    expect(await screen.findByTestId('telegram.notice')).toBeVisible();
+    expect(screen.queryByTestId('telegram.unavailable')).toBeNull();
+  });
+
   it('asks for the confirmation of the notice before the token and connects the bot', async () => {
     const { t, hub } = await page();
     expect(screen.getByTestId('telegram.reading')).toBeVisible();
@@ -139,7 +150,9 @@ describe('TelegramView', () => {
     const bot = await screen.findByTestId('telegram.bot');
     expect(bot).toHaveAttribute('data-bot', String(BOT_ID));
     expect(within(bot).getByTestId('telegram.bot.username')).toHaveTextContent('@fake_test_bot');
-    expect(within(bot).getByTestId('telegram.bot.notice')).toHaveTextContent('Notice on end-to-end encryption confirmed');
+    expect(within(bot).getByTestId('telegram.bot.notice')).toHaveTextContent(
+      'Notice on end-to-end encryption confirmed',
+    );
     expect(hub.puts[0]).toMatchObject({ expected_version: 0, bot_id: BOT_ID });
     expect(await hub.opened()).toMatchObject({
       token: TOKEN,
@@ -178,7 +191,9 @@ describe('TelegramView', () => {
     hub.failPut = [new HubError('forbidden', 403)];
     fireEvent.change(screen.getByTestId('telegram.token'), { target: { value: TOKEN } });
     fireEvent.submit(screen.getByTestId('telegram.form'));
-    await waitFor(() => expect(screen.getByTestId('telegram.connect.failed')).toHaveAttribute('data-code', 'forbidden'));
+    await waitFor(() =>
+      expect(screen.getByTestId('telegram.connect.failed')).toHaveAttribute('data-code', 'forbidden'),
+    );
     expect(screen.getByTestId('telegram.connect.failed')).toHaveTextContent('The bot could not be connected:');
     expect(hub.stored).toBeNull();
   });
@@ -199,6 +214,14 @@ describe('TelegramView', () => {
     expect(await within(flow).findByTestId('tglink.waiting')).toHaveTextContent('Waiting for the bot');
     expect(d.sent[0]!.posted).toMatchObject({ envelope: { header: { kind: 'telegram.link', device: t.device.id } } });
     expect(JSON.stringify(d.sent[0]!.posted)).not.toContain(code);
+    // a failed read of the request is said and read again on the next hint
+    d.state.failRead = new HubError('unavailable', 503);
+    await d.tick(0);
+    await waitFor(() =>
+      expect(within(flow).getByTestId('tglink.waiting')).toHaveAttribute('data-read-error', 'unavailable'),
+    );
+    expect(within(flow).getByTestId('tglink.waiting')).toHaveTextContent('The state of the link could not be read (');
+    d.state.failRead = null;
     // the runner writes the record's next version with the account and answers the request
     await hub.seed(botBody({ accounts: [account(42)] }), { author: t.device, version: 2 });
     await d.respond(0, { step: 'done' });
@@ -382,5 +405,98 @@ describe('TelegramView', () => {
     expect(await screen.findByTestId('telegram.notice')).toHaveTextContent(
       'Chats mit Telegram-Bots sind nicht Ende-zu-Ende-verschlüsselt.',
     );
+  });
+});
+
+/** Every string reachable from `value` (objects, arrays, maps and sets; each object once). */
+function strings(value: unknown, seen = new WeakSet<object>()): string[] {
+  if (typeof value === 'string') return [value];
+  if (typeof value !== 'object' || value === null || seen.has(value)) return [];
+  seen.add(value);
+  const items =
+    value instanceof Map
+      ? [...value.keys(), ...value.values()]
+      : value instanceof Set
+        ? [...value]
+        : Object.entries(value).flat();
+  return items.flatMap((item) => strings(item, seen));
+}
+
+describe('the token canary', () => {
+  it('keeps the token out of the DOM, the console, error texts, the store and every request but the sealed write', async () => {
+    const consoleSpies = (['log', 'info', 'warn', 'error', 'debug', 'trace'] as const).map((name) =>
+      vi.spyOn(console, name),
+    );
+    const { t, hub } = await page();
+    await confirmNotice();
+    const typeAndConnect = () => {
+      fireEvent.change(screen.getByTestId('telegram.token'), { target: { value: TOKEN } });
+      fireEvent.click(screen.getByTestId('telegram.connect'));
+    };
+    const failedWith = async (code: string) => {
+      await waitFor(() => expect(screen.getByTestId('telegram.connect.failed')).toHaveAttribute('data-code', code));
+      // the field is cleared after every attempt, so the token is no longer part of the page
+      expect(screen.getByTestId('telegram.token')).toHaveValue('');
+      return screen.getByTestId('telegram.connect.failed').textContent!;
+    };
+    // the refusals: another account's bot, a refusal of the hub, a concurrent write twice (the retry also fails)
+    hub.taken.add(BOT_ID);
+    typeAndConnect();
+    const texts = [await failedWith('bot_in_use')];
+    hub.taken.clear();
+    hub.failPut = [new HubError('forbidden', 403)];
+    typeAndConnect();
+    texts.push(await failedWith('forbidden'));
+    hub.failPut = [new HubError('version_conflict', 409), new HubError('version_conflict', 409)];
+    typeAndConnect();
+    texts.push(await failedWith('version_conflict'));
+    // the write that is taken
+    typeAndConnect();
+    await screen.findByTestId('telegram.bot');
+
+    const secretless = (where: string, found: readonly string[]) => {
+      for (const text of found) {
+        expect(text.includes(SECRET), where).toBe(false);
+        expect(text.includes(TOKEN), where).toBe(false);
+      }
+    };
+    // the DOM after the save, also every field's value
+    secretless('dom', [document.documentElement.outerHTML]);
+    secretless(
+      'fields',
+      [...document.querySelectorAll('input')].map((input) => input.value),
+    );
+    // the error texts of every refusal
+    expect(texts).toHaveLength(3);
+    expect(texts[0]).toContain('This bot is already connected to another account.');
+    secretless('error texts', texts);
+    // the console
+    secretless(
+      'console',
+      consoleSpies.flatMap((spy) => spy.mock.calls.flatMap((args) => args.map((arg) => String(arg)))),
+    );
+    secretless('console values', strings(consoleSpies.map((spy) => spy.mock.calls)));
+    // the store and the web storage
+    secretless('store', strings(t.store.getState()));
+    secretless(
+      'web storage',
+      [window.localStorage, window.sessionStorage].flatMap((storage) =>
+        Array.from(
+          { length: storage.length },
+          (_, index) => `${storage.key(index)}=${storage.getItem(storage.key(index)!)}`,
+        ),
+      ),
+    );
+    // every request: the token travels only inside the sealed record of `PUT /v1/me/credentials/telegram_bot`, whose
+    // plaintext part is the bot ID; no other request carries anything of it
+    expect(t.client.calls.length).toBeGreaterThan(0);
+    for (const call of t.client.calls) secretless(`${call.method} ${call.target}`, strings(call.body));
+    const writes = t.client.calls.filter((call) => call.method === 'PUT');
+    expect(writes.map((call) => call.target)).toEqual(Array(writes.length).fill('/v1/me/credentials/telegram_bot'));
+    expect(writes).toHaveLength(5);
+    for (const call of writes)
+      expect(Object.keys(call.body as object).sort()).toEqual(['bot_id', 'expected_version', 'record']);
+    // and the sealed record holds it (so the canary looked at the right value)
+    expect((await hub.opened()).token).toBe(TOKEN);
   });
 });

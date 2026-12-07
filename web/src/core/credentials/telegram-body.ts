@@ -64,8 +64,7 @@ export const isTelegramBotBody = (value: unknown): value is TelegramBotBody =>
   keysAre(value, BODY_KEYS) &&
   botIdOf(value.token) !== null &&
   value.bot_id === botIdOf(value.token) &&
-  (value.bot_username === null ||
-    (typeof value.bot_username === 'string' && USERNAME_RE.test(value.bot_username))) &&
+  (value.bot_username === null || (typeof value.bot_username === 'string' && USERNAME_RE.test(value.bot_username))) &&
   Array.isArray(value.accounts) &&
   value.accounts.length <= MAX_ACCOUNTS &&
   value.accounts.every(isAccount) &&

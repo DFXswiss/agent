@@ -32,6 +32,7 @@ import {
   seed,
   SUBSCRIPTION,
 } from '../core/credentials/world';
+import { botBody, TOKEN as TELEGRAM_TOKEN } from '../core/credentials/telegram-hub';
 import { actor } from '../core/log/world';
 import { SHOWN, TASK_USAGE } from '../core/consumption/world';
 import { mount } from './chat-world';
@@ -176,8 +177,13 @@ describe('credentials list', () => {
     await seed(t, 'anthropic_api_key', API_KEY, { version: 3 });
     await seed(t, 'claude_subscription', { ...SUBSCRIPTION, email: null }, { author: t.device });
     await seed(t, 'mailbox', MAILBOX);
+    await seed(t, 'telegram_bot', botBody());
     credentialsPage(t);
     expect(await screen.findByTestId('credentials.item.github.detail')).toHaveTextContent('Account octo-cat');
+    // the Telegram bot is named only: its one place is the section "Telegram"
+    expect(screen.getByTestId('credentials.item.telegram_bot')).toHaveTextContent('Telegram bot');
+    expect(screen.queryByTestId('credentials.item.telegram_bot.detail')).toBeNull();
+    expect(document.body.innerHTML).not.toContain(TELEGRAM_TOKEN.split(':')[1]);
     expect(screen.getByTestId('credentials.item.anthropic_api_key.version')).toHaveTextContent(/^Version 3, changed /);
     expect(screen.queryByTestId('credentials.item.anthropic_api_key.detail')).toBeNull();
     expect(screen.queryByTestId('credentials.item.claude_subscription.detail')).toBeNull();

@@ -31,8 +31,7 @@ import { useReason } from '../github/reason';
 import { TelegramLink } from './TelegramLink';
 
 type Status =
-  | { readonly kind: 'ready'; readonly value: TelegramStatus | null }
-  | { readonly kind: 'error'; readonly code: string };
+  { readonly kind: 'ready'; readonly value: TelegramStatus | null } | { readonly kind: 'error'; readonly code: string };
 
 interface Ready {
   readonly kind: 'ready';
@@ -66,7 +65,10 @@ function ConnectForm({ onConnected }: { readonly onConnected: () => void }) {
   const [failure, setFailure] = useState<string | null>(null);
   if (confirmedAt === null)
     return (
-      <div className="flex flex-col gap-2 rounded border border-amber-400 bg-amber-50 p-3" data-testid="telegram.notice">
+      <div
+        className="flex flex-col gap-2 rounded border border-amber-400 bg-amber-50 p-3"
+        data-testid="telegram.notice"
+      >
         <p className="font-medium">{t('telegram-bot.notice.title')}</p>
         <p>{t('telegram-bot.notice.body')}</p>
         <label className="flex items-start gap-2">
@@ -148,13 +150,19 @@ function ConnectForm({ onConnected }: { readonly onConnected: () => void }) {
       )}
       {failure !== null && (
         <p role="alert" data-testid="telegram.connect.failed" data-code={failure}>
-          {failure === 'bot_in_use'
-            ? t('telegram-bot.bot-in-use')
-            : t('telegram-bot.connect-failed', { reason: reason(failure) })}
+          {t('telegram-bot.connect-failed', {
+            // `bot_in_use` is a reason of `id_conflict` (contracts/common.json), not a code of the error catalog
+            reason: failure === 'bot_in_use' ? t('telegram-bot.bot-in-use') : reason(failure),
+          })}
         </p>
       )}
       {busy && <p data-testid="telegram.connecting">{t('telegram-bot.connecting')}</p>}
-      <button type="submit" className={PRIMARY} disabled={busy || !tokenOk || !usernameOk} data-testid="telegram.connect">
+      <button
+        type="submit"
+        className={PRIMARY}
+        disabled={busy || !tokenOk || !usernameOk}
+        data-testid="telegram.connect"
+      >
         {t('telegram-bot.connect')}
       </button>
     </form>
