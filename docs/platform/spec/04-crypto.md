@@ -454,6 +454,10 @@ its runner copy; `open_pr_link_body` also answers `adopted`), `sealPrLink`/`open
 
 ### 4.12 Log of a test run or work VM job **(new, KOR-43)**
 
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of
+> P7): the central executor seals the log under `k_log` and signs its manifest; the runner carries what the VM gives
+> it sealed to the central executor's key. This section describes today's state.
+
 A log (ADR-080 §3) is the kept output of one `test.run` or one long work VM job: at most `LOG_MAX_MIB` (the last part
 of a longer output), split into pieces of at most 256 KiB **uncompressed** bytes, so a reader can fetch any window:
 
@@ -475,6 +479,11 @@ the runner's copy `agent_runner.crypto.runlog`, the web's `src/core/crypto/runlo
 `contracts/vectors/runlog.json`.
 
 ### 4.13 Live frame of a browser session **(new, KOR-44)**
+
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of
+> P7): the browser VM's guest hands each frame sealed to the central executor, which seals it under `k_frame`; the
+> guest builds the `browser.action` record, and the party open decision D-538-3 names for the session's events
+> signs it. The runner device no longer seals a frame or signs the record. This section describes today's state.
 
 A live frame (ADR-085 §6) is one JPEG picture of the page a session's platform browser shows, sent only while someone
 watches and never stored beyond the latest frame per session:
@@ -499,6 +508,11 @@ event, a log chunk or a checkpoint chunk. Implementations: `agent_hub.crypto.bro
 `contracts/vectors/browserframe.json`.
 
 ### 4.14 Attachment of a prompt **(new, ATT-01)**
+
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), step P7): the
+> reader of an attachment and of a file of the window is the party that seals the prompt to the session key; it
+> fetches, checks and opens the object with `WK` and seals the files to the session's guest. A runner device of the
+> platform opens nothing with `WK` and carries ciphertext. This section describes today's state.
 
 An attachment (ADR-109) is one file of 1 byte to 32 MiB that a member attaches to a prompt, sealed by the browser and
 stored at the hub as an object of its own:

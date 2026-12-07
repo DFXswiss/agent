@@ -1591,6 +1591,11 @@ session and the person it works for, never a person as sender. The runner checks
 before sending; an older guest's `400 request_invalid` to a request with `speaker` makes it send the request again
 without (log `speaker_unsupported`).
 
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), step P7): the
+> party that seals a prompt to the session key fetches, checks and opens its attachments and seals the files to the
+> session's guest, which imports them; the runner carries ciphertext, opens no attachment with `WK` and writes no
+> plaintext file on its host. The paragraph below describes today's state.
+
 **Attachments (ATT-01, ADR-109 §5).** A prompt whose body names attachments (`04-crypto.md` §4.14) is handed over
 only after its files are in the workspace: before step 1 the runner fetches every chunk
 (`GET /v1/device/attachments/{object}/chunks/{index}`), checks count, size and digest against the verified reference,
@@ -1735,6 +1740,11 @@ null only for such a session resolved before the label was stored. Deltas of dif
 ### 6.5 Task title
 
 `task.set_title` operation (03 §9) → runner writes a device-authored `task.meta` event.
+
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of
+> P7): the text of the task operations (`task.set_title`, `task.complete`, `task.mode`, `human.question`,
+> `human.approval`, `person.request`) is sealed by the guest under the session key, and the party open decision
+> D-538-3 names for the session's events writes the event; the runner sees the type and the IDs.
 
 ### 6.6 Context checkpoints and restore (KOR-33, ADR-072)
 
@@ -2491,7 +2501,9 @@ over. `mailbox.check {subscription_id}` checks the subscription's own mailbox. H
 > Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §2 and §4 (rule [E-62](../KONZEPT.md#e-62), step P2):
 > `vnc.open` of `kind` `login` goes to the central executor, on whose host the login VMs run (one per login, isolated
 > from its keys); the login VMs leave the runner devices of the platform with P6.
-> `session` and `mac` stay on the runner device. This section describes the state built today.
+> `session` and `mac` stay on the runner device. Target of ADR-538 §4a (last steps of P7): the tunnel key of kind
+> `session` is sealed to the browser VM guest's boot key and the runner splices ciphertext; kind `mac` stays readable
+> by the runner as part of the residual of the dedicated Macs. This section describes the state built today.
 
 Root `{kind: "login"|"session"|"mac", id}`, slot `id`, no follow-ups (`vnc/requests.py`). A request of the owner's agent is
 `failed forbidden` (`runner.vnc refused reason=agent`); no screen of the owner under the target (a login's offered
@@ -2530,7 +2542,9 @@ logged, only `runner.terminal attached|closed|failed` lines (and, for files into
 accepted prompt the runner never delivered) is reported `working` with the reason `typed_prompt`
 (`sessions/journal.py`), which the hub does not count as a delivered prompt.
 
-Files into the window (ADR-544 section "Files into the window"; feature `terminal.files`): while the connection is
+Files into the window (ADR-544 section "Files into the window"; feature `terminal.files`; target of ADR-538 §4a,
+step P7: the files are fetched, opened and sealed to the session's guest like the attachments of a prompt, note in
+§6.2, and the runner carries ciphertext): while the connection is
 joined, a follow-up `{session, files}` of the same owner names 1 to 10 prompt attachments of the session's workgroup
 (ADR-109 references) that the person dragged or pasted into the window. For a connection with `write` access the
 deliverer fetches, checks and opens them like the files of a prompt and imports them into
@@ -2722,7 +2736,9 @@ Pipeline for every `request_operation`:
    that break `ops/<type>.params.json` → still forwarded with `local_check:"rejected"` (so it is recorded), then
    `rejected` returned.
 2. Control journals `operation.request`; runner receives it, assigns state `received`.
-3. Runner formal checks (`03-api.md` §9) on plaintext: settings from the latest verified `settings.workgroup`
+3. Runner formal checks (`03-api.md` §9) on plaintext (target of ADR-538 §4a, rule E-62, last steps of P7: for the
+   sealed parameters of `workvm.*`, `test.run`, `browser.*` and `subagent.*` the session's guest makes these checks
+   against the same contracts and hands the runner the outcome): settings from the latest verified `settings.workgroup`
    event (no event: the defaults, no repository list; a stored event that no longer opens: no repository allowed;
    ADR-054), repository list when set, GitHub credential of the task owner present (ADR-628), sizes, secret patterns. For `github.commit` the runner takes **one** workspace export
    snapshot into the scratch directory `tmp/op-<id>` here, before registration; scan, local tree SHA and the later
@@ -2899,7 +2915,7 @@ Pipeline for every `request_operation`:
 | `github.get_job_logs` (ADR-552) | the runs: `GET /repos/{r}/actions/runs/{run_id}`, or the head of `GET /pulls/{n}` / the commit of `GET /commits/{ref}` → `GET /actions/runs?head_sha=<sha>` (newest 20) → per run `GET /actions/runs/{id}/jobs` (paginated), the failed jobs (at most 20) → per job `GET /actions/jobs/{id}/logs`: GitHub's redirect to the plain text log followed once without the token (any `https` URL without credentials, `client.log_allowed`), streamed into the excerpts (`github.joblogs`) in pieces off the event loop (`bulkio.run`), at most 64 MiB per log; `404`/`410` of a log → `log: "missing"` |
 | `github.rerun` (ADR-552) | pre-check: `GET /repos/{r}` → `GET /actions/runs/{run_id}` (finished) → the pull requests of the task (`results.task_pulls`: this device's `github.create_pull_request` operations, then the hub's registration) → `GET /pulls/{n}` until one's head repository and branch (or head commit) are the run's; the run's attempt is a dedupe field · executor: `GET /actions/runs/{run_id}` again (a higher attempt: started already, success) → `POST /actions/runs/{run_id}/rerun-failed-jobs` or `…/rerun`; `403` without an access step, `409`, `422` → `rights_denied` |
 | `subagent.request` | hub returns `child_session_id`; runner starts the child (§13) |
-| `task.set_title` | device-authored `task.meta` event |
+| `task.set_title` | device-authored `task.meta` event (target of ADR-538 §4a, last steps of P7: note in §6.5) |
 
 Rate limits: honour `Retry-After`, `x-ratelimit-remaining = 0` → wait until reset (≤ 60 s else retryable failure).
 Error mapping of every GitHub type: `401` → `github_not_connected` (token revoked or expired; in a formal check that
@@ -2985,6 +3001,12 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   the answer is truncated), 0 after a failure.
 
 ## 13. Subagents (ADR-088, ADR-038)
+
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of
+> P7): the content of `subagent.*` - the purpose and prompt of a new child, each further instruction and the child's
+> answer that becomes the result - is sealed between the parent's guest and the child's guest; the runner starts,
+> resumes and ends the child and keeps the IDs, states and limits, and no longer builds or reads the prompt or the
+> result. Until then this section describes today's state.
 
 - Created only after hub acceptance of `subagent.request` (the limits depth and total are settings of the hub,
   ADR-088 §2, enforced in check H4; the runner pre-checks them with the values of the device state's `limits`). How
@@ -3099,6 +3121,11 @@ form; an audit row's `detail` keeps only flat tokens and an untokenised `target_
 `platform.read` event and a `read.session.<tool>` audit row with `read_wg_id` and `triggered_by`. The runner announces
 `platform.analysis` (`Agent-Features`), which the hub requires for analysis tasks. A session with the profile
 `analysis` is restricted like any other profile; its main session's harness names the analysis brief.
+
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of
+> P7): the central executor answers every platform read tool of a session on a platform device - these four and
+> `list_tasks`, `get_task`, `get_task_messages`, `get_whiteboard` and the others -, checks the rows and seals the
+> answer under the session key; the runner carries the request and the answer.
 
 ## 14. Metrics
 

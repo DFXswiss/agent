@@ -1420,7 +1420,10 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    runner's account, mode 0640) and deletes it when every check of the head has ended; archives left by a restart go
    after 6 h.
 5. **Run** (`area.py`, op `check`). A check starts only once the defect-free Review 1 comment of its head exists
-   ([E-59](../KONZEPT.md#e-59), [ADR-655](../adr/655-full-suite-after-review-1.md)): the controller asks the
+   ([E-59](../KONZEPT.md#e-59), [ADR-655](../adr/655-full-suite-after-review-1.md); target of
+   [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a, rule [E-62](../KONZEPT.md#e-62), last steps of P7: the
+   central executor, which runs `github.comment` from P4, gives the controller the `review`
+   answer): the controller asks the
    runner's `review` (repository, head SHA; a succeeded `github.comment` of this device whose result names the first
    run on that head and whose machine block names exactly that head) once per tick while a check of the head is queued
    and the answer was no, and then, at most once per `poll_seconds`, the pull request's comments at GitHub: a comment
@@ -1436,7 +1439,10 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    whether the hub would book a device now (no: it uploads nothing and the check waits here), then resolves the owner
    (`pull`) as before, seals the controller's head archive with the check as an object of kind `workspace` of the
    owner's session and hands it through the hub (`POST /v1/device/ci-handovers`, audit `ci.handover`) to a device with
-   room, which runs it like a local check and stores the log for the owner's task (`agent_runner.handover.ci`). The
+   room, which runs it like a local check and stores the log for the owner's task (`agent_runner.handover.ci`; target
+   of ADR-538 §4a, rule E-62, last steps of P7: no runner seals or opens the head archive or the log with the
+   workgroup key; the log is sealed by the central executor under `k_log` (D-538-3), and where the archive is opened
+   for the CI VM is placed with the inventory of P7). The
    controller's `result` and `cancel` go through this runner and the hub to the target; the source reads the state,
    the result and `started_at` from `ci_handovers_out` of its device state. After a restart of this runner, or of the
    target once the check started there (`started_at` set), the check is gone and `result` answers `not_found` (D-14
@@ -1774,7 +1780,8 @@ device is assigned to on another device, when that session registered a pull-req
 (`outbox/handlers_metrics.session_of_workvm`, `contexts.store.own_session` with `elsewhere`; the hub finds such a link
 by the index `pr_link_session` of hub migration `0079_pr_link_session`); runtime was already booked for a session of a served organization (`billing.outbox.served_session`).
 
-**Review 1** (`AppGitHub.first_review`, `Controller._reviewed`): the runner's record of this device first, every tick;
+**Review 1** (`AppGitHub.first_review`, `Controller._reviewed`; target of ADR-538 §4a, last steps of P7: the central
+executor gives the `review` answer instead of the runner, note in §18.1): the runner's record of this device first, every tick;
 else, at most once per `poll_seconds`, the pull request's issue comments through the app (Pull requests: read). A
 comment on GitHub releases the checks of a head only when **all** of these hold (decided by the orchestrator on
 2026-12-05 under the owner's order to finish the work without him - in translation: "Report when CI runs in the
