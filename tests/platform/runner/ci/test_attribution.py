@@ -11,12 +11,12 @@ from typing import Any
 import pytest
 
 from agent_runner.ci.area import Owner
-from agent_runner.ci.attribution import Attribution, Refusal, attribute
+from agent_runner.ci.attribution import Attribution, Refusal, attribute, release_attribution
 from agent_runner.ci.definition import MAX_BYTES, MAX_CHECKS, Check, DefinitionError
 from agent_runner.ci.definition import parse as parse_checks
-from agent_runner.ci.repos import ConfigError, load, parse, repo_name
+from agent_runner.ci.repos import ConfigError, branch_name, load, parse, repo_name
 
-from .kit import PR_OWNER, REPO, config, config_data, write_config
+from .kit import FIXED, PR_OWNER, REPO, config, config_data, write_config
 
 # -- configuration ---------------------------------------------------------------------------------------------------
 
@@ -80,6 +80,23 @@ def _repo(**changes: Any) -> dict[str, Any]:
         (config_data(repositories=[_repo(task_id="not-a-uuid")]), "/repositories/0/task_id"),
         (config_data(repositories=[_repo(), _repo(repo=REPO.upper())]), "/repositories/1/repo"),
         (config_data(app={"client_id": "bad id", "key_file": "/k"}), "/app/client_id"),
+        (config_data(repositories=[_repo(releases="develop>main")]), "/repositories/0/releases"),
+        (config_data(repositories=[_repo(releases=["develop>main"])]), "/repositories/0/releases/0"),
+        (config_data(repositories=[_repo(releases=[{"head": "develop"}])]), "/repositories/0/releases/0"),
+        (
+            config_data(repositories=[_repo(releases=[{"head": "a", "base": "b", "x": 1}])]),
+            "/repositories/0/releases/0",
+        ),
+        (config_data(repositories=[_repo(releases=[{"head": "main", "base": "main"}])]), "/repositories/0/releases/0"),
+        (
+            config_data(repositories=[_repo(releases=[{"head": "dev elop", "base": "main"}])]),
+            "/repositories/0/releases/0",
+        ),
+        (config_data(repositories=[_repo(releases=[{"head": "develop", "base": 5}])]), "/repositories/0/releases/0"),
+        (
+            config_data(repositories=[_repo(releases=[{"head": "develop", "base": "main"}] * 2)]),
+            "/repositories/0/releases/1",
+        ),
     ],
 )
 def test_a_configuration_that_does_not_fit_is_refused(data: Any, pointer: str) -> None:
@@ -101,6 +118,34 @@ def test_repository_names() -> None:
     assert repo_name("Example-Org/repo.name_1") == "Example-Org/repo.name_1"
     for bad in (5, "no-slash", "o/..", "o/.", "bad owner/x", "o/bad name"):
         assert repo_name(bad) is None
+
+
+def test_release_rules_and_their_branch_names() -> None:
+    """The release rules of a repository (extension of D-12, spec 16 section 18.2) with strict branch names."""
+    rules = [{"head": "develop", "base": "main"}, {"head": "release/2026.12", "base": "main"}]
+    repository = parse(config_data(repositories=[_repo(releases=rules)])).repositories[0]
+    assert repository.releases == (("develop", "main"), ("release/2026.12", "main"))
+    assert parse(config_data()).repositories[0].releases == ()
+    assert repository.release("develop", "main", True)
+    assert not repository.release("develop", "main", False)  # a fork
+    assert not repository.release("Develop", "main", True)  # branch names are exact
+    assert not repository.release("main", "develop", True)
+    assert not repository.release(None, "main", True)
+    assert branch_name("feature/x-1_2.3") == "feature/x-1_2.3"
+    for bad in (5, "", "-x", "a b", "a..b", "a/", "/a", "a//b", "a.", "x.lock", "a~b", "a^b", "a:b", "x" * 101, "é"):
+        assert branch_name(bad) is None, bad
+
+
+def test_the_release_rule_attributes_to_the_fixed_task() -> None:
+    rules = [{"head": "develop", "base": "main"}]
+    repository = parse(config_data(repositories=[_repo(releases=rules)])).repositories[0]
+    found = release_attribution(repository, 9, "develop", "main", True)
+    assert found == Attribution(FIXED, 9, "repository_task")
+    assert found is not None
+    assert found.release
+    assert not Attribution(PR_OWNER, 7).release
+    assert release_attribution(repository, 9, "develop", "main", False) is None
+    assert release_attribution(repository, 9, "feature", "main", True) is None
 
 
 # -- the checks of a repository --------------------------------------------------------------------------------------
