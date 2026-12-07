@@ -113,6 +113,12 @@ describe('a connection of the browser terminal', () => {
     await settle(30);
     expect([made.sockets, made.steps()]).toEqual([[], ['requesting']]);
     const socket = await made.terminal();
+    // a second grant of the device while the tunnel is being joined opens no second tunnel
+    const reads = made.t.client.of(`GET /v1/device-requests/${made.id()}`).length;
+    await made.respond({ step: 'terminal', key: b64uEncode(random(32)), host_key: lineOf(made.host.blob) });
+    await until(() => made.t.client.of(`GET /v1/device-requests/${made.id()}`).length > reads);
+    await settle(20);
+    expect(made.sockets).toHaveLength(1);
     const server = await made.pair(socket);
     await until(() => made.last().step === 'attached');
     expect(server.sizes).toEqual([[90, 20]]);
