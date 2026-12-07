@@ -125,9 +125,14 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   `runner.telegram_poll`, `runner.telegram_update`, `runner.telegram_out`, `runner.telegram_notice`;
   [05-runner.md](../spec/05-runner.md) §17.8) and reads the text at send time from the session's local event drafts;
   the runner tables hold no text.
-- The drafts are kept one hour after the hub took them. A longer pause of the device or the bridge loses the answers
-  of that time for Telegram – the web conversation is the record – but never silently: the chat gets one fixed text
-  per gap that some answers could not be delivered there and are in the web.
+- The drafts are kept one hour: the outbox deletes the items the hub acknowledged whose `created_at` is older than one
+  hour (`sync.outbox.prune`). A send that fails with `429`, `5xx`, a timeout or an unreachable Telegram stays pending
+  and is retried until its draft is gone; an answer whose draft is gone before it went out is lost for Telegram – the
+  web conversation is the record – but never silently for a chat that had a pending row: that row is marked failed and
+  the chat gets one fixed text per gap that some answers could not be delivered there and are in the web. Where no row
+  exists, no such text can be sent and the web conversation is the only record: answers written while the bot was
+  stopped (`token_revoked`, `mismatch`) and no row was created, and answers not yet sent when the main session moved
+  to another device or was replaced by a newer one.
 - Telegram bot chats are not end-to-end encrypted: Telegram's servers see every text of the chat. Before the first
   connection the web shows that notice in English and German and connects only after the user confirms it
   (`notice_confirmed_at`); after each new link the bot sends the notice once more into the chat.
@@ -141,7 +146,7 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
 - Telegram's answers: `429` pauses the bot for `retry_after`; `401` – state `token_revoked` (no polling, no sending
   until the record changes); `403` on a chat – that message `blocked` for that chat (counted); `400` on a send – that
   message failed for that chat; `409` (another consumer of the same token) – state `conflict` with backoff; `5xx` and
-  timeouts – backoff (`unreachable`), a message that still fails after 8 attempts is given up for that chat; a `getMe`
+  timeouts – backoff (`unreachable`), a message that cannot be sent stays pending until its draft is gone (§5); a `getMe`
   answer whose ID is not `bot_id` – state `mismatch`.
 - The device reports the state as metadata: `PUT /v1/device/telegram/{owner}` `{state, refused, blocked}` – only the
   device of the hosted orchestrator's newest main session; states `ok`, `token_revoked`, `conflict`, `unreachable`,

@@ -3253,17 +3253,23 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    (`session.output` with text; tool calls and tool results are other kinds and never mirrored) goes once to every
    linked chat, in order - the answers to web prompts and the texts the orchestrator writes by itself as well. A chat
    gets the messages written from its `linked_at` on. The text is read at send time from the session's local event
-   drafts (`sync.outbox`), which the outbox keeps one hour after the hub took them (`sync.outbox.RETAIN_S`);
+   drafts (`sync.outbox`). `sync.outbox.prune` deletes the items the hub acknowledged whose `created_at` is older than
+   one hour (`sync.outbox.RETAIN_S`), so a draft the hub took late can go as soon as it is acknowledged.
    `telegram_out` holds only the message ID, the chat, the state and how many parts went out (a part that went out is
-   never sent again), and its rows are dropped after 7 days. A message whose draft is gone before it went out - the
-   device or the bridge was down or paused longer than that hour - is not sent to Telegram (the web conversation stays
-   the record); the chat is never left without a word: it gets one fixed text per such gap that some answers could
-   not be delivered there and are in the web.
+   never sent again), and its rows are dropped after 7 days. A message whose draft is gone before it went out is not
+   sent to Telegram (the web conversation stays the record). A row of a chat that is not final (`pending`) whose
+   message is no longer among the drafts is marked `failed`, and that chat gets the fixed gap text once per gap: some
+   answers could not be delivered there and are in the web. Where no row exists, no gap text can be sent and the web
+   conversation is the only record: messages written while the bot was stopped (`token_revoked`, `mismatch`) and no
+   row was created, and messages not yet sent when the main session moved to another device or was replaced by a
+   newer one.
 5. Telegram's answers: `429` pauses the whole bot for `retry_after`; `401` → state `token_revoked`; `403` on a chat →
    that message `blocked` for that chat (counted `blocked`); `400` on a send → that message `failed` for that chat;
-   `409` on a poll (another consumer of the token) → state `conflict` with backoff; `5xx`, timeouts and answers of the
-   wrong form → backoff (`unreachable` on a poll), and a message that still fails after 8 attempts is `failed` for that
-   chat (its later messages wait behind it, so the order holds). A fixed text is sent once, best effort.
+   `409` on a poll (another consumer of the token) → state `conflict` with backoff; `5xx`, timeouts, an unreachable
+   Telegram and answers of the wrong form → backoff (`unreachable` on a poll). A send that fails with `429`, `5xx`, a
+   timeout or an unreachable Telegram stays `pending` and is retried with backoff until its draft is gone (item 4: then
+   `failed` with the gap text); its later messages for that chat wait behind it, so the order holds. A fixed text is
+   sent once, best effort.
 6. Status: `PUT /v1/device/telegram/{owner}` `{state, refused, blocked}` (`03-api.md` §6.1) when it changed since the
    last report and once after every start of the daemon, never while `unchecked` (the hub's own state until a device
    reports). A `403` retires the owner on this device (item 1); a `404` (no record at the hub) retires nothing.
@@ -3272,7 +3278,7 @@ The fixed texts (`telegram.texts`) are the only texts the platform itself sends 
 German, in one message, without personal data, a host name or an address: only text messages reach the orchestrator;
 the orchestrator is not running - open the page "Orchestrator" in the web client; the end-to-end notice; the message
 may not have arrived - check the conversation in the web client; the message was not delivered - send it again later;
-and the gap text of item 4. The runner tables hold IDs, offsets, states and counters, never a token or a text;
+and the gap text of item 4 - some answers could not be delivered here and are in the web client. The runner tables hold IDs, offsets, states and counters, never a token or a text;
 Telegram texts are ordinary task events with the task's retention. The bridge adds no right: the profile
 `orchestrator`, `relay_allowed` and `relay.SESSION_ALLOWED` are unchanged (ADR-706 §8).
 
