@@ -82,7 +82,9 @@ pool clones in flight (rate protection of one process).
 A new VM - workgroup VM or work, browser, test or later CI VM - of `need` = its memory plus its host share is admitted
 when all of these hold, checked in the device's one admission transaction (05 §3.8):
 
-1. **CPU**: the host's 1-minute load per core is within its bound (about 1-2 cores stay free). Amended 2026-12-03
+1. **CPU**: the host's 1-minute load per core is within its bound (about 1-2 cores stay free). *Changed by Release 44
+   (HOT-50, 05-runner.md §3.8): the admission judges by the cores really idle (`top`), less 1 core per VM that boots;
+   a session needs 1 idle core, a work, browser, test or CI VM that core above the host's reserve and 1 more.* Amended 2026-12-03
    (DFXswiss/agent#523): a work VM waiting in its queue is held back by the CPU only while another start of that
    queue boots (`Demand.booting`), so on a busy host the starts go one after the other at the host's pace instead of
    all waiting until the 1-minute average has fallen; workgroup VMs, CI VMs and the pool refill keep the hard bound.

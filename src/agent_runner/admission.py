@@ -321,14 +321,14 @@ class Admission:
         found.reason = known_reason(reason)
         await self.mirror()
 
-    async def started(self, kind: str, *, booked: float | None = None) -> None:
-        """A VM of `kind` boots: it holds `START_CORES` for `START_S` from now, and a prior `booting` of it (`booked`,
-        while room was given back, which may outlast `START_S`) is replaced: it counts once. A session's hold ends."""
-        self.unbook(booked)
-        self.booting()
+    async def started(self, kind: str, *, booked: bool = False) -> None:
+        """A VM of `kind` boots: it holds `START_CORES` for `START_S` from now (`booked`: the caller booked it with
+        `rebook` just before), its hold ends, and then it counts as admitted - a cancellation leaves no admission."""
+        if not booked:
+            self.booting()
+        await self.placed(kind)
         self.admitted.append((self.clock(), kind))
         self.refusals.pop(kind, None)
-        await self.placed(kind)
 
     async def placed(self, kind: str) -> None:
         """A request of `kind` for the task the current start names got its place without a new VM - a running VM,
@@ -351,6 +351,12 @@ class Admission:
         if at is not None:
             with contextlib.suppress(ValueError):  # it expired already (`starting`)
                 self.starts.remove(at)
+
+    def rebook(self, at: float) -> float:
+        """Book a booking of `booting` anew at the boot, so its `START_S` runs from now - giving room back under the
+        claim may outlast it (review 1 of 733aaeb3) - and it counts once. Returns the new booking for `unbook`."""
+        self.unbook(at)
+        return self.booting()
 
     def estimate_s(self, kind: str, place: int) -> tuple[float | None, int, float]:
         """How long the request at `place` (1: next) of `kind` will still wait if VMs of `kind` keep being admitted at

@@ -548,6 +548,27 @@ def test_a_cancelled_claim_gives_its_reservation_back(harness: Harness) -> None:
     assert harness.run(body) == (0, [])
 
 
+def test_a_claim_cancelled_while_its_start_ends_the_hold_leaves_no_core_and_no_admission(harness: Harness) -> None:
+    """Review 2 of 70b85912: a start cancelled while `Admission.started` ends the task's hold (its mirror write) gives
+    back the core booked at the boot, not only the claim's, and is not counted as admitted for the estimate."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+
+    async def body(manager: VmManager) -> tuple[int, list[float], int]:
+        admission = manager.env.admission
+        admitted = len(admission.admitted)
+
+        async def cancelled(_kind: str) -> None:
+            raise asyncio.CancelledError
+
+        admission.placed = cancelled  # type: ignore[method-assign,assignment]
+        with pytest.raises(asyncio.CancelledError):
+            await manager.ensure_vm(ORG, WG_A)
+        return manager.reserved, admission.starts, len(admission.admitted) - admitted
+
+    assert harness.run(body) == (0, [], 0)
+
+
 def test_the_boot_core_counts_from_the_boot_also_after_a_long_give_back(harness: Harness) -> None:
     """Review 1 of 733aaeb3: giving room back (a `limactl stop`, the wait for `room_lock`) can take longer than
     `START_S`. The core booked at the claim counts while room is given back, and the boot books it anew, so it still
