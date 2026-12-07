@@ -1371,6 +1371,28 @@ def test_the_bound_per_round_counts_the_marks_of_every_hub_process(moves: Moves)
     assert all(moves.mark(session).open for session in sessions)
 
 
+def test_sessions_that_keep_answering_busy_do_not_take_every_round(moves: Moves) -> None:
+    """Review 2 of #672 (L-1): `busy` between turns sets no cooldown and does not change a session's newest transition,
+    so with "longest unused first" alone the two longest unused tasks took both releases of every round and no other
+    task of the device was ever asked. The job asks in turn (`rebalance.candidates`): never asked first, then asked
+    longest ago, then longest unused - over three rounds every task is asked, and the third round asks the first two
+    again."""
+    sessions = []
+    for _index in range(4):
+        sessions.append(moves.task()[1])
+        moves.desk.hub.clock.advance(1)
+    asked: list[list[str]] = []
+    for _round in range(3):
+        moves.desk.online(moves.room, ROOM)
+        moves.make_short()
+        assert moves.run() == rebalance.REBALANCE_PER_ROUND
+        asked.append([session for session in sessions if moves.mark(session).open])
+        for session in asked[-1]:
+            moves.answer(session, "busy")
+        moves.desk.hub.clock.advance(rebalance.INTERVAL_SECONDS)
+    assert asked == [sessions[:2], sessions[2:], sessions[:2]]
+
+
 def test_a_follow_up_after_the_cooldown_goes_through_the_scheduler_without_a_move(moves: Moves) -> None:
     """ADR-631 section 4 with a time limit: the end of a released session that created no next session stays a
     pending move for one `MOVE_COOLDOWN`; a later follow-up is placed by the scheduler as today and writes no

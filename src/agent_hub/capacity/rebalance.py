@@ -2,10 +2,10 @@
 
 - **The job `capacity.rebalance`** (`run`, every `INTERVAL_SECONDS` in every hub process): it clears the marks nobody
   answered (`marks.expire`, also with the gate off), then, only behind the gate `AGENT_HUB_CAPACITY_MOVE`, takes the
-  newest main sessions of the open tasks on every short device (`room.is_short`), longest unused first (the hub time
-  of their newest transition), and asks at most `REBALANCE_PER_ROUND` of them per device and round (`consider`; the
-  marks requested for the device within the last `INTERVAL_SECONDS` are counted under the audit lock, so the bound
-  holds across hub processes, `requested_lately`):
+  newest main sessions of the open tasks on every short device (`room.is_short`) in turn - never asked first, then
+  asked longest ago, then longest unused (the hub time of their newest transition; `candidates`) -, and asks at most
+  `REBALANCE_PER_ROUND` of them per device and round (`consider`; the marks requested for the device within the last
+  `INTERVAL_SECONDS` are counted under the audit lock, so the bound holds across hub processes, `requested_lately`):
   - an `idle` or `suspended` one between its turns, unless its task moved within `marks.MOVE_COOLDOWN` (a move only,
     `task.moved_at`; never after `busy` or a timeout; a task with `move_after_turn` does not wait for it), is bound to
     its device or is busy (`marks.bound_to_device`, `marks.busy`);
@@ -76,14 +76,17 @@ def cooling(moved_at: datetime | None, now: datetime) -> bool:
 
 def candidates(connection: Connection, device_id: str) -> list[tuple[UUID, UUID]]:
     """`(task, session)` of the newest main sessions of the open tasks on the device that are between their turns or
-    working, without an open mark, longest unused first."""
+    working, without an open mark, in turn: never asked first, then asked longest ago (`release_requested_at`), then
+    longest unused. A session that answered `busy` or did not answer keeps its request time, so it goes to the end of
+    the order and the round asks the device's other sessions first (no session that keeps answering `busy` takes the
+    round's releases every time)."""
     return [
         (UUID(str(row[0])), UUID(str(row[1])))
         for row in connection.execute(
             "SELECT s.task_id, s.id FROM hub.session s JOIN hub.task t ON t.id = s.task_id WHERE s.device_id = %s"
             f" AND s.depth = 0 AND s.state IN ('idle', 'suspended', 'working') AND t.state <> 'closed' AND {_NEWEST}"
-            f" AND NOT {marks.OPEN_SQL} ORDER BY (SELECT max(x.received_at) FROM hub.session_transition x"
-            " WHERE x.session_id = s.id), s.id",
+            f" AND NOT {marks.OPEN_SQL} ORDER BY s.release_requested_at ASC NULLS FIRST,"
+            " (SELECT max(x.received_at) FROM hub.session_transition x WHERE x.session_id = s.id), s.id",
             (device_id,),
         ).fetchall()
     ]

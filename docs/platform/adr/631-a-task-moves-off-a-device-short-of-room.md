@@ -666,3 +666,7 @@ open, it is recorded here; the sections above stay as accepted.
    - After the device answered `busy` to a cut, the job does not ask for a cut of that turn again: the task moves
      right after the turn (section 6 step 5), and no further request holds its prompts, refuses its operations or
      uses one of the round's releases.
+   - The job asks the sessions of a short device in turn (section 4): never asked first, then the one asked longest
+     ago, and only then the longest unused. An answer `busy` between turns (or no answer) sets no cooldown, but the
+     session goes to the end of that order, so two sessions that keep answering `busy` never take both releases of
+     every round while another session of the device is never asked.
