@@ -6,6 +6,7 @@ does not fit the request is not taken."""
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from typing import Any
 
 from agent_runner.crypto.ids import uuid7
@@ -20,6 +21,15 @@ NO_BREAK_SPACE = chr(0xA0)
 
 def route(device: str) -> tuple[str, str]:
     return ("PUT", f"/v1/platform/devices/{device}/pause")
+
+
+def answering(answer: Any) -> Callable[[Any, Any], tuple[int, Any]]:
+    """A hook of the fake hub that answers 200 with `answer`."""
+
+    def hook(body: Any, request: Any) -> tuple[int, Any]:
+        return 200, answer
+
+    return hook
 
 
 def test_pause_and_resume(tool: Tool, hub: HubFake, account: User) -> None:
@@ -78,7 +88,7 @@ def test_the_hub_refuses_and_wrong_answers_are_not_taken(tool: Tool, hub: HubFak
         {"device_id": device, "changed": True, "pause": None},  # a close that left it open
         {"device_id": device, "changed": True, "pause": "closed"},  # no object
     ):
-        hub.hooks[route(device)] = lambda body, request, wrong=wrong: (200, wrong)
+        hub.hooks[route(device)] = answering(wrong)
         assert tool.run("device", "pause", "--device", device, "--reason", REASON)[1]["reason"] == "response_invalid"
     hub.hooks[route(device)] = lambda body, request: (200, {"device_id": device, "changed": True, "pause": pause})
     assert tool.run("device", "resume", "--device", device)[1]["reason"] == "response_invalid"  # still closed

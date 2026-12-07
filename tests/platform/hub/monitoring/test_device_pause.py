@@ -204,7 +204,8 @@ def test_a_closed_device_is_no_target_of_a_move(watch: Watch) -> None:
         row = sweep._task(connection, UUID(task))
         assert row is not None
         placed = sweep.target(connection, row, failed, desk.hub.clock(), 30)
-    assert placed is not None and placed.device_id == other.id
+    assert placed is not None
+    assert placed.device_id == other.id
 
 
 def test_a_closed_device_cannot_be_chosen_and_a_stored_choice_waits(watch: Watch) -> None:
