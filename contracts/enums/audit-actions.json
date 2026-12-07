@@ -1260,6 +1260,10 @@
     {
       "action": "read.device.personal_rules",
       "group": "read"
+    },
+    {
+      "action": "cloudflare.pages",
+      "group": "runner"
     }
   ]
 }

@@ -17,8 +17,8 @@ access is `write` when the user may write the task (`task:write`, a support `wri
 else `read`. Both ends learn session and access in their pairing message, `{"type":"paired","session","access"}`; the
 device checks that it names the session of its request and attaches read-only for `read`. Anything else is closed with
 a policy violation before anything is relayed: an unknown or ended request, another user's, another kind, a follow-up,
-a session that is unknown, ended, on another device or a subagent's (only the task's main session is the window's), or
-a task the user may not read.
+a session that is unknown, ended or on another device, or a task the user may not read. Every session of a task can be
+attached, a subagent's as well as the main session (KONZEPT E-56, change of 2026-12-04): its rights are its task's.
 
 The right is not only checked when the client end joins: every `RECHECK_SECONDS` the hub checks it again, and when the
 user may no longer read the task, or the access is no longer the one granted (a writer who lost `task:write`, a
@@ -67,15 +67,13 @@ def client_side(
     if row.user_id != user or session_id is None:
         raise HubError("not_found")
     found = connection.execute(
-        "SELECT s.device_id, s.state, t.wg_id, s.depth FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
-        " WHERE s.id = %s",
+        "SELECT s.device_id, s.state, t.wg_id FROM hub.session s JOIN hub.task t ON t.id = s.task_id WHERE s.id = %s",
         (session_id,),
     ).fetchone()
     if found is None:
         raise HubError("not_found")
-    device, state, wg, depth = found
-    if depth != 0:  # the window is the main session's pane (KONZEPT E-56), never a subagent's
-        raise HubError("not_found")
+    device, state, wg = found
+    # every session of the task, a subagent's as well as the main session (KONZEPT E-56, change of 2026-12-04)
     if device != row.device_id or state in FINAL or not rights.can(connection, user, rights.TASK_READ, wg_id=wg):
         raise HubError("not_found")
     writes = rights.can(connection, user, rights.TASK_WRITE, wg_id=wg, support_write=True)

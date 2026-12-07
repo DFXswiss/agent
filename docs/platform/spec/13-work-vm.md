@@ -333,8 +333,9 @@ The runner runs every command over Lima's SSH (vsock) as `sudo /usr/local/sbin/w
 - `kill ID SIGNAL`, `list`, `version`.
 - `apply ROOT` (a push tar on stdin; files get the member's mode) and `pack ROOT` (a pack tar of `/workspace/ROOT`
   on stdout, its listing `{files, excluded, executable}`, files `0755` when their owner execute bit is set, else
-  `0644`; HOT-62): the mirror of `workvm_sync` (§3, formats in `agent_runner.workvm.sync`).
-- `memory ID` (JOB-TIMELINE, ADR-059 addendum 8): `_run` starts a sampler beside the command that writes, every
+  `0644`; HOT-62): the mirror of `workvm_sync` (§3, formats in `agent_runner.workvm.sync`). A refusal ends with exit
+  code 2; `pack` beyond its entries or bytes with exit code 3 (`jobs.PACK_TOO_LARGE`, helper version 3, ADR-524).
+- `memory ID` (helper version 4) (JOB-TIMELINE, ADR-059 addendum 8): `_run` starts a sampler beside the command that writes, every
   `MEMORY_INTERVAL` = 5 s from the start of the command to its end, one JSON line to `/var/lib/workvm/jobs/ID/
   memory.jsonl`: the job's cgroup `memory.current` and `cpu.stat usage_usec`, the VM's `MemAvailable` and its memory
   PSI `some`/`full` avg10 (percent 0..100); a slot it could not take in time is written as missing, never filled in; at the end a last
@@ -433,8 +434,14 @@ state file while it waits and asks systemd once, for its answer.
   session, the end of its task, test run, login or CI job, a failed start or resize, a start that makes room). An
   instance a deletion leaves on the volume meanwhile is deleted by the sweep as an orphan once the volume is back.
   One look at a time mounts (a lock: waiting starts and the daemon round never mount twice); a failed mount is logged
-  once per absence, and a start waits up to 90 s for it before it answers `workvm_unavailable` with a sentence that
-  names the volume (log `runner.workvm unavailable cause=volume`).
+  once per absence, and a start - also the resume of a stopped VM - waits up to 90 s for it before it answers
+  `workvm_unavailable` with a sentence that names the volume (log `runner.workvm unavailable cause=volume`); a tool
+  call does not wait and gets that sentence at once (the resume of a stopped VM in a tool call: the tool error
+  `unavailable`, "The stopped work VM could not start yet: " and that sentence). A stopped VM stays stopped with its
+  disk meanwhile: its resume
+  gives no pool entry's slot back while the volume is away, and a start of it that finds no instance deletes it only
+  when a fresh look finds the volume in place and its slot listed again lacks the instance (`instance_gone`; else
+  `deletion_held step=resume`, the VM stopped again).
   `doctor` fails `workvm_volume` `missing`/`not_mounted`/`unreadable` (warn `fstab_missing` while the entry for this
   volume's UUID is not the only one for the path); `workvm status` prints `runner.workvm.volume name=AgentWorkVM
   mountpoint=<where it hangs|-> ok=yes|no`.
@@ -639,10 +646,17 @@ machine-id at first boot (cloud-init new instance-id).
   reconcile step `workvm` stops every running work VM of an organization whose credit is used up (reason
   `credit_exhausted`; not while the volume of the slot homes is away, §6.1). A stopped VM holds no slot, no RAM and costs no runtime; the next call or `workvm.request` of
   the session starts it again (state `created` again; without credit: `credit_exhausted` / `unavailable`) through the
-  queue, in its own slot once that slot is free and its RAM fits; a VM that does not start is deleted (`failed`) and a
-  new one obtained - unless Lima's start failed for a reason of a busy device (its host agent came up too late or
-  ended during the start, already tried three times by `Lima.start`): then the VM stays stopped with its disk and the
-  call or request is answered `upstream_error` (retryable) with that reason, up to three times in a row (HOT-42). It
+  queue, in its own slot once that slot is free and its RAM fits. Before the queue it waits for the volume of the slot
+  homes as a new start does (a `workvm.request` up to 90 s, a call not), and the VM stays stopped: a `workvm.request`
+  is answered `workvm_unavailable` with the volume's sentence, a call the tool error `unavailable` with "The stopped
+  work VM could not start yet: " and that sentence (§6.1). A VM that does not start is deleted (`failed`) and a new one obtained -
+  unless Lima's start failed for a reason of a busy device (its host agent came up too late or ended during the start,
+  already tried three times by `Lima.start`): then the VM stays stopped with its disk and the call or request is
+  answered `upstream_error` (retryable) with that reason, up to three times in a row (HOT-42); and unless Lima found
+  no instance while a fresh look does not find the volume in place, a look fails, or its slot listed again still
+  names the instance (`instance_gone`, §6.1): then the VM stays stopped with its disk, the log says
+  `deletion_held step=resume`, and a `workvm.request` is answered `workvm_unavailable` with the volume's sentence, a
+  call the tool error `unavailable` with "The stopped work VM could not start yet: " and that sentence. It
   is deleted after `WORKVM_KEEP_STOPPED_SECONDS` stopped. The runner runs at most one `limactl start` per CPU of
   the host at once (workgroup and work VMs; the platform device: 36), no fixed number; a failed start counts in
   `agent_runner_workvm_start_failures_total` (alert `agent-runner-vm-start-failed`).

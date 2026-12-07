@@ -88,6 +88,7 @@ OUTBOX_AUDIT_ACTIONS = (
     "session.continued",
     "ci.job",
     "session.pr_missing",
+    "cloudflare.pages",
 )
 """A copy of `contracts/enums/outbox-audit-actions.json` (a test compares them)."""
 OPERATION_ERROR_CODES = (
@@ -938,6 +939,26 @@ class DfxRead(Strict):
     result: Literal["ok", "params_invalid", "limit_exceeded", "switched_off", "upstream_error", "timeout"]
 
 
+_PAGES_ID = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")]
+
+
+class CloudflarePages(Strict):
+    """`cloudflare.pages` (ADR-524 section 6): a session deployed to Cloudflare Pages or rolled production back with
+    the task owner's token - project, commit, deployments, digest, smoke test and outcome; never the token or the
+    account."""
+
+    operation_id: Uuid7
+    owner_id: Uuid7
+    kind: Literal["deploy", "rollback"]
+    project: Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9-]{0,57}$")]
+    commit_hash: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{40}$")] | None
+    deployment_id: _PAGES_ID | None
+    previous_deployment_id: _PAGES_ID | None
+    digest: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")] | None
+    smoke: Literal["ok", "failed"] | None
+    result: Literal["ok", "params_invalid", "not_found", "upstream_error", "timeout", "workvm_unavailable"]
+
+
 class Continued(Strict):
     """`session.continued` (HOT-28): the runner continued an interrupted turn itself; the person of that turn."""
 
@@ -987,6 +1008,7 @@ AUDIT_DETAILS: dict[str, type[Strict]] = {
     "session.prompt_withdrawn": NoDetail,
     "mail.read": MailRead,
     "dfx.read": DfxRead,
+    "cloudflare.pages": CloudflarePages,
     "session.continued": Continued,
     "ci.job": CiJob,
     "session.pr_missing": PrMissing,
@@ -1035,6 +1057,7 @@ class AuditBody(Strict):
         "session.continued",
         "ci.job",
         "session.pr_missing",
+        "cloudflare.pages",
     ]
     result: Literal["ok", "denied", "rejected", "duplicate", "failed"]
     task_id: Uuid7 | None = None

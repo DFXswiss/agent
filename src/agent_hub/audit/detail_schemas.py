@@ -355,6 +355,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "dfx_debug",
                         "personal_rules",
                         "kas",
+                        "cloudflare_pages",
                     ],
                 }
             ],
@@ -379,6 +380,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "dfx_debug",
                         "personal_rules",
                         "kas",
+                        "cloudflare_pages",
                     ],
                 }
             ],
@@ -550,6 +552,47 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ],
         },
         "required": ["operation_id", "owner_id", "table", "filter", "rows", "result"],
+    },
+    "cloudflare.pages": {
+        "properties": {
+            "operation_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "owner_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "kind": [{"type": "string", "enum": ["deploy", "rollback"]}],
+            "project": [{"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,57}$"}],
+            "commit_hash": [{"type": "string", "pattern": "^[0-9a-f]{40}$"}, {"type": "null"}],
+            "deployment_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+            "previous_deployment_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+            "digest": [{"type": "string", "pattern": "^[0-9a-f]{64}$"}, {"type": "null"}],
+            "smoke": [{"type": "string", "enum": ["ok", "failed"]}, {"type": "null"}],
+            "result": [
+                {
+                    "type": "string",
+                    "enum": ["ok", "params_invalid", "not_found", "upstream_error", "timeout", "workvm_unavailable"],
+                }
+            ],
+        },
+        "required": [
+            "operation_id",
+            "owner_id",
+            "kind",
+            "project",
+            "commit_hash",
+            "deployment_id",
+            "previous_deployment_id",
+            "digest",
+            "smoke",
+            "result",
+        ],
     },
     "event.append": {
         "properties": {

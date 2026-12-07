@@ -450,6 +450,22 @@ stopped the session. Refusals in a row for the same prompts (sessions refused be
 (`capacity_exhausted`) and is not placed before `AGENT_HUB_REFUSAL_HOLD_SECONDS` (default 60, `session.not_before`)
 – the task never fails for want of capacity (ADR-075 §7). The attempt resumes from the last session that
 ran, on whichever device (§4.6.3; a refused session never ran an agent).
+**A device over its capacity** (ADR-626 and its addendum of 2026-12-07): the order above puts a device over its CPU
+bound (with its starts in flight) or short of memory after every usable device that is not, at every level - a running
+VM of the workgroup does not make it win; only the last resort, a device whose work starts wait and a device catching
+up rank after it - on every path that places a main session (a new task, a follow-up after a stop, an attempt after a
+refusal, re-scheduling, a failover). Its runner refuses a new main session with
+`capacity_exhausted` while the host is over its CPU bound or less than a tenth of its RAM above the reserve is really
+free, also into a running VM with room (`05-runner.md` §3.3), so the hub's lag of a heartbeat places the attempt
+elsewhere as above. When every candidate is over its capacity the hub still places the session (the least over first);
+the attempt right after a refusal that it sends back to the refusing device is the last resort and is admitted there
+(`vm.host_last_resort`), also for a chosen device: the runner reads the refusal from its store and ties it to the
+attempt by the session's `resume_from` (no session of the task ran in between), so each device refuses a task at most
+once in a row however long the attempts are held back, and an old refusal lets no later session through - except when
+the hub names no `resume_from` because the previous main session had not ended when the new one was created (a
+failover successor): then an older refusal of the task on that device admits it once (ADR-626 addendum of
+2026-12-07). A running session, a follow-up to a live session, a resume on its own VM and a subagent are not refused
+for it.
 Capacity warning: the device carries `capacity_low:true` in all device lists (UI badge) when its CPU or its memory is
 short by the runner's own rule (`contracts/changes/DEVICE-CPU.md`): the CPU load over the admission's bound
 (`cpu_load_pct > cpu_load_max_pct`) or less than 10 % of the RAM above the reserve free for a new VM once the work VMs
@@ -791,8 +807,8 @@ device for the person's terminal on the session's tmux pane; its tunnel joins th
 `GET /v1/sessions/{session}/terminal/{request}` and the device's `GET /v1/device/terminal/{request}` (§6.1) the same
 way, with the audit rows `terminal.connect {session_id, access}` and `terminal.close {reason, seconds, bytes}`. It
 carries one SSH connection from the person's `ssh` to an `sshd` the device starts in the session's VM for it; the hub
-decides the access, the device attaches read-only for `read`. Only a task's main session is attached (a subagent's
-session is refused like an unknown one). The hub checks the person's right again every minute while the tunnel is
+decides the access, the device attaches read-only for `read`. Every session of a task can be attached, a subagent's
+as well as the main session (KONZEPT E-56, change of 2026-12-04): the rights are its task's. The hub checks the person's right again every minute while the tunnel is
 open and closes it when the right or the access changed, or when the check itself fails. Such a request expires after
 12 hours (a window connects again by itself). A file the person drags or pastes into the window is uploaded as a
 prompt attachment of the task's workgroup (§4.6, `task:write`) and named in a follow-up `{session, files}` of the
@@ -1421,6 +1437,8 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
 | `person.request` | `{person,title,text,urgency?}` | `person` a user ID, title 1–120 chars single line, text 1–4000 chars; main sessions only (as `human.question`); the registration carries `person_request` `{task_id,assignee_id,urgency?,meta_event}` (the task's `task.meta` sealed by the device); the hub refuses `params_invalid` without it, for the session's own person or for anybody who is no active member or does not read the workgroup (ADR-351) | – | – | `{task_id}` – the hub captured the task for the person when it accepted (`request_task_id`); the person is notified, each answer on its whiteboard and its close ping the session (`whiteboard.entry`, level `task`, `ref` = entry or task) |
 | `mail.find` (KOR-74, ADR-099 §4) | `{mailbox, from?, subject?, since?, until?, folder?, limit?, body?, id?, wait_seconds?}` | `mailbox` the name or ID of a mailbox released to the session's workgroup; `from`/`subject` 1–200 printable ASCII without `"` and `\`; `folder` `inbox`/`spam`/`all` (default); `limit` 1–20 (5); `id` `<folder>:<uid>`; `wait_seconds` 0–300 (0) | – | – | `{mailbox:{id,name,email}, messages:[{id,folder,from,to,subject,date,size,text?,links?,text_truncated?}], waited_seconds, timed_out}` – executed by the device over IMAP without a VM; waits for a matching mail that arrived at or after `since` (default two minutes before the request); `not_found` names the released mailboxes; read only |
 | `dfx.debug` (DBG-01, ADR-110 §4) | `{table, select, where?, groupBy?, orderBy?, limit, offset?}` | the DTO of the DFX API's `POST /support/debug`: `table` `^[a-z_][a-z0-9_]{0,63}$`; `select` 1–100 items (`column`, `jsonb` with `jsonbPath`, `aggregate`); `where` a tree of `leaf`/`and`/`or`/`not` (depth ≤ 5, ≤ 50 leaves); `groupBy`/`orderBy` ≤ 20; `limit` 1–10000; `offset` 0–1000000; only the task owner's own instructions, with the owner's `dfx_debug` sign-in released to the session's workgroup | – | – | `{table, keys, rows, rows_total, truncated}` – executed by the device without a VM, read only (no `poll`); refusals of the endpoint as `params_invalid`, `limit_exceeded`, `upstream_error` |
+| `cloudflare.pages_deploy` (CFP-01, ADR-524 §4) | `{project, branch, commit_hash, commit_message, dir, functions?, digest?, smoke_path?}` | `project` a Pages project name on the token owner's list; `branch` `^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$`; `commit_hash` 40 hex; `commit_message` 1–2000 chars; `dir`, `functions` relative paths below `/workspace` of the session's work VM (no `.`, `..` or `.git` segment), `smoke_path` a file of `dir`, relative to it; `digest` 64 hex; only the task owner's own instructions, with the owner's `cloudflare_pages` token released to the session's workgroup; class `merge` | – (idempotency key only) | – | `{project, branch, environment, deployment_id, url, address, previous_deployment_id, files, uploaded, bytes, digest, functions, smoke:{url, ok, status, attempts, probe, matched}}` – the device packs `dir` (and `functions`, the output of `wrangler pages functions build --outfile`) from the VM, refuses incomplete packs and wrangler configurations (`params_invalid`), uploads with Cloudflare's Direct Upload, waits for the stage `deploy` and smoke-tests the real address; retryable only before the create request left the device (or when its connection was never made, or for a `429`); a lost answer, a successful answer without a readable deployment and a runner that stopped during the operation (`timeout`, not retryable) say to check the project's deployments first |
+| `cloudflare.pages_rollback` (CFP-01, ADR-524 §5) | `{project, deployment_id}` | `project` as above; `deployment_id` a Cloudflare deployment ID; the same access as the deploy; class `merge` | – (idempotency key only) | – | `{project, deployment_id, previous_deployment_id, url, address, smoke}` – `POST …/deployments/{id}/rollback`; an unknown deployment ⇒ `not_found`; retryable by the same rule as the deploy, for the rollback request |
 | `mac.request` / `mac.release` (ADR-325) | `{purpose, duration_minutes?, scope?}` / `{scope?}` | purpose 1–500, duration 15–10080 minutes (default 240), scope `task`/`session` (a subagent always `session`) | – | – | `{mac_id, state, scope, box, model, chip, cpus, memory_gib, disk_gib, account, until, created, ready_ms}` / `{released, mac_id?}`; without a free box the request waits (`pending`, `mac.state` `waiting`), no box in the stock ⇒ `workvm_unavailable` (17-dedicated-mac.md §2) |
 
 GitHub answers of the issue and list types (KOR-25): `401` → `github_not_connected`; `404` → `not_found`; `410`

@@ -18,7 +18,7 @@ from typing import Any
 
 from agent_runner.sessions.records import LocalSession
 from agent_runner.store.pool import open_pool
-from agent_runner.vm.lima import Instance, LimaError
+from agent_runner.vm.lima import Instance, LimaError, LimaNotFound
 from agent_runner.workvm import browser_helper, jobs, sync
 from agent_runner.workvm.jobs import ShellResult
 from agent_runner.workvm.manager import Deps, Settings, WorkVms
@@ -143,6 +143,8 @@ class FakeLima:
 
     def start(self, name: str, **_: Any) -> None:
         self._check("start")
+        if name not in self.world.instances:  # as `Lima._require`: also an instance out of sight (`unmount`)
+            raise LimaNotFound("start")
         self.world.instances[name] = "Running"
 
     def stop(self, name: str) -> None:

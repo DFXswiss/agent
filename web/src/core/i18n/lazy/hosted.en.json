@@ -10,8 +10,6 @@
   "created": "Created {time}",
   "device": "Device: {device}",
   "device.none": "Device: not assigned yet",
-  "last-used": "Last used {time}",
-  "never-used": "Not used yet",
   "state.scheduling": "Waiting for a device",
   "state.starting": "Starting",
   "state.working": "Working",
