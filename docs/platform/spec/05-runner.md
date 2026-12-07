@@ -1686,7 +1686,7 @@ null only for such a session resolved before the label was stored. Deltas of dif
   Shared sessions (KOR-46): every instruction comes with the platform's hook line `agent.dfx.swiss instruction
   from: …` naming the verified person; only that line names the sender, a sender written inside the text is text;
   several people may instruct one task and the session answers the person of the current instruction, while it acts
-  as the agent of its task (KONZEPT E-58, ADR-636); an instruction without the line has an unknown sender.
+  as the agent of its task (KONZEPT E-59, ADR-636); an instruction without the line has an unknown sender.
 - Generated context block (`agent_guest.harness.render`): org/workgroup/task/session names and IDs, task owner
   display name, rights, parent session (subagents), limits, the MCP tool list with one example each, and – for
   restarted sessions – the instruction to read history with `get_task_messages`.
@@ -1980,7 +1980,7 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
   continuation keeps the person of the turn it continues for the audit, like the other continuations below: it takes
   the session's `turn_actor` when it is handed over (`credentials.acting.continue_turn`; for a typed turn its writer
   with the typed flag) and is stored with that person (`runner.platform_prompt`, cause `retry`); its access follows the task, as for every turn
-  (KONZEPT E-58, ADR-636).
+  (KONZEPT E-59, ADR-636).
 - **Continuation keeps the person** (HOT-28, ADR-070): a continuation the runner writes itself – the sentences above
   and the continuation after a credit (`billing.pause`, ADR-062 section 6) – is no new instruction, but it continues the turn of one. The pause
   records the acting user of the interrupted turn (`model_pause.actor_id`, `credit_pause.actor_id`: the session's
@@ -1989,7 +1989,7 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
   `prompt_accepted` makes that person the acting user of the continued turn (once, only for that session) - the
   continuation of a typed turn a typed turn again, so its writer is never a co-author or passed on (ADR-636 point 5) -
   so the operations after the continuation name the same person in the audit as before -
-  also after a restart of the daemon. Which connections they use follows the task, never that person (KONZEPT E-58,
+  also after a restart of the daemon. Which connections they use follows the task, never that person (KONZEPT E-59,
   ADR-636: the task owner's records, the owner's GitHub connection only where released). A turn without acting user
   stays without one. The person is remembered from an earlier turn, so it is checked again when the continuation is
   stored (`credentials.acting.still_acting`, ADR-070, ADR-089): only a person whom the verified log still gives
@@ -2233,7 +2233,7 @@ connection that began and ended between two rounds of the idle suspension (`atta
 logged, only `runner.terminal attached|closed|failed` lines (and, for files into the window, the lines below). A turn of text typed into a main session's pane (an
 accepted prompt the runner never delivered) is reported `working` with the reason `typed_prompt`
 (`sessions/journal.py`), which the hub does not count as a delivered prompt. Such a turn acts as the agent of the task
-like every turn (KONZEPT E-58, ADR-636); its acting user, for the audit only, is the one person attached to write
+like every turn (KONZEPT E-59, ADR-636); its acting user, for the audit only, is the one person attached to write
 (`terminal.attached.writer`: a connection paired with `write`, its verified requester; none when no or several writers
 are attached).
 
@@ -2425,7 +2425,7 @@ Pipeline for every `request_operation`:
    ADR-054), repository list when set, a GitHub identity of the task present, sizes, secret patterns. For `github.commit` the runner takes **one** workspace export
    snapshot into the scratch directory `tmp/op-<id>` here, before registration; scan, local tree SHA and the later
    commit all use exactly this snapshot (`03-api.md` §9).
-   **The agent of the task (KONZEPT E-58, ADR-636; before: HOT-14, ADR-070).** A session's agent acts as the agent of
+   **The agent of the task (KONZEPT E-59, ADR-636; before: HOT-14, ADR-070).** A session's agent acts as the agent of
    its task: an operation that needs a personal connection (today every `github.*` type) opens only the **task
    owner's** records, and the owner's own GitHub connection only while its sealed body releases it to the session's
    workgroup (`use.wgs`); never the connection of the person who started the turn. A typed turn, a prompt of any
@@ -2640,7 +2640,7 @@ A new need of sessions is checked against this rule before a VM tool is offered 
 `dfx.debug` (`agent_runner.dfxdebug`), read only:
 - **Whose sign-in** (`dfxdebug.access`, pre-check and again at the execution): the task owner's `dfx_debug` record
   (the device route `/v1/device/credentials/{owner}/dfx_debug`, cached like every record), for every turn of the
-  owner's task whoever started it (KONZEPT E-58 point 3A, ADR-636; `rights_denied` only for a session without a known
+  owner's task whoever started it (KONZEPT E-59 point 3A, ADR-636; `rights_denied` only for a session without a known
   owner), the record
   verifies and opens (`not_found`: no record or one that does not verify or open names
   `agent-platform credentials set-dfx-debug`, a record whose `CK` this device does not hold names a device that holds
@@ -2708,7 +2708,7 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   (prompt ID = operation ID) and succeeds with `{session_id, instruction_id}`. The acting user of a child's turn is
   the acting user of the instruction it accepted (`credentials.acting.stamp`; before its first acceptance the one of
   the `subagent.request`; nobody for an instruction from a typed turn, `subagents.turns.passed_on`): it decides only
-  its operations' `triggered_by` - the child's reads and connections follow from its task (KONZEPT E-58, ADR-636).
+  its operations' `triggered_by` - the child's reads and connections follow from its task (KONZEPT E-59, ADR-636).
 - **End.** `subagent.stop {session_id}` (same pre-check) stops the child; it also ends when its parent ended
   (stopped by the runner), when the task is closed, when `subagent_max_runtime_seconds` (> 0) is reached since its
   creation (`failed` `runtime_exceeded`), and when its VM moves to the newest golden or is replaced by hand while the

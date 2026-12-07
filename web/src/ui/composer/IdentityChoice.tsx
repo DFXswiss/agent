@@ -5,7 +5,7 @@
 // line says that GitHub actions always use the person's own account. With a company account chosen a line says what
 // that means: the company account commits and opens the pull request, the person is named as co-author (when the
 // person has an own GitHub account). On an existing task (`owner`) the own accounts offered are the task owner's: a
-// task acts with its owner's records (KONZEPT E-58, ADR-636), so another writer sees "Automatic" and the company
+// task acts with its owner's records (KONZEPT E-59, ADR-636), so another writer sees "Automatic" and the company
 // accounts only.
 import { useId } from 'react';
 import { usableIdentities } from '../../core/github/identities';

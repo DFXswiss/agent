@@ -7,7 +7,7 @@
 
 1. **Checks** (`_check`): workgroup settings of the latest verified `settings.workgroup` event (defaults otherwise),
    whether a GitHub identity may be available for the task (`github.identity.available`, KOR-47; the task owner's
-   records, `credentials.acting.identity_user`, KONZEPT E-58: the agent acts as the agent of its task, whoever started
+   records, `credentials.acting.identity_user`, KONZEPT E-59: the agent acts as the agent of its task, whoever started
    the turn), the task's commits, then the formal checks (`checks.check`), the type enabled on this device (an
    executor, and a pre-check for `extensions.NEEDS_PRECHECK`, else `unknown_type`), the type's pre-check
    (`extensions.PRECHECKS`; any error other than `CheckFailed` is `upstream_error`, except `github.app.NotInstalled` -

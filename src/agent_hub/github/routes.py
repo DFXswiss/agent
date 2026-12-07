@@ -32,7 +32,7 @@ each changed or deleted one; a read of one record leaves the notice, which may s
 
 The task choice (`PUT /v1/tasks/{task}/github-identity`, also `github_identity` of `POST /v1/tasks`) must be usable
 by the task owner - for `POST /v1/tasks` the caller, who becomes it; a writer who is not the owner chooses among the
-owner's identities, because the task acts with them (KONZEPT E-58, ADR-636) - (`403 identity_forbidden`) and passes
+owner's identities, because the task acts with them (KONZEPT E-59, ADR-636) - (`403 identity_forbidden`) and passes
 the feature gate unless it is cleared; it appends `task.github_identity`, sends the `task` frame and the hint
 `reconcile {}` to the devices of the task's live sessions. A changed default or enablement sends `reconcile {}` to the
 reader devices of the organization. After a committed record change the noticed devices get `credentials {owner_id}`,
@@ -307,7 +307,7 @@ def set_task_identity(
     task = task_for_write(connection, user, task_id)
     effects = Effects()
     if identity is not None:
-        # the task acts with its owner's records (KONZEPT E-58, ADR-636), whoever of its writers chooses
+        # the task acts with its owner's records (KONZEPT E-59, ADR-636), whoever of its writers chooses
         identities.require_usable(connection, identity, task.owner_id, org_id=task.org_id, wg_id=task.wg_id)
         identities.require_feature(connection, task.org_id, root_key)
     current = connection.execute("SELECT github_identity FROM hub.task WHERE id = %s", (task.id,)).fetchone()

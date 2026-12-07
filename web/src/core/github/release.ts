@@ -1,4 +1,4 @@
-// The release of the user's own GitHub connection to workgroups (KONZEPT E-58 point 1B, ADR-636; twin of the agent
+// The release of the user's own GitHub connection to workgroups (KONZEPT E-59 point 1B, ADR-636; twin of the agent
 // tool's `agent-platform credentials release-github`). The agent of a task acts with the task owner's own connection
 // only in the workgroups the owner released it to, like a mailbox (ADR-099 section 3); nothing released = it acts for
 // no task, and only company accounts enabled for the workgroup or the operator's account act there.

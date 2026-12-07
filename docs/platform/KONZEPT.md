@@ -1337,7 +1337,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   ein tippbares Terminal im Browser, Tasten wie Esc, Umschalt+Tab oder Pfeiltasten und Slash-Befehle sind jetzt
   erlaubt, entstehen aber erst, wenn der Auftraggeber sie beauftragt. Unberührt bleiben, weil sie eigene Regeln sind:
   wer in einen Task schreiben darf (Rechte), der signierte Nachweis, wer was über die Plattform geschrieben hat
-  (Prompts bleiben signierte Ereignisse; geändert durch [E-58](#e-58): ein getippter Turn handelt wie jeder Turn als
+  (Prompts bleiben signierte Ereignisse; geändert durch [E-59](#e-59): ein getippter Turn handelt wie jeder Turn als
   Agent des Tasks, die tippende Person wird nur im Audit genannt),
   die Verschlüsselung gegenüber dem Hub und [E-46](#e-46) (nur Text: nichts von Bildschirm, Terminal oder Video wird
   aufgezeichnet oder gespeichert; die Live-Übertragung des Fensters von [E-56](#e-56) ist nach der Klarstellung vom
@@ -1623,13 +1623,13 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   dem `ssh` der Person und dem `sshd` der VM hin und her; gespeichert, aufgezeichnet oder protokolliert wird davon
   nichts (kein `pipe-pane`, kein Abgreifen der Verbindung durch die Plattform, nichts in Gast, Runner, Hub, Checkpoints, Sicherungen oder Web; zum Fenster auf dem Rechner der Person siehe den Nachtrag vom 2026-12-04), die
   Session wird weiter in Textform protokolliert. Folgt [E-52](#e-52) (Tippen ins Terminal ist erlaubt; der getippte
-  Turn handelt seit [E-58](#e-58) als Agent des Tasks) und [E-49](#e-49) (das Fenster ist das Agentenwerkzeug der Person: was die Person darf,
+  Turn handelt seit [E-59](#e-59) als Agent des Tasks) und [E-49](#e-49) (das Fenster ist das Agentenwerkzeug der Person: was die Person darf,
   darf es), [E-50](#e-50) (die Schlüssel einer Verbindung entstehen für sie und vergehen mit ihr; nichts liegt nur auf
   einem Gerät) und [§10](#k-10) (die Person bekommt keine Shell in der VM, nur die Pane von Claude Code).
 - **Umsetzung:** gebaut – [ADR-544](adr/544-window-ssh-tmux-attach.md): Gerätanfrage `terminal.attach`, der Tunnel
   des Hubs (das Relais der VNC-Tunnel von [ADR-106](adr/106-vnc-when-a-human-is-needed.md)), je Verbindung ein
   `sshd -i` in der VM mit erzwungenem `tmux attach`, `window new` mit einer Hauptsession ohne ersten Prompt.
-  **Geändert durch [E-58](#e-58):** ein getippter Turn handelt nicht mehr für niemanden, sondern wie jeder Turn als
+  **Geändert durch [E-59](#e-59):** ein getippter Turn handelt nicht mehr für niemanden, sondern wie jeder Turn als
   Agent des Tasks.
 - **Nachtrag 2026-12-04 – Bilder und Dateien ins Fenster:** Nachdem Claude Code in der Cloud einen ins Fenster
   gezogenen Bildschirmfoto-Pfad des Macs nicht öffnen konnte, wurde dem Auftraggeber erklärt: „Claude läuft nicht auf
@@ -1710,9 +1710,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Release-Regel des Repositories (zum Beispiel `develop` → `main` aus dem eigenen Branch des Repositories, nie ein
   Fork) werden nicht bis zum Review 1 angehalten; jeder seiner Commits wurde in seinem eigenen Pull Request geprüft.
 
-<a id="e-58"></a>
+<a id="e-59"></a>
 
-### E-58 – Der Agent einer Session handelt als Agent seines Tasks, nicht für die Person, die den Turn anstösst
+### E-59 – Der Agent einer Session handelt als Agent seines Tasks, nicht für die Person, die den Turn anstösst
 
 - **Datum:** 2026-12-04 (Entscheid der drei Freigabe-Fragen am 2026-12-05)
 - **Regel:** Der Agent einer Session handelt als Agent seines Tasks. Welche Plattformoperationen er nutzen darf
@@ -1811,7 +1811,7 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 - **A11 – Lesen über Workgroups:** Eine Session liest so weit, wie **sowohl** der Besitzer der Aufgabe **als auch**
   der Mensch lesen darf, dessen Anweisung sie gerade bearbeitet ([§8 Punkt 5](#k-8-b5), [Idee 43](#k-idee-43)).
   Fremde Workgroups ohne Recht bleiben unsichtbar („Keine pauschale Einsicht in fremde Workgroups“). Entschieden durch
-  [E-58](#e-58) (2026-12-05, Punkt 2C): Eine Session liest nur ihre eigene Workgroup und die Ebene der Organisation.
+  [E-59](#e-59) (2026-12-05, Punkt 2C): Eine Session liest nur ihre eigene Workgroup und die Ebene der Organisation.
 <a id="a-12"></a>
 - **A12 – Support:** „DFX-Support“ ([Idee 29](#k-idee-29)) sind Menschen mit einer Plattformrolle – ein eigener
   Prinzipal, der eine Workgroup nur nach deren Freigabe liest oder schreibt. Das Ausführungsgerät ist Technik, kein
@@ -1827,7 +1827,7 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 - **A15 – Gemeinsame Sessions:** Jede Anweisung trägt den verifizierten Menschen, der sie gegeben hat, und ihre
   Folgen gehören ihm: Jede Operation daraus nennt ihn im Audit („ausgelöst durch“), der Verbrauch wird weiter der
   Organization belastet ([Idee 36](#k-idee-36), [Idee 37](#k-idee-37)). GitHub-Aktionen laufen nur mit
-  Identitäten, die der Anweisende nutzen darf ([§9 Punkt 3](#k-9-b3)). Entschieden durch [E-58](#e-58): der Agent
+  Identitäten, die der Anweisende nutzen darf ([§9 Punkt 3](#k-9-b3)). Entschieden durch [E-59](#e-59): der Agent
   handelt als Agent seines Tasks; GitHub-Aktionen laufen mit den Identitäten des Tasks und mit dem freigegebenen
   eigenen Konto seines Besitzers, der anweisende Mensch wird nur im Audit genannt.
 <a id="a-16"></a>

@@ -36,7 +36,8 @@ PART_A_SHA256 = "df479f1ddc30cc2139b48df49259ecdbd15d2476e4f0e009ddd81a2b32d8a77
 # a heading or anchor, and nothing may link to it (the link checks below find any `#e-NN` without an anchor). Remove
 # the number here in the commit that adds its entry.
 # E-48: ADR-344, personal harness rules
-PENDING_RULES = frozenset({"E-48"})
+# E-58: #638, business figures are computed in the hub, not in the clients (reserved by the owner's orchestrator)
+PENDING_RULES = frozenset({"E-48", "E-58"})
 
 
 def _load_docs_module() -> ModuleType:

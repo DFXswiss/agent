@@ -137,7 +137,7 @@ said "ja". Now:
   rights (03-api.md section 3); a hub that lied could only grant what a prompt of that person could do as well.
 - **What a connection can do:** type into one pane of Claude Code, which runs inside the session's sandbox under the
   platform harness and hooks ([§10](../KONZEPT.md#k-10) unchanged); a typed turn acts as the agent of its task like
-  every turn and names the attached writer in the audit (changed 2026-12-05 by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md), [E-58](../KONZEPT.md#e-58)). It gets no shell in the VM, no port or agent forwarding and no other session: `ForceCommand` and the key
+  every turn and names the attached writer in the audit (changed 2026-12-05 by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md), [E-59](../KONZEPT.md#e-59)). It gets no shell in the VM, no port or agent forwarding and no other session: `ForceCommand` and the key
   option `command=` fix the program, `restrict` removes every forwarding, the reduced key tables remove tmux's command
   prompt, menus and windows. A reader's client is read-only in tmux itself.
 - **What the platform sees:** the hub and the runner pass on SSH's ciphertext inside the tunnel's AES-GCM records

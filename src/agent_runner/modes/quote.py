@@ -7,7 +7,7 @@ whose instruction started the turn, `credentials.acting`), and compares with whi
 (`fold`). The text is opened only into memory (`prompts.verify.open_text`), as when it was delivered. A child session
 has no instruction of a person (its prompts are its parent's instructions), a turn of several persons has no acting
 user, a turn of text typed into the pane has no verified instruction text (`credentials.acting.typed_turn`; the typed
-text is stored nowhere, KONZEPT E-46 and E-58, ADR-636 - an older prompt of the same person would prove nothing about
+text is stored nowhere, KONZEPT E-46 and E-59, ADR-636 - an older prompt of the same person would prove nothing about
 this turn), and a prompt that can no longer be opened (pruned, unreadable) proves nothing: each is `False`. Text from
 files, tool results, comments or the model's own idea never passes, because only the person's signed prompt is compared.
 """

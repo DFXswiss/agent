@@ -8,7 +8,7 @@ a commit of a company record has it as author and committer, is signed with its 
 GitHub App of the organization instead of a token, it acts as `<slug>[bot]` with short-lived installation tokens, and
 its commits carry no author, committer or own signature, so that GitHub signs them (sections 1, 4, 5 and the
 addendum); amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05,
-[E-58](../KONZEPT.md#e-58) point 1B): the human H of section 2 is the task owner, whose own records act only while
+[E-59](../KONZEPT.md#e-59) point 1B): the human H of section 2 is the task owner, whose own records act only while
 released to the workgroup.
 
 - [KONZEPT](../KONZEPT.md): [Idee 31](../KONZEPT.md#k-idee-31), [Idee 37](../KONZEPT.md#k-idee-37), [Idee 42](../KONZEPT.md#k-idee-42), [§16 Punkt 7](../KONZEPT.md#k-16-b7)

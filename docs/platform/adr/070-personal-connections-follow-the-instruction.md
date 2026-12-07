@@ -1,6 +1,6 @@
 # ADR-070: A personal connection follows the person who gave the instruction
 
-Status: Accepted (2026-11-24); superseded in its rule by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-58](../KONZEPT.md#e-58)): an
+Status: Accepted (2026-11-24); superseded in its rule by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-59](../KONZEPT.md#e-59)): an
 operation uses the task owner's released connection, never the connection of the person who gave the instruction; that
 person is named only in the audit
 
