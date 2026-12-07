@@ -16,6 +16,7 @@ import { operation } from '../helpers/operations.ts';
 import { childSession } from '../helpers/sessions.ts';
 import { freshUser, openChat, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
+import { openPage } from '../helpers/nav.ts';
 
 /** Opens Home the way a user does: the bottom bar on a phone, else the main navigation. */
 async function home(page: Page): Promise<void> {
@@ -200,7 +201,7 @@ test('a member never sees a task of a workgroup they cannot read, not even in a 
   const ada = await freshUser(adaPage, origin);
   await sendPrompt(adaPage, 'Plan the product launch');
   const adaUser = await PageUser.open(adaPage, ada.recoveryCode);
-  await adaPage.getByTestId('shell.nav.members').click();
+  await openPage(adaPage, 'members');
   await adaPage.getByTestId('members.invite.open').click();
   await adaPage.getByTestId('members.invite.name').fill('Bob Member');
   await adaPage.getByTestId('members.invite.submit').click();

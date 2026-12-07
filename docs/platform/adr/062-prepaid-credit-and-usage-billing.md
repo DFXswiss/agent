@@ -155,7 +155,9 @@ device can therefore neither cause nor avoid a charge.
   its prices, credit history, consumption and quantities per day (30 days) and per workgroup; `GET
   /v1/workgroups/{wg_id}/charges` (workgroup readers): sums and quantities per task (30 days); `GET
   /v1/tasks/{task_id}/charges` (workgroup readers): sums and quantities per session and kind. The web shows the balance in the header (warning when exhausted), the section "Credit and usage"
-  in the organization settings and the charges in the task view. Nothing in the interface tops up credit.
+  in the organization settings (since [ADR-642](642-every-view-in-one-place.md), 2026-12-04, the page "Credit and
+  usage" of the category "Organization", `/o/:org/billing`) and the charges in the task view. Nothing in the interface
+  tops up credit.
 
 ### 8. The former "budget"
 `PLATFORM_BUDGET_USD_PER_ORG_DAY` stays as an optional **daily safety cap of the operator** on the OpenRouter spend

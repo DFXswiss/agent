@@ -535,7 +535,7 @@ describe('situation view', () => {
       t.client.on(`POST /v1/tasks/${task}/prompts`, () => ({ scope_seq: 9, session_id: 's9' }));
     mount(t, `/o/${t.org}?show=decision`);
     await waitFor(() => expect(screen.getAllByTestId('attention.item')).toHaveLength(3));
-    expect(within(entry('c')).getByTestId('attention.connect')).toHaveAttribute('href', '/settings');
+    expect(within(entry('c')).getByTestId('attention.connect')).toHaveAttribute('href', '/settings/connections');
     expect(within(entry('d')).getByTestId('attention.assign')).toHaveAttribute('href', `/o/${t.org}/devices`);
     expect(within(entry(E)).getByTestId('attention.credit')).toHaveTextContent('Credit has been requested from DFX');
     fireEvent.click(within(entry(E)).getByTestId('attention.continue'));
@@ -543,7 +543,7 @@ describe('situation view', () => {
     expect(await sent(t, E)).toEqual(['Continue.']);
     fireEvent.click(screen.getByTestId('overview.count.stuck'));
     await waitFor(() => expect(screen.getAllByTestId('attention.item')).toHaveLength(2));
-    expect(within(entry('m')).getByTestId('attention.model')).toHaveAttribute('href', '/settings');
+    expect(within(entry('m')).getByTestId('attention.model')).toHaveAttribute('href', '/subscriptions/access');
     fireEvent.click(within(entry(F)).getByTestId('attention.retry'));
     await waitFor(() => expect(within(entry(F)).getByTestId('attention.sent')).toBeInTheDocument());
     expect(await sent(t, F)).toEqual(['Build it']);

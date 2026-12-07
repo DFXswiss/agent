@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-12-01)
 Changed 2026-12-04 (HOME-TOTALS, rule E-58 of the owner): the sum of the situations is the hub's `open_total`, and the tiles over every organization of the user are the hub's sums (`GET /v1/me/attention/summary`); the web client and the agent tool show them and no longer add them up (section 4).
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): for sessions on platform devices the central executor reads the pull requests' state with the acting identity and reports `POST /v1/device/pr-outcomes`; the runner hands it the sealed link (§2, §4, P1 and P4); devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [E-41](../KONZEPT.md#e-41), [E-21](../KONZEPT.md#e-21)
 - Deviates from DESIGN.md: no

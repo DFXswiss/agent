@@ -14,7 +14,8 @@ the pull request's author, counted by the guard, that names exactly the head - a
   once the comment of exactly the event's head exists; otherwise it fails with `HELD`, and the jobs behind it do not
   run. A failed step is never green: the guard's lifecycle refuses it, and every job of a held workflow that is not a
   matrix and that the change's scope needs (`pytest`, `timing`, `combine`, `guest-linux`, `docs`, `static`, `web`)
-  fails with it instead of being skipped; the `scope` jobs, which test nothing, pass.
+  fails with it instead of being skipped; the `scope` jobs and the job `plan` of platform-runner, which test nothing,
+  pass.
 - **release** (`python3 -P scripts/review_hold.py release`): the release workflow (`platform-review-hold.yml`), which
   runs from the default branch with a token that may re-run workflows, on every review comment and twice an hour (the
   sweep, for a comment that came while a gate was deciding). Once the comment of a pull request's current head

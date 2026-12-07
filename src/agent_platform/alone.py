@@ -50,7 +50,7 @@ from agent_platform import delegate
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
-from agent_platform.hub import anon_request, refused, segment
+from agent_platform.hub import anon_request, lookup_body, refused, segment
 from agent_platform.orgs import genesis, org_join, private_name
 from agent_platform.pairing import DISPLAY_NAME_MAX, JS_TRIM, guard_existing, hub_config, parse_invite, replace_options
 from agent_platform.security import recovery_new
@@ -227,7 +227,7 @@ def register_own(
         return {**pending, "display_name": member, **_found_or_join(home, pending["scope"], invite, member, secrets)}
     # any other pairing of this computer is replaced only on purpose (ADR-082 section 9.14)
     reason = guard_existing(home, replace, reason)
-    lookup = anon_request(origin, "POST", "/v1/invites/lookup", {"invite_id": secrets.invite_id})
+    lookup = anon_request(origin, "POST", "/v1/invites/lookup", lookup_body(secrets))
     if lookup.get("registered") is True:
         raise refused("invite_registered", 409)
     scope = lookup.get("scope")

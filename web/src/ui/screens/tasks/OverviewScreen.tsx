@@ -65,6 +65,7 @@ import { LabelsDialog } from './LabelsDialog';
 import { LabelFilter, labelFilters, shownColumns, TableView } from './TableView';
 import { useViews, ViewsBar } from './ViewsBar';
 import '../../../core/i18n/lazy/ticketing';
+import '../../../core/i18n/lazy/tasks';
 
 const FIELD = 'flex w-full min-w-0 items-center gap-2 sm:w-auto';
 /** The choice shown while a saved view picked several organizations or workgroups. */

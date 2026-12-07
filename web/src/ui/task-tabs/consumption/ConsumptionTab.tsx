@@ -1,6 +1,6 @@
 // Tab "Consumption" of a task (06-web.md section 5.2c, ADR-477): what the task has consumed, in one presentation of
 // three levels - the summary of the whole task (AI tokens and requests, the comparison value with its bases - never
-// money spent -, the real charges, the runtime of the sessions, work VMs and dedicated Macs, the CPU core time with
+// money spent -, the runtime of the sessions, work VMs and dedicated Macs, the CPU core time with
 // mean and peak, the memory with mean, peak and GiB-hours, the time of the last measurement), the split per model and
 // the breakdown, one row per session and per work VM (a `WindowedList`, newest first). Read from
 // `GET /v1/tasks/{task}/consumption` when the tab opens, when the task changes its state, every minute while it works
@@ -15,7 +15,8 @@
 // and per job (all rows in one order, newest first). The pull reads at most `MACHINE_PAGES` pages; when older events
 // remain, a line says the figures miss them. A figure that was never measured says "not measured", never 0. Every
 // session row also names the Claude subscriptions that served it with their figures (ADR-103 section 5,
-// `ui/subscriptions/served.ts`).
+// `ui/subscriptions/served.ts`). The real charges of the task (its total and per session) are on the tab "Costs" only
+// (rule E-61, ADR-642: until then this tab repeated them).
 import { useEffect, useId, useMemo, useState } from 'react';
 import { formatRuntime, formatUsd } from '../../../core/billing/billing';
 import {
@@ -222,7 +223,6 @@ function BreakdownRow({ item }: RowProps<Item>) {
         equivalent: formatUsd(row.equivalent.totalMicroUsd, locale),
         tokens: formatNumber(row.tokens, locale),
         value: formatUsd(row.valueMicroUsd, locale),
-        charged: formatUsd(row.chargedMicroUsd, locale),
         cpu: cpuText(t, locale, row.cpu),
         memory: memoryText(t, locale, row.memory),
       })}{' '}
@@ -406,9 +406,6 @@ function Summary({ found, machines }: { readonly found: TaskConsumption; readonl
           {total.valueBases.length === 0
             ? t('consumption.value.none')
             : t('consumption.value.value', { amount: formatUsd(total.valueMicroUsd, locale), bases })}
-        </Figure>
-        <Figure label={t('consumption.charged')} testId="consumption.charged">
-          {formatUsd(total.chargedMicroUsd, locale)}
         </Figure>
         <Figure label={t('consumption.runtime')} testId="consumption.runtime">
           {machinesKnown === true

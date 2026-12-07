@@ -18,7 +18,7 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 
 - **pull**: a pull request counts only when a session of the platform created it: a succeeded
   `github.create_pull_request` of `runner.operation` with that repository (case-insensitive) and number that did not
-  adopt a pull request open already (`result.existing`, D-12), else - a
+  adopt a pull request open already (`result.existing`, D-12), the newest one, else - a
   session of another device - the link that session's runner registered at the hub, read and opened with the
   workgroup key (`ci.links.HubPulls`, spec 16 section 18.6; `hub_unavailable` when the hub cannot answer). The owner
   is that operation's (or link's) task, workgroup and organization, and its session bears the runtime.
@@ -300,6 +300,10 @@ class Area:
     # -- lookups ---------------------------------------------------------------------------------------------------
 
     async def pull(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
+        """The owner of the `github.create_pull_request` operation of this device that opened the pull request; a
+        request that only found it already open (`existing`, `github/pulls.py`) is not its creator and never takes it
+        over (D-12). Of several that opened one, the newest counts: a repository name reused after a deletion or a
+        rename numbers its pull requests anew."""
         repo, number, org = repo_name(body.get("repo")), body.get("number"), body.get("org_id")
         if repo is None or not isinstance(number, int) or isinstance(number, bool) or not 0 < number <= NUMBER_MAX:
             raise LinkRefused("request_invalid")

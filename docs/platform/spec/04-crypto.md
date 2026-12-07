@@ -53,12 +53,18 @@ their vectors: [key model](../key-model.md)** (§11).
 | Agent key **(new, ADR-056)** | X25519 `kem` + Ed25519 `sig` | agent tool on the user's computer | `$AGENT_PLATFORM_HOME/agent.key` (0600) | public keys; the user's identity sealed to it (needs the handover secret, `11-agent-access.md` §3) |
 | Org key `OK_e` | 32 B, epoch e | admin browser (genesis/rotate) | org members (users), devices assigned to any wg of the org or to the org (ADR-075) **(changed: devices receive OK, ADR-007)** | wraps only |
 | Workgroup key `WK_e` | 32 B, epoch e | admin/writer browser | wg members, **every org admin** (inherited read, ADR-058), devices assigned to the wg (directly or through the org, ADR-075) | wraps only |
-| Credential key `CK_e` (per user) | 32 B, epoch e | user browser | the user, devices assigned to any wg in which the user is an explicit member (not through the inherited read of an admin, ADR-058), and every certified platform device through the platform key (ADR-470) | wraps only |
-| Platform key `PK_e` **(new, ADR-470)** | 32 B, epoch e; its X25519 key `HKDF(PK_e, P‖"platform-kem")` | operator CLI, derived from the platform root seed | every platform device the platform log certifies (never a device of an organization) | root-signed certificate of the X25519 public key; wraps only |
+| Credential key `CK_e` (per user) | 32 B, epoch e | user browser | the user, devices assigned to any wg in which the user is an explicit member (not through the inherited read of an admin, ADR-058), and every certified platform device through the platform key (ADR-470; target of ADR-538: the central executor only, runner devices none) | wraps only |
+| Platform key `PK_e` **(new, ADR-470)** | 32 B, epoch e; its X25519 key `HKDF(PK_e, P‖"platform-kem")` | operator CLI, derived from the platform root seed | every platform device the platform log certifies (never a device of an organization); target of ADR-538 (rule E-62): from step P5 new secrets go to a second key family, the central platform key, held only by central executors; runner devices keep this key for reading until the strip (P6) and none afterwards | root-signed certificate of the X25519 public key; wraps only |
 | Invitation code | 16 B | inviting browser / operator CLI | invitee (out of band) | only `invite_id`, `pk_inv`, sealed package; since ADR-060 also the identity proof `id_sig` of a platform registration |
 | Per-event key `k_event` | 32 B | HKDF per event | transient | never |
 | Dedupe key `dk_e` | 32 B | HKDF from `WK_e` | runner | never; tags only |
 | Runner storage key | 32 B | HKDF from device seed | runner memory | never |
+
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §3 and §4a (rule [E-62](../KONZEPT.md#e-62)): two keys
+> are added - the guest's **boot key** (X25519, created in the guest's memory per boot, its public half reported to the
+> runner; step P3) and a **session key** per session (created by the central executor, sealed to the boot key; step
+> P7). Where `dk_e` is derived after P7, and who seals and signs the session's events for the readers, is open
+> decision D-538-3 (recommendation: the central executor). The table describes the state built today.
 
 ## 3. Derivations and labels
 
@@ -96,7 +102,8 @@ their vectors: [key model](../key-model.md)** (§11).
 | platform X25519 key **(new, ADR-470)** | private key `HKDF(ikm=PK_e, info=P‖"platform-kem")`; its public key is the certificate's `kem` (§4.15) |
 | Code text | 16 B → base32 (RFC 4648, no padding, uppercase) 26 chars, shown as `XXXXX-XXXXX-XXXXX-XXXXX-XXXXXX`; parser strips `-` and spaces, uppercases; wrong length → `invite_code_length`, bad alphabet → `invite_code_invalid`. Same text form for recovery codes. |
 
-Signature/AAD labels (all prefixed with `P`): `invite-register\0` (registration proof, ADR-043), `bundle\0`, `wrap\0`, `event-sig\0`, `log\0`, `platform-log\0`
+Signature/AAD labels (all prefixed with `P`): `invite-register\0` (registration proof, ADR-043), `invite-lookup\0`
+(lookup proof `lookup_sig = Ed25519_{sk_inv}(P‖"invite-lookup\0"‖invite_id)`, `03-api.md` §4.1), `bundle\0`, `wrap\0`, `event-sig\0`, `log\0`, `platform-log\0`
 **(new)**, `invite-package\0`, `credential-sig\0` **(new)**, `request-wrap\0` **(new)**, `request-sig\0`
 **(new)**, `dedupe\0` **(new)**, `recovery-proof\0` **(new)**, `enroll\0` **(new)**, `invite-identity\0`, `account-code\0` and
 `user-id\0` **(new, ADR-060)**; the agent labels of `11-agent-access.md` §3, among them `agent-account\0` and
@@ -546,6 +553,13 @@ Implementations: `agent_hub.crypto.attachment`, the runner's copy `agent_runner.
   own source (a wrap or a package, never one it took through the platform key) for the newest usable epoch and opens
   every sealed `CK` (05-runner.md §2.5b).
 
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §5 (rule [E-62](../KONZEPT.md#e-62)): from step P5 a
+> second key family, the central platform key (labels `central-platform-key`, `central-platform-kem`,
+> `central-key-cert`, `central-wrap`, `central-cred`; epoch and usable rule as above), is wrapped only for platform
+> devices named in a root-signed central certificate, and every `CK` is sealed for it; nobody seals a `CK` for an
+> epoch of the platform key above any more. Runner devices keep the platform key above only for reading until the
+> strip (P6) and receive no platform-key wrap afterwards (§6.3). This section describes the state built today.
+
 ### 4.16 Access key **(new, ADR-563 §5; built by AUTH-02 and AUTH-04)**
 
 - **Key pair:** the existing form of agent and device keys, X25519 `kem` + Ed25519 `sig`, drawn by the client
@@ -635,8 +649,9 @@ Each flow lists who does what; every step that sends something to the hub names 
 
 ### 5.1 Registration through an invitation
 
-1. Browser opens `/invite#<code>`; derives `invite_id`; `POST /v1/invites/lookup` → kind, scope, org, expiry,
-   sealed package (org invites).
+1. Browser opens `/invite#<code>`; derives `invite_id` and `sk_inv`; `POST /v1/invites/lookup` with the proof
+   `lookup_sig` (§3; the hub answers an org invitation only with it) → kind, scope, org, expiry, sealed package and
+   membership log (org invites).
 2. Org invites: browser opens the package with `package_key` (failure → `invite_code_invalid`), takes the
    log from the lookup response and verifies it against `founder` and `head` (§6.1); the `invite` entry with
    this `invite_id` MUST be present and signed by an admin (`invite_not_in_log`).
@@ -1005,10 +1020,21 @@ readers of the org log: support never wraps). W3 the hub stores a
 wrap only if W1/W2 hold for `wrapped_by` according to its own log state; recipients re-check W1/W2 and ignore
 wraps that violate them (`wrap_unauthorized`).
 
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §5 (rule [E-62](../KONZEPT.md#e-62), step P6): among
+> platform devices only a device named in a valid central certificate is a W2 recipient of a `cred` scope and of any
+> platform-key wrap; wrappers apply it, recipients re-check it and the hub refuses other platform devices under W3.
+> From step P5 nobody seals a `CK` for an epoch of the platform key of ADR-470; sealed `CK` go to the central platform
+> key only. With P6 every person's `CK` and the `cred` scope of every organization with platform access (company
+> records, KM-35) are rotated once, so no epoch a runner device held protects anything new. With step P7 the same
+> recipient rule covers the scopes `org` and `wg` (among platform devices only the central executors), and every
+> organization and workgroup key of an organization with platform access is rotated once (ADR-538 §4a). Devices of an
+> organization are not affected. This section describes the state built today.
+
 ### 6.4 Event checks (hub, runner, browser)
 
 E1 exact header key set and value formats; E2 `alg`, `v`; E3 kind allowed for scope and author kind (§4.3);
-E4 author signature; E5 author right at `lh` and (hub only) at receipt; E6 epoch equals the current epoch of
+E4 author signature; E5 author right at `lh` and at receipt (the hub for every event, the runner for a `prompt`
+against its verified head); E6 epoch equals the current epoch of
 the scope at receipt (hub), with one exception: the previous epoch is accepted for 600 s after the rotation
 when the author is entitled to the new epoch as well (in-flight outbox items, open browser tabs); a removed
 author is never covered by the grace period – readers accept any epoch they hold a key for; E7 for device-authored session kinds
@@ -1017,7 +1043,7 @@ the session belongs to the author device (hub), and for `ci.check` the binding o
 E9 `id` unique (same `id` + identical bytes → idempotent success; different bytes → `event_conflict`).
 Support authors (ADR-096): an author outside the org log is looked up in the support authors of the reader's platform
 state (the hub: its current roster); E3 allows such an author only `prompt` and the workgroup whiteboard kinds, E5
-needs a `write` release at `lh` (hub: also at receipt); a member that is also support writes when either right holds.
+needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at receipt); a member that is also support writes when either right holds.
 
 ## 7. What the hub sees in plaintext (exhaustive)
 
@@ -1079,8 +1105,8 @@ Log: `seq_conflict`, `log_empty`, `log_chain`, `log_genesis`, `log_accept`, `log
 | Stolen phone or laptop | UV required on every ceremony; session and device keys non-extractable; 12 h certificates; passkey removal ends every session of the passkey at once | Unlocked open session until expiry or sign-out; a browser that stays signed in (rule E-40, ADR-102) opens without a gesture until the passkey is removed or the session is not used for 30 days – the user's own decision ("Stay signed in", default on; off on shared devices) |
 | XSS | CSP, no inline script, keys non-extractable after import | XSS can use keys while the page is open |
 | Compromised Claude Code session | Two sandbox layers (`05-runner.md` §4); no credentials, keys or network in the sandbox | Session can corrupt its own workspace and produce misleading output |
-| Compromised guest agent or VM | VM holds only its workgroup's plaintext and the in-memory model credential of running sessions; no device/scope keys; host only initiates connections | That workgroup's data and the provider credential in use |
-| Compromised runner device | per §5 the user trusts the device with plaintext | All workgroups assigned to the device - for a platform device every organization with platform access it joined by itself (ADR-471); mitigated by assigning org devices per workgroup, by an admin removing a platform device from the organization, and by decertification + rotation. A compromised **platform** device also opens the credentials of every user while it is certified (platform key, ADR-470, rule E-50); decertification ends its hub access at once and the next epoch excludes it |
+| Compromised guest agent or VM | VM holds only its workgroup's plaintext and the in-memory model credential of running sessions; no device/scope keys; host only initiates connections | That workgroup's data and the provider credential in use. Target of ADR-538 (E-62): from P3 no provider credential reaches the VM (session grant only), from P7 the guest holds only the session keys of its own sessions (ADR-538 §8) |
+| Compromised runner device | per §5 the user trusts the device with plaintext | All workgroups assigned to the device - for a platform device every organization with platform access it joined by itself (ADR-471); mitigated by assigning org devices per workgroup, by an admin removing a platform device from the organization, and by decertification + rotation. A compromised **platform** device also opens the credentials of every user while it is certified (platform key, ADR-470, rule E-50); decertification ends its hub access at once and the next epoch excludes it. Target of ADR-538 (E-62): from P6 a runner device of the platform holds no credential and no platform key, from P7 no organization or workgroup key; what remains is the session content of its own running VMs and, from the VM of a hosted orchestrator running on it, the agent's key pair in that guest's memory, which opens what the agent's user can read, also that user's `CK` (KOR-57, KM-40; accepted until D-538-2, ADR-538 §8); and, since it still registers the operations of its own sessions, it can have the central executor run `github.*`, `mail.find` and `dfx.debug` with the acting users' credentials and read the results, bounded by their rights and the workgroups of its sessions, until its decertification |
 | Active hub against the platform key (ADR-470) | certificates signed by the root; device keys only from the verified platform log; key confirmation of every opened `PK` against the certificate; `CK` wrappers only certified platform devices (keys from the verified platform log), and a `CK` taken from a wrapper is dropped once the reader's log decertifies it; the epoch follows the device decertifications of the operator's verified log (never the hub's list) and is usable only when it does in the reader's log as well and no decertification follows its `seq` | withholding certificates or wraps (denial); a hub that also withholds a decertification from the readers keeps the old epoch in use (as for decertified devices); a decertification rotates no user's `CK`: a decertified platform device keeps every `CK` epoch it held, only the hub's refusal keeps it from the records until the users rotate |
 | Support person, the hub or a former support person (ADR-096) | release only by a signed entry of an admin or writer; wraps only to the root-certified keys of the current roster for a released workgroup, never `OK`/`CK`; support writes only prompts and the whiteboard under a `write` release; revocation rotates in the same batch; a role end makes the hub refuse the person at once and owes the rotation of the workgroups whose current epoch it held | what support read stays read; a hub that withholds a role end from clients and still serves the former person keeps it reading until the next rotation (as for decertified devices, hardening with KOR-55); support sees the org log's IDs and public keys |
 | Community (`14-community.md`, ADR-069) | messages end-to-end encrypted under the community key, signed by the author; authors pinned on first sight | Not confidential: every user (and an active hub, which can obtain the key like a new user) reads them; an active hub serving other author keys can forge messages for readers who have not pinned that author yet |
@@ -1091,7 +1117,7 @@ Log: `seq_conflict`, `log_empty`, `log_chain`, `log_genesis`, `log_accept`, `log
 | Replay of signed requests | time window 120 s + nonce store (reused `agent-request-v1` rules) | – |
 | Malicious org member with write access | rights enforced at hub and verified by every reader; full audit | Abuse within granted rights |
 | Model provider / OpenRouter upstreams | user-chosen access; OpenRouter key guardrail (ZDR/allow-list) recorded per request (`provider` audit) | Upstream sees prompts in plaintext (inherent) |
-| GitHub token leak | token only on execution devices (memory + CK-encrypted record); App scoped to selected repositories; disconnect deletes everywhere | Token valid until revoked at GitHub |
+| GitHub token leak | token only on execution devices (memory + CK-encrypted record); App scoped to selected repositories; disconnect deletes everywhere. Target of ADR-538 (E-62): used only by the central executor from P4; on no runner device of the platform from P6 | Token valid until revoked at GitHub |
 
 ## 10. Test vectors (`contracts/vectors/`)
 

@@ -32,6 +32,8 @@ agent-runner mac list
 agent-runner mac devices            # the MDM's devices and the box of the stock with each serial
 ```
 `--ecid` (the box's ECID as `cfgutil --format JSON list` shows it in DFU mode) cables the box for the emergency path.
+`mac devices` calls the MDM through the connector of §5 today; from ADR-538 P4 it asks the central executor instead
+(legacy path until then, §5).
 
 `--host-key` is the fingerprint of the box's SSH host key, read on the box itself (its screen, locally or through the
 KVM): `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` prints `256 SHA256:... (ED25519)`. Never take it from
@@ -46,6 +48,11 @@ locally at the box as above, then run `agent-runner mac ready <box> --host-key S
 when the whole check holds.
 
 ## 5. MDM connector
+**Legacy path until ADR-538 P4** (rule [E-62](../KONZEPT.md#e-62)): the connector calls the MDM with the operator's
+credential, so it moves to the central executor of the platform; the Mac controller then asks the central executor
+for the erase of its box. Until then it stays on the controller as described here; `doctor` `hardware_only` names the
+setting while it is set, and the strip ([runner-installation.md §7](runner-installation.md#7-strip-an-existing-runner-device))
+removes it with the connector program.
 `AGENT_RUNNER_MAC_MDM_COMMAND` names the connector to the MDM (one small program per product; the verbs `devices`,
 `device`, `clear-activation-lock`, `erase`, `command`, `install` and their JSON answers are in 17-dedicated-mac.md §6).
 At the MDM and in Apple Business Manager: the boxes assigned to the MDM server, the ADE profile of

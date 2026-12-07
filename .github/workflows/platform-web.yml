@@ -7,14 +7,16 @@
 # of the head exists; platform-review-hold re-runs a held run then.
 name: platform-web
 
-# A pull request runs it only when it touches the web client, the contracts it builds against or this workflow;
-# develop always runs it.
+# A pull request runs it only when it touches what the web client's checks read: the web client, the contracts it
+# builds against, the test vectors and the agent guide its tests load (#621), or this workflow; develop always runs it.
 on:
   pull_request:
     branches: [develop]
     paths:
       - "web/**"
       - "contracts/**"
+      - "tests/vectors/**"
+      - "src/agent_platform/guide.md"
       - ".github/workflows/platform-web.yml"
   push:
     branches: [develop]
