@@ -72,9 +72,11 @@ every other end must say why.
    - Every end that is not the job's own gets `reason` in the state file and one last line of output
      `[workvm-job] ...`: `kill`, `timeout`, `stopped` (SIGTERM to the supervisor: `systemctl kill`, a shutdown),
      `out_of_memory` (`oom_kill` of the job's cgroup rose; also for an exit code the command chose after losing a
-     worker, and before `stopped`), `signal`, `supervisor_lost`, `not_started`. The unit runs with
-     `OOMPolicy=continue`: with systemd's default `stop`, an OOM kill of one worker stopped the unit, the supervisor
-     got SIGTERM and the job ended `stopped` (Review 2, reproduced under systemd 255). The line reaches the session, `workvm_output`, the
+     worker), `signal`, `supervisor_lost`, `not_started`. The unit runs with `OOMPolicy=continue`: with systemd's
+     default `stop`, an OOM kill of one worker stopped the unit, the supervisor got SIGTERM and the job ended
+     `stopped` (Review 2, reproduced under systemd 255); now the command goes on and decides, and a later
+     `systemctl kill` or shutdown is still `stopped`. The note of `out_of_memory` says only what the kernel did, since
+     the command may have ended by itself. The line reaches the session, `workvm_output`, the
      `workvm.run` event and the test run's tail and log without a contract change (the answers' schemas are closed and
      older guests validate them).
    - The supervisor survives a SIGHUP (a handler that does nothing, not `SIG_IGN`, which the command would inherit
@@ -254,9 +256,11 @@ every other end must say why.
    runs it from `/usr/local/sbin`. Four helper line numbers of the PR text were off by the new handler.
    Second PR review with Claude Fable 5.2 of `ea27346` (3 defects, fixed): an OOM kill of one worker ended a job
    `stopped` (systemd's default `OOMPolicy=stop` sent SIGTERM; reproduced under systemd 255): the unit now runs with
-   `OOMPolicy=continue` and `end_of` names `out_of_memory` before `stopped`; spec 05 §3.1 and the golden runbook name
-   the golden's step `updates` and its masked units; `doctor` answers `workvm_image` `unknown` when the store cannot
-   be read instead of `no_image`.
+   `OOMPolicy=continue`; spec 05 §3.1 and the golden runbook name the golden's step `updates` and its masked units;
+   `doctor` answers `workvm_image` `unknown` when the store cannot be read instead of `no_image`.
+   First PR review with Claude Opus 5.5 of `a9a31b5` (2 defects, fixed): `end_of` had put `out_of_memory` before
+   `stopped`, so a `systemctl kill` after a survived OOM kill was named `out_of_memory`; and the note of
+   `out_of_memory` said "ended from outside" also for a command that ended by itself. Both reproduced under systemd.
 15. **Open, outside this change.** The work image needs no step by hand: the root maintenance builds it after the
    merge (4.), and 2.–4. reach the VMs with it. The golden image is rebuilt as usual for the guest message and its
    masked units. A restart of the runner still leaves

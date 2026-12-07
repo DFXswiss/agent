@@ -442,10 +442,10 @@ def test_a_job_runs_once_however_often_its_unit_starts(job: Any, monkeypatch: py
         ((-signal.SIGTERM, False, False, signal.SIGTERM, False), ("killed", "stopped")),
         ((143, False, False, signal.SIGTERM, False), ("killed", "stopped")),
         ((-signal.SIGKILL, False, False, None, True), ("killed", "out_of_memory")),
-        # Review 2 of HOT-60: systemd stopped the unit after an OOM kill (default OOMPolicy=stop): the cause wins
-        ((-signal.SIGTERM, False, False, signal.SIGTERM, True), ("killed", "out_of_memory")),
-        ((143, False, False, signal.SIGTERM, True), ("killed", "out_of_memory")),
-        ((-signal.SIGTERM, False, True, None, True), ("killed", "kill")),  # a kill asked for stays a kill
+        # HOT-60 reviews: with OOMPolicy=continue the job survives an OOM kill; a later stop or kill names itself
+        ((-signal.SIGTERM, False, False, signal.SIGTERM, True), ("killed", "stopped")),
+        ((143, False, False, signal.SIGTERM, True), ("killed", "stopped")),
+        ((-signal.SIGTERM, False, True, None, True), ("killed", "kill")),
         ((-signal.SIGSEGV, False, False, None, False), ("killed", "signal")),
         ((-signal.SIGTERM, True, False, None, False), ("timed_out", "timeout")),
     ],

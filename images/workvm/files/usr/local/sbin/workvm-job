@@ -101,7 +101,7 @@ REASONS = {
     "timeout": "the job reached its time limit and was ended",
     "stopped": "the job was ended from outside: its supervisor got SIGTERM or SIGINT (for example systemctl kill or a "
     "shutdown of the VM)",
-    "out_of_memory": "the job was ended from outside: the kernel's out-of-memory killer ended a process of the job",
+    "out_of_memory": "the kernel's out-of-memory killer ended a process of the job",
     "signal": "the job was ended from outside by a signal",
     "supervisor_lost": "the job's supervisor ended without a result (the VM was restarted or the job's unit was "
     "killed); processes of the job may have ended with it",
@@ -461,11 +461,9 @@ def end_of(code: int, timed_out: bool, kill_file: bool, stop_signal: int | None,
         return "exited", "out_of_memory" if code != 0 and oom else None
     if kill_file:
         return "killed", "kill"
-    if oom:  # the cause, also when systemd then stopped the unit (the default `OOMPolicy=stop` of an older unit)
-        return "killed", "out_of_memory"
-    if stop_signal is not None:
+    if stop_signal is not None:  # with `OOMPolicy=continue` an OOM kill sends none: `systemctl kill`, a shutdown
         return "killed", "stopped"
-    return "killed", "signal"
+    return "killed", "out_of_memory" if oom else "signal"
 
 
 def cmd_wait(job_id: str, offset: str, limit: str, wait: str) -> None:
