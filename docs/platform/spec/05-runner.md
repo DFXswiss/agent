@@ -135,7 +135,7 @@ CPU and disk.
 > `OPERATOR_GITHUB_TOKEN_FILE`, `OPERATOR_GITHUB_USERS`, `OPERATOR_GITHUB_ORG`, `LOGIN_ARGV`,
 > `SUBSCRIPTION_LOGIN_ARGV`, `LOGIN_AUTOMATION`, `LOGIN_SANDBOX`, `CLAUDE_TOKEN_URL`, `CLAUDE_OAUTH_CLIENT_ID`,
 > `ANTHROPIC_USAGE_URL`, `GITHUB_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_APP_SLUG`, `MODEL_UPSTREAM_ANTHROPIC`,
-> `MODEL_UPSTREAM_OPENROUTER`, `GITHUB_API_URL`, `GITHUB_WEB_URL`) become settings of the central executor and are
+> `MODEL_UPSTREAM_OPENROUTER`, `GITHUB_API_URL`, `GITHUB_WEB_URL`, `MAC_MDM_COMMAND`) become settings of the central executor and are
 > refused on a runner device of the platform with `config_invalid <NAME>`; the platform install profile no longer
 > installs the `login` extra or sets `LOGIN_AUTOMATION`. Devices of an organization keep the settings they use until
 > open decision D-538-1 (ADR-538 §6, recorded exception). The table describes the state built today.

@@ -179,8 +179,10 @@ CREDENTIAL_SETTINGS = (
     "MODEL_UPSTREAM_OPENROUTER",
     "GITHUB_API_URL",
     "GITHUB_WEB_URL",
+    "MAC_MDM_COMMAND",
 )
-"""The settings of credential functions that ADR-538 section 6 moves to the central executor."""
+"""The settings of credential functions that ADR-538 section 6 moves to the central executor (`MAC_MDM_COMMAND`: the
+operator's MDM connector of the dedicated Macs, which calls the MDM's API with the operator's credential)."""
 LOGIN_PROGRAMS = ("claude",)
 """Login programs a runner device does not need (ADR-538 section 1)."""
 CREDENTIAL_TABLES = (

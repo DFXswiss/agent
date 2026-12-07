@@ -34,6 +34,11 @@ agent-runner mac devices            # the MDM's devices and the box of the stock
 `--ecid` (the box's ECID as `cfgutil --format JSON list` shows it in DFU mode) cables the box for the emergency path.
 
 ## 5. MDM connector
+**Legacy path until ADR-538 P4** (rule [E-58](../KONZEPT.md#e-58)): the connector calls the MDM with the operator's
+credential, so it moves to the central executor of the platform; the Mac controller then asks the central executor
+for the erase of its box. Until then it stays on the controller as described here; `doctor` `hardware_only` names the
+setting while it is set, and the strip ([runner-installation.md §7](runner-installation.md#7-strip-an-existing-runner-device))
+removes it with the connector program.
 `AGENT_RUNNER_MAC_MDM_COMMAND` names the connector to the MDM (one small program per product; the verbs `devices`,
 `device`, `clear-activation-lock`, `erase`, `command`, `install` and their JSON answers are in 17-dedicated-mac.md §6).
 At the MDM and in Apple Business Manager: the boxes assigned to the MDM server, the ADE profile of

@@ -109,6 +109,9 @@ physical Mac mini of a stock of boxes the operator released for it. This chapter
   Assistant waits on <pane>"; a command `error`, a box the MDM does not know or no new enrollment within 2 h →
   `failed`. The ADE profile the MDM must hold: `EnrollmentSettings.profile()` (`await_device_configuration`,
   `skip_setup_items`, supervised, not removable, hidden administrator `agentctl`).
+- Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §2 (rule [E-58](../KONZEPT.md#e-58), step P4): the
+  connector and the operator's MDM credential it uses run in the central executor; the Mac controller asks it for
+  the erase of its box and keeps the DFU restore. The connector below describes the state built today.
 - **Connector** (`MAC_MDM_COMMAND`, `CommandMdm`): `<connector> <verb> [args]`, the last non-empty line of stdout one
   JSON object, exit ≠ 0 `mdm_failed`, time-out 120 s, every answer checked (`mdm_answer_invalid` otherwise):
 

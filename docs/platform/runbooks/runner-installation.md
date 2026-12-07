@@ -231,8 +231,8 @@ lose model access.
 **Preconditions** (all of them, checked by the operator):
 
 1. The central executor is live and answers subscription logins, renewal and quota measurement (P2); new sessions and
-   renewed provisionings use the central model relay (P3); `github.*`, `mail.find`, `dfx.debug` and GitHub connect run
-   centrally (P4); P5 is done: the central platform key (ADR-538 §5) is certified and wrapped for the central
+   renewed provisionings use the central model relay (P3); `github.*`, `mail.find`, `dfx.debug`, GitHub connect and the MDM
+   calls of the Mac controllers run centrally (P4); P5 is done: the central platform key (ADR-538 §5) is certified and wrapped for the central
    executors only - its list of wraps names no runner device -, the persons' `CK` are sealed for it, the operator
    secrets are re-sealed for it, and nobody seals a `CK` for an epoch of the platform key of ADR-470 any more (the
    desired state tells the runner devices; the central executor and the clients run the release of P5). No runner
@@ -256,14 +256,15 @@ lose model access.
    `OPERATOR_SUBSCRIPTION_ORGS`, `OPERATOR_GITHUB_TOKEN_FILE`, `OPERATOR_GITHUB_USERS`, `OPERATOR_GITHUB_ORG`,
    `LOGIN_ARGV`, `SUBSCRIPTION_LOGIN_ARGV`, `LOGIN_AUTOMATION`, `LOGIN_SANDBOX`, `CLAUDE_TOKEN_URL`,
    `CLAUDE_OAUTH_CLIENT_ID`, `ANTHROPIC_USAGE_URL`, `GITHUB_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_APP_SLUG`,
-   `MODEL_UPSTREAM_ANTHROPIC`, `MODEL_UPSTREAM_OPENROUTER`, `GITHUB_API_URL`, `GITHUB_WEB_URL`. Write down the paths
-   the file settings name (`OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE`, `OPERATOR_SUBSCRIPTION_DIR`,
-   `OPERATOR_GITHUB_TOKEN_FILE`): `doctor` cannot see these files once their settings are gone.
+   `MODEL_UPSTREAM_ANTHROPIC`, `MODEL_UPSTREAM_OPENROUTER`, `GITHUB_API_URL`, `GITHUB_WEB_URL`, `MAC_MDM_COMMAND`
+   (a Mac controller only). Write down the paths the file settings name (`OPENROUTER_KEY_FILE`,
+   `OPENROUTER_MANAGEMENT_KEY_FILE`, `OPERATOR_SUBSCRIPTION_DIR`, `OPERATOR_GITHUB_TOKEN_FILE`, `MAC_MDM_COMMAND` with
+   the MDM credential its connector reads): `doctor` cannot see these files once their settings are gone.
 2. Install the service again with the kept settings only (§3 step 3; the plist is rewritten, the daemon restarts;
    running sessions are suspended with `device_restart` and resume on the central relay with their next prompt).
 3. Delete the files at the paths of step 1, as the runner account: the directory of the operator's subscription token
-   files with every file in it, the operator's GitHub token file, the OpenRouter key file and the management key file
-   (`rm -f <file>`, `rm -rf <directory>`), and check that `ls -d <each path of step 1>` answers "No such file or
+   files with every file in it, the operator's GitHub token file, the OpenRouter key file, the management key file and
+   on a Mac controller the MDM connector with the credential it reads (`rm -f <file>`, `rm -rf <directory>`), and check that `ls -d <each path of step 1>` answers "No such file or
    directory" for every one.
 4. Remove the login tools: as the runner account `<venv>/bin/python -m pip uninstall -y playwright` and
    `rm -rf <runner home>/ms-playwright`; as the administrator `sudo npm uninstall -g @anthropic-ai/claude-code` (from
@@ -277,7 +278,7 @@ lose model access.
 
      ```sh
      sudo plutil -p /Library/LaunchDaemons/swiss.dfx.agent-runner.plist | grep -E \
-       'AGENT_RUNNER_(OPENROUTER_KEY_FILE|OPENROUTER_MANAGEMENT_KEY_FILE|DFX_KEY_MAX_HEADROOM_USD|DFX_KEY_MAX_PER_ORG|OPERATOR_SUBSCRIPTION_DIR|OPERATOR_SUBSCRIPTION_ORGS|OPERATOR_GITHUB_TOKEN_FILE|OPERATOR_GITHUB_USERS|OPERATOR_GITHUB_ORG|LOGIN_ARGV|SUBSCRIPTION_LOGIN_ARGV|LOGIN_AUTOMATION|LOGIN_SANDBOX|CLAUDE_TOKEN_URL|CLAUDE_OAUTH_CLIENT_ID|ANTHROPIC_USAGE_URL|GITHUB_CLIENT_ID|GITHUB_OAUTH_CLIENT_ID|GITHUB_APP_SLUG|MODEL_UPSTREAM_ANTHROPIC|MODEL_UPSTREAM_OPENROUTER|GITHUB_API_URL|GITHUB_WEB_URL)\b'
+       'AGENT_RUNNER_(OPENROUTER_KEY_FILE|OPENROUTER_MANAGEMENT_KEY_FILE|DFX_KEY_MAX_HEADROOM_USD|DFX_KEY_MAX_PER_ORG|OPERATOR_SUBSCRIPTION_DIR|OPERATOR_SUBSCRIPTION_ORGS|OPERATOR_GITHUB_TOKEN_FILE|OPERATOR_GITHUB_USERS|OPERATOR_GITHUB_ORG|LOGIN_ARGV|SUBSCRIPTION_LOGIN_ARGV|LOGIN_AUTOMATION|LOGIN_SANDBOX|CLAUDE_TOKEN_URL|CLAUDE_OAUTH_CLIENT_ID|ANTHROPIC_USAGE_URL|GITHUB_CLIENT_ID|GITHUB_OAUTH_CLIENT_ID|GITHUB_APP_SLUG|MODEL_UPSTREAM_ANTHROPIC|MODEL_UPSTREAM_OPENROUTER|GITHUB_API_URL|GITHUB_WEB_URL|MAC_MDM_COMMAND)\b'
      ```
 
      prints nothing;

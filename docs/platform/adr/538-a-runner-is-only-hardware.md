@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-12-03; rule E-58 of the owner). Supersedes in part ADR-007, ADR-010, ADR-011, ADR-015,
 ADR-051, ADR-052, ADR-053, ADR-065, ADR-074, ADR-075, ADR-078 §7, ADR-081 §7, ADR-090 §2 and §4, ADR-092, ADR-099,
-ADR-100, ADR-110 §1, ADR-370, ADR-681, ADR-465 (the `login` part of the platform profile), ADR-470 §2 and §3 (who holds the platform key) and ADR-471 (who
+ADR-100, ADR-110 §1, ADR-325 §6a, ADR-370, ADR-681, ADR-465 (the `login` part of the platform profile), ADR-470 §2 and §3 (who holds the platform key) and ADR-471 (who
 receives the organization keys); section 10 lists each part.
 
 - [KONZEPT](../KONZEPT.md): [E-58](../KONZEPT.md#e-58), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
@@ -87,6 +87,7 @@ sentence names devices of an organization itself, that sentence holds.
 | `OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE` | Platform secret records sealed to the platform key (the step (c) of ADR-470 §6), authored by the operator. The DFX key issuer runs in the central executor. |
 | Platform key, `CK` of every person, sealing `CK` for the platform key | Only central executors receive wraps of the central platform key (section 5, P5); new secrets are sealed for it; the platform key of ADR-470 leaves the runner devices with the strip (P6). |
 | Model credential in plaintext to the gateway in the VM | The central model relay (section 3). |
+| The operator's MDM connector of the dedicated Macs (`MAC_MDM_COMMAND`, [ADR-325](325-dedicated-mac.md) §6a), which calls the MDM's API with the operator's credential | The central executor calls the MDM (device list, erase, lock); the Mac controller asks it for an erase of its box by serial and keeps the DFU restore, which needs no credential (P4). |
 | `github.*`, `mail.find`, `dfx.debug`, `github.connect`, `github.pull_status`, the revocation at GitHub, the branch keeper's reads | Executed by the central executor (section 4). |
 
 ### 3. Model access through the central model relay
@@ -114,8 +115,8 @@ sentence names devices of an organization itself, that sentence holds.
   every device request of that kind (`claude.login`, `credential.check`, `mailbox.check`, `github.connect`,
   `github.pull_status`) to a central executor - for sessions on platform devices; devices of an organization are the
   recorded exception of section 6 until D-538-1. Registration, rights and dedupe at the hub do not change.
-- The runner keeps the operations that act on VMs (`workvm.*`, `test.run`, `browser.*`, `subagent.*`, `mac.*`, task
-  operations). Where a GitHub operation touches a workspace, the runner only carries ciphertext between the central
+- The runner keeps the operations that act on VMs (`workvm.*`, `test.run`, `browser.*`, `subagent.*`, `mac.*` - whose
+  MDM call goes to the central executor (section 2) -, task operations). Where a GitHub operation touches a workspace, the runner only carries ciphertext between the central
   executor and the guest: `github.checkout` – the central executor fetches the archive and seals it to the guest's key
   of the current boot (the key of section 3); the guest opens it and writes it into the workspace. `github.commit` –
   the guest seals the workspace snapshot to the central executor's key, which builds, signs and pushes. The signing
@@ -227,8 +228,8 @@ sentence names devices of an organization itself, that sentence holds.
   `OPERATOR_GITHUB_ORG`, `LOGIN_ARGV`, `SUBSCRIPTION_LOGIN_ARGV`, `LOGIN_AUTOMATION`, `LOGIN_SANDBOX`,
   `CLAUDE_TOKEN_URL`, `CLAUDE_OAUTH_CLIENT_ID`, `ANTHROPIC_USAGE_URL`, `GITHUB_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_ID`,
   `GITHUB_APP_SLUG`, `DFX_KEY_MAX_HEADROOM_USD`, `DFX_KEY_MAX_PER_ORG`, `MODEL_UPSTREAM_ANTHROPIC`,
-  `MODEL_UPSTREAM_OPENROUTER`, `GITHUB_API_URL`, `GITHUB_WEB_URL` (after P3 and P4 the runner calls no provider and no
-  GitHub API). They become settings of the central executor.
+  `MODEL_UPSTREAM_OPENROUTER`, `GITHUB_API_URL`, `GITHUB_WEB_URL`, `MAC_MDM_COMMAND` (after P3 and P4 the runner calls
+  no provider, no GitHub API and no MDM). They become settings of the central executor.
 - **Devices of an organization** (a customer's own hardware, including the own Mac of ADR-074) are a recorded
   exception until open decision D-538-1 is taken: the rule E-58 covers them as well, but how a customer's credentials
   reach central work without handing that customer's keys to DFX's central executor (section 4a) is the owner's
@@ -342,6 +343,8 @@ path is removed only after every running session moved over by itself.
 - [ADR-051](051-login-reads-the-terminal-screen.md): `claude setup-token` runs in the central executor; the reading of
   the screen stays as decided.
 - [ADR-065](065-github-existing-token.md): the existing token is checked and stored by the central executor.
+- [ADR-325](325-dedicated-mac.md) §6a: the operator's MDM connector runs in the central executor; the Mac controller
+  asks it for the erase of its box (section 2).
 - [ADR-370](370-github-quota.md): the GitHub quota is counted and measured by the central executor that runs the
   operations and the branch keeper's reads.
 - [ADR-681](681-github-app-company-identity.md): the central executor holds the App's private key and mints the

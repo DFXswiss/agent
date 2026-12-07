@@ -542,7 +542,10 @@ Since [ADR-681](adr/681-github-app-company-identity.md) the company credential o
 person's user token but the private key of a GitHub App owned by the organization's GitHub organization. It lives in
 the same scope with the same readers and writers (KM-35 unchanged); the hub learns only the App's public `app_id` and
 `slug`. Installation tokens minted from the key live for at most one hour in the runner's memory and are never sealed,
-stored or logged.
+stored or logged. Target of [ADR-538](adr/538-a-runner-is-only-hardware.md) (rule [E-58](KONZEPT.md#e-58)): for
+sessions on platform devices the central executor holds the key and mints the tokens (P4), the runner devices of the
+platform stop being readers of the scope, and the scope is rotated at the strip (P6); devices of an organization:
+ADR-538 §6, D-538-1. This paragraph describes the state built today.
 
 ### KOR-41 – Organization-wide device assignment
 
