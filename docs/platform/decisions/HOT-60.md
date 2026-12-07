@@ -168,9 +168,11 @@ every other end must say why.
    runner at 03:21: a restart keeps the VMs of sessions (HOT-42), and had it taken the VM the first release would have
    found none either; the second `false` is the VM the first release had already deleted. The results of the other
    task's operations and the runner log are not readable from here, so this rests on the code and those answers.
-   Now a subagent's release of the task VM is refused (`rights_denied`; it may release its own VM with scope
-   `session`, which is also its default, so the harness's release without a scope gives back its own VM), and the main session's only while no other session uses it - no tool call in progress and no running
-   job it did not start (a job from before a restart counts as another's, an unreadable VM as used).
+   The fix is not in this change: pull request #604 (task 01a24053) carries it - a subagent's release reaches only
+   its own VM, and the task VM stays while another session holds it (a call in progress, which includes a mirror of
+   `workvm_exec` that outlasts its call, point 5; a start in flight; a job of another session), checked under the VM's
+   lock and answered `in_use`. An earlier state of this change had a simpler guard of its own (`SUBAGENT_RELEASE`,
+   `IN_USE`, checked without the lock); it was taken out so that the same thing is not built twice.
 9. **The mirror in the first minutes of a VM, and a mirror that deleted everything (measured 2026-12-02, 05:10-05:19
    MEZ in a fresh work VM, 12,092 files).**
    - The VM answered at once, yet its first `workvm-job apply` arrived at 05:13:32, about two minutes after the first
@@ -190,8 +192,9 @@ every other end must say why.
 10. **Review of `1e826d0` (passed; run tr-b221de67c820).** Fixed after it: the supervisor installs its signal
    handlers before the command starts and forwards a SIGTERM that came meanwhile, and a `kill` that came before the
    `running` state (no process group yet) is kept with its signal in the file `kill` and sent by the supervisor; the
-   mirror of `workvm_exec` counts as a call in progress of its VM until it ends (no idle stop or release under it),
-   and a repetition during it joins it instead of queueing another full export; the guest's timeout text speaks of
+   mirror of `workvm_exec` counts as a call in progress of its VM until it ends (no idle stop under it; with #604 no
+   release of the task VM either), and a repetition during it joins it instead of queueing another full export; the
+   guest's timeout text speaks of
    jobs only for `workvm_exec`. Left open, minor: a rebuild of a source tag already built the same day fails with
    `workvm_image_exists`, and a failing work image build is retried by every maintenance run without backoff; a file
    the workspace replaced by a symlink keeps its old copy in the VM (`plan_push` keeps skipped paths).
@@ -208,9 +211,8 @@ every other end must say why.
    repetition (the same command of the same session) joins a running mirror or takes an ended one (at most 120 s),
    any other command gets a mirror of its own, and `MIRRORING` and spec 13 say that the repetition runs on the
    workspace as it was at the first call. The kill request is written through a temporary name (the supervisor never
-   reads it empty and sends SIGTERM for KILL). Tests for the join path, the expiry and another command; the `IN_USE`
-   text names a mirror in progress; two comments corrected. Left as it is: `_used_by_others` sees the 50 newest jobs of
-   `workvm-job list` (an older job still running is not seen).
+   reads it empty and sends SIGTERM for KILL). Tests for the join path, the expiry and another command; the release
+   refusal named a mirror in progress (that guard went to #604, point 8); two comments corrected.
 13. **Follow-up of review 2 on `7192f10` (rejected; run tr-e1ab73cb0b5e), fixed.** The kept result was not bound to
    the command of its own mirror: after `make test` answered `MIRRORING` and `make lint` began a later mirror, the
    older mirror's result could serve a later `make lint`. Now every mirror carries the command of the call that began

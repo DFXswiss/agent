@@ -164,14 +164,6 @@ NO_BOUNDARY = (
 )
 """The message when the boundary check fails (HOT-57): the real reason instead of `NOT_READY`."""
 NO_VM = "No work VM: request one with request_operation type workvm.request."
-SUBAGENT_RELEASE = (
-    "A subagent may not release the work VM of its task: the main session and other subagents work in it. Release your"
-    " own VM with scope session, or leave the task VM to the main session."
-)
-IN_USE = (
-    "The work VM of the task is in use (a call or a mirror in progress, or a job of another session running); it was"
-    " not released. Wait until that work has ended, or release your own VM with scope session."
-)
 UNCLAIMED_SECONDS = 120.0
 """How long the result of a mirror whose call answered `MIRRORING` serves the repetition (`_push_within`)."""
 MIRRORING = (
@@ -1484,14 +1476,7 @@ class WorkVms:
         return result
 
     async def release(self, session: LocalSession, params: Mapping[str, Any]) -> dict[str, Any]:
-        """Tear down the VM of the scope (`session`: the session's own VM; `task`: the task VM, the default of a main
-        session - a subagent's default is its own VM, the only one it may release). The task VM is shared (HOT-60): a
-        subagent may not release it (`rights_denied`, `SUBAGENT_RELEASE`: two review subagents released the task VM of
-        their main session with its running test), and the main session only while no other session uses it - no
-        tool call in progress and no running job the main session did not start (`rights_denied`, `IN_USE`; a job
-        started before a restart of the runner counts as another's)."""
-        default = "task" if session.parent_id is None else "session"
-        own = session.id if params.get("scope", default) == "session" else None
+        own = session.id if params.get("scope", "task") == "session" else None
         cancelled = None
         if own is not None and session.parent_id is None:
             # a main session that gives its own VM back works in the task VM; its own VM still starting goes as well
@@ -1499,29 +1484,8 @@ class WorkVms:
         vm = await records.for_scope(self.deps.db, task_id=session.task_id, session_id=own)
         if vm is None:
             return {"released": False} if cancelled is None else {"released": True, "workvm_id": cancelled.vm.id}
-        if own is None and session.parent_id is not None:
-            raise OperationFailed("rights_denied", message=SUBAGENT_RELEASE)
-        if own is None and await self._used_by_others(vm, session):
-            raise OperationFailed("rights_denied", message=IN_USE)
         await self.delete(vm, reason="released")
         return {"released": True, "workvm_id": vm.id}
-
-    async def _used_by_others(self, vm: WorkVm, session: LocalSession) -> bool:
-        """A tool call is in progress in the VM (the releasing session runs an operation, not a call) or a job runs
-        that this session did not start; an unreadable VM counts as used (nothing is torn down on a guess)."""
-        if self.calls[vm.id]:
-            return True
-        if vm.state != "running":
-            return False
-        try:
-            listed = await self._jobs(vm)
-        except WorkVmError:
-            return True
-        for job in listed:
-            run = self.runs.get(str(job["job_id"]))
-            if job["state"] == "running" and (run is None or run.identity.session_id != session.id):
-                return True
-        return False
 
     async def _leave_own_scope(self, session: LocalSession, *, reason: str | None = None) -> Starting | None:
         """The session leaves its own scope - a main session works in the task VM again (`_own_scope`, ADR-390): a
