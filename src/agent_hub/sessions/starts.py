@@ -3,16 +3,19 @@ and the tasks a person pinned to its top.
 
 - `starts` (`GET /v1/orgs/{org}/session-starts`, `org:member`): the tasks of the workgroups the caller reads (the rule
   of the situation view, `agent_hub.attention.read.readable_workgroups`) that have a session - the open ones, those
-  closed within `CLOSED_WINDOW` and every task the caller pinned - pinned first (the newest pin first), then the
-  newest activity first (`last_activity_at DESC, id DESC`, the list rule of CONTRIBUTING.md), at most `TASKS_MAX`;
-  `more` counts the tasks the limit left out. With `task` only that task, whatever its state and age (the view of one
-  task; `404 not_found` for a task the caller cannot read, an unknown one and one of another organization alike).
-  Every task comes with its row (`task_row`), the caller's pin (`pinned_at`, null without one) and its `creator`;
-  `sessions` lists the sessions of the listed tasks oldest first (`created_at, id`) with what the tree needs and
-  nothing else: ID, task, parent, model and start time (`start_session`), at most `SESSIONS_MAX` (`sessions_cut`
-  says that the limit cut the list). `generated_at` is the time of the data.
+  closed within `DONE_WINDOW` (the 24 hours a finished task stays in the situation view's overview) and every task the
+  caller pinned - pinned first (the newest pin first), then the newest activity first (`last_activity_at DESC, id
+  DESC`, the list rule of CONTRIBUTING.md), at most `TASKS_MAX`; `more` counts the tasks the limit left out. With
+  `task` only that task, whatever its state and age (the agent tool's view of one task; `404 not_found` for a task
+  the caller cannot read, an unknown one and one of another organization alike). Every task comes with its row
+  (`task_row`), the caller's pin (`pinned_at`, null without one) and its `creator`; `sessions` lists the sessions of
+  the listed tasks oldest first (`created_at, id`) with what the tree needs and nothing else: ID, task, parent, model
+  and start time (`start_session`), at most `SESSIONS_MAX`, taken task by task in the order of the list, so a cut
+  (`sessions_cut`) leaves out the sessions of the last tasks, never of the pinned or most active ones.
+  `generated_at` is the time of the data.
 - The creator of a task is the author of its first `task.meta` a user or an agent wrote (by the hub's receipt order,
-  `scope_seq`): a person (`kind` `user`) or an agent account of a person (`kind` `agent`, a row of `hub.agent`).
+  `scope_seq`; `author_kind` `user` or `agent`, a device's is skipped - the rule of the clients' task owner): a person
+  (`kind` `user`) or an agent account of a person (`kind` `agent`, a row of `hub.agent`).
   For an agent that is a main orchestrator bound to a session (`hub.agent.session_id`, ADR-082 section 9.6) the
   creator names that session (`start_session`) - only when the caller reads its workgroup, else `session` is null:
   a session the caller cannot read is never named, neither its ID nor its model. A task without such an event has no
@@ -27,13 +30,13 @@ Rows hold metadata only; the titles stay in the tasks' sealed `task.meta` events
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
 
 import psycopg
 
-from agent_hub.attention.read import readable_workgroups
+from agent_hub.attention.read import DONE_WINDOW, readable_workgroups
 from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
@@ -47,15 +50,18 @@ TASKS_MAX = 200
 """The most tasks one answer lists (`contracts/api/session-starts.response.json`)."""
 SESSIONS_MAX = 5000
 """The most sessions one answer lists (`contracts/api/session-starts.response.json`)."""
-CLOSED_WINDOW = timedelta(hours=24)
-"""How long a closed task stays in the overview after it was closed."""
 USER, AGENT = "user", "agent"
 _SESSION_COLUMNS = "s.id, s.task_id, s.parent_session_id, s.model_id, s.created_at"
 _CREATOR = (
-    "(SELECT e.author_id FROM hub.event e WHERE e.task_id = t.id AND e.kind = 'task.meta' AND e.author_kind = 'user'"
-    " ORDER BY e.scope_seq LIMIT 1)"
+    "LEFT JOIN LATERAL (SELECT e.author_id, e.author_kind FROM hub.event e WHERE e.task_id = t.id"
+    " AND e.kind = 'task.meta' AND e.author_kind IN ('user', 'agent') ORDER BY e.scope_seq LIMIT 1) c ON true"
 )
 """The author of a task's first `task.meta` written by a user or an agent (the hub's receipt order)."""
+_SESSIONS = (
+    f"SELECT {_SESSION_COLUMNS} FROM unnest(%s::uuid[]) WITH ORDINALITY AS l(task_id, rank)"
+    " JOIN hub.session s ON s.task_id = l.task_id ORDER BY l.rank, s.created_at, s.id LIMIT %s"
+)
+"""The sessions of the listed tasks task by task in the order of the list (a cut leaves out the last tasks')."""
 _LISTED = (
     "t.org_id = %(org)s AND t.wg_id = ANY(%(wgs)s) AND EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = t.id)"
     " AND {scope}"
@@ -78,28 +84,27 @@ def start_session(row: tuple[Any, ...]) -> dict[str, Any]:
     }
 
 
-def _creators(connection: Connection, user: UUID, authors: set[UUID]) -> dict[UUID, dict[str, Any]]:
-    """The creator object of every author: a person, or an agent with the session it is bound to when the caller reads
-    that session's workgroup (module docstring)."""
-    agents = dict(
-        connection.execute("SELECT id, session_id FROM hub.agent WHERE id = ANY(%s)", (list(authors),)).fetchall()
+def _creators(connection: Connection, user: UUID, authors: set[tuple[UUID, str]]) -> dict[UUID, dict[str, Any]]:
+    """The creator object of every `(author, author_kind)`: a person, or an agent with the session it is bound to as
+    main orchestrator when the caller reads that session's workgroup (module docstring)."""
+    agents = [author for author, kind in authors if kind == AGENT]
+    bound = dict(
+        connection.execute(
+            "SELECT id, session_id FROM hub.agent WHERE id = ANY(%s) AND session_id IS NOT NULL", (agents,)
+        ).fetchall()
     )
-    bound = [session for session in agents.values() if session is not None]
     sessions = connection.execute(
-        f"SELECT s.wg_id, {_SESSION_COLUMNS} FROM hub.session s WHERE s.id = ANY(%s)", (bound,)
+        f"SELECT s.wg_id, {_SESSION_COLUMNS} FROM hub.session s WHERE s.id = ANY(%s)", (list(bound.values()),)
     ).fetchall()
     readable = {
         row[1]: start_session(row[1:])
         for row in sessions
         if rights.can(connection, user, rights.TASK_READ, wg_id=row[0])
     }
-    found: dict[UUID, dict[str, Any]] = {}
-    for author in authors:
-        if author not in agents:
-            found[author] = {"kind": USER, "id": str(author), "session": None}
-        else:
-            found[author] = {"kind": AGENT, "id": str(author), "session": readable.get(agents[author])}
-    return found
+    return {
+        author: {"kind": kind, "id": str(author), "session": readable.get(bound.get(author))}
+        for author, kind in authors
+    }
 
 
 def starts(connection: Connection, org: UUID, user: UUID, *, task: UUID | None, now: datetime) -> dict[str, Any]:
@@ -108,13 +113,13 @@ def starts(connection: Connection, org: UUID, user: UUID, *, task: UUID | None, 
         "org": org,
         "user": user,
         "wgs": readable_workgroups(connection, org, user),
-        "since": now - CLOSED_WINDOW,
+        "since": now - DONE_WINDOW,
         "task": task,
     }
     where = _LISTED.format(scope=_OVERVIEW if task is None else _ONE)
     found = connection.execute(
-        f"SELECT p.pinned_at, {_CREATOR}, {rows.TASK_COLUMNS} FROM hub.task t {_PIN} WHERE {where}"
-        " ORDER BY p.pinned_at DESC NULLS LAST, t.last_activity_at DESC, t.id DESC LIMIT %(limit)s",
+        f"SELECT p.pinned_at, c.author_id, c.author_kind, {rows.TASK_COLUMNS} FROM hub.task t {_PIN} {_CREATOR}"
+        f" WHERE {where} ORDER BY p.pinned_at DESC NULLS LAST, t.last_activity_at DESC, t.id DESC LIMIT %(limit)s",
         {**values, "limit": TASKS_MAX},
     ).fetchall()
     if task is not None and not found:
@@ -122,25 +127,22 @@ def starts(connection: Connection, org: UUID, user: UUID, *, task: UUID | None, 
     total = cast(
         tuple[int], connection.execute(f"SELECT count(*) FROM hub.task t {_PIN} WHERE {where}", values).fetchone()
     )[0]
-    creators = _creators(connection, user, {row[1] for row in found if row[1] is not None})
-    listed = [row[2] for row in found]
-    sessions = connection.execute(
-        f"SELECT {_SESSION_COLUMNS} FROM hub.session s WHERE s.task_id = ANY(%s) ORDER BY s.created_at, s.id LIMIT %s",
-        (listed, SESSIONS_MAX + 1),
-    ).fetchall()
+    creators = _creators(connection, user, {(row[1], row[2]) for row in found if row[1] is not None})
+    taken = connection.execute(_SESSIONS, ([row[3] for row in found], SESSIONS_MAX + 1)).fetchall()
+    sessions = sorted(taken[:SESSIONS_MAX], key=lambda row: (row[4], row[0]))
     return {
         "generated_at": format_time(now),
         "tasks": [
             {
-                "task": rows.task_row_json(row[2:]),
+                "task": rows.task_row_json(row[3:]),
                 "pinned_at": None if row[0] is None else format_time(row[0]),
                 "creator": None if row[1] is None else creators[row[1]],
             }
             for row in found
         ],
         "more": total - len(found),
-        "sessions": [start_session(row) for row in sessions[:SESSIONS_MAX]],
-        "sessions_cut": len(sessions) > SESSIONS_MAX,
+        "sessions": [start_session(row) for row in sessions],
+        "sessions_cut": len(taken) > SESSIONS_MAX,
     }
 
 

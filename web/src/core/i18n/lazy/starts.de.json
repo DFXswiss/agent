@@ -4,8 +4,6 @@
   "loading": "Lade, wer wen gestartet hat …",
   "empty": "In den Aufgaben, die du lesen darfst, ist noch keine Session gestartet.",
   "reload": "Neu laden",
-  "all": "Alle Aufgaben zeigen",
-  "focus": "Nur diese Aufgabe",
   "as-of": "Stand {time} · {count} Sessions",
   "models": "Sessions pro Modell",
   "model.count": "{model}: {count}",

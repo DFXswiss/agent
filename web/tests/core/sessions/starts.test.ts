@@ -128,6 +128,35 @@ describe('the tree', () => {
     expect(startTotals(flattenStarts(outside)).sessions).toBe(2);
   });
 
+  it('puts first the top node that holds the pinned task, also below an orchestrator', () => {
+    const orchestrator = session(20, T3, null, FABLE, 0);
+    const tree = startTree(
+      starts({
+        tasks: [
+          // pinned, created by the orchestrator that is T3's main session; T3 itself comes last
+          { task: row(T2), pinned_at: at(50), creator: { kind: 'agent', id: AGENT, session: orchestrator } },
+          { task: row(T1), pinned_at: null, creator: { kind: 'user', id: PERSON, session: null } },
+          { task: row(T3), pinned_at: null, creator: { kind: 'agent', id: AGENT, session: null } },
+        ],
+        sessions: [orchestrator, session(1, T1, null), session(2, T2, null)],
+      }),
+    );
+    expect(tree.map((node) => node.key)).toEqual([`agent:${AGENT}`, `user:${PERSON}`]);
+    expect(keys(tree)).toEqual([`agent:${AGENT}`, id(20), id(2), `user:${PERSON}`, id(1)]);
+    // top nodes without any session keep their order at the end
+    const empty = startTree(
+      starts({
+        tasks: [
+          { task: row(T1), pinned_at: null, creator: { kind: 'user', id: PERSON, session: null } },
+          { task: row(T2), pinned_at: null, creator: { kind: 'agent', id: AGENT, session: null } },
+          { task: row(T3), pinned_at: null, creator: null },
+        ],
+        sessions: [session(3, T3, null)],
+      }),
+    );
+    expect(empty.map((node) => node.key)).toEqual(['unknown', `user:${PERSON}`, `agent:${AGENT}`]);
+  });
+
   it('keeps every task of a cycle of creators', () => {
     const one = session(1, T1, null);
     const two = session(2, T2, null);

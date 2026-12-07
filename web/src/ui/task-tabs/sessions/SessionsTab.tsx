@@ -5,8 +5,9 @@
 // `ui/screens/devices/labels.ts`), model and usage (tokens and cost of the session, slice `usage`), "Cancelled
 // because the device failed" for a session the hub ended when it moved the task to another device (ADR-087
 // section 3); each node links to the session detail `/o/:org/s/:session`
-// (session chat, children, browser). Above the tree a link leads to "Who started whom" of the task (ADR-715,
-// `/o/:org/starts?task=<id>`), the one place of the start tree.
+// (session chat, children, browser). The tab is the start tree of the task (ADR-715, rule E-61: its one place): every
+// row also shows when the session started and how many subagents it started; above the tree a link leads to "Who
+// started whom" of the organization (`/o/:org/starts`, the same view at the scope of the organization).
 //
 // Many sessions (ADR-086 section 1): the tree is flattened depth first (the depth indents a row) into a
 // `WindowedList` (`WINDOW` rows at first, `PAGE` per move, at most `MAX_ROWS`); one selector delivers the task's
@@ -19,7 +20,8 @@ import { Link } from 'react-router-dom';
 import { taskNumber } from '../../../core/agents/name';
 import { OPERATION_KINDS } from '../../../core/operations/load';
 import { pullOnce } from '../../../core/tasks/pull';
-import { formatMoney, formatNumber } from '../../../core/i18n';
+import { formatEventTime, formatMoney, formatNumber, localTimeZone } from '../../../core/i18n';
+import { parseTime } from '../../../core/encoding/time';
 import { formatDuration } from '../../../core/monitoring/units';
 import { runtimeSeconds } from '../../../core/sessions/runtime';
 import {
@@ -225,6 +227,30 @@ function NodeFacts({ node, taskIdentity }: { readonly node: SessionNode; readonl
   );
 }
 
+/** When the session started and how many subagents it started (who started whom in this task, ADR-715). */
+function StartedAt({ node }: { readonly node: SessionNode }) {
+  const { app } = useAppEnv();
+  const { t, locale } = useI18n();
+  let time: string;
+  try {
+    time = formatEventTime(parseTime(node.entry.row.created_at), {
+      locale,
+      timeZone: localTimeZone(),
+      now: app.tasks.now(),
+    });
+  } catch {
+    time = node.entry.row.created_at;
+  }
+  const count = node.children.length;
+  return (
+    <span className="text-xs text-gray-600" data-testid="sessions.started" data-count={count}>
+      {count === 0
+        ? t('task.sessions.started_at', { time })
+        : t('task.sessions.started_count', { time, count: formatNumber(count, locale) })}
+    </span>
+  );
+}
+
 function Node({ item }: { readonly item: Item }) {
   const { t } = useI18n();
   const { node, org, handle } = item;
@@ -242,6 +268,7 @@ function Node({ item }: { readonly item: Item }) {
             : t('task.chat.subagent', { path: handle ?? node.path.join('.') })}
         </span>
         <SessionState state={node.entry.row.state} />
+        <StartedAt node={node} />
         <RoleBadge session={id} task={node.entry.row.task_id} />
         {node.entry.row.state === 'stopped' && node.entry.row.state_reason === 'device_failed' && (
           <span className="text-xs text-gray-600" data-testid="sessions.device-failed">
@@ -259,6 +286,7 @@ function Node({ item }: { readonly item: Item }) {
 export const sameItem = (a: Item, b: Item): boolean =>
   a.node.entry === b.node.entry &&
   a.node.depth === b.node.depth &&
+  a.node.children.length === b.node.children.length &&
   a.node.path.join('.') === b.node.path.join('.') &&
   a.org === b.org &&
   a.handle === b.handle &&
@@ -309,7 +337,6 @@ export function SessionsTab({ orgId, taskId }: TaskTabProps) {
     [nodes],
   );
   const presence = useDevicePresence(orgId, devices);
-  const startsQuery = new URLSearchParams({ task: taskId }).toString();
   const items = useMemo(
     () =>
       nodes.map((node): Item => {
@@ -330,7 +357,7 @@ export function SessionsTab({ orgId, taskId }: TaskTabProps) {
     <section aria-label={t('task.sessions.label')} className="flex flex-col gap-2" data-testid="sessions">
       <Link
         className="flex min-h-11 items-center self-start text-sm text-blue-800 underline"
-        to={`/o/${encodeURIComponent(orgId)}/starts?${startsQuery}`}
+        to={`/o/${encodeURIComponent(orgId)}/starts`}
         data-testid="sessions.starts"
       >
         {t('task.sessions.starts')}

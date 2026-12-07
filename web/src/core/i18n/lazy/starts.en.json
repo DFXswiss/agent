@@ -4,8 +4,6 @@
   "loading": "Loading who started whom …",
   "empty": "No session has started yet in the tasks you can read.",
   "reload": "Reload",
-  "all": "Show all tasks",
-  "focus": "Only this task",
   "as-of": "As of {time} · {count} sessions",
   "models": "Sessions per model",
   "model.count": "{model}: {count}",

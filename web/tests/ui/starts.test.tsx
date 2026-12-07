@@ -307,13 +307,26 @@ describe('who started whom', () => {
     expect(screen.getAllByTestId('starts.origin').at(-1)!.textContent).toContain('Creator not recorded');
   });
 
-  it('shows one task, with the way back to all', async () => {
-    const { t } = await setup();
-    mount(t, `?task=${T2}`);
+  it('reads again for new tasks at most once every 30 seconds', async () => {
+    const { t, hub } = await setup();
+    mount(t);
+    await waitFor(() => expect(nodes()).toHaveLength(9));
+    const unlisted = (n: number, task: string) =>
+      sessionRow(t, { session_id: sid(n), task_id: task, created_at: at(n) }) as unknown as SessionRow;
+    hub.clock = 300; // the next read is newer than the session below: it stops asking
+    act(() => putSession(t.store, unlisted(250, '0190f000-0000-7000-8000-000000000104'), [], t.clock.now));
+    await waitFor(() => expect(starts(t.client, t)).toHaveLength(2), { timeout: 4000 });
+    // still unlisted after the read (e.g. beyond the hub's 200 tasks); a later new task waits for the 30 seconds
+    act(() => putSession(t.store, unlisted(450, '0190f000-0000-7000-8000-000000000105'), [], t.clock.now));
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    expect(starts(t.client, t)).toHaveLength(2);
+  });
+
+  it('shows an orchestrator whose own task is not listed as the node at the top', async () => {
+    const { t, hub } = await setup();
+    hub.tasks = hub.tasks.filter((item) => item.task.task_id === T2);
+    mount(t);
     await waitFor(() => expect(nodes().length).toBeGreaterThan(0));
-    expect(starts(t.client, t)[0]!.target).toBe(`/v1/orgs/${t.org}/session-starts?task=${T2}`);
-    expect(screen.getByTestId('starts.focus').textContent).toBe('Only this task');
-    // the orchestrator's own task is not listed: it is the node at the top, without a link and a pin
     expect(nodes().map(keyOf)).toEqual([
       [`session:${sid(30)}`, 0],
       [sid(20), 1],
@@ -322,9 +335,6 @@ describe('who started whom', () => {
     expect(top.textContent).toContain('Orchestrator');
     expect(within(top).queryByTestId('starts.link')).toBeNull();
     expect(within(top).queryByTestId('starts.pin')).toBeNull();
-    fireEvent.click(screen.getByTestId('starts.all'));
-    await waitFor(() => expect(starts(t.client, t)).toHaveLength(2));
-    expect(starts(t.client, t)[1]!.target).toBe(`/v1/orgs/${t.org}/session-starts`);
   });
 
   it('shows an orchestrator of a cycle of creators once, as the node at the top', async () => {
@@ -388,8 +398,17 @@ describe('who started whom', () => {
 });
 
 describe('the tab "Sessions" of a task', () => {
-  it('links to the start tree of the task', async () => {
+  it('is the start tree of the task and links to the one of the organization', async () => {
     const { t } = await setup();
+    const row = (n: number, parent: number | null, created = at(n)) =>
+      sessionRow(t, {
+        session_id: sid(n),
+        task_id: T1,
+        parent_session_id: parent === null ? null : sid(parent),
+        depth: parent === null ? 0 : 1,
+        created_at: created,
+      }) as unknown as SessionRow;
+    for (const item of [row(1, null), row(2, 1), row(3, 1, 'not a time')]) putSession(t.store, item, [], t.clock.now);
     render(
       wrap(
         t.store,
@@ -399,7 +418,13 @@ describe('the tab "Sessions" of a task', () => {
         </MemoryRouter>,
       ),
     );
-    expect(screen.getByTestId('sessions.starts').getAttribute('href')).toBe(`/o/${t.org}/starts?task=${T1}`);
-    expect(screen.getByTestId('sessions.starts').textContent).toBe('Who started whom in this task');
+    expect(screen.getByTestId('sessions.starts').getAttribute('href')).toBe(`/o/${t.org}/starts`);
+    expect(screen.getByTestId('sessions.starts').textContent).toBe('Who started whom in the organization');
+    const started = screen.getAllByTestId('sessions.started');
+    expect(started.map((item) => item.dataset.count)).toEqual(['2', '0', '0']);
+    expect(started[0]!.textContent).toMatch(/^started \d\d:00:01\.000, started 2$/);
+    // a malformed time sorts first among the children (`core/sessions/tree.ts`) and is shown as received
+    expect(started[1]!.textContent).toBe('started not a time');
+    expect(started[2]!.textContent).toMatch(/^started \d\d:00:02\.000$/);
   });
 });

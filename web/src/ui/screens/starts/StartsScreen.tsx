@@ -1,18 +1,18 @@
-// "Who started whom" (ADR-715, 06-web.md section 5.3a): the start tree of the sessions of an organization - or, with
-// `?task=<id>`, of one task (the task's tab "Sessions" links here) - from the agent or person that created each task
-// over the task's main session down to every subagent. A line from a node down to a node below it means: the upper
-// one started the lower one. Each session shows exactly its short ID, its model (colour and name), its start time and
-// how many sessions or tasks it started; a task's main session also its title, a link to the task and the pin. The
-// header names the time of the data and the number of sessions, in total and per model. Structure only: no prompt, no
-// answer, no tool call.
+// "Who started whom" (ADR-715, 06-web.md section 5.3a): the start tree of the sessions of an organization, from the
+// agent or person that created each task over the task's main session down to every subagent. A line from a node down
+// to a node below it means: the upper one started the lower one. Each session shows exactly its short ID, its model
+// (colour and name), its start time and how many sessions or tasks it started; a task's main session also its title, a
+// link to the task (whose tab "Sessions" is the tree of that one task, E-61) and the pin. The header names the time of
+// the data and the number of sessions, in total and per model. Structure only: no prompt, no answer, no tool call.
 //
 // Data: one read of the hub (`core/sessions/starts.ts`, `loadStarts`); live: the sessions the live channel brings for
 // the listed tasks join the tree at once, a session of a task the read did not list (a task created since) reads the
-// tree again after `RELOAD_MS` (one request, never one per session). A pin is stored on the hub for the person (E-50)
-// and the tree is read again. The rows go through `WindowedList` (`starts.tree`), memoized on their content.
+// tree again after `RELOAD_MS`, at most once every `RELOAD_EVERY_MS` (one request, never one per session). A pin is
+// stored on the hub for the person (E-50) and the tree is read again. The rows go through `WindowedList`
+// (`starts.tree`), memoized on their content.
 import '../../../core/i18n/lazy/starts';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
 import { formatEventTime, formatNumber, localTimeZone } from '../../../core/i18n';
 import { parseTime } from '../../../core/encoding/time';
 import { indentLevel, INDENT_LEVELS } from '../../../core/sessions/tree';
@@ -45,6 +45,8 @@ import { useDirectory, useOrgView, useRowInfo, useTitles } from '../tasks/hooks'
 
 /** A session of a task the read did not list reads the tree again after this long (several arrive together). */
 export const RELOAD_MS = 2000;
+/** Such reads happen at most this often. */
+export const RELOAD_EVERY_MS = 30_000;
 
 /** Rows shown at first, added per move, rendered at most. */
 export const WINDOW = 100;
@@ -227,8 +229,8 @@ const attributes = (item: Item) => ({
   'data-depth': item.row.depth,
 });
 
-/** Reads the tree once per org and task, and again on `reload()`; a newer read replaces an older one. */
-function useStarts(org: string, task: string | null) {
+/** Reads the tree once per org, and again on `reload()`; a newer read replaces an older one. */
+function useStarts(org: string) {
   const { app } = useAppEnv();
   const [state, setState] = useState<{ readonly status: Status; readonly starts: Starts | null }>({
     status: { kind: 'loading' },
@@ -237,7 +239,7 @@ function useStarts(org: string, task: string | null) {
   const [round, setRound] = useState(0);
   useEffect(() => {
     let live = true;
-    loadStarts(app.tasks, org, task).then(
+    loadStarts(app.tasks, org, null).then(
       (starts) => live && setState({ status: { kind: 'ready' }, starts }),
       (failure: unknown) =>
         live && setState((previous) => ({ ...previous, status: { kind: 'error', code: sendErrorCode(failure) } })),
@@ -245,33 +247,46 @@ function useStarts(org: string, task: string | null) {
     return () => {
       live = false;
     };
-  }, [app, org, task, round]);
+  }, [app, org, round]);
   const reload = useCallback(() => setRound((value) => value + 1), []);
   return { ...state, reload };
 }
 
+/**
+ * Reads the tree again `RELOAD_MS` after a session of a task the read did not list arrived, at most once every
+ * `RELOAD_EVERY_MS` (an organization with more tasks than the read lists starts sessions in unlisted tasks all the
+ * time); each read moves `generated_at`, so a session that is still unlisted afterwards does not ask again.
+ */
+function useReadAgain(stale: boolean, reload: () => void, now: () => number) {
+  const last = useRef(Number.NEGATIVE_INFINITY);
+  useEffect(() => {
+    if (!stale) return;
+    const timer = setTimeout(
+      () => {
+        last.current = now();
+        reload();
+      },
+      Math.max(RELOAD_MS, last.current + RELOAD_EVERY_MS - now()),
+    );
+    return () => clearTimeout(timer);
+  }, [stale, reload, now]);
+}
+
 export function StartsScreen() {
   const { org } = useParams() as { readonly org: string };
-  const [params] = useSearchParams();
-  const task = params.get('task');
   const { app } = useAppEnv();
   const { t, locale, error } = useI18n();
   const { state } = useOrgView(org);
   const directory = useDirectory(org, state !== null);
-  const { status, starts, reload } = useStarts(org, task);
+  const { status, starts, reload } = useStarts(org);
   const [pinning, setPinning] = useState<{ readonly task: string | null; readonly code: string | null }>({
     task: null,
     code: null,
   });
   const sessions = useStore((store) => store.tasks.sessions, app.store);
   const live = useMemo(() => (starts === null ? [] : liveSessions(starts, sessions)), [starts, sessions]);
-  // a session of a task the read did not list: read again (the overview only; one task is one task)
-  const stale = starts !== null && task === null && unknownTask(starts, org, sessions);
-  useEffect(() => {
-    if (!stale) return;
-    const timer = setTimeout(reload, RELOAD_MS);
-    return () => clearTimeout(timer);
-  }, [stale, reload]);
+  // a session of a task the read did not list (a task created since): read again
+  useReadAgain(starts !== null && unknownTask(starts, org, sessions), reload, app.tasks.now);
   const rows = useMemo(() => (starts === null ? [] : starts.tasks.map((item) => item.task)), [starts]);
   useTitles(rows);
   const info = useRowInfo(rows);
@@ -321,26 +336,11 @@ export function StartsScreen() {
     });
   }, [starts, tree, info, org, t, directory, pinning.task, onPin]);
   const totals = useMemo(() => startTotals(tree), [tree]);
-  const base = `/o/${encodeURIComponent(org)}`;
   return (
-    <main
-      className="mx-auto flex w-full max-w-5xl flex-col gap-4 p-4"
-      data-testid="starts.screen"
-      data-task={task ?? ''}
-    >
+    <main className="mx-auto flex w-full max-w-5xl flex-col gap-4 p-4" data-testid="starts.screen">
       <h1 className="text-xl font-semibold">{t('starts.title')}</h1>
       <p className="text-sm text-gray-700">{t('starts.intro')}</p>
       <div className="flex flex-wrap items-center gap-3">
-        {task !== null && (
-          <>
-            <span className="text-sm font-medium" data-testid="starts.focus">
-              {t('starts.focus')}
-            </span>
-            <Link className="text-sm text-blue-800 underline" to={`${base}/starts`} data-testid="starts.all">
-              {t('starts.all')}
-            </Link>
-          </>
-        )}
         <button
           type="button"
           className="min-h-11 rounded-lg border border-gray-300 bg-white px-3 text-sm hover:bg-gray-50"

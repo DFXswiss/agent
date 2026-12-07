@@ -131,6 +131,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/o/:org/members` | members and rights (§7.1) | org:member (edit: admin) |
 | `/o/:org/workgroups` | workgroups (§7.2) | org:member (edit: admin) |
 | `/o/:org/pulls` and `/o/:org/w/:wg/pulls` | pull requests of the default / a workgroup, "Fix conflicts" (§5.6, KOR-48) | wg:read (link, fix: wg:write) |
+| `/o/:org/starts` | who started whom: the start tree of the sessions of the organization, pins (§5.3a, ADR-715) | org:member (only readable workgroups) |
 | `/o/:org/w/:wg/settings` | workgroup settings: repositories, protected branches, PR draft default (§8.1) | wg:read (edit: wg:write) |
 | `/o/:org/devices` | devices (§7.3) | org:member (edit: admin / private-org writer) |
 | `/o/:org/monitoring` | monitoring (§9.1) | org:member |
@@ -1347,10 +1348,11 @@ sessions and their usage, rows are memoized. The reachability of the sessions' d
 (`useDevicePresence`: pages of the device list until every shown device is found, the list ends or the hub's cap of
 10 000 is read), not per row. Every row, and every node of the situation view's agent tree (§4.0), shows the role of
 the session: the name of the rights profile it works with (its own, else its parent's, else its task's; a built-in role
-in the catalog's words; nothing without a profile, KOR-51, ADR-094 §7). Above the tree a link "Who started whom in
-this task" leads to the start tree of the task (§5.3a).
+in the catalog's words; nothing without a profile, KOR-51, ADR-094 §7). The tab is the start tree of the task (rule
+E-61, ADR-715): every row also shows when the session started and how many subagents it started; above the tree a link
+"Who started whom in the organization" leads to the same view at the scope of the organization (§5.3a).
 
-### 5.3a Who started whom (`/o/:org/starts`, one task: `?task=<id>`, [ADR-715](../adr/715-who-started-whom.md))
+### 5.3a Who started whom (`/o/:org/starts`, [ADR-715](../adr/715-who-started-whom.md))
 
 A page of the category "Tasks": a tree from the creator of each task over the task's main session down to every
 subagent, at any depth. A line from a node down to a node below it means that the upper one started the lower one. The
@@ -1365,10 +1367,12 @@ Structure only: no prompt, answer, brief or tool call.
 The tree comes from one read (`GET /v1/orgs/{org}/session-starts`, 03-api.md §4.6; never one request per session; the
 titles come from the event reader as in the task lists). The order is the hub's: the tasks the user pinned first, then
 the latest activity. A pin (`PUT`/`DELETE /v1/tasks/{task}/pin`) is stored on the hub for the person (rule E-50) and
-holds in every browser. Live: the `session` frames of the listed tasks join the tree at once; a session of a task the
-read did not list (a task created since) reads the tree again after two seconds. The rows are a windowed list
+holds in every browser; the top nodes follow the best placed task each holds, also below an orchestrator. Live: the
+`session` frames of the listed tasks join the tree at once; a session of a task the read did not list (a task created
+since) reads the tree again after two seconds, at most once every 30 seconds. The rows are a windowed list
 `starts.tree` (100 rows at first, 50 per move, at most 200), indented by depth up to four levels (deeper rows name their
-level). The tab "Sessions" of a task (§5.3) keeps its operational facts (state, device, usage) and links here.
+level). The tree of one task is its tab "Sessions" (§5.3, the same view at the scope of the task); a task's title links
+to the task.
 
 ### 5.4 Operations tab
 

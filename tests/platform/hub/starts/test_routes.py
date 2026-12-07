@@ -12,6 +12,7 @@ from datetime import timedelta
 
 import pytest
 
+from agent_hub.attention.read import DONE_WINDOW
 from agent_hub.crypto.encoding import format_time
 from agent_hub.sessions import starts as read
 from tests.platform.hub.attention.support import Situation
@@ -87,7 +88,7 @@ def test_a_workgroup_the_caller_cannot_read_never_shows_up(situation: Situation)
     orchestrator = agent(situation, writer.id, secret_main)
     visible = task(situation)
     main = session(situation, visible)
-    meta(situation, visible, orchestrator)
+    meta(situation, visible, orchestrator, kind="agent")  # as the hub stores an agent's own event
     seen = tree(situation, reader)
     assert _ids(seen) == [visible]
     assert _ids(seen, "sessions") == [main]
@@ -118,21 +119,27 @@ def test_the_creator_is_the_first_author_of_a_task_meta(situation: Situation) ->
     by_agent = task(situation)
     session(situation, by_agent)
     meta(situation, by_agent, scene.device.id, kind="device")  # a device's event names no creator
-    meta(situation, by_agent, unbound)
+    meta(situation, by_agent, unbound, kind="agent")  # an agent's own event (`author_kind` agent)
     meta(situation, by_agent, writer.id)  # a later author does not change the creator
     situation.hub.clock.advance(1)
     unknown = task(situation)
     session(situation, unknown)  # no task.meta at all
+    situation.hub.clock.advance(1)
+    by_person = task(situation)
+    session(situation, by_person)
+    meta(situation, by_person, reader.id)
     situation.hub.clock.advance(1)
     # an orchestrator bound to a main session the reader reads: that session is the creator
     host = task(situation)
     host_main = session(situation, host, model=FABLE)
     orchestrated = task(situation)
     session(situation, orchestrated)
-    meta(situation, orchestrated, agent(situation, scene.admin.id, host_main))  # one agent account per person
+    # one agent account per person
+    meta(situation, orchestrated, agent(situation, scene.admin.id, host_main), kind="agent")
     body = tree(situation, reader)
     creators = {row["task"]["task_id"]: row["creator"] for row in body["tasks"]}
     assert creators[by_agent] == {"kind": "agent", "id": unbound, "session": None}
+    assert creators[by_person] == {"kind": "user", "id": reader.id, "session": None}
     assert creators[unknown] is None
     assert creators[host] is None
     session_of = creators[orchestrated]["session"]
@@ -183,16 +190,26 @@ def test_the_window_and_the_order_of_the_tasks(situation: Situation, monkeypatch
 
 
 def test_the_sessions_are_cut_at_their_limit(situation: Situation, monkeypatch: pytest.MonkeyPatch) -> None:
-    created = task(situation)
-    main = session(situation, created)
-    for _ in range(3):
-        situation.hub.clock.advance(1)
-        session(situation, created, parent=main)
+    now = situation.hub.clock()
+    # the older task's sessions are the newest ones, the newer task's the oldest: the cut follows the tasks' order
+    later = task(situation, at=now - timedelta(minutes=5))
+    later_main = session(situation, later, at=now - timedelta(minutes=1))
+    session(situation, later, parent=later_main, at=now - timedelta(seconds=30))
+    first = task(situation, at=now)
+    first_main = session(situation, first, at=now - timedelta(minutes=9))
+    children = [session(situation, first, parent=first_main, at=now - timedelta(minutes=8 - n)) for n in range(2)]
     monkeypatch.setattr(read, "SESSIONS_MAX", 2)
     body = tree(situation, situation.scene.reader)
-    assert len(body["sessions"]) == 2
+    assert _ids(body) == [first, later]
+    assert _ids(body, "sessions") == [first_main, children[0]]
     assert body["sessions_cut"] is True
-    assert body["sessions"][0]["session_id"] == main
+    monkeypatch.setattr(read, "SESSIONS_MAX", 4)
+    whole = tree(situation, situation.scene.reader)
+    # oldest first over both tasks
+    assert _ids(whole, "sessions") == [first_main, children[0], children[1], later_main]
+    assert whole["sessions_cut"] is True
+    monkeypatch.setattr(read, "SESSIONS_MAX", 5)
+    assert tree(situation, situation.scene.reader)["sessions_cut"] is False
 
 
 def _audit(situation: Situation, created: str) -> list[tuple[str, str]]:
@@ -243,4 +260,4 @@ def test_a_pin_is_stored_centrally_and_audited(situation: Situation) -> None:
 def test_the_limits_of_the_contract() -> None:
     assert read.TASKS_MAX == 200
     assert read.SESSIONS_MAX == 5000
-    assert timedelta(hours=24) == read.CLOSED_WINDOW
+    assert timedelta(hours=24) == DONE_WINDOW  # the window of the situation view, reused

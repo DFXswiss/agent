@@ -154,6 +154,7 @@ def _tree(
             origins.append((key, creator, orchestrator))
         started[key].extend(mains.get(str(row["task_id"]), []))
     placed: set[str] = set()
+    groups: list[list[dict[str, Any]]] = []
     nodes: list[dict[str, Any]] = []
 
     def session_node(item: dict[str, Any], level: int, task: bool) -> dict[str, Any]:
@@ -184,6 +185,9 @@ def _tree(
             visit(child, level + 1)
 
     def top(creator: Any, below: list[dict[str, Any]], session: dict[str, Any] | None) -> None:
+        nonlocal nodes
+        nodes = []
+        groups.append(nodes)
         if session is not None:
             node = session_node(session, 0, False)
         else:
@@ -203,7 +207,13 @@ def _tree(
             below = [main for main in started[key] if main["session_id"] not in placed]
             if not inner or below:
                 top(creator, below, orchestrator)
-    return nodes
+    # the top nodes in the order of the best placed task each holds (a pinned task below an orchestrator that is
+    # itself a node of another task's tree still brings that tree first); one without a task keeps its place at the end
+    rank = {str(row["task_id"]): index for index, (row, *_rest) in enumerate(tasks)}
+    groups.sort(
+        key=lambda group: min((rank[node["task_id"]] for node in group if "task_id" in node), default=len(rank))
+    )
+    return [node for group in groups for node in group]
 
 
 def pin(account: Account, task: str, pinned: bool) -> dict[str, Any]:

@@ -11,7 +11,8 @@
 // - `startTree`: the nodes. A task's main sessions hang below its creator; a creator is the orchestrator session the
 //   hub named (itself a node of the tree when its task is listed, else a node of its own at the top), else the agent
 //   or the person, else "not recorded". The order is the read's: pinned tasks first, then the newest activity; the
-//   creators in the order of their first task, a node's children oldest first. `flattenStarts` lists the nodes depth
+//   top nodes in the order of the best placed task each holds (also below an orchestrator that is itself a node), a
+//   node's subagents oldest first, then the tasks it created in the read's order. `flattenStarts` lists the nodes depth
 //   first for the windowed list; `startTotals` counts the sessions shown and the sessions per model.
 // - Shown per session: the short ID (`shortId`), the model (`modelName`; its family picks the colour, `modelFamily`),
 //   the start time and how many sessions or tasks it started. Nothing of a session's content.
@@ -266,7 +267,17 @@ export function startTree(starts: Starts, live: readonly StartSession[] = []): S
     const left = started.get(key)!.filter((main) => !placed.has(main.session_id));
     if (left.length > 0) roots.push({ kind: 'origin', key, origin, children: left.map(build) });
   }
-  return roots;
+  // the top nodes in the order of the best placed task each holds (a pinned task below an orchestrator that is itself
+  // a node of another task's tree still brings that tree to the top)
+  const rank = new Map(starts.tasks.map((item, index) => [item.task.task_id, index]));
+  const best = (node: StartNode): number =>
+    Math.min(
+      node.kind === 'session' && node.task !== null ? rank.get(node.task.task.task_id)! : Infinity,
+      ...node.children.map(best),
+    );
+  const order = new Map(roots.map((root) => [root, best(root)]));
+  // top nodes without a session (their tasks' sessions were cut) keep their order at the end
+  return roots.sort((a, b) => order.get(a)! - order.get(b)! || 0);
 }
 
 export interface StartRow {

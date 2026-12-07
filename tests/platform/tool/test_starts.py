@@ -181,6 +181,41 @@ def test_one_task_and_the_creators_outside_the_tree(tool: Tool, hub: HubFake, ac
     assert sum(1 for node in cycle["nodes"] if node["level"] == 0) == 2
 
 
+def test_a_pinned_task_below_an_orchestrator_brings_its_tree_first(tool: Tool, hub: HubFake, account: User) -> None:
+    world = World(tool, hub, account)
+    host = world.task("The orchestrator's own task")
+    made = world.task("A task it made")
+    other = world.task("A task of a person")
+    host_main, made_main, other_main = uuid7(), uuid7(), uuid7()
+    hub.tasks[host]["sessions"] = [_session(host, host_main, 1, model=FABLE)]
+    hub.tasks[made]["sessions"] = [_session(made, made_main, 2)]
+    hub.tasks[other]["sessions"] = [_session(other, other_main, 3)]
+    hub.tasks[host]["task"]["last_activity_at"] = "2026-12-07T10:00:00.000Z"
+    hub.tasks[made]["task"]["last_activity_at"] = "2026-12-07T09:00:00.000Z"
+    hub.tasks[other]["task"]["last_activity_at"] = "2026-12-07T11:00:00.000Z"
+    host_session = {
+        "session_id": host_main,
+        "task_id": host,
+        "parent_session_id": None,
+        "model_id": FABLE,
+        "created_at": "2026-12-07T12:00:01.000Z",
+    }
+    agent = uuid7()
+    starts(hub).creators |= {
+        made: {"kind": "agent", "id": agent, "session": host_session},
+        host: {"kind": "agent", "id": agent, "session": None},
+    }
+    assert tool.run("task", "pin", "--task", made)[0] == 0
+    shown = tool.run("session", "starts", "--org", world.org)[1]
+    assert _tree(shown) == [
+        (0, "creator", "agent"),
+        (1, "session", host_main),
+        (2, "session", made_main),
+        (0, "creator", "user"),
+        (1, "session", other_main),
+    ]
+
+
 def test_answers_outside_the_api_shape(tool: Tool, hub: HubFake, account: User) -> None:
     world = World(tool, hub, account)
     task = world.task("A task")
