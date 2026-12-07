@@ -365,6 +365,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "wg_id": [
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
             ],
+            "app_id": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
+            "app_slug": [{"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,33}$"}],
         },
         "required": ["kind", "version"],
     },
@@ -1588,6 +1590,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.attachment.chunk": {"properties": {}, "required": []},
     "read.device.context.chunk": {"properties": {}, "required": []},
     "read.device.context": {"properties": {}, "required": []},
+    "read.device.pr_link": {"properties": {}, "required": []},
     "read.device.credential": {"properties": {}, "required": []},
     "read.device.github_identities": {"properties": {}, "required": []},
     "read.device.github_identity": {"properties": {}, "required": []},
@@ -2126,6 +2129,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ]
         },
         "required": ["since"],
+    },
+    "session.pr_resealed": {
+        "properties": {"epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}]},
+        "required": ["epoch"],
     },
     "session.pr_linked": {
         "properties": {"epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}]},

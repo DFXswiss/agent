@@ -11,7 +11,9 @@
 // The provider measures the quota per subscription only, so this is an estimate and always shown as such.
 // A subscription of the caller lists every person and the total; another owner's subscription the caller used lists
 // the caller's own row only (`total` null). Numbers only, no content. A malformed answer is `unavailable`; a malformed
-// subscription or person is left out (nothing is shown twice).
+// subscription, person or session row is left out (nothing is shown twice). Per person the hub lists every session
+// that used the subscription in the span (`bySession`, ADR-103 section 5): session and task, whether the caller reads
+// the task's workgroup (then its title may be opened), the first and the last use and the person's tokens in it.
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
@@ -32,12 +34,31 @@ export interface UsageFigures {
   readonly sessions: number;
 }
 
+/** One session's use of the subscription by the person in the span (ADR-103 section 5). */
+export interface SessionUse extends TokenFigures {
+  readonly sessionId: string;
+  /** Null: the hub no longer has the session. */
+  readonly taskId: string | null;
+  /** The caller reads the session's workgroup: the task's title may be opened. */
+  readonly readable: boolean;
+  /** The session's workgroup and organization where `readable`, else null. */
+  readonly wgId: string | null;
+  readonly orgId: string | null;
+  /** Unix ms: the start of the first and the end of the last five-minute slot with a request. */
+  readonly firstAt: number;
+  readonly lastAt: number;
+}
+
 export interface PersonUsage extends UsageFigures {
   readonly userId: string;
   /** 0..1: the person's share of all tokens on the subscription in the span. */
   readonly tokenShare: number;
   /** The estimated share of the quota in percent, null without a measured window. */
   readonly estimatedPercent: number | null;
+  /** The person's sessions on the subscription, the latest use first (none from an older hub). */
+  readonly bySession: readonly SessionUse[];
+  /** More sessions than the hub lists (500): the oldest uses were cut. */
+  readonly bySessionTruncated: boolean;
 }
 
 export interface Measured {
@@ -79,7 +100,9 @@ const count = (value: unknown): number | null =>
 const share = (value: unknown, most: number): number | null =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= most ? value : null;
 
-function figures(value: Record<string, unknown>): UsageFigures | null {
+type TokenFigures = Omit<UsageFigures, 'sessions'>;
+
+function tokenFigures(value: Record<string, unknown>): TokenFigures | null {
   const found = {
     requests: count(value.requests),
     inputTokens: count(value.input_tokens),
@@ -87,9 +110,26 @@ function figures(value: Record<string, unknown>): UsageFigures | null {
     cacheReadTokens: count(value.cache_read_tokens),
     cacheWriteTokens: count(value.cache_write_tokens),
     tokens: count(value.tokens),
-    sessions: count(value.sessions),
   };
-  return Object.values(found).every((item) => item !== null) ? (found as UsageFigures) : null;
+  return Object.values(found).every((item) => item !== null) ? (found as TokenFigures) : null;
+}
+
+function figures(value: Record<string, unknown>): UsageFigures | null {
+  const found = tokenFigures(value);
+  const sessions = count(value.sessions);
+  return found === null || sessions === null ? null : { ...found, sessions };
+}
+
+function sessionUse(value: unknown): SessionUse | null {
+  if (!isRecord(value) || typeof value.session_id !== 'string' || typeof value.readable !== 'boolean') return null;
+  const found = tokenFigures(value);
+  const [firstAt, lastAt] = [time(value.first_at), time(value.last_at)];
+  const idOrNull = (item: unknown) =>
+    item === null || item === undefined ? null : typeof item === 'string' ? item : undefined;
+  const [taskId, wgId, orgId] = [idOrNull(value.task_id), idOrNull(value.wg_id), idOrNull(value.org_id)];
+  if (found === null || firstAt === null || lastAt === null || value.task_id === undefined) return null;
+  if (taskId === undefined || wgId === undefined || orgId === undefined) return null;
+  return { ...found, sessionId: value.session_id, taskId, readable: value.readable, wgId, orgId, firstAt, lastAt };
 }
 
 function person(value: unknown): PersonUsage | null {
@@ -98,7 +138,20 @@ function person(value: unknown): PersonUsage | null {
   const tokenShare = share(value.token_share, 1);
   const estimated = value.estimated_percent === null ? null : share(value.estimated_percent, 1000);
   if (found === null || tokenShare === null || (value.estimated_percent !== null && estimated === null)) return null;
-  return { ...found, userId: value.user_id, tokenShare, estimatedPercent: estimated };
+  // a malformed session row is left out, as a malformed person is (module comment)
+  const rows = Array.isArray(value.by_session) ? value.by_session : [];
+  const bySession = rows.flatMap((item) => {
+    const use = sessionUse(item);
+    return use === null ? [] : [use];
+  });
+  return {
+    ...found,
+    userId: value.user_id,
+    tokenShare,
+    estimatedPercent: estimated,
+    bySession,
+    bySessionTruncated: value.by_session_truncated === true,
+  };
 }
 
 function measured(value: unknown): Measured | null {

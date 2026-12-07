@@ -408,7 +408,7 @@ TABLES = {
         "close_reason",
     ],
     "context_pr_link": ["operation_id", "state", "attempts", "next_at", "updated_at", "epoch", "tag"],
-    # who took part in a pull request: the registration of each operation (ADR-650, migration 0070_pr_involvement)
+    # who took part in a pull request: the registration of each operation (ADR-650, migration 0071_pr_involvement)
     "context_pr_involvement": ["operation_id", "state", "attempts", "waits", "next_at", "updated_at"],
     # the last audited list of OPERATOR_GITHUB_USERS, keyed hashes only (KOR-47, migration 0022)
     "operator_github_user": ["user_hmac"],

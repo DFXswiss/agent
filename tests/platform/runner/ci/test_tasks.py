@@ -67,6 +67,21 @@ def _context(home: Path) -> Any:
     return SimpleNamespace(config=SimpleNamespace(home=home), log=io.StringIO(), stopping=asyncio.Event())
 
 
+def test_the_hub_links_need_an_enrolled_device(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from agent_runner.contexts import env as contexts_env  # noqa: PLC0415
+
+    context = _context(home)
+    session_env = SimpleNamespace(db="db", storage_key=b"k" * 32, book="book")
+    monkeypatch.setattr(contexts_env, "contexts_for", lambda _context: None)
+    assert tasks.pulls_for(context, session_env) is None
+    monkeypatch.setattr(contexts_env, "contexts_for", lambda _context: SimpleNamespace(hub="hub"))
+    pulls: Any = tasks.pulls_for(context, session_env)
+    assert pulls is not None
+    assert (pulls.hub, pulls.db, pulls.storage_key, pulls.book) == ("hub", "db", b"k" * 32, "book")
+    pulls.log("runner.ci pull_found source=hub")
+    assert context.log.getvalue() == "runner.ci pull_found source=hub\n"
+
+
 def test_the_task_ends_without_settings_or_work_vms(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     context = _context(home)
     asyncio.run(tasks.run_ci(context))
@@ -102,6 +117,7 @@ def test_the_task_serves_the_area_until_the_daemon_stops(home: Path, monkeypatch
         tasks, "workvms_for", lambda _context: SimpleNamespace(deps=SimpleNamespace(db=None, shell_for=None))
     )
     monkeypatch.setattr(tasks, "browsers_of", lambda _context, _workvms: None)
+    monkeypatch.setattr(tasks, "pulls_for", lambda _context, _env: None)
     from agent_runner.sessions import service  # noqa: PLC0415
 
     monkeypatch.setattr(service, "service_for", lambda _context: SimpleNamespace(env=Env()))

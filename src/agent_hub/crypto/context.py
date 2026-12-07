@@ -18,7 +18,9 @@ request for a reader with `WK_e`:
 
 - `k_body = HKDF(ikm=WK_e, info=P || "pr-link-body")`,
 - `sealed = b64u(nonce(12) || AES-256-GCM(k_body, pad(canonical({"number": n, "repo": "<owner>/<name>"})), AAD))`
-  with the repository as GitHub spells it, padded with zero bytes to `PR_LINK_BODY_BYTES`,
+  with the repository as GitHub spells it, padded with zero bytes to `PR_LINK_BODY_BYTES`; a device link of a pull
+  request the session adopted (`github.create_pull_request` found it open already) seals
+  `canonical({"adopted": true, "number": n, "repo": "<owner>/<name>"})` instead (CI-02),
 - `AAD = P || "pr-link-body\0" || wg_id || "\0" || epoch || "\0" || tag || "\0" || task_id || "\0" || origin` with
   `origin` = `device:<session_id>` or `user:<linked_by>`.
 
@@ -64,6 +66,9 @@ PR_LINK = b"pr-link"
 PR_LINK_BODY = b"pr-link-body"
 """Info label of `k_body` (without the prefix P)."""
 LABEL_PR_LINK_BODY = b"pr-link-body\x00"
+PR_LINK_BODY_KEYS = frozenset({"number", "repo"})
+PR_LINK_ADOPTED_KEYS = frozenset({"adopted", "number", "repo"})
+"""The plaintext keys of a link body: a pull request the session created, or one it adopted (it was open already)."""
 PR_LINK_BODY_BYTES = 256
 """The padded plaintext of a sealed link body."""
 PR_LINK_SEALED_BYTES = aead.NONCE_BYTES + PR_LINK_BODY_BYTES + aead.TAG_BYTES
@@ -277,9 +282,12 @@ def pr_link_body_aad(wg_id: object, epoch: object, tag: object, task_id: object,
     return P + LABEL_PR_LINK_BODY + b"\x00".join(part.encode("ascii") for part in parts)
 
 
-def pr_link_body_text(repo: object, number: object) -> bytes:
-    """`canonical({"number": n, "repo": repo})` with the repository as given (checked like `pr_link_text`)."""
+def pr_link_body_text(repo: object, number: object, adopted: bool = False) -> bytes:
+    """`canonical({"number": n, "repo": repo})` with the repository as given (checked like `pr_link_text`); for a pull
+    request the session adopted (it was open already) `canonical({"adopted": true, "number": n, "repo": repo})`."""
     pr_link_text(repo, number)
+    if adopted:
+        return canonical({"adopted": True, "number": number, "repo": repo})
     return canonical({"number": number, "repo": repo})
 
 
@@ -293,13 +301,40 @@ def seal_pr_link(
     origin: str,
     repo: str,
     number: int,
+    adopted: bool = False,
     nonce: bytes | None = None,
 ) -> str:
     """The b64u `sealed` body of a link (module docstring); `nonce` is fixed only by the test vectors."""
     aad = pr_link_body_aad(wg_id, epoch, tag, task_id, origin)
-    text = pr_link_body_text(repo, number)
+    text = pr_link_body_text(repo, number, adopted)
     padded = text + bytes(PR_LINK_BODY_BYTES - len(text))
     return b64u_encode(aead.seal_blob(require_bytes(body_key, KEY_BYTES), padded, aad, nonce))
+
+
+def open_pr_link_body(
+    body_key: bytes,
+    link_key: bytes,
+    *,
+    wg_id: str,
+    epoch: int,
+    tag: str,
+    task_id: str,
+    origin: str,
+    sealed: object,
+) -> tuple[str, int, bool]:
+    """`(repo, number, adopted)` of a sealed body whose recomputed tag is `tag`; every refusal as in the module
+    docstring. `adopted` is true for a pull request the session adopted instead of creating it."""
+    aad = pr_link_body_aad(wg_id, epoch, tag, task_id, origin)
+    blob = b64u_decode(sealed, PR_LINK_SEALED_BYTES)
+    padded = aead.open_blob(require_bytes(body_key, KEY_BYTES), blob, aad)
+    text = padded.rstrip(b"\x00")
+    data = parse_json(text)
+    adopted = isinstance(data, dict) and "adopted" in data
+    body = require_keys(data, PR_LINK_ADOPTED_KEYS if adopted else PR_LINK_BODY_KEYS)
+    repo, number = body["repo"], body["number"]
+    if pr_link_body_text(repo, number, adopted) != text or pr_link_tag(link_key, repo, number) != tag:
+        fail("header_invalid")
+    return str(repo), require_int(number, 1), adopted
 
 
 def open_pr_link(
@@ -313,13 +348,8 @@ def open_pr_link(
     origin: str,
     sealed: object,
 ) -> tuple[str, int]:
-    """`(repo, number)` of a sealed body whose recomputed tag is `tag`; every refusal as in the module docstring."""
-    aad = pr_link_body_aad(wg_id, epoch, tag, task_id, origin)
-    blob = b64u_decode(sealed, PR_LINK_SEALED_BYTES)
-    padded = aead.open_blob(require_bytes(body_key, KEY_BYTES), blob, aad)
-    text = padded.rstrip(b"\x00")
-    body = require_keys(parse_json(text), frozenset({"number", "repo"}))
-    repo, number = body["repo"], body["number"]
-    if pr_link_body_text(repo, number) != text or pr_link_tag(link_key, repo, number) != tag:
-        fail("header_invalid")
-    return str(repo), require_int(number, 1)
+    """`(repo, number)` of a sealed body whose recomputed tag is `tag` (`open_pr_link_body` without `adopted`)."""
+    repo, number, _adopted = open_pr_link_body(
+        body_key, link_key, wg_id=wg_id, epoch=epoch, tag=tag, task_id=task_id, origin=origin, sealed=sealed
+    )
+    return repo, number

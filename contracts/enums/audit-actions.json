@@ -410,6 +410,10 @@
       "group": "session"
     },
     {
+      "action": "session.pr_resealed",
+      "group": "session"
+    },
+    {
       "action": "pr.linked",
       "group": "pr"
     },
@@ -823,6 +827,10 @@
     },
     {
       "action": "read.device.context.chunk",
+      "group": "read"
+    },
+    {
+      "action": "read.device.pr_link",
       "group": "read"
     },
     {

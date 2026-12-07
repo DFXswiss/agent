@@ -196,7 +196,8 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
 ```
 
 `kind` ∈ {`github`, `anthropic_api_key`, `claude_subscription`, `mailbox`, `dfx_debug`, `personal_rules`, `kas`}.
-Bodies (`contracts/credentials/`): `github {token, login, user_id, scopes, created_at}`, `anthropic_api_key {key}`,
+Bodies (`contracts/credentials/`): `github {token, login, user_id, scopes, created_at}` (or, for a company record
+only, the GitHub App form below), `anthropic_api_key {key}`,
 `claude_subscription {token, email, kind:"setup_token"|"login_token", expires_at?}` (`login_token`: transferred from
 the user's local Claude Code login by the agent tool, ADR-056), `mailbox {imap_host, imap_port, imap_user,
 imap_password, email}`, `dfx_debug {address, signature, api_url, use?}` (ADR-110), `personal_rules {text, wg?, quote?,
@@ -219,6 +220,14 @@ request; the admin forgets the key and cannot read the record back, and readers 
 is not an active admin. Devices holding an epoch wrap it to devices entitled later (§5.11). After a `CK` rotation a
 current client re-seals the user's non-primary `github` records the rotation left out. The `github` body may carry
 the identity's own SSH signing key (`signing_key`), readable by everyone who can open the record.
+
+**GitHub App company record (ADR-681 section 1).** A company record may hold a GitHub App owned by the organization's
+GitHub organization instead of a token (second form of `contracts/credentials/github.json`): `{source:"app", login
+"<slug>[bot]", user_id (the bot user's account ID), scopes [], created_at, app {app_id, client_id?, slug, private_key,
+installations[{id, account}]}}` - **no `token` and no `signing_key`** (GitHub signs the App's commits). It is sealed,
+written and read exactly like every company record above (KM-35); only an organization owns this form, and a record of
+a user that holds it does not open for an operation. Neither the private key nor a JWT or an installation token minted
+from it is stored, logged or sealed anywhere else; installation tokens live in the runner's memory only.
 
 ### 4.5 Device request and response **(new)**
 
@@ -411,6 +420,11 @@ A link carries a body that names the pull request for a reader with `WK_e` (ADR-
 
 - plaintext = `canonical({"number":n,"repo":"<owner>/<name>"})` with the repository as GitHub spells it (the tag stays
   over the lower-case name), padded with zero bytes to 256 bytes, so the ciphertext does not show the name's length;
+  a device link of a pull request the session **adopted** (its `github.create_pull_request` found the pull request
+  open already, `result.existing`) seals `canonical({"adopted":true,"number":n,"repo":"<owner>/<name>"})` instead
+  (CI-02): the task learns the link, but no reader takes the session for the pull request's creator (the CI
+  controller's attribution, 16-ci-runners.md §18.6). `adopted` is only ever `true`; `false` or any other key is
+  refused (`header_invalid`);
 - `sealed = b64u(nonce12‖AES-256-GCM(k_body, padded, AAD))` (284 bytes, 379 characters), with
   `AAD = P‖"pr-link-body\0"‖wg_id‖"\0"‖epoch‖"\0"‖tag‖"\0"‖task_id‖"\0"‖origin` (epoch in decimal) and
   `origin` = `device:<session_id>` for a link the device registered, `user:<linked_by>` for one a person linked.
@@ -423,8 +437,9 @@ that is not exactly the canonical form with these two keys, or a recomputed tag 
 a device link into a person's link. The rows of `hub.pr_involvement` (ADR-650) carry the same body under the same
 tag, bound to the row's own task and origin (`device:<session_id>` of the acting session, `user:<user_id>` of a person
 who asked); a reader opens them the same way. Implementations: `seal_pr_link`/`open_pr_link` of `agent_hub.crypto.context` (and
-its runner copy), `sealPrLink`/`openPrLink` of `web/src/core/crypto/context.ts`; vectors `pr_link_bodies` and the
-`pr_body_*` negatives of `contracts/vectors/context.json`.
+its runner copy; `open_pr_link_body` also answers `adopted`), `sealPrLink`/`openPrLink` of
+`web/src/core/crypto/context.ts`; vectors `pr_link_bodies` (the third body is adopted) and the `pr_body_*` negatives
+(`pr_body_adopted_false`, `pr_body_adopted_other_task` among them) of `contracts/vectors/context.json`.
 
 ### 4.12 Log of a test run or work VM job **(new, KOR-43)**
 
@@ -487,6 +502,11 @@ stored at the hub as an object of its own:
   b64u SHA-256 over the concatenation of the SHA-256 of every sealed chunk in index order (as in §4.11). The number of
   chunks is `ceil(bytes / 1 MiB)`, their sealed length `bytes + 28 · chunks`. At most 10 attachments per prompt, each
   object once.
+- a file dragged or pasted into the window of a task (ADR-544 section "Files into the window") is sealed and stored
+  the same way by the agent tool; the same references name it in a `terminal.attach` follow-up `{session, files}`,
+  sealed to the session's device and signed by the person (§4.5), instead of in a prompt body. The device checks and
+  opens it as below with `WK` of the session's workgroup and puts it into the session's workspace; no prompt is
+  written.
 
 The hub checks at the commit that the stored chunks are `0..chunks-1` with the named size and digest; it holds no key
 and never sees name, type or content. A reader (the runner before it types the prompt, a browser that shows it) checks
@@ -1009,7 +1029,7 @@ needs a `write` release at `lh` (hub: also at receipt); a member that is also su
 | Notification records (recipient, kind, target IDs) | notifications |
 | Attention record of a task (category, reason code, ref ID, times, subagent counters), derived from the task, session and operation metadata above; the operation types `human.question` / `human.approval` (the question itself is sealed in `operation.params`) | situation view, notifications (ADR-076, KOR-39) |
 | Audit and read-log rows (actor, action, target IDs, result) | KONZEPT §6, §8 |
-| Credential metadata (owner, owner kind user/organization, kind, version, epoch, times, the primary mark of a user's GitHub record, so the number of GitHub records per owner); the default GitHub identity (record ID) of an organization or workgroup (ADR-078) | lifecycle, identity choice |
+| Credential metadata (owner, owner kind user/organization, kind, version, epoch, times, the primary mark of a user's GitHub record, so the number of GitHub records per owner); the default GitHub identity (record ID) of an organization or workgroup (ADR-078); for a GitHub App company record its public `app {app_id, slug}` (hub table `github_app`, ADR-681 – the App's public page is `github.com/apps/<slug>`; never the private key, a token or a person's login) | lifecycle, identity choice, naming the kind and slug of a company account |
 | The number of a user's Claude subscriptions and which one is primary; the time, device and quota windows of each subscription's newest reading, or that its token refuses the read (ADR-090); the plaintext mirror of a shared subscription's use (organizations, operator pool) that the owner's client sends; never a token, an address, a name or a note | overview of subscriptions (E-30, E-31), telling devices which subscriptions they may be asked to use |
 | Personal rules per workgroup (ADR-478 §3): the number of a user's `personal_rules` records, which one is the general record, and for every other one the workgroup it is for (`personal_rules_use`, the plaintext mirror the owner's client sends; audit `wg_id`) – which workgroups of a user have rules of their own, never their text; the rules of an organization and of a workgroup are events whose kind (`rules.org`, `rules.workgroup`) and header the hub sees like every event's | one record per user and workgroup, the device read of a workgroup's record |
 | User settings (model access preference, model choice, locale) | session start |

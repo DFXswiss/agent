@@ -93,7 +93,7 @@ From a task to its pull requests stays `pr list --task` and the task's "Pull req
 
 ## Consequences
 
-- Hub migration `0078_pr_involvement`, runner migration `0070_pr_involvement`, the audit action `pr.involved` and the
+- Hub migration `0081_pr_involvement`, runner migration `0071_pr_involvement`, the audit action `pr.involved` and the
   read audit `read.workgroup.pr_involvement`.
 - Every device sends one request per past operation of the table above once after its update, at most 50 per round of
   the `contexts` task (every 15 s).

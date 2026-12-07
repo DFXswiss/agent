@@ -1,4 +1,4 @@
--- 0078_pr_involvement: every task and session that took part in a pull request, with its role and time (ADR-650;
+-- 0081_pr_involvement: every task and session that took part in a pull request, with its role and time (ADR-650;
 -- 02-data-model.md section 2.4, 03-api.md sections 4.6 and 6.1).
 --
 -- The hub still cannot read the index: a row names its pull request only by the opaque `(wg_id, epoch, tag)` of

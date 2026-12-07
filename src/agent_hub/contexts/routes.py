@@ -5,6 +5,7 @@
 | `PUT /v1/device/contexts/{object}/chunks/{index}`, `POST /v1/device/contexts/{object}/commit` | `device:session` |
 | `GET /v1/device/contexts/{object}`, `GET /v1/device/contexts/{object}/chunks/{index}` | `device:wg` |
 | `POST /v1/device/pr-links` | `device:session` |
+| `GET /v1/device/pr-links/{wg}/{epoch}/{tag}` (spec 16 section 18.6) | `device:wg` |
 | `GET /v1/tasks/{task}/contexts` | `task:read` |
 | `GET /v1/tasks/{task}/logs/{object}`, `GET /v1/tasks/{task}/logs/{object}/chunks/{index}` (KOR-43) | `task:read` |
 | `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}`, `GET /v1/workgroups/{wg}/pr-links` | `wg:read` |
@@ -269,6 +270,19 @@ async def post_pr_link(context: Context, principal: ActiveDevice, body: PrLinkRe
     )
     effects.flush()
     return {"replayed": replayed}
+
+
+@router.get("/v1/device/pr-links/{wg}/{epoch}/{tag}", auth="device", right="device:wg", read_resource="device.pr_link")
+async def get_device_pr_link(
+    context: Context, principal: ActiveDevice, wg: str, epoch: str, tag: str
+) -> dict[str, Any]:
+    wg_id, number, found = _link_path(wg, epoch, tag)
+    return await _device_work(
+        context,
+        principal,
+        lambda connection, view, _device: store.device_pr_link(connection, view, wg_id, number, found),
+        read=True,
+    )
 
 
 def _task_contexts(context: HubContext, user: UUID, task: UUID) -> dict[str, Any]:
