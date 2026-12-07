@@ -39,7 +39,7 @@ import {
   submitRequest,
 } from '../requests/client';
 import { orgEntry, type OrgsState } from '../store/slices/orgs';
-import { listOwnKeys, type OwnKey } from './records';
+import { listOwnKeys, type OwnKey, sealingKey } from './records';
 
 export const KIND = 'mailbox';
 export const DEFAULT_PORT = '993';
@@ -276,7 +276,7 @@ const mirror = (body: Record<string, unknown>) => ({ wgs: isMailboxUse(body.use)
 async function put(context: RequestsContext, id: string, version: number, body: Record<string, unknown>) {
   const { userId, identity } = context.store.getState().me;
   if (userId === null || identity === null) refuse('unauthorized');
-  const latest = (await listOwnKeys(context, userId, identity)).keys[0] ?? refuse('epoch_stale');
+  const latest = sealingKey(context.store, await listOwnKeys(context, userId, identity));
   const header = newHeader({
     id,
     owner: userId,

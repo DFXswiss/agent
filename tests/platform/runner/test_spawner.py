@@ -1,0 +1,314 @@
+"""U-RUN-spawner: the runner starts its helper processes through `posix_spawn`, never through `fork`.
+
+`no_fork` (conftest) makes `os.fork` and `subprocess._fork_exec` fail and records every `os.posix_spawn`, so a start
+that still works under it went through `posix_spawn`; the first test shows that a default `subprocess.run` does fail
+under it. Helpers are real programs (`/bin/sh`, `/bin/cat`, this interpreter); the descriptor test holds a real
+PostgreSQL connection, a pipe and a socket open and lists the descriptors the helper has.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import errno
+import os
+import socket
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+import psycopg
+import pytest
+
+from agent_runner import spawner
+from agent_runner.spawner import SpawnRefused
+
+SH = "/bin/sh"
+CAT = "/bin/cat"
+LIST_DESCRIPTORS = """
+import os, sys
+found = []
+for descriptor in range(3, int(sys.argv[1])):
+    try:
+        os.fstat(descriptor)
+    except OSError:
+        continue
+    found.append(descriptor)
+print(" ".join(map(str, found)))
+"""
+
+
+def test_the_guard_refuses_a_start_that_forks(no_fork: list[str]) -> None:
+    """A start `subprocess` makes with `fork` on every supported version (`preexec_fn`) fails under the guard."""
+    with pytest.raises(AssertionError, match="fork"):
+        subprocess.run([SH, "-c", "true"], preexec_fn=os.getpid, check=False)
+    assert no_fork == []
+
+
+def test_run_goes_through_posix_spawn(no_fork: list[str]) -> None:
+    argv = [SH, "-c", 'read line; echo "out:$line"; echo err >&2; exit 5']
+    done = spawner.run(argv, input="x\n", capture_output=True, text=True, timeout=20, check=False)
+    assert (done.returncode, done.stdout, done.stderr, done.args) == (5, "out:x\n", "err\n", argv)
+    assert no_fork == [SH]
+
+
+def test_run_keeps_check_bytes_and_the_environment(no_fork: list[str]) -> None:
+    raw = spawner.run([SH, "-c", 'printf "%s" "$ONLY"'], capture_output=True, env={"ONLY": "value"}, check=True)
+    assert raw.stdout == b"value"
+    with pytest.raises(subprocess.CalledProcessError):
+        spawner.run([SH, "-c", "exit 2"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+
+
+def test_run_times_out_and_kills_the_child(tmp_path: Path, no_fork: list[str]) -> None:
+    """`subprocess.run` kills the child at the time limit and raises. The child writes a marker only after its sleep:
+    a child that was not killed would have written it before `run` returned (it waits for the child), so the marker
+    is absent exactly when the kill happened (no wall-clock assertion)."""
+    marker = tmp_path / "survived"
+    with pytest.raises(subprocess.TimeoutExpired):
+        spawner.run([SH, "-c", f"sleep 2 >/dev/null 2>&1; : > '{marker}'"], capture_output=True, timeout=0.3)
+    with pytest.raises(FileNotFoundError):  # only a missing marker proves the kill (CONTRIBUTING.md, Python versions)
+        marker.stat()
+    assert no_fork == [SH]
+
+
+def test_a_bare_name_is_found_on_the_path_of_the_child(tmp_path: Path, no_fork: list[str]) -> None:
+    tool = tmp_path / "bin" / "helper-x"
+    tool.parent.mkdir()
+    tool.write_text('#!/bin/sh\necho "$0 $*"\n', encoding="utf-8")
+    tool.chmod(0o755)
+    done = spawner.run(["helper-x", "a"], capture_output=True, text=True, env={"PATH": str(tool.parent)})
+    # the program is the absolute path on the child's PATH; the argv stays the one given
+    assert (done.args, done.stdout) == (["helper-x", "a"], f"{tool} a\n")
+    assert no_fork == [str(tool)]
+    assert spawner.executable("helper-x", {"PATH": f"{tmp_path}/none:{tool.parent}"}) == str(tool)
+    assert spawner.executable("./relative/x") == "./relative/x"
+
+
+def test_a_relative_path_entry_gives_an_absolute_program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    tool = tmp_path / "helper-y"
+    tool.write_text("#!/bin/sh\n", encoding="utf-8")
+    tool.chmod(0o755)
+    monkeypatch.chdir(tmp_path)
+    assert spawner.executable("helper-y", {"PATH": "."}) == str(tool)
+
+
+def test_a_missing_program_raises_like_subprocess(tmp_path: Path, no_fork: list[str]) -> None:
+    with pytest.raises(FileNotFoundError) as caught:
+        spawner.run(["no-such-helper-x"], env={"PATH": str(tmp_path)})
+    assert caught.value.filename == "no-such-helper-x"
+    with pytest.raises(FileNotFoundError):
+        spawner.run([str(tmp_path / "missing")], capture_output=True)
+    assert no_fork == [str(tmp_path / "missing")]
+
+
+def test_start_goes_through_posix_spawn(no_fork: list[str]) -> None:
+    async def scenario() -> tuple[int, bytes]:
+        process = await spawner.start([CAT], stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, limit=16)
+        out, _ = await process.communicate(b"through posix_spawn")
+        return int(process.returncode or 0), out
+
+    assert asyncio.run(scenario()) == (0, b"through posix_spawn")
+    assert no_fork == [CAT]
+
+
+def test_start_prepares_off_the_event_loop(monkeypatch: pytest.MonkeyPatch, no_fork: list[str]) -> None:
+    """The descriptor discovery of `start` runs in a worker thread: it waits for a callback that only the running event
+    loop can deliver. Prepared on the loop's own thread, the callback could never run and the wait would end unset at
+    its safety bound (no wall-clock assertion: the outcome is the handshake, not a duration)."""
+    real = spawner.seal
+    released = threading.Event()
+    handshakes: list[bool] = []
+
+    def waiting(fd_dir: str) -> int:
+        handshakes.append(released.wait(10))
+        return real(fd_dir)
+
+    monkeypatch.setattr(spawner, "seal", waiting)
+
+    async def scenario() -> int:
+        asyncio.get_running_loop().call_soon(released.set)
+        process = await spawner.start([CAT], stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL)
+        return await process.wait()
+
+    assert asyncio.run(scenario()) == 0
+    assert handshakes == [True]
+    assert no_fork == [CAT]
+
+
+def test_start_can_kill_a_child(no_fork: list[str]) -> None:
+    async def scenario() -> int:
+        process = await spawner.start(
+            [SH, "-c", "exec sleep 30"], stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL
+        )
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(process.wait(), 0.2)
+        process.kill()
+        return await process.wait()
+
+    assert asyncio.run(scenario()) == -9
+    assert no_fork == [SH]
+
+
+@pytest.mark.parametrize(
+    ("options", "reason"),
+    [
+        ({"cwd": "/"}, "cwd"),
+        ({"start_new_session": True}, "start_new_session"),
+        ({"pass_fds": (5,)}, "pass_fds"),
+        ({"preexec_fn": os.getpid}, "preexec_fn"),
+        ({"process_group": 0}, "process_group"),
+        ({"umask": 0o22}, "umask"),
+        ({"user": 0}, "user"),
+        ({"group": 0}, "group"),
+        ({"extra_groups": [0]}, "extra_groups"),
+        ({"close_fds": True}, "close_fds"),
+        ({"shell": True}, "shell"),
+        ({"executable": SH}, "executable"),
+        ({"stdin": 0}, "stdin"),
+        ({"stdout": 1}, "stdout"),
+        ({"stderr": 2}, "stderr"),
+        ({"stdin": subprocess.STDOUT}, "stdin"),
+        ({"stdout": subprocess.STDOUT}, "stdout"),
+        ({"stdin": -4}, "stdin"),
+        ({"stdout": -4}, "stdout"),
+        ({"stderr": -4}, "stderr"),
+        ({"stdout": subprocess.DEVNULL, "stderr": subprocess.STDOUT}, None),
+        ({"stderr": subprocess.STDOUT}, "stderr"),
+    ],
+)
+def test_a_start_that_would_fork_is_refused(options: dict[str, object], reason: str | None, no_fork: list[str]) -> None:
+    if reason is None:  # stderr follows a stdout of its own: a new descriptor, no fork
+        assert spawner.run([SH, "-c", "echo x >&2"], **options).returncode == 0
+        assert no_fork == [SH]
+        return
+    with pytest.raises(SpawnRefused) as caught:
+        spawner.run([SH, "-c", "true"], **options)
+    assert (caught.value.code, caught.value.name) == ("spawn_refused", reason)
+    with pytest.raises(SpawnRefused):
+        asyncio.run(spawner.start([SH, "-c", "true"], **options))
+    assert no_fork == []
+
+
+def test_a_standard_stream_of_the_runner_itself_is_refused(tmp_path: Path, no_fork: list[str]) -> None:
+    """A file object counts by its descriptor: the runner's own stdout is refused, a file of its own is not."""
+    with os.fdopen(1, "wb", closefd=False) as own, pytest.raises(SpawnRefused) as caught:
+        spawner.run([SH, "-c", "true"], stdout=own)
+    assert caught.value.name == "stdout"
+    with pytest.raises(SpawnRefused) as empty:
+        spawner.run([])
+    assert empty.value.name == "argv"
+    assert no_fork == []
+    with open(tmp_path / "out.txt", "wb") as target:
+        assert spawner.run([SH, "-c", "echo into-file"], stdout=target).returncode == 0
+    assert (tmp_path / "out.txt").read_text(encoding="utf-8") == "into-file\n"
+    assert no_fork == [SH]
+
+
+def test_an_interpreter_without_posix_spawn_is_refused(monkeypatch: pytest.MonkeyPatch, no_fork: list[str]) -> None:
+    monkeypatch.setattr(subprocess, "_USE_POSIX_SPAWN", False)
+    with pytest.raises(SpawnRefused) as caught:
+        spawner.run([SH, "-c", "true"])
+    assert caught.value.name == "posix_spawn_unavailable"
+    assert no_fork == []
+
+
+def test_a_closed_standard_descriptor_of_the_runner_is_refused(no_fork: list[str]) -> None:
+    """A pipe could land on the free descriptor 0 and make `subprocess` fork: refused instead."""
+    saved = os.dup(0)
+    try:
+        os.close(0)
+        with pytest.raises(SpawnRefused) as caught:
+            spawner.run([SH, "-c", "true"], stdin=subprocess.DEVNULL)
+    finally:
+        os.dup2(saved, 0)
+        os.close(saved)
+    assert caught.value.name == "stdio_closed"
+    assert no_fork == []
+
+
+def test_an_unreadable_descriptor_listing_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_fork: list[str]
+) -> None:
+    monkeypatch.setattr(spawner, "FD_DIR", str(tmp_path / "missing"))
+    with pytest.raises(SpawnRefused) as caught:
+        spawner.run([SH, "-c", "true"])
+    assert caught.value.name == "descriptors_unreadable"
+    assert no_fork == []
+
+
+def test_a_descriptor_that_cannot_be_sealed_is_refused(monkeypatch: pytest.MonkeyPatch, no_fork: list[str]) -> None:
+    """Only a descriptor closed in the meantime (`EBADF`) may be skipped; another failure would leave it inheritable."""
+    read, write = os.pipe()
+    real = os.set_inheritable
+
+    def interrupted(descriptor: int, inheritable: bool) -> None:
+        if descriptor == read:
+            raise OSError(errno.EINTR, "interrupted")
+        real(descriptor, inheritable)
+
+    try:
+        os.set_inheritable(read, True)
+        monkeypatch.setattr(os, "set_inheritable", interrupted)
+        with pytest.raises(SpawnRefused) as caught:
+            spawner.run([SH, "-c", "true"])
+        assert caught.value.name == "descriptors_unreadable"
+        assert no_fork == []
+    finally:
+        os.close(read)
+        os.close(write)
+
+
+def test_seal_skips_the_standard_and_closed_descriptors(tmp_path: Path) -> None:
+    listing = tmp_path / "fd"
+    listing.mkdir()
+    read, write = os.pipe()
+    try:
+        os.set_inheritable(read, True)
+        for name in ("0", "1", "2", str(read), str(write), "999999"):
+            (listing / name).touch()
+        inherited = os.get_inheritable(0)
+        assert spawner.seal(str(listing)) == 1
+        assert (os.get_inheritable(read), os.get_inheritable(write), os.get_inheritable(0)) == (False, False, inherited)
+    finally:
+        os.close(read)
+        os.close(write)
+
+
+def _listing(output: str) -> list[int]:
+    return [int(word) for word in output.split()]
+
+
+def test_a_helper_inherits_no_descriptor_of_the_runner(runner_dsn: str, no_fork: list[str]) -> None:
+    """What a runner holds open, every one made inheritable: a pipe, a socket and the socket of a real PostgreSQL
+    connection (libpq marks it close-on-exec itself; forced here, as a C library that does not would leave it)."""
+    read, write = os.pipe()
+    plain = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    conn = psycopg.connect(runner_dsn, autocommit=True)
+    conn.execute("SELECT 1")
+    held = [read, write, plain.fileno(), conn.pgconn.socket]
+    for descriptor in held:
+        os.set_inheritable(descriptor, True)
+    try:
+        bound = str(max(held) + 16)
+        argv = [sys.executable, "-I", "-S", "-c", LIST_DESCRIPTORS, bound]
+        # the measurement sees them: a plain posix_spawn start without the starter hands them all to the child
+        leaked = subprocess.run(argv, capture_output=True, text=True, close_fds=False, check=True)
+        assert set(held) <= set(_listing(leaked.stdout))
+        done = spawner.run(argv, capture_output=True, text=True, check=True)
+        assert _listing(done.stdout) == []
+
+        async def started() -> bytes:
+            for descriptor in held:
+                os.set_inheritable(descriptor, True)
+            process = await spawner.start(argv, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE)
+            out, _ = await process.communicate()
+            return out
+
+        assert _listing(asyncio.run(started()).decode()) == []
+        assert not any(os.get_inheritable(descriptor) for descriptor in held)
+    finally:
+        os.close(read)
+        os.close(write)
+        plain.close()
+        conn.close()
+    assert no_fork == [sys.executable, sys.executable, sys.executable]

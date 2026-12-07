@@ -37,7 +37,7 @@ def test_registrations_carry_the_stamped_actor_and_the_github_identity(rig: Rig)
             executors={"github.comment": ok, "task.set_title": ok},
             prechecks={"github.comment": resolved, "task.set_title": resolved},
         )
-        await kit_.connect(BOB)
+        await kit_.connect(OWNER)  # ADR-628: the task owner's connection is the one a GitHub step may use
         sid = await kit_.session(actor=BOB)  # bob instructed the turn in alice's task
         op = await kit_.run(sid, "github.comment", COMMENT)
         assert op.state == "succeeded", op.answer

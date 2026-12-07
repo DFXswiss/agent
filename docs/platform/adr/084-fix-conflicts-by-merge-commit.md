@@ -250,6 +250,16 @@ A link (section 1) stays the one task a pull request belongs to. Beside it,
 the pull request (`hub.pr_involvement`, same tag and sealed body) and shows them from the pull request; "Fix conflicts"
 and `pr fix-conflicts` record the person's request there as `asked`.
 
+## Addendum (PR-LINKS, 2026-12-07)
+Section 2 reads the state of every shown pull request through a device. Since HOT-53 the hub stores what became of a
+pull request a task opened (`hub.pr_link.outcome`, `outcome_at`, reported by the device that registered the link), and
+by [KONZEPT E-58](../KONZEPT.md#e-58) the hub serves it: every link row carries `outcome` and `outcome_at`, and the task
+row the number of the task's links and of those without an outcome (`pr_links`, `pr_open`). The web client and
+`agent-platform` show a link the hub knows as merged or closed with that outcome and ask no device for it ("Check
+again" in the web still does; `pr fix-conflicts` refuses it with that reason), and the situation view loads a task's
+own links only when its row names some, instead of reading every link of the workgroup and filtering them per task
+(contracts/changes/PR-LINKS.md). Repository and number stay sealed; the hub learns nothing new.
+
 ## Deviation from DESIGN.md
 None (DESIGN §24.5 "pull requests are read, not owned" stays: the platform updates a branch, it does not own the
 pull request).

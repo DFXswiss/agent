@@ -19,22 +19,32 @@ the web is still verifying: the check waits (`not_owed` with `reason: org_log_un
 fails with the refusal), so a flaky or malicious hub cannot make the tool rotate `CK` away from entitled devices or
 delete their records.
 
-It is owed when the newest epoch was wrapped only by a former agent of the user (it opens records, but nothing new
-is sealed under it, ADR-082 section 9.5), and for a loss not clearly older than the start of the current epoch (`SKEW`
-margin; unknown or future: owed). The start is the hub's `created_at` of the user's own self-wrap, which nothing signs:
-like the web client (`spec-deviations.md`, 06 §11 job 5), a hub that dates the self-wrap after a loss makes the loss
-look handled and so withholds a rotation the logs owe, as it can by refusing the rotation request; it cannot make the
+It is owed when the newest epoch the tool opens was wrapped only by another agent of the user (an active one that
+rotated: nothing new is sealed under it, ADR-082 section 9.5), and for a loss not clearly older than the start of the
+current epoch (`SKEW` margin; unknown or future: owed). An epoch a former agent of the user wrapped opens records only
+when it is not above the newest one the user, the actor or an active agent of the user wrapped (`Account.cred_epochs`,
+ADR-082 section 9.15), so it is never the newest one and owes nothing itself.
+The start is the hub's `created_at` of the user's own self-wrap, which nothing signs: like the web client
+(`spec-deviations.md`, 06 §11 job 5), a hub that dates the self-wrap after a loss makes the loss look handled and so
+withholds a rotation the logs owe, as it can by refusing the rotation request; it cannot make the
 new key reach a device the verified logs do not entitle. A loss is handled once: like the browser per sign-in, the tool
 keeps the keys of the losses a rotation handled with its pairing (`handled_losses` in `state.json`, the newest
 `HANDLED_MAX`), so the checks around every writing command (`upkeep`) do not rotate again for the same loss. `--force`
-rotates without a loss.
+rotates without a loss. The rotation's own new epoch (or another client's) raises the bound above such an epoch, so it
+opens again for what is still sealed under it; neither the further steps nor `follow_replacements` re-sign a record
+under it, because they re-sign only under an epoch the user, the actor or an active agent wrapped to the actor
+(`Account.vouched_epochs`, ADR-082 section 9.15).
 
 The rotation: a fresh `CK_{e+1}`, wrapped for the user, the user's active agents and every device entitled now; every
 record re-encrypted by the actor under it (same ID and kind, `version + 1`; a record of an agent of the user, also of
-a revoked one, is re-signed, ADR-082 section 9.5), all in one `POST /v1/me/credentials/rotate`. A record written by a
-device that lost eligibility is deleted first (re-signing it would launder what that device wrote); any other record
-that cannot be opened (signature, epoch, body as `contracts/credentials/<kind>.json` allows) blocks the rotation and
-nothing is deleted. A `409 version_conflict` is retried once from the start. The primary `github` record is one of
+a revoked one, is re-signed, ADR-082 section 9.5), all in one `POST /v1/me/credentials/rotate`, under the epoch after
+the newest one the tool knows (also one only a former agent wrapped above that bound). A record written by a device
+that lost eligibility is deleted first (re-signing it would launder what that device wrote), and so is a record under
+an epoch only a former agent wrapped above that bound (it opens for no reader; the result names it under `dropped`,
+the person enters that credential again, ADR-082 section 9.15; while the log of one of the user's orgs is missing or
+does not verify, every epoch above the bound is unjudged and the rotation waits, `cred_epoch_unjudged`); any other
+record that cannot be opened (signature, epoch, body as `contracts/credentials/<kind>.json` allows) blocks the rotation
+and nothing is deleted. A `409 version_conflict` is retried once from the start. The primary `github` record is one of
 these records; the user's further GitHub identities (ADR-078 section 1) are re-sealed right after the rotation
 (`identities.rewrap_own`, same ID, `version + 1`; the result names `github_resealed` when it re-sealed some and
 `github_rewrap_error` with the hub's code when it failed, which `github rewrap` or the next rotation repeats). The
@@ -60,7 +70,7 @@ from datetime import UTC, datetime
 from typing import Any, cast
 
 from agent_platform import identities, mailboxes, subscriptions
-from agent_platform.account import Account, LogUnverifiable, unverified
+from agent_platform.account import Account, CredEpochs, LogUnverifiable, unverified
 from agent_platform.batch import make_wrap
 from agent_platform.commands import Context, Tree
 from agent_platform.credentials import KINDS, valid_body
@@ -107,7 +117,8 @@ class OwnKey:
     key: bytes
     created_at: datetime | None
     sealable: bool = True
-    """False for an epoch only a former agent of the user wrapped: it opens records, the rotation replaces it."""
+    """False for an epoch only another agent of the user wrapped (within the bound): new records are never sealed
+    under it, the rotation replaces it."""
 
 
 def _excluded(platform: VerifiedPlatformLog | None, states: Iterable[OrgState]) -> list[str]:
@@ -182,9 +193,10 @@ def remember_handled(account: Account, losses: Iterable[Loss]) -> None:
     account.home.save(account.state)
 
 
-def own_keys(account: Account) -> list[OwnKey]:
-    """The user's verified `CK` epochs, newest first, with the hub's `created_at` of the wrap to the actor."""
-    epochs = account.cred_epochs()
+def own_keys(account: Account, epochs: Mapping[int, tuple[bytes, bool]] | None = None) -> list[OwnKey]:
+    """The user's verified `CK` epochs (`epochs`, else `Account.cred_epochs`), newest first, with the hub's
+    `created_at` of the wrap to the actor."""
+    epochs = account.cred_epochs() if epochs is None else epochs
     keys = {epoch: key for epoch, (key, _sealable) in epochs.items()}
     created: dict[int, datetime | None] = {}
     for item in account.wraps():
@@ -336,7 +348,9 @@ def _attempt(account: Account, force: bool, former: Sequence[VerifiedLog]) -> di
     ]
     holders = [] if view.holders is None else view.holders[1]
     from_holders = holder_losses(view.states, view.platform, holders, user, now)
-    keys = own_keys(account)
+    # one split of the wraps for the whole attempt: the epochs that open, those above the bound and those unjudged
+    split = account.cred_split()
+    keys = own_keys(account, split.kept)
     if not keys:
         if force:
             raise unverified("cred_key_missing")
@@ -347,28 +361,16 @@ def _attempt(account: Account, force: bool, former: Sequence[VerifiedLog]) -> di
     groups = [*from_logs, lost_holders]
     if not force and not _owed(account, latest, groups, now):
         return {"status": "not_owed", "lost_devices": _devices(groups)}
-    opened: list[tuple[dict[str, Any], object]] = []
-    dropped: list[str] = []
-    blocked: list[str] = []
-    for kind in _listed(account):
-        record = _fetch(account, kind)
-        if record is None:
-            continue
-        header = record.get("header")
-        author = header.get("author") if isinstance(header, dict) else None
-        try:
-            sig_key = _author_key(account, view, author, lost_holders)
-            if sig_key is None:
-                dropped.append(kind)
-                continue
-            opened.append(open_record(account, kind, record, keys, sig_key))
-        except (CryptoError, BodyInvalid):
-            blocked.append(kind)
+    if split.unjudged:  # it waits for every log of the user's orgs: an unjudged epoch may open once they are at hand
+        if force:
+            raise unverified("cred_epoch_unjudged")
+        return {"status": "not_owed", "reason": "cred_epoch_unjudged", "lost_devices": _devices(groups)}
+    opened, dropped, blocked = _open_records(account, view, keys, lost_holders, split)
     if blocked:
         return {"status": "blocked", "kinds": blocked}
     for kind in dropped:
         _delete(account, kind)
-    epoch = latest.epoch + 1
+    epoch = max([latest.epoch, *split.beyond]) + 1
     key = secrets.token_bytes(32)
     excluded = _excluded(view.platform, view.states)
     recipients = sorted(cred_readers(view.states, user, excluded))
@@ -397,6 +399,41 @@ def _attempt(account: Account, force: bool, former: Sequence[VerifiedLog]) -> di
         "recipients": len(recipients),
         "lost_devices": _devices(groups),
     }
+
+
+def _open_records(
+    account: Account,
+    view: _View,
+    keys: Sequence[OwnKey],
+    lost_holders: Mapping[str, Loss],
+    split: CredEpochs,
+) -> tuple[list[tuple[dict[str, Any], object]], list[str], list[str]]:
+    """Every primary record of the user: opened (header and body), dropped (written by a device that lost eligibility,
+    or under an epoch only former agents wrapped above the bound, `split.beyond`: it opens for no reader) or blocking
+    (module docstring)."""
+    opened: list[tuple[dict[str, Any], object]] = []
+    dropped: list[str] = []
+    blocked: list[str] = []
+    for kind in _listed(account):
+        record = _fetch(account, kind)
+        if record is None:
+            continue
+        header = record.get("header")
+        fields = header if isinstance(header, dict) else {}
+        epoch = fields.get("epoch")
+        # a header epoch that is no number never matches (it blocks below, like any record that does not open)
+        if isinstance(epoch, int) and not isinstance(epoch, bool) and epoch in split.beyond:
+            dropped.append(kind)
+            continue
+        try:
+            sig_key = _author_key(account, view, fields.get("author"), lost_holders)
+            if sig_key is None:
+                dropped.append(kind)
+                continue
+            opened.append(open_record(account, kind, record, keys, sig_key))
+        except (CryptoError, BodyInvalid):
+            blocked.append(kind)
+    return opened, dropped, blocked
 
 
 def _owed(account: Account, latest: OwnKey, groups: Sequence[Losses], now: datetime) -> bool:

@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
+from agent_runner import spawner
 from agent_runner.errors import RunnerError
 from agent_runner.mac.records import Box
 from agent_runner.workvm.jobs import ShellResult
@@ -97,8 +98,9 @@ Spawn = Callable[[Sequence[str]], Awaitable[Any]]
 
 
 async def spawn_process(argv: Sequence[str]) -> Any:
-    return await asyncio.create_subprocess_exec(
-        *argv, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL
+    """`argv` with stdin and stdout pipes through `agent_runner.spawner` (`posix_spawn`)."""
+    return await spawner.start(
+        argv, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL
     )
 
 
@@ -233,10 +235,11 @@ Run = Callable[[Sequence[str], float], Awaitable[tuple[int, str]]]
 
 
 async def run_command(argv: Sequence[str], timeout: float) -> tuple[int, str]:
-    """Exit code and stdout of a local command (1 and nothing when it cannot run or runs too long)."""
+    """Exit code and stdout of a local command (1 and nothing when it cannot run or runs too long), started through
+    `agent_runner.spawner` (`posix_spawn`)."""
     try:
-        process = await asyncio.create_subprocess_exec(
-            *argv, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL
+        process = await spawner.start(
+            argv, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL
         )
     except OSError:
         return 1, ""

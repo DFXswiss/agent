@@ -24,7 +24,8 @@ with the stored row; another person, task, tag or role under that ID is `409 id_
 `pr.involved {epoch, role}` (actor the user).
 
 **Reading** (`read`, `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}`, `wg:read` checked by the route): the
-link of the tag (`link`, the `pr_link` row without epoch and tag, or null: a pull request a session pushed to or
+link of the tag (`link`, the `pr_link` row without epoch and tag - `store.tag_link`, with its `outcome` and
+`outcome_at` - or null: a pull request a session pushed to or
 commented on without opening it has none), every involvement row oldest first (`involved`, at most `INVOLVED_MAX`,
 `truncated` when there are more) and every task those name (`tasks`, at most `TASKS_MAX`, the link's task first, then
 by first involvement) with its state and its sessions - the main sessions and the subagents under them, oldest first,
@@ -266,17 +267,14 @@ def _sessions(connection: Connection, task_id: UUID) -> tuple[list[dict[str, Any
 
 def read(connection: Connection, wg_id: UUID, epoch: int, tag: str) -> dict[str, Any]:
     """The answer for a tag (module docstring): link, rows and tasks; the empty form when nothing names it."""
-    link = connection.execute(
-        "SELECT task_id, session_id, linked_by, sealed, created_at FROM hub.pr_link"
-        " WHERE wg_id = %s AND epoch = %s AND tag = %s",
-        (wg_id, epoch, tag),
-    ).fetchone()
+    link = store.tag_link(connection, wg_id, epoch, tag)
     rows = connection.execute(
         f"SELECT {_COLUMNS} FROM hub.pr_involvement WHERE wg_id = %s AND epoch = %s AND tag = %s"
         " ORDER BY at, id LIMIT %s",
         (wg_id, epoch, tag, INVOLVED_MAX + 1),
     ).fetchall()
-    order = list(dict.fromkeys(([] if link is None else [link[0]]) + [row[1] for row in rows[:INVOLVED_MAX]]))
+    first = [] if link is None else [UUID(link["task_id"])]
+    order = list(dict.fromkeys(first + [row[1] for row in rows[:INVOLVED_MAX]]))
     # only tasks of the workgroup: a row's task lies in it by construction, a task of another one is never shown
     found = {
         row[0]: row
@@ -298,15 +296,7 @@ def read(connection: Connection, wg_id: UUID, epoch: int, tag: str) -> dict[str,
             }
         )
     return {
-        "link": None
-        if link is None
-        else {
-            "task_id": str(link[0]),
-            "session_id": None if link[1] is None else str(link[1]),
-            "linked_by": None if link[2] is None else str(link[2]),
-            "sealed": link[3],
-            "created_at": format_time(link[4]),
-        },
+        "link": link,
         "involved": [_row(row) for row in rows[:INVOLVED_MAX]],
         "truncated": len(rows) > INVOLVED_MAX,
         "tasks": tasks,

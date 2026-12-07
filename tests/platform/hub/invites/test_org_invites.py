@@ -603,7 +603,7 @@ def test_demotion_of_an_admin_ends_its_open_invitations(world: World) -> None:
 
 def test_the_rebuild_ends_an_invitation_stored_open_before_the_rule(world: World) -> None:
     """A row stored before invitations ended with their creator's admin right: the rebuild of the org's projections and
-    hub migration 0088_invite_creator_ended both mark it revoked at the receipt time of the entry that ended it, delete
+    hub migration 0089_invite_creator_ended both mark it revoked at the receipt time of the entry that ended it, delete
     its package and leave an open invitation of an admin open."""
     draft, admin, kept, other = _admin_with_invitations(world)
     draft.add("role", draft.founder, subject=admin.id, role="member")
