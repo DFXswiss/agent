@@ -1,0 +1,412 @@
+"""ADR-706 I11 and I5: which owners this device serves, the poller's states against every answer of Telegram, the
+status the hub is told, the owners' tasks and the wiring (daemon task, reconcile step, device request handler).
+
+Real PostgreSQL, the credential hub of the RUN-09 kit with the status route, the Bot API double behind
+`httpx.MockTransport` through the runner's own Telegram client.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from agent_hub.requests import store as hub_requests
+from agent_runner import registry
+from agent_runner.requests import service
+from agent_runner.sync.backoff import Backoff
+from agent_runner.sync.http import HubTransportError
+from agent_runner.telegram import bridge, linking, mirror, reconcile, store, tasks, texts
+
+from .support import (
+    ALICE,
+    BOB,
+    BOB_MAIN,
+    BOB_ORG,
+    BOB_TASK,
+    BOB_WG,
+    BOT_ID,
+    CHAT,
+    MAIN,
+    NEWER,
+    OTHER_BOT_ID,
+    OTHER_TOKEN,
+    TOKEN,
+    USER,
+    Rig,
+    bot_body,
+    guest,
+    message,
+    refusal,
+    run,
+)
+
+
+def backoff() -> Backoff:
+    return Backoff(random=lambda: 0.5)
+
+
+async def poll(
+    rig: Rig, owner: str = ALICE, checked: dict[str, int] | None = None, wait: Backoff | None = None
+) -> float:
+    return await bridge.poll_once(rig.context, owner, wait or backoff(), {} if checked is None else checked)
+
+
+async def row(rig: Rig, owner: str = ALICE) -> store.Poll:
+    async with rig.env.pool.connection() as conn:
+        found = await store.poll(conn, owner)
+    assert found is not None
+    return found
+
+
+def test_the_owners_served_here(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The newest main session of each owner whose effective profile is the built-in `orchestrator` in the owner's
+    private organization; it stays served after it ended; an older session never replaces a newer one."""
+
+    async def body(rig: Rig) -> None:
+        assert await bridge.targets(rig.context) == []
+        early = datetime(2026, 11, 20, tzinfo=UTC)
+        await rig.session(MAIN, created=early)
+        other = "0193000c-0000-7000-8000-0000000000c{}".format
+        await rig.session(other(1), profile=None)  # no profile
+        await rig.session(other(2), profile={"name": "orchestrator", "operations": ["x.y"], "reads": "all"})
+        await rig.session(other(3), profile={"name": "review", "operations": [], "reads": "all"})
+        await rig.session(other(4), depth=1)  # a child
+        await rig.session(other(5), org=BOB_ORG, wg=BOB_WG)  # not alice's private organization
+        assert await bridge.targets(rig.context) == [ALICE]
+        assert (await row(rig)).session_id == MAIN
+        await rig.session(NEWER)
+        await rig.session(BOB_MAIN, owner=BOB, task=BOB_TASK, org=BOB_ORG, wg=BOB_WG)
+        assert sorted(await bridge.targets(rig.context)) == sorted([ALICE, BOB])
+        assert (await row(rig)).session_id == NEWER
+        await rig.state(NEWER, "stopped")  # ended: still served, so the fixed text can answer
+        assert sorted(await bridge.targets(rig.context)) == sorted([ALICE, BOB])
+        assert (await row(rig)).session_id == NEWER
+        async with rig.env.pool.connection() as conn:
+            await store.serve(conn, ALICE, MAIN, early)  # an older session changes nothing
+        assert (await row(rig)).session_id == NEWER
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_get_me_must_name_the_records_bot(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`getMe` first, after every start and every new record: another ID is `mismatch` and nothing is polled until the
+    record changes."""
+
+    async def body(rig: Rig) -> None:
+        await rig.record()
+        await rig.session()
+        await bridge.targets(rig.context)
+        rig.bot.me_id = 42
+        assert await poll(rig) == bridge.IDLE_S
+        assert (await row(rig)).state == "mismatch"
+        assert "bot_mismatch owner=" in rig.env.log()
+        assert await poll(rig) == bridge.IDLE_S
+        assert rig.bot.calls == ["getMe"]
+        rig.bot.me_id = None
+        await rig.record(version=2)
+        checked: dict[str, int] = {}
+        assert await poll(rig, checked=checked) == 0.0
+        assert checked == {ALICE: 2}
+        assert await poll(rig, checked=checked) == 0.0  # checked once per record version
+        assert rig.bot.calls == ["getMe", "getMe", "getUpdates", "getUpdates"]
+        assert (await row(rig)).state == "ok"
+
+    run(store_dsn, monkeypatch, body)
+
+
+@pytest.mark.parametrize("method", ["getMe", "getUpdates"])
+def test_every_answer_of_telegram(store_dsn: str, monkeypatch: pytest.MonkeyPatch, method: str) -> None:
+    """`401` -> `token_revoked`; `409` -> `conflict` with the backoff; `429` -> `retry_after`; `5xx`, an unreachable
+    Telegram, a `400` or an answer of the wrong form -> `unreachable` with the backoff; a success resets both."""
+
+    async def body(rig: Rig) -> None:
+        await rig.record()
+        await rig.session()
+        await bridge.targets(rig.context)
+        rig.bot.scripted[method] = [
+            refusal(409, "Conflict: terminated by other getUpdates request"),
+            refusal(429, retry_after=7),
+            refusal(502, "Bad Gateway"),
+            "unreachable",
+            refusal(400, "Bad Request"),
+            refusal(200, "odd"),
+        ]
+        wait = backoff()
+        assert await poll(rig, wait=wait) == 1.0
+        assert (await row(rig)).state == "conflict"
+        assert await poll(rig, wait=wait) == 7.0
+        assert await poll(rig, wait=wait) == 2.0
+        assert (await row(rig)).state == "unreachable"
+        assert await poll(rig, wait=wait) == 4.0
+        assert await poll(rig, wait=wait) == 8.0
+        assert await poll(rig, wait=wait) == 16.0
+        assert await poll(rig, wait=wait) == 0.0
+        assert (await row(rig)).state == "ok" and wait.failures == 0
+        rig.bot.scripted[method] = [refusal(401, "Unauthorized")]
+        assert await poll(rig, wait=wait) == bridge.IDLE_S
+        assert (await row(rig)).state == "token_revoked"
+        for kind in ("conflict", "rate_limited", "server", "unreachable", "bad_request", "invalid", "unauthorized"):
+            assert f"kind={kind}" in rig.env.log()
+        assert TOKEN not in rig.env.log()
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_without_a_usable_record_nothing_is_polled(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No record (the unconfigured default): nothing polled, nothing logged. A record that does not have the contract's
+    form: nothing polled, the reason logged (never the body)."""
+
+    async def body(rig: Rig) -> None:
+        assert await poll(rig) == bridge.IDLE_S  # not served here at all
+        await rig.session()
+        await bridge.targets(rig.context)
+        assert await poll(rig) == bridge.IDLE_S
+        assert "record_unavailable" not in rig.env.log()
+        await rig.record(bot_body(bot_id=OTHER_BOT_ID))  # the bot_id is not the token's prefix
+        assert await poll(rig) == bridge.IDLE_S
+        assert "record_unavailable owner=" in rig.env.log() and "reason=invalid" in rig.env.log()
+        assert rig.telegram.requests == []
+        assert TOKEN not in rig.env.log()
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_the_status_reaches_the_hub_when_it_changes(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`{state, refused, blocked}` when it changed and once after a start; a `403` (another device serves the owner)
+    retires the owner here until a new record version; `404` and an unreachable hub retire nothing."""
+
+    async def body(rig: Rig) -> None:
+        await rig.record()
+        await rig.session()
+        await bridge.targets(rig.context)
+        assert await bridge.report(rig.context, ALICE, force=True)
+        assert rig.hub.statuses == []  # `unchecked`: the hub's own state until the device has something to say
+        guest(rig, monkeypatch)
+        rig.bot.updates = [message(1, "x", user=9999, chat=9999)]
+        assert await poll(rig) == 0.0
+        assert await bridge.report(rig.context, ALICE)
+        assert rig.hub.statuses == [(ALICE, {"state": "ok", "refused": 1, "blocked": 0})]
+        assert await bridge.report(rig.context, ALICE)  # unchanged: not sent again
+        assert len(rig.hub.statuses) == 1
+        assert await bridge.report(rig.context, ALICE, force=True)  # after a start
+        assert len(rig.hub.statuses) == 2
+        assert await bridge.report(rig.context, BOB)  # no row of that owner
+        rig.hub.status_refusals = [(404, {"error": "not_found"})]
+        async with rig.env.pool.connection() as conn:
+            await store.count(conn, ALICE, blocked=1)
+        assert await bridge.report(rig.context, ALICE)
+        assert not (await row(rig)).retired
+        client = rig.env.sync.client
+        original = client.request
+        monkeypatch.setattr(client, "request", _unreachable)
+        assert not await bridge.report(rig.context, ALICE)
+        assert "status_unreachable owner=" in rig.env.log()
+        monkeypatch.setattr(client, "request", original)
+        await _retire(rig)
+
+    run(store_dsn, monkeypatch, body)
+
+
+async def _unreachable(*_args: Any, **_kwargs: Any) -> Any:
+    raise HubTransportError("hub_unreachable")
+
+
+async def _retire(rig: Rig) -> None:
+    rig.hub.status_refusals = [(403, {"error": "forbidden"})]
+    assert await bridge.report(rig.context, ALICE)
+    assert (await row(rig)).retired
+    assert "status_refused owner=" in rig.env.log() and "code=forbidden" in rig.env.log()
+    calls = len(rig.bot.calls)
+    assert await poll(rig) == bridge.IDLE_S  # retired: nothing polled
+    assert len(rig.bot.calls) == calls
+    sent = len(rig.hub.statuses)
+    assert await bridge.report(rig.context, ALICE, force=True)  # retired: nothing reported
+    assert len(rig.hub.statuses) == sent
+    await rig.record(version=2)  # a new record version: served again
+    assert await poll(rig) == 0.0
+    assert not (await row(rig)).retired
+
+
+def test_a_second_owners_bot_and_chats_are_never_served_with_the_first_owners_session(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def body(rig: Rig) -> None:
+        other = rig.telegram.add(OTHER_TOKEN, OTHER_BOT_ID)
+        await rig.record()
+        linked = [{"user_id": 6001, "chat_id": 6001, "linked_at": "2026-11-21T12:00:00.000Z"}]
+        await rig.record(bot_body(OTHER_TOKEN, OTHER_BOT_ID, linked), owner=BOB, author="bob")
+        await rig.session()
+        await rig.session(BOB_MAIN, owner=BOB, task=BOB_TASK, org=BOB_ORG, wg=BOB_WG)
+        await bridge.targets(rig.context)
+        delivery = guest(rig, monkeypatch)
+        rig.bot.updates = [message(1, "from alice"), message(2, "bob into alice's bot", user=6001, chat=6001)]
+        other.updates = [message(1, "from bob", user=6001, chat=6001), message(2, "alice into bob's bot")]
+        assert await poll(rig, ALICE) == 0.0
+        assert await poll(rig, BOB) == 0.0
+        assert delivery.env.handed == [(MAIN, "from alice"), (BOB_MAIN, "from bob")]
+        assert (await row(rig, ALICE)).refused == 1 and (await row(rig, BOB)).refused == 1
+        assert rig.bot.calls.count("getUpdates") == 1 and other.calls.count("getUpdates") == 1
+        await rig.output("for alice only", "m1")
+        await rig.output("for bob only", "m1", sid=BOB_MAIN)
+        assert await mirror.mirror_once(rig.context, ALICE, 30.0, 2.0) == 2.0
+        assert await mirror.mirror_once(rig.context, BOB, 30.0, 2.0) == 2.0
+        assert rig.bot.sent == [(CHAT, "for alice only")]
+        assert other.sent == [(6001, "for bob only")]
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_the_owners_tasks(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`align` starts a poller and a mirror per served owner and stops those of an owner no longer served; a pass that
+    fails is logged and waits the backoff; the status follows every pass; `run` aligns until the daemon stops."""
+
+    async def body(rig: Rig) -> None:
+        found = bridge.bridge_for(rig.context)
+        assert bridge.bridge_for(rig.context) is found
+        passes: list[str] = []
+        stop = asyncio.Event()
+
+        async def poll_pass(owner: str, wait: Backoff) -> float:
+            passes.append(owner)
+            if len(passes) == 1:
+                raise RuntimeError("one bad pass")
+            if len(passes) >= 3:
+                stop.set()
+                await asyncio.Event().wait()
+            return 0.0
+
+        async def mirror_pass(owner: str, wait: Backoff) -> float:
+            await asyncio.Event().wait()
+            return 0.0
+
+        monkeypatch.setattr(found, "poll_pass", poll_pass)
+        monkeypatch.setattr(found, "mirror_pass", mirror_pass)
+        await rig.record()
+        await rig.session()
+        await reconcile.step(SimpleNamespace(context=rig.context))
+        await asyncio.wait_for(stop.wait(), 5)
+        assert sorted(found.tasks) == [ALICE]
+        assert "pass_failed owner=" in rig.env.log() and "error=RuntimeError" in rig.env.log()
+        assert ALICE in found.reported
+        await found.align()  # unchanged: the running tasks stay
+        assert len(found.tasks[ALICE]) == 2
+        async with rig.env.pool.connection() as conn:
+            await conn.execute("DELETE FROM runner.telegram_poll")
+            await conn.execute("UPDATE runner.session SET depth = 1")  # no hosted orchestrator here any more
+        await found.align()
+        assert found.tasks == {}
+
+        async def failing() -> list[str]:
+            raise RuntimeError("store down")
+
+        monkeypatch.setattr(bridge, "targets", lambda _context: failing())
+        monkeypatch.setattr(bridge, "TICK_S", 0.01)
+        rig.context.stopping = asyncio.Event()
+        runner = asyncio.create_task(tasks.run_bridge(rig.context))
+        await asyncio.sleep(0.05)
+        rig.context.stopping.set()
+        await asyncio.wait_for(runner, 5)
+        assert "align_failed error=RuntimeError" in rig.env.log()
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_run_stops_the_owners_tasks_with_the_daemon(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def body(rig: Rig) -> None:
+        found = bridge.bridge_for(rig.context)
+        started = asyncio.Event()
+
+        async def pass_(owner: str, wait: Backoff) -> float:
+            started.set()
+            return 60.0
+
+        async def unreachable_hub(_context: Any, _owner: str, *, force: bool = False) -> bool:
+            return False  # the hub could not be reached: the report after the start is due again
+
+        monkeypatch.setattr(found, "poll_pass", pass_)
+        monkeypatch.setattr(found, "mirror_pass", pass_)
+        monkeypatch.setattr(bridge, "report", unreachable_hub)
+        monkeypatch.setattr(rig.context.host, "sleep", lambda _s: asyncio.Event().wait())
+        await rig.record()
+        await rig.session()
+        rig.context.stopping = asyncio.Event()
+        runner = asyncio.create_task(found.run())
+        await asyncio.wait_for(started.wait(), 5)
+        rig.context.stopping.set()
+        await asyncio.wait_for(runner, 5)
+        assert found.tasks == {}
+        assert found.reported == set()
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_the_passes_of_an_owner(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The bridge's passes: the poller's, and the mirror's, which turns a revoked token into `token_revoked` and a
+    record that cannot be used into a wait."""
+
+    async def body(rig: Rig) -> None:
+        found = bridge.bridge_for(rig.context)
+        await rig.session()
+        await bridge.targets(rig.context)
+        assert await found.poll_pass(ALICE, backoff()) == bridge.IDLE_S  # no record yet
+        assert await found.mirror_pass(ALICE, backoff()) == bridge.IDLE_S
+        await rig.record()
+        await rig.output("hello", "m1")
+        rig.bot.scripted["sendMessage"] = [refusal(401, "Unauthorized")]
+        assert await found.mirror_pass(ALICE, backoff()) == bridge.IDLE_S
+        assert (await row(rig)).state == "token_revoked"
+        assert await found.mirror_pass(ALICE, backoff()) == bridge.IDLE_S  # stopped until the record changes
+        assert rig.bot.calls == ["sendMessage"]
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_the_token_is_never_kept(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The canary token reaches no log line, no row of the bridge, no status, no request to the hub and no audit; the
+    texts of the chat reach no row either."""
+
+    async def body(rig: Rig) -> None:
+        await rig.record()
+        await rig.session()
+        await bridge.targets(rig.context)
+        guest(rig, monkeypatch)
+        rig.bot.scripted["getUpdates"] = [refusal(409, f"Conflict with {TOKEN}"), refusal(401, f"bad token {TOKEN}")]
+        assert await poll(rig) == 1.0
+        assert await poll(rig) == bridge.IDLE_S
+        await rig.record(version=2)
+        rig.bot.updates = [message(1, "a confidential text"), message(2, "x", user=9999, chat=9999)]
+        assert await poll(rig) == 0.0
+        await rig.output("a confidential answer", "m1")
+        assert await mirror.mirror_once(rig.context, ALICE, 30.0, 2.0) == 2.0
+        assert await bridge.report(rig.context, ALICE, force=True)
+        kept: list[object] = [rig.env.log(), rig.hub.statuses, await rig.env.audits(), *rig.hub.requests]
+        for table in ("telegram_poll", "telegram_update", "telegram_out", "telegram_notice"):
+            kept += await rig.rows(f"SELECT * FROM runner.{table}")  # noqa: S608 - the names above, no input
+        dump = repr(kept)
+        assert TOKEN not in dump and TOKEN.split(":")[1] not in dump
+        assert "confidential" not in dump
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_the_wiring() -> None:
+    """The area registers its device request handler, its daemon task and its reconcile step (ADR-027 section 4); the
+    link's expiry is the hub's."""
+    assert registry.request_handlers()[linking.KIND] is linking.handle
+    assert "telegram" in {spec.name for spec in registry.tasks()}
+    assert ("telegram", 75) in {(step.name, step.order) for step in registry.reconcile_steps()}
+    assert service.expiry(linking.KIND) == 600 == hub_requests.TTL_BY_KIND[linking.KIND].total_seconds()
+
+
+def test_the_fixed_texts() -> None:
+    """English, then German, in one message; within one Telegram message; no address, no host."""
+    for text in texts.ALL:
+        english, german = text.split("\n\n")
+        assert english and german and len(text) < 4096
+        assert "http" not in text and "://" not in text and "@" not in text and ".swiss" not in text
+    assert "Orchestrator" in texts.NOT_RUNNING and "end-to-end" in texts.NOTICE
+    assert BOT_ID and USER and TOKEN

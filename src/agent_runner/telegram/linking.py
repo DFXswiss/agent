@@ -1,0 +1,240 @@
+"""The device request `telegram.link` (I4): a Telegram account is linked to the owner's bot by `/start <code>`.
+
+The browser addresses the request to the device of the owner's hosted orchestrator's newest main session; its sealed
+body is `{code_hash}` with `code_hash = b64u(SHA-256("telegram-link\\0" || code))` and `code` 8 characters of the
+Crockford alphabet (the agent-pairing helpers of the runner's crypto copy, `crypto.agent.parse_code`). The device never
+learns the code itself.
+
+- `handle(flow)` (`telegram/requests.py:HANDLERS`) holds the request open for the owner (one per owner: a newer request
+  replaces the running one, `requests.service`) until it is answered, ends or expires (10 minutes,
+  `requests.service.EXPIRY_BY_KIND`: the flow's own timeout answers `timeout`).
+- `on_start(context, owner, text, user_id, chat_id)` (the poller, for a `/start` of a private chat from a person): the
+  code is parsed and its hash compared in constant time with the open request's. A match writes the record's next
+  version with `{user_id, chat_id, linked_at}` added (`add_account`) and answers the request `done`; then the request is
+  gone, so a second `/start` with the same code links nothing. A wrong code counts a miss; the fifth miss ends the
+  request `code_invalid`. Without an open request (none, expired, answered) nothing is linked.
+
+`add_account` writes as the device answering the request (`PUT /v1/device/credentials/{owner}/telegram_bot`): the
+current record is read and verified (`credentials.cache.fetch`), the account is added to its body (a known `user_id`
+gets the new chat; at most `bot.MAX_ACCOUNTS`; `bot_id`, token and every other field unchanged), sealed under the
+newest `CK` epoch at version + 1 with `expected_version` (`{record, expected_version, request_id}`; the hub keeps the
+stored `bot_id` of `hub.telegram_bot_use`, 03-api.md section 6.1). A `version_conflict` reads the record again and adds
+the account to the new body (never a body of an older version); a write lost in transport is sent again with the same
+bytes. `credentials.cache.put` is not used: it seals one body for every attempt, and after a conflict that body would
+drop a change another writer (the browser removing an account) made in between.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import hashlib
+import hmac
+from dataclasses import dataclass, field
+from typing import Any, cast
+
+from agent_runner.credentials import cache
+from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused
+from agent_runner.crypto import credential as credential_format
+from agent_runner.crypto.agent import parse_code
+from agent_runner.crypto.encoding import b64u_encode, body_json, is_b64u
+from agent_runner.crypto.errors import CryptoError
+from agent_runner.crypto.log.wraps import CRED
+from agent_runner.orgs.db import session
+from agent_runner.orgs.keys import load_scope_key
+from agent_runner.requests.service import RESPOND_DELAYS, Flow, RequestClosed
+from agent_runner.sessions.records import time_text
+from agent_runner.sync.http import HubRefusal, HubTransportError
+from agent_runner.sync.runtime import runtime
+from agent_runner.telegram import bot
+
+KIND = "telegram.link"
+LABEL = b"telegram-link\x00"
+CODE_LENGTH = 8
+MAX_MISSES = 5
+HASH_LENGTH = 43
+"""Characters of the b64u text of a SHA-256 digest."""
+ATTRIBUTE = "telegram_links"
+LINKED, MISSED, ENDED, FAILED, NO_REQUEST = "linked", "missed", "ended", "failed", "no_request"
+
+
+class LinkFailed(Exception):
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+@dataclass
+class Link:
+    flow: Flow
+    code_hash: str
+    misses: int = 0
+    taken: bool = False
+    """A `/start` matched or the misses ended it: no second link (set before the record is written)."""
+    ended: asyncio.Event = field(default_factory=asyncio.Event)
+    """The request was answered: its handler returns."""
+
+
+def code_hash(code: str) -> str:
+    return b64u_encode(hashlib.sha256(LABEL + code.encode()).digest())
+
+
+def links(context: Any) -> dict[str, Link]:
+    """The open link requests of this daemon by owner."""
+    found = getattr(context, ATTRIBUTE, None)
+    if isinstance(found, dict):
+        return found
+    created: dict[str, Link] = {}
+    setattr(context, ATTRIBUTE, created)
+    return created
+
+
+async def handle(flow: Flow) -> None:
+    """The handler of `telegram.link` (module docstring)."""
+    hashed = flow.body.get("code_hash")
+    if not isinstance(hashed, str) or len(hashed) != HASH_LENGTH or not is_b64u(hashed):
+        await flow.respond({"step": "failed", "code": "request_invalid"}, final=True)
+        return
+    registry = links(flow.context)
+    link = Link(flow=flow, code_hash=hashed)
+    registry[flow.user] = link
+    try:
+        await link.ended.wait()
+    finally:
+        if registry.get(flow.user) is link:
+            del registry[flow.user]
+
+
+def _code(text: str) -> str | None:
+    """The canonical code of `/start <code>`, None for anything else."""
+    try:
+        return parse_code(text.removeprefix("/start").strip(), CODE_LENGTH)
+    except CryptoError:
+        return None
+
+
+async def _answer(link: Link, body: dict[str, object]) -> bool:
+    """Answer the request (final) and end its handler; False when the hub no longer takes the answer."""
+    try:
+        await link.flow.respond(body, final=True)
+        return True
+    except RequestClosed:
+        return False
+    finally:
+        link.ended.set()
+
+
+async def on_start(context: Any, owner: str, text: str, user_id: int, chat_id: int) -> str:
+    """Match a `/start` against the owner's open request (module docstring): `linked`, `missed`, `ended` (the fifth
+    miss), `failed` (the record could not be written) or `no_request`."""
+    link = links(context).get(owner)
+    if link is None or link.taken:
+        return NO_REQUEST
+    code = _code(text)
+    if code is None or not hmac.compare_digest(code_hash(code), link.code_hash):
+        link.misses += 1
+        if link.misses < MAX_MISSES:
+            return MISSED
+        link.taken = True
+        await _answer(link, {"step": "failed", "code": "code_invalid"})
+        return ENDED
+    link.taken = True
+    try:
+        await add_account(context, link.flow, user_id, chat_id)
+    except LinkFailed as failed:
+        context.log.write(f"runner.telegram link_failed owner={owner} code={failed.code}\n")
+        context.log.flush()
+        await _answer(link, {"step": "failed", "code": "upstream_error"})
+        return FAILED
+    await _answer(link, {"step": "done"})
+    return LINKED
+
+
+def with_account(body: dict[str, Any], accounts: tuple[bot.Account, ...], account: bot.Account) -> dict[str, Any]:
+    """The body with `account` added (a known user gets the new chat); `LinkFailed("quota_exceeded")` beyond
+    `bot.MAX_ACCOUNTS`."""
+    kept = [found for found in accounts if found.user_id != account.user_id]
+    if len(kept) >= bot.MAX_ACCOUNTS:
+        raise LinkFailed("quota_exceeded")
+    listed = [{"user_id": a.user_id, "chat_id": a.chat_id, "linked_at": a.linked_at} for a in (*kept, account)]
+    return {**body, "accounts": listed}
+
+
+async def _send(context: Any, flow: Flow, target: str, body: dict[str, object]) -> dict[str, Any]:
+    """The write, sent again with the same bytes after each of `RESPOND_DELAYS` while the hub is unreachable."""
+    sync = runtime(context)
+    assert sync is not None  # add_account
+    attempt = 0
+    while True:
+        try:
+            return cast(dict[str, Any], await sync.client.request("PUT", target, body))
+        except HubTransportError:
+            if attempt == len(RESPOND_DELAYS):
+                raise LinkFailed("hub_unreachable") from None
+            await flow.sleep(RESPOND_DELAYS[attempt])
+            attempt += 1
+
+
+async def _prepared(context: Any, owner: str, account: bot.Account) -> tuple[int, str, bytes]:
+    """`(version, record ID, plaintext of the next body)` of the owner's current record."""
+    try:
+        record = await cache.fetch(context, owner, bot.KIND)
+    except HubRefusal as refusal:
+        raise LinkFailed(refusal.code) from None
+    except HubTransportError:
+        raise LinkFailed("hub_unreachable") from None
+    except RecordRefused as refused:
+        raise LinkFailed(refused.code) from None
+    if record is None:
+        raise LinkFailed("not_found")
+    header = record["header"]
+    try:
+        async with cache.opened(context, owner, bot.KIND) as body:
+            _token, _bot_id, accounts = bot.checked(body)
+            changed = with_account(body, accounts, account)
+            plaintext = body_json(changed)
+            changed.clear()
+    except CredentialUnavailable as unavailable:
+        raise LinkFailed(unavailable.reason) from None
+    return int(header["version"]), str(header["id"]), plaintext
+
+
+async def add_account(context: Any, flow: Flow, user_id: int, chat_id: int) -> int:
+    """Write the record's next version with the account added (module docstring); the stored version."""
+    sync = runtime(context)
+    if sync is None:
+        raise LinkFailed("unenrolled")
+    owner = flow.user
+    account = bot.Account(user_id=user_id, chat_id=chat_id, linked_at=time_text(sync.wall()))
+    target = f"/v1/device/credentials/{owner}/{bot.KIND}"
+    for _attempt in range(cache.PUT_ATTEMPTS):
+        version, record_id, plaintext = await _prepared(context, owner, account)
+        epoch = await cache.newest_epoch(context, owner)
+        async with session(context.pool) as conn:
+            key = None if epoch is None else await load_scope_key(conn, sync.storage_key, CRED, owner, epoch)
+        if epoch is None or key is None:
+            raise LinkFailed("key_missing")
+        header = credential_format.new_header(
+            id=record_id,
+            owner=owner,
+            kind=bot.KIND,
+            version=version + 1,
+            epoch=epoch,
+            author=context.identity.device.device_id,
+            ts=time_text(sync.wall()),
+        )
+        record = credential_format.seal_credential(key, header, plaintext, context.identity.keys.signing_key())
+        sent: dict[str, object] = {"record": record, "expected_version": version, "request_id": flow.id}
+        try:
+            answer = await _send(context, flow, target, sent)
+        except HubRefusal as refusal:
+            if refusal.code == "version_conflict":
+                continue
+            raise LinkFailed(refusal.code) from None
+        stored = answer.get("version")
+        if not isinstance(stored, int) or isinstance(stored, bool) or stored < 1:
+            raise LinkFailed("response_invalid")
+        with contextlib.suppress(Exception):
+            await cache.fetch(context, owner, bot.KIND)  # the poller reads the new accounts at its next pass
+        return stored
+    raise LinkFailed("version_conflict")

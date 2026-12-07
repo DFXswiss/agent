@@ -1,0 +1,230 @@
+"""Rows of the Telegram bridge (`store/migrations/0072_telegram.sql`): IDs, offsets, states and counters only.
+
+Every function takes the caller's connection; none keeps a token or a text.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+
+from psycopg import AsyncConnection
+
+STATES = ("unchecked", "ok", "token_revoked", "conflict", "unreachable", "mismatch")
+"""The bridge states the hub is told (`PUT /v1/device/telegram/{owner}`)."""
+STOPPED = frozenset({"token_revoked", "mismatch"})
+"""States that end polling and sending until the owner's record changes."""
+HELD, DELIVERING, ACCEPTED, UNCERTAIN, REFUSED, ANSWERED = (
+    "held",
+    "delivering",
+    "accepted",
+    "uncertain",
+    "refused",
+    "answered",
+)
+SETTLED = frozenset({ACCEPTED, UNCERTAIN, REFUSED, ANSWERED})
+"""Update states after which the update is never handled again (only its offset is confirmed)."""
+PENDING, SENT, BLOCKED, FAILED = "pending", "sent", "blocked", "failed"
+OUT_FINAL = frozenset({SENT, BLOCKED, FAILED})
+
+
+@dataclass(frozen=True)
+class Poll:
+    owner_id: str
+    session_id: str
+    session_created_at: datetime
+    record_version: int | None
+    bot_id: int | None
+    update_offset: int
+    state: str
+    refused: int
+    blocked: int
+    reported: tuple[str | None, int | None, int | None]
+    retired: bool
+
+    @property
+    def status(self) -> tuple[str, int, int]:
+        """`(state, refused, blocked)`: what the hub is told."""
+        return self.state, self.refused, self.blocked
+
+
+_POLL = (
+    "owner_id::text, session_id::text, session_created_at, record_version, bot_id, update_offset, state, refused,"
+    " blocked, reported_state, reported_refused, reported_blocked, retired"
+)
+
+
+def _poll(row: tuple[Any, ...]) -> Poll:
+    return Poll(
+        owner_id=row[0],
+        session_id=row[1],
+        session_created_at=row[2],
+        record_version=row[3],
+        bot_id=row[4],
+        update_offset=int(row[5]),
+        state=row[6],
+        refused=int(row[7]),
+        blocked=int(row[8]),
+        reported=(row[9], row[10], row[11]),
+        retired=bool(row[12]),
+    )
+
+
+async def poll(conn: AsyncConnection[Any], owner: str) -> Poll | None:
+    cur = await conn.execute(f"SELECT {_POLL} FROM runner.telegram_poll WHERE owner_id = %s", (owner,))
+    row = await cur.fetchone()
+    return None if row is None else _poll(row)
+
+
+async def polls(conn: AsyncConnection[Any]) -> list[Poll]:
+    cur = await conn.execute(f"SELECT {_POLL} FROM runner.telegram_poll ORDER BY owner_id")
+    return [_poll(row) for row in await cur.fetchall()]
+
+
+async def serve(conn: AsyncConnection[Any], owner: str, session_id: str, created_at: datetime) -> None:
+    """The owner's hosted orchestrator's newest main session on this device: a newer session replaces the one served
+    (and serves again after a retirement); an older one changes nothing."""
+    await conn.execute(
+        "INSERT INTO runner.telegram_poll (owner_id, session_id, session_created_at) VALUES (%s, %s, %s)"
+        " ON CONFLICT (owner_id) DO UPDATE SET session_id = EXCLUDED.session_id,"
+        " session_created_at = EXCLUDED.session_created_at, retired = false, updated_at = now()"
+        " WHERE runner.telegram_poll.session_created_at < EXCLUDED.session_created_at",
+        (owner, session_id, created_at),
+    )
+
+
+async def set_record(conn: AsyncConnection[Any], owner: str, version: int, bot_id: int) -> None:
+    """A new version of the owner's record: the state starts again at `unchecked` (a revoked or mismatched token is
+    checked again once the record changed) and a retired owner is served again (the status tells the hub)."""
+    await conn.execute(
+        "UPDATE runner.telegram_poll SET record_version = %s, bot_id = %s, state = 'unchecked', retired = false,"
+        " updated_at = now() WHERE owner_id = %s",
+        (version, bot_id, owner),
+    )
+
+
+async def set_state(conn: AsyncConnection[Any], owner: str, state: str) -> None:
+    await conn.execute(
+        "UPDATE runner.telegram_poll SET state = %s, updated_at = now() WHERE owner_id = %s", (state, owner)
+    )
+
+
+async def count(conn: AsyncConnection[Any], owner: str, *, refused: int = 0, blocked: int = 0) -> None:
+    await conn.execute(
+        "UPDATE runner.telegram_poll SET refused = refused + %s, blocked = blocked + %s, updated_at = now()"
+        " WHERE owner_id = %s",
+        (refused, blocked, owner),
+    )
+
+
+async def confirm(conn: AsyncConnection[Any], owner: str, offset: int) -> None:
+    """The next `getUpdates` starts at `offset` (Telegram forgets every update below it); never moves back."""
+    await conn.execute(
+        "UPDATE runner.telegram_poll SET update_offset = GREATEST(update_offset, %s), updated_at = now()"
+        " WHERE owner_id = %s",
+        (offset, owner),
+    )
+
+
+async def forget_confirmed(conn: AsyncConnection[Any], owner: str, offset: int) -> None:
+    """Drop the rows of updates Telegram no longer delivers (below the offset a `getUpdates` just confirmed)."""
+    await conn.execute(
+        "DELETE FROM runner.telegram_update WHERE owner_id = %s AND update_id < %s", (owner, offset)
+    )
+
+
+async def reported(conn: AsyncConnection[Any], owner: str, status: tuple[str, int, int]) -> None:
+    await conn.execute(
+        "UPDATE runner.telegram_poll SET reported_state = %s, reported_refused = %s, reported_blocked = %s"
+        " WHERE owner_id = %s",
+        (*status, owner),
+    )
+
+
+async def retire(conn: AsyncConnection[Any], owner: str) -> None:
+    """The hub refused this device's status: another device serves the owner (until a newer session comes here)."""
+    await conn.execute(
+        "UPDATE runner.telegram_poll SET retired = true, updated_at = now() WHERE owner_id = %s", (owner,)
+    )
+
+
+async def update(conn: AsyncConnection[Any], owner: str, update_id: int) -> tuple[str, int] | None:
+    """`(state, attempts)` of an update."""
+    cur = await conn.execute(
+        "SELECT state, attempts FROM runner.telegram_update WHERE owner_id = %s AND update_id = %s",
+        (owner, update_id),
+    )
+    row = await cur.fetchone()
+    return None if row is None else (str(row[0]), int(row[1]))
+
+
+async def mark(
+    conn: AsyncConnection[Any], owner: str, update_id: int, state: str, *, event_id: str | None = None
+) -> None:
+    """Set an update's state; `held` counts one more attempt."""
+    await conn.execute(
+        "INSERT INTO runner.telegram_update (owner_id, update_id, state, attempts, event_id)"
+        " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (owner_id, update_id) DO UPDATE SET state = EXCLUDED.state,"
+        " attempts = runner.telegram_update.attempts + EXCLUDED.attempts,"
+        " event_id = COALESCE(EXCLUDED.event_id, runner.telegram_update.event_id), updated_at = now()",
+        (owner, update_id, state, 1 if state == HELD else 0, event_id),
+    )
+
+
+@dataclass(frozen=True)
+class Out:
+    state: str
+    parts_sent: int
+    attempts: int
+    next_at: datetime | None
+
+
+async def out(conn: AsyncConnection[Any], session_id: str, message_id: str, chat_id: int) -> Out | None:
+    cur = await conn.execute(
+        "SELECT state, parts_sent, attempts, next_at FROM runner.telegram_out"
+        " WHERE session_id = %s AND message_id = %s AND chat_id = %s",
+        (session_id, message_id, chat_id),
+    )
+    row = await cur.fetchone()
+    return None if row is None else Out(str(row[0]), int(row[1]), int(row[2]), row[3])
+
+
+async def put_out(
+    conn: AsyncConnection[Any],
+    session_id: str,
+    message_id: str,
+    chat_id: int,
+    *,
+    state: str,
+    parts_sent: int,
+    attempts: int = 0,
+    next_at: datetime | None = None,
+) -> None:
+    await conn.execute(
+        "INSERT INTO runner.telegram_out (session_id, message_id, chat_id, state, parts_sent, attempts, next_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (session_id, message_id, chat_id) DO UPDATE SET"
+        " state = EXCLUDED.state, parts_sent = EXCLUDED.parts_sent, attempts = EXCLUDED.attempts,"
+        " next_at = EXCLUDED.next_at, updated_at = now()",
+        (session_id, message_id, chat_id, state, parts_sent, attempts, next_at),
+    )
+
+
+OUT_RETAIN_S = 7 * 24 * 3600
+"""Age after which a mirror row is dropped: the outbox keeps a draft an hour after the hub took it
+(`sync.outbox.RETAIN_S`), so a message that old is never read again."""
+
+
+async def prune_out(conn: AsyncConnection[Any]) -> None:
+    await conn.execute(
+        "DELETE FROM runner.telegram_out WHERE updated_at < now() - make_interval(secs => %s)", (OUT_RETAIN_S,)
+    )
+
+
+async def noticed(conn: AsyncConnection[Any], owner: str, user_id: int) -> bool:
+    """Record the end-to-end notice of a linked account; False when it was sent before."""
+    cur = await conn.execute(
+        "INSERT INTO runner.telegram_notice (owner_id, user_id) VALUES (%s, %s) ON CONFLICT DO NOTHING",
+        (owner, user_id),
+    )
+    return cur.rowcount == 1

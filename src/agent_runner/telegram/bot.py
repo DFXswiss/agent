@@ -1,0 +1,109 @@
+"""The owner's `telegram_bot` record for one use (`contracts/credentials/telegram_bot.json`) and the Telegram client
+of its token.
+
+`opened(context, owner)` yields the record's metadata (`Bot`: version, `bot_id`, linked accounts) and a client
+(`telegram.client`, I10) for the duration of one block: the body exists only inside `credentials.cache.opened` and is
+cleared after it; the token goes into the client and nowhere else - never into a row, a log line, an exception or the
+status. A record whose body does not have the form of the contract is `CredentialUnavailable("invalid")`, as a record
+that does not open.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import AsyncIterator, Mapping
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from typing import Any, cast
+
+import httpx
+
+from agent_runner.credentials import cache
+from agent_runner.credentials.cache import CredentialUnavailable
+from agent_runner.orgs.db import session
+from agent_runner.telegram import client as telegram_client
+
+KIND = "telegram_bot"
+MAX_ACCOUNTS = 10
+TOKEN_RE = re.compile(r"^([0-9]{5,20}):[A-Za-z0-9_-]{30,64}$")
+TIME_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$")
+"""The contracts' `time` (`2026-11-21T12:00:00.000Z`): the form the mirror compares with the drafts' times."""
+TRANSPORT: httpx.AsyncBaseTransport | None = None
+"""The transport of every Telegram client of the bridge (None: the network; tests put an `httpx.MockTransport`)."""
+
+
+class Revoked(Exception):
+    """Telegram refused the bot's token (`401`): the bridge stops polling and sending until the record changes."""
+
+
+@dataclass(frozen=True)
+class Account:
+    user_id: int
+    chat_id: int
+    linked_at: str
+
+
+@dataclass(frozen=True)
+class Bot:
+    version: int
+    bot_id: int
+    accounts: tuple[Account, ...]
+
+    def account(self, user_id: object) -> Account | None:
+        return next((found for found in self.accounts if found.user_id == user_id), None)
+
+
+def _positive(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 1
+
+
+def accounts_of(body: Mapping[str, Any]) -> tuple[Account, ...]:
+    """The linked accounts of a body (the contract's form; anything else is `invalid`)."""
+    found = body.get("accounts")
+    if not isinstance(found, list) or len(found) > MAX_ACCOUNTS:
+        raise CredentialUnavailable("invalid")
+    accounts: list[Account] = []
+    for item in found:
+        if not isinstance(item, Mapping) or not all(_positive(item.get(key)) for key in ("user_id", "chat_id")):
+            raise CredentialUnavailable("invalid")
+        linked_at = item.get("linked_at")
+        if not isinstance(linked_at, str) or TIME_RE.fullmatch(linked_at) is None:
+            raise CredentialUnavailable("invalid")
+        if any(a.user_id == item["user_id"] for a in accounts):
+            raise CredentialUnavailable("invalid")
+        accounts.append(Account(int(item["user_id"]), int(item["chat_id"]), str(item["linked_at"])))
+    return tuple(accounts)
+
+
+def checked(body: Mapping[str, Any]) -> tuple[str, int, tuple[Account, ...]]:
+    """`(token, bot_id, accounts)` of a body whose `bot_id` is its token's numeric prefix."""
+    token, bot_id = body.get("token"), body.get("bot_id")
+    match = TOKEN_RE.fullmatch(token) if isinstance(token, str) else None
+    if match is None or not _positive(bot_id) or int(match.group(1)) != bot_id:
+        raise CredentialUnavailable("invalid")
+    return str(token), cast(int, bot_id), accounts_of(body)
+
+
+def make_client(token: str) -> telegram_client.TelegramClient:
+    return telegram_client.TelegramClient(token, telegram_client.TelegramOptions(transport=TRANSPORT))
+
+
+async def version(context: Any, owner: str) -> int | None:
+    """The version of the owner's cached record (None without one)."""
+    async with session(context.pool) as conn:
+        found = await cache.cached(conn, owner, KIND)
+    return None if found is None else found[0]
+
+
+@asynccontextmanager
+async def opened(context: Any, owner: str) -> AsyncIterator[tuple[Bot, telegram_client.TelegramClient]]:
+    """The owner's record and a client of its token for one block (module docstring)."""
+    async with cache.opened(context, owner, KIND) as body:
+        token, bot_id, accounts = checked(body)
+        current = await version(context, owner)
+        client = make_client(token)
+        del token
+        try:
+            yield Bot(version=current or 0, bot_id=bot_id, accounts=accounts), client
+        finally:
+            await client.aclose()

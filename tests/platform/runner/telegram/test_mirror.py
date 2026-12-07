@@ -1,0 +1,214 @@
+"""ADR-706 I11, outbound: every assistant text of the served session goes once to every linked chat, in order, split
+at 4096 UTF-16 units, read from the session's sealed drafts at send time; tool output never; every answer of Telegram.
+
+Real PostgreSQL and real sealed outbox drafts (the session area's records), the Bot API double through the runner's own
+Telegram client.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from agent_runner.telegram import bridge, mirror, store
+from agent_runner.telegram.bot import Revoked
+from agent_runner.telegram.client import split_text
+
+from .support import (
+    ALICE,
+    CHAT,
+    LINKED_AT,
+    MAIN,
+    NORMAL,
+    SECOND_CHAT,
+    SECOND_USER,
+    TOKEN,
+    USER,
+    Rig,
+    bot_body,
+    refusal,
+    run,
+)
+
+LATE = "2026-11-25T11:00:00.000Z"
+"""The second account was linked after the session's first messages."""
+TWO = [
+    {"user_id": USER, "chat_id": CHAT, "linked_at": LINKED_AT},
+    {"user_id": SECOND_USER, "chat_id": SECOND_CHAT, "linked_at": LATE},
+]
+
+
+async def ready(rig: Rig, accounts: list[dict[str, Any]] | None = None) -> None:
+    await rig.record(bot_body(accounts=accounts))
+    await rig.session()
+    await bridge.targets(rig.context)
+
+
+async def once(rig: Rig) -> float:
+    return await mirror.mirror_once(rig.context, ALICE, 30.0, 2.0)
+
+
+async def out(rig: Rig) -> dict[tuple[str, int], tuple[str, int, int]]:
+    rows = await rig.rows("SELECT message_id, chat_id, state, parts_sent, attempts FROM runner.telegram_out")
+    return {(str(r[0]), int(r[1])): (str(r[2]), int(r[3]), int(r[4])) for r in rows}
+
+
+async def due_now(rig: Rig) -> None:
+    await rig.rows("UPDATE runner.telegram_out SET next_at = now() - interval '1 second' RETURNING 1")
+
+
+LONG = "word " * 1000
+
+
+def test_every_assistant_text_once_in_order_without_tool_output(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def body(rig: Rig) -> None:
+        await ready(rig, TWO)
+        await rig.output("first", "m1")
+        await rig.tool()
+        await rig.output(LONG, "m2", ts="2026-11-25T10:01:00.000Z")
+        await rig.output("  ", "m3", ts="2026-11-25T10:02:00.000Z")  # no text: nothing to mirror
+        await rig.output("from another session", "m9", sid="0193000c-0000-7000-8000-0000000000ff")
+        assert await once(rig) == 2.0
+        parts = split_text(LONG)
+        assert len(parts) == 2
+        assert rig.bot.sent == [(CHAT, "first"), (CHAT, parts[0]), (CHAT, parts[1])]  # the second chat: linked later
+        assert await out(rig) == {("m1", CHAT): (store.SENT, 1, 0), ("m2", CHAT): (store.SENT, 2, 0)}
+        assert await once(rig) == 2.0  # nothing twice
+        assert len(rig.bot.sent) == 3
+        await rig.output("an answer to a prompt of the web", "m4", ts="2026-11-25T12:00:00.000Z")
+        await rig.output("a report the orchestrator writes by itself", "m5", ts="2026-11-25T12:01:00.000Z")
+        assert await once(rig) == 2.0
+        assert rig.bot.sent[3:] == [
+            (CHAT, "an answer to a prompt of the web"),
+            (SECOND_CHAT, "an answer to a prompt of the web"),
+            (CHAT, "a report the orchestrator writes by itself"),
+            (SECOND_CHAT, "a report the orchestrator writes by itself"),
+        ]
+        assert not any("secret output" in text for _chat, text in rig.bot.sent)
+        texts = await rig.rows("SELECT * FROM runner.telegram_out")
+        assert not any("first" in str(value) or TOKEN in str(value) for found in texts for value in found)
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_wait_of_telegram_pauses_the_bot_and_keeps_the_order(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`429`: the bot waits `retry_after`; until then the chat's later messages wait behind; then the message goes, and
+    a part that went out is never sent again."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        await rig.output("first", "m1")
+        await rig.output("second", "m2", ts="2026-11-25T10:01:00.000Z")
+        rig.bot.scripted["sendMessage"] = [refusal(429, retry_after=3)]
+        assert await once(rig) == 3.0
+        assert await out(rig) == {("m1", CHAT): (store.PENDING, 0, 0)}
+        assert await once(rig) == 2.0  # still waiting: m2 waits behind m1
+        assert rig.bot.sent == []
+        await due_now(rig)
+        assert await once(rig) == 2.0
+        assert rig.bot.sent == [(CHAT, "first"), (CHAT, "second")]
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_failed_part_is_sent_again_and_a_sent_part_never(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A server error or an unreachable Telegram: the backoff for that chat, then the part that failed - never the part
+    that went out; after `MAX_ATTEMPTS` the message fails for that chat."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        await rig.output(LONG, "m1")
+        parts = split_text(LONG)
+        rig.bot.scripted["sendMessage"] = [NORMAL, refusal(502, "Bad Gateway")]
+        assert await once(rig) == 2.0
+        assert await out(rig) == {("m1", CHAT): (store.PENDING, 1, 1)}
+        assert "mirror_retry owner=" in rig.env.log() and "kind=server" in rig.env.log()
+        await due_now(rig)
+        rig.bot.scripted["sendMessage"] = ["unreachable"]
+        assert await once(rig) == 2.0
+        assert await out(rig) == {("m1", CHAT): (store.PENDING, 1, 2)}
+        await due_now(rig)
+        assert await once(rig) == 2.0
+        assert rig.bot.sent == [(CHAT, parts[0]), (CHAT, parts[1])]  # each part once
+        assert await out(rig) == {("m1", CHAT): (store.SENT, 2, 2)}
+        await rig.output("doomed", "m2", ts="2026-11-25T10:05:00.000Z")
+        last = mirror.MAX_ATTEMPTS - 1
+        async with rig.env.pool.connection() as conn:
+            await store.put_out(conn, MAIN, "m2", CHAT, state=store.PENDING, parts_sent=0, attempts=last)
+        rig.bot.scripted["sendMessage"] = [refusal(500, "Internal Server Error")]
+        assert await once(rig) == 2.0
+        assert (await out(rig))[("m2", CHAT)] == (store.FAILED, 0, mirror.MAX_ATTEMPTS)
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_blocked_chat_a_bad_request_and_a_revoked_token(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`403`: the message is `blocked` for that chat and counted, the other chats get it; `400`: failed for that chat
+    (it would fail every time); `401`: `Revoked` (the bridge sets `token_revoked`)."""
+
+    async def body(rig: Rig) -> None:
+        both = [dict(TWO[0]), {**TWO[1], "linked_at": LINKED_AT}]
+        await ready(rig, both)
+        await rig.output("first", "m1")
+        await rig.output("second", "m2", ts="2026-11-25T10:01:00.000Z")
+        rig.bot.scripted["sendMessage"] = [refusal(403, "Forbidden: bot was blocked by the user"), NORMAL, refusal(400)]
+        assert await once(rig) == 2.0
+        found = await out(rig)
+        assert found[("m1", CHAT)] == (store.BLOCKED, 0, 0)
+        assert found[("m1", SECOND_CHAT)] == (store.SENT, 1, 0)
+        assert found[("m2", CHAT)] == (store.FAILED, 0, 0)
+        assert found[("m2", SECOND_CHAT)] == (store.SENT, 1, 0)
+        async with rig.env.pool.connection() as conn:
+            current = await store.poll(conn, ALICE)
+        assert current is not None and current.blocked == 1
+        await rig.output("third", "m3", ts="2026-11-25T10:02:00.000Z")
+        rig.bot.scripted["sendMessage"] = [refusal(401, "Unauthorized")]
+        with pytest.raises(Revoked):
+            await once(rig)
+        assert TOKEN not in rig.env.log()
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_nothing_to_mirror_to(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No enrolled device, no served owner, an unknown session, a retired owner, a stopped bridge, no linked chat: the
+    mirror waits (`idle`) and sends nothing."""
+
+    async def body(rig: Rig) -> None:
+        assert await once(rig) == 30.0  # not served
+        await ready(rig, [])
+        await rig.output("first", "m1")
+        assert await once(rig) == 30.0  # no linked chat
+        await rig.record(bot_body(), version=2)
+        async with rig.env.pool.connection() as conn:
+            await store.retire(conn, ALICE)
+        assert await once(rig) == 30.0
+        async with rig.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.telegram_poll SET retired = false, state = 'mismatch'")
+        assert await once(rig) == 30.0
+        async with rig.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.telegram_poll SET state = 'ok', session_id = %s", (CHAT_SESSION,))
+        assert await once(rig) == 30.0  # the session is not known here
+        async with rig.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.telegram_poll SET session_id = %s", (MAIN,))
+        monkeypatch.setattr(mirror, "runtime", lambda _context: None)
+        assert await once(rig) == 30.0
+        assert rig.bot.sent == []
+
+    run(store_dsn, monkeypatch, body)
+
+
+CHAT_SESSION = "0193000c-0000-7000-8000-0000000000ee"
+
+
+def test_old_rows_are_pruned(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        async with rig.env.pool.connection() as conn:
+            await store.put_out(conn, CHAT_SESSION, "old", CHAT, state=store.SENT, parts_sent=1)
+            await conn.execute("UPDATE runner.telegram_out SET updated_at = now() - interval '8 days'")
+        assert await once(rig) == 2.0
+        assert await out(rig) == {}
+
+    run(store_dsn, monkeypatch, body)
