@@ -9,7 +9,8 @@
 // (`ChartPreview`, ADR-091 section 3d) every series has a second, dashed and stepped part from now on (named with the
 // preview's mark in the legend), the preview's area its background, caption and the line "now", and the time axis the
 // preview's `span` when it has one ("now" in its middle, set again with the points). Every tick of the time axis gets
-// the room of its label (`tickSpace`), so labels never overlap. A bar chart (`ChartProps.bars`, `bars.ts`) draws filled
+// the room of its label (`tickSpace`), so labels never overlap; the value axis is as wide as its widest label
+// (`yAxisSize`), so its title never covers a label. A bar chart (`ChartProps.bars`, `bars.ts`) draws filled
 // bars from each point on up to the end of the last one, its tooltip names the bar the cursor is in, and it takes the
 // focus: the arrow keys, Page Up and Page Down (a day), Home and End choose a bar, whose tooltip shows and is read out
 // (a live region); a click that focuses it leaves the cursor to the mouse.
@@ -130,6 +131,28 @@ export const TICK_SPACE = 50;
 export const tickSpace = (label: string, measure: (text: string) => number, ratio: number): number =>
   Math.max(TICK_SPACE, Math.ceil(measure(label) / ratio) + 16);
 
+/** The font of the value axis's labels: the one it is measured with (`yAxisSize`) is the one it is drawn with. */
+export const Y_AXIS_FONT = '12px system-ui, sans-serif';
+
+/** The least width of the value axis, in CSS pixels (its width before it followed its labels). */
+export const Y_AXIS_SIZE = 80;
+
+/** What the value axis needs beside its widest label, in CSS pixels: uPlot's tick (10) and gap (5) between the plot
+ *  and a label, and 4 to the axis title. */
+export const Y_AXIS_ROOM = 10 + 5 + 4;
+
+/** The width of the value axis, in CSS pixels: its widest label (`measure` in canvas pixels, `ratio` canvas pixels per
+ *  CSS pixel) and `Y_AXIS_ROOM`, at least `Y_AXIS_SIZE` – so a label never reaches into the axis title beside it,
+ *  however long the numbers are (billions with separators, any locale). uPlot asks before it has labels (`null`). */
+export const yAxisSize = (
+  labels: readonly (string | null)[] | null,
+  measure: (text: string) => number,
+  ratio: number,
+): number => {
+  const widest = Math.max(0, ...(labels ?? []).map((label) => (label === null ? 0 : measure(label))));
+  return Math.max(Y_AXIS_SIZE, Math.ceil(widest / ratio) + Y_AXIS_ROOM);
+};
+
 /** The time axis: the preview's `span` when it has one (`ChartPreview`), in a bar chart up to the end of the last bar
  *  (`barRange`), else the first to the last point. */
 export const xRange = (preview: ChartProps['preview'], min: number, max: number, bars?: number): [number, number] => {
@@ -240,7 +263,17 @@ export default function UPlotChart(props: ChartProps) {
         },
         {
           ...(yName !== undefined && { label: yName }),
-          size: 80,
+          // as wide as its widest label (`yAxisSize`), so the axis title beside it never covers a label
+          font: Y_AXIS_FONT,
+          size: (plot, labels) => {
+            const { ctx } = plot;
+            ctx.save();
+            // `Y_AXIS_FONT` in canvas pixels, as uPlot draws it
+            ctx.font = font(false);
+            const room = yAxisSize(labels, (text) => ctx.measureText(text).width, uPlot.pxRatio);
+            ctx.restore();
+            return room;
+          },
           values: (_plot, values) => values.map((value) => latest.current.format(value)),
         },
       ],
