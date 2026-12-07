@@ -137,6 +137,29 @@ describe('the token use per hour', () => {
     await waitFor(() => expect(within(section).getByTestId('uplot')).toHaveAttribute('data-points', '169'));
   });
 
+  it('stands alone with its own range switch for a person without a subscription of their own', async () => {
+    const t = await world();
+    t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [] }));
+    t.client.on(HOURS, (_body, target) => {
+      const query = new URL(target, 'https://hub.invalid').searchParams;
+      const since = Date.parse(query.get('since')!);
+      return hours({ since, until: Date.parse(query.get('until')!), minute: Number(query.get('minute')) }, { 3: 9 });
+    });
+    page(t);
+    const section = await screen.findByTestId('subscriptions.hours');
+    expect(screen.getByTestId('subscriptions.empty')).toBeVisible();
+    expect(screen.queryByTestId('subscriptions.history')).toBeNull();
+    expect(within(section).getByTestId('subscriptions.hours.note')).toHaveTextContent(
+      "Every bar is one hour of your clock in the chosen range: the tokens of your own use of other people's subscriptions.",
+    );
+    expect(await within(section).findByTestId('uplot')).toHaveAttribute('data-points', '25');
+    fireEvent.click(within(section).getByTestId('subscriptions.hours.range.5h'));
+    await waitFor(() => expect(section).toHaveAttribute('data-range', '5h'));
+    const five = hoursWindow(historyRange('5h'), T0, zoneMinute(T0));
+    await waitFor(() => expect(t.client.of(HOURS).at(-1)!.target).toBe(hoursTarget(five)));
+    expect(within(section).getByTestId('subscriptions.hours.range.5h')).toHaveAttribute('aria-checked', 'true');
+  });
+
   it('shows the empty state of the chart for a range without use', async () => {
     const t = await world();
     t.client.on(HOURS, () => hours(DAY, {}));

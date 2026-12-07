@@ -10,6 +10,7 @@ import {
   HOUR_MS,
   hourLabel,
   hoursChart,
+  hourTime,
   hourStart,
   hoursTarget,
   hoursWindow,
@@ -136,15 +137,8 @@ describe('the answer of the hub', () => {
 describe('the hours of a night the clock changes (Europe/Zurich)', () => {
   // 2026-10-25: at 01:00 UTC the clock goes back from 03:00 CEST to 02:00 CET; 2026-03-29: at 01:00 UTC it goes on
   // from 02:00 CET to 03:00 CEST
-  const time = (moment: number, zoned: boolean, first: boolean) =>
-    new Intl.DateTimeFormat('en-GB', {
-      timeZone: 'Europe/Zurich',
-      hourCycle: 'h23',
-      hour: '2-digit',
-      minute: '2-digit',
-      ...(first && { day: '2-digit', month: '2-digit' }),
-      ...(zoned && { timeZoneName: 'short' }),
-    }).format(moment);
+  // the times as the page writes them (`hourTime`), in the viewer's zone
+  const time = hourTime('en-GB', 'Europe/Zurich');
 
   it('has 25 bars on the day the clock goes back, the two hours "02:00" told apart by their offset', () => {
     process.env.TZ = 'Europe/Zurich';
@@ -169,6 +163,9 @@ describe('the hours of a night the clock changes (Europe/Zurich)', () => {
     expect(labels[3]).toBe('25/10, 02:00 CET–03:00 CET');
     expect(labels[4]).toBe('25/10, 03:00–04:00');
     expect(labels.at(-1)).toBe('25/10, 23:00–00:00');
+    // the same format again comes from the one made for it
+    expect(time(since, false, true)).toBe('25/10, 00:00');
+    expect(hourTime('de', 'Europe/Zurich')(since, true, false)).toBe('00:00 MESZ');
   });
 
   it('has 23 bars on the day the clock goes on', () => {

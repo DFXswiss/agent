@@ -505,7 +505,8 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   choose a bar, its tooltip shows and is read out (a live region) –, a sparkline of bars on a phone and the data table
   with every hour and its exact value. Loading, failure with reload and the empty state ("No data", for a range
   without any use) as the course shows them. Read when shown, when the range changes and every minute; only the user
-  reads it.
+  reads it. A person without a subscription of their own has no course: the chart is shown alone, with the range
+  switch of its own, and counts that person's use of other people's subscriptions.
   **Never "not readable"** (SUB-NEED, 2026-12-01: ""nicht lesbar" darf es nicht geben"): a subscription that cannot
   be measured, or soon will not be, shows on the page what is to be done, with its button
   and since when (`NeedLine`) – "Login needed – log in now · for 13 h", "Check needed – pass the check now", or "Login

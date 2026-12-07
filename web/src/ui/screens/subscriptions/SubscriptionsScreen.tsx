@@ -23,7 +23,8 @@
 // login is in its credentials on the page "Model access". Name, note, use, log out and remove are on the page "Manage
 // subscriptions", linked from the third level of each subscription. "Who used how much" (ADR-103: the people who used the user's
 // subscriptions, and the user's own use of other people's) is the sub-page `/subscriptions/usage`
-// (`SubscriptionUsageScreen`), linked below the heading; this page does not read the usage.
+// (`SubscriptionUsageScreen`), linked below the heading; this page does not read that overview
+// (`GET /v1/me/subscriptions/usage`), only the hub's hourly sums of the bar chart (`HoursChart`).
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { DEFAULT_HISTORY_RANGE, historyRange } from '../../../core/subscriptions/history';
@@ -114,12 +115,13 @@ export function SubscriptionsScreen() {
         </p>
       )}
       {rows !== null && rows.length > 0 && (
-        <>
-          {/* at the very top, above the list: "net free" per category and provider over time (ADR-091 section 3c) */}
-          <FreeChart rows={rows} fable={fable} now={now} rangeId={rangeId} onRange={setRangeId} />
-          {/* below it the token use per hour over the same range (SUB-HOURS) */}
-          <HoursChart range={historyRange(rangeId)} />
-        </>
+        // at the very top, above the list: "net free" per category and provider over time (ADR-091 section 3c)
+        <FreeChart rows={rows} fable={fable} now={now} rangeId={rangeId} onRange={setRangeId} />
+      )}
+      {rows !== null && (
+        // below it the token use per hour over the same range (SUB-HOURS); without an own subscription (no course)
+        // the use of other people's, with the range switch of its own
+        <HoursChart range={historyRange(rangeId)} onRange={rows.length > 0 ? undefined : setRangeId} />
       )}
       {shown !== null && shown.length > 0 && (
         <>

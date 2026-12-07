@@ -4,13 +4,15 @@
 // viewer's clock, an hour without use an empty slot. The chart of the monitoring screens (`Chart`: uPlot with tooltip
 // and keyboard on wide screens, a sparkline on a phone, the data table with every hour and its exact value), its axes
 // named; loading, failure with reload and the empty state as the course shows them. Read when shown, when the range
-// changes and every `REFRESH_MS`.
+// changes and every `REFRESH_MS`. A person without a subscription of their own sees no course, but may have used other
+// people's: then the chart stands alone with the range switch of its own.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { localTimeZone } from '../../core/i18n';
 import { requestErrorCode } from '../../core/requests/client';
-import type { HistoryRange } from '../../core/subscriptions/history';
-import { type Hour, HOUR_MS, hourLabel, hoursChart, loadHours } from '../../core/subscriptions/hours';
+import { HISTORY_RANGES, type HistoryRange } from '../../core/subscriptions/history';
+import { type Hour, HOUR_MS, hourLabel, hoursChart, hourTime, loadHours } from '../../core/subscriptions/hours';
 import { Chart } from '../charts/Chart';
+import { RangeSwitch } from '../charts/RangeSwitch';
 import { useI18n } from '../i18n';
 import { useUnits } from '../screens/monitoring/units';
 import { useAppEnv } from '../shell/context';
@@ -53,43 +55,30 @@ function useHours(range: HistoryRange) {
   return { read: found !== null && found.range === range.id ? found : null, error, reload };
 }
 
-/** The time of a bar's start or end in the viewer's zone (24 hours), the start with its date, both with the zone's
- *  offset where the clock changes (`hourLabel`). */
-function useHourTime(): (at: number, zoned: boolean, first: boolean) => string {
-  const { locale } = useI18n();
-  return useMemo(() => {
-    const timeZone = localTimeZone();
-    const formats = new Map<string, Intl.DateTimeFormat>();
-    return (at, zoned, first) => {
-      const key = `${String(zoned)} ${String(first)}`;
-      let format = formats.get(key);
-      if (format === undefined) {
-        format = new Intl.DateTimeFormat(locale, {
-          timeZone,
-          hourCycle: 'h23',
-          hour: '2-digit',
-          minute: '2-digit',
-          ...(first && { day: '2-digit', month: '2-digit' }),
-          ...(zoned && { timeZoneName: 'short' }),
-        });
-        formats.set(key, format);
-      }
-      return format.format(at);
-    };
-  }, [locale]);
-}
-
-export function HoursChart({ range }: { readonly range: HistoryRange }) {
+/** The chart. `onRange`: the page shows no course of "net free" (no subscription of its own), so the chart has the
+ *  range switch itself; absent, it follows the switch of the course above it. */
+export function HoursChart({
+  range,
+  onRange,
+}: {
+  readonly range: HistoryRange;
+  readonly onRange?: ((id: string) => void) | undefined;
+}) {
   const { t } = useTexts();
+  const { locale } = useI18n();
   const units = useUnits();
-  const time = useHourTime();
+  // the times of a bar's start and end in the viewer's zone, with the zone's offset where the clock changes
+  const time = useMemo(() => hourTime(locale, localTimeZone()), [locale]);
   const { read, error, reload } = useHours(range);
   const data = useMemo(() => (read === null ? null : hoursChart(read.hours)), [read]);
   const title = t('subscriptions.hours.title');
   return (
     <section className="flex flex-col gap-2" data-testid="subscriptions.hours" data-range={range.id}>
+      {onRange !== undefined && (
+        <RangeSwitch ranges={HISTORY_RANGES} value={range} onChange={onRange} testId="subscriptions.hours.range" />
+      )}
       <p className="text-sm text-gray-700" data-testid="subscriptions.hours.note">
-        {t('subscriptions.hours.note')}
+        {t(onRange === undefined ? 'subscriptions.hours.note' : 'subscriptions.hours.note.own')}
       </p>
       {error !== null && (
         // the failure and loading texts of the course of "net free" (`FreeChart`)

@@ -109,14 +109,35 @@ export function hoursChart(hours: readonly Hour[]): ChartData {
   return { x, series: used ? [{ metric: TOKENS, values: hours.map((hour) => hour.tokens) }] : [] };
 }
 
+/** How `hourLabel` writes a time (Unix ms): `zoned` with the zone's offset, `first` (the start) with its date. */
+export type HourTime = (at: number, zoned: boolean, first: boolean) => string;
+
+/** The times of the hours in `timeZone` and the language `locale`: 24 hours, the start with day and month, the zone's
+ *  short name where `zoned` (one format per kind, made when first used). */
+export function hourTime(locale: string, timeZone: string): HourTime {
+  const formats = new Map<string, Intl.DateTimeFormat>();
+  return (at, zoned, first) => {
+    const key = `${String(zoned)} ${String(first)}`;
+    let format = formats.get(key);
+    if (format === undefined) {
+      format = new Intl.DateTimeFormat(locale, {
+        timeZone,
+        hourCycle: 'h23',
+        hour: '2-digit',
+        minute: '2-digit',
+        ...(first && { day: '2-digit', month: '2-digit' }),
+        ...(zoned && { timeZoneName: 'short' }),
+      });
+      formats.set(key, format);
+    }
+    return format.format(at);
+  };
+}
+
 /** The label of the hour that begins at `start` (Unix ms): its start (`first` true: with its date) and its end as
  *  `time` writes them, each with the zone's offset (`zoned` true) when the offset changes within the hour or at its
  *  start (module comment). */
-export function hourLabel(
-  start: number,
-  time: (at: number, zoned: boolean, first: boolean) => string,
-  offset: ZoneOffset = browserOffset,
-): string {
+export function hourLabel(start: number, time: HourTime, offset: ZoneOffset = browserOffset): string {
   const end = start + HOUR_MS;
   const zoned = offset(start) !== offset(end) || offset(start - HOUR_MS) !== offset(start);
   return `${time(start, zoned, true)}–${time(end, zoned, false)}`;
