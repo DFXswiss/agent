@@ -1672,9 +1672,11 @@ Without a switch by hand the VM stays on its version; a switch continues the ses
   last seen, agent version, assigned workgroups (chips bounded as in §7.1) or **"Whole organization"**, two capacity
   bars of one style, one under the other – memory ("229 of 488 GiB memory in use") and, when the runner reports its
   load, CPU ("CPU load 60 of 36 cores · limit 34": the 1-minute load and the bound up to which the device starts new
-  VMs, in cores) – the CPU bar red while the CPU is over its bound, the memory bar red while the hub names the really
-  free memory (or an older runner's VM slots) short (`capacity_reasons`, CAPACITY-STATE; the figures and both verdicts
-  are the hub's `memory_use` and `cpu_use`) – and under the memory bar the memory promised to the VMs and the VMs waiting in the device's queue
+  VMs, in cores; since Release 44 the load shown follows the admission's idle-core verdict - at most the bound while a
+  session still finds an idle core, over it when none is idle, 05-runner.md §3.4) – the CPU bar red while the CPU is
+  over its bound, the memory bar red while the hub names the really free memory (or an older runner's VM slots) short
+  (`capacity_reasons`, CAPACITY-STATE; the figures and both verdicts are the hub's `memory_use` and `cpu_use`) – and
+  under the memory bar the memory promised to the VMs and the VMs waiting in the device's queue
   ("16.4 of at most 56 GiB promised to VMs · Queue: 2 VM(s) with 16 GiB"; the queue only while VMs wait), so measured use
   and promise stand apart, the **capacity-low badge** when `capacity_low` (`03-api.md` §4.6.2) with what the hub found
   short (one "Capacity low: …" for the host - "CPU", "memory", "CPU and memory", "VM places" -, then "All VM places
@@ -1809,7 +1811,9 @@ Anyone else gets the neutral "not available" page (§12.6); the hub refuses them
   only such devices; otherwise the section says the sign-in is not set up and offers the token alone.
 - **Store an existing token (KOR-25):** paste field for an existing GitHub token (GitHub CLI login, personal access
   token); it leaves the browser only HPKE-encrypted to the device in the device request `github.connect` `{token}`;
-  the device checks and stores it (`05-runner.md` §11.4). Afterwards "Connected as `<login>`" with the origin (device
+  the device checks and stores it (`05-runner.md` §11.4; target of [ADR-538](../adr/538-a-runner-is-only-hardware.md),
+  rule [E-62](../KONZEPT.md#e-62), step P4: the device is the central executor, never a runner device of the
+  platform). Afterwards "Connected as `<login>`" with the origin (device
   flow / token) and the scopes; fine-grained tokens are recommended, not enforced. A link opens GitHub's form for a
   classic token pre-filled with `repo,workflow` (KOR-65).
 - **Composer hint:** a prompt with an obvious GitHub reference (`owner/name`, a GitHub URL, "issue", "pull request")
@@ -1893,6 +1897,9 @@ there).
   ADR-091 §3).
 - **Anthropic API key:** paste field (password type), stored as `anthropic_api_key` credential (encrypt with `CK`,
   `PUT /v1/me/credentials/anthropic_api_key`); optional "Check key" device request `credential.check`.
+- Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) (rule [E-62](../KONZEPT.md#e-62), step P2): the
+  device requests `claude.login`, `credential.check` and `mailbox.check` below go to the central executor, never to
+  a runner device of the platform.
 - **Claude subscription (setup-token relay):** device request `claude.login` → response shows the authorize link →
   user authorizes in a new tab and pastes the displayed code into the field → follow-up device request message with
   the code → success shows the subscription e-mail; the token never appears in the UI.
