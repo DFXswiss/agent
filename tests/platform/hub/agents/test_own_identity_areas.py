@@ -2,7 +2,8 @@
 credential key to the agent; an own-identity agent writes and rotates its user's credential records as their author,
 writes its user's GitHub identities and, for an admin, company accounts, sends device requests under its own ID
 (follow-ups and responses compare through its user), and is a community author of its own while it is its user's
-active agent - moderation stays its user's, and its user's mute and community limits bind it."""
+active agent - moderation stays its user's, its user's mute and community limits bind it, and a mute named through it
+binds its user."""
 
 from __future__ import annotations
 
@@ -279,6 +280,35 @@ def test_a_mute_of_the_user_binds_its_agent(community: Community) -> None:
     assert agent.post().status_code == 200
     served = agent.serve()
     assert (served.status_code, served.json()) == (200, {"stored": 1, "skipped": 0})
+
+
+def test_a_mute_named_through_an_agent_binds_its_user(community: Community, published: MemoryPublisher) -> None:
+    """A mute binds the person: named through its agent, it mutes the user and the user's next agent as well and is
+    announced on the user's channel; an unmute through the user frees them; a moderator's agent is not muted."""
+    founder = community.founder()
+    community.moderator(founder)
+    person = community.holder(founder)
+    _own, agent = community_agent(community, person)
+    agent.join()
+    published.clear()
+    assert founder.client.put(f"/v1/community/mutes/{agent.id}", json={}).json() == {"muted": True}
+    assert [item.audience for item in published.items()] == [Audience("user", uuid.UUID(person.id))]
+    refused = person.post()
+    assert (refused.status_code, refused.json()) == (403, {"error": "community_muted"})
+    assert person.state()["member"]["muted"] is True
+    published.clear()
+    assert founder.client.put(f"/v1/community/mutes/{person.id}", json={}).json() == {"muted": True}
+    assert published.items() == []  # the person is muted already: nothing changes
+    successor = Member(community.hub, own_agent(community.hub, person.actor, [], gen=2).actor)
+    successor.join()
+    assert successor.state()["member"]["muted"] is True
+    assert founder.client.delete(f"/v1/community/mutes/{person.id}").json() == {"muted": False}
+    assert successor.state()["member"]["muted"] is False
+    assert person.post().status_code == 200
+    assert founder.client.get("/v1/community/mutes").json() == {"mutes": []}
+    _mine, deputy = community_agent(community, founder)
+    deputy.join()
+    assert founder.client.put(f"/v1/community/mutes/{deputy.id}", json={}).json() == {"error": "forbidden"}
 
 
 def test_an_agent_shares_its_users_community_limits(community: Community) -> None:

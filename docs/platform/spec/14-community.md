@@ -10,8 +10,9 @@ Status: binding (KOR-26, ADR-069). Extends `02-data-model.md` (§2 here), `03-ap
   older messages; unread count in the navigation; Enter sends, Shift+Enter breaks the line; links clickable, no HTML,
   nothing loaded from elsewhere (the CSP of `03-api.md` §1 is unchanged); usable on a phone.
 - Order: limits per user; authors delete their own messages; moderators remove any message and mute users. An
-  own-identity agent (ADR-082) shares its user's limits, and a mute of its user binds it as well (it neither posts nor
-  serves key requests).
+  own-identity agent (ADR-082) shares its user's limits, and a mute binds the person: a mute of its user binds it as
+  well (it neither posts nor serves key requests), a mute named through the agent binds its user and every agent of
+  the user, and an unmute through any of them frees them all.
 - Not in this version: files and images, direct messages, several rooms, reactions, mentions with notifications,
   KI-session access (ADR-069 §9), key rotation (ADR-069 §10).
 
@@ -93,8 +94,8 @@ that fails any check shows "Message could not be verified", never its content. V
 | `DELETE /v1/community/messages/{id}` | author, or `community:moderator` | → `{deleted:"author"\|"moderator"}`; an already deleted message answers the same (idempotent) |
 | `PUT /v1/community/read` | member | `{seq}` → `{last_read_seq}`; the position never moves back nor beyond the newest message |
 | `GET /v1/community/mutes` | `community:moderator` | → `{mutes:[{user, muted_at}]}` |
-| `PUT /v1/community/mutes/{user}` | `community:moderator` | `{}` → `{muted:true}`; the user must be a member and no moderator |
-| `DELETE /v1/community/mutes/{user}` | `community:moderator` | → `{muted:false}` |
+| `PUT /v1/community/mutes/{user}` | `community:moderator` | `{}` → `{muted:true}`; the user must be a member and no moderator (for an own-identity agent: its user no moderator); it mutes the person (§1) |
+| `DELETE /v1/community/mutes/{user}` | `community:moderator` | → `{muted:false}`; frees the user and every agent of the user (§1) |
 | `GET /v1/community/moderators` | `root` | → `{moderators:[{user, granted_at}]}` |
 | `POST /v1/community/moderators` | `root` | `{user, granted: bool}` → `{user, moderator}`; the user must exist |
 

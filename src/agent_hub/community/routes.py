@@ -4,7 +4,8 @@ Every route of a user is a signed browser request (`auth="browser"`; KOR-24 agen
 user's rights); the moderator list is root-signed (operator CLI). An own-identity agent (ADR-082) is a community
 principal of its own: it joins, asks for the community key with its own key, wraps and posts under its agent ID
 (`community_id`, accepted only while it is its user's active agent); moderation stays its user's right (`_user`), and
-a mute and the rate limits of its user bind it as well (`store.is_muted`, limiters keyed on `acting_user`).
+a mute and the rate limits of its user bind it as well, and a mute named through it binds its user (`store.is_muted`,
+`store.set_mute`, limiters keyed on `acting_user`).
 Request bodies are closed (`extra="forbid"`, strict types). Database work runs in a worker thread inside one
 transaction; live frames are published after the commit: `community {change, seq}` to every browser (`all`) for new
 and deleted messages and for a new key request, to the one user for a new wrap (`key`) and a changed mute (`mute`).
@@ -343,13 +344,13 @@ async def get_mutes(context: Context, principal: CurrentPrincipal) -> dict[str, 
 async def _mute(context: HubContext, principal: Principal, target_text: str, muted: bool) -> dict[str, Any]:
     user, now, target = _user(principal), context.clock(), path_id(target_text)
 
-    def work(connection: Any) -> tuple[bool, int]:
+    def work(connection: Any) -> tuple[UUID | None, int]:
         store.require_moderator(connection, user)
         return store.set_mute(connection, user, target, muted, now), store.head_seq(connection)
 
-    changed, seq = await in_transaction(context, work)
-    if changed:
-        announce(Audience(kind="user", id=target), "mute", seq)
+    told, seq = await in_transaction(context, work)
+    if told is not None:  # the person's channel: its agents receive on it as well (ADR-082)
+        announce(Audience(kind="user", id=told), "mute", seq)
     return {"muted": muted}
 
 

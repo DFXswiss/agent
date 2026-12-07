@@ -106,11 +106,16 @@ def require_member(connection: Connection, user: UUID, *, lock: bool = False) ->
     return found
 
 
+PERSON_ROWS = "(user_id = %(user)s OR user_id IN (SELECT id FROM hub.agent WHERE user_id = %(user)s))"
+"""The member rows of a person: the user's own and those of its agents (ADR-082), with the parameter `user`."""
+
+
 def is_muted(connection: Connection, user: UUID) -> bool:
-    """The principal or the user it acts for is muted: an agent is never more than its user (ADR-082)."""
+    """The person the principal acts for is muted - on the user's row or on the row of any agent of the user: an agent
+    is never more than its user, and a mute named through the agent binds the user (ADR-082)."""
     row = connection.execute(
-        "SELECT 1 FROM hub.community_member WHERE user_id = ANY(%s::uuid[]) AND muted_at IS NOT NULL",
-        ([user, acting_user(connection, user)],),
+        f"SELECT 1 FROM hub.community_member WHERE muted_at IS NOT NULL AND {PERSON_ROWS} LIMIT 1",
+        {"user": acting_user(connection, user)},
     ).fetchone()
     return row is not None
 
@@ -363,20 +368,32 @@ def mutes(connection: Connection) -> list[dict[str, str]]:
     return [{"user": str(user_id), "muted_at": format_time(muted_at)} for user_id, muted_at in rows]
 
 
-def set_mute(connection: Connection, moderator: UUID, target: UUID, muted: bool, now: datetime) -> bool:
-    """Mute or unmute a member; True when the state changed (audited)."""
-    if muted and is_moderator(connection, target):
+def set_mute(connection: Connection, moderator: UUID, target: UUID, muted: bool, now: datetime) -> UUID | None:
+    """Mute or unmute a member and with it the person it acts for: a mute named through an agent binds its user and
+    every agent of the user, a moderator's agent is not muted, and an unmute through any of them frees them all
+    (ADR-082). Returns the user to tell when the state changed (audited), else None."""
+    user = acting_user(connection, target)
+    if muted and is_moderator(connection, user):
         raise HubError("forbidden")
-    found = _member(connection, target, lock=True)
-    if found is None:
+    if _member(connection, target, lock=True) is None:
         raise HubError("not_found")
-    if (found[1] is not None) == muted:
+    if muted:
+        changed = not is_muted(connection, target)
+        if changed:
+            connection.execute(
+                "UPDATE hub.community_member SET muted_at = %s, muted_by = %s WHERE user_id = %s",
+                (now, moderator, target),
+            )
+    else:
+        freed = connection.execute(
+            "UPDATE hub.community_member SET muted_at = NULL, muted_by = NULL"
+            f" WHERE muted_at IS NOT NULL AND {PERSON_ROWS} RETURNING user_id",
+            {"user": user},
+        ).fetchall()
+        changed = bool(freed)
+    if not changed:
         unchanged()
-        return False
-    connection.execute(
-        "UPDATE hub.community_member SET muted_at = %s, muted_by = %s WHERE user_id = %s",
-        (now if muted else None, moderator if muted else None, target),
-    )
+        return None
     audit(
         connection,
         now,
@@ -385,7 +402,7 @@ def set_mute(connection: Connection, moderator: UUID, target: UUID, muted: bool,
         target_kind="user",
         target_id=str(target),
     )
-    return True
+    return user
 
 
 def moderators(connection: Connection) -> list[dict[str, str]]:
