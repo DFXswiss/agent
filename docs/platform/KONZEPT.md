@@ -1727,7 +1727,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   er automatisch gemerged wird wenn bestimmte bedingungen erfüllt sind. menschen überwachen dann nur noch die releases
   und mergen nur noch releases nach main manuell.“ Auf die Rückfrage, wo es eingestellt wird: „auto merge pro task und
   pro pr einstellbar“.
-- **Bezug:** ändert für Pull Requests mit Auto-Merge „Completion still requires human merge“ in
+- **Bezug:** weicht für Pull Requests mit Auto-Merge von DESIGN.md §2, §19.6 und §25.18 ab („A human merges“,
+  Abschnitt „Deviation from DESIGN.md“ von ADR-695); ändert für sie „Completion still requires human merge“ in
   `docs/pull-request-lifecycle.md` und „Merge stays human“ der Arbeitsweise `a38`
   ([ADR-098](adr/098-working-modes.md) §5); nutzt die Merge-Kriterien und die Trennung der Aufgaben von
   [ADR-094](adr/094-rights-profiles-and-agent-roles.md) §5–§6 und die Reihenfolge von [E-59](#e-59); Konflikte behebt
