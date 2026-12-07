@@ -552,6 +552,9 @@
   "src/agent_hub/subscriptions/sessions.py": {
    "SERVED_MAX": "answer"
   },
+  "src/agent_hub/subscriptions/summary.py": {
+   "MAX_AHEAD_S": "time"
+  },
   "src/agent_hub/subscriptions/usage.py": {
    "BY_SESSION_MAX": "page"
   },
@@ -1868,6 +1871,10 @@
   "contracts/api/subscriptions-summary.response.json": {
    "/$defs/group/properties/subscriptions/maxItems": "open",
    "/$defs/percent/maximum": "integer",
+   "/$defs/preview/properties/lines/items/properties/milestones/anyOf/0/maxItems": "integer",
+   "/$defs/preview/properties/lines/items/properties/values/maxItems": "answer",
+   "/$defs/preview/properties/lines/maxItems": "answer",
+   "/$defs/preview/properties/x/maxItems": "answer",
    "/$defs/section/properties/groups/maxItems": "answer",
    "/$defs/section/properties/subscriptions/maxItems": "open",
    "/$defs/subscription/properties/factors/maxItems": "answer",
@@ -1880,11 +1887,6 @@
    "/$defs/variant/properties/orders/properties/least_free/maxItems": "open",
    "/$defs/variant/properties/orders/properties/usable_again/items/properties/rank/maximum": "integer",
    "/$defs/variant/properties/orders/properties/usable_again/maxItems": "open",
-   "/$defs/variant/properties/preview/properties/lines/items/properties/milestones/anyOf/0/maxItems": "integer",
-   "/$defs/variant/properties/preview/properties/lines/items/properties/values/maxItems": "answer",
-   "/$defs/variant/properties/preview/properties/lines/maxItems": "answer",
-   "/$defs/variant/properties/preview/properties/x/maxItems": "answer",
-   "/$defs/variant/properties/providers/maxItems": "answer",
    "/$defs/variant/properties/sections/maxItems": "answer",
    "/$defs/variant/properties/subscriptions/maxItems": "open"
   },

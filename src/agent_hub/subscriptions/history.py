@@ -24,11 +24,13 @@ change of the rule applies to every stored sample at the next read.
 - `checked(since, until, step, now)`: the span of the course of `GET /v1/me/subscriptions/summary`. The span is that
   of `agent_hub.analysis.reads.period` (`since` required, `until` default now, at most 92 days); `step` in seconds,
   at least `SAMPLE_SECONDS`, at most `MAX_POINTS` steps; else `400 request_invalid` with the pointer.
-- `own_samples(connection, user, query)` and `operator_samples(connection, org, query)`: the samples of the span cut
-  into steps from `since`; per subscription first its newest sample before the span (when there is one: the page
-  counts every subscription with its newest reading, also an older one), then the newest sample of each step with a
-  measurement (`at` in the span), oldest first. `own_samples`: the caller's own records, by ID. `operator_samples`:
-  the token files of an organization's active platform devices (the scope of `GET /v1/orgs/{org}/quotas`) per label,
+- `own_rows(connection, user, query)` and `operator_rows(connection, org, query)`: the rows of the samples of the span
+  cut into steps from `since`, as the database gives them (the read alone, inside the summary's transaction; the
+  summary builds its samples from them afterwards, `agent_hub.subscriptions.summary.compute`); per subscription first
+  its newest sample before the span (when there is one: the page counts every subscription with its newest reading,
+  also an older one), then the newest sample of each step with a measurement (`at` in the span), oldest first.
+  `own_rows`: the caller's own records. `operator_rows`, grouped per label by `operator_grouped`: the token files of
+  an organization's active platform devices (the scope of `GET /v1/orgs/{org}/quotas`) per label,
   the newest read of its devices per step (a file never read only without a read one, as the page keeps the newest
   read), only for the files of the devices' current snapshots (the files the page lists: a removed file counts in no
   point); labels by name. A token file's sample is its entry of `GET /v1/orgs/{org}/quotas` (`operator_entry`) at its
@@ -241,20 +243,10 @@ def _params(query: Query, **more: Any) -> dict[str, Any]:
 
 def own_rows(connection: Connection, user: UUID, query: Query) -> list[tuple[Any, ...]]:
     """The rows of the caller's own samples in the span as the database gives them (`(record, at, reading, state,
-    fable_state)`, per record its sample before the span first, then oldest first): the read alone, so a transaction
-    holds no work of turning them into anything (`own_samples`, `agent_hub.subscriptions.summary.read`)."""
+    fable_state)`, the samples before the span first, then oldest first): the read alone, so a transaction holds no
+    work of turning them into anything (`agent_hub.subscriptions.summary.read`)."""
     params = _params(query, user=user)
     return [row for statement in (OWN_BEFORE, OWN_SAMPLES) for row in connection.execute(statement, params)]
-
-
-def own_samples(connection: Connection, user: UUID, query: Query) -> list[dict[str, Any]]:
-    """The samples of the caller's own records in the span (module docstring): `[{id, samples: [{at, reading, state,
-    fable_state}]}]`."""
-    found: dict[str, list[dict[str, Any]]] = {}
-    for record, at, reading, state, fable in own_rows(connection, user, query):
-        sample = {"at": format_time(at), "reading": reading, "state": state, "fable_state": fable}
-        found.setdefault(str(record), []).append(sample)
-    return [{"id": record, "samples": found[record]} for record in sorted(found)]
 
 
 def fable_floor(entry: dict[str, Any]) -> dict[str, Any]:
@@ -296,9 +288,3 @@ def operator_grouped(rows: list[tuple[Any, ...]], until: datetime) -> list[dict[
         # `file_sample`: today's entry from the snapshot entry, or an older stored entry lifted by `fable_floor`
         found.setdefault(str(label), []).append(file_sample(at, entry, until))
     return [{"label": label, "samples": found[label]} for label in sorted(found)]
-
-
-def operator_samples(connection: Connection, org: UUID, query: Query) -> list[dict[str, Any]]:
-    """The samples of an organization's token files in the span (module docstring): `[{label, samples: [{at, entry,
-    later?}]}]`."""
-    return operator_grouped(operator_rows(connection, org, query), query.until)

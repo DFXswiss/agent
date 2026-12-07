@@ -338,7 +338,10 @@ def _rows() -> list[Row]:
 
 
 def test_the_totals_of_a_category() -> None:
-    found = summary.totals(_rows(), NOW, False)
+    """Every call has the rows of one category, as `sections` gives them: the workspace ones, then the one only to
+    look at."""
+    workspace = [found for found in _rows() if found.category == WORKSPACE]
+    found = summary.totals(workspace, NOW)
     assert found["headline"] == {
         "free_percent": pytest.approx(50 / 3),
         "accounts": 3,
@@ -349,7 +352,7 @@ def test_the_totals_of_a_category() -> None:
     } == {
         "unreadable": 1,
         "counted": 6,
-        "view_only": 1,
+        "view_only": 0,
         "unverifiable": 1,
         "usable": 4,
         "next_release": summary.when(NOW + H),
@@ -362,13 +365,14 @@ def test_the_totals_of_a_category() -> None:
         ("e", "unreadable"),
         ("f", "no-figure"),
         ("g", "unverifiable"),
-        ("h", "category"),
     ]
-    view = summary.totals(_rows(), NOW, True)
+    view = summary.totals([found for found in _rows() if found.category == VIEW], NOW)
     assert view["headline"]["free_percent"] == 80.0
     assert view["headline"]["accounts"] == 1
-    assert summary.totals([row("x", read=False)], NOW, False)["headline"] is None
-    assert summary.totals([], NOW, False)["next_release"] is None
+    assert (view["counted"], view["view_only"], view["usable"]) == (0, 1, 0)
+    assert [(item["key"], item["left"]) for item in view["subscriptions"]] == [("h", None)]
+    assert summary.totals([row("x", read=False)], NOW)["headline"] is None
+    assert summary.totals([], NOW)["next_release"] is None
 
 
 def test_the_sections_and_the_lines_of_the_page() -> None:
@@ -673,7 +677,7 @@ def test_the_figure_of_the_course_is_the_one_of_the_headline() -> None:
     for item in _many(80, 11):
         for at in (NOW, NOW + 3 * H, NOW + 30 * H, NOW + 9 * 24 * H):
             for shown in (summary.for_fable([item], False)[0], summary.for_fable([item], True)[0]):
-                assert summary.part_free(shown, at) == summary._part(shown, at, summary.is_view(shown))[1]
+                assert summary.part_free(shown, at) == summary._part(shown, at)[1]
 
 
 @pytest.mark.parametrize("seed", range(4))

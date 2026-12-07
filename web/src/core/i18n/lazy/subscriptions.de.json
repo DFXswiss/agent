@@ -133,7 +133,6 @@
   "why.item": "{name}: {p}",
   "why.sum": "({terms}) ÷ {n} = {p}",
   "why.left": "Nicht gezählt:",
-  "why.left.category": "{name} – nur Ansicht",
   "why.left.unmeasured": "{name} – noch nicht gemessen",
   "why.left.unreadable": "{name} – {status}, noch keine Messung zum Zählen",
   "why.left.unverifiable": "{name} – nicht prüfbar: nie nutzbar",

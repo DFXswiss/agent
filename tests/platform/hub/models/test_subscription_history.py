@@ -1,8 +1,8 @@
 """U-HUB-subscriptions (history, SUB-HISTORY, ADR-091 section 3c): the samples of the course of "net free" - kept from
 the `quota` items of a further subscription and of the owner's primary record and from the `operator_quota` snapshots
 of a platform device, one per subscription and 5-minute bucket (the newest measurement wins) -, their retention of 90
-days (job `subscriptions.prune_history`) and the samples of a span (`own_samples`: the caller's own records;
-`operator_samples`: the token files of an organization's devices), which the course of `GET
+days (job `subscriptions.prune_history`) and the samples of a span (`own_rows`: the caller's own records;
+`operator_rows` with `operator_grouped`: the token files of an organization's devices), which the course of `GET
 /v1/me/subscriptions/summary` reads (`test_subscription_summary.py`)."""
 
 from __future__ import annotations
@@ -63,16 +63,25 @@ def _query(query: dict[str, str], now: Any) -> history.Query:
     return history.checked(query["since"], query.get("until"), query["step"], now)
 
 
-def _own(meter: Meter, owner: Actor, query: dict[str, str]) -> list[dict[str, Any]]:
-    """`history.own_samples` of the owner (the course of `GET /v1/me/subscriptions/summary` reads them)."""
+def _own(meter: Meter, owner: Actor, query: dict[str, str]) -> dict[str, list[dict[str, Any]]]:
+    """The rows `history.own_rows` gives the owner (the course of `GET /v1/me/subscriptions/summary` builds its samples
+    from them), per record in their order: `{record: [{at, reading, state, fable_state}]}`."""
     with meter.hub.pool.connection() as connection:
-        return history.own_samples(connection, UUID(owner.id), _query(query, meter.hub.clock()))
+        rows = history.own_rows(connection, UUID(owner.id), _query(query, meter.hub.clock()))
+    found: dict[str, list[dict[str, Any]]] = {}
+    for record, at, reading, state, fable in rows:
+        sample = {"at": format_time(at), "reading": reading, "state": state, "fable_state": fable}
+        found.setdefault(str(record), []).append(sample)
+    return found
 
 
 def _files(keys: Keys, query: dict[str, str]) -> list[dict[str, Any]]:
-    """`history.operator_samples` of the organization of the scene."""
+    """The token-file samples of the organization of the scene as the summary's course reads them: the rows of
+    `history.operator_rows`, grouped per label by `history.operator_grouped`."""
+    span = _query(query, keys.hub.clock())
     with keys.hub.pool.connection() as connection:
-        return history.operator_samples(connection, UUID(keys.org), _query(query, keys.hub.clock()))
+        rows = history.operator_rows(connection, UUID(keys.org), span)
+    return history.operator_grouped(rows, span.until)
 
 
 def test_a_further_subscription_keeps_one_sample_per_bucket_with_its_states(keys: Keys) -> None:
@@ -416,8 +425,7 @@ def test_the_samples_of_the_own_records_and_of_the_token_files(keys: Keys) -> No
         device=keys.device,
     )
     query = {"since": format_time(since), "until": format_time(since + timedelta(hours=1)), "step": "1800"}
-    found = _own(meter, writer, query)
-    by_id = {item["id"]: item["samples"] for item in found}
+    by_id = _own(meter, writer, query)
     assert set(by_id) == {primary, further}  # never another person's record
     # first the newest sample before the span (the page counts the newest reading, also an older one), then per step
     before = since - timedelta(minutes=5)
@@ -433,7 +441,6 @@ def test_the_samples_of_the_own_records_and_of_the_token_files(keys: Keys) -> No
     ]
     assert by_id[further][1]["state"] == {"usable": True, "binding": "seven_day", "release": None}
     assert [sample["at"] for sample in by_id[primary]] == [format_time(times[0])]
-    assert [item["id"] for item in found] == sorted(by_id)
     files = {item["label"]: [sample["at"] for sample in item["samples"]] for item in _files(keys, query)}
     # before the span the newest of both devices (seat-a of 11:50 beats the second device's 11:40), then per step
     assert files == {
@@ -453,7 +460,7 @@ def test_the_samples_of_the_own_records_and_of_the_token_files(keys: Keys) -> No
         "seat-b": [format_time(since - timedelta(minutes=30))],
     }
     # a person without records has no samples
-    assert _own(meter, meter.scene.stranger, query) == []
+    assert _own(meter, meter.scene.stranger, query) == {}
 
 
 def test_a_token_file_the_devices_no_longer_list_counts_in_no_point(keys: Keys) -> None:

@@ -468,10 +468,9 @@ def account_free(row: Row, now: int) -> Figure | None:
 # --- totals ---
 
 
-def _part(row: Row, now: int, view: bool) -> tuple[str | None, float | None, int | None]:
-    """A subscription's part in the headline: why it is left out, else its figure and the time of its reading."""
-    if is_view(row) != view:
-        return "category", None, None
+def _part(row: Row, now: int) -> tuple[str | None, float | None, int | None]:
+    """A subscription's part in the headline of its category: why it is left out, else its figure and the time of its
+    reading."""
     if unverifiable(row):
         return "unverifiable", None, None
     if row.reading is None:
@@ -498,10 +497,10 @@ def part_free(row: Row, now: int) -> float | None:
     return product if state == "usable" else 0.0
 
 
-def totals(members: Sequence[Row], now: int, view: bool) -> dict[str, Any]:
-    """The totals of a set of subscriptions (module docstring); `view`: the headline of the ones only to look at."""
+def totals(members: Sequence[Row], now: int) -> dict[str, Any]:
+    """The totals of a set of subscriptions of one category (module docstring)."""
     counted = [row for row in members if not is_view(row) and not unverifiable(row)]
-    parts = [(row, *_part(row, now, view)) for row in members]
+    parts = [(row, *_part(row, now)) for row in members]
     # a part without a reason to be left out has its figure and the time of its reading
     figures = [(free, at) for _row, _left, free, at in parts if free is not None and at is not None]
     headline = None
@@ -531,12 +530,12 @@ def totals(members: Sequence[Row], now: int, view: bool) -> dict[str, Any]:
     }
 
 
-def groups(rows: Sequence[Row], now: int, view: bool) -> list[tuple[str, list[Row], dict[str, Any]]]:
-    """The rows per provider (by ID) with their totals."""
+def groups(rows: Sequence[Row], now: int) -> list[tuple[str, list[Row], dict[str, Any]]]:
+    """The rows of one category per provider (by ID) with their totals."""
     found: dict[str, list[Row]] = {}
     for row in rows:
         found.setdefault(PROVIDER, []).append(row)
-    return [(provider, members, totals(members, now, view)) for provider, members in sorted(found.items())]
+    return [(provider, members, totals(members, now)) for provider, members in sorted(found.items())]
 
 
 def sections(rows: Sequence[Row], now: int) -> list[dict[str, Any]]:
@@ -546,13 +545,12 @@ def sections(rows: Sequence[Row], now: int) -> list[dict[str, Any]]:
         members = [row for row in rows if row.category == category]
         if not members:
             continue
-        view = category == VIEW
-        made = groups(members, now, view)
+        made = groups(members, now)
         ordered_rows = [row for _provider, rows_of, _totals in made for row in rows_of]
         found.append(
             {
                 "category": category,
-                **totals(ordered_rows, now, view),
+                **totals(ordered_rows, now),
                 "groups": [{"provider": provider, **made_totals} for provider, _rows, made_totals in made],
             }
         )
@@ -613,7 +611,7 @@ def changes(rows: Sequence[Row], now: int, length: int = PREVIEW_MS) -> list[int
 
 def preview_figure(row: Row, now: int, at: int) -> float | None:
     """The figure of one subscription in its line's headline at `at` of the preview (`released_at`, `_part`)."""
-    return _part(released_at((row,), now, at)[0], at, is_view(row))[1]
+    return _part(released_at((row,), now, at)[0], at)[1]
 
 
 class _Lines:

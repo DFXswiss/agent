@@ -138,9 +138,9 @@ export interface Account {
   readonly byFile: boolean;
 }
 
-/** Why a subscription is not counted in a headline. */
-export type LeftOut = 'category' | 'unverifiable' | 'unmeasured' | 'unreadable' | 'no-figure';
-export const LEFT_OUT: readonly LeftOut[] = ['category', 'unverifiable', 'unmeasured', 'unreadable', 'no-figure'];
+/** Why a subscription is not counted in the headline of its category. */
+export type LeftOut = 'unverifiable' | 'unmeasured' | 'unreadable' | 'no-figure';
+export const LEFT_OUT: readonly LeftOut[] = ['unverifiable', 'unmeasured', 'unreadable', 'no-figure'];
 
 /** One subscription in the mean of a headline: its figure, or why it is left out. */
 export interface Part {

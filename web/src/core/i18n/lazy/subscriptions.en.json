@@ -133,7 +133,6 @@
   "why.item": "{name}: {p}",
   "why.sum": "({terms}) ÷ {n} = {p}",
   "why.left": "Not counted:",
-  "why.left.category": "{name} – view only",
   "why.left.unmeasured": "{name} – not measured yet",
   "why.left.unreadable": "{name} – {status}, no measurement to count yet",
   "why.left.unverifiable": "{name} – not verifiable: never usable",

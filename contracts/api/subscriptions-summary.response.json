@@ -308,7 +308,6 @@
                   {
                     "type": "string",
                     "enum": [
-                      "category",
                       "unverifiable",
                       "unmeasured",
                       "unreadable",
@@ -418,7 +417,6 @@
                   {
                     "type": "string",
                     "enum": [
-                      "category",
                       "unverifiable",
                       "unmeasured",
                       "unreadable",
