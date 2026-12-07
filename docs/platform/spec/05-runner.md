@@ -1675,7 +1675,11 @@ null only for such a session resolved before the label was stored. Deltas of dif
   operation counts, the one nearest in time to the push. A failing
   hub (an outage, a missing key, a hub without the route) is retried as long as it fails, like the links, at most every
   hour; the waits and the failed attempts are counted apart, each pacing its own backoff
-  (`runner.context_pr_involvement` keeps the state of each operation).
+  (`runner.context_pr_involvement` keeps the state of each operation). Target of
+  [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-59](../KONZEPT.md#e-59), step P7): the links and
+  the involvement rows need the workgroup key, which a runner device of the platform no longer holds from P7; who
+  registers them then is open decision D-538-3 (recommendation: the central executor). These two items describe the
+  state built today.
 - What became of them (`contexts.outcomes`, HOT-53, runner migration `0054_pull_outcomes`): every 300 s the device
   reads the state of the pull requests whose task is not completed - a merged or closed one never again, an open one at
   most every 15 minutes and 20 per round, never while a session of its task works - with the identity the task's

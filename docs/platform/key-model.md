@@ -72,7 +72,7 @@ identity (its prompt is an event signed by itself); the session reads with the r
 | Platform root (private) | operator, offline | operator file | hub, devices, browsers (public key compiled in) |
 | Hub response key | hub | hub environment | – |
 | Model and GitHub credentials (values) | execution device while in use; guest memory of a running session (model credential only). Target of [ADR-538](adr/538-a-runner-is-only-hardware.md) (E-59): the central executor while in use; from P3 the guest holds a session grant, no model credential | `CK`-encrypted records at the hub; never on disk in clear | hub, VM disk |
-| Operator subscriptions and operator GitHub token ([ADR-052](adr/052-operator-subscriptions.md), [ADR-053](adr/053-operator-github-account.md)) | platform device only | 0600 files of the runner account | hub, org devices, browsers |
+| Operator subscriptions and operator GitHub token ([ADR-052](adr/052-operator-subscriptions.md), [ADR-053](adr/053-operator-github-account.md)) | platform device only (target of [ADR-538](adr/538-a-runner-is-only-hardware.md), E-59: records sealed to the central platform key, used by the central executor only; the files end with the strip, P6) | 0600 files of the runner account; this row describes the state built today | hub, org devices, browsers |
 
 ## 3. Scopes
 
@@ -156,7 +156,7 @@ open what it could open before, never what is written after the rotation.
 |---|---|---|
 | Browser (open tab) | everything the user can read, after unlock; a remembered browser keeps the identity at rest | the user reads it |
 | The user's computer with the agent tool | everything the user can read (the agent receives every scope of its user, KM-40) | [E-04](KONZEPT.md#e-04), [A3](KONZEPT.md#a-3) |
-| Execution device (runner) | every scope of every workgroup assigned to it, the org scope, the credentials of eligible users, the operator's tokens on platform devices; at rest under the storage key, in memory in clear | the device executes ([§5 point 4](KONZEPT.md#k-5-b4), [A7](KONZEPT.md#a-7)) |
+| Execution device (runner) | every scope of every workgroup assigned to it, the org scope, the credentials of eligible users, the operator's tokens on platform devices; at rest under the storage key, in memory in clear (target of [ADR-538](adr/538-a-runner-is-only-hardware.md), E-59: a runner device of the platform holds no credential and no operator token from P6 and no organization or workgroup scope from P7 - the central executor holds them; this row describes the state built today) | the device executes ([§5 point 4](KONZEPT.md#k-5-b4), [A7](KONZEPT.md#a-7)) |
 | Session VM (guest) | its own workgroup's content that the runner hands over, the model credential of running sessions in memory (target of ADR-538, E-59: from P3 a session grant and the boot key instead of the model credential, from P7 the content sealed under the session keys of its own sessions, which the runner cannot read); with KOR-45 also what it read from other workgroups ([§8](#8-reading-across-workgroups)); with KOR-57 on DFX hardware the orchestrator session's own agent key and everything its user can read | the session works on it |
 | Work, test and browser VM | what the session copies into it (no keys, no platform credentials) | [E-08](KONZEPT.md#e-08), [E-09](KONZEPT.md#e-09) |
 | Model provider, GitHub | prompts and code the session sends | inherent, the user's choice of access |

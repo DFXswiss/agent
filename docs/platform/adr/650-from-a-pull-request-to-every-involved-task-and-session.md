@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-12-04); amends [ADR-014](014-pull-request-model-deferred.md) and
 [ADR-084](084-fix-conflicts-by-merge-commit.md) section 1
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-59): §2: a runner device of the platform loses the workgroup key with P7, so who tags, seals and registers the involvement rows from then on is part of open decision D-538-3 (recommendation: the central executor, which runs the GitHub operations from P4); until then the runner does it as decided here.
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no

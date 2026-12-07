@@ -1,6 +1,7 @@
 # ADR-072: The original session continues - encrypted context checkpoints and restore on any VM
 
 Status: Accepted (2026-11-23)
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-59): §8: a runner device of the platform loses the workgroup key with P7, so who computes the pull-request tag, seals the link body and registers the link from then on is part of open decision D-538-3 (recommendation: the central executor); until then the runner does it as decided here.
 
 - [KONZEPT](../KONZEPT.md): [Idee 39](../KONZEPT.md#k-idee-39), [Idee 40](../KONZEPT.md#k-idee-40), [Idee 43](../KONZEPT.md#k-idee-43), [Idee 44](../KONZEPT.md#k-idee-44), [§16](../KONZEPT.md#k-16)
 - Deviates from DESIGN.md: no

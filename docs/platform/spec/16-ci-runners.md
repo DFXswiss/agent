@@ -1599,6 +1599,11 @@ statuses keep their context `agent/<name>` of the check, whatever the app is cal
 | R6 | Own pull request, only after R3 to R5 hold: remove `.github/workflows/` (legacy files, R-P.2: an exception with its own review) and switch Actions off per repository | Actions on again |
 
 ### 18.6 Pull requests of every pool device (decided 2026-12-05)
+
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-59](../KONZEPT.md#e-59), step P7): a
+> runner device of the platform no longer holds the workgroup key, so the CI area cannot open the links nor write
+> `ci.check` events with it; who does that from P7 is open decision D-538-3 (recommendation: the central executor).
+> This section describes the state built today.
 Ordered by the owner: a pull request a platform session created gets its `agent/<name>` statuses whichever pool device
 created it and posted its Review 1 comment. Before, both lookups of the controller's runner read only that device's
 `runner.operation`, so a pull request of another device was refused (`pull_request_not_from_agent`) or held for ever.

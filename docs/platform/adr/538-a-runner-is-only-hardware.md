@@ -1,8 +1,8 @@
 # ADR-538: A runner device is only hardware – every credential function runs centrally
 
-Status: Accepted (2026-12-03; rule E-59 of the owner). Supersedes in part ADR-007, ADR-010, ADR-011, ADR-015,
+Status: Accepted (2026-12-03; rule E-59 of the owner). Supersedes in part ADR-007, ADR-010, ADR-011, ADR-015, ADR-072 §8,
 ADR-051, ADR-052, ADR-053, ADR-065, ADR-079 (c), ADR-074, ADR-075, ADR-078 §7, ADR-081 §7, ADR-090 §2 and §4, ADR-092, ADR-099,
-ADR-100, ADR-106, ADR-110 §1, ADR-325 §6a, ADR-387, ADR-370, ADR-681, ADR-465 (the `login` part of the platform profile), ADR-470 §2 and §3 (who holds the platform key) and ADR-471 (who
+ADR-100, ADR-106, ADR-110 §1, ADR-325 §6a, ADR-387, ADR-370, ADR-650 §2, ADR-681, ADR-691, ADR-465 (the `login` part of the platform profile), ADR-470 §2 and §3 (who holds the platform key) and ADR-471 (who
 receives the organization keys); section 10 lists each part.
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
@@ -161,8 +161,13 @@ sentence names devices of an organization itself, that sentence holds.
 - **The path between the persons' clients and the session key** is open decision D-538-3 (section 9), and P7 starts
   with it: who seals and signs the session's events under the workgroup key for the readers (today the runner, as the
   executing device, E3/E5 of 04-crypto.md §6.4), who checks a prompt's author signature (B2) before it is sealed to
-  the session key, and where the dedupe key `dk_e` (04-crypto.md §2) is derived after P7. Until that decision the
-  runner keeps doing these as today (open deviation in part D).
+  the session key, and where the dedupe key `dk_e` (04-crypto.md §2) is derived after P7. The same decision places
+  every other function that needs the workgroup key on the runner today: the pull-request tag `HMAC(pk_e, …)` and the
+  sealed link body (04-crypto.md §4.11, §4.11a) with the link's registration (`POST /v1/device/pr-links`, ADR-072 §8,
+  CI-02), the involvement rows of a session's operations (`POST /v1/device/pr-involvement`, ADR-650 §2), the CI
+  area's reads of those links (spec 16 §18.6) and its `ci.check` events (ADR-691). With option (a) the central
+  executor does all of them - it runs the GitHub operations from P4 and holds the workgroup keys. Until that decision
+  the runner keeps doing these as today (open deviation in part D).
 - **Boundary B4** ([00-overview.md](../spec/00-overview.md) §3, [PLATFORM-DESIGN.md](../PLATFORM-DESIGN.md)): until
   P7 the guest holds no scope key and gets the plaintext of its own workgroup from the runner. With P7 it holds, in
   memory and for the current boot only, the session keys of its own sessions; B4 changes accordingly and gets a note
@@ -427,7 +432,8 @@ path is removed only after every running session moved over by itself.
   executors) and derives `dk_e` from the workgroup key it holds; all session content then passes the central executor;
   or (b) the session key is wrapped for the readers of the workgroup (a wrap event under the workgroup key), the guest
   signs the session's events with a per-boot signing key certified by the central executor, and the dedupe tags are
-  made by the central executor. Recommendation: (a), because it needs no new key in the guest beyond the session key
+  made by the central executor. Either way the pull-request links, involvement rows, the CI area's link reads and
+  its `ci.check` events of section 4a go with the event sealing. Recommendation: (a), because it needs no new key in the guest beyond the session key
   and keeps every reader's verification rules as they are apart from one new author kind.
 
 ### 10. Superseded parts
@@ -461,6 +467,10 @@ path is removed only after every running session moved over by itself.
   asks it for the erase of its box (section 2).
 - [spec 16 §18](../spec/16-ci-runners.md) (decision D-4 of 2026-11-30): the GitHub App "agent CI" and its calls move
   from the CI controller on the pool device to the central executor (section 2).
+- [ADR-072](072-session-context-resume.md) §8, [ADR-650](650-from-a-pull-request-to-every-involved-task-and-session.md)
+  §2, [ADR-691](691-ci-check-page.md): the pull-request links, the involvement rows and the CI area's link reads and
+  `ci.check` events need the workgroup key, which runner devices of the platform lose with P7; who does them then is
+  part of open decision D-538-3 (section 4a; recommendation: the central executor).
 - [ADR-370](370-github-quota.md): the GitHub quota is counted and measured by the central executor that runs the
   operations and the branch keeper's reads.
 - [ADR-681](681-github-app-company-identity.md): the central executor holds the App's private key and mints the
