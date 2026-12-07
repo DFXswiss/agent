@@ -201,7 +201,9 @@ There is no count of VM slots (ADR-364): admission follows the memory the host r
 - The base need covers macOS (about 1 GB), the store (1.73 GB) and the runner (0.23 GB) - about 3 GB measured, 4 GiB
   with a margin - and is the same on every device, platform and own; a Mac mini of 32 GB keeps 28 GiB for 3 VMs of
   8 GiB, the 512 GB platform device 508 GiB for 61.
-- The runner stays near its share only while its store connections give back what a large message made libpq hold:
+- The runner stays near what a fresh daemon of its device holds - the 0.23 GB of the base need above, about 400 MiB
+  on the 512 GB platform device, whose pools scale with the host (382 MiB right after a restart on 2026-12-04) - only
+  while its store connections give back what a large message made libpq hold:
   libpq keeps a connection's buffers at the largest message it ever carried, and the pool hands out its connections in
   turn, so every connection of a large pool ends up holding the largest messages of the device (2026-12-04: a pool of
   about 550 connections, 5.8 GiB after 2 h 38 min). A connection that carried a message above 512 KiB (a statement's
