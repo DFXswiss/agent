@@ -1,9 +1,10 @@
 """Account and org views of the hub fake as the hub runs them (03-api.md sections 4.1-4.3, 4.9, 4.11; 11-agent-access.md
 section 4):
 
-- `GET /v1/notifications?before&limit&account` (`account` must be `1`; no other parameter, `400 request_invalid`)
-  newest first, account rows only with `account=1`; `POST /v1/notifications/read` with `{ids}` (1-200 UUIDv7) or
-  `{all: true[, account]}`, unknown and foreign IDs ignored;
+- `GET /v1/notifications?before&limit&account&unread` (`account` and `unread` must be `1`; no other parameter,
+  `400 request_invalid`) newest first, account rows only with `account=1`, only unread rows with `unread=1`, each row
+  with the hub's own `detail` and `target` (`agent_hub.notifications.view`); `POST /v1/notifications/read` with `{ids}`
+  (1-200 UUIDv7) or `{all: true[, account]}`, unknown and foreign IDs ignored, answered with the hub's `unread`;
 - `GET /v1/me/quotas` with `unreadable` (`{since}` while the subscription refuses the read, else null; KOR-40);
 - `GET /v1/monitoring/overview?org` (member, else `404`; missing `org` `400`; with the work VMs of KOR-29),
   `GET /v1/monitoring/series` (every parameter required, `step` at least 15);
@@ -28,7 +29,9 @@ import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
+from uuid import UUID
 
+from agent_hub.notifications import view
 from agent_runner.crypto.encoding import b64u_decode, parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7, uuid7
@@ -66,20 +69,35 @@ def views(hub: HubFake) -> Views:
     return cast(Views, found)
 
 
-def add_notification(hub: HubFake, user: str, *, org: str | None = None, kind: str = "task.done") -> str:
+def add_notification(
+    hub: HubFake, user: str, *, org: str | None = None, kind: str = "task.idle", ref: str | None = None
+) -> str:
+    """A row of `user` with the hub's own `detail` and `target` (`agent_hub.notifications.view`)."""
     notification = {
         "notification_id": uuid7(),
         "kind": kind,
         "org_id": org,
         "wg_id": None,
         "task_id": None,
-        "ref": None,
+        "ref": ref,
+        "detail": view.detail(kind, ref),
+        "target": view.target(kind, None if org is None else UUID(org), None, None, ref),
         "created_at": now_ms_text(),
         "read_at": None,
         "user": user,
     }
     views(hub).notifications.append(notification)
     return cast(str, notification["notification_id"])
+
+
+def add_rows(hub: HubFake, user: str, rows: list[Json]) -> None:
+    """Rows of a hub answer (a contract fixture) as `user`'s, oldest first as the hub stores them."""
+    views(hub).notifications.extend({**row, "user": user} for row in reversed(rows))
+
+
+def _unread(found: Views, user: str) -> int:
+    """The unread count as the hub counts it (`agent_hub.push.store.unread`: organization rows only)."""
+    return len([n for n in found.notifications if n["user"] == user and n["read_at"] is None and n["org_id"]])
 
 
 def grant_inviter(hub: HubFake, user: str, role: str = "inviter") -> None:
@@ -114,23 +132,25 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
     def me(request: Request, body: Any) -> tuple[int, Any]:
         status, answer = original_me(request, body)
         user = cast(str, request.user)
-        unread = [n for n in found.notifications if n["user"] == user and n["read_at"] is None and n["org_id"]]
         roles = ["inviter"] if hub.platform_state().has_role(user, "inviter") else []
         return status, {
             **answer,
             "passkeys": found.passkeys.get(user, []),
             "platform_roles": roles,
-            "unread_notifications": len(unread),
+            "unread_notifications": _unread(found, user),
         }
 
     def notifications(request: Request, body: Any) -> tuple[int, Any]:
         query = request.query
-        if set(query) - {"before", "limit", "account"} or query.get("account", "1") != "1":
+        flags = (query.get("account", "1"), query.get("unread", "1"))
+        if set(query) - {"before", "limit", "account", "unread"} or flags != ("1", "1"):
             return 400, {"error": "request_invalid"}
         rows = [
             _public(n)
             for n in reversed(found.notifications)
-            if n["user"] == request.user and (n["org_id"] is not None or "account" in query)
+            if n["user"] == request.user
+            and (n["org_id"] is not None or "account" in query)
+            and (n["read_at"] is None or "unread" not in query)
         ]
         start = int(query.get("before", "0"))
         limit = int(query.get("limit", "50"))
@@ -149,7 +169,7 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
             return 400, {"error": "request_invalid"}
         for row in chosen:
             row["read_at"] = now_ms_text()
-        return 200, {}
+        return 200, {"unread": _unread(found, cast(str, request.user))}
 
     def quotas(request: Request, body: Any) -> tuple[int, Any]:
         since = found.unreadable.get(cast(str, request.user))

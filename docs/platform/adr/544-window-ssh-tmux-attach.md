@@ -174,7 +174,8 @@ said "ja". Now:
 - **A window nobody types into:** a main session started (or woken) without a prompt waits in `prompt_delivering`;
   with no open prompt and no terminal attached, the runner suspends it after `SESSION_IDLE_SECONDS` like an idle one
   (`agent_runner.prompts.deliver.SUSPENDABLE`; on a guest with the change `ADR-544`, whose `suspend` takes
-  `prompt_delivering` too - an older guest's waiting session is not asked and keeps its VM until it moves), so it
+  `prompt_delivering` too - an older guest's waiting session is not asked; it holds its VM, which the VM switch then
+  counts as active, until a prompt reaches it or it is stopped), so it
   holds no VM share and cost for ever; opening the window again wakes it. Nothing is stopped, as E-56 says. The VM
   switch still pauses `idle` sessions only.
 

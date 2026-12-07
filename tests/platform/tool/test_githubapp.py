@@ -482,7 +482,8 @@ def test_the_hub_metadata_of_an_app(tool: Tool, hub: HubFake, account: User) -> 
     row["app"] = {"app_id": APP_ID, "slug": SLUG}
     hub.hooks[("GET", "/v1/me/github-identities")] = lambda body, request: (
         200,
-        {"identities": [{**_meta(row), "app": row["app"]}], "defaults": []},  # a hub before ADR-113: no enablement
+        # a hub before ADR-113: no enablement (`choices`, the device choice of the hub, is always there)
+        {"identities": [{**_meta(row), "app": row["app"]}], "defaults": [], "choices": []},
     )
     entry = entries(tool)[shared]
     assert (entry["kind"], entry["slug"], "wg_ids" in entry) == ("github_app", SLUG, False)

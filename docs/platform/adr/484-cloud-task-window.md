@@ -181,19 +181,19 @@ icon on the desktop.
 
 ## Acceptance
 Changed by E-56 (ADR-544): the window no longer asks for a text and has no `log`/`input` panes, so the tests of
-points 1 to 5 that name the text, the paste, the panes or the real tmux window of this ADR are replaced by those of
-ADR-544's acceptance table (`tests/platform/tool/test_window.py`, `test_terminal_e2e.py`); `window log` keeps its
-tests.
+points 1 to 7 that are struck through below (they belong to the text, the paste, the panes or the real tmux window of
+this ADR) are replaced by those of ADR-544's acceptance table (`tests/platform/tool/test_window.py`,
+`test_terminal_e2e.py`); `window log` keeps its tests.
 
 | Point | How | Test |
 |---|---|---|
-| 1. one program, one install command, asks for a text | `window install`, `DFX Cloud Task.command` runs `window new` | `test_install_puts_the_program_on_the_desktop`, `test_new_asks_for_the_text_and_creates_a_normal_task` |
-| 2. the text is task and first prompt, sent once | `tasks.task_create`, one task ID, lookup before a resend, a paste is one text | `test_new_asks_for_the_text_and_creates_a_normal_task`, `test_a_lost_answer_is_looked_up_never_sent_twice`, `test_a_paste_is_one_text` |
-| 3. nothing runs locally but the window | no device, no service; the panes are the agent tool | `test_install_puts_the_program_on_the_desktop`, `test_with_a_real_tmux_the_task_goes_on_when_the_window_is_gone` |
-| 4. tmux window, live from the beginning, prompts; closing changes nothing | panes `log` and `input`, `destroy-unattached` | `test_log_shows_the_text_log_from_its_beginning_and_live`, `test_with_a_real_tmux_the_task_goes_on_when_the_window_is_gone` |
-| 5. reopen later, any task, other computer, several | `window open <task>` | `test_open_any_readable_task_and_several_side_by_side`, real tmux test |
-| 6. everything else as for a normal task | the same routes and events as `task create` / `task prompt` | `test_a_prompt_of_the_window_is_the_prompt_of_task_prompt` |
-| 7. plain words | `situation` with the attention record, `problem`, "Sent"/"NOT sent", Ctrl-C, local times, the window's own next steps | `test_log_says_every_situation_in_words`, `test_log_says_when_the_hub_is_unreachable_and_back`, `test_input_keeps_a_prompt_that_was_not_sent`, `test_times_are_the_local_time_of_this_computer`, `test_the_window_names_its_own_install_for_tmux_and_the_directory` |
+| 1. one program, one install command, asks for a text | `window install`, `DFX Cloud Task.command` runs `window new` | `test_install_puts_the_program_on_the_desktop`, ~~`test_new_asks_for_the_text_and_creates_a_normal_task`~~ (replaced, ADR-544) |
+| 2. the text is task and first prompt, sent once | `tasks.task_create`, one task ID, lookup before a resend, a paste is one text | ~~`test_new_asks_for_the_text_and_creates_a_normal_task`~~ (replaced, ADR-544), ~~`test_a_lost_answer_is_looked_up_never_sent_twice`~~ (replaced, ADR-544), ~~`test_a_paste_is_one_text`~~ (replaced, ADR-544) |
+| 3. nothing runs locally but the window | no device, no service; the panes are the agent tool | `test_install_puts_the_program_on_the_desktop`, ~~`test_with_a_real_tmux_the_task_goes_on_when_the_window_is_gone`~~ (replaced, ADR-544) |
+| 4. tmux window, live from the beginning, prompts; closing changes nothing | panes `log` and `input`, `destroy-unattached` | `test_log_shows_the_text_log_from_its_beginning_and_live`, ~~`test_with_a_real_tmux_the_task_goes_on_when_the_window_is_gone`~~ (replaced, ADR-544) |
+| 5. reopen later, any task, other computer, several | `window open <task>` | ~~`test_open_any_readable_task_and_several_side_by_side`~~ (replaced, ADR-544), ~~real tmux test~~ (replaced, ADR-544) |
+| 6. everything else as for a normal task | the same routes and events as `task create` / `task prompt` | ~~`test_a_prompt_of_the_window_is_the_prompt_of_task_prompt`~~ (replaced, ADR-544) |
+| 7. plain words | `situation` with the attention record, `problem`, "Sent"/"NOT sent", Ctrl-C, local times, the window's own next steps | `test_log_says_every_situation_in_words`, `test_log_says_when_the_hub_is_unreachable_and_back`, ~~`test_input_keeps_a_prompt_that_was_not_sent`~~ (replaced, ADR-544), `test_times_are_the_local_time_of_this_computer`, ~~`test_the_window_names_its_own_install_for_tmux_and_the_directory`~~ (replaced, ADR-544) |
 | removal: an existing installation ends cleanly | `retire_local_session` | `test_install_ends_what_the_local_session_left`, `test_with_a_real_tmux_install_ends_the_old_local_sessions` |
 | removal: live local sessions end with a reason | migration `0076_local_sessions_removed` | `tests/platform/hub/sessions/test_local_sessions_removed.py` |
 

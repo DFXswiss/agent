@@ -245,6 +245,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "Name exactly one screen: `--login <request_id>` (a Claude login waiting for a check for humans), "
         "`--session <session_id>` or `--task <task_id>` (an open platform browser)."
     ),
+    ("no_device", "device_offline"): (
+        "A device can serve this, but none of them is online now; wait until one is back (`agent-platform device "
+        "list`) and run the command again."
+    ),
     ("no_device", "session_not_running"): (
         "The session runs on no device now; start it again (`agent-platform task prompt`) and run the command again."
     ),
