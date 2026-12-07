@@ -12,7 +12,9 @@
 // - `putFields`: `PUT /v1/tasks/{task}/fields` with the changed status, urgency, person or topic (null clears the last
 //   two); the answer's row enters the store. `completed` closes the task, `todo`/`inProgress` reopen a closed one.
 // - `writeMeta`: a new sealed `task.meta` with the full set of the sealed fields (`POST /v1/events`), read into the
-//   store at once; the row is loaded again so that it names the new title event.
+//   store at once; the row is loaded again so that it names the new title event. An edit goes through `editMeta`: it
+//   reads the task's own newest `task.meta` first (`readMeta`, filter `task=`) and never writes over fields it does
+//   not know (none read, or the newest one locked: `meta_locked`).
 // - `startAgent`: the first prompt of the task (`POST /v1/tasks/{task}/prompts`, unchanged route; the hub creates the
 //   main session and sets `todo` → `inProgress`), after the device step of the send sequence (`ensureDevice`: a
 //   captured task never assigned one); `startPrompt` is its default text: the title, a blank line, the description.
@@ -20,21 +22,22 @@
 //   like `wg.profile`; any member writes one (`createTopic`). The newest verified event of a `ref` names the topic
 //   (`selectTopics`); `loadTopics` pulls them (`GET /v1/scopes/{org}/events?kinds=topic.profile`).
 import { uuid7 } from '../encoding/ids';
-import { bodyJson } from '../encoding/json';
-import { formatTime } from '../encoding/time';
-import { newHeader, sealEvent } from '../crypto/event';
-import { epochKey, ORG, type OrgState, USER } from '../log/state';
+import { type OrgState, USER } from '../log/state';
+import { eventsBefore, NEWEST, PAGE_MAX } from '../net/pages';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { memoize } from '../store/selectors';
-import type { ScopeEvents } from '../store/slices/events';
+import type { EventEntry, ScopeEvents } from '../store/slices/events';
 import { orgEntry } from '../store/slices/orgs';
 import { isTaskRow, putTasks, type TaskRow } from '../store/slices/tasks';
 import type { StoreState } from '../store/store';
 import { TITLE_KIND } from './directory';
+import { byCodePoints, codePoints, stripped } from './fields';
 import { rowStatus } from './filters';
+import { settled, writeOrgEvent } from './org-events';
 import type { TasksContext } from './pull';
 import { pullOnce } from './pull';
+import { queued } from './queue';
 import { ensureDevice, loadTask, prepareFollowUp, SendError, sealWg, sendFollowUp } from './send';
 
 export const STATUSES = ['todo', 'inProgress', 'completed'] as const;
@@ -117,20 +120,21 @@ export interface MetaInput {
 }
 
 /**
- * The `task.meta` body of the input (trimmed; the full set, "" clears a field), or `request_invalid`: a title of 1–120
- * characters on one line, a description of at most 4 096 characters, a GitHub login and an `owner/name` whose owner is
- * the organisation when both are set (any case).
+ * The `task.meta` body of the input (trimmed as the agent tool's `strip()`, `stripped`; the full set, "" clears a
+ * field), or `request_invalid`: a title of 1–120 characters (code points, as the tool counts) on one line, a
+ * description of at most 4 096 characters, a GitHub login and an `owner/name` whose owner is the organisation when both
+ * are set (any case).
  */
 export function metaBody(input: MetaInput): TicketMeta {
-  const title = input.title.trim();
-  const description = input.description.trim();
-  const org = input.githubOrg.trim();
-  const repo = input.githubRepo.trim();
+  const title = stripped(input.title);
+  const description = stripped(input.description);
+  const org = stripped(input.githubOrg);
+  const repo = stripped(input.githubRepo);
   const valid =
-    title.length >= 1 &&
-    title.length <= TITLE_MAX &&
+    title !== '' &&
+    codePoints(title) <= TITLE_MAX &&
     !/[\r\n]/.test(title) &&
-    description.length <= DESCRIPTION_MAX &&
+    codePoints(description) <= DESCRIPTION_MAX &&
     (org === '' || GITHUB_ORG_RE.test(org)) &&
     (repo === '' || GITHUB_REPO_RE.test(repo)) &&
     (org === '' || repo === '' || repo.split('/')[0]!.toLowerCase() === org.toLowerCase());
@@ -145,7 +149,8 @@ function sealedBody(meta: TicketMeta, clear: boolean): Record<string, string> {
 
 /** The default text of "Start agent": the title, a blank line and the description. */
 export function startPrompt(meta: Pick<TicketMeta, 'title' | 'description'>): string {
-  return meta.description.trim() === '' ? meta.title : `${meta.title}\n\n${meta.description.trim()}`;
+  const description = stripped(meta.description);
+  return description === '' ? meta.title : `${meta.title}\n\n${description}`;
 }
 
 // --- capture ---
@@ -174,7 +179,7 @@ export interface PreparedCapture {
 }
 
 /** The user and the verified state of `org` (`forbidden` without `wg:write` in `wg`). */
-function writerState(context: TasksContext, org: string, wg: string): OrgState {
+export function writerState(context: TasksContext, org: string, wg: string): OrgState {
   const { userId } = context.store.getState().me;
   const entry = orgEntry(context.store.getState().orgs, org);
   if (userId === null) throw new SendError('unauthorized');
@@ -281,6 +286,105 @@ export async function writeMeta(context: TasksContext, task: TaskRow, input: Met
   return seq;
 }
 
+/** The task's own `task.meta` entries the reader has (verified or locked), oldest first. */
+function ownMeta(state: StoreState, task: TaskRow): EventEntry[] {
+  const scope = state.events[task.wg_id];
+  if (scope === undefined) return [];
+  return [...scope.entries.values()]
+    .filter(
+      (entry) =>
+        (entry.status === 'verified' || entry.status === 'locked') &&
+        entry.header!.kind === TITLE_KIND &&
+        entry.header!.task === task.task_id,
+    )
+    .sort((a, b) => a.scopeSeq - b.scopeSeq);
+}
+
+/** Whether every sealed field of the task is named by one of its verified `task.meta` the reader has. */
+function metaComplete(entries: readonly EventEntry[]): boolean {
+  const carried = new Set(
+    entries.flatMap((entry) =>
+      entry.status === 'verified' && isRecord(entry.body)
+        ? META_FIELDS.filter((field) => typeof (entry.body as Record<string, unknown>)[field] === 'string')
+        : [],
+    ),
+  );
+  return carried.size === META_FIELDS.length;
+}
+
+/** Whether the newest `task.meta` of `task` is locked (this browser holds no key for it): its fields are unknown. */
+export const selectMetaLocked =
+  (task: TaskRow) =>
+  (state: StoreState): boolean =>
+    ownMeta(state, task).at(-1)?.status === 'locked';
+
+/**
+ * The current sealed fields of `task`, read from the hub before an edit: its own `task.meta` (filter `task=`), newest
+ * first, until every field is named (a device's title carries the title only) or the start is reached. `meta_locked`
+ * when the newest one cannot be opened or did not verify; any failure to read is passed on – nothing is written over
+ * unknown fields.
+ */
+export async function readMeta(context: TasksContext, task: TaskRow): Promise<TicketMeta> {
+  const query = { kinds: [TITLE_KIND], task: task.task_id };
+  let found = false;
+  for (let before: number | null = NEWEST; before !== null;) {
+    // a page that leads no further back is `unavailable` (`eventsBefore`): the loop always ends
+    const read = await eventsBefore(context.client, task.wg_id, query, before, PAGE_MAX);
+    await context.ingest(task.org_id, task.wg_id, read.events);
+    // the newest task.meta read must have verified (or be locked): one that did not leaves its fields unknown, and an
+    // edit built on an older one would write over them (as `readTaskFields`)
+    const newest = read.events.at(-1);
+    if (!found && newest !== undefined && !settled(context.store.getState(), task.wg_id, newest.scope_seq)) {
+      throw new SendError('meta_locked');
+    }
+    found ||= newest !== undefined;
+    before = metaComplete(ownMeta(context.store.getState(), task)) ? null : read.nextBefore;
+  }
+  const state = context.store.getState();
+  if (selectMetaLocked(task)(state)) throw new SendError('meta_locked');
+  return selectMeta(task.wg_id, task.task_id)(state) ?? EMPTY_META;
+}
+
+const INPUT_OF = {
+  title: 'title',
+  description: 'description',
+  github_org: 'githubOrg',
+  github_repo: 'githubRepo',
+} as const satisfies Record<(typeof META_FIELDS)[number], keyof MetaInput>;
+
+/**
+ * The input of an edit whose form showed `shown`: each field the person left as shown takes the `current` value (read
+ * from the hub just before), each field the person changed keeps the input.
+ */
+export function keepUnchanged(current: TicketMeta, shown: TicketMeta, input: MetaInput): MetaInput {
+  const pick = (field: (typeof META_FIELDS)[number]) =>
+    input[INPUT_OF[field]] === shown[field] ? current[field] : input[INPUT_OF[field]];
+  return {
+    title: pick('title'),
+    description: pick('description'),
+    githubOrg: pick('github_org'),
+    githubRepo: pick('github_repo'),
+  };
+}
+
+/**
+ * Changes the sealed fields of `task`: reads the current ones first (`readMeta`), then writes the full changed set –
+ * only when it differs; returns the new `scope_seq`, or null when nothing changed. Edits of one task run one at a
+ * time, each on a fresh read after the one before was written (`queued`, as `editTaskFields`).
+ */
+export function editMeta(
+  context: TasksContext,
+  task: TaskRow,
+  change: (current: TicketMeta) => MetaInput,
+): Promise<number | null> {
+  return queued(context.store, `meta ${task.task_id}`, async () => {
+    writerState(context, task.org_id, task.wg_id);
+    const current = await readMeta(context, task);
+    const next = change(current);
+    return metaChanged(metaBody(next), current) ? writeMeta(context, task, next) : null;
+  });
+}
+
 /**
  * "Start agent": `text` as the task's first prompt – after the execution device step of the send sequence (a workgroup
  * without a device gets one where the user may assign it, `ensureDevice`) – returns the new main session's ID and
@@ -330,9 +434,12 @@ const topicsOf = memoize((scope: ScopeEvents): readonly Topic[] => {
     const name = isRecord(entry.body) ? entry.body.name : undefined;
     if (typeof name === 'string') names.set(entry.header!.ref as string, name);
   }
-  return [...names]
-    .map(([id, name]) => ({ id, name }))
-    .sort((a, b) => a.name.localeCompare(b.name) || Number(a.id > b.id) - Number(a.id < b.id));
+  return (
+    [...names]
+      .map(([id, name]) => ({ id, name }))
+      // by the raw name in code-point order, as the agent tool sorts them (never by the browser's locale)
+      .sort((a, b) => byCodePoints(a.name, b.name) || byCodePoints(a.id, b.id))
+  );
 });
 
 const NO_TOPICS: readonly Topic[] = [];
@@ -350,47 +457,18 @@ export function loadTopics(context: TasksContext, org: string): Promise<number> 
   return pullOnce(context, org, org, { kinds: [TOPIC_KIND], pages: TOPIC_PAGES });
 }
 
-/** The trimmed topic name, or null when it is empty, longer than 100 characters or not one line. */
+/**
+ * The topic name trimmed as the agent tool's `strip()` (`stripped`), or null when it is empty, longer than 100
+ * characters (code points, as the tool counts) or not one line.
+ */
 export function topicName(input: string): string | null {
-  const name = input.trim();
-  return name.length >= 1 && name.length <= TOPIC_MAX && !/[\r\n]/.test(name) ? name : null;
+  const name = stripped(input);
+  return name !== '' && codePoints(name) <= TOPIC_MAX && !/[\r\n]/.test(name) ? name : null;
 }
 
 /** Creates a topic (`ref` = a new topic ID) or renames `id`; returns the topic ID. Any member of the org. */
 export async function createTopic(context: TasksContext, org: string, input: string, id?: string): Promise<string> {
-  const name = topicName(input) ?? fail('request_invalid');
-  const { userId, identity } = context.store.getState().me;
-  const entry = orgEntry(context.store.getState().orgs, org);
-  if (userId === null || identity === null) fail('unauthorized');
-  if (entry.blocked !== null) fail(entry.blocked.code);
-  const log = entry.log ?? fail('log_empty');
-  if (log.state.member(userId) === null) fail('forbidden');
-  const epoch = log.state.epoch(ORG, org);
-  const key = entry.keys.get(epochKey(ORG, org, epoch)) ?? fail('epoch_stale');
-  const now = context.now();
-  const ref = id ?? uuid7(now);
-  const header = newHeader({
-    id: uuid7(now),
-    org,
-    scope: ORG,
-    scope_id: org,
-    epoch,
-    author: userId,
-    kind: TOPIC_KIND,
-    ts: formatTime(now),
-    lh: log.head.seq,
-    ref,
-  });
-  const event = await sealEvent(key, header, bodyJson({ name }), identity.sig.privateKey);
-  const answer = await context.client.request('POST', '/v1/events', { body: { events: [{ event }] } });
-  const result = isRecord(answer) && Array.isArray(answer.results) ? answer.results[0] : null;
-  if (!isRecord(result) || result.scope_id !== org || !Number.isSafeInteger(result.scope_seq)) {
-    throw new HubError('unavailable', 200);
-  }
-  await context.ingest(org, org, [{ scope_seq: result.scope_seq as number, received_at: null, event }]);
-  return ref;
-}
-
-function fail(code: string): never {
-  throw new SendError(code);
+  const name = topicName(input);
+  if (name === null) throw new SendError('request_invalid');
+  return writeOrgEvent(context, org, TOPIC_KIND, { name }, id);
 }

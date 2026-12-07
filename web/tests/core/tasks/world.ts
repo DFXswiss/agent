@@ -13,6 +13,7 @@ import { setIdentity, setSession } from '../../../src/core/store/slices/me';
 import { addKeys, ensureOrg, setLog, setPlatform } from '../../../src/core/store/slices/orgs';
 import type { TasksContext } from '../../../src/core/tasks/pull';
 import { type Actor, actors, platformWith, T0, World } from '../log/world';
+import { hubDevices } from '../requests/devices-hub';
 
 export type Handler = (body: unknown, target: string) => unknown;
 
@@ -22,10 +23,13 @@ export interface Call {
   readonly body: unknown;
 }
 
-/** A signed client double: answers from `routes`, records every call; unknown routes are `404 not_found`. */
+/** A signed client double: answers from `routes`, records every call; unknown routes are `404 not_found`. The rows a
+ *  test gives `GET /v1/me/devices` are answered as the hub answers them (`can`, the order and `preferred` of a purpose;
+ *  `requests/devices-hub.ts`), the device of a task's main session from `taskDevices`. */
 export class FakeClient {
   readonly routes = new Map<string, Handler>();
   readonly calls: Call[] = [];
+  readonly taskDevices: Record<string, string> = {};
 
   on(route: string, handler: Handler): this {
     this.routes.set(route, handler);
@@ -34,9 +38,11 @@ export class FakeClient {
 
   async request(method: string, target: string, options: { body?: unknown } = {}): Promise<unknown> {
     this.calls.push({ method, target, body: options.body });
-    const handler = this.routes.get(`${method} ${target.split('?')[0]}`);
+    const route = `${method} ${target.split('?')[0]}`;
+    const handler = this.routes.get(route);
     if (handler === undefined) throw new HubError('not_found', 404);
-    return handler(options.body, target);
+    const answer = await handler(options.body, target);
+    return route === 'GET /v1/me/devices' ? hubDevices(answer, target, this.taskDevices) : answer;
   }
 
   /** The calls of one route. */

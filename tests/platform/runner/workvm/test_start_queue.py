@@ -453,16 +453,16 @@ def test_the_cpu_stays_a_hard_bound_for_a_vm_that_can_go_elsewhere() -> None:
 
 
 def test_the_queued_ram_counts_the_waiting_work_vms_but_not_the_holds() -> None:
-    async def main() -> list[int]:
+    async def main() -> list[tuple[int, int]]:
         admission = Admission()
-        found = [admission.queued_mib()]
+        found = [(admission.queued(), admission.queued_mib())]
         async with admission.waits(WORK, 8400), admission.waits("ci", 16600):
             await admission.refused(SESSION, 8192)
-            found.append(admission.queued_mib())
-        found.append(admission.queued_mib())
+            found.append((admission.queued(), admission.queued_mib()))
+        found.append((admission.queued(), admission.queued_mib()))
         return found
 
-    assert asyncio.run(main()) == [0, 25000, 0]
+    assert asyncio.run(main()) == [(0, 0), (2, 25000), (0, 0)]
 
 
 # -- the slot accounts follow what the admission admits ---------------------------------------------------------------

@@ -13,27 +13,63 @@
 // the list shows exactly the tasks of that situation, as the hub's
 // attention list of the route's organization (across the readable workgroups, paged by the hub), and the other filters
 // give way to it.
-import { useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { meOrgs } from '../../../core/account/session';
 import { isSituation, type Situation, SITUATIONS, situationList } from '../../../core/attention/situation';
-import { ORDERS, type Order } from '../../../core/tasks/filters';
+import { stripped } from '../../../core/tasks/fields';
+import { NONE, ORDERS, type Order } from '../../../core/tasks/filters';
+import { groupingFor, toggleCollapsed } from '../../../core/tasks/grouping';
 import { readableWorkgroups } from '../../../core/tasks/overview';
 import { writableWorkgroups } from '../../../core/tasks/send';
+import {
+  type ColumnFilter,
+  DEFAULT_CONFIG,
+  fieldOf,
+  HUB_COLUMNS,
+  hubOrder,
+  isColumn,
+  type TableConfig,
+} from '../../../core/tasks/table';
+import {
+  loadView,
+  RANGE_COLUMNS,
+  type SavedView,
+  type ViewBody,
+  VIEW_MODES,
+  type ViewMode,
+} from '../../../core/tasks/views';
 import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
+import { ToggleGroup } from '../../responsive/ToggleGroup';
 import { useAppEnv } from '../../shell/context';
 import { AttentionGroup } from '../home/AttentionGroup';
 import { CaptureForm } from './CaptureForm';
 import { useDirectories, useDirectory, useOrgView } from './hooks';
 import { TaskCounters, useTaskCounts } from './TaskCounters';
 import { StateFilter, TaskTable } from './TaskTable';
-import { hubKey, NO_FILTERS, type TicketFilterValues, TicketFilters, ticketFiltered } from './TicketFilters';
-import { selectLogs } from './tickets';
+import {
+  type HiddenFilter,
+  hubKey,
+  NO_FILTERS,
+  type TicketFilterValues,
+  TicketFilters,
+  ticketFiltered,
+} from './TicketFilters';
+import { selectLogs, useTopicsOf } from './tickets';
+import { useFieldDefs, useFieldNamesOf, useLabelsOf } from './fieldkit';
+import { GroupControl, type GroupProps, type Grouping, NO_GROUPING, useGroupName } from './Grouping';
+import { LabelsDialog } from './LabelsDialog';
+import { LabelFilter, labelFilters, shownColumns, TableView } from './TableView';
+import { useViews, ViewsBar } from './ViewsBar';
+import '../../../core/i18n/lazy/ticketing';
 
 const FIELD = 'flex w-full min-w-0 items-center gap-2 sm:w-auto';
+/** The choice shown while a saved view picked several organizations or workgroups. */
+const SEVERAL = '*several';
 const SELECT = 'min-h-11 min-w-0 max-w-full flex-1 rounded border border-gray-300 px-2 sm:flex-none';
+const NO_COLUMNS: ReadonlySet<string> = new Set();
 
 interface Place {
   readonly org: string;
@@ -73,6 +109,88 @@ function SituationFilter({
   );
 }
 
+/**
+ * The browser filters of the table the list applies as well (list mode), each named, with a button to clear it; with
+ * `onClearNotUnique` also "Only not unique" (on in the list, or in the table while no unique column shows its box).
+ */
+function ActiveFilters({
+  filters,
+  name,
+  onClear,
+  onClearNotUnique,
+}: {
+  readonly filters: readonly ColumnFilter[];
+  readonly name: (column: string) => string;
+  readonly onClear: (filter: ColumnFilter) => void;
+  readonly onClearNotUnique: (() => void) | null;
+}) {
+  const { t } = useI18n();
+  if (filters.length === 0 && onClearNotUnique === null) return null;
+  const notUniqueName = t('ticketing.table.duplicates');
+  const value = (filter: ColumnFilter): string => {
+    switch (filter.kind) {
+      case 'text':
+        return t('ticketing.filters.text', { text: stripped(filter.text) });
+      case 'options':
+        return t('ticketing.table.chosen', { count: filter.values.length });
+      case 'range': {
+        // an open side of a range is named by the catalog (no text of the screen's own)
+        const side = (text: string) => stripped(text) || t('ticketing.filters.open');
+        return t('ticketing.filters.range', { min: side(filter.min), max: side(filter.max) });
+      }
+      default:
+        return t(filter.value === 'empty' ? 'ticketing.value.empty' : `ticketing.bool.${filter.value}`);
+    }
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-sm" data-testid="tasks.active-filters">
+      <span className="text-gray-700">{t('ticketing.filters.active')}</span>
+      {/* at most one filter per column of the table: the built-ins and the fields of one topic (at most 50) */}
+      <ul className="flex flex-wrap gap-2">
+        {filters.map((filter) => (
+          <li
+            key={filter.column}
+            className="flex items-center gap-1 rounded border border-gray-300 pl-2"
+            data-testid="tasks.active-filters.item"
+            data-column={filter.column}
+          >
+            <span>
+              {name(filter.column)}: {value(filter)}
+            </span>
+            <button
+              type="button"
+              className="min-h-11 min-w-11 underline"
+              aria-label={t('ticketing.filters.clear-named', { name: name(filter.column) })}
+              onClick={() => onClear(filter)}
+              data-testid="tasks.active-filters.clear"
+            >
+              {t('ticketing.filters.clear')}
+            </button>
+          </li>
+        ))}
+        {onClearNotUnique !== null && (
+          <li
+            className="flex items-center gap-1 rounded border border-gray-300 pl-2"
+            data-testid="tasks.active-filters.item"
+            data-column="notUnique"
+          >
+            <span>{notUniqueName}</span>
+            <button
+              type="button"
+              className="min-h-11 min-w-11 underline"
+              aria-label={t('ticketing.filters.clear-named', { name: notUniqueName })}
+              onClick={onClearNotUnique}
+              data-testid="tasks.active-filters.clear"
+            >
+              {t('ticketing.filters.clear')}
+            </button>
+          </li>
+        )}
+      </ul>
+    </div>
+  );
+}
+
 export function OverviewScreen() {
   const { org } = useParams() as { readonly org: string };
   const { app } = useAppEnv();
@@ -89,31 +207,142 @@ export function OverviewScreen() {
   const selectAll = useMemo(() => selectLogs(allKey), [allKey]);
   const logs = useStore(selectAll, app.store);
   const directories = useDirectories(all);
-  const [chosenOrg, setChosenOrg] = useState('');
+  const [chosenOrgs, setChosenOrgs] = useState<readonly string[]>([]);
   const directory = useDirectory(org, state !== null);
   const now = useNow(true, 30_000);
   const [params, setParams] = useSearchParams();
   const asked = params.get('situation');
   const situation = isSituation(asked) ? asked : null;
   const [filter, setFilter] = useState<string | null>(null);
-  const [chosen, setChosen] = useState('');
+  const [chosen, setChosen] = useState<readonly string[]>([]);
   const [mine, setMine] = useState(false);
   const [search, setSearch] = useState('');
   const [tickets, setTickets] = useState<TicketFilterValues>(NO_FILTERS);
   const [order, setOrder] = useState<Order>('activity');
-  // the organizations with a verified log (the others appear once verified); one when chosen
+  const [mode, setMode] = useState<ViewMode>('list');
+  const [labels, setLabels] = useState<readonly string[]>([]);
+  const [table, setTable] = useState<TableConfig>(DEFAULT_CONFIG);
+  const [grouping, setGrouping] = useState<Grouping>(NO_GROUPING);
+  // the applied saved view: the address's `view` (ADR-455 section 6); `appliedId` is the one whose settings are applied
+  const activeView = params.get('view');
+  const [appliedId, setAppliedId] = useState<string | null>(null);
+  // the view the dashboard moved the address to, until the address shows it: the router changes the address in a
+  // transition, and until then the old address must not apply its view again (`undefined`: no move under way)
+  const [moving, setMoving] = useState<string | null | undefined>(undefined);
+  if (moving !== undefined && moving === activeView) setMoving(undefined);
+  const setActiveView = (id: string | null) => {
+    // the dashboard's settings are those of `id` now (a view applied or just saved as new); "No saved view": none, so
+    // the next view in the address (also the same one, going back) is applied anew
+    setAppliedId(id);
+    if (id === activeView) return;
+    const changed = new URLSearchParams(params);
+    if (id === null) changed.delete('view');
+    else changed.set('view', id);
+    setMoving(id);
+    setParams(changed);
+  };
+  const [dialog, setDialog] = useState(false);
+  const labelsBy = useLabelsOf(all);
+  const topicsBy = useTopicsOf(all);
+  // the custom fields of the topic filter: its organization is the one whose topics name it
+  const topicOrg =
+    tickets.topic === '' || tickets.topic === NONE
+      ? null
+      : ([...topicsBy].find(([, topics]) => topics.some((topic) => topic.id === tickets.topic))?.[0] ?? null);
+  const fields = useFieldDefs(topicOrg ?? org, topicOrg === null ? null : tickets.topic);
+  // the name of any field of the user's organizations (field IDs are unique): a filter named above the list may be of a
+  // field outside the topic filter, or set without one (a view's field filter)
+  const fieldNames = useFieldNamesOf(all);
+  // the organizations with a verified log (the others appear once verified); the chosen ones (one or, from a view,
+  // several) when there are some
   const verified = all.filter((id) => logs.has(id));
-  const shown = verified.includes(chosenOrg) ? [chosenOrg] : verified;
+  const picks = chosenOrgs.filter((id) => verified.includes(id));
+  const shown = picks.length === 0 ? verified : picks;
   const places: Place[] =
     userId === null
       ? []
       : shown.flatMap((id) => readableWorkgroups(logs.get(id)!, userId).map((wg) => ({ org: id, wg })));
-  // a workgroup that is no longer readable or shown (rights or the organization changed meanwhile) falls back to all
-  const place = places.find((item) => item.wg === chosen) ?? null;
-  const wgs = place === null ? places.map((item) => item.wg) : [place.wg];
-  const listOrgs = place === null ? shown : [place.org];
-  const key = hubKey(filter, tickets, order);
-  const loaded = useTaskCounts(listOrgs, key, place?.wg ?? null, wgs);
+  // the chosen workgroups still readable and shown (rights or the organization changed meanwhile: else all)
+  const picked = places.filter((item) => chosen.includes(item.wg));
+  const wgs = (picked.length === 0 ? places : picked).map((item) => item.wg);
+  const listOrgs = picked.length === 0 ? shown : [...new Set(picked.map((item) => item.org))];
+  // the table orders by its sort (the hub's order where it has one, else the browser's over the latest activity)
+  const listOrder = mode === 'table' ? ((hubOrder(table.sort) as Order | null) ?? 'activity') : order;
+  const key = hubKey(filter, tickets, listOrder);
+  // the list applies every browser filter as well – the labels and every filter of the table (custom fields, the
+  // ranges of number, creation and last activity), as a view keeps them (ADR-455 section 6); the list
+  // shows them with a button to clear each (`ActiveFilters`)
+  const listFilters = useMemo(
+    () => [...labelFilters(labels), ...table.filters.filter((item) => !HUB_COLUMNS.has(item.column))],
+    [labels, table.filters],
+  );
+  const loaded = useTaskCounts(listOrgs, key, picked, wgs);
+  // the grouping of the list and the table (ADR-455 section 5a)
+  // a field grouping applies only by a single-choice field of the topic filter (a stored view's other one groups nothing)
+  const groupBy = groupingFor(grouping.by, fields);
+  const applied: Grouping = groupBy === grouping.by ? grouping : NO_GROUPING;
+  const groupName = useGroupName(listOrgs, groupBy ?? '', fields, labelsBy);
+  const group: GroupProps | null =
+    groupBy === null
+      ? null
+      : {
+          by: groupBy,
+          collapsed: grouping.collapsed,
+          name: groupName,
+          onToggle: (item) => setGrouping({ ...grouping, collapsed: toggleCollapsed(grouping.collapsed, item) }),
+        };
+  // a saved view's settings applied: its filters, mode, columns, order and grouping (ADR-455 section 6)
+  const applySettings = (view: SavedView) => {
+    const chosenFilters = view.filters;
+    setAppliedId(view.id);
+    setMode(view.mode);
+    // every organization and workgroup of the view (a view may name several)
+    setChosenOrgs(chosenFilters.orgs);
+    setChosen(chosenFilters.workgroups);
+    setFilter(chosenFilters.state === '' ? null : chosenFilters.state);
+    setTickets({
+      overview: chosenFilters.overview,
+      status: chosenFilters.status,
+      urgency: chosenFilters.urgency,
+      assignee: chosenFilters.assignee,
+      topic: chosenFilters.topic,
+      githubOrg: chosenFilters.github_org,
+      githubRepo: chosenFilters.github_repo,
+    });
+    setLabels(chosenFilters.labels);
+    setMine(chosenFilters.mine);
+    // one search: the field above the list, or the title column's header while that column is shown (`search`); a view
+    // of an earlier version may keep it as `title` (the title column's filter then), read as the search
+    setSearch(chosenFilters.search !== '' ? chosenFilters.search : chosenFilters.title);
+    // the list's order: the view's order where the hub has it, else the latest activity
+    setOrder((hubOrder(view.sort) as Order | null) ?? 'activity');
+    setTable({
+      columns: view.columns.length === 0 ? DEFAULT_CONFIG.columns : view.columns,
+      sort: view.sort,
+      widths: view.widths,
+      filters: [...chosenFilters.fields, ...chosenFilters.ranges],
+      titles: view.titles,
+      notUnique: chosenFilters.notUnique,
+    });
+    setGrouping({ by: view.groupBy, collapsed: view.collapsed });
+  };
+  /** A view chosen in the views bar: its settings, and its ID in the address. */
+  const apply = (view: SavedView) => {
+    applySettings(view);
+    setActiveView(view.id);
+  };
+  // the applied view lives in the address (`?view=<id>`): a reload, going back or forward applies it again once the
+  // views are read (state derived during render: the address names a view whose settings are not applied yet)
+  const views = useViews(org, userId);
+  // the view the address names is read by its ref (its whole history), also beyond the bounded pull of the views
+  useEffect(() => {
+    if (activeView !== null) loadView(app.tasks, org, activeView).catch(() => undefined);
+  }, [app, org, activeView]);
+  const pending =
+    moving !== undefined || activeView === null || activeView === appliedId
+      ? null
+      : views.find((item) => item.id === activeView);
+  if (pending !== null && pending !== undefined) applySettings(pending);
   // until the route's log is verified and the user is known (two checks, KOR-32: the merged coverage of Vitest and
   // the browser counts each condition on its own)
   const choose = (next: Situation | null) => {
@@ -136,21 +365,90 @@ export function OverviewScreen() {
     const label = directories.get(id)!.workgroups.get(wg) ?? t('tasks.wg.unnamed');
     return logs.get(id)!.writable(wg) ? label : t('tasks.overview.archived', { name: label });
   };
+  // a workgroup as the dashboard names it: the select above and the workgroup column's header alike
+  const placeName = (item: { readonly org: string; readonly wg: string }) =>
+    several ? `${orgName(item.org)} · ${wgName(item.org, item.wg)}` : wgName(item.org, item.wg);
   const filtered =
     shown.length !== verified.length ||
     filter !== null ||
-    place !== null ||
+    picked.length > 0 ||
     mine ||
     search.trim() !== '' ||
+    labels.length > 0 ||
+    table.filters.length > 0 ||
+    table.notUnique ||
     ticketFiltered(tickets);
   const reset = () => {
-    setChosenOrg('');
+    setChosenOrgs([]);
     setFilter(null);
-    setChosen('');
+    setChosen([]);
     setMine(false);
     setSearch('');
     setTickets(NO_FILTERS);
+    setLabels([]);
+    setTable({ ...table, filters: [], notUnique: false });
   };
+  // the view's `workgroups`: the chosen ones (the select above, or the workgroup column's header in the table)
+  const viewWgs = picked.map((item) => item.wg);
+  // the dashboard as a saved view (ADR-455 section 6) and back: the list keeps its order as the view's order, the table
+  // its sort; the table's filters of custom fields are the view's field filters
+  const current: Omit<ViewBody, 'name' | 'shared'> = {
+    mode,
+    filters: {
+      orgs: picks,
+      workgroups: viewWgs,
+      state: filter ?? '',
+      overview: tickets.overview,
+      status: tickets.status,
+      urgency: tickets.urgency,
+      assignee: tickets.assignee,
+      topic: tickets.topic,
+      github_org: tickets.githubOrg,
+      github_repo: tickets.githubRepo,
+      labels,
+      fields: table.filters.filter((item) => fieldOf(item.column) !== null),
+      ranges: table.filters.filter((item) => RANGE_COLUMNS.has(item.column)),
+      mine,
+      // the one search (above the list, or in the title column's header); `title` is only read, never written
+      search,
+      title: '',
+      notUnique: table.notUnique,
+    },
+    columns: table.columns,
+    // a list order that is no column of the contract (`view_column`: an order by consumption) is not kept: the view
+    // takes the default order, and the views bar says so (`orderKept`)
+    sort: mode === 'table' ? table.sort : isColumn(order) ? { column: order, direction: 'desc' } : null,
+    widths: table.widths,
+    titles: table.titles,
+    // the chosen grouping, also while it does not apply (definitions not loaded yet): saving keeps a stored `group_by`
+    groupBy: grouping.by,
+    collapsed: grouping.collapsed,
+  };
+  const allLabels = [...labelsBy.values()].flat();
+  const labelOptions = allLabels.filter((item) => !item.archived);
+  // the table shows the filters of status, urgency, person, topic, labels and the workgroup in the header of their
+  // shown column: the same filter is not offered twice above it
+  const inHeader: ReadonlySet<string> =
+    mode === 'table'
+      ? new Set(
+          table.columns.flatMap((column) =>
+            HUB_COLUMNS.has(column) || column === 'labels' || column === 'workgroup' || column === 'title'
+              ? [column]
+              : column === 'github_org'
+                ? ['githubOrg']
+                : column === 'github_repo'
+                  ? ['githubRepo']
+                  : [],
+          ),
+        )
+      : NO_COLUMNS;
+  // the columns whose filter the table shows in its header (none in the list)
+  const headerColumns: ReadonlySet<string> = mode === 'table' ? new Set(shownColumns(table, fields)) : NO_COLUMNS;
+  // a shown unique text column carries the box "Only not unique" in its header (`TableView`); else it is named above
+  const uniqueShown = [...headerColumns].some((column) => {
+    const field = fieldOf(column);
+    return field !== null && fields.some((def) => def.id === field && def.unique === true);
+  });
   const writable = writableWorkgroups(state, userId);
   const home = `/o/${encodeURIComponent(org)}`;
   const heading = (
@@ -183,8 +481,32 @@ export function OverviewScreen() {
       </main>
     );
   }
+  const empty = filtered ? (
+    <div className="flex flex-wrap items-center gap-2 text-gray-700">
+      <p>{t('tasks.overview.no-match')}</p>
+      <button type="button" className="min-h-11 underline" onClick={reset} data-testid="tasks.filter.reset">
+        {t('tasks.filter.reset')}
+      </button>
+    </div>
+  ) : (
+    <div className="flex flex-col items-start gap-2 text-gray-700">
+      <p>{t('tasks.overview.empty')}</p>
+      <p>{t('tasks.overview.how')}</p>
+      <Link
+        className="flex min-h-11 items-center rounded bg-blue-700 px-4 text-white"
+        to={home}
+        data-testid="tasks.overview.create"
+      >
+        {t('tasks.overview.create')}
+      </Link>
+    </div>
+  );
   return (
-    <main className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4" data-testid="tasks.overview">
+    <main
+      className={`mx-auto flex w-full ${mode === 'table' ? 'max-w-6xl' : 'max-w-3xl'} min-w-0 flex-col gap-4 p-4`}
+      data-testid="tasks.overview"
+      data-mode={mode}
+    >
       {heading}
       <TaskCounters
         loaded={loaded}
@@ -198,20 +520,23 @@ export function OverviewScreen() {
       <CaptureForm org={org} wgs={writable} name={(wg) => wgName(org, wg)} />
       <div className="flex flex-wrap items-end gap-x-4 gap-y-2" data-testid="tasks.filters">
         <SituationFilter value={null} onChange={choose} />
-        <div className="flex w-full flex-col gap-1 sm:w-auto">
-          <label htmlFor={searchId} className="text-sm">
-            {t('tasks.search.label')}
-          </label>
-          <input
-            id={searchId}
-            type="search"
-            className="min-h-11 rounded border border-gray-300 px-2"
-            value={search}
-            placeholder={t('tasks.search.placeholder')}
-            onChange={(event) => setSearch(event.target.value)}
-            data-testid="tasks.search"
-          />
-        </div>
+        {/* the search (a view's `search`); while the table shows the title column, its header is this search */}
+        {!inHeader.has('title') && (
+          <div className="flex w-full flex-col gap-1 sm:w-auto">
+            <label htmlFor={searchId} className="text-sm">
+              {t('tasks.search.label')}
+            </label>
+            <input
+              id={searchId}
+              type="search"
+              className="min-h-11 rounded border border-gray-300 px-2"
+              value={search}
+              placeholder={t('tasks.search.placeholder')}
+              onChange={(event) => setSearch(event.target.value)}
+              data-testid="tasks.search"
+            />
+          </div>
+        )}
         <StateFilter value={filter} onChange={setFilter} />
         {several && (
           <div className={FIELD}>
@@ -221,11 +546,16 @@ export function OverviewScreen() {
             <select
               id={orgId}
               className={SELECT}
-              value={shown.length === 1 ? shown[0] : ''}
-              onChange={(event) => setChosenOrg(event.target.value)}
+              value={picks.length > 1 ? SEVERAL : shown.length === 1 ? shown[0] : ''}
+              onChange={(event) => setChosenOrgs(event.target.value === '' ? [] : [event.target.value])}
               data-testid="tasks.filter.org"
             >
               <option value="">{t('tasks.filter.org.all')}</option>
+              {picks.length > 1 && (
+                <option value={SEVERAL} disabled>
+                  {t('ticketing.table.chosen', { count: picks.length })}
+                </option>
+              )}
               {verified.map((id) => (
                 <option key={id} value={id}>
                   {orgName(id)}
@@ -234,25 +564,33 @@ export function OverviewScreen() {
             </select>
           </div>
         )}
-        <div className={FIELD}>
-          <label htmlFor={wgId} className="text-sm">
-            {t('tasks.filter.wg')}
-          </label>
-          <select
-            id={wgId}
-            className={SELECT}
-            value={place?.wg ?? ''}
-            onChange={(event) => setChosen(event.target.value)}
-            data-testid="tasks.filter.wg"
-          >
-            <option value="">{t('tasks.filter.wg.all')}</option>
-            {places.map((item) => (
-              <option key={item.wg} value={item.wg}>
-                {several ? `${orgName(item.org)} · ${wgName(item.org, item.wg)}` : wgName(item.org, item.wg)}
-              </option>
-            ))}
-          </select>
-        </div>
+        {/* the chosen workgroups: here, or in the workgroup column's header while the table shows it (one control) */}
+        {!inHeader.has('workgroup') && (
+          <div className={FIELD}>
+            <label htmlFor={wgId} className="text-sm">
+              {t('tasks.filter.wg')}
+            </label>
+            <select
+              id={wgId}
+              className={SELECT}
+              value={picked.length > 1 ? SEVERAL : (picked[0]?.wg ?? '')}
+              onChange={(event) => setChosen(event.target.value === '' ? [] : [event.target.value])}
+              data-testid="tasks.filter.wg"
+            >
+              <option value="">{t('tasks.filter.wg.all')}</option>
+              {picked.length > 1 && (
+                <option value={SEVERAL} disabled>
+                  {t('ticketing.table.chosen', { count: picked.length })}
+                </option>
+              )}
+              {places.map((item) => (
+                <option key={item.wg} value={item.wg}>
+                  {placeName(item)}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
         <label className="flex min-h-11 items-center gap-2 text-sm">
           <input
             type="checkbox"
@@ -263,60 +601,148 @@ export function OverviewScreen() {
           />
           {t('tasks.filter.mine')}
         </label>
-        <div className={FIELD}>
-          <label htmlFor={orderId} className="text-sm">
-            {t('tasks.order.label')}
-          </label>
-          <select
-            id={orderId}
-            className={SELECT}
-            value={order}
-            onChange={(event) => setOrder(event.target.value as Order)}
-            data-testid="tasks.order"
-          >
-            {ORDERS.map((value) => (
-              <option key={value} value={value}>
-                {t(`tasks.order.${value}`)}
-              </option>
-            ))}
-          </select>
-        </div>
+        {mode === 'list' && (
+          <div className={FIELD}>
+            <label htmlFor={orderId} className="text-sm">
+              {t('tasks.order.label')}
+            </label>
+            <select
+              id={orderId}
+              className={SELECT}
+              value={order}
+              onChange={(event) => setOrder(event.target.value as Order)}
+              data-testid="tasks.order"
+            >
+              {ORDERS.map((value) => (
+                <option key={value} value={value}>
+                  {t(`tasks.order.${value}`)}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+        {(labelOptions.length > 0 || labels.length > 0) && !inHeader.has('labels') && (
+          <div className={FIELD}>
+            <span className="text-sm">{t('ticketing.labels.filter')}</span>
+            {/* every chosen label (the table's labels column chooses the same), bounded by its picker (ADR-086) */}
+            <LabelFilter
+              label={t('ticketing.labels.filter')}
+              labels={allLabels}
+              values={labels}
+              onChange={setLabels}
+              testId="tasks.filter.label"
+            />
+          </div>
+        )}
       </div>
-      <TicketFilters org={org} orgs={listOrgs} values={tickets} onChange={setTickets} />
-      <TaskTable
+      <TicketFilters
         org={org}
         orgs={listOrgs}
-        listId="tasks.overview"
-        wgs={wgs}
-        state={key}
-        mine={mine ? userId : null}
-        search={search}
-        githubOrg={tickets.githubOrg}
-        githubRepo={tickets.githubRepo}
-        showWorkgroup
-        empty={
-          filtered ? (
-            <div className="flex flex-wrap items-center gap-2 text-gray-700">
-              <p>{t('tasks.overview.no-match')}</p>
-              <button type="button" className="min-h-11 underline" onClick={reset} data-testid="tasks.filter.reset">
-                {t('tasks.filter.reset')}
-              </button>
-            </div>
-          ) : (
-            <div className="flex flex-col items-start gap-2 text-gray-700">
-              <p>{t('tasks.overview.empty')}</p>
-              <p>{t('tasks.overview.how')}</p>
-              <Link
-                className="flex min-h-11 items-center rounded bg-blue-700 px-4 text-white"
-                to={home}
-                data-testid="tasks.overview.create"
-              >
-                {t('tasks.overview.create')}
-              </Link>
-            </div>
-          )
-        }
+        values={tickets}
+        onChange={setTickets}
+        hidden={inHeader as ReadonlySet<HiddenFilter>}
       />
+      <div className="flex flex-wrap items-end gap-x-4 gap-y-2" data-testid="tasks.views">
+        <ViewSwitch value={mode} onChange={setMode} />
+        <GroupControl value={applied} onChange={setGrouping} fields={fields} />
+        <ViewsBar
+          org={org}
+          userId={userId}
+          current={current}
+          active={activeView}
+          onApply={apply}
+          onActive={setActiveView}
+          orderKept={mode === 'table' || isColumn(order)}
+        />
+        {!dialog && (
+          <button
+            type="button"
+            className="min-h-11 rounded border border-gray-300 px-3 text-sm"
+            onClick={() => setDialog(true)}
+            data-testid="tasks.labels.manage"
+          >
+            {t('ticketing.labels.manage')}
+          </button>
+        )}
+      </div>
+      {dialog && <LabelsDialog org={org} onClose={() => setDialog(false)} />}
+      {/* the list shows every browser filter here; the table those of a column it does not show (hidden, or a field of
+          another topic), which apply all the same */}
+      <ActiveFilters
+        filters={table.filters.filter((item) => !HUB_COLUMNS.has(item.column) && !headerColumns.has(item.column))}
+        name={(column) => {
+          const field = fieldOf(column);
+          if (field === null) return t(`ticketing.column.${column}`);
+          return fieldNames.get(field) ?? t('ticketing.field.unknown');
+        }}
+        onClear={(filter) => setTable({ ...table, filters: table.filters.filter((item) => item !== filter) })}
+        onClearNotUnique={table.notUnique && !uniqueShown ? () => setTable({ ...table, notUnique: false }) : null}
+      />
+      {mode === 'list' ? (
+        <TaskTable
+          org={org}
+          orgs={listOrgs}
+          listId="tasks.overview"
+          wgs={wgs}
+          state={key}
+          mine={mine ? userId : null}
+          search={search}
+          githubOrg={tickets.githubOrg}
+          githubRepo={tickets.githubRepo}
+          columns={listFilters}
+          notUnique={table.notUnique}
+          showWorkgroup
+          group={group}
+          empty={empty}
+        />
+      ) : (
+        <TableView
+          org={org}
+          orgs={listOrgs}
+          wgs={wgs}
+          listKey={key}
+          mine={mine ? userId : null}
+          search={search}
+          onSearch={setSearch}
+          workgroupFilter={viewWgs}
+          onWorkgroupFilter={setChosen}
+          workgroupOptions={places.map((item) => ({ id: item.wg, label: placeName(item) }))}
+          githubOrg={tickets.githubOrg}
+          githubRepo={tickets.githubRepo}
+          labelFilter={labels}
+          onLabelFilter={setLabels}
+          config={table}
+          onConfig={setTable}
+          tickets={tickets}
+          onTickets={setTickets}
+          fields={fields}
+          labels={labelsBy}
+          group={group}
+          empty={empty}
+        />
+      )}
     </main>
+  );
+}
+
+/** The view switch of the dashboard: the list (the default) or the table (ADR-455 section 5). */
+export function ViewSwitch({
+  value,
+  onChange,
+}: {
+  readonly value: ViewMode;
+  readonly onChange: (mode: ViewMode) => void;
+}) {
+  const { t } = useI18n();
+  // the one switch of the app between views (`ToggleGroup`, as the start page's "By situation | By person")
+  return (
+    <ToggleGroup
+      value={value}
+      values={VIEW_MODES}
+      label={t('ticketing.mode.label')}
+      text={(mode) => t(`ticketing.mode.${mode}`)}
+      onChange={onChange}
+      testId="tasks.mode"
+    />
   );
 }
