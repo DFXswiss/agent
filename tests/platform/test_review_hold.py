@@ -373,6 +373,13 @@ def test_the_release_re_runs_the_held_runs_of_the_reviewed_head() -> None:
     assert github.posts == [f"/repos/{REPO}/actions/runs/2/rerun", f"/repos/{REPO}/actions/runs/3/rerun"]
 
 
+def test_a_run_whose_gate_never_ran_because_its_checkout_failed_is_held_too() -> None:
+    github = released([run(2, TEST)])
+    held_jobs(github, 2, "skipped")
+    github.set(f"/repos/{REPO}/actions/runs/2/rerun", 201, {})
+    assert hold.release_pull(github.api(), hold.CONFIG, repo=REPO, number=NUMBER) == ["rerun:2"]
+
+
 def test_the_release_leaves_a_run_whose_gate_passed() -> None:
     github = released([run(2, TEST), run(3, STATIC)])
     held_jobs(github, 2, "success")
@@ -800,13 +807,16 @@ def test_the_release_job_starts_only_for_what_can_release(
 _EXPR = re.compile(r"needs\.([A-Za-z0-9_-]+)\.result")
 
 
-def evaluate(expression: str, *, event_name: str, needs: Mapping[str, str]) -> bool:
+def evaluate(
+    expression: str, *, event_name: str, needs: Mapping[str, str], inputs: Mapping[str, bool] | None = None
+) -> bool:
     text = expression.strip()
     if text.startswith("${{") and text.endswith("}}"):
         text = text[3:-2].strip()
     text = text.replace("!cancelled()", "True").replace("always()", "True")
     text = text.replace("github.event_name", repr(event_name))
     text = _EXPR.sub(lambda match: repr(needs[match.group(1)]), text)
+    text = re.sub(r"inputs\.([A-Za-z0-9_-]+)", lambda match: repr(bool((inputs or {}).get(match.group(1)))), text)
     text = text.replace("&&", " and ").replace("||", " or ")
     assert re.fullmatch(r"[\sA-Za-z0-9_'=!()-]*", text), expression
     assert "!" not in text.replace("!=", ""), expression
@@ -814,9 +824,10 @@ def evaluate(expression: str, *, event_name: str, needs: Mapping[str, str]) -> b
     return result
 
 
-def play(path: str, *, event_name: str, review_1: str) -> dict[str, str]:
+def play(path: str, *, event_name: str, review_1: str, inputs: Mapping[str, bool] | None = None) -> dict[str, str]:
     """The conclusion of every job of one run. `review_1` is what the step `review 1` ends with; every other step
-    passes, except a step whose script is `exit 1`."""
+    passes, except a step whose script is `exit 1`. A job that calls a reusable workflow of this repository ends as the
+    jobs of that workflow do, played with the job's `with` as its inputs."""
     jobs_ = workflow(path)["jobs"]
     results: dict[str, str] = {}
     pending = list(jobs_)
@@ -829,15 +840,23 @@ def play(path: str, *, event_name: str, review_1: str) -> dict[str, str]:
         runs = (
             all(r == "success" for r in needs.values())
             if condition is None
-            else evaluate(condition, event_name=event_name, needs=needs)
+            else evaluate(condition, event_name=event_name, needs=needs, inputs=inputs)
         )
         if not runs:
             results[name] = "skipped"
             continue
+        if "uses" in job:
+            called = {
+                key: evaluate(str(value), event_name=event_name, needs=needs, inputs=inputs)
+                for key, value in (job.get("with") or {}).items()
+            }
+            inner = play(job["uses"].removeprefix("./"), event_name=event_name, review_1=review_1, inputs=called)
+            results[name] = "failure" if "failure" in inner.values() else "success"
+            continue
         status = "success"
         for step in job.get("steps", []):
             if "if" in step:
-                if not evaluate(step["if"], event_name=event_name, needs=needs):
+                if not evaluate(step["if"], event_name=event_name, needs=needs, inputs=inputs):
                     continue
             elif status != "success":
                 continue
@@ -861,10 +880,35 @@ DECIDING = {TEST: "pytest", STATIC: "static", WEB: "web", RUNNER: "combine"}
 @pytest.mark.parametrize("path", hold.CONFIG.workflows)
 def test_a_held_run_never_looks_green(path: str) -> None:
     held = play(path, event_name="pull_request", review_1="failure")
-    assert set(held.values()) <= {"failure", "skipped"}, held
     assert held[DECIDING[path]] == "failure"
-    # no job behind the gate ran: only the gate and the deciding job, which fails at once, take a runner
-    assert {name for name, result in held.items() if result != "skipped"} <= {"review-1", DECIDING[path]}
+    for name, job in workflow(path)["jobs"].items():
+        # a check that carries a job's own name fails; only a matrix job, whose check keeps the unexpanded name of the
+        # matrix while it never starts, is skipped
+        expected = "skipped" if (job.get("strategy") or {}).get("matrix") else "failure"
+        assert held[name] == expected, (path, name)
+
+
+def first_step_that_runs(path: str, job: str, *, review_1_result: str) -> str:
+    """The step a job of a held run executes first (the held guard steps carry an `if`)."""
+    for step in workflow(path)["jobs"][job].get("steps", []):
+        condition = step.get("if")
+        needs = {"review-1": review_1_result, "shard": "skipped", "runner": "skipped", "guest-linux": "failure"}
+        if condition is None or evaluate(condition, event_name="pull_request", needs=needs, inputs={"held": True}):
+            return str(step.get("name") or step.get("uses") or step.get("run"))
+    return ""
+
+
+@pytest.mark.parametrize(
+    ("path", "job"),
+    [
+        (TEST, "timing"),
+        (TEST, "pytest"),
+        (RUNNER, "combine"),
+        (".github/workflows/platform-guest-linux.yml", "guest-linux"),
+    ],
+)
+def test_a_held_job_fails_before_it_checks_out_or_installs_anything(path: str, job: str) -> None:
+    assert first_step_that_runs(path, job, review_1_result="failure") == "The run is not held for Review 1"
 
 
 @pytest.mark.parametrize("path", hold.CONFIG.workflows)

@@ -126,8 +126,12 @@ jobs:
           if-no-files-found: error
 
   guest-linux:
+    # held: it fails at once instead of being skipped (ADR-692)
     needs: review-1
+    if: ${{ !cancelled() }}
     uses: ./.github/workflows/platform-guest-linux.yml
+    with:
+      held: ${{ needs.review-1.result != 'success' }}
 
   combine:
     # runs also when a job before it did not pass, and then fails: a held or failed run never leaves it skipped

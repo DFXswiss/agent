@@ -126,7 +126,10 @@ jobs:
 
   timing:
     # wall-clock bounds run without coverage tracing, which slows the measured code
+    # A run held for Review 1 (ADR-692) still starts this job, which then fails at once: a check of this name is never
+    # skipped while the tests did not run.
     needs: review-1
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 7
     services:
@@ -147,6 +150,11 @@ jobs:
     env:
       AGENT_TEST_PG: host=127.0.0.1 port=5432 user=agent dbname=postgres
     steps:
+      - name: The run is not held for Review 1
+        if: needs.review-1.result != 'success'
+        run: |
+          echo "::error title=review 1::waiting for the defect-free Review 1 comment of this head (job review 1)"
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -160,15 +168,15 @@ jobs:
 
   pytest:
     # the check the pull-request lifecycle requires (.github/pr-guard.json): every shard and the coverage floor
-    # A run held for Review 1 (ADR-692) skips the shards and the timing tests behind the job `review 1`; this job still
-    # runs then and fails, so the required check is never skipped.
+    # A run held for Review 1 (ADR-692) skips the shards behind the job `review 1` and fails `timing` at once; this job
+    # still runs then and fails, so the required check is never skipped.
     needs: [shard, timing]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
       - name: The run is not held for Review 1
-        if: needs.shard.result == 'skipped' && needs.timing.result == 'skipped'
+        if: needs.shard.result == 'skipped'
         run: |
           echo "::error title=review 1::waiting for the defect-free Review 1 comment of this head (job review 1)"
           exit 1

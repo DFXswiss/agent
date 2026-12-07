@@ -12,12 +12,12 @@ the pull request's author, counted by the guard, that names exactly the head - a
   token. It passes when `CONFIG` of the default branch is off, for the release pull request (`develop` -> `main` from
   this repository itself), while the release workflow is not active (then nothing would start a held run again) and
   once the comment of exactly the event's head exists; otherwise it fails with `HELD`, and the jobs behind it do not
-  run. A failed step is never green: the guard's lifecycle refuses it, and the job that decides each held workflow
-  (`pytest`, `combine`, `static`, `web`) fails with it instead of being skipped.
+  run. A failed step is never green: the guard's lifecycle refuses it, and every job of a held workflow that is not a
+  matrix (`pytest`, `timing`, `combine`, `guest-linux`, `static`, `web`) fails with it instead of being skipped.
 - **release** (`python3 -P scripts/review_hold.py release`): the release workflow (`platform-review-hold.yml`), which
   runs from the default branch with a token that may re-run workflows, on every review comment, on the completion of a
   held run and twice an hour. Once the comment of a pull request's current head exists, it re-runs the newest
-  completed run of each held workflow for that head whose step `review 1` failed or was cancelled. A re-run keeps the
+  completed run of each held workflow for that head whose step `review 1` did not pass. A re-run keeps the
   `pull_request` event, its head, its read-only token and the privileges of the actor who started it, so a fork's code
   never runs with more.
 
@@ -66,6 +66,9 @@ SWEEP_PULLS = 20
 _REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 _HELD_CONCLUSIONS = ("cancelled", "failure")
+_HELD_STEP = frozenset({"cancelled", "failure", "skipped"})
+"""How the step `review 1` of a held pull request run ends: failed, cancelled, or skipped when the checkout of the
+default branch before it failed (on a pull request nothing else skips it)."""
 
 
 class HoldError(Exception):
@@ -211,12 +214,12 @@ def _runs(api: Any, repo: str, query: str) -> list[Mapping[str, Any]]:
 
 
 def _held(api: Any, repo: str, run_id: int) -> bool:
-    """Whether the latest attempt of the run has a job whose step `review 1` failed or was cancelled."""
+    """Whether the latest attempt of the run has a job whose step `review 1` failed, was cancelled or was skipped."""
     data = _object(api.get_json(f"/repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100"), "job list")
     for job in _list(data.get("jobs"), "jobs"):
         for item in _list(_object(job, "job").get("steps") or [], "steps"):
             step = _object(item, "step")
-            if step.get("name") == STEP and step.get("conclusion") in _HELD_CONCLUSIONS:
+            if step.get("name") == STEP and step.get("conclusion") in _HELD_STEP:
                 return True
     return False
 

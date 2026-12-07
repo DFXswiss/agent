@@ -69,15 +69,16 @@ Otherwise it fails with `waiting for the defect-free Review 1 comment of this he
 ### 3. What a held head shows
 
 A completed GitHub job cannot be "pending" without a deployment environment (a repository setting) or a runner that
-waits; a held run therefore **fails**, the strictest state: the job `review 1` fails, the jobs behind it are skipped,
-and the job that decides each workflow fails instead of being skipped:
+waits; a held run therefore **fails**, the strictest state: the job `review 1` fails, the matrix jobs behind it are
+skipped, and every other job runs and fails at its first step, before it checks out or installs anything, so no check
+that carries a job's own name is ever skipped:
 
 | Workflow | Deciding job | Held head | Other jobs |
 | --- | --- | --- | --- |
-| `test` | `pytest` (required by `.github/pr-guard.json`) | failure: it runs `always()` and fails when shards and timing were skipped | `review 1` failure; shards and `timing` skipped |
+| `test` | `pytest` (required by `.github/pr-guard.json`) | failure: it runs `always()` and fails when the shards were skipped | `review 1` failure; `timing` failure (runs unless cancelled, fails at once); shards skipped |
 | `platform-static` | `static` | failure: the step `review 1` is its first step | - |
 | `platform-web` | `web` | failure: the step `review 1` is its first step | - |
-| `platform-runner` | `combine` | failure: it runs unless cancelled and fails when a job it needs did not pass | `review 1` failure; shards and `guest-linux` skipped |
+| `platform-runner` | `combine` | failure: it runs unless cancelled and fails when a job it needs did not pass | `review 1` failure; `guest-linux` failure (called with `held`, fails at once); shards skipped |
 
 The guard's lifecycle (`pr_lifecycle.ci_state`) then reports `CI not green: .github/workflows/test.yml (failure)`,
 `Required CI check not green: .github/workflows/test.yml / pytest` and every failed check: no Ready, no merge signal.
@@ -98,7 +99,8 @@ of a held workflow on `pull_request`, the open pull requests of its head branch 
 for the schedule (twice an hour) and a dispatch of all open pull requests, those whose current head has a failed or
 cancelled held run among the newest 100 of each. For each it checks the comment of the **current** head as the gate
 does, then re-runs (`POST /actions/runs/{id}/rerun`) the newest completed run of each held workflow for that head and
-head repository whose step `review 1` failed or was cancelled. A run still going is left to its completion, which
+head repository whose step `review 1` did not pass (failed, cancelled, or skipped because the checkout of the default
+branch before it failed; on a pull request nothing else skips it). A run still going is left to its completion, which
 starts the release again; a run whose gate passed is never re-run (failed tests stay failed); a run at its third
 attempt is left failed, so a gate that keeps failing cannot loop. When GitHub refuses a re-run because another release
 (the comment and a run's completion can come together) already started the run again, that is no error. The
@@ -117,7 +119,8 @@ repository's hourly token quota with the guard.
   fails until a Review 1 comment of the new head exists (also when only markdown changed, ADR-655 section 1).
 - **Fork pull request whose runs GitHub holds for approval**: unchanged; the guard (when enabled) or a maintainer
   approves the held runs, the guard only after the review rule passed (`workflow_approval.py`), so the gate finds the
-  comment and passes at once.
+  comment and passes at once. A maintainer who approves before Review 1 gets a held run; whether GitHub asks for an
+  approval again when the release re-runs it is not verified (the guard approves only first attempts).
 - **Fork pull request whose runs start at once**: as the same-repository case; the re-run keeps the fork's
   unprivileged `pull_request` run.
 
