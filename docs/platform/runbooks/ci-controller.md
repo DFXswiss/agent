@@ -253,6 +253,34 @@ below `/var/agent-ci`) is not in the record: once `sudo launchctl print system/s
 running from `<env>`, remove it by hand. Root never runs an interpreter below `/var/agent-ci`, which the controller's
 account owns.
 
+### The page of a head's checks (ADR-691)
+
+Every check of a head the controller accepts is reported on agent.dfx.swiss: the task's tab **CI** lists the heads
+(runs) of its pull requests, and `<task_url>?tab=ci&run=<run>` shows one head alone - per check of `.agent/ci.json`
+its name, state ("Waiting for Review 1", queued, running, passed, failed, timed out, cancelled, error, superseded),
+start, duration, exit code and test counts, and "Open log" once it ended. The log comes only after the end; there is
+no live log. Who may read the task reads the page; nobody else.
+
+- **Deploy order: the hub before the runners**, as for every contract change. A runner of this version against an older
+  hub has each report refused (`runner.sync item_rejected ... item_kind=event error=kind_not_allowed` and the alert
+  `outbox_item_rejected`); the checks and the commit statuses go on unchanged. An older runner next to a newer
+  controller answers `report` with `unknown_op`: the controller logs `ci.report_unsupported` once and reports nothing
+  until it restarts, everything else goes on.
+- **Verify:** for an accepted head the runner's log shows `runner.ci reported run=<run> state=held` (or `queued`), then
+  `state=running` and the final state per check, each followed by an outbox push; the task's tab **CI** shows the head
+  within a few seconds. An ended check with output shows "Open log".
+- **No log on the page:** the runner's log shows `runner.ci capture_failed check_id=<id>` (the log could not be
+  stored) or the hub refused the upload; the state, duration and exit code are still shown.
+- **Refused by the hub** (`author_not_writer` for `item_kind=event`): the device writes checks only for a session
+  that runs on it or that registered its pull request's link at the hub (the same binding as the check's log, CI-02),
+  and only into a run it wrote first. A pull request of a release rule is attributed to the repository's fixed task:
+  its main session must run on this device or have registered a link, or its page stays empty.
+- **After a restart of the controller** a head it follows again is a new run; the tab lists the newest run of each
+  head by this device, and the address of an older run says it was replaced and links to the newest.
+- **The aggregated status** `agent/ci` (one status per head, when that is deployed) links to the head's page; the
+  controller computes the address with `CiConfig.page` (`page_of`). Without `task_url` in the configuration there is
+  no link.
+
 ## 7. Verify
 
 - `sudo launchctl print system/swiss.dfx.agent-ci` shows `state = running`.

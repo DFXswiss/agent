@@ -103,7 +103,7 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
     # became of the pull requests of a task; E-50: a platform device joins every organization by itself; ADR-470: the
     # platform key; ADR-478: the personal rules of a workgroup; ADR-544: the device's end of a terminal tunnel; CI-02:
     # one pull-request link of an assigned workgroup for the CI controller; ADR-631: the handover of a CI check to a
-    # device with room)
+    # device with room; ADR-650: every operation that touched a pull request)
     owners = (
         "KOR-33",
         "KOR-44",
@@ -121,6 +121,7 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
         "ADR-544",
         "CI-02",
         "ADR-631",
+        "ADR-650",
     )
     later = {e["path"] for e in index["endpoints"] if e["owner"] in owners}
     assert {e["path"] for e in rows} | later >= {
@@ -204,8 +205,9 @@ def test_event_kinds_table(contracts: Contracts) -> None:
         assert row["max_ct_bytes"] == limits.get(row["kind"], limits["default_ct_bytes"]), row
         # devices pull every kind but the watched kinds and the admin-given names (ADR-073: the sessions name members
         # from their own profiles; 13-work-vm.md section 13.6: the watched kinds)
-        # support.info: ADR-096; topic.profile: ADR-107 (sessions need no topic names)
-        not_pulled = {"browser.action", "member.name", "support.info", "topic.profile"}
+        # support.info: ADR-096; topic.profile: ADR-107 (sessions need no topic names); ci.check: ADR-691 (the CI page
+        # of the web reads it, no device)
+        not_pulled = {"browser.action", "member.name", "support.info", "topic.profile", "ci.check"}
         assert row["device_pull"] is (row["kind"] not in not_pulled), row
         assert row["body"] == f"events/{row['kind']}.json"
         assert row["body"] in contracts.schemas
