@@ -1365,6 +1365,13 @@ remote control of the fixed task's browser session.
 „Actions müssen vollständig über agent laufen, zwingend! kein Github!!!“ (§13). GitHub keeps the code and the pull
 requests; no workflow runs there. The platform checks, reports and deploys itself.
 
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §2 (rule [E-62](../KONZEPT.md#e-62), step P4): the
+> private key of the GitHub App "agent CI", the installation tokens and every GitHub call of this section (open pull
+> requests, definitions, head tarballs, statuses, release pull requests) move to the central executor; the controller
+> on the pool device runs the CI VMs with the jobs, definitions and archives it receives as data and reports the
+> results back. The key file `app.pem` leaves the pool device with the strip (P6). This section and §17 describe the
+> state built today.
+
 ### 18.1 Flow (built in R2)
 Two processes on a pool device as in §17.1 (D-3 (b)): the controller `agent-ci` under its own account and the CI area
 of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, no webhook, nothing under
@@ -1612,6 +1619,12 @@ statuses keep their contexts - `agent/ci` (the aggregate) and/or `agent/<name>` 
 | R6 | Own pull request, only after R3 to R5 hold: remove `.github/workflows/` (legacy files, R-P.2: an exception with its own review) and switch Actions off per repository | Actions on again |
 
 ### 18.6 Pull requests of every pool device (decided 2026-12-05)
+
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), step P7): a
+> runner device of the platform no longer holds the workgroup key, so the CI area cannot open the links nor write
+> `ci.check` events with it; who does that from P7 is open decision D-538-3 (recommendation: the central executor).
+> This section describes the state built today.
+
 Ordered by the owner: a pull request a platform session created gets its `agent/<name>` statuses whichever pool device
 created it and posted its Review 1 comment. Before, both lookups of the controller's runner read only that device's
 `runner.operation`, so a pull request of another device was refused (`pull_request_not_from_agent`) or held for ever.
