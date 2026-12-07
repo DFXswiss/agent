@@ -10,7 +10,8 @@
 // - `setTaskPlacement`: `PUT /v1/tasks/{task}/placement` – "Choose automatically" of a task that waits for its chosen
 //   device (`placement_full`, `placement_offline`); the answered task row enters the `tasks` slice.
 // - `applyAutomatic`: after sending, "Automatic" over a workgroup default becomes the created task's choice.
-// - `PLACEMENT_REASONS`: the waiting reasons of a task with a chosen device that offer "Choose automatically".
+// Which waiting task offers "Choose automatically" the hub says on the task row (`waiting_action`, contracts/changes/
+// ATTENTION-STATE.md); the client derives it from no reason.
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { isTaskRow, putTasks, type SessionRow, type TaskRow } from '../store/slices/tasks';
@@ -180,14 +181,3 @@ export function validChoice(devices: readonly WorkgroupDevice[], wanted: Placeme
 /** Both placements name the same device and VM (or both are automatic). */
 export const samePlacement = (a: Placement | null, b: Placement | null): boolean =>
   a?.device_id === b?.device_id && (a?.vm_id ?? null) === (b?.vm_id ?? null);
-
-/** The reasons that offer "Choose automatically" (a chosen device is full or offline). */
-export const PLACEMENT_REASONS: ReadonlySet<string> = new Set(['placement_full', 'placement_offline']);
-
-/**
- * Whether a waiting reason of `task` offers "Choose automatically": its chosen device is full or offline, or it failed
- * (`device_failed`: a task pinned to the failed device waits for it, ADR-087 section 3; an unpinned one moves by
- * itself).
- */
-export const offersAutomatic = (task: TaskRow, reason: string): boolean =>
-  PLACEMENT_REASONS.has(reason) || (reason === 'device_failed' && placementOf(task.placement) !== null);

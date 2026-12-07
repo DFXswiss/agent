@@ -14,7 +14,8 @@ nothing to work on, answered or exhausted - so a turn end is counted and answere
 daemon. A check that is not final - GitHub cannot say yet, or the answer of a counted case could not be handed over -
 is repeated in the next tick; a counted case only retries the hand-over and reads nothing from GitHub again. A
 session whose last check is final, confirmed by a second check, and that started no turn since (`settled`,
-`TURN_START`) costs one query per tick: its drafts are not read again.
+`TURN_START`) costs one transaction of four reads per tick (the session, its row, its turn start and whether it is
+settled): its drafts are not read again.
 
 **Detection** - structured signals first, the session's text only as narrow as possible:
 

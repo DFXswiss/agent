@@ -1698,16 +1698,18 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   order“ zuliess. Steht neben [E-54](#e-54): dort geht es darum, wo die Tests eines öffentlichen Repositories laufen,
   hier darum, wann die ganze Testsuite eines Pull Requests läuft.
 - **Umsetzung:** gebaut – [ADR-655](adr/655-full-suite-after-review-1.md): Grund des Guards, Halt von
-  `agent a38 run` und `agent a38 job` in `workvm_exec` und `test.run`, Halt der CI-Prüfungen eines Heads.
+  `agent a38 run` und `agent a38 job` in `workvm_exec` und `test.run`, Halt der CI-Prüfungen eines Heads;
+  [ADR-692](adr/692-pull-request-ci-of-this-repository-after-review-1.md): Halt der GitHub-Actions-Prüfungen der Pull
+  Requests dieses Repositories.
 - **Ausnahme seit 2026-12-06** (Anordnung des Owners, sinngemäss: „Ich möchte, dass dort CI wieder läuft“, zum
   Release-Pull-Request eines konfigurierten Repositories; Erweiterung von D-12,
   [spec 16 §18.2](spec/16-ci-runners.md#182-release-develop--main)): die CI-Prüfungen des Release-Pull-Requests einer
   Release-Regel des Repositories (zum Beispiel `develop` → `main` aus dem eigenen Branch des Repositories, nie ein
   Fork) werden nicht bis zum Review 1 angehalten; jeder seiner Commits wurde in seinem eigenen Pull Request geprüft.
 
-<a id="e-58"></a>
+<a id="e-59"></a>
 
-### E-58 – GitHub nur mit einer Identität der Aufgabe oder ihres Eigentümers
+### E-59 – GitHub nur mit einer Identität der Aufgabe oder ihres Eigentümers
 
 - **Datum:** 2026-12-04
 - **Regel:** Ein GitHub-Schritt einer Session nutzt nur eine GitHub-Identität ihrer Aufgabe oder des Eigentümers der
@@ -1796,7 +1798,7 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 - **A15 – Gemeinsame Sessions:** Jede Anweisung trägt den verifizierten Menschen, der sie gegeben hat, und ihre
   Folgen gehören ihm: Jede Operation daraus nennt ihn im Audit („ausgelöst durch“), der Verbrauch wird weiter der
   Organization belastet ([Idee 36](#k-idee-36), [Idee 37](#k-idee-37)). Mit welcher GitHub-Identität ein Schritt
-  handelt, regelt seit dem 2026-12-04 [E-58](#e-58) ([§9 Punkt 3](#k-9-b3)).
+  handelt, regelt seit dem 2026-12-04 [E-59](#e-59) ([§9 Punkt 3](#k-9-b3)).
 <a id="a-16"></a>
 - **A16 – Mittelbare Ausführung:** Workflow-Dateien im Ziel-Repository werden nicht gesperrt; ein Workflow läuft mit
   den Rechten, die der verbundene GitHub-Account dort hat ([E-08](#e-08), [E-11](#e-11), [§9 Punkt 5](#k-9-b5)).

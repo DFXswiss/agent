@@ -568,7 +568,8 @@
         "test.run",
         "browser.action",
         "browser.state",
-        "mac.state"
+        "mac.state",
+        "ci.check"
       ]
     },
     "rules_text": {
@@ -1041,7 +1042,8 @@
             "test.run",
             "browser.action",
             "browser.state",
-            "mac.state"
+            "mac.state",
+            "ci.check"
           ]
         },
         "ref": {

@@ -94,7 +94,9 @@ and the slug.
 
 The agent tool is the only way to register it: the web's company accounts screen shows the command and this guide but
 connects nothing, and a person's token is never a company account - `github connect --org` without `--app-id` stores
-only the operator's account and refuses any other token (`github_app_refused`, reason `token_company`).
+only the operator's account and refuses any other token (`github_app_refused`, reason `token_company`). For an
+organization that is not the operator's the device refuses such a request before it asks GitHub anything: no sign-in
+code, no token, no signing key.
 
 The organization's devices must run a runner version that knows GitHub Apps: while one active device of the
 organization has not announced the feature `github.app`, the hub refuses the record (`peer_outdated`). Update that

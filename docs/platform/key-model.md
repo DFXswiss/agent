@@ -419,7 +419,7 @@ bearing on keys).
 | [A12](KONZEPT.md#a-12) | Support is its own principal with a platform role; the device is not support. | carried | KM-33 |
 | [A13](KONZEPT.md#a-13) | Default-workgroup write is a default an admin can lower to read (no rotation: the member still reads). | gap → KOR-55 | KM-32 |
 | [A14](KONZEPT.md#a-14) | No fixed limits. | none | – |
-| [A15](KONZEPT.md#a-15) | The task owner's own credentials are usable on the session's device ([E-58](KONZEPT.md#e-58), [ADR-628](adr/628-github-identity-of-the-task-owner.md); the instructing human is still named, their own GitHub account is never used for another person's task): the owner writes in the workgroup, so the device is eligible for the owner's `CK` – except in an org that admitted the owner without consent (then E-05: the connection is asked for). | carried | KM-13, KM-15 |
+| [A15](KONZEPT.md#a-15) | The task owner's own credentials are usable on the session's device ([E-59](KONZEPT.md#e-59), [ADR-628](adr/628-github-identity-of-the-task-owner.md); the instructing human is still named, their own GitHub account is never used for another person's task): the owner writes in the workgroup, so the device is eligible for the owner's `CK` – except in an org that admitted the owner without consent (then E-05: the connection is asked for). | carried | KM-13, KM-15 |
 | [A16](KONZEPT.md#a-16) | Workflow files are not blocked. | none | – |
 | [A17](KONZEPT.md#a-17) | Protected branches. | none | – |
 | [A18](KONZEPT.md#a-18) | Blocked attempts are logged. | none | – |
