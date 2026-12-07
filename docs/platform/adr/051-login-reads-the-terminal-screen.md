@@ -1,6 +1,7 @@
 # ADR-051: The subscription login reads the terminal screen of `claude setup-token`
 
 Status: Accepted (2026-11-23)
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-58): `claude setup-token` runs in the central executor, never on a runner device of the platform (§2, P2); the reading of the screen stays as decided; devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): §4
 - Deviates from DESIGN.md: no

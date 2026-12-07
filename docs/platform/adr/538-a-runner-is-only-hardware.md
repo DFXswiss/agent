@@ -1,8 +1,8 @@
 # ADR-538: A runner device is only hardware – every credential function runs centrally
 
 Status: Accepted (2026-12-03; rule E-58 of the owner). Supersedes in part ADR-007, ADR-010, ADR-011, ADR-015,
-ADR-052, ADR-053, ADR-074, ADR-075, ADR-078 §7, ADR-081 §7, ADR-090 §2 and §4, ADR-092, ADR-099, ADR-100, ADR-110 §1,
-ADR-465 (the `login` part of the platform profile), ADR-470 §2 and §3 (who holds the platform key) and ADR-471 (who
+ADR-051, ADR-052, ADR-053, ADR-065, ADR-074, ADR-075, ADR-078 §7, ADR-081 §7, ADR-090 §2 and §4, ADR-092, ADR-099,
+ADR-100, ADR-110 §1, ADR-370, ADR-681, ADR-465 (the `login` part of the platform profile), ADR-470 §2 and §3 (who holds the platform key) and ADR-471 (who
 receives the organization keys); section 10 lists each part.
 
 - [KONZEPT](../KONZEPT.md): [E-58](../KONZEPT.md#e-58), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
@@ -208,8 +208,17 @@ sentence names devices of an organization itself, that sentence holds.
     does not repeat it. The new `CK` is wrapped only for the recipients above and sealed only for the central family.
     P6 counts as done for a person when that rotation is done; the operator's view of the open rotations in the
     runbook comes from the hub and is a view only.
-  - Residual: until a person's rotation is done, a runner device that copied that person's `CK` before the strip can
-    open the records sealed under the old `CK` with its copy (section 8); no new secret is sealed for a key it holds.
+  - **Company records.** The `cred` scope of an organization (04-crypto.md §4.4, KM-35: company GitHub identities with
+    their signing keys, the GitHub App key of ADR-681, the operator's GitHub identity of section 2) has the devices
+    assigned to the organization as readers, and under ADR-471 every runner device of the platform was one. With the
+    release of P6 the browser or agent tool of an admin of each organization with platform access rotates that scope
+    once - a new epoch wrapped only for the recipients above - and writes every company record again under it, as
+    04-crypto.md §5.10 does when a device stops being eligible; the same release decides it from the root-signed
+    central certificates and the verified log, not from a list of the hub. P6 counts as done for an organization when
+    that rotation is done.
+  - Residual: until a person's or an organization's rotation is done, a runner device that copied that `CK` or that
+    `cred` key before the strip can open the records sealed under it with its copy (section 8); no new secret is sealed
+    for a key it holds.
 
 ### 6. Settings, programs and checks of a runner device after the strip
 
@@ -240,9 +249,10 @@ sentence names devices of an organization itself, that sentence holds.
 - `doctor` of a platform device has no `login_cli` check after the strip; until then it stays, because the login still
   runs on the device. On a device of an organization `login_cli` stays until D-538-1 is decided.
   The check `hardware_only` (added in P0) reports every credential setting set, every login program on the service
-  `PATH`, the `login` extra and its Chromium in the runner home, and every credential table of the store with a row; it
-  warns while anything is left and fails from the release of step P6 on. It cannot see a file once its setting is gone,
-  a Chromium elsewhere or a login program outside the service `PATH`: the strip procedure checks those by hand.
+  `PATH`, the `login` extra and its Chromium in the runner home, every credential table of the store with a row, and a
+  store that exists but cannot be read (`store:unknown`); it warns while anything is left and fails from the release of
+  step P6 on. It cannot see a file once its setting is gone, a Chromium elsewhere, a login program outside the service
+  `PATH` or the settings of a plist that cannot be read: the strip procedure checks those by hand.
 
 ### 7. Rollout – the central path first, the runner devices last
 
@@ -279,8 +289,8 @@ path is removed only after every running session moved over by itself.
   credentials and keys give it today, never the platform key (ADR-470).
 - *Compromised runner device* (of the platform): before, it could open every credential of the platform (ADR-470); after the strip it
   holds none at rest and no key, and nothing credential-related is addressed to its device key any more (section 5).
-  Residual of the transition: a device that copied a person's `CK` before the strip can open that person's records
-  sealed under the old `CK` until the person's rotation is done (section 5). Residual: a host controls its VMs (memory, disk) and can attack the sessions running on it while they
+  Residual of the transition: a device that copied a person's `CK` or an organization's `cred` key before the strip
+  can open the records sealed under it until that person's or organization's rotation is done (section 5). Residual: a host controls its VMs (memory, disk) and can attack the sessions running on it while they
   run, also by giving the central executor a key of its own instead of the guest's when the grant is sealed; Apple
   virtualization offers no attestation that would close this. What it can take is the session grants of its own running
   sessions and the content of those sessions (A7), never a provider credential, a token, a signing key or `CK`.
@@ -329,6 +339,14 @@ path is removed only after every running session moved over by itself.
   `mail.find` and `dfx.debug` are executed by the central executor, not by the runner on the device (section 4).
 - [ADR-015](015-github-app-device-flow-rest-only.md): the device flow and every GitHub REST call run in the central
   executor, not on the runner device.
+- [ADR-051](051-login-reads-the-terminal-screen.md): `claude setup-token` runs in the central executor; the reading of
+  the screen stays as decided.
+- [ADR-065](065-github-existing-token.md): the existing token is checked and stored by the central executor.
+- [ADR-370](370-github-quota.md): the GitHub quota is counted and measured by the central executor that runs the
+  operations and the branch keeper's reads.
+- [ADR-681](681-github-app-company-identity.md): the central executor holds the App's private key and mints the
+  installation tokens for sessions on platform devices; the organization's `cred` scope is rotated at the strip
+  (section 5, P6).
 - [ADR-052](052-operator-subscriptions.md): the token files and their settings are replaced by further subscriptions
   of the operator with `use: pool`.
 - [ADR-053](053-operator-github-account.md), [ADR-078](078-github-identities.md) §7: the token file is replaced by a
@@ -351,7 +369,8 @@ path is removed only after every running session moved over by itself.
 
 - The rule [E-58](../KONZEPT.md#e-58) is new, with an open deviation in [part D](../KONZEPT.md#d-offen) until P7
   (the credentials leave the runner devices with P6, the readable session content with P7);
-  [05-runner.md](../spec/05-runner.md) §10 and §11 describe today's state until their packages change them.
+  [05-runner.md](../spec/05-runner.md) §1.3, §2.5b, §10, §11, §12 and §16 describe today's state until their packages
+  change them.
 - Model traffic of every platform session passes the central executor's host: its bandwidth and availability become a
   limit of the platform (more than one central executor, section 1).
 - New platform devices need neither Claude Code nor Chromium once P6 is done; until then the existing install steps

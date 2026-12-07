@@ -176,7 +176,7 @@ One line per check, in fixed order, result `ok`, `warn` or `fail` with a closed 
 | `golden` | a `ready` golden | `no_golden` – build one |
 | `landlock` | ABI ≥ 4 in the build record | warn `record_missing`; fail – rebuild the golden |
 | `login_cli` (legacy path, until the strip of ADR-538) | the login command (`LOGIN_ARGV`, default `claude setup-token`) is found in the daemon's `PATH` (from the installed plist; before the install the caller's) and runs; for the default command `claude --version` equals the golden's pin (value: the version) | `login_cli_missing` – not found, not executable or `--version` fails: install Claude Code (§1) or fix the service `PATH`; warn `version_mismatch` (value: the host's version) – install the pinned version; warn `version_unknown` – no answer within 10 s or no version in the output, check `claude --version` by hand; warn `pin_missing` – `images/versions.json` of the checkout is unreadable. A different `LOGIN_ARGV` (test double) is only checked for being executable: ok `executable`. The release of step P6 removes this check on platform devices; on a device of an organization it stays until D-538-1 (ADR-538 §6) |
-| `hardware_only` | `clean`: nothing of a credential function is on the device (rule E-58, ADR-538 §6) | warn `credential_functions`, the value names each item left, never its value: `setting:<NAME>` (a credential setting in the caller's environment or in the installed plist), `program:claude` (a login program in the daemon's `PATH`), `extra:login` (Playwright importable), `browser:chromium` (`<home>/ms-playwright`), `store:<table>` (a credential table of the store with a row; `store:scope_key` – a credential or platform key). Expected on the legacy path; after the strip it must read `clean` (§7) |
+| `hardware_only` | `clean`: nothing of a credential function is on the device (rule E-58, ADR-538 §6) | warn `credential_functions`, the value names each item left, never its value: `setting:<NAME>` (a credential setting in the caller's environment or in the installed plist), `program:claude` (a login program in the daemon's `PATH`), `extra:login` (Playwright importable), `browser:chromium` (`<home>/ms-playwright`), `store:<table>` (a credential table of the store with a row; `store:scope_key` – a credential or platform key; `store:unknown` – the store exists but could not be read, so the tables were not looked at; a plist that cannot be read counts as no settings and is checked by hand). Expected on the legacy path; after the strip it must read `clean` (§7) |
 | `hub` | signed device state verifies with the pinned hub key | `hub_unreachable`, `response_unsigned`, `key_revoked`, `platform_root_mismatch`; warn `not_enrolled` |
 | `clock` | skew to the hub < 5 s | `skew_seconds` – fix NTP |
 | `textfile` | textfile directory writable or sink off | `textfile_unwritable` |
@@ -286,10 +286,12 @@ lose model access.
    - `agent-runner status` shows the hub connection, the pool and the sessions as before.
 6. Watch the device for a day (sessions start and answer, no `credential_missing` in the daemon log), then strip the
    next one.
-7. After the last device: follow the open `CK` rotations (ADR-538 §5; the P6 release of the browser and of the agent
-   tool rotates every person's `CK` once, at the next unlock or start, without any list of the hub). The hub's list of
-   open rotations is a view for the operator only. The strip is complete when none is open; until then a stripped
-   device that copied a `CK` earlier could still open records sealed under that old `CK`.
+7. After the last device: follow the open rotations (ADR-538 §5): every person's `CK` (the P6 release of the browser
+   and of the agent tool rotates it once, at the next unlock or start, without any list of the hub) and the `cred`
+   scope of every organization with platform access with its company records (rotated once by the browser or agent
+   tool of an admin of that organization). The hub's list of open rotations is a view for the operator only. The strip
+   is complete when none is open; until then a stripped device that copied such a key earlier could still open records
+   sealed under it.
 
 **An own Mac installed from the package** ([05 §16](../spec/05-runner.md#16-own-device-installation-without-a-terminal),
 ADR-074) is a device of an organization: it is the recorded exception of ADR-538 §6 and is not stripped in P6. Once

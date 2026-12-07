@@ -828,8 +828,19 @@ def test_a_clean_device_and_the_order_of_the_items() -> None:
         "credential_functions",
         "setting:OPENROUTER_KEY_FILE,store:subscription_cache,store:scope_key",
     )
-    clean = checks.check_hardware_only({}, "", Path("/nonexistent-runner-home"), checks.StoreFacts(), lambda: False)
+    home = Path("/nonexistent-runner-home")
+    no_store = checks.StoreFacts(exists=False)
+    clean = checks.check_hardware_only({}, "", home, no_store, lambda: False)
     assert clean == checks.Check("hardware_only", "ok", "clean")
+    reachable = checks.StoreFacts(reachable=True)
+    assert checks.check_hardware_only({}, "", home, reachable, lambda: False) == clean
+
+
+def test_a_store_that_cannot_be_read_is_never_clean() -> None:
+    """An existing store the check could not read is named, so `clean` always means the tables were looked at."""
+    unread = checks.StoreFacts(exists=True, reachable=False)
+    found = checks.check_hardware_only({}, "", Path("/nonexistent-runner-home"), unread, lambda: False)
+    assert found == checks.Check("hardware_only", "warn", "credential_functions", "store:unknown")
 
 
 def test_the_checked_settings_are_runner_settings() -> None:

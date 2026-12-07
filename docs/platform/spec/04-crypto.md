@@ -1009,7 +1009,9 @@ wraps that violate them (`wrap_unauthorized`).
 > platform devices only a device named in a valid central certificate is a W2 recipient of a `cred` scope and of any
 > platform-key wrap; wrappers apply it, recipients re-check it and the hub refuses other platform devices under W3.
 > From step P5 nobody seals a `CK` for an epoch of the platform key of ADR-470; sealed `CK` go to the central platform
-> key only. Devices of an organization are not affected. This section describes the state built today.
+> key only. With P6 every person's `CK` and the `cred` scope of every organization with platform access (company
+> records, KM-35) are rotated once, so no epoch a runner device held protects anything new. Devices of an organization
+> are not affected. This section describes the state built today.
 
 ### 6.4 Event checks (hub, runner, browser)
 

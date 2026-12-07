@@ -35,9 +35,11 @@ and an optional value (versions, counts, seconds; never a secret). The order is 
   in the installed LaunchDaemon plist, `program:<name>` for every login program of `LOGIN_PROGRAMS` in the daemon's
   `PATH` (the plist's, without a plist the caller's), `extra:login` while the `login` extra is importable,
   `browser:chromium` while `<home>/ms-playwright` (`login.profile.BROWSERS_DIR`) exists, and `store:<table>` for every
-  table of `CREDENTIAL_TABLES` with a row and `store:scope_key` for a held credential or platform key. It warns until
-  the strip of ADR-538 step P6. It does not see a file whose setting is gone, a Chromium elsewhere or a login program
-  outside that `PATH`; the strip procedure checks those by hand (runner-installation.md section 7).
+  table of `CREDENTIAL_TABLES` with a row and `store:scope_key` for a held credential or platform key, and
+  `store:unknown` when a store exists but cannot be read (so `clean` always means the tables were looked at). It warns
+  until the strip of ADR-538 step P6. It does not see a file whose setting is gone, a Chromium elsewhere, a login
+  program outside that `PATH` or the settings of a plist that cannot be read (read like a missing plist); the strip
+  procedure checks those by hand (runner-installation.md section 7).
 - `hub`: ok when a signed `GET /v1/device/state` verifies with the pinned hub key (value `active` or
   `pending_certification`); not enrolled: warn `not_enrolled` when `GET /v1/config` answers; fail with the closed code
   otherwise (`hub_unreachable`, `response_unsigned`, `key_revoked`, ...).
@@ -520,6 +522,8 @@ def check_hardware_only(
     if _present(home / BROWSERS_DIR):
         left.append("browser:chromium")
     left += [f"store:{table}" for table in facts.credentials]
+    if facts.exists and not facts.reachable:
+        left.append("store:unknown")
     if left:
         return Check(HARDWARE_ONLY, WARN, "credential_functions", ",".join(left))
     return Check(HARDWARE_ONLY, OK, "clean")
