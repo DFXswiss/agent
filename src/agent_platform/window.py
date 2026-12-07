@@ -271,9 +271,9 @@ FAILED = "The terminal of Claude Code in its VM ended unexpectedly; Claude Code 
 GONE = "Claude Code of this task ended there. This window attaches to the next session of the task.\n"
 AGAIN = "This window attaches as soon as a session of the task runs again."
 NO_TERMINAL = (
-    "This session has no terminal for you there (yet): it may still be starting or have ended there, its VM may run"
-    " an older image, or you may no longer read this task; this window tries again. `agent-platform window log {task}`"
-    " shows the task's text log meanwhile.\n"
+    "This session has no terminal for you there (yet): it may still be starting, be paused (credit or model quota) or"
+    " have ended there, its VM may run an older image, or you may no longer read this task; this window tries again."
+    " `agent-platform window log {task}` shows the task's text log meanwhile.\n"
 )
 OUTDATED = (
     "The device of this session runs an older runner without the terminal of this window; it attaches once the device"

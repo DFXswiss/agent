@@ -181,9 +181,9 @@ icon on the desktop.
 
 ## Acceptance
 Changed by E-56 (ADR-544): the window no longer asks for a text and has no `log`/`input` panes, so the tests of
-points 1 to 7 that are struck through below (they name the text, the paste, the panes or the real tmux window of this
-ADR) are replaced by those of ADR-544's acceptance table (`tests/platform/tool/test_window.py`, `test_terminal_e2e.py`); `window log` keeps its
-tests.
+points 1 to 7 that are struck through below (they belong to the text, the paste, the panes or the real tmux window of
+this ADR) are replaced by those of ADR-544's acceptance table (`tests/platform/tool/test_window.py`,
+`test_terminal_e2e.py`); `window log` keeps its tests.
 
 | Point | How | Test |
 |---|---|---|
