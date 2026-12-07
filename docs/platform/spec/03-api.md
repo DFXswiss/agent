@@ -358,11 +358,11 @@ in state `running`; (2) device with a `stopped` VM of this workgroup; (3) a new 
 and no VM of the workgroup is skipped. **Order** (ADR-471 §4, ADR-626; `agent_hub.scheduler.core.ranked`, the first
 key that differs decides): a device that would take the session only as the last resort (level 4, below) after all
 others; a device whose inbox is catching up (below) after one that is not; a device whose **CPU load with its starts
-in flight** is over its admission's bound after one that is not - the load is the reported `cpu_load_pct` plus 75 %
-of one core per session the hub placed there that does not work yet (states `requested` … `prompt_delivering` and
-`resuming`, every workgroup; not a main session that started without a first prompt and waits in
-`prompt_delivering` for the person until a prompt waits for its delivery), divided by `cpus`; a device short of memory (the memory half of the capacity warning
-below) after one that is not; the **CPU headroom** (`cpu_load_max_pct` less that load) measured from the device with
+in flight** is over its admission's bound after one that is not - the load is the reported `cpu_load_pct` plus
+`ceil(starting x 75 / cpus)` points, `starting` being the sessions the hub placed there that do not work yet (states
+`requested` … `prompt_delivering` and `resuming`, every workgroup; not a main session that started without a first
+prompt and waits in `prompt_delivering` for the person until a prompt waits for its delivery), each 75 % of one core;
+a device short of memory (the memory half of the capacity warning below) after one that is not; the **CPU headroom** (`cpu_load_max_pct` less that load) measured from the device with
 the most of it, in steps of 20 points; the free RAM of the real host (`memory_free_mib`) measured from the device with
 the most of it, in steps of one session VM (8 GiB) - each step measured from the best device among those that tie on
 every key before it (last resort, catching up, CPU over, memory short, and for the RAM step the CPU step); the level; the most `vm_slots_free`; the most
