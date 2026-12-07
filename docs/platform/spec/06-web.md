@@ -1648,7 +1648,8 @@ Without a switch by hand the VM stays on its version; a switch continues the ses
   last seen, agent version, assigned workgroups (chips bounded as in §7.1) or **"Whole organization"**, two capacity
   bars of one style, one under the other – memory ("229 of 488 GiB memory in use") and, when the runner reports its
   load, CPU ("CPU load 60 of 36 cores · limit 34": the 1-minute load and the bound up to which the device starts new
-  VMs, in cores) – the CPU bar red while the CPU is over its bound, the memory bar red while the hub names the really
+  VMs, in cores; since Release 44 the load shown follows the admission's idle-core verdict - held at the bound while a
+  session still finds an idle core, over it when none is idle, 05-runner.md §3.4) – the CPU bar red while the CPU is over its bound, the memory bar red while the hub names the really
   free memory (or an older runner's VM slots) short (`capacity_reasons`, CAPACITY-STATE; a hub that names no reasons:
   `capacity_low`) – and under the memory bar the memory promised to the VMs and the VMs waiting in the device's queue
   ("16.4 of at most 56 GiB promised to VMs · Queue: 2 VM(s) with 16 GiB"; the queue only while VMs wait), so measured use
