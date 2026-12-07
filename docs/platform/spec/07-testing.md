@@ -419,16 +419,22 @@ ten minutes: a suite that takes longer runs as a matrix of shards (`scripts/pyte
 `PYTEST_SHARD=<index>/<count>`, the tests of every test file on one shard), the jobs another job waits for have at
 most 7 minutes and that job at most 2, and a newer head of a pull request cancels the run of the older one. One head
 starts about 20 jobs at once; waiting for runners beyond the organization's concurrent-job limit of its GitHub plan is
-not bounded by these limits (ADR-552, Consequences).
+not bounded by these limits (ADR-552, Consequences). On a pull request these jobs start only once the defect-free
+Review 1 comment of exactly that head exists ([ADR-692](../adr/692-pull-request-ci-of-this-repository-after-review-1.md)):
+until then the step `review 1` (`scripts/review_hold.py gate`, run from a checkout of the default branch) fails, only
+it and the job that decides the workflow take a runner and that job fails, and `platform-review-hold.yml` re-runs the
+held runs once the comment exists. Pushes, the release pull request `develop` -> `main` and every run while
+`platform-review-hold.yml` is not active are not held.
 
 | Workflow | Trigger | Jobs |
 |---|---|---|
-| `platform-static.yml` | PR to `develop`, push to it | `static`: ubuntu-latest, Python 3.12, `pip install -q -e ".[platform,platform-test,login]"`, `make PYTHON=python3 platform-lint platform-types`; the required A38 job `platform-static` of `.github/a38.json` runs the same commands |
-| `platform-runner.yml` | same | `runner`: twelve shards of `tests/platform` on ubuntu-latest, four xdist workers each, service `postgres:16` (port 55432, `AGENT_HUB_TEST_POSTGRES`) for the hub tests, ephemeral PG clusters for the runner tests, Node 24 with `npm ci --prefix contracts` for the contract harness, Chromium for the mailbox suites, `.coveragerc-platform`, uploads `.coverage.*`; `guest-linux` (the reusable `platform-guest-linux.yml`); `combine`: downloads all coverage artefacts, combines with path mapping, enforces 100 %. macOS is not needed: the macOS code paths run on Linux with injected tools |
+| `platform-static.yml` | PR to `develop`, push to it | `static`: ubuntu-latest, on a PR first the step `review 1`, then Python 3.12, `pip install -q -e ".[platform,platform-test,login]"`, `make PYTHON=python3 platform-lint platform-types`; the required A38 job `platform-static` of `.github/a38.json` runs the same commands |
+| `platform-review-hold.yml` | a review comment on a PR, the completion of a held PR run that failed or was cancelled, twice an hour, manual | `release`: checks out the default branch only and runs `scripts/review_hold.py release`, which re-runs the held runs of a head once its defect-free Review 1 comment exists (ADR-692) |
+| `platform-runner.yml` | same as `platform-static.yml` | `review-1`: the step `review 1` on a PR; `runner`: twelve shards of `tests/platform` on ubuntu-latest, four xdist workers each, service `postgres:16` (port 55432, `AGENT_HUB_TEST_POSTGRES`) for the hub tests, ephemeral PG clusters for the runner tests, Node 24 with `npm ci --prefix contracts` for the contract harness, Chromium for the mailbox suites, `.coveragerc-platform`, uploads `.coverage.*`; `guest-linux` (the reusable `platform-guest-linux.yml`); `combine`: runs unless cancelled and fails when a job it needs did not pass, downloads all coverage artefacts, combines with path mapping, enforces 100 %. macOS is not needed: the macOS code paths run on Linux with injected tools |
 | `platform-guest-linux.yml` | `workflow_call` from `platform-runner.yml`, manual | `guest-linux`: ubuntu-24.04, root via sudo, Landlock/systemd/nftables tests (marker `linux`), uploads `.coverage.linux.*` |
-| `platform-web.yml` | PR to `develop`, push to it | `web`: Node 24, `npm ci`, `npm run build:check`, `npm run lint`, `npm run typecheck`, `npm run test:coverage` (Vitest thresholds), `npm run build` |
+| `platform-web.yml` | PR to `develop`, push to it | `web`: on a PR first the step `review 1`, then Node 24, `npm ci`, `npm run build:check`, `npm run lint`, `npm run typecheck`, `npm run test:coverage` (Vitest thresholds), `npm run build` |
 | `platform-web-e2e.yml` | nightly on `develop`, manual on any branch | `e2e`: service `postgres:16` for the real hub, `npm run test:coverage`, `npx playwright install --with-deps chromium`, `npm run test:e2e` (merged monocart gate and volume gate in the global teardown); far longer than ten minutes, so never started by a pull request or a push |
-| `test.yml` | every PR, push to `develop` and `main` | `shard`: four shards of the legacy suite with coverage; `timing`: the tests marked `timing` without coverage; `pytest`: combines the coverage and checks `fail_under` (the check the pull-request lifecycle requires) |
+| `test.yml` | every PR, push to `develop` and `main` | `review-1`: the step `review 1` on a PR; `shard`: four shards of the legacy suite with coverage; `timing`: the tests marked `timing` without coverage; `pytest`: combines the coverage and checks `fail_under` (the check the pull-request lifecycle requires) |
 
 - E2E, ATK, PERF and LIVE are not in GitHub CI (they need macOS with Lima and nested virtualization); they run on
   the work devices and produce a local CI report (A38 style) attached to the PR.

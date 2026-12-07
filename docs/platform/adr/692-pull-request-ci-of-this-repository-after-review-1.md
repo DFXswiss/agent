@@ -132,6 +132,11 @@ repository's hourly token quota with the guard.
   needs a push.
 - Whether the completion of a run that a `GITHUB_TOKEN` re-ran starts other workflows (`workflow_run`) is not
   verified; the guard and the release both have a schedule (twice an hour) that covers it.
+- `test.yml` runs on every pull request, also one to `main` that is not the release pull request (`.github/pr-guard.json`
+  excludes `main` from A38); such a pull request waits for a Review 1 comment as well, as the CI controller holds it.
+- The release and the re-run with `GITHUB_TOKEN` can be seen working only once this change is on `develop`. If the job
+  `release` breaks while its workflow stays active, every pull request stays held until it is fixed or the workflow
+  is disabled (then nothing is held).
 - A pull request can remove the step `review 1` from its own workflow files; its suites then run at once. That weakens
   no gate, it only costs runner time, and a workflow change needs a maintainer's approval anyway.
 - A change of `scripts/review_hold.py` acts only once it is on the default branch; a pull request that changes it is
