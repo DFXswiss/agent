@@ -891,7 +891,7 @@ def wg_placement(
 
 
 def wg_logs(account: Account, wg: str, enabled: bool | None) -> dict[str, Any]:
-    """The workgroup's release for production logs (ADR-723 section 3): shown without options with the newest log
+    """The workgroup's release for production logs (ADR-734 section 3): shown without options with the newest log
     queries of its sessions (`GET /v1/workgroups/{wg}/logs`, the first page), switched on or off with `--on`/`--off`
     (`PUT`, an admin of the organization)."""
     if not is_uuid7(wg):

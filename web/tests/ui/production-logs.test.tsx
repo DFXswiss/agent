@@ -1,4 +1,4 @@
-// Production logs of a workgroup in jsdom (ADR-723 section 3): the release state, the switch of the organization's
+// Production logs of a workgroup in jsdom (ADR-734 section 3): the release state, the switch of the organization's
 // admins, the record of the log queries with "More", a hub without a login, and failed loads and changes.
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';

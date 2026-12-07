@@ -8,7 +8,7 @@
 // found" (existence is not revealed). Below the form: the workgroup's default GitHub identity (`GithubDefault.tsx`,
 // ADR-078), editable by the organization's admins and the writers of the workgroup, and for the same users the release
 // of the workgroup to DFX support (`SupportSection.tsx`, ADR-096). Last, for every reader: the release of the
-// workgroup for production logs and the record of its log queries (`ProductionLogsSection.tsx`, ADR-723), switched by
+// workgroup for production logs and the record of its log queries (`ProductionLogsSection.tsx`, ADR-734), switched by
 // the organization's admins.
 import { type FormEvent, useEffect, useId, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';

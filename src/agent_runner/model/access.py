@@ -44,7 +44,7 @@ not open) and without any release time the start fails with `model_access_unavai
 fails with `model_quota_exhausted` (towards a hub without `model_fallback.api`: `model_access_unavailable`).
 `decide(env, desired)` answers what a start or resume would get now without binding anything (`model.fallback`).
 
-**Production logs stay with Anthropic** (ADR-723 section 3): once a `loki.query` of the task is executing or
+**Production logs stay with Anthropic** (ADR-734 section 3): once a `loki.query` of the task is executing or
 succeeded (`loki.reads.task_read`), a step outside Anthropic (`anthropic`: `platform`) is skipped for every start,
 resume and fallback of the task's sessions (`Walk.logs`), whatever the settings allow. What is left decides as for
 any used-up access: a running session waits (`model_quota_exhausted` with `wait_until`) or keeps its access, a

@@ -565,7 +565,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     "github_default": [("scope", T), ("scope_id", U), ("identity_id", U), ("set_by", U), ("set_at", TS)],
     # the workgroups a company GitHub record is enabled for (ADR-113, migration 0060)
     "github_enablement": [("identity_id", U), ("wg_id", U), ("set_by", U), ("set_at", TS)],
-    # production logs (ADR-723, migration 0087_production_logs): the released workgroups and the record of every query
+    # production logs (ADR-734, migration 0088_production_logs): the released workgroups and the record of every query
     # the hub ran for a session (the LogQL text and metadata, never a log line)
     "logs_release": [("wg_id", U), ("org_id", U), ("set_by", U), ("set_at", TS)],
     "log_query": [
@@ -1100,7 +1100,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "credential_notice": ("device_id", "owner_id", "kind"),
     "github_default": ("scope", "scope_id"),
     "github_enablement": ("identity_id", "wg_id"),
-    "log_query": ("operation_id", "attempt"),  # ADR-723
+    "log_query": ("operation_id", "attempt"),  # ADR-734
     "agent_profile": ("scope", "scope_id", "name"),
     "task_mode": ("task_id", "mode"),
     "metric_sample": ("entity_kind", "entity_id", "ts"),
@@ -1320,7 +1320,7 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("audit", "(org_id, at) WHERE (org_id IS NOT NULL)"),
         ("audit", "(actor_id, at) WHERE ((actor_id IS NOT NULL) AND (org_id IS NULL))"),
         ("audit", "(agent_id, at) WHERE (agent_id IS NOT NULL)"),
-        # production logs, migration 0087_production_logs (ADR-723)
+        # production logs, migration 0088_production_logs (ADR-734)
         ("logs_release", "(org_id)"),
         ("log_query", "(wg_id, started_at DESC, operation_id DESC)"),
         ("log_query", "(owner_id, started_at DESC)"),
@@ -1524,7 +1524,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             assert granted == {"SELECT"}
         elif table in ("event_audit_cover", "task_counter", "event_pruned", "log_query"):
             # a cursor the audit job moves (ADR-063), the task numbers, never reused (KOR-52), the counts of the
-            # pruned terminal output (HOT-37) and the record of the log queries (ADR-723): never removed
+            # pruned terminal output (HOT-37) and the record of the log queries (ADR-734): never removed
             assert granted == {"SELECT", "INSERT", "UPDATE"}
         elif table in APPEND_ONLY or table == "market_price":
             # the market prices (ADR-477 section 7) are append-only for the writer by its grant alone: no refuse-change

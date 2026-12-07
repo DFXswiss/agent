@@ -1,4 +1,4 @@
-# ADR-723: Sessions read production logs through the hub - one hub login, released per workgroup, pass-through, Anthropic only
+# ADR-734: Sessions read production logs through the hub - one hub login, released per workgroup, pass-through, Anthropic only
 
 Status: Proposed (2026-12-07)
 
@@ -82,7 +82,7 @@ admits `agent-hub` to `GET /loki/api/v1/query_range` only (its own configuration
   store at once (retryable), 2 of one task owner at once, 20 of one task owner and 20 of one task per minute
   (`limit_exceeded`). An attempt that did not finish within 120 s no longer counts as open (a hub restart under it).
   These sit well inside the store's own limits (query timeout 1 min, 5000 entries, no length limit on dfx2605).
-- **Record** (`hub.log_query`, one row per attempt, migration `0087_production_logs`): task, session, task owner, the
+- **Record** (`hub.log_query`, one row per attempt, migration `0088_production_logs`): task, session, task owner, the
   person of the turn, device, workgroup, the LogQL text, time range, limit, direction, outcome and the number of
   entries; never a line, a label value or any other part of the result. The workgroup's readers see it newest first
   (`GET /v1/workgroups/{wg}/logs`, the web's "Production logs" section) - the same audience that reads the task

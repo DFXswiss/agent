@@ -1,6 +1,6 @@
 # LOKI-01 – contract changes
 
-ADR-027 section 3 (additive). Decision: ADR-723 (sessions read production logs through the hub).
+ADR-027 section 3 (additive). Decision: ADR-734 (sessions read production logs through the hub).
 
 ## Operation `loki.query` (`ops/`)
 New type `loki.query` (class `read`, no dedupe): parameters `query`, `since_minutes` or `start` and `end`, `limit`,

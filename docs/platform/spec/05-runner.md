@@ -3038,7 +3038,7 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   columns and operators, never a value; `rows` is `rows_total`, the number of rows the endpoint answered (also when
   the answer is truncated), 0 after a failure.
 
-### 12.3a `loki.query`: the production logs through the hub (LOKI-01, ADR-723)
+### 12.3a `loki.query`: the production logs through the hub (LOKI-01, ADR-734)
 
 `loki.query` (`agent_runner.loki`), read only; the hub runs the query, this device holds no login of the log store
 (rule E-62):

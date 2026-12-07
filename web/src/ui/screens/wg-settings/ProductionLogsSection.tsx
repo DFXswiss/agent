@@ -1,4 +1,4 @@
-// Production logs of a workgroup (ADR-723 section 3; `core/wg-settings/productionLogs.ts`): whether its sessions may
+// Production logs of a workgroup (ADR-734 section 3; `core/wg-settings/productionLogs.ts`): whether its sessions may
 // query the production logs through the hub, a switch for the admins of the organization, and the record of the log
 // queries of its sessions newest first (the LogQL text and metadata, never a log line), paged with "More". The one
 // place of this view; the audit view lists the same queries as `loki.read` rows by their metadata.

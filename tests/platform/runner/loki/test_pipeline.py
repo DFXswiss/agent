@@ -1,4 +1,4 @@
-"""U-RUN-loki (ADR-723): `loki.query` through the real operation pipeline - registration at the hub, the pre-check, the
+"""U-RUN-loki (ADR-734): `loki.query` through the real operation pipeline - registration at the hub, the pre-check, the
 hub's run of the query and the result in the session's answer; the device never holds the login of the log store.
 
 The rig's hub answers the registration (`OpsHub`) and `POST /v1/device/loki/query`; a real store."""

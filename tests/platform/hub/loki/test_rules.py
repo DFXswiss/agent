@@ -1,4 +1,4 @@
-"""U-HUB-loki (ADR-723 sections 2 and 4): the hub's own checks of a query's parameters, the shape of the result it
+"""U-HUB-loki (ADR-734 sections 2 and 4): the hub's own checks of a query's parameters, the shape of the result it
 relays and its settings of the log store login."""
 
 from __future__ import annotations

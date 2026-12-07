@@ -17,7 +17,7 @@ booleans; the guest's `local_check:"passed"` is only a hint) and adds the rules 
    this to the runner, KOR-25); `github.update_pull_request` names at least one of `title`, `body`, `draft`,
    `labels` (`params_invalid`, HOT-30; it has no field that merges, closes or approves); `github.get_job_logs` names
    exactly one of `run_id`, `ref` and `number` (`params_invalid`, ADR-552); `loki.query`: the rules between the
-   fields of its time range (`loki.window.check`, `params_invalid` with pointers, ADR-723 section 4);
+   fields of its time range (`loki.window.check`, `params_invalid` with pointers, ADR-734 section 4);
 2. commit paths (`path_invalid`, with pointers): relative, no empty, `.`, `..` or `.git` segment;
 3. repository allow-list of the workgroup settings when it is set (`repo_not_allowed`; every repository a request
    names: `repo` of every type with it, so not `github.list_repositories` and `github.request_connection`, and the
@@ -522,7 +522,7 @@ TYPES: Mapping[str, TypeRules] = {
         },
         ("table", "select", "limit"),
     ),
-    # ADR-723 section 4 (the rules between the fields of the time range: `loki.window.check`, step 1)
+    # ADR-734 section 4 (the rules between the fields of the time range: `loki.window.check`, step 1)
     "loki.query": TypeRules(
         {
             "query": _matches(_LOGQL_RE),

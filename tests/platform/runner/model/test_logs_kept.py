@@ -1,4 +1,4 @@
-"""U-RUN-model (ADR-723 section 3): production logs stay with Anthropic after a model switch.
+"""U-RUN-model (ADR-734 section 3): production logs stay with Anthropic after a model switch.
 
 Once a `loki.query` of a task is executing or succeeded (its row in `runner.operation`), no start, resume or fallback
 moves a session of that task to the platform access (OpenRouter), whatever the owner's fallback settings allow:

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/workgroup-logs.response.json",
   "title": "GET /v1/workgroups/{wg}/logs response",
-  "description": "Body of a successful response to GET /v1/workgroups/{wg}/logs (03-api.md section 4.5, ADR-723 section 3): whether the workgroup is released for production logs (by whom, since when), whether the hub holds a login at the log store (configured), and the workgroup's log queries newest first (paged with before/limit, ADR-086 section 2; without either the newest 200 and truncated when cut) - the query text and metadata, never a log line.",
+  "description": "Body of a successful response to GET /v1/workgroups/{wg}/logs (03-api.md section 4.5, ADR-734 section 3): whether the workgroup is released for production logs (by whom, since when), whether the hub holds a login at the log store (configured), and the workgroup's log queries newest first (paged with before/limit, ADR-086 section 2; without either the newest 200 and truncated when cut) - the query text and metadata, never a log line.",
   "type": "object",
   "properties": {
     "released": {

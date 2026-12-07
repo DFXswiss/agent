@@ -122,7 +122,7 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
         "CI-02",
         "ADR-631",
         "ADR-650",
-        "LOKI-01",  # ADR-723: the hub runs a session's log query
+        "LOKI-01",  # ADR-734: the hub runs a session's log query
     )
     later = {e["path"] for e in index["endpoints"] if e["owner"] in owners}
     assert {e["path"] for e in rows} | later >= {

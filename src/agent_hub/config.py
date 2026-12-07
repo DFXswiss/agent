@@ -237,7 +237,7 @@ DEFAULT_SUBAGENT_LIMITS = SubagentLimits()
 """The subagent limits without settings (ADR-088 section 2)."""
 
 DEFAULT_LOKI_USER = "agent-hub"
-"""The hub's one read login at the log store (ADR-723 section 2)."""
+"""The hub's one read login at the log store (ADR-734 section 2)."""
 _LOKI_URL_RE = re.compile(r"https://[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?(/[A-Za-z0-9._~-]{1,64}){0,8}/?")
 _LOKI_USER_RE = re.compile(r"[A-Za-z0-9._-]{1,64}")
 _LOKI_PASSWORD_RE = re.compile(r"[ -~]{1,256}")
@@ -245,7 +245,7 @@ _LOKI_PASSWORD_RE = re.compile(r"[ -~]{1,256}")
 
 @dataclass(frozen=True)
 class LokiLogin:
-    """The hub's read login at the log store (`AGENT_HUB_LOKI_*`, ADR-723 section 2): the base URL (https) and the
+    """The hub's read login at the log store (`AGENT_HUB_LOKI_*`, ADR-734 section 2): the base URL (https) and the
     login; user and password are never printed."""
 
     url: str
@@ -308,7 +308,7 @@ class HubConfig:
     """`AGENT_HUB_MODES_TEST` (`1`): the hub offers the catalogue's test modes (KOR-75; E2E and development only)."""
     loki: LokiLogin | None = None
     """`AGENT_HUB_LOKI_URL`, `…_USER` (default `agent-hub`), `…_PASSWORD`: the hub's read login at the log store for
-    `loki.query` (ADR-723 section 2); None = every log query is refused `upstream_error`, nothing is read."""
+    `loki.query` (ADR-734 section 2); None = every log query is refused `upstream_error`, nothing is read."""
 
     def signer(self) -> HubSigner:
         """The hub's response and checkpoint signer (reused `agent_core.signing.HubSigner`)."""

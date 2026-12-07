@@ -1,4 +1,4 @@
-"""Production logs (Loki) for platform sessions through the hub (ADR-723; 03-api.md sections 4.5 and 6.1).
+"""Production logs (Loki) for platform sessions through the hub (ADR-734; 03-api.md sections 4.5 and 6.1).
 
 The hub holds the one read login of the platform at the log store (`AGENT_HUB_LOKI_*`, `config.LokiLogin`) and runs
 the query of a session's `loki.query` itself (`service`, `client`, `answer`): no runner, VM or session ever holds the

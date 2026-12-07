@@ -1,4 +1,4 @@
-"""The one request of `loki.query` at the log store (ADR-723 section 4).
+"""The one request of `loki.query` at the log store (ADR-734 section 4).
 
 `GET {url}/loki/api/v1/query_range` with the query, `start` and `end` in nanoseconds, `limit`, `direction` and the
 optional `step`, signed in with HTTP Basic authentication of the hub's login (`config.LokiLogin`) -> `{status, data:

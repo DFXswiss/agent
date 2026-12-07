@@ -1,5 +1,5 @@
 {
-  "summary": "The operation loki.query: its result with the log entries or series of a query of the production logs (ADR-723).",
+  "summary": "The operation loki.query: its result with the log entries or series of a query of the production logs (ADR-734).",
   "parts": [
     "contracts/ops/objects.json#/$defs/loki_labels",
     "contracts/ops/objects.json#/$defs/result",

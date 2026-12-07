@@ -1,4 +1,4 @@
-"""U-HUB-loki (ADR-723 section 3): `GET`/`PUT /v1/workgroups/{wg}/logs` - an admin of the organization releases a
+"""U-HUB-loki (ADR-734 section 3): `GET`/`PUT /v1/workgroups/{wg}/logs` - an admin of the organization releases a
 workgroup for production logs; the workgroup's readers see the release and the record of its log queries."""
 
 from __future__ import annotations

@@ -143,9 +143,9 @@ class HubFake:
         self.vm_per_task: set[str] = set()
         """The test workgroups (ADR-112)."""
         self.logs_released: dict[str, tuple[str, str]] = {}
-        """The workgroups released for production logs (ADR-723): `(set_by, set_at)`."""
+        """The workgroups released for production logs (ADR-734): `(set_by, set_at)`."""
         self.log_queries: dict[str, list[Json]] = {}
-        """The log queries the hub recorded per workgroup (ADR-723)."""
+        """The log queries the hub recorded per workgroup (ADR-734)."""
         self.logs_refusal: tuple[int, Json] | None = None
         """A refusal of the next `PUT /v1/workgroups/{wg}/logs`."""
         self.no_device: set[str] = set()
@@ -990,7 +990,7 @@ class HubFake:
         return {"released": True, "set_by": found[0], "set_at": found[1]}
 
     def r_logs_get(self, request: Request, body: Any, wg: str) -> tuple[int, Any]:
-        """`GET /v1/workgroups/{wg}/logs` (ADR-723): the release and the record of the log queries (`log_queries`)."""
+        """`GET /v1/workgroups/{wg}/logs` (ADR-734): the release and the record of the log queries (`log_queries`)."""
         if set(request.query) - {"limit", "before"}:
             return 400, {"error": "request_invalid"}
         return 200, {**self._logs_release(wg), "configured": True, "queries": self.log_queries.get(wg, [])}

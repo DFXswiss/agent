@@ -1,4 +1,4 @@
-// The answers of `GET`/`PUT /v1/workgroups/{wg}/logs` as the web client checks them (ADR-723 section 3).
+// The answers of `GET`/`PUT /v1/workgroups/{wg}/logs` as the web client checks them (ADR-734 section 3).
 import { describe, expect, it } from 'vitest';
 import { RequestError } from '../../../src/core/requests/client';
 import { parseLogs, setLogsRelease } from '../../../src/core/wg-settings/productionLogs';

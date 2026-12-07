@@ -1,4 +1,4 @@
--- 0087_production_logs: production logs (Loki) for platform sessions through the hub (ADR-723; 02-data-model.md
+-- 0088_production_logs: production logs (Loki) for platform sessions through the hub (ADR-734; 02-data-model.md
 -- section 2.7).
 --
 -- `logs_release` names the workgroups whose sessions may query the production logs with the hub's own read login
@@ -10,7 +10,7 @@
 -- limit and direction, the outcome and the number of entries the log store answered - never a log line, a label value
 -- or any other part of the result, which the hub only relays in memory. The `loki.read` row of the audit chain names
 -- the same attempt with its metadata and the SHA-256 of the query text, so the text cannot be changed unnoticed.
--- The rows count the bounds of ADR-723 section 5 (queries in flight and per minute).
+-- The rows count the bounds of ADR-734 section 5 (queries in flight and per minute).
 --
 -- Every change is additive: the previous hub code starts on this schema and ignores the new tables.
 

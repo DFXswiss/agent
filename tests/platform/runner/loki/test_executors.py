@@ -1,4 +1,4 @@
-"""U-RUN-loki (ADR-723 sections 1, 3 and 4): the executor and pre-check of `loki.query` - the device checks the
+"""U-RUN-loki (ADR-734 sections 1, 3 and 4): the executor and pre-check of `loki.query` - the device checks the
 Anthropic rule and relays the attempt to the hub, which runs the query; the device holds no login of the log store.
 
 Unit runs against the credential rig's hub (contract-checked `POST /v1/device/loki/query`) and a real store."""

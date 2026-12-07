@@ -1,4 +1,4 @@
-"""Whether a session may read production logs (ADR-723 section 3: Anthropic only).
+"""Whether a session may read production logs (ADR-734 section 3: Anthropic only).
 
 Production logs may carry personal data, and the exception that admits them to a model covers Anthropic's models only.
 A session reads them only while it runs on an access to Anthropic: the runner's record of the session's model access
@@ -12,7 +12,7 @@ and after it succeeded the task's sessions never start on, resume on or move to 
 (`loki.reads.task_read`, `model.access.walk`).
 
 The hub checks the same rule again over its own record of the task's sessions before it queries (`agent_hub.loki.
-service`); the runner holds no login of the log store - the hub runs the query (ADR-538, ADR-723 section 1).
+service`); the runner holds no login of the log store - the hub runs the query (ADR-538, ADR-734 section 1).
 """
 
 from __future__ import annotations

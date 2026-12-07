@@ -1,4 +1,4 @@
-"""Executor of `loki.query` (ADR-723 sections 1 and 4; 05-runner.md section 12.3a; `<area>/executors.py:EXECUTORS`).
+"""Executor of `loki.query` (ADR-734 sections 1 and 4; 05-runner.md section 12.3a; `<area>/executors.py:EXECUTORS`).
 
 The hub runs the query, never this device (rule E-62, ADR-538: a runner device holds no credential and runs no
 operation with one): the executor checks the Anthropic rule again (`access.check`, the model may have changed since

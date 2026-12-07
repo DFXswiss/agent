@@ -1,4 +1,4 @@
-"""Test support of the production-logs suites (ADR-723): a double of the log store (`GET /loki/api/v1/query_range`
+"""Test support of the production-logs suites (ADR-734): a double of the log store (`GET /loki/api/v1/query_range`
 with Basic authentication, every request recorded) and `Logs`, the scene's helper for released workgroups, accepted
 `loki.query` operations and the device's requests to the hub."""
 

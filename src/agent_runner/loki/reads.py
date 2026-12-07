@@ -1,4 +1,4 @@
-"""Whether a task has read production logs, and whether its sessions may (ADR-723 section 3: logs stay with Anthropic).
+"""Whether a task has read production logs, and whether its sessions may (ADR-734 section 3: logs stay with Anthropic).
 
 A task has read production logs once a `loki.query` of one of its sessions is executing or succeeded on this device:
 its row in `runner.operation` (state `executing` or `succeeded`) is the mark - no column of its own, no runner

@@ -1,4 +1,4 @@
-"""U-HUB-loki (ADR-723 sections 3 to 5): `POST /v1/device/loki/query` - the hub runs one attempt of a session's
+"""U-HUB-loki (ADR-734 sections 3 to 5): `POST /v1/device/loki/query` - the hub runs one attempt of a session's
 `loki.query` with its own login at the log store, relays the result from memory and keeps only the query's record and
 the audit, never a line."""
 

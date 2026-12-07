@@ -23,7 +23,7 @@
    session's recorded access; the fallback settings and the consent likewise, `model.policy.settings`; a child that
    asked for a model at its start keeps it as a required model, `Desired.model_required`); the transcript it keeps
    never moves to an access outside Anthropic once its task has read production logs (`model.access.Walk.logs`,
-   ADR-723 section 3): without an Anthropic access the resume fails `model_quota_exhausted`;
+   ADR-734 section 3): without an Anthropic access the resume fails `model_quota_exhausted`;
 4. `POST /v1/sessions` with the same session ID and `resume_claude_session_id` (the guest keeps user, directories and
    transcript and starts `claude --resume <id>`) - on another VM with what the amenders set instead (`restore`) -,
    then `PUT .../credential`, which starts the agent. On its own VM the amenders marked `on_resume` still amend the

@@ -1,4 +1,4 @@
-"""Pre-check of `loki.query` (`<area>/op_prechecks.py:PRECHECKS`; ADR-723 section 3).
+"""Pre-check of `loki.query` (`<area>/op_prechecks.py:PRECHECKS`; ADR-734 section 3).
 
 A query is rejected before it is registered as accepted - nothing reaches the hub's log store path - when the session
 or another running session of its task does not run on an Anthropic model (`access.check`: `rights_denied`). The

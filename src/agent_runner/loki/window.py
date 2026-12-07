@@ -1,4 +1,4 @@
-"""The time range of a `loki.query` (ADR-723 section 4; `contracts/ops/objects.json#/$defs/params_loki_query`).
+"""The time range of a `loki.query` (ADR-734 section 4; `contracts/ops/objects.json#/$defs/params_loki_query`).
 
 The schema checks each field (`operations.checks`); the rules between them are checked with the formal checks
 (`check`, `params_invalid` with a pointer to every field concerned):

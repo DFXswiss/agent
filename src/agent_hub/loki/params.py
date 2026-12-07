@@ -1,4 +1,4 @@
-"""The parameters of a `loki.query` as the hub checks them before it queries (ADR-723 section 4).
+"""The parameters of a `loki.query` as the hub checks them before it queries (ADR-734 section 4).
 
 The runner checks the same rules first (`agent_runner.loki.window`, `agent_runner.operations.checks`); the hub cannot
 import the runner (`tests/platform/test_import_boundaries.py`) and does not trust a device, so it checks them again

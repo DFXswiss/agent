@@ -20,7 +20,7 @@ For a running session (`working`, `idle`) without a pause whose access is used u
    (`billing.pause.deferred`). Without any release time (only refused files) nothing is done: the gateway keeps what
    it holds.
 
-A session of a task that has read production logs is never moved to an access outside Anthropic (ADR-723 section 3):
+A session of a task that has read production logs is never moved to an access outside Anthropic (ADR-734 section 3):
 `model.access.decide` leaves such a step out (`model.access.Walk.logs`), so step 3 never names it and the session
 waits (step 4) or, as a subagent, ends (step 2) like on any used-up access.
 

@@ -1,4 +1,4 @@
-"""The result of a `loki.query` the hub relays to the session (ADR-723 section 4; `contracts/ops/objects.json#/$defs/
+"""The result of a `loki.query` the hub relays to the session (ADR-734 section 4; `contracts/ops/objects.json#/$defs/
 result_loki_query`).
 
 `{result_type, entries, series, rows_total, truncated}`. A log query (`streams`) answers `entries`: the lines of every

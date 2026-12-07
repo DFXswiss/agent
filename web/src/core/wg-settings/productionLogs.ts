@@ -1,4 +1,4 @@
-// Production logs of a workgroup (ADR-723 section 3, 03-api.md section 4.5): whether its sessions may query the
+// Production logs of a workgroup (ADR-734 section 3, 03-api.md section 4.5): whether its sessions may query the
 // production logs through the hub, who released it and since when, whether the hub holds a login at the log store,
 // and the record of its sessions' log queries newest first - the LogQL text and metadata, never a log line.
 //

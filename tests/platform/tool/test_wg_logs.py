@@ -1,4 +1,4 @@
-"""U-TOOL (ADR-723 section 3): `agent-platform wg logs` - an admin releases a workgroup for production logs, and its
+"""U-TOOL (ADR-734 section 3): `agent-platform wg logs` - an admin releases a workgroup for production logs, and its
 readers see the release and the log queries of its sessions (the hub's `GET`/`PUT /v1/workgroups/{wg}/logs`)."""
 
 from __future__ import annotations

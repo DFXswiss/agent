@@ -922,7 +922,7 @@ agent-platform wg logs --wg <wg_id>                # the release and the newest 
 agent-platform wg logs --wg <wg_id> --on           # release the workgroup (admins of its organization); --off withdraws it
 ```
 
-The platform reads the production logs (Loki) with its own read login, which only the hub holds (ADR-723): no person
+The platform reads the production logs (Loki) with its own read login, which only the hub holds (ADR-734): no person
 stores a login for it, and no session, VM or device ever sees one. A workgroup's sessions may query only after an
 admin of its organization released the workgroup (off by default; in the web: the workgroup's settings, "Production
 logs"). Every query is recorded with task, session, person, time range and query text, never a log line; the same

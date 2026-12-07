@@ -103,7 +103,7 @@ def period(
     max_span: timedelta = timedelta(days=MAX_DAYS),
 ) -> Period:
     """The checked period of a request (module docstring): `since` before the end and at most `max_span` before it
-    (`MAX_DAYS` days unless the caller names another span, e.g. the log queries of ADR-723); times read as every audit
+    (`MAX_DAYS` days unless the caller names another span, e.g. the log queries of ADR-734); times read as every audit
     read does (`agent_hub.audit.period.query_time`)."""
     since, until = query_time(params, "since"), query_time(params, "until")
     end = now if until is None else until

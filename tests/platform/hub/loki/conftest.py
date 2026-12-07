@@ -1,4 +1,4 @@
-"""Fixtures of the production-logs suites (ADR-723): those of the operations suites, a double of the log store behind
+"""Fixtures of the production-logs suites (ADR-734): those of the operations suites, a double of the log store behind
 the hub's client and the hub configured with a login at it."""
 
 from __future__ import annotations

@@ -1,4 +1,4 @@
-"""U-RUN-loki-window (ADR-723 section 4): the formal checks of `loki.query` through `operations.checks.check` - each
+"""U-RUN-loki-window (ADR-734 section 4): the formal checks of `loki.query` through `operations.checks.check` - each
 field of the contract, and the rules between the fields of the time range with a pointer to every field concerned."""
 
 from __future__ import annotations

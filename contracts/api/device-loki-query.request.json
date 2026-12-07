@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-loki-query.request.json",
   "title": "POST /v1/device/loki/query request",
-  "description": "Body of POST /v1/device/loki/query (03-api.md section 6.1, ADR-723 section 4): one attempt (1-4) of an accepted loki.query operation of a session on the device and its parameters; the hub checks them again and runs the query with its own login at the log store.",
+  "description": "Body of POST /v1/device/loki/query (03-api.md section 6.1, ADR-734 section 4): one attempt (1-4) of an accepted loki.query operation of a session on the device and its parameters; the hub checks them again and runs the query with its own login at the log store.",
   "type": "object",
   "properties": {
     "operation_id": {

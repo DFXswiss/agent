@@ -1,4 +1,4 @@
-"""The hub's side of a `loki.query` (ADR-723 sections 3 to 5; 03-api.md section 6.1 `POST /v1/device/loki/query`).
+"""The hub's side of a `loki.query` (ADR-734 sections 3 to 5; 03-api.md section 6.1 `POST /v1/device/loki/query`).
 
 The runner registers the operation as usual (rights, profile, limits of the hub) and, when it executes it, asks the
 hub with the operation, the session, the attempt and the parameters. **Admission** (`admit`, one transaction):
@@ -48,7 +48,7 @@ ENDED = ("stopped", "failed")
 ANTHROPIC = ("api_key", "subscription")
 RESUMING = "resuming"
 MAX_OPEN = 4
-"""Queries of the whole hub at the log store at once (the store's own query limits, ADR-723 section 5)."""
+"""Queries of the whole hub at the log store at once (the store's own query limits, ADR-734 section 5)."""
 MAX_OPEN_OWNER = 2
 MAX_PER_MINUTE_OWNER = 20
 MAX_PER_MINUTE_TASK = 20

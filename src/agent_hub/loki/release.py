@@ -1,4 +1,4 @@
-"""The release of a workgroup for production logs and its record of log queries (ADR-723 section 3; 03-api.md section
+"""The release of a workgroup for production logs and its record of log queries (ADR-734 section 3; 03-api.md section
 4.5 `GET`/`PUT /v1/workgroups/{wg}/logs`).
 
 - **Release** (`set_release`, `org:admin` of the workgroup's organization, not on an archived workgroup): `enabled`

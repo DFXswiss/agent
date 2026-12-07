@@ -82,7 +82,7 @@ SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
     # ADR-552
     "github.get_job_logs": ({"repo", "number"}, set()),
     "github.rerun": ({"repo", "run_id"}, set()),
-    # ADR-723 (LOKI-01)
+    # ADR-734 (LOKI-01)
     "loki.query": ({"query"}, {"since_minutes", "start", "end", "limit", "direction", "step"}),
 }
 MANDATORY = [

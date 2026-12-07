@@ -1,4 +1,4 @@
-"""Routes of production logs (ADR-723; 03-api.md sections 4.5 and 6.1):
+"""Routes of production logs (ADR-734; 03-api.md sections 4.5 and 6.1):
 
 - `POST /v1/device/loki/query` (`device:session`): the runner asks the hub to run the query of one attempt of a
   `loki.query` operation of a session on the device. The hub admits it (`service.admit`, its own transaction), sends

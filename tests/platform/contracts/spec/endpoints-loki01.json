@@ -1,5 +1,5 @@
 {
-  "description": "Endpoints added by LOKI-01 (ADR-723): the device asks the hub to run one attempt of a session's loki.query with the hub's own login at the log store (03-api.md section 6.1); the release of a workgroup for production logs and the record of its log queries (03-api.md section 4.5).",
+  "description": "Endpoints added by LOKI-01 (ADR-734): the device asks the hub to run one attempt of a session's loki.query with the hub's own login at the log store (03-api.md section 6.1); the release of a workgroup for production logs and the record of its log queries (03-api.md section 4.5).",
   "rights": [
     "device:session",
     "wg:read",

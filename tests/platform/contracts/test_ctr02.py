@@ -875,7 +875,7 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
         "repo run_id run_attempt jobs",
         86400,
     ),
-    # ADR-723 section 4 (LOKI-01): one read-only query of the production logs through the hub, no dedupe
+    # ADR-734 section 4 (LOKI-01): one read-only query of the production logs through the hub, no dedupe
     "loki.query": (
         "query since_minutes start end limit direction step",
         "result_type entries series rows_total truncated",
