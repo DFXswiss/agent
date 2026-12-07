@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { formatEventTime, localTimeZone } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
 import { putEvents, type EventEntry } from '../../src/core/store/slices/events';
-import { ensureOrg } from '../../src/core/store/slices/orgs';
+import { ensureOrg, orgEntry } from '../../src/core/store/slices/orgs';
 import { setActiveOrg } from '../../src/core/store/slices/session';
 import { OrgSkillsSection, section } from '../../src/ui/settings/sections/org-skills';
 import { skillsText } from '../../src/ui/chat-items/session.status';
@@ -82,6 +82,19 @@ describe('the section', () => {
     });
     fireEvent.click(screen.getByTestId('skills.save'));
     expect(await screen.findByTestId('skills.save-failed')).toHaveAttribute('data-code', 'forbidden');
+  });
+
+  it('names the code of a save the browser itself refuses (review 1 of #433)', async () => {
+    const t = await world();
+    page(t);
+    await screen.findByTestId('skills.form');
+    for (const [field, value] of Object.entries(SOURCE))
+      fireEvent.change(screen.getByTestId(`skills.${field}`), { target: { value } });
+    // the browser holds no key of the organization's current epoch: the save is refused before anything is sent
+    (orgEntry(t.store.getState().orgs, t.org).keys as Map<string, unknown>).clear();
+    fireEvent.click(screen.getByTestId('skills.save'));
+    expect(await screen.findByTestId('skills.save-failed')).toHaveAttribute('data-code', 'epoch_stale');
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
   });
 
   it('shows a member the sources a workgroup uses, read-only', async () => {

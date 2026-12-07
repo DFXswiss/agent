@@ -12,6 +12,7 @@ import {
   type RecentStart,
   saveSource,
   selectSources,
+  SkillsError,
   type SkillSource,
   type SourceSetting,
   usedSource,
@@ -116,7 +117,8 @@ export function OrgSkills({ org }: { readonly org: string }) {
       await saveSource(app.tasks, { org, target, source });
       setStatus(source === null ? 'removed' : 'saved');
     } catch (error) {
-      setStatus({ code: requestErrorCode(error) });
+      // a refusal of the save itself (no current org key, a blocked org, a workgroup that is gone) names its own code
+      setStatus({ code: error instanceof SkillsError ? error.code : requestErrorCode(error) });
     }
   };
   const submit = (event: FormEvent) => {
