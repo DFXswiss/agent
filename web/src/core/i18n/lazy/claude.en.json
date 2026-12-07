@@ -1,9 +1,6 @@
 {
   "header.name": "Claude Code",
   "header.version": "v{version}",
-  "header.access.subscription": "Claude subscription",
-  "header.access.api_key": "API key",
-  "header.access.platform": "DFX access over OpenRouter",
   "group.read.one": "read {count} file",
   "group.read.other": "read {count} files",
   "group.searched.one": "searched for {count} pattern",
