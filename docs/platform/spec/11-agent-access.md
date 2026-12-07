@@ -157,7 +157,7 @@ browser session (600/min per key). Error codes (new, `03-api.md` §11): `pairing
    the invalid state before anything is created ("This link is not valid" / "Connection request expired"). Without
    parameters the invitation is unchanged; without `u` the name field is shown as before.
 3. The registration (`04-crypto.md` §5.1, the KOR-22 screens) shows the agent block – name and computer as the link
-   states them, the agent's request message if the link has one, full access, main orchestrator, the warning of §5.1 step 2 – and uses `u` as display name (no name
+   states them, the agent's request message if the link has one, full access, one of the user's orchestrators (the others stay connected, ADR-432), the warning of §5.1 step 2 – and uses `u` as display name (no name
    field; changeable later in the settings). The sign-in after the new passkey (gesture 2) is the pairing-tagged
    ceremony. An org invitation does the same, for a new user and for an existing account signing in from the page.
    If the pairing expired before the sign-in (`pairing_unknown`), the page says so and the next sign-in finishes the
@@ -566,10 +566,10 @@ browser step, no passkey, plus the person's web view of the agent's membership a
 
 ## 11. Orchestrator on platform hardware (KOR-57 stage b, ADR-082 §6 and §9.6-§9.9)
 
-Concept idea 34: the main orchestrator may run on DFX hardware. A running **main session** of the user's own task in
-the user's **private organization** on a **platform device** becomes the main orchestrator. Same rights (§6), same
-revocation (§5.3), same audit (§7), same rule as every pairing (ADR-432: a session pairing is added next to the
-person's local orchestrators and other platform orchestrators and replaces none of them). Hub:
+Concept idea 34: an orchestrator may run on DFX hardware. A running **main session** of the user's own task in
+the user's **private organization** on a **platform device** becomes one of the user's orchestrators. Same rights
+(§6), same revocation (§5.3), same audit (§7), same rule as every pairing (ADR-432: a session pairing is added next
+to the person's local orchestrators and other platform orchestrators and replaces none of them). Hub:
 `agents/orchestrator.py`; web: `core/agents/orchestrator.ts`, `ui/screens/session/OrchestratorAction.tsx` and
 `OrchestratorDialog.tsx`; runner, guest and tool: 05-runner.md and §8.
 
