@@ -161,6 +161,13 @@ describe('bottom navigation', () => {
     fireEvent.click(screen.getByTestId('shell.bottom.more'));
     expect(screen.getByTestId('shell.more.org')).toHaveAttribute('aria-current', 'page');
     expect(screen.getByTestId('shell.more.watch')).not.toHaveAttribute('aria-current');
+    expect(screen.getByTestId('shell.more.settings')).not.toHaveAttribute('aria-current');
+    fireEvent.click(screen.getByTestId('shell.more.close'));
+    // the settings are current on each page of the account
+    await act(async () => harness.router.navigate('/settings/connections'));
+    fireEvent.click(screen.getByTestId('shell.bottom.more'));
+    expect(screen.getByTestId('shell.more.settings')).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByTestId('shell.more.security')).not.toHaveAttribute('aria-current');
     fireEvent.click(screen.getByTestId('shell.more.close'));
     await act(async () => harness.router.navigate(`/o/${ids.org}/pulls`));
     expect(screen.getByTestId('shell.bottom.tasks')).toHaveAttribute('aria-current', 'page');

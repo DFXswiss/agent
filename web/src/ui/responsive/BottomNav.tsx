@@ -6,7 +6,7 @@
 // item's badge shows there and as a dot on More. Shown only with an active org (signed in).
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Link, NavLink } from 'react-router-dom';
+import { Link, NavLink, useLocation } from 'react-router-dom';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { type NavEntry, navEntries } from '../nav';
@@ -21,24 +21,31 @@ const ITEM =
   'flex min-h-14 min-w-11 flex-col items-center justify-center px-1 text-xs text-gray-600 ' +
   'aria-[current=page]:font-semibold aria-[current=page]:text-blue-700';
 
-const SHEET_ITEM = 'flex min-h-11 items-center border-b border-gray-100 px-2 aria-[current=page]:font-semibold';
-
 function More({ entries, org, onClose }: { entries: readonly NavEntry[]; org: string; onClose: () => void }) {
   const { t } = useI18n();
+  const { pathname } = useLocation();
   // an item of the main navigation is current on every page of it, a category on each of its pages (`MenuLink.current`,
-  // ADR-642 section 2), as in the desktop navigation
-  const items = useMenuLinks(entries, org).filter((link) => !BAR_IDS.includes(link.id));
-  const fixed = [
-    { id: 'settings', to: '/settings', label: t('shell.settings') },
-    { id: 'security', to: '/security', label: t('security.nav') },
+  // ADR-642 section 2), as in the desktop navigation; the settings on each page of the account
+  const links = [
+    ...useMenuLinks(entries, org)
+      .filter((link) => !BAR_IDS.includes(link.id))
+      .map(({ id, to, label, count, current }) => ({ id, to, label, count, current })),
+    {
+      id: 'settings',
+      to: '/settings',
+      label: t('shell.settings'),
+      count: 0,
+      current: pathname === '/settings' || pathname.startsWith('/settings/'),
+    },
+    { id: 'security', to: '/security', label: t('security.nav'), count: 0, current: pathname === '/security' },
   ];
   return (
     <Sheet title={t('shell.more.title')} testId="shell.more" onClose={onClose}>
       <ul className="flex flex-col">
-        {items.map((link) => (
+        {links.map((link) => (
           <li key={link.id}>
             <Link
-              className={SHEET_ITEM}
+              className="flex min-h-11 items-center border-b border-gray-100 px-2 aria-[current=page]:font-semibold"
               to={link.to}
               aria-current={link.current ? 'page' : undefined}
               onClick={onClose}
@@ -47,13 +54,6 @@ function More({ entries, org, onClose }: { entries: readonly NavEntry[]; org: st
               {link.label}
               <NavBadge count={link.count} testId={`shell.more.${link.id}.badge`} />
             </Link>
-          </li>
-        ))}
-        {fixed.map((link) => (
-          <li key={link.id}>
-            <NavLink className={SHEET_ITEM} to={link.to} onClick={onClose} data-testid={`shell.more.${link.id}`}>
-              {link.label}
-            </NavLink>
           </li>
         ))}
       </ul>
