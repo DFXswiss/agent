@@ -1121,6 +1121,12 @@ def test_the_limits_follow_the_drain_of_the_runner_and_the_defaults_keep_the_mar
     windows = ru.STOP_S + ru.PG_STOP_S + ru.MARGIN_S
     defaults = int(ru.DEFAULTS["DRAIN_WAIT_S"]) + int(ru.DEFAULTS["HEALTH_TIMEOUT_S"]) + windows
     assert defaults < ru.MAX_DRAIN_S
+    # the other copies: the login browser's directory and the work image sources the work VM service reads
+    from agent_runner.login import profile  # noqa: PLC0415
+    from agent_runner.workvm import image  # noqa: PLC0415
+
+    assert ru.BROWSERS == profile.BROWSERS_DIR
+    assert set(ru.WORKVM_SOURCES) == {*image.SOURCE_FILES, image.SOURCE_DIR.rstrip("/"), "images/versions.json"}
     assert ru.load_conf(["RELEASE_BASE=/x", "PYTHON=p", "DRAIN_WAIT_S=479"]).drain_wait_s == 479  # 1199: the last one
 
 
