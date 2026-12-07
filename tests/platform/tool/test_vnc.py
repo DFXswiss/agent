@@ -42,7 +42,9 @@ OFFER = {"step": "vnc", "key": b64u_encode(KEY), "password": PASSWORD, "idle_sec
 NEEDS_HUMAN = {"step": "needs_human", "vnc_available": True}
 OK = struct.pack(">I", 0)
 FAILED = struct.pack(">II", 1, len(vnc.REFUSED)) + vnc.REFUSED
-"""The RFB 3.8 security results: accepted, and refused with its reason."""
+UNREACHABLE = struct.pack(">II", 1, len(vnc.UNREACHABLE)) + vnc.UNREACHABLE
+"""The RFB 3.8 security results: accepted, refused for a wrong password, and refused because the device's screen did
+not accept the tool's handshake."""
 VIEWS: list[asyncio.Future[None]] = []
 """The viewers started by the tests (kept, so none is collected while it runs)."""
 
@@ -578,7 +580,7 @@ def test_a_device_server_that_refuses_the_tools_handshake_is_refused_to_the_view
     seen: list[bytes] = []
     device = getattr(connect, "__self__", None)
     assert _bridge(connect, viewer(seen), pair_seconds=0.3) == "refused"
-    assert seen == [FAILED]
+    assert seen == [UNREACHABLE]  # the viewer's answer was right: not "password refused"
     if device is not None:
         assert len(device.received) == sent
         assert not device.authenticated

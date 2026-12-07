@@ -81,6 +81,9 @@ VNC_AUTH = 2
 CHALLENGE_BYTES = 16
 ACCEPTED = struct.pack(">I", 0)
 REFUSED = b"password refused"
+UNREACHABLE = b"screen not reachable"
+"""The reasons of the RFB failure result: the viewer's answer was wrong, or the device's screen did not accept the
+tool's handshake after the viewer's answer was right."""
 Opener = Callable[[int], str | None]
 """Starts the person's viewer for a port; it is never given the one-time password (module docstring point 4)."""
 
@@ -123,9 +126,9 @@ async def admit(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, pass
     return False
 
 
-def refuse(writer: asyncio.StreamWriter) -> None:
+def refuse(writer: asyncio.StreamWriter, reason: bytes = REFUSED) -> None:
     """The RFB 3.8 security result "failed" with its reason; the connection is closed afterwards."""
-    writer.write(struct.pack(">II", 1, len(REFUSED)) + REFUSED)
+    writer.write(struct.pack(">II", 1, len(reason)) + reason)
 
 
 class DeviceStream:
@@ -296,7 +299,7 @@ async def bridge(
                 try:
                     await asyncio.wait_for(authenticate(device, password), pair_seconds)
                 except (Refused, SocketClosed, TunnelBroken, TimeoutError):
-                    refuse(writer)
+                    refuse(writer, UNREACHABLE)  # the viewer's answer was right; the device's screen is the cause
                     return "refused"
                 writer.write(ACCEPTED + device.buffer)
                 return await splice(reader, writer, socket, device.tunnel)
