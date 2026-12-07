@@ -4,7 +4,8 @@
 // time, mean and peak; the memory as mean, peak and GiB-hours, null when never measured - and the breakdown, one row
 // per session and per work VM (newest first). A malformed answer is `unavailable`. The measured CPU and memory are
 // never priced; `equivalent` (ADR-477 section 7) is the USD equivalent at market prices of the tokens and the reserved
-// capacity, a comparison value never shown as money spent. Twin of `agent_platform/consumption.py`.
+// capacity, a comparison value never shown as money spent. Every session row carries the Claude subscriptions that
+// served it (`subscriptions`, ADR-103 section 5; null from an older hub). Twin of `agent_platform/consumption.py`.
 import { parseTime } from '../encoding/time';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
@@ -94,6 +95,33 @@ export interface ModelRow extends Ai {
   readonly valueMicroUsd: number;
 }
 
+/** One Claude subscription that served a session (ADR-103 section 5): its record, owner, first and last use (Unix ms,
+ * exact to five minutes), requests and tokens, and its share of the session's tokens. */
+export interface ServedBy {
+  readonly subscriptionId: string;
+  readonly ownerId: string;
+  readonly primary: boolean;
+  readonly firstAt: number;
+  readonly lastAt: number;
+  readonly requests: number;
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  readonly cacheReadTokens: number;
+  readonly cacheWriteTokens: number;
+  readonly tokens: number;
+  readonly tokenShare: number;
+}
+
+/** The subscriptions that served a session: `access` its model access (only `subscription` is served by one), the one
+ * in use now (null: none, the session runs on another access or was served by none yet), every one that served it, the
+ * latest use first, and the tokens no subscription holds. */
+export interface SessionSubscriptions {
+  readonly access: string | null;
+  readonly current: string | null;
+  readonly served: readonly ServedBy[];
+  readonly unattributedTokens: number;
+}
+
 export interface SessionRow extends Ai, Measured, Priced {
   readonly sessionId: string;
   readonly role: 'main' | 'subagent';
@@ -106,6 +134,8 @@ export interface SessionRow extends Ai, Measured, Priced {
   readonly chargedMicroUsd: number;
   /** When the session was created (Unix ms): its place in the newest-first breakdown. */
   readonly createdAt: number;
+  /** The subscriptions that served it; null from an older hub. */
+  readonly subscriptions: SessionSubscriptions | null;
 }
 
 export interface WorkvmRow extends Measured {
@@ -140,6 +170,58 @@ const time = (value: unknown): number | null => {
     return null;
   }
 };
+
+function servedBy(value: unknown): ServedBy | null {
+  if (!isRecord(value)) return null;
+  const counts = [
+    count(value.requests),
+    count(value.input_tokens),
+    count(value.output_tokens),
+    count(value.cache_read_tokens),
+    count(value.cache_write_tokens),
+    count(value.tokens),
+  ];
+  const [firstAt, lastAt] = [time(value.first_at), time(value.last_at)];
+  const share = finite(value.token_share);
+  if (typeof value.subscription_id !== 'string' || typeof value.owner_id !== 'string') return null;
+  if (typeof value.primary !== 'boolean' || counts.includes(null) || share === null || share > 1) return null;
+  if (firstAt === null || lastAt === null) return null;
+  const [requests, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, tokens] = counts as number[];
+  return {
+    subscriptionId: value.subscription_id,
+    ownerId: value.owner_id,
+    primary: value.primary,
+    firstAt,
+    lastAt,
+    requests: requests!,
+    inputTokens: inputTokens!,
+    outputTokens: outputTokens!,
+    cacheReadTokens: cacheReadTokens!,
+    cacheWriteTokens: cacheWriteTokens!,
+    tokens: tokens!,
+    tokenShare: share,
+  };
+}
+
+/** The `subscriptions` of a session row: null when the hub sent none (an older hub), undefined when malformed. */
+export function sessionSubscriptions(value: unknown): SessionSubscriptions | null | undefined {
+  if (value === undefined) return null;
+  if (!isRecord(value) || !Array.isArray(value.served)) return undefined;
+  const access = textOrNull(value.access);
+  // `current` names the record by its ID, owner and flag, as the agent tool checks it (`_served_valid`)
+  const now = value.current;
+  const current =
+    now === null
+      ? null
+      : isRecord(now) && typeof now.owner_id === 'string' && typeof now.primary === 'boolean'
+        ? now.subscription_id
+        : undefined;
+  const unattributedTokens = count(value.unattributed_tokens);
+  const served = value.served.map(servedBy);
+  if (access === undefined || unattributedTokens === null || served.includes(null)) return undefined;
+  if (current !== null && typeof current !== 'string') return undefined;
+  return { access, current, served: served as ServedBy[], unattributedTokens };
+}
 
 function ai(row: Record<string, unknown>): Ai | null {
   const found: Partial<Record<AiName, number>> = {};
@@ -256,7 +338,9 @@ function session(row: Record<string, unknown>): SessionRow | null {
   if (tokens === null || figures === null || numbers.includes(null) || role === null || priced === null) return null;
   if (typeof row.session_id !== 'string' || typeof row.state !== 'string') return null;
   const createdAt = time(row.created_at);
-  if (modelId === undefined || costBasis === undefined || createdAt === null) return null;
+  const subscriptions = sessionSubscriptions(row.subscriptions);
+  if (modelId === undefined || costBasis === undefined || createdAt === null || subscriptions === undefined)
+    return null;
   const [depth, runtimeMs, valueMicroUsd, chargedMicroUsd] = numbers as number[];
   return {
     ...tokens,
@@ -272,6 +356,7 @@ function session(row: Record<string, unknown>): SessionRow | null {
     costBasis,
     chargedMicroUsd: chargedMicroUsd!,
     createdAt,
+    subscriptions,
   };
 }
 

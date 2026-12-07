@@ -9,6 +9,11 @@ this file are outside this enforcement; see A38 visibility below for the
 explicit `--github-session` path and the standalone PR guard's documented
 workflow-token configuration.
 
+This manifest is for the static scripts of the `agent` CLI. On agent.dfx.swiss the
+company identity of a team organization is a GitHub App owned by its GitHub
+organization; how an admin creates and registers it is
+[GitHub App as company identity](github-app-company-identity.md).
+
 The following is an operator-supplied example, not an installed default:
 
 ```json

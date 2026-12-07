@@ -4,6 +4,7 @@ pull-request links and the settings (ADR-072 sections 4, 6 and 8)."""
 from __future__ import annotations
 
 import asyncio
+from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -11,6 +12,7 @@ from typing import Any
 import pytest
 
 from agent_runner import registry
+from agent_runner.ci.bounds import LINK_WAIT_S
 from agent_runner.config import load_config
 from agent_runner.contexts import prlinks, session_request, store, tasks
 from agent_runner.contexts.env import ContextEnv, contexts_for, existing
@@ -20,7 +22,7 @@ from agent_runner.sync.http import HubRefusal
 
 from ..prompts.kit import run
 from ..reconcile.rig import Rig, scope_key
-from ..sessions.kit import KEY, TASK, WG, session_id
+from ..sessions.kit import KEY, NOW, TASK, WG, session_id
 from .kit import ckit, transport_error
 from .test_checkpoint import objects
 
@@ -146,8 +148,17 @@ def test_the_task_runs_rounds_until_stopped_and_survives_a_failing_round(rig: Ri
     run(rig, body)
 
 
-async def succeeded_pull(env: Any, n: int = 1, *, repo: str = "Owner/Repo", number: object = 7) -> str:
-    """A succeeded `github.create_pull_request` operation of session 1."""
+async def succeeded_pull(
+    env: Any,
+    n: int = 1,
+    *,
+    repo: str = "Owner/Repo",
+    number: object = 7,
+    existing: bool = False,
+    age_s: float | None = None,
+) -> str:
+    """A succeeded `github.create_pull_request` operation of session 1 (`existing`: it adopted an open one), finished
+    `age_s` seconds ago (an adoption: past `store.ADOPTED_WAIT_S` unless given)."""
     op_id = f"01930007-0000-7000-8000-{n:012d}"
     from psycopg.types.json import Jsonb  # noqa: PLC0415
 
@@ -164,10 +175,84 @@ async def succeeded_pull(env: Any, n: int = 1, *, repo: str = "Owner/Repo", numb
                 WG,
                 ORG,
                 Jsonb({"repo": repo, "head": "a", "base": "b", "title": "t"}),
-                Jsonb({"number": number, "url": "https://example.com/pr", "id": 1, "draft": True}),
+                Jsonb(
+                    {"number": number, "url": "https://example.com/pr", "id": 1, "draft": True}
+                    | ({"existing": True} if existing else {})
+                ),
             ),
         )
+        age = age_s if age_s is not None else (store.ADOPTED_WAIT_S + 60.0 if existing else 0.0)
+        await conn.execute(  # the sessions' wall clock of the kit (`ContextEnv.now`)
+            "UPDATE runner.operation SET updated_at = %s WHERE id = %s", (NOW - timedelta(seconds=age), op_id)
+        )
     return op_id
+
+
+def test_links_registered_before_ci_02_are_registered_again_once(rig: Rig) -> None:
+    """Migration `0070_adopted_pr_links`: a done registration of an adopted pull request goes back to `pending` once,
+    so the round seals it again as adopted (the hub replaces the body); other registrations stay done."""
+    from pathlib import Path  # noqa: PLC0415
+
+    from agent_runner import store as runner_store  # noqa: PLC0415
+
+    migration = Path(runner_store.__file__).parent / "migrations" / "0070_adopted_pr_links.sql"
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        adopted = await succeeded_pull(env, existing=True)
+        created = await succeeded_pull(env, 2, number=8)
+        own = await succeeded_pull(env, 3, number=8, existing=True)  # S found its own pull request 8: no adoption
+        async with env.pool.connection() as conn:
+            for op_id in (adopted, created, own):
+                await conn.execute(
+                    "INSERT INTO runner.context_pr_link (operation_id, state, epoch, tag) VALUES (%s, 'done', 1, 't')",
+                    (op_id,),
+                )
+        assert await prlinks.round(ck.contexts) == 0  # registered before the update: nothing due
+        async with env.pool.connection() as conn:
+            await conn.execute(migration.read_text(encoding="utf-8"))
+            cur = await conn.execute("SELECT state FROM runner.context_pr_link WHERE operation_id = %s", (own,))
+            assert await cur.fetchone() == ("done",)  # its link stays sealed as created
+        assert await prlinks.round(ck.contexts) == 1
+        [link] = ck.store.links
+        wk = scope_key("wg", WG, 1)
+        binding = {"wg_id": WG, "epoch": 1, "tag": link["tag"], "task_id": TASK, "origin": f"device:{session_id(1)}"}
+        opened = crypto.open_pr_link_body(
+            crypto.pr_link_body_key(wk), crypto.pr_link_key(wk), **binding, sealed=link["sealed"]
+        )
+        assert opened == ("Owner/Repo", 7, True)
+        assert await prlinks.round(ck.contexts) == 0  # once
+
+    run(rig, body)
+
+
+def test_an_adopted_pull_request_is_registered_as_adopted(rig: Rig) -> None:
+    """CI-02: the task still learns the link of a pull request its session found open already, but the sealed body
+    says adopted, so no reader takes the session for its creator (D-12)."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        await succeeded_pull(env, existing=True)
+        await succeeded_pull(env, 2, number=8)
+        assert await prlinks.round(ck.contexts) == 2
+        wk = scope_key("wg", WG, 1)
+        opened = []
+        for link in ck.store.links:
+            binding = {
+                "wg_id": WG,
+                "epoch": 1,
+                "tag": link["tag"],
+                "task_id": TASK,
+                "origin": f"device:{session_id(1)}",
+            }
+            opened.append(
+                crypto.open_pr_link_body(
+                    crypto.pr_link_body_key(wk), crypto.pr_link_key(wk), **binding, sealed=link["sealed"]
+                )
+            )
+        assert sorted(opened) == [("Owner/Repo", 7, True), ("Owner/Repo", 8, False)]
+
+    run(rig, body)
 
 
 def test_pull_requests_are_registered_once_as_opaque_tags(rig: Rig) -> None:
@@ -198,6 +283,175 @@ def test_pull_requests_are_registered_once_as_opaque_tags(rig: Rig) -> None:
         assert opened == ("Owner/Repo", 7)  # as GitHub spells it; the tag is over the lower-case name
         assert await prlinks.round(ck.contexts) == 0  # done: never again
         assert any(f"pr_link_registered operation_id={op_id}" in line for line in ck.lines)
+
+    run(rig, body)
+
+
+def test_an_adopted_registration_is_done_only_once_the_hub_keeps_it_adopted(rig: Rig) -> None:
+    """A runner updated before the hub: the old hub answers the re-registration `replayed` but keeps the body sealed
+    as created and has no device read route, so the registration stays due with backoff; once the hub is updated
+    the replay replaces the body, the read confirms it and the registration is done."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        ck.store.before_ci_02 = True
+        op_id = await succeeded_pull(env, existing=True)
+        wk = scope_key("wg", WG, 1)
+        tag = crypto.pr_link_tag(crypto.pr_link_key(wk), "owner/repo", 7)
+        binding: dict[str, Any] = {
+            "wg_id": WG,
+            "epoch": 1,
+            "tag": tag,
+            "task_id": TASK,
+            "origin": f"device:{session_id(1)}",
+        }
+        created = crypto.seal_pr_link(crypto.pr_link_body_key(wk), **binding, repo="Owner/Repo", number=7)
+        ck.store.stored[(1, tag)] = {"session_id": session_id(1), "epoch": 1, "tag": tag, "sealed": created}
+        assert await prlinks.round(ck.contexts) == 1
+        assert ck.store.stored[(1, tag)]["sealed"] == created  # the old hub kept the old body
+        assert any(f"pr_link_retry operation_id={op_id} adopted_unconfirmed" in line for line in ck.lines)
+        async with env.pool.connection() as conn:
+            cur = await conn.execute("SELECT state FROM runner.context_pr_link WHERE operation_id = %s", (op_id,))
+            assert await cur.fetchone() == ("pending",)
+            await conn.execute("UPDATE runner.context_pr_link SET next_at = NULL")
+        ck.store.before_ci_02 = False  # the hub is updated
+        ck.store.stored[(1, tag)]["sealed"] = None  # a body that does not open is no confirmation either
+        ck.store.links.clear()
+        original = ck.store._link
+
+        def keep(body: Any) -> Any:  # this replay is not stored: the read finds the unopenable body
+            ck.store.links.append(body)
+            return 200, {"replayed": True}
+
+        ck.store._link = keep  # type: ignore[method-assign]
+        assert await prlinks.round(ck.contexts) == 1
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.context_pr_link SET next_at = NULL")
+        ck.store._link = original  # type: ignore[method-assign]
+        assert await prlinks.round(ck.contexts) == 1
+        opened = crypto.open_pr_link_body(
+            crypto.pr_link_body_key(wk), crypto.pr_link_key(wk), **binding, sealed=ck.store.stored[(1, tag)]["sealed"]
+        )
+        assert opened == ("Owner/Repo", 7, True)
+        assert any(f"pr_link_registered operation_id={op_id}" in line for line in ck.lines)
+        assert await prlinks.round(ck.contexts) == 0
+        assert sum("adopted_unconfirmed" in line for line in ck.lines) == 2
+
+    run(rig, body)
+
+
+def test_a_session_that_adopts_its_own_pull_request_keeps_its_link_created(rig: Rig) -> None:
+    """D-12: session S created the pull request and later asks for it once more (`existing`). That is no adoption:
+    the operation is settled done without a registration, the link stays sealed as created, and the CI area of another
+    device still finds S as the creator."""
+    from agent_runner.ci.area import Owner  # noqa: PLC0415
+    from agent_runner.ci.links import HubPulls  # noqa: PLC0415
+
+    from ..sessions.kit import ORG  # noqa: PLC0415
+
+    class Book:
+        def assignments(self) -> list[tuple[str, str]]:
+            return [(ORG, WG)]
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        await succeeded_pull(env)  # S creates pull request 7
+        assert await prlinks.round(ck.contexts) == 1
+        [created] = ck.store.links
+        again = await succeeded_pull(env, 2, repo="OWNER/repo", existing=True)  # S finds its own pull request open
+        assert await prlinks.round(ck.contexts) == 0
+        assert ck.store.links == [created]  # nothing registered, nothing resealed
+        assert any("pr_link_own_adoptions_settled count=1" in line for line in ck.lines)
+        async with env.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT state, epoch, tag FROM runner.context_pr_link WHERE operation_id = %s", (again,)
+            )
+            assert await cur.fetchone() == ("done", 1, created["tag"])
+        wk = scope_key("wg", WG, 1)
+        binding = {"wg_id": WG, "epoch": 1, "tag": created["tag"], "task_id": TASK, "origin": f"device:{session_id(1)}"}
+        stored = ck.store.stored[(1, created["tag"])]["sealed"]
+        assert (
+            crypto.open_pr_link_body(crypto.pr_link_body_key(wk), crypto.pr_link_key(wk), **binding, sealed=stored)[2]
+            is False
+        )
+        pulls = HubPulls(ck.contexts.hub, ck.contexts.db, ck.contexts.sessions.storage_key, Book(), ck.lines.append)
+        assert await pulls.find("Owner/Repo", 7, ORG) == Owner(ORG, WG, TASK, session_id(1))
+        assert await prlinks.round(ck.contexts) == 0  # settled once
+
+    run(rig, body)
+
+
+def test_an_adopted_registration_of_a_link_another_session_holds_is_settled(rig: Rig) -> None:
+    """Session A of the task created the pull request (its link is sealed as created); session B of the same task
+    adopts it later. The hub keeps A's body (only the registering session reseals), so B's registration is done with
+    the epoch and tag at once - not retried - and A's body stays."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        wk = scope_key("wg", WG, 1)
+        tag = crypto.pr_link_tag(crypto.pr_link_key(wk), "owner/repo", 7)
+        creator = session_id(2)
+        created = crypto.seal_pr_link(
+            crypto.pr_link_body_key(wk),
+            wg_id=WG,
+            epoch=1,
+            tag=tag,
+            task_id=TASK,
+            origin=f"device:{creator}",
+            repo="Owner/Repo",
+            number=7,
+        )
+        ck.store.stored[(1, tag)] = {"session_id": creator, "epoch": 1, "tag": tag, "sealed": created}
+        op_id = await succeeded_pull(env, existing=True)  # session 1 adopts it
+        assert await prlinks.round(ck.contexts) == 1
+        assert ck.store.stored[(1, tag)] == {"session_id": creator, "epoch": 1, "tag": tag, "sealed": created}
+        assert any(f"pr_link_registered operation_id={op_id}" in line for line in ck.lines)
+        assert not any("adopted_unconfirmed" in line for line in ck.lines)
+        async with env.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT state, epoch, tag FROM runner.context_pr_link WHERE operation_id = %s", (op_id,)
+            )
+            assert await cur.fetchone() == ("done", 1, tag)
+        assert await prlinks.round(ck.contexts) == 0
+
+    run(rig, body)
+
+
+def test_an_adoption_waits_so_a_late_creator_keeps_its_link(rig: Rig) -> None:
+    """Session B of the task adopts the pull request before the registration of its creator A arrives (A's device was
+    cut off from the hub). B registers only `ADOPTED_WAIT_S` after its operation, so the hub takes A's link first, B's
+    registration finds it and is settled, and the CI area finds A as the creator."""
+    from agent_runner.ci.area import Owner  # noqa: PLC0415
+    from agent_runner.ci.links import HubPulls  # noqa: PLC0415
+
+    from ..sessions.kit import ORG  # noqa: PLC0415
+
+    class Book:
+        def assignments(self) -> list[tuple[str, str]]:
+            return [(ORG, WG)]
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        op_id = await succeeded_pull(env, existing=True, age_s=60.0)  # B (session 1) adopted it a minute ago
+        assert await prlinks.round(ck.contexts) == 0
+        assert ck.store.links == []
+        wk = scope_key("wg", WG, 1)
+        tag = crypto.pr_link_tag(crypto.pr_link_key(wk), "owner/repo", 7)
+        creator = session_id(2)
+        binding: dict[str, Any] = {"wg_id": WG, "epoch": 1, "tag": tag, "task_id": TASK, "origin": f"device:{creator}"}
+        created = crypto.seal_pr_link(crypto.pr_link_body_key(wk), **binding, repo="Owner/Repo", number=7)
+        ck.store.stored[(1, tag)] = {"session_id": creator, "epoch": 1, "tag": tag, "sealed": created}  # A arrives
+        async with env.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE runner.operation SET updated_at = %s WHERE id = %s",
+                (NOW - timedelta(seconds=store.ADOPTED_WAIT_S + 1.0), op_id),
+            )
+        assert await prlinks.round(ck.contexts) == 1
+        assert ck.store.stored[(1, tag)]["sealed"] == created
+        assert any(f"pr_link_registered operation_id={op_id}" in line for line in ck.lines)
+        pulls = HubPulls(ck.contexts.hub, ck.contexts.db, ck.contexts.sessions.storage_key, Book(), ck.lines.append)
+        assert await pulls.find("Owner/Repo", 7, ORG) == Owner(ORG, WG, TASK, creator)
+        assert store.ADOPTED_WAIT_S is LINK_WAIT_S  # one bound, defined once (`ci.bounds`)
 
     run(rig, body)
 

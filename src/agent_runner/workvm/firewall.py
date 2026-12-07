@@ -695,8 +695,9 @@ def watcher_daemon(run: Run) -> str:
     return match.group(1) if match is not None else "unknown"
 
 
-def _until(predicate: Callable[[], bool], polls: int, sleep: Sleep) -> bool:
-    """Whether `predicate` holds within `polls` polls `POLL_SECONDS` apart."""
+def until(predicate: Callable[[], bool], polls: int, sleep: Sleep) -> bool:
+    """Whether `predicate` holds within `polls` polls `POLL_SECONDS` apart (also the wait of `ci.install` for its
+    LaunchDaemon after `bootout`)."""
     for poll in range(polls):
         if predicate():
             return True
@@ -720,7 +721,7 @@ def unload_watcher(run: Run, sleep: Sleep) -> bool:
     """Boot the watcher out (an answer "not loaded" is fine) and wait until launchd no longer knows the job: a booted
     out watcher still ends its round. Whether it is gone."""
     run((LAUNCHCTL, "bootout", f"system/{DAEMON_LABEL}"), LAUNCHCTL_TIMEOUT)
-    return _until(lambda: watcher_daemon(run) == "absent", UNLOAD_POLLS, sleep)
+    return until(lambda: watcher_daemon(run) == "absent", UNLOAD_POLLS, sleep)
 
 
 def reload_watcher(run: Run, remove_file: Callable[[str], None], sleep: Sleep) -> None:
@@ -735,7 +736,7 @@ def reload_watcher(run: Run, remove_file: Callable[[str], None], sleep: Sleep) -
     remove_file(STATE_PATH)
     for _attempt in range(BOOTSTRAP_ATTEMPTS):
         done = run((LAUNCHCTL, "bootstrap", "system", DAEMON_PATH), LAUNCHCTL_TIMEOUT)
-        if done.returncode == 0 and _until(lambda: watcher_daemon(run) == "running", START_POLLS, sleep):
+        if done.returncode == 0 and until(lambda: watcher_daemon(run) == "running", START_POLLS, sleep):
             return
         if not unload_watcher(run, sleep):
             raise RunnerError("workvm_firewall_install", "watcher_not_unloaded")
@@ -787,7 +788,7 @@ def verify(
         problems = (*((problem,) if problem else ()), *status.problems)
         return not problems
 
-    if _until(holds, VERIFY_POLLS, sleep):
+    if until(holds, VERIFY_POLLS, sleep):
         return status
     raise RunnerError("workvm_firewall_install", problems[0])
 
