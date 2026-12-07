@@ -76,7 +76,10 @@ sudo AGENT_RUNNER=<path>/agent-runner images/workvm/host-rehearsal.sh \
    ```
 
    **Update of an existing installation:** after updating the runner run the same command once more (without
-   `--plan`); it keeps what exists and adds what a newer version needs (since HOT-25 the `/etc/fstab` entry; the
+   `--plan`; on a platform device the release command does it by itself whenever the installation's own code changed
+   since the release it last ran with - and once on the device's first release -, with the quota of
+   `AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB`, [platform-release.md §2](platform-release.md#2-a-runner-devices-side)); it
+   keeps what exists and adds what a newer version needs (since HOT-25 the `/etc/fstab` entry; the
    output line `step=volume … fstab=added|present mount=ok|remounted`). `agent-runner doctor` warns
    `workvm_volume fstab_missing` until then. Check its exit code: since HOT-57 it ends with `result=ok` only after
    the reloaded watcher runs and the loaded anchor matches (`step=watcher state=ok egress=…`); otherwise exit 1 and
@@ -134,11 +137,22 @@ for the disk the device can give work VMs (about 100 GiB each, stopped ones incl
 - Monitoring: device → VM → session → work VM (CPU, RAM, disk, network, runtime). With slot accounts, the host
   values may be empty without root (decision MON-3); size, state and runtime are always there.
 - **Operational check of every release** (owner, 2026-12-03: no session waits minutes for a work VM): on every
-  device, 2, 5 and 15 minutes after the restart of the runner, `agent-runner doctor` must show
+  device whose runner the release restarted ([platform-release.md §1](platform-release.md#1-what-one-release-does):
+  a release that keeps the runner restarts none), 2, 5 and 15 minutes after the restart of the runner, `agent-runner doctor` must show
   `workvm_queue ok` (`empty` or `moving`); `fail stuck` means a work VM request has waited longer than 60 s. Besides,
   the audit holds no `runner.alert` `workvm_start_wait` for the device since the restart (the runner log line
   `runner.alert workvm_start_wait workvm_id=… queue_s=… held_back=… outcome=…` names what held the start back:
   `slot`, `cpu`, `memory`, `disk` or `turn`, and whether it got its VM). Every start logs the same reason in `runner.workvm start_phases … held_back=`.
+- **A task moves off a device short of room** (ADR-631; only while the hub runs with `AGENT_HUB_CAPACITY_MOVE=1`, off
+  until implementation step 5 of ADR-631 is merged): while a device is over its bound and a work start waits longer
+  than 60 s, the hub moves its tasks to a device with room (an idle one between turns, a turn that waits for its work
+  VM and did nothing outside the platform yet by a cut and a repeat there), places new subagents and hands test runs
+  and CI checks there. On the short device this shows as sessions ending `stopped` with `device_short` and their work
+  VMs deleted with `session_ended`, a waiting request ending `device_short` (log `runner.workvm withdrawn task_id=…
+  requests=… starts=…`), audit rows `task.moved` and `ci.handover`, and the note "Moved to … because … had no room" on
+  the task page. That is by design, not a fault. A `workvm_start_wait` alert while another device has room means the
+  task could not move (a turn with an effect outside the platform, a terminal attached, a pinned task, a dedicated Mac,
+  the main orchestrator, a child busy on another device: 03-api.md §4.6.3, §4.6.5) or the gate is off.
 - The slot accounts follow what the admission admits (the RAM above the reserve times the overcommit, at most 250):
   a release that raises their number needs `workvm install` again as root; until then the daemon logs
   `runner.workvm slots_short installed=… possible=…` and uses the accounts it has.
@@ -147,7 +161,7 @@ for the disk the device can give work VMs (about 100 GiB each, stopped ones incl
 | Symptom | Meaning | Action |
 |---|---|---|
 | Sessions answer "not switched on … on this execution device" | not installed (no first slot account) | §3 |
-| Requests wait ("capacity queue") | RAM, CPU or disk short, or a request of a kind with fewer active instances waits (`agent-runner status`: `runner.status.workvm memory_free_mib cpu_load_pct disk_used_gib`, `runner.status.admission`) | by design; fewest active first |
+| Requests wait ("capacity queue") | RAM, CPU or disk short, or a request of a kind with fewer active instances waits (`agent-runner status`: `runner.status.workvm memory_free_mib cpu_load_pct disk_used_gib`, `runner.status.admission`) | by design; fewest active first. With `AGENT_HUB_CAPACITY_MOVE=1` the hub moves the waiting tasks to a device with room (§4); a wait while another device has room names its reason in 03-api.md §4.6.3/§4.6.5 |
 | Sessions answer "not ready right now" | no ready image, or the boundary check fails | `workvm status`; `workvm image list` |
 | `not_hooked` / state `unhooked` | something replaced the running main ruleset without Apple's `anchor "com.apple/*"` first | The watcher keeps the slot accounts stopped. Find what reloaded pf (the client's update, an admin), restore Apple's main ruleset, never with a hand-made rule. The watcher then opens by itself. |
 | `not_first` / state `unordered` | another child of `com.apple` sorts before ours | rename or remove that child; report it |

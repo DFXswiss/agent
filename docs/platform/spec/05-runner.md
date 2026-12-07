@@ -22,7 +22,9 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   headless servers without a GUI login. `agent-runner service install|uninstall` writes/removes the plist and
   runs `launchctl bootout`/`bootstrap system` (requires `sudo`); under pytest the plist is written into the test
   home and launchctl is skipped (pattern of `agent_cli.daemon`). Both writers of the plist
-  (`service.plist_data`, `install.daemons.runner_plist`) set the same keys.
+  (`service.plist_data`, `install.daemons.runner_plist`) set the same keys. On a platform device the release's
+  `adopt` (`scripts/release/runner_update.py`, ADR-618) rewrites only its `ProgramArguments[0]` once, to
+  `<base>/current/.venv/bin/python` of the release layout; every other key stays as the installation wrote it.
 - No launchd throttling (HOT-61): without `ProcessType` launchd "will apply light resource limits to the job,
   throttling its CPU usage and I/O bandwidth" (launchd.plist(5)); the runner, its PostgreSQL and the Lima host agents
   then ran clamped to `THREAD_QOS_UTILITY` (`taskinfo`: `qos clamp`), measured against an unclamped process: about
@@ -81,7 +83,7 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   process holds at least 90 % of its own limit, `kern.num_taskthreads` read once with `/usr/sbin/sysctl`, or when that
   limit is not known - another system, or unreadable on macOS, logged once as `runner.selfcheck thread_limit=unknown`;
   `threads_in_system`: the same below the 90 %; `open_files`: `EMFILE`; `open_files_in_system`: `ENFILE`; `processes`:
-  `EAGAIN` of `fork`) counts `agent_runner_device_self_check_failures_total{reason}` and raises the pass alarm
+  `EAGAIN` of its `posix_spawn`) counts `agent_runner_device_self_check_failures_total{reason}` and raises the pass alarm
   (`failplace.PassAlarm`: `runner.alert pass_failing area=selfcheck pass=probe reason=<reason>` once, `pass_recovered`
   after three passing rounds in a row). Every round first reads the memory the process costs now
   (`agent_runner.procmem`: its physical footprint on macOS, its resident size on Linux): above 4 GiB it counts as
@@ -118,6 +120,7 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
 | `agent-runner pool status` | pool VMs and refill state |
 | `agent-runner vm replace VM_ID` | replace one workgroup VM on purpose: stores a request (`runner.vm_replace_request`) that the daemon carries out with the steps of §3.6 (idle sessions paused, final checkpoints, stop, a fresh VM of the newest golden) – never while a session on it works; answers `working`/`paused`; refused `vm_not_replaceable` for an unknown, deleted, pool or task VM (HOT-38, §3.5); from the request until it is carried out or ends the VM is closed for new sessions like `vm cordon` |
 | `agent-runner vm cordon VM_ID` / `agent-runner vm uncordon VM_ID` | close one workgroup VM for new sessions, or open it again: stores the VM in `runner.vm_cordon` (a VM closed already keeps its time) or removes it; the placement passes the VM over for every new session (§3.3 "Closed VMs"), the sessions on it are not touched and the VM drains; the state survives a restart of the runner and ends by itself once the VM is deleted or replaced; answers `runner.vm.cordon vm_id= state=cordoned` / `runner.vm.uncordon vm_id= state=open|replace` (`replace`: a requested replacement keeps it closed) with `working`, `resting` and `children` (the sessions on the VM now); refused like `vm replace` (`vm_id_invalid`, `vm_not_replaceable`, `store_unavailable`; ADR-075 addendum 10) |
+| `agent-runner operations drain [--wait S]` / `agent-runner operations resume` | before a planned restart (a release, ADR-618): `drain` sets the drain marker (`runner.sync_state` `operations_drain`, the UTC time it began) under an exclusive advisory lock and waits up to `--wait` seconds (default 300, at most 900) until no operation is `executing`; from then on no executor starts (§12 step 6), also across the restart, until `resume` removes the marker or it is older than 1200 s; answers `runner.operations.drain state=drained executing=0 waited_s=<n>` (exit 0) or `state=busy executing=<n> waited_s=<n> types=<…> oldest_s=<n>` (exit 1) and `runner.operations.resume removed=yes|no`; refused `store_unavailable` (`operations/drain.py`, `operations/cli.py`) |
 | `agent-runner service install` / `service uninstall` | §1.1 |
 | `agent-runner uninstall [--keep-identity]` | stop service, delete VMs created by the runner, delete store; identity only without the flag |
 
@@ -747,6 +750,14 @@ small VMs fit every device (a Mac mini of 32 GB holds 3), keep a guest crash or 
 sessions, and reserve little of the device budget for a workgroup with few sessions (§3.4). A size per workspace
 learned from experience is a separate concept, not part of this rule.
 
+**Small devices** (ADR-626 §4): a VM serves one workgroup, so a device of 32 GB with VMs of 8 GiB serves at most
+three workgroups at once whatever its CPU (2026-12-04: 17-20 sessions at 20-31 % of 12 cores, three VMs, no slot
+free). The measured use - about 11 GB on the host for a VM of about 17 sessions, 0.35-0.51 GB per session in the guest
+(2026-11-26) - fits a VM of 4 GiB for the 4-5 sessions a VM of 2 vCPUs takes at 85 %. The size stays one setting per
+device (`VM_CPUS` / `VM_MEMORY_MIB`), not derived by the runner: an operator may set 2 vCPUs and 4 GiB on a device
+whose RAM holds fewer than six VMs of the default size, which doubles the workgroups it serves with the same sessions
+per core; the change follows the rules above (new VMs only).
+
 A running VM never changes its size and no running session is ended for a new size (Lima fixes CPUs and RAM at the
 start, ADR-075 addendum 3). After a change of the setting by an operator - the settings are read at the start of the runner, so a change takes
 effect with its restart, which itself ends no VM and no session (§1.1) -:
@@ -813,6 +824,14 @@ admission's idle-core verdict, §3.8: at most the bound while a session still fi
 reported at the bound), at least one percent over it when the admission refuses a session for the CPU). The former settings `sessions_per_vm` and `vms_max` are no longer reported (the hub
 treats their absence as no limit). The enrollment body keeps the five base counters. The
 live channel announces `log.org_assign` and `vm.choice` (`Agent-Features`, ADR-075).
+
+**What the hub places by** (ADR-626, `03-api.md` §4.6.2): `cpu_load_pct`, `cpu_load_max_pct` and `cpus` of every
+heartbeat order the devices before their free RAM - a device over its bound with the sessions the hub placed there
+that do not work yet (75 % of one core each) goes after every device that is not over it (the last resort and a device
+whose inbox is catching up still go last, as before), and the CPU headroom counts in steps of 20 points. The runner reports the same figures as before and keeps its own refusal path unchanged: its admission starts no
+VM over the CPU bound (§3.8) and a full VM refuses a new task with `capacity_exhausted` (§3.3.1). It does not refuse a
+session for the device's CPU alone, because it knows no other device: the hub, which knows all of them, sends the
+session elsewhere, and when every device is over its bound a refusal would only delay the task.
 
 ### 3.5 Lifecycle rules
 
@@ -1542,6 +1561,9 @@ Each transition carries the device timestamp; the hub stores its receive time.
 4. `prompt_accepted` from the hook → `working`; `prompt_delivery` row `accepted`.
 Prompts for a session are delivered strictly in event order. A prompt for a `working` main session is registered with
 the guest at once and typed when the turn ends (step 1 waits for it); the next one waits for its acceptance.
+A session the device released or cut for a move (§6.7) is `stopping` with `device_short` before the decision's locks
+are let go: the Deliverer refuses it like every ending session, so no prompt is handed over after the decision; the hub
+holds the task's new prompts back meanwhile and the next main session takes them (03-api.md §4.6.3).
 
 **Instruction waiting (2026-12-02).** A turn can last hours (the agent polls test runs and waits for subagents), and
 instructions that waited for its end never arrived, an explicit stop among them. The runner therefore hands the head
@@ -1663,7 +1685,8 @@ null only for such a session resolved before the label was stored. Deltas of dif
 - Failure reasons: the closed list `contracts/enums/session-failure-reasons.json` (`03-api.md` §11):
   `model_access_unavailable`, `vm_start_failed`, `guest_unreachable`, `sandbox_failed`, `agent_start_failed`,
   `agent_exited`, `prompt_refused`, `delivery_failed`, `device_offline`, `device_shutdown`, `capacity_exhausted`,
-  `runtime_exceeded`, `budget_exceeded`, `oom`, `unassigned`.
+  `runtime_exceeded`, `budget_exceeded`, `oom`, `unassigned`; `device_short` only as the reason of the `stopping` and
+  `stopped` of a session the device released or cut for a move (§6.7), never of a `failed`.
 - An agent the kernel's OOM killer ended is `oom` unless the kill was for a shortage of the whole VM
   (`LinuxSystem.vm_out_of_memory`): while the unit exists its `memory.events` show the kill (`oom_kill`) without the
   unit ever reaching its own `MemoryMax` (`oom` 0); once it is collected, the newest of the kernel's messages of a kill
@@ -1740,7 +1763,8 @@ null only for such a session resolved before the label was stored. Deltas of dif
   route) or any other refusal (`quota_exceeded`, …) keeps the object local (`refused`); `404` after accepted chunks
   or a commit refused for missing chunks (the hub expired the upload) makes the checkpoint due again as a new object.
   Tables `runner.context_session`, `runner.context_object`, `runner.context_pr_link` (migration `0017_context.sql`).
-  KOR-43 (migration `0022_test_runs.sql`): `runner.context_object.kind` (`context`, `log`), `runner.test_run` (one row
+  KOR-43 (migration `0022_test_runs.sql`): `runner.context_object.kind` (`context`, `log`; the workspace copy of a
+  handed test run or CI check, ADR-631 §8, is uploaded with the hub's object kind `workspace`, 13-work-vm.md §12.2a), `runner.test_run` (one row
   per test run, 13-work-vm.md §12.2), `runner.workvm` scope `run` and the teardown reasons `run_ended`,
   `credit_exhausted`, `session_paused`.
 - Restore (request amender `contexts.restore`, also for a resume whose VM changed; the session's `vm_id` changes only
@@ -1793,7 +1817,13 @@ null only for such a session resolved before the label was stored. Deltas of dif
   after a failure of its own (ADR-371) names the session whose turn was interrupted as `from_session` as well, also
   through a chain of attempts that delivered nothing; when that is not its `resume_from` (the attempt before it), the
   restore waits for the final checkpoint of `resume_from` as for any source and writes no failover sentence - the
-  entry then only hands the interrupted instruction over. A routing that cannot take effect is logged once
+  entry then only hands the interrupted instruction over. An entry with `cut: true` (ADR-631 §6 step 4, §6.7) names a
+  session whose waiting turn its device cut for a move and ended `stopped` with `device_short`: the accepted row of the
+  cut prompt is reopened for the next session as above - also when it runs on the same device -, but the restore
+  waits for the final checkpoint of `from_session` as for any source (that device uploaded it), and its `note` says
+  that the conversation continues on a VM of another device because the device it ran on had no room for its work VM
+  (on the same device: after its waiting turn was ended to move it to a device with room), that nothing of that turn
+  ran outside the platform and that its instruction is repeated next. A routing that cannot take effect is logged once
   (`route_elsewhere`, `route_waiting`) and repeated with every reconcile; every write of the delivery names the
   session it acts for.
 - Lost VMs after a restart (ADR-087 §3.7): once the startup reconciliation of the VM area ran, the task `guestlink`
@@ -1841,6 +1871,65 @@ null only for such a session resolved before the label was stored. Deltas of dif
   [ADR-538](../adr/538-a-runner-is-only-hardware.md) §2 and §4 (rule [E-62](../KONZEPT.md#e-62), step P4): a runner
   device of the platform hands the sealed pull-request link to the central executor, which reads the outcome with the
   acting identity and reports it; the runner holds no identity for it. This item describes the state built today.
+
+### 6.7 Release and cut: a task moves off a device short of room (ADR-631)
+
+Until ADR-631 everything of a task stayed on the device of its main session except after a device failure (ADR-087).
+The hub now also moves a task off a device that works but is short of room while another device has room (03-api.md
+§4.6.2, §4.6.3, §4.6.5). Only while the hub sends `capacity_move` in the device state (it does so behind
+`AGENT_HUB_CAPACITY_MOVE=1`, off until implementation step 5 of ADR-631 is merged); before that the runner answers
+nothing and sends nothing of this section. The decision is `agent_runner.prompts.release`, reconcile step 62; the
+registry of what a move closes is `agent_runner.sessions.moving`.
+
+- **The request.** `release {reason: "device_short", within_s, cut, prompt_event_id?, requested_at}` on a main session
+  of the device state; `prompt_event_id` exactly with `cut: true` (the queue prompt the hub will deliver again);
+  `requested_at` the hub's time and identity of the request, new for every new request. Each `requested_at` of a
+  session is answered once with the outbox item `session_release {session_id, outcome, at, requested_at}`
+  (`releasing`, `cutting` with `prompt_event_id`, or `busy`; `requested_at` echoed), and a new one again; a request for a session this daemon does not run, or one that is ending, gets no
+  answer (the hub's `RELEASE_TIMEOUT` ends it).
+- **The locks.** The device decides under, in this order, the `Deliverer.lock` of the main session, the `Turns.lock` of
+  every live subagent of the task and the per-VM lock of every work VM of the task (`WorkVms.vm_lock`), never under
+  `slot_lock`, and never waits: a lock that is held, or a start of the task in flight, is `busy` at once.
+- **Between turns** (`cut: false`): `releasing` only when, at that moment, `within_s` has not passed since this daemon
+  read the request; the main session is `idle` or `suspended` and not the main orchestrator's (§17.6); no terminal is
+  attached and none attached since the request was read (read without consuming the record `suspend_idle` reads); no
+  open delivery row and no prompt accepted since; no subagent of the task works, resumes, starts, has an instruction
+  waiting or accepted one since; the runner holds no continuation of the session (a credit or model pause, a due turn
+  retry: `kept_parents`); no operation of the task is open; no call, job (also one started with `wait_seconds` 0) or
+  start runs in the task's work VMs. Otherwise `busy`.
+- **The cut** (`cut: true`): the **gate** of the task closes first, without an `await` before it - every new work VM
+  or browser call (`Calls.spawn(..., refused=)`) and every new operation of the task's sessions is refused with the
+  message that the task is moving. Then `cutting` only when, besides `within_s`: the running turn of the main session
+  was started by exactly the queue prompt `prompt_event_id` (not a `platform_prompt`, not a `typed_prompt`, not a later
+  turn; after a restart of the daemon no turn is known, so none is cut) and waits for a work VM start of the task in
+  the queue; no call is in progress (`Calls.running`) and none that reached a VM began in the turn (the call answered
+  `starting` whose implicit start waits, `workvm_status`, `workvm_sync` and a call that failed before it reached a VM
+  aside; a browser action counts); no delivery row open and no other queue prompt handed over in the turn; no job in a
+  work VM of the task or of a subagent; no operation of the task's sessions since the turn began of a class other than
+  `read` (`contracts/ops/classes.json`) in any state but `rejected` and `denied`, also one held before its
+  registration - the waiting `workvm.request` or `browser.open` and those the gate refused aside; no other session of
+  the task works, resumes or starts; no terminal attached; no held continuation. Otherwise `busy`, and the gate opens
+  again.
+- **`releasing` / `cutting`.** Still under the locks: the task's sessions get the leaving mark (their work VM scopes take
+  no new call, job or start), the main session moves to `stopping` with `device_short` - the Deliverer refuses it,
+  `Turns` refuses its children, `PANE_STATES` has no `stopping`, so no prompt, instruction or typed turn starts after
+  the decision - and the item is written; then the locks are let go. After that, without any lock, a cut takes the
+  task's starts out of the queue (`WorkVms.withdraw`: an implicit start is cancelled, `_cancel_starts` may delete its
+  VM under that VM's lock; a `workvm.request` or `browser.open` ends `failed` with `device_short`; their places go to
+  the others) and interrupts the turn (`guest.control(..., "interrupt")`). The session then ends `stopped` with
+  `device_short` (`sessions.stop.stop_session`), its local subagents with it, its work VMs as `session_ended`, and its
+  final checkpoint is uploaded as at every end (§6.6). The `stopping` and the `stopped` of a cut session name `cut`
+  and `prompt_event_id` (also when the guest reports the end first), so the hub repeats the turn after a late answer
+  or a device failure right after the cut.
+- **The next session** is the hub's (03-api.md §4.6.3): on another device it restores the final checkpoint like every
+  follow-up (`resume_from`); after a cut its `failovers` entry carries `cut: true` and the restore waits for that
+  checkpoint and repeats the cut prompt (§6.6).
+- **A child on another device** (ADR-631 §7): §13. The parent's device cannot see its turn, so the hub keeps the
+  parent's task - no release, no cut - while such a child is listed in a state other than `idle`, `suspended` or
+  final, has a routed instruction its device has not accepted yet, or runs a job: the child's device reports `jobs`
+  with the child's `session_transition` (03-api.md §6.1) whenever a job starts or ends in one of its work VMs.
+- **Test runs and CI checks of a short device** run on a device with room (13-work-vm.md §12.2a, 16-ci-runners.md
+  §18.1 step 5).
 
 ## 7. Terminal recording (ADR-016)
 
@@ -2764,7 +2853,10 @@ Pipeline for every `request_operation`:
 5. Encrypted `operation.params` event; `POST /v1/device/operations` (with `triggered_by` = the acting human and, for
    `github.*` types, `github_identity` = the resolved identity; KOR-47) (retry with backoff while the hub is
    unreachable; 10 min in `received` → `expired`, `hub_unreachable`).
-6. Decision: `accepted` → execute (§12.1) with transitions `executing` → `succeeded|failed`; `duplicate` → load
+6. Decision: `accepted` → execute (§12.1) with transitions `executing` → `succeeded|failed` - unless a drain holds it
+   (`agent-runner operations drain`, §1.2, ADR-618): the marker is checked in the transaction that would set
+   `executing`, under the drain's shared advisory lock, and a held operation stays `accepted` (`drain_held` in the log,
+   once) until the drain ends; `duplicate` → load
    the original's `operation.result` (if the original is not final yet: wait within the MCP wait time, else return
    `pending` with `duplicate_of`), return with `status:"duplicate"`; `denied`/`rejected` → return. The original
    counts only when it is of the same workgroup and carries this operation's dedupe tag (its local row's tag, or the
@@ -2785,7 +2877,8 @@ Pipeline for every `request_operation`:
 | `github.commit` | uses the snapshot taken in step 3 (no second export) → parent = head of `branch` at GitHub at check time, or the checkout commit if the branch does not exist → compare with the parent tree (`GET /repos/{r}/git/trees/{parent_tree}?recursive=1`; blob and tree IDs computed locally in git object format, SHA-1 or - for a SHA-256 repository, the format of the parent's 64-digit ID - SHA-256) → each file's mode from the snapshot (HOT-62: the workspace's `100644`/`100755` for new files, and for existing ones while the directory holds git's modes, `checkout.modes_kept`; a mode-only change is a change) → dedupe fields include the local tree SHA → after acceptance `POST /git/blobs` for changed files → `POST /git/trees` with `base_tree` (+ deletions) → verify returned tree SHA = local (`tree_mismatch`) → `POST /git/commits` (parent as determined); a company account's GitHub App (ADR-681 §4) sends only `message` (with the `Co-authored-by` trailers), `tree` and `parents` - no `author`, `committer`, `signature` - so GitHub makes `<slug>[bot]` author and committer and signs it; a commit only writes git objects (`contents: write`), also one that changes `.github/workflows/`: `workflows: write` is asked by the push that moves the branch (ADR-681 §2) |
 | `github.push` | check fast-forward (`GET /repos/{r}/compare/{head}...{sha}` status `ahead`/`identical`) → `PATCH /repos/{r}/git/refs/heads/{branch}` `force:false` or `POST /git/refs` if missing; the push of a merge commit marks its preparation `pushed` (KOR-48); with a company account's GitHub App the pre-check compares the branch's head (or the default branch) with the commit and asks for `workflows: write` only when the push brings a change below `.github/workflows/` (ADR-681 §2) |
 | `github.merge_base` (KOR-48, ADR-084 §4) | pre-check: `GET /repos/{r}/pulls/{n}` (open, head in the same repository) → base tip `GET /git/ref/heads/{base}` → merge base `GET /compare/{tip}...{head}` (`up_to_date` when equal) → workspace protection (one export, compared with the head's tree and the stored digest; `workspace_dirty`) · executor: the trees of merge base, head and tip (`GET /git/commits`, `GET /git/trees?recursive=1`) → `merge3.merge_entries` → contents from the head's, then the base's tarball, each member checked against its blob SHA (`GET /git/blobs/{sha}` for the rest, ≤ 1000) → line merges (diff3 style) → only what differs from the pre-check's export (`files/import?…&replace=true&changes=true`, HOT-52 stage 4; the whole tree when the guest refuses it or there was no export) → merged blobs of protected names `POST /git/blobs` → `runner.merge_prep` (migration `0027_merge_prep`) and `runner.workspace_state`; both pruned after 7 days by `retention` |
-| comment gate (ADR-382; pre-check of `github.comment`, `github.create_pull_request`, `github.update_pull_request` after the repository check, `github.text_gate`) | a comment's text (`body`) against the team rule (one English sentence visible, the rest in `<details>`), without a request; a pull request text against its repository's rule of the pull request text (labels also for one sentence): `GET /repos/{r}/pulls/{n}` (base branch; `404`: the default branch; a new pull request: `base`) → `GET /repos/{r}/contents/{.github/,,docs/}CONTRIBUTING.md?ref=<base>` until one exists → its `Visible summary:` rule, else the team rule; a comment first by its kind (`text_rules.shape`): report and review in one comment `review_mixed`, A38 review shape or review results (a result that belongs to the run named right before it, also in `<details>`) without machine block `review_unmarked`, local CI report block that `agent_cli.local_ci.parse_comment` refuses `local_ci_report_invalid`; an A38 review comment skips the visible rule, a valid report keeps the visible shape `agent a38 run` writes (`EN:`/`DE:`, a title and one sentence each) and review results in it are refused; a pull request text with a review block or review results is refused with `review_unmarked` (`text_rules.pull_shape`) before its visible rule; after its summary a pull request text may show the sections `Production impact` and `Depends on` (also `Depends on / conflicts with`), in either order, each once and at most six sentences or lines, ending where a closed `<details>` outside any other starts, with no other heading (`#`, setext or HTML) after them (`text_rules.sections`, ADR-702: `section_unknown`, `section_repeated`, `section_too_long`). Refusal: `params_invalid`, pointer `/params/body`, message `comment_rules=<codes>: <rule and fix per code>`; a read failure `upstream_error` |
+| name rule (ADR-657; `github.vendor_names`) | pre-check of every type that sends a text (`text_gate.TEXT_FIELDS`: `github.comment`, `github.create_pull_request`, `github.update_pull_request`, `github.create_issue` and `github.update_issue` through `text_gate.issue_checked`, `github.commit`), after the identity resolution, before the repository check and before anything is written: a title, text, label or message that names a vendor or model of AI, carries a generated-with footer or a co-author trailer of AI is `params_invalid` with the pointer of the parameter and the message `vendor_names=<codes>: <field> line <n> column <m>: …` and the fix, registered as a local rejection. Backstop: `GitHubClient.request` refuses every `POST`/`PATCH`/`PUT`/`DELETE` whose body carries such a text (`vendor_names.OUTGOING`: pull requests, reviews, review comment replies, issues, labels, milestones, comments, git commits, tags, releases, statuses, check runs, commit comments, file commits and deletions through the contents endpoint, branch merges, and the variables of a GraphQL mutation, judged by the path of GraphQL's absolute URL; tests compare the list with every write request to GitHub whose path is written in the call (below `/repos/` from all of `agent_runner`, any path from `agent_runner/github` and `agent_runner/ci`) and with every write request of `agent_runner/github` and `agent_runner/ci` whose path is held in a name) before it is sent - `client.TextRefused` (`unprocessable`, not retryable), which `ops.failure` makes `params_invalid` with the same message; blobs, trees and refs are not judged. The keeper names a pull request by number in its merge message and skips a round whose message the rule refuses (`reason=vendor_names`) before anything is uploaded |
+| comment gate (ADR-382; pre-check of `github.comment`, `github.create_pull_request`, `github.update_pull_request` after the repository check and the name rule, `github.text_gate`) | a comment's text (`body`) against the team rule (one English sentence visible, the rest in `<details>`), without a request; a pull request text against its repository's rule of the pull request text (labels also for one sentence): `GET /repos/{r}/pulls/{n}` (base branch; `404`: the default branch; a new pull request: `base`) → `GET /repos/{r}/contents/{.github/,,docs/}CONTRIBUTING.md?ref=<base>` until one exists → its `Visible summary:` rule, else the team rule; a comment first by its kind (`text_rules.shape`): report and review in one comment `review_mixed`, A38 review shape or review results (a result that belongs to the run named right before it, also in `<details>`) without machine block `review_unmarked`, local CI report block that `agent_cli.local_ci.parse_comment` refuses `local_ci_report_invalid`; an A38 review comment skips the visible rule, a valid report keeps the visible shape `agent a38 run` writes (`EN:`/`DE:`, a title and one sentence each) and review results in it are refused; a pull request text with a review block or review results is refused with `review_unmarked` (`text_rules.pull_shape`) before its visible rule; after its summary a pull request text may show the sections `Production impact` and `Depends on` (also `Depends on / conflicts with`), in either order, each once and at most six sentences or lines, ending where a closed `<details>` outside any other starts, with no other heading (`#`, setext or HTML) after them (`text_rules.sections`, ADR-702: `section_unknown`, `section_repeated`, `section_too_long`). Refusal: `params_invalid`, pointer `/params/body`, message `comment_rules=<codes>: <rule and fix per code>`; a read failure `upstream_error` |
 | `github.comment` | `POST /repos/{r}/issues/{n}/comments` (issues and pull requests alike); with `a38_review: true` (FIX-02), and for every body with the A38 review marker (ADR-382), first `GET /user` (a company account's GitHub App: the bot's account ID of its record, no request, ADR-681 §5) and the A38 guard's verdict on the comment (`agent_cli.a38_review.check_comment`: the pull request, `REVIEW.md` at the base, the head commit time, the changed files, a declared ancestor's history): posted only when the guard would count it, else `params_invalid` with the guard's reasons and nothing posted; the result's `a38` names the run, the head, a second run's signal and `timings_ms` (`queued`, `account`, `check`, `post`, `total` from the operation reaching the runner) |
 | `github.create_pull_request` | `GET /repos/{r}/pulls?head=<owner>:<head>&base=<base>&state=open` (existing ⇒ operation `succeeded` with that PR and `result.existing:true`, MCP status `duplicate` - unless the session opened it itself: the identity's own account is its author and GitHub's `created_at` lies in the span of an operation of the session that may have sent its `POST` without the answer, then without `existing`; [16 §18.6](16-ci-runners.md#186-pull-requests-of-every-pool-device-decided-2026-12-05), `github.pulls`) → else `POST /repos/{r}/pulls` (a `422` "already exists": the same lookup); CI counts only a result without `existing`, of the runner's own records the newest (spec 16 §17.3) |
 | `github.list_issues` | `GET /repos/{r}/issues?state&labels&sort&direction&per_page&page` (one page; entries with `pull_request` are left out; `next_page` from the `Link` header) |
@@ -2895,8 +2988,15 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   retryable). The room for children is kept when a new task is placed (§3.3.1).
 - Placed by the same rules as every other session (ADR-075 addendum 9, §3.3): its parent's VM is its first
   preference; full, not measured, of an older size or of an older golden, the child gets another VM of the workgroup
-  (running with room, restarted, or new). Its sandbox is new and its own on any VM (own Unix user and workspace; its
-  instructions, results, pings and reads go through the runner), so nothing ties it to its parent's VM. New sandbox, `depth = parent.depth + 1`, `parent_session_id` set, same task. Model access as for the main
+  (running with room, restarted, or new). That is the choice within its
+  parent's device; the device itself is the hub's (ADR-631 §7, only with `AGENT_HUB_CAPACITY_MOVE=1`): the parent's
+  device while it is not short and has room for the child, else a device with room, else the parent's device as
+  before; a child in a task's dedicated VM (§3.10) always stays with its parent. A child placed on another device is
+  reached through the hub (a child on another device, below). Its sandbox is new and its own
+  on any VM (own Unix user and workspace; its instructions, results, pings and reads go through the runner - for a
+  child on another device through the hub and the inbox, below), so
+  nothing ties it to its parent's VM. New sandbox,
+  `depth = parent.depth + 1`, `parent_session_id` set, same task. Model access as for the main
   session (§10.7: the owner's preference, `fallback`, the task's `model_consent`, the freest allowed access first),
   model of the parent. A given `model_id` must be in the catalog of some access kind (`model_not_allowed`) and is then
   required: the child takes only an access whose catalog allows it (a DeepSeek model: `platform`), under the same
@@ -2921,20 +3021,44 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   (prompt ID = operation ID) and succeeds with `{session_id, instruction_id}`. The acting user of a child's turn is
   the acting user of the instruction it accepted (`credentials.acting.stamp`; before its first acceptance the one of
   the `subagent.request`): it decides the child's reads, its operations' `triggered_by` and its personal connections.
+  This hand-over is local; to a child on another device (below) the parent's device routes the instruction through
+  the hub instead (outbox item `child_prompt`, step `routed`), the child's device hands it over one per turn and
+  answers step `accepted` (or step `refused` with a code when it can never hand it over), and the executor succeeds
+  once the hub lists it accepted, or fails with that code once the hub lists it refused.
 - **End.** `subagent.stop {session_id}` (same pre-check) stops the child; it also ends when its parent ended
-  (stopped by the runner), when the task is closed, when `subagent_max_runtime_seconds` (> 0) is reached since its
+  (stopped by the runner of the parent's device; a child on another device ends when the hub lists it `stopping`,
+  which it does when the parent ends or for a routed stop), when the task is closed, when `subagent_max_runtime_seconds` (> 0) is reached since its
   creation (`failed` `runtime_exceeded`), and when its VM moves to the newest golden or is replaced by hand while the
   child is `suspended` and its parent rests (§3.6 step 0, ADR-093 addendum PR-540). The end pings the parent
   with the ID of the newest instruction.
 - **Result.** `get_subagent_result {session_id, wait_seconds?}` answers the newest instruction: `working` (or a start
   state) with `instruction_id` while it waits or its turn runs; `idle`/`suspended` with `final_text`, `finished_at`
   and `instruction_id` once that turn ended; `stopped` with the last turn's `final_text`; `failed`. `wait_seconds`
-  (≤ 30) waits for the end of that turn or of the child. The text is read from the outbox (ADR-038).
+  (≤ 30) waits for the end of that turn or of the child. The text is read from the outbox (ADR-038); for a child on
+  another device from its `session.output`/`session.hook` events in the inbox (below), a few seconds later.
 - **Older guests.** A child whose VM runs a guest before ADR-088 (golden guest version < 0.3.0) keeps the one-shot
   end of ADR-038 (stopped after its first turn, one ping per child), its former harness line and the former answers of
   `get_subagent_result`.
 - Full session in every respect: own events, terminal, hooks, audit, metrics; visible in the web as a child (at any
   depth).
+- **A child on another device** (ADR-631 §7, only while the hub runs with `AGENT_HUB_CAPACITY_MOVE`): the hub may
+  place the child on another device with room (the registration answers `child_elsewhere`). The parent's device keeps
+  it as `runner.remote_child`, not as a session row, so nothing of the above reaches it there
+  (`subagents/remote.py`): the request succeeds with `{session_id}` once the hub lists the child started, and fails
+  (`upstream_error`, naming `agent_start_failed`) when it is listed `failed` or ended - the child's device fails a
+  placed child whose request event has not arrived after `PARAMS_WAIT_S` (600 s) with `agent_start_failed`, which also
+  ends its booking at the hub; `subagent.instruct` and `subagent.stop`
+  pass the same pre-check against the child's state at the hub (`remote_children`) and are routed through the hub
+  (outbox item `child_prompt`, step `routed`); an instruction succeeds once the hub lists it accepted by the child's
+  device (`remote_children[].accepted`) and fails with the listed code once the hub lists it refused
+  (`remote_children[].refused`), a stop succeeds once the hub lists the child `stopping` or ended; the child's
+  `session.output`/`session.hook` events come through the inbox, end its turns, ping the parent and answer
+  `get_subagent_result` as above. The child's device starts a child listed with `parent_elsewhere` from its listed
+  request and hands over its listed instructions one per turn with the parent's sender line, each read from the
+  parent's `operation.params` and answered with step `accepted`; an instruction it can never hand over - the child
+  ended (`not_found`) or its guest refused the prompt (`upstream_error`) - it answers once with step `refused` and that
+  code (the first answer counts) and goes on with the next one. From its start on it is a child like any other there.
+  It ends with its parent: the hub lists it `stopping` when the parent ends.
 
 ### 13.1 Rights profiles (KOR-51, ADR-094 §3)
 

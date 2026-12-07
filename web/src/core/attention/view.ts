@@ -180,7 +180,7 @@ export const selectNoTask =
   (state: StoreState): boolean => {
     const summary = state.attention.summaries[org];
     if (summary === undefined) return false;
-    return summary.open_waiting + summary.open_no_agent + summary.open_working + summary.done_since === 0;
+    return summary.open_total === 0 && summary.done_since === 0;
   };
 
 /** The text of a count badge: the number, `99+` above 99. */

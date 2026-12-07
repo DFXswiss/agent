@@ -22,13 +22,16 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import copy
 import os
 import socket
 import sys
 from collections.abc import Callable, Generator, Sequence
+from typing import Any
 
 import uvicorn
 from fastapi import FastAPI
+from uvicorn.config import LOGGING_CONFIG
 
 from agent_hub import __version__
 from agent_hub.app import create_app
@@ -64,6 +67,19 @@ class HubServer(uvicorn.Server):
                 self._captured_signals.clear()  # handled by the orderly shutdown: no re-raise
 
 
+PLACEMENT_LOGGER = "agent_hub.scheduler"
+"""The logger of the placement log line `scheduler.placed` (ADR-626 §2)."""
+
+
+def log_config() -> dict[str, Any]:
+    """uvicorn's logging configuration plus the placement log (ADR-626 §2): uvicorn sets up only its own loggers, so
+    `PLACEMENT_LOGGER` is added at INFO on uvicorn's `default` handler (stderr). Every other logger of the hub keeps
+    Python's default (warnings and errors only)."""
+    settings: dict[str, Any] = copy.deepcopy(LOGGING_CONFIG)
+    settings["loggers"][PLACEMENT_LOGGER] = {"handlers": ["default"], "level": "INFO"}
+    return settings
+
+
 def build_server(config: HubConfig) -> uvicorn.Server:
     """The uvicorn server of the hub app."""
     app = create_app(config)
@@ -76,6 +92,7 @@ def build_server(config: HubConfig) -> uvicorn.Server:
         server_header=False,
         timeout_keep_alive=KEEP_ALIVE_S,
         log_level="info",
+        log_config=log_config(),
     )
     return HubServer(settings, app)
 
