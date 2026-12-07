@@ -200,7 +200,8 @@ def test_an_app_without_the_actions_permission_names_the_step(
         sid = await r.session()
         assert failed(await r.run(sid, "github.get_job_logs", {"repo": REPO, "run_id": 9001})) == "repo_not_accessible"
         # the re-run's pre-check reads the run: the same refusal with its next step, before anything is posted
-        assert refused(await r.run(sid, "github.rerun", {"repo": REPO, "run_id": 9001})) == "repo_not_accessible"
+        held = await r.run(sid, "github.rerun", {"repo": REPO, "run_id": 9001})
+        assert (held.state, held.held_reason) == ("received", "github_access")
         assert [run.run_attempt for run in hello(github).workflow_runs if run.id == 9001] == [1]
 
     run10(store_dsn, github, tmp_path, body)
