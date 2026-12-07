@@ -1871,8 +1871,10 @@ chunk after the first load.
 
 
 The pull-request view (KOR-48) keeps its texts in the lazily added area `pulls` (`core/i18n/lazy/pulls.ts`); only its
-navigation label and tab title are in the first load, as the area `pullnav`; the page "My subscriptions" likewise
-keeps only its navigation label in the first load, as the area `subscriptionsnav`, and its screen stays lazy. The areas `terminal` (terminal and Claude
+navigation label and tab title are in the first load, as the area `pullnav`; the labels of the categories and pages
+of the navigation tree (`shell.category.*`, `shell.page.*`, ADR-642) are in the area `shell` of the first load, and
+the screens of "AI subscriptions" stay lazy (until ADR-642 the area `subscriptionsnav` held the label of "My
+subscriptions"). The areas `terminal` (terminal and Claude
 Code view) and `operations` (operations tab and operation cards) are lazily added the same way (HOT-35): the counters
 of the start page and the situation view (#272, #283) and the Claude Code view (#287) had taken the first load to
 225.8 KiB, above the guard; without the two areas it is 223.2 KiB, and the guard stays at 225 KiB. The task tickets

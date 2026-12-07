@@ -177,6 +177,8 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
    in the browser, which alone can see the sealed names), one rule for usable and exhausted (the hub's states,
    `agent_hub.models.quotas`). The summary is removed from the answer, the counter from the situation view; the
    section "Model access and quotas" shows this card in its place; `agent-platform quotas --org` prints no count.
+   (Since [ADR-642](642-every-view-in-one-place.md), 2026-12-04, the card is gone: the provider line of the page
+   `/subscriptions` is this one count, and the home page and "Model access and quotas" link there.)
    Nothing decided on the summary: the card `quota_choice` ("Your subscription is used up – continue with DFX
    access?") comes from the runner's own limit of the task owner's subscription (`model.fallback`, `wait_until`,
    `dfx_choice`), and the pool chooses among its entries – files and shared subscriptions – itself; only the colour
@@ -270,7 +272,9 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
    categories of point 6) and from the settings. The card and the page load lazily; the first load of the app does not grow. Without
    any subscription the card and the page say so and lead to "Add subscription"; a subscription that is not logged in
    offers "Log in now". These two are where the login dialogs of ADR-090 hang in; until then they name the agent
-   tool's command.
+   tool's command. (Since [ADR-642](642-every-view-in-one-place.md), 2026-12-04: the card on the home page and in the
+   settings is gone; the page `/subscriptions`, the overview of the category "AI subscriptions", is the one place, and
+   the home page shows the link "Go to your AI subscriptions" instead.)
 5. **Only the owner.** The data are the caller's own records; the token files only for the operator. Organizations,
    admins and other members see nothing of it here.
 6. **One presentation, two categories, (i)** (2026-12-02). The page showed every subscription twice – in the levels
