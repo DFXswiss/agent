@@ -1267,6 +1267,10 @@
    "MAX_FRAME_BYTES": "size",
    "MAX_LIST_ITEMS": "page"
   },
+  "src/agent_runner/queries/refetch.py": {
+   "PAGES_MAX": "page",
+   "PAGE_LIMIT": "page"
+  },
   "src/agent_runner/taskwipe/wipe.py": {
    "HOLD_MAX_S": "time",
    "RETRY_MAX_S": "time"

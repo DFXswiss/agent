@@ -1,0 +1,221 @@
+"""Reads of a task this device wiped (ADR-735 section 4, 03-api.md section 8.1).
+
+The wipe of a closed task (`taskwipe.wipe`) deletes the task's kept read events (`runner.read_event`: its prompts,
+outputs and task whiteboard) and its `task.meta` and `task.agent_name` (`runner.profile_event`). The hub still holds
+them, and a session of another task - or of the task once it is reopened - may read them (`get_task_messages`,
+`get_whiteboard` level `task`, the titles of `list_tasks`, `get_task` and `get_context`, the agent name of
+`get_context`). So the wipe leaves a mark per workgroup scope (`mark`, table `runner.read_refetch`, migration
+`0076_read_refetch`): the range of scope sequence numbers to ask again (`from_seq` exclusive, `upto_seq` the scope's
+inbox cursor at the wipe), named by a digest of the task ID (`tag`), never the ID - nothing in the store names the
+wiped task.
+
+A read of a marked task asks the hub for that range again (`fetch`: `GET /v1/device/pull?cursor=<scope>:<seq>
+&kinds=<the read's kinds>&limit=`, the inbox's pull narrowed to the read's kinds, which the hub never records as a
+drain) and keeps only the task's events, each checked like the inbox checks it (`inbox.pull` steps 1-3: scope and
+header E1/E2, `lh` within the verified log, E3-E5 with the author's right at `lh`): only in memory, for this answer,
+never stored again. An event the device cannot verify now (its `lh` beyond the verified head, a refused one) is left
+out. A hub that cannot be reached, or answers out of contract, refuses the read `unavailable` rather than answering
+with a chat that silently lacks the task's history. The titles and agent names of the task come from `task.meta`
+(the latest by signed time and event ID, as `sessions.profiles` keeps it) and `task.agent_name` (the newest by scope
+sequence) of the whole scope up to the mark, as those events precede the task's chat. A task that was never wiped has
+no mark and costs no request; events after `upto_seq` reach the device through the inbox as usual.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from collections.abc import Collection, Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from psycopg import AsyncConnection
+
+from agent_runner.crypto.errors import CryptoError
+from agent_runner.crypto.log.events import check_event
+from agent_runner.inbox.pull import TARGET, parse_page
+from agent_runner.orgs.book import OrgBook, book_for
+from agent_runner.orgs.db import session as store_session
+from agent_runner.queries import projection
+from agent_runner.queries.rights import ReadRefused
+from agent_runner.reconcile.wire import ResponseInvalid
+from agent_runner.sessions import profiles
+from agent_runner.store.pool import reader
+from agent_runner.sync.http import HubRefusal, HubTransportError
+from agent_runner.sync.runtime import runtime
+
+TAG_PREFIX = b"agent-runner/read-refetch\x00"
+PAGE_LIMIT = 200
+PAGES_MAX = 1000
+"""Pages one read asks for at most (a mark spans the task's lifetime; the hub answers at most 4 MiB a page)."""
+TITLE, AGENT_NAME = "task.meta", profiles.AGENT_NAME
+UNAVAILABLE = ReadRefused(
+    "unavailable", "The hub cannot be reached for this task's history right now. Try again later."
+)
+_UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+_TIME_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$")
+
+
+@dataclass(frozen=True)
+class Mark:
+    from_seq: int
+    upto_seq: int
+
+
+def tag(task_id: str) -> bytes:
+    """The digest a mark names its task by (module docstring)."""
+    return hashlib.sha256(TAG_PREFIX + task_id.encode("ascii")).digest()
+
+
+async def mark(conn: AsyncConnection[Any], task_id: str) -> int:
+    """Mark each workgroup scope the task has kept read or profile events in, inside the wipe's transaction before they
+    are deleted (module docstring); the number of scopes."""
+    cursor = await conn.execute(
+        "SELECT scope_id::text, min(scope_seq), max(scope_seq) FROM runner.read_event"
+        " WHERE task_id = %s AND scope = 'wg' GROUP BY scope_id",
+        (task_id,),
+    )
+    found: dict[str, tuple[int | None, int]] = {
+        str(s): (int(low), int(high)) for s, low, high in await cursor.fetchall()
+    }
+    cursor = await conn.execute(
+        "SELECT DISTINCT scope_id::text FROM runner.profile_event WHERE object_id = %s AND kind = ANY(%s)",
+        (task_id, [TITLE, AGENT_NAME]),
+    )
+    for (scope_id,) in await cursor.fetchall():
+        found.setdefault(str(scope_id), (None, 0))
+    if not found:
+        return 0
+    cursor = await conn.execute(
+        "SELECT scope_id::text, scope_seq FROM runner.inbox_cursor WHERE scope_id = ANY(%s::uuid[])", (sorted(found),)
+    )
+    pulled = {str(scope_id): int(seq) for scope_id, seq in await cursor.fetchall()}
+    for scope_id, (low, high) in sorted(found.items()):
+        upto = max(pulled.get(scope_id, 0), high)
+        start = upto if low is None else low - 1  # no chat or whiteboard event: only the title is asked for
+        await conn.execute(
+            "INSERT INTO runner.read_refetch (scope_id, task_tag, from_seq, upto_seq) VALUES (%s, %s, %s, %s)"
+            " ON CONFLICT (scope_id, task_tag) DO UPDATE SET"
+            " from_seq = LEAST(runner.read_refetch.from_seq, EXCLUDED.from_seq),"
+            " upto_seq = GREATEST(runner.read_refetch.upto_seq, EXCLUDED.upto_seq)",
+            (scope_id, tag(task_id), start, upto),
+        )
+    return len(found)
+
+
+async def marked(conn: AsyncConnection[Any], scope_id: str, task_id: str) -> Mark | None:
+    cursor = await conn.execute(
+        "SELECT from_seq, upto_seq FROM runner.read_refetch WHERE scope_id = %s AND task_tag = %s",
+        (scope_id, tag(task_id)),
+    )
+    row = await cursor.fetchone()
+    return None if row is None else Mark(int(row[0]), int(row[1]))
+
+
+def _uuid(header: Mapping[str, object], name: str) -> str | None:
+    value = header.get(name)
+    return value if isinstance(value, str) and _UUID_RE.fullmatch(value) else None
+
+
+def verified(
+    book: OrgBook, item: Any, *, org_id: str, scope_id: str, task_id: str, kinds: Collection[str]
+) -> projection.Stored | None:
+    """The pulled event as a kept one when it is the task's, of `kinds`, and verifies (module docstring); else None."""
+    event = item.event
+    header = event.get("header") if isinstance(event, dict) else None
+    if not isinstance(header, dict) or (header.get("org"), header.get("scope"), header.get("scope_id")) != (
+        org_id,
+        "wg",
+        scope_id,
+    ):
+        return None
+    if header.get("kind") not in kinds or header.get("task") != task_id:
+        return None
+    log = book.log(org_id)
+    lh = header.get("lh")
+    if log is None or not isinstance(lh, int) or lh > log.head.seq:
+        return None  # not verifiable with the log this device holds now
+    try:
+        checked, _rule = check_event(event, log, excluded=book.excluded(org_id), support=book.support_roster())
+    except CryptoError:
+        return None
+    author, ts = str(checked["author"]), str(checked["ts"])
+    return projection.Stored(
+        event_id=str(checked["id"]),
+        kind=str(checked["kind"]),
+        scope="wg",
+        scope_id=scope_id,
+        scope_seq=item.scope_seq,
+        task_id=task_id,
+        ref=_uuid(header, "ref"),
+        author_id=author,
+        ts=ts,
+        received_at=item.received_at if _TIME_RE.fullmatch(item.received_at) else ts,
+        author_sig=book.author_sig(org_id, lh, author),
+        sealed=event,
+    )
+
+
+async def fetch(
+    context: Any,
+    *,
+    org_id: str,
+    scope_id: str,
+    task_id: str,
+    kinds: Collection[str],
+    after: int = 0,
+    whole: bool = False,
+) -> list[projection.Stored]:
+    """The task's verified events of `kinds` in its mark of `scope_id`, from the hub, after `after` (`whole`: from the
+    start of the scope, for the title and agent name); [] for a task without a mark (module docstring)."""
+    sync = runtime(context)
+    if sync is None:
+        return []
+    async with store_session(reader(context.pool)) as conn:
+        found = await marked(conn, scope_id, task_id)
+    if found is None:
+        return []
+    position = max(0 if whole else found.from_seq, after)
+    book = book_for(context)
+    events: list[projection.Stored] = []
+    query = f"&kinds={','.join(sorted(kinds))}&limit={PAGE_LIMIT}"
+    try:
+        for _ in range(PAGES_MAX):
+            if position >= found.upto_seq:
+                break
+            items, more = parse_page(await sync.client.request("GET", f"{TARGET}?cursor={scope_id}:{position}{query}"))
+            moved = False
+            for item in items:
+                if item.scope_id != scope_id or item.scope_seq <= position:
+                    continue
+                if item.scope_seq > found.upto_seq:
+                    more = False
+                    break
+                position, moved = item.scope_seq, True
+                kept = verified(book, item, org_id=org_id, scope_id=scope_id, task_id=task_id, kinds=kinds)
+                if kept is not None:
+                    events.append(kept)
+            if not more or not moved:
+                break
+    except (HubRefusal, HubTransportError, ResponseInvalid) as failed:
+        context.log.write(f"runner.queries refetch_failed scope={scope_id} error={type(failed).__name__}\n")
+        context.log.flush()
+        raise UNAVAILABLE from None
+    return events
+
+
+async def latest_name(context: Any, *, org_id: str, wg_id: str, task_id: str, kind: str) -> str | None:
+    """The title (`task.meta`) or agent name (`task.agent_name`) of a wiped task from the hub, chosen and checked as
+    `sessions.profiles` does with a kept event; None for a task without a mark or without such an event."""
+    found = await fetch(context, org_id=org_id, scope_id=wg_id, task_id=task_id, kinds=(kind,), whole=True)
+    if not found:
+        return None
+    if kind == AGENT_NAME:
+        newest = max(found, key=lambda row: row.scope_seq)
+    else:
+        newest = max(found, key=lambda row: (row.ts, row.event_id))
+    sync = runtime(context)
+    assert sync is not None  # `fetch` found events: the device is enrolled
+    async with store_session(reader(context.pool)) as conn:
+        body = await projection.open_body(conn, sync.storage_key, newest)
+    return profiles.agent_name_of(body) if kind == AGENT_NAME else profiles.name_of(kind, body)

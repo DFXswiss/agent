@@ -396,7 +396,10 @@ of HOT-43 (migration 0057): the column `workspace_state.artefacts` –
 the build artefacts the remembered tree tracks; ADR-735 (migration `0075_task_wipe`): `task_wipe` – one row per task
 the desired state named closed whose traces the device has not wiped yet (`task_id` PK, `closed_at`, `state`
 `waiting`/`failed`, `reason` a closed code, `attempts`, `next_at`, `learned` `closed`/`gone`), deleted in the transaction that deletes every row
-of the schema naming the task's IDs (`05-runner.md` §6.8)) and added columns are listed in
+of the schema owned by the task's IDs (`05-runner.md` §6.8); ADR-735 (migration `0076_read_refetch`): `read_refetch` –
+one row per workgroup scope a wiped task had kept read or profile events in (`scope_id`, `task_tag` = SHA-256 of a
+fixed prefix and the task ID, never the ID, PK both; `from_seq`, `upto_seq`): a later read of the task asks the hub for
+that range again, only into memory (`agent_runner.queries.refetch`)) and added columns are listed in
 [`../spec-deviations.md`](../spec-deviations.md#02-data-model).
 
 ## 5. Guest journal (SQLite, `/var/lib/agent-guest/journal.db`, owner root (the `agent-guest-control` process), 0600; the unprivileged `agent-guest-api` process writes only through `api.sock`)

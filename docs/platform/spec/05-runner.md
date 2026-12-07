@@ -1957,7 +1957,10 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   never through a link, in the bulk-file pool; in one transaction every row of every table of the schema `runner` but
   `outbox_held` (held items still have to reach the hub) whose owner column (`taskwipe.wipe.OWNER_COLUMNS`: its own
   `id`, its task, session, operation, checkpoint or event) holds one of the task's IDs is deleted - a mere reference
-  such as a notice's `ref` never makes a row the task's -, the record of `task_wipe` with it, and the outbox item
+  such as a notice's `ref` never makes a row the task's -, after a mark of each workgroup scope the task's kept read
+  events (prompts, outputs, task whiteboard) and its `task.meta`/`task.agent_name` lay in (`runner.read_refetch`, by
+  a digest of the task ID: a later read of the task by any session asks the hub for that range again, verifies it
+  like the inbox and keeps it only in memory, `queries.refetch`), the record of `task_wipe` with it, and the outbox item
   `audit` `runner.task_wiped` with result `ok` and the counts (`rows`, `entries`, `bytes`, `guest`, `guest_left`,
   `attempts`) is written.
 - A failed attempt is recorded `failed` with a closed code and retried after 30 s, doubling, at most hourly, until one

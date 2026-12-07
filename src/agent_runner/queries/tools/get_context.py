@@ -8,7 +8,8 @@ Workgroup level: an owner without access to the session's workgroup is `forbidde
 
 `agent` and `children` (KOR-52, ADR-095 section 3): the handles come from the task's `number` and the sessions'
 `agent_path` of the same hub answer, the name from the newest verified `task.agent_name` event this device holds
-(`profiles.given_name`) or else automatic from the title (`agent_name.automatic_name`); a subagent carries its main
+(`profiles.given_name`; for a task this device wiped, ADR-735, the one the hub sends again, `queries.refetch`) or else
+automatic from the title (`agent_name.automatic_name`); a subagent carries its main
 agent's name, its parent's handle is its own path without the last ordinal. `children` are the session's own child
 sessions with a path, oldest first (their ordinals are given in creation order), at most 100. A hub of an older
 release sends no number, and a subagent whose row has no path cannot be named: both fields are then left out. A guest
@@ -20,7 +21,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from agent_runner.queries import common, device_api
+from agent_runner.queries import common, device_api, refetch
 from agent_runner.queries.device_api import HUB_INVALID, TaskDetail
 from agent_runner.queries.tools.list_tasks import title
 from agent_runner.sessions import profiles
@@ -90,6 +91,10 @@ async def get_context(call: QueryCall) -> QueryOutcome:
             current = await current_guest(conn, session.vm_id)
             named = await current_guest(conn, session.vm_id, NAMES)
             given = await profiles.given_name(conn, key, scope.org_id, session.task_id, wg_id=scope.wg_id)
+        if given is None:  # a task this device wiped (ADR-735): the hub sends its events again
+            given = await refetch.latest_name(
+                call.context, org_id=scope.org_id, wg_id=scope.wg_id, task_id=session.task_id, kind=refetch.AGENT_NAME
+            )
         limits = subagent_limits.context_limits(subagent_limits.current(call.context), current)
         task_title = await title(call, scope.wg_id, session.task_id)
         result = {
