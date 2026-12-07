@@ -575,9 +575,7 @@ function useOwnerNames(rows: readonly SubscriptionRow[]): ReadonlyMap<string, st
   });
   const verified = useStore(
     (state) =>
-      [...new Set(owned.map((item) => item.org))]
-        .filter((org) => orgEntry(state.orgs, org).log !== null)
-        .join(' '),
+      [...new Set(owned.map((item) => item.org))].filter((org) => orgEntry(state.orgs, org).log !== null).join(' '),
     app.store,
   );
   useEffect(() => {

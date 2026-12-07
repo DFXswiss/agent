@@ -659,7 +659,9 @@ test('a member sees the subscription another member released for the organizatio
   const login = await answer(device, [{ body: { step: 'progress', stage: 'browser_started' } }]);
   const record = (login.body as { subscription_id: string }).subscription_id;
   await expect
-    .poll(async () => ((await api.request('GET', '/v1/me/subscriptions')) as { subscriptions: unknown[] }).subscriptions)
+    .poll(
+      async () => ((await api.request('GET', '/v1/me/subscriptions')) as { subscriptions: unknown[] }).subscriptions,
+    )
     .toHaveLength(1);
 
   await openPage(page, 'members');
