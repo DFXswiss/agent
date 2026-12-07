@@ -249,6 +249,7 @@ def with_pyproject(old: str, new: str) -> dict[str, str | None]:
         ({"images/workvm.yaml": "workvm 2\n"}, expect("runner", "workvm", "own_device")),
         # the pins: the images (and the doctor command) read them, the daemon does not - no runner restart
         ({"images/versions.json": "{}\n"}, expect("golden", "workvm", "own_device")),
+        ({"images/no-auto-updates-check.sh": "exit 0\n"}, expect("golden", "workvm", "own_device")),
         # the work image's builder makes the image as much as images/ does
         ({"src/agent_runner/workvm/image.py": "SEAL = 1\n"}, expect("runner", "golden", "workvm", "own_device")),
         ({"web/src/ä b.ts": "x\n"}, expect("hub", "web")),  # a name git would quote without -z
@@ -470,7 +471,8 @@ def test_each_image_is_made_of_what_its_provisioning_reads(script: str, template
     named = [name for name in images if any(name == f"images/{p}" or name.startswith(f"images/{p}/") for p in parts)]
     for name in [*named, script, template]:
         assert getattr(comp, rule)(name), name
-    own = [name for name in images if getattr(comp, rule)(name) and name != "images/versions.json"]
+    assert all(comp.in_golden(name) and comp.in_workvm(name) for name in comp.SHARED_IMAGES)
+    own = [name for name in images if getattr(comp, rule)(name) and name not in comp.SHARED_IMAGES]
     assert not [name for name in own if getattr(comp, other)(name)]
 
 
@@ -488,7 +490,9 @@ def test_the_installation_and_the_orchestrator_tool_rules_follow_their_code() ->
             for alias in node.names:
                 full = f"{node.module}.{alias.name}"
                 imported.add(full if full in modules else node.module)
-    others = {"agent_runner.vm.cli", "agent_runner.workvm.image", "agent_runner.workvm.service"}  # build, status, ...
+    # build, status, ...; `doctor.cli` only for `work_vms_enabled` of the image list
+    others = {"agent_runner.vm.cli", "agent_runner.workvm.image", "agent_runner.workvm.service"}
+    others.add("agent_runner.doctor.cli")
     assert set(comp.WORKVM_HOST_MODULES) == imported - others
     assert "agent_platform" in (ROOT / "images/orchestrator/agent-platform").read_text(encoding="utf-8")
     assert comp.GOLDEN_PROGRAMS == ("agent_platform", "agent_guest")
