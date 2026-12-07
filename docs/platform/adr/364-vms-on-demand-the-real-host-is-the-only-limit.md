@@ -205,3 +205,12 @@ of this section.
 ## Deviation from DESIGN.md
 
 None.
+
+## Addendum (2026-12-04, M6): the hub serves the figures of the warning
+
+Owner's decision of 2026-12-04: "Kann nicht sein, dass irgendwas im Frontend berechnet wird, was ins Backend gehört."
+The web client judged the reasons of `capacity_low` and the memory and CPU figures behind them a second time from the
+reported counters. Every device list now serves them from the scheduler's own rule (`Capacity.fields`,
+`03-api.md` §4.6.2, `contracts/changes/M6-FIGURES.md`): `capacity_reasons`, `memory_use`, `cpu_use`,
+`session_limit`. A runner that does not report its free memory is judged by its VM slots as before; its reason is now
+named (`slots`) where the web client used to name none (CAPACITY-STATE names it in the badge as well).

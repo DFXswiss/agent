@@ -5,7 +5,7 @@
 // an extra, labelled as such (`vm-memory.host`).
 import '../../../core/i18n/lazy/vm-memory';
 import type { MetricSample } from '../../../core/monitoring/overview';
-import { availableShare, formatPsi, type MemoryState, vmMemory } from '../../../core/monitoring/memory';
+import { formatPsi, type MemoryState, vmMemory } from '../../../core/monitoring/memory';
 import { useI18n } from '../../i18n';
 import { Metric, orNone } from './parts';
 import { useUnits } from './units';
@@ -48,11 +48,10 @@ export function MemoryInside(props: { readonly sample: MetricSample | null; read
         {t('vm-memory.unmeasured')}
       </Metric>
     );
-  const share = availableShare(memory);
   const available = t('vm-memory.available.value', {
     available: units.bytes(memory.availableBytes),
     total: units.bytes(memory.totalBytes),
-    percent: orNone(share, units.percent),
+    percent: orNone(memory.availableShare, units.percent),
   });
   const psi = (value: number | null) => orNone(value, (percent) => formatPsi(percent, locale));
   return (
