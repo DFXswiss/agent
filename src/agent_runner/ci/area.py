@@ -48,10 +48,12 @@ the controller's head archive through the hub to a device with room (the owner r
 `result` then answers from the hub's listing (`not_found` once the target lost a started check in a restart), and
 `cancel` is forwarded. When the hub takes no handover (`target: null`, or the handover failed), `check` refuses with
 `handover_deferred` and the hub has dropped the copy: the controller keeps the check queued, and `capacity` answers
-`fits: False` for that size for `DEFER_S` seconds or until the hint comes on again. A check whose owner `pull`
-resolved through the hub's pull links (a session of another device, spec 16 section 18.6) is never handed - the hub
-hands only checks of the calling device's own sessions (`403`) - and sets no back-off: it waits for this device's VM
-as before ADR-631, and the other checks of its size are handed as usual. A handed check that is
+`fits: False` for that size for `DEFER_S` seconds or until the hint comes on again. A check whose owner's session is
+not in this runner's own records (`runner.session`: a session of another device, which `pull` resolved through the
+hub's pull links, spec 16 section 18.6 - decided from the records, so also after a restart of the runner while the
+controller kept its heads) is never handed - the hub hands only checks of the calling device's own sessions (`403`,
+which keeps a check here the same way) - and sets no back-off: it waits for this device's VM as before ADR-631, and
+the other checks of its size are handed as usual. A handed check that is
 `gone` without `started_at` never ran there and runs here. The device with room runs a handed check with `take` like
 a local one and reports `running` and `ended`; `cancel_handed` ends it on a forwarded cancel. The controller sets the
 commit status as today.
@@ -78,9 +80,10 @@ from agent_runner.admission import CI
 from agent_runner.ci.definition import COMMAND_MAX, CWD, NAME, TIMEOUT_MAX, TIMEOUT_MIN
 from agent_runner.ci.link import LinkRefused
 from agent_runner.ci.repos import repo_name
+from agent_runner.handover.ci import Forbidden
 from agent_runner.handover.objects import Owner as HandedOwner
 from agent_runner.operations.extensions import OperationFailed
-from agent_runner.sessions.records import LocalSession
+from agent_runner.sessions.records import LocalSession, known_ids
 from agent_runner.workvm import full_suite, jobs, records
 from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import CI_SCOPE, SIZES, SYNC_TIMEOUT, WORKSPACE, CallFailed, Identity, WorkVms
@@ -264,9 +267,6 @@ class Area:
     pulls: Any = None
     """The pull requests other devices' sessions created (`ci.links.HubPulls`, spec 16 section 18.6); None: only this
     device's records count."""
-    _linked: set[str] = field(default_factory=set)
-    """The sessions `pull` resolved through the hub's pull links (sessions of other devices): the hub hands only checks
-    of the calling device's own sessions (`403 forbidden`), so `_hand` keeps their checks here."""
 
     @property
     def db(self) -> Any:
@@ -312,10 +312,7 @@ class Area:
         if row is not None:
             return {"owner": Owner(row["org_id"], row["wg_id"], row["task_id"], row["session_id"]).body()}
         found = None if self.pulls is None else await self.pulls.find(repo, number, org)
-        if found is None:
-            return {"owner": None}
-        self._linked.add(found.session_id)  # a session of another device: its checks are never handed (`_hand`)
-        return {"owner": found.body()}
+        return {"owner": None if found is None else found.body()}
 
     async def review(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
         repo, sha = repo_name(body.get("repo")), body.get("sha")
@@ -402,20 +399,27 @@ class Area:
         if not self.handover.available():
             return None  # the hub takes no handed checks: it waits for this device's VM as before ADR-631
         owner = found.owner
-        if owner.session_id in self._linked:
-            # spec 16 section 18.6: the owner's session runs on another device, and the hub's `room` and `hand` refuse
-            # it (403): no request, no upload and no back-off of the size, which would delay the handable checks too
+        async with self.db.connection() as conn:
+            local = bool(await known_ids(conn, [owner.session_id]))
+        if not local:
+            # spec 16 section 18.6: the owner's session is none of this device's (the runner's own records, which
+            # outlive a restart of the runner and of the controller), and the hub's `room` and `hand` refuse it (403):
+            # no request, no upload and no back-off of the size, which would delay the handable checks too
             self.log(f"runner.ci check_kept check_id={found.check_id} reason=remote_owner")
             return None
-        handed = cast(
-            str | None,
-            await self.handover.hand(
-                HandedOwner(owner.org_id, owner.wg_id, owner.task_id, owner.session_id),
-                asdict(found.spec),
-                found.archive,
-                SIZES[found.spec.size][1],
-            ),
-        )
+        try:
+            handed = cast(
+                str | None,
+                await self.handover.hand(
+                    HandedOwner(owner.org_id, owner.wg_id, owner.task_id, owner.session_id),
+                    asdict(found.spec),
+                    found.archive,
+                    SIZES[found.spec.size][1],
+                ),
+            )
+        except Forbidden:  # the hub says so after all (403 of `room`): kept here as above, no back-off
+            self.log(f"runner.ci check_kept check_id={found.check_id} reason=forbidden")
+            return None
         if handed is None:  # the hub has no device with room (or the handover failed): queued at the controller
             self._deferred[found.spec.size] = (self.clock(), self.handover.room_epoch)
             self.log(f"runner.ci check_deferred check_id={found.check_id}")

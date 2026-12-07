@@ -2,7 +2,8 @@
 
 **Source** (the device the CI controller asks, `agent_runner.ci.area.Area.check`): when the hub sends `capacity_move`
 and the device's admission would not start the check's VM now, `hand` first asks the hub whether a device would take
-it (`has_room`, `POST /v1/device/ci-handovers/room`: no write, no audit row of its own; a refusal uploads nothing),
+it (`has_room`, `POST /v1/device/ci-handovers/room`: no write, no audit row of its own; a refusal uploads nothing,
+and `403` - the owner's session is not one of this device's - raises `Forbidden`: the check stays without a back-off),
 then packs the controller's head archive with the check (`objects.pack`: `spec.json`, `head.tar.gz`), uploads it as a
 sealed object of the owner's session (`objects.upload`) and asks the hub for a device with room (`POST
 /v1/device/ci-handovers`). With a `target` the check is handed: the area answers the controller's `result` from
@@ -35,8 +36,10 @@ from agent_runner.contexts.env import ContextEnv
 from agent_runner.crypto.ids import uuid7
 from agent_runner.handover import objects
 from agent_runner.handover.objects import HandoverFailed, Owner
+from agent_runner.sync.http import HubRefusal
 
 HEAD = "head.tar.gz"
+FORBIDDEN = 403
 ci_final = frozenset({"passed", "failed", "timed_out", "cancelled", "error"})
 PAYLOAD = "payload.tar"
 API = 1
@@ -56,6 +59,11 @@ def enabled(desired: Mapping[str, Any] | None) -> bool:
     """The hub sends `capacity_move` (ADR-631): it takes handed runs and checks."""
     found = None if desired is None else desired.get("capacity_move")
     return isinstance(found, Mapping) and isinstance(found.get("api"), int) and found["api"] >= API
+
+
+class Forbidden(Exception):
+    """The hub refused the room request with `403`: the owner's session is not one of the calling device's sessions
+    (spec 16 section 18.6). The check runs here and the area records no back-off for its size."""
 
 
 Report = Callable[[str, Mapping[str, Any]], Awaitable[None]]
@@ -84,7 +92,8 @@ class CiHandover:
         return enabled(self.desired())
 
     async def hand(self, owner: Owner, spec: Mapping[str, Any], archive: Path, memory_mib: int) -> str | None:
-        """Hand the check over (module docstring); the handover ID, None when it stays here."""
+        """Hand the check over (module docstring); the handover ID, None when it stays here, `Forbidden` (raised by
+        `has_room`) when the hub never hands a check of the owner's session from this device."""
         if not enabled(self.desired()) or not await self.has_room(owner, memory_mib):
             return None  # nothing packed, uploaded, booked or deleted
         payload = self.env.scratch / f"handover-{uuid7()}.tar"
@@ -121,11 +130,15 @@ class CiHandover:
     async def has_room(self, owner: Owner, memory_mib: int) -> bool:
         """Ask the hub before the upload (`POST /v1/device/ci-handovers/room`): the same plan as the handover for the
         owner's session, without a write and without an audit row of its own (the hub's windowed generic row of
-        ADR-063 only). A refusal or a failure keeps the check queued."""
+        ADR-063 only). A refusal or a failure keeps the check queued; `403` (the owner's session is not one of this
+        device's, spec 16 section 18.6) raises `Forbidden`: the check is never handed and backs off no size."""
         body = {"session_id": owner.session_id, "memory_mib": memory_mib}
         try:
             answer = await self.env.hub.request("POST", "/v1/device/ci-handovers/room", body)
         except Exception as error:
+            if isinstance(error, HubRefusal) and error.status == FORBIDDEN:
+                self.line(f"room_forbidden session_id={owner.session_id}")
+                raise Forbidden from None
             self.line(f"room_failed session_id={owner.session_id} error={type(error).__name__}")
             return False
         if answer.get("room") is not True:

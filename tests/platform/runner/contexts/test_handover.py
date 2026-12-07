@@ -24,6 +24,7 @@ from agent_runner.handover.ci import CiHandover
 from agent_runner.handover.objects import HandoverFailed, Owner
 from agent_runner.handover.reconcile import handover_for, step
 from agent_runner.operations.extensions import OperationFailed
+from agent_runner.sync.http import HubRefusal
 
 from ..prompts.kit import run
 from ..reconcile.rig import Rig, scope_key
@@ -412,6 +413,27 @@ def test_a_check_the_hub_would_not_take_uploads_nothing(rig: Rig, tmp_path: Path
             ("POST", room, {"session_id": owner.session_id, "memory_mib": 8192}),
             ("POST", room, {"session_id": owner.session_id, "memory_mib": 4096}),
         ]
+
+    run(rig, body)
+
+
+def test_a_403_of_the_room_request_is_forbidden_and_uploads_nothing(rig: Rig, tmp_path: Path) -> None:
+    """Spec 16 section 18.6: the hub hands only checks of the calling device's own sessions; its `403` raises
+    `Forbidden` (the area keeps the check without a back-off), another refusal is no room."""
+
+    async def body(env: Any) -> None:
+        ck, owner = await setup(env)
+        handover = CiHandover(ck.contexts, lambda: MOVE)
+        archive = head(tmp_path / "in.tar.gz")
+        uploaded = len(ck.store.committed)
+        ck.hub.errors.append(HubRefusal(403, "forbidden"))
+        with pytest.raises(ci.Forbidden):
+            await handover.hand(owner, SPEC, archive, 8192)
+        ck.hub.errors.append(HubRefusal(409, "conflict"))
+        assert await handover.hand(owner, SPEC, archive, 8192) is None
+        assert len(ck.store.committed) == uploaded  # nothing packed or uploaded
+        assert any(line.endswith(f"room_forbidden session_id={owner.session_id}") for line in ck.lines)
+        assert any(f"room_failed session_id={owner.session_id} error=HubRefusal" in line for line in ck.lines)
 
     run(rig, body)
 
