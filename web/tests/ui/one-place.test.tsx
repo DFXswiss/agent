@@ -137,14 +137,14 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
   CredentialList: {
     modules: ['src/ui/settings/sections/credentials/index.tsx'],
     reason:
-      "the one list of the account's sealed credential records as records (kind, version, change time, " +
+      "the account's credential records one per kind (kind, version, change time, " +
       '"not verifiable", delete) on "Model access"; the sections where a record is used show its use',
   },
   Mailbox: {
     modules: ['src/ui/settings/sections/credentials/index.tsx'],
     reason:
-      'the mailbox the automatic login of the own subscription reads, set where that login is set up; ' +
-      '"Mailboxes" on "Connections" lists every mailbox of the account',
+      "a second form of the login's mailbox record, the action at the place of need where the automatic login " +
+      'is set up; "Mailboxes" on "Connections" is the place of every mailbox, the login\'s one marked (ADR-099)',
   },
   SessionServed: {
     modules: ['src/ui/screens/session/SessionScreen.tsx'],
