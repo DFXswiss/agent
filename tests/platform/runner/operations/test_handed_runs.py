@@ -383,9 +383,9 @@ def test_a_result_another_device_forged_first_withholds_nothing(rig: Rig) -> Non
         key = env.sync.storage_key
         async with env.pool.connection() as conn:  # the stored lookup alone, without the local row
             await conn.execute("DELETE FROM runner.operation WHERE id = %s", (op.id,))
-            mine = await results.original_outcome(conn, key, op.id, wg_id=WG, op_type="test.run", author=TARGET)
+            mine = await results.authored_outcome(conn, key, op.id, wg_id=WG, author=TARGET)
             assert mine == results.Outcome("succeeded", result=RESULT)
-            first = await results.original_outcome(conn, key, op.id, wg_id=WG, op_type="test.run")
+            first = await results.original_outcome(conn, key, op.id, wg_id=WG, tag="T" * 43)
             assert first is None  # without an author the first one received counts: the forger's does not open
 
     run(rig, body)

@@ -337,6 +337,20 @@ describe('a new recovery code at any time (KOR-01)', () => {
     expect(start.identity.public()).toEqual(registration.identity.public());
   });
 
+  it('needs a passkey for a session of an earlier passkey after a recovery', async () => {
+    const { hub, auth, registration, client, request } = await signedIn();
+    const start = await beginRecovery(client, registration.recoveryCode);
+    const passkey = await finishRecovery(client, auth, start);
+    const user = hub.users.get(registration.userId)!;
+    expect(user.recoveryRotation).toBe(passkey.credentialId);
+    const prepared = await newRecoveryCode(registration.userId, registration.identity);
+    expect(await codeOf(() => replaceRecoveryCode(request, prepared))).toBe('forbidden');
+    expect(user.recoveryId).toBe(await recoveryId(parseRecoveryCode(registration.recoveryCode)));
+    // the assertion still replaces it from this session
+    await rotateRecoveryCode(request, auth, prepared);
+    expect(user.recoveryId).toBe(await recoveryId(parseRecoveryCode(prepared.code)));
+  });
+
   it('changes nothing when the gesture is cancelled or the hub refuses', async () => {
     const { hub, auth, registration, request } = await signedIn();
     const user = hub.users.get(registration.userId)!;

@@ -123,11 +123,3 @@ export const resources: Check = (value) => matches(value, RESOURCES_SHAPE);
 /** The scope's entries in scope order. */
 export const sortedEntries = (scope: ScopeEvents | undefined) =>
   [...(scope?.entries.values() ?? [])].sort((a, b) => a.scopeSeq - b.scopeSeq);
-
-/** Newest start first; equal starts keep the timeline order. */
-export function newestFirst<T extends { readonly started_at: string }>(runs: readonly T[]): T[] {
-  return runs
-    .map((run, index) => ({ run, index, at: parseTime(run.started_at) }))
-    .sort((a, b) => b.at - a.at || a.index - b.index)
-    .map((entry) => entry.run);
-}

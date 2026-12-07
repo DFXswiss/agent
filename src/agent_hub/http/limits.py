@@ -5,6 +5,10 @@ per minute per device key (the platform root and agents share the browser limit,
 bucket with the capacity of one minute and a steady refill, so a client may burst up to the per-minute limit. A refused
 request gets `429 rate_limited` with `Retry-After` in whole seconds until the next token. The limiter is per hub process
 and keeps at most `max_buckets` buckets (least recently used are dropped first).
+
+Open browser live streams (`GET /v1/stream`): at most `MAX_STREAMS_PER_USER` per user in one hub process, counted over
+all keys of the user (browser sessions and agents); a further open gets `429 rate_limited` with `Retry-After`
+(`agent_hub.stream.service`).
 """
 
 from __future__ import annotations
@@ -25,6 +29,7 @@ ROOT_PER_MINUTE = 600
 FAILED_PER_MINUTE = 30
 MAX_BUCKETS = 100_000
 SECONDS_PER_MINUTE = 60.0
+MAX_STREAMS_PER_USER = 8
 
 PER_MINUTE = {
     "anonymous": ANONYMOUS_PER_MINUTE,

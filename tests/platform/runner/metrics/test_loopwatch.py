@@ -8,7 +8,7 @@ import threading
 import time
 from types import SimpleNamespace
 
-from agent_runner.metrics import loopwatch, tasks
+from agent_runner.metrics import counters, loopwatch, tasks
 
 
 def blocking_call() -> None:
@@ -127,7 +127,10 @@ def test_a_stall_above_one_second_raises_one_alert_per_stall() -> None:
     per stall, before and beside the `runner.loop stalled` line of `STALL_S`."""
     log = io.StringIO()
     now = [10.0]
-    watch = loopwatch.LoopWatch(log, threading.get_ident(), clock=lambda: now[0])
+    counted: list[float] = []
+    watch = loopwatch.LoopWatch(
+        log, threading.get_ident(), clock=lambda: now[0], on_stall=lambda: counted.append(now[0])
+    )
     assert (watch.alert_s, watch.stall_s) == (loopwatch.TICK_S + 1.0, loopwatch.STALL_S)
     watch.beat = 10.0
     now[0] = 11.4  # one tick and 0.9 s: no alert
@@ -153,3 +156,30 @@ def test_a_stall_above_one_second_raises_one_alert_per_stall() -> None:
         ["runner.loop", "resumed"],
         ["runner.alert", "loop_stalled"],
     ]
+    assert counted == [11.6, 14.2]  # one count per alert (`agent_runner_device_loop_stalls_total`)
+
+
+def test_the_daemon_counts_its_stalls_over_every_run_of_the_task() -> None:
+    """2026-12-04: the alert `agent-runner-loop-stalls` counts the `loop_stalled` alerts; the count lives on the
+    daemon's context, so a restart of the task keeps it, and it is 0 before the task ran."""
+    log = io.StringIO()
+    context = SimpleNamespace(log=log, stopping=asyncio.Event())
+    assert loopwatch.stalls(context) == 0
+    found = [counter for counter in counters.DEVICE_COUNTERS if counter.name == "agent_runner_device_loop_stalls_total"]
+    assert [(counter.read, counter.labels) for counter in found] == [(loopwatch.stalls, ())]
+
+    async def one_run() -> None:
+        context.stopping.clear()
+        watching = asyncio.ensure_future(loopwatch.watch(context, tick_s=0.02, stall_s=5.0, alert_s=0.2, check_s=0.02))
+        await asyncio.sleep(0.1)
+        time.sleep(0.5)  # the loop's thread blocks: one stall above the alert's bound
+        await asyncio.sleep(0.1)
+        context.stopping.set()
+        await watching
+
+    asyncio.run(one_run())
+    assert loopwatch.stalls(context) == 1
+    asyncio.run(one_run())  # the task runs again: its count adds to the daemon's
+    assert loopwatch.stalls(context) == 2
+    assert found[0].read(context, 0) == 2
+    assert log.getvalue().count("runner.alert loop_stalled ") == 2

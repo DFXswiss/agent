@@ -7,7 +7,7 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OrgInvitation } from '../../src/core/account/join';
 import { signIn } from '../../src/core/account/login';
-import { codeToInviteId, register } from '../../src/core/account/register';
+import { register } from '../../src/core/account/register';
 import { agentCode, fingerprint } from '../../src/core/crypto/agent';
 import { b64uDecode } from '../../src/core/encoding/b64u';
 import { Identity } from '../../src/core/crypto/keys';
@@ -15,7 +15,7 @@ import { b64uEncode } from '../../src/core/encoding/b64u';
 import { formatTime } from '../../src/core/encoding/time';
 import { uuid7 } from '../../src/core/encoding/ids';
 import { CryptoError } from '../../src/core/crypto/errors';
-import { formatCode, inviteSecrets } from '../../src/core/crypto/invite';
+import { formatCode, inviteId, inviteSecrets, verifyLookup } from '../../src/core/crypto/invite';
 import { queuedSelfWraps } from '../../src/core/jobs/self-wraps';
 import type { Entry } from '../../src/core/log/entries';
 import { HubError } from '../../src/core/net/signedFetch';
@@ -86,9 +86,14 @@ async function orgWithInvite(hub: SimHub, names = true, message?: string): Promi
   const setup: OrgSetup = { w, one, inviteId: created.inviteId, expires: created.expires, patch: null };
   const { pkInv } = await inviteSecrets(CODE_BYTES);
   hub.invites.set(created.inviteId, { scope: 'org', kind: 'user', registered: null, used: false, pkInv });
-  hub.override.set('POST /v1/invites/lookup', () => {
+  hub.override.set('POST /v1/invites/lookup', async (body) => {
     const invite = hub.invites.get(created.inviteId)!;
     if (invite.used) throw new HubFailure(404, 'invite_unknown');
+    // the org answer requires the proof of the code, like the hub's lookup
+    const proof = (body as { lookup_sig?: unknown }).lookup_sig;
+    await verifyLookup(b64uDecode(pkInv), created.inviteId, proof).catch(() => {
+      throw new HubFailure(404, 'invite_unknown');
+    });
     const log = w.world.log!;
     const raw: Record<string, unknown> = {
       kind: 'user',
@@ -731,7 +736,7 @@ describe('OrgInvite: refusals', () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
     });
     hub.override.set('POST /v1/invites/lookup', lookup!);
-    expect(await codeToInviteId(CODE)).toBe(setup.inviteId);
+    expect(await inviteId(CODE_BYTES)).toBe(setup.inviteId);
   });
 });
 

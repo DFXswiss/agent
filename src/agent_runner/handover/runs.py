@@ -9,7 +9,7 @@ and the run's parameters are packed (`objects.pack`: `spec.json` `{params}`, `wo
 the task's workgroup scope and uploaded as an object of kind `workspace` of the session (`objects.upload`); the
 registration carries `workspace_copy {object_id, memory_mib}`. Any failure on the way keeps the run here. Whether the
 hub handed it (`handed_to`) the pipeline decides from its answer; a handed run is never executed here, its result is
-the target's `operation.result` (`operations.results.original_outcome`).
+the target's `operation.result` (`operations.results.authored_outcome`).
 
 **Target** (`take`, the reconcile step `handover` for every entry of `handed_runs`): the operation is recorded once
 in the device's own operation table (`runner.operation`, its ID, state `accepted`, `checked.handed_in` with the object;

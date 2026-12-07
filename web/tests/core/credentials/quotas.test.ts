@@ -1,25 +1,17 @@
-// U-WEB-credentials (WEB-10): quota bars from `GET /v1/me/quotas` (newest read per window, ordered 5 h, week, per
-// model) and the per-task usage totals of the usage strip (tokens, cost with basis, context share of the main session).
+// U-WEB-credentials (WEB-10): quota bars (newest read per window, ordered 5 h, week, per model), the usage counters per
+// session and the task totals of the usage strip as the hub sends them (slice `usage`).
 import { describe, expect, it } from 'vitest';
-import {
-  barShare,
-  freePercent,
-  loadQuotas,
-  orderedWindows,
-  quotaBar,
-  quotaBars,
-} from '../../../src/core/credentials/quotas';
+import { freePercent, orderedWindows, quotaBar, quotaBars } from '../../../src/core/credentials/quotas';
 import { applyFrame, frameHandlers } from '../../../src/core/net/frames';
-import { HubError } from '../../../src/core/net/signedFetch';
 import { createStore } from '../../../src/core/store';
 import {
   isSessionUsage,
+  putTaskTotals,
   putTaskUsage,
   putUsage,
   type SessionUsage,
-  taskUsage,
+  taskUsageOf,
 } from '../../../src/core/store/slices/usage';
-import { credWorld } from './world';
 
 const row = (overrides: Record<string, unknown> = {}) => ({
   window: 'five_hour',
@@ -78,10 +70,6 @@ describe('quota bars', () => {
       ['weekly:a-model', 42.5],
       ['weekly:b-model', 42.5],
     ]);
-    // what is left, for the meter: before the reset
-    const before = Date.parse('2026-11-21T14:00:00.000Z');
-    expect(barShare(bars[0]!, before)).toBe(0.5);
-    expect(barShare({ ...bars[0]!, usedPercent: 140 }, before)).toBe(0);
   });
 
   it('shows what is left: 100 % less the used share, at least 0 %, free again once the reset has passed', () => {
@@ -100,31 +88,6 @@ describe('quota bars', () => {
     expect(
       orderedWindows(windows(['weekly:b', 'weekly:a', 'seven_day', 'weekly:a', 'five_hour'])).map((w) => w.window),
     ).toEqual(['five_hour', 'seven_day', 'weekly:a', 'weekly:a', 'weekly:b']);
-  });
-
-  it('loads into the slice, refuses malformed answers, writes nothing after a sign-out', async () => {
-    const t = await credWorld();
-    t.client.on('GET /v1/me/quotas', () => ({ quotas: [row()] }));
-    expect(await loadQuotas(t.context)).toHaveLength(1);
-    expect(t.store.getState().quotas.bars).toHaveLength(1);
-    expect(t.store.getState().quotas.unreadableSince).toBeNull();
-    // KOR-40: the subscription refused the read (a setup token): since when, a malformed marker counts as none
-    t.client.on('GET /v1/me/quotas', () => ({ quotas: [], unreadable: { since: '2026-11-21T12:00:00.000Z' } }));
-    await loadQuotas(t.context);
-    expect(t.store.getState().quotas.unreadableSince).toBe(Date.parse('2026-11-21T12:00:00.000Z'));
-    t.client.on('GET /v1/me/quotas', () => ({ quotas: [], unreadable: { since: 'never' } }));
-    await loadQuotas(t.context);
-    expect(t.store.getState().quotas.unreadableSince).toBeNull();
-    t.client.on('GET /v1/me/quotas', () => ({ quotas: 'x' }));
-    await expect(loadQuotas(t.context)).rejects.toBeInstanceOf(HubError);
-    t.client.on('GET /v1/me/quotas', () => null);
-    await expect(loadQuotas(t.context)).rejects.toBeInstanceOf(HubError);
-    t.client.on('GET /v1/me/quotas', () => {
-      t.store.reset();
-      return { quotas: [] };
-    });
-    await loadQuotas(t.context);
-    expect(t.store.getState().quotas.bars).toBeNull();
   });
 });
 
@@ -161,25 +124,9 @@ describe('usage', () => {
     }
   });
 
-  it('sums the task, names every basis and takes the context of the main session', () => {
+  it('keeps the newest counter of each session', () => {
     const store = createStore();
-    expect(taskUsage(store.getState().usage, 't1', 's1')).toBeNull();
     putUsage(store, 't1', 's1', usage());
-    putUsage(store, 't1', 's2', usage({ cost_basis: 'list_price', cost_micro_usd: 2_500_000, input_tokens: 5 }));
-    putUsage(store, 't2', 's3', usage({ input_tokens: 999_999 }));
-    expect(taskUsage(store.getState().usage, 't1', 's1')).toEqual({
-      sessions: 2,
-      input: 1005,
-      output: 400,
-      cache: 150,
-      costUsd: 2.5013,
-      bases: ['provider', 'list_price'],
-      context: 0.25,
-    });
-    expect(taskUsage(store.getState().usage, 't1', null)!.context).toBeNull();
-    expect(taskUsage(store.getState().usage, 't1', 'unknown')!.context).toBeNull();
-    putUsage(store, 't1', 's1', usage({ context_window_tokens: 0, updated_at: '2026-11-21T12:00:01.000Z' }));
-    expect(taskUsage(store.getState().usage, 't1', 's1')!.context).toBeNull();
     // an older counter does not replace a newer one
     putUsage(store, 't1', 's1', usage({ input_tokens: 1, updated_at: '2026-11-21T11:00:00.000Z' }));
     expect(store.getState().usage.bySession.s1!.usage.input_tokens).toBe(1000);
@@ -208,5 +155,78 @@ describe('usage', () => {
       'junk',
     ]);
     expect(Object.keys(store.getState().usage.bySession)).toEqual(['s1']);
+  });
+});
+
+const totals = (overrides: Record<string, unknown> = {}) => ({
+  input_tokens: 13_000,
+  output_tokens: 1000,
+  cache_tokens: 400,
+  value_micro_usd: 2_001_300,
+  value_bases: ['provider', 'subscription_equivalent'],
+  context_share: 0.25,
+  updated_at: '2026-11-21T12:00:00.000Z',
+  ...overrides,
+});
+
+describe('task totals of the usage strip', () => {
+  it('reads the hub totals and refuses every malformed part', () => {
+    expect(taskUsageOf(totals())).toEqual({
+      inputTokens: 13_000,
+      outputTokens: 1000,
+      cacheTokens: 400,
+      valueMicroUsd: 2_001_300,
+      valueBases: ['provider', 'subscription_equivalent'],
+      contextShare: 0.25,
+      updatedAt: '2026-11-21T12:00:00.000Z',
+    });
+    expect(taskUsageOf(totals({ context_share: null, updated_at: null, value_bases: [] }))).toMatchObject({
+      contextShare: null,
+      updatedAt: null,
+      valueBases: [],
+    });
+    for (const broken of [
+      'x',
+      totals({ input_tokens: -1 }),
+      totals({ cache_tokens: 1.5 }),
+      totals({ value_bases: 'provider' }),
+      totals({ value_bases: ['charged'] }),
+      totals({ context_share: -0.1 }),
+      totals({ context_share: '25%' }),
+      totals({ context_share: Number.POSITIVE_INFINITY }),
+      totals({ updated_at: 'yesterday' }),
+      totals({ updated_at: 3 }),
+    ]) {
+      expect(taskUsageOf(broken)).toBeNull();
+    }
+  });
+
+  it('keeps the totals of the newest counter', () => {
+    const store = createStore();
+    const stored = () => store.getState().usage.byTask.t1;
+    // before the first counter: replaced by any answer
+    putTaskTotals(store, 't1', totals({ updated_at: null, value_bases: [] }));
+    expect(stored()?.valueBases).toEqual([]);
+    putTaskTotals(store, 't1', totals());
+    expect(stored()?.inputTokens).toBe(13_000);
+    // an older answer or one without a counter does not go back; a malformed one changes nothing
+    putTaskTotals(store, 't1', totals({ input_tokens: 1, updated_at: '2026-11-21T11:00:00.000Z' }));
+    putTaskTotals(store, 't1', totals({ input_tokens: 2, updated_at: null }));
+    putTaskTotals(store, 't1', totals({ input_tokens: -1 }));
+    expect(stored()?.inputTokens).toBe(13_000);
+    putTaskTotals(store, 't1', totals({ input_tokens: 14_000, updated_at: '2026-11-21T12:00:10.000Z' }));
+    expect(stored()?.inputTokens).toBe(14_000);
+  });
+
+  it('applies the totals of a session frame to its task', () => {
+    const store = createStore();
+    const handlers = frameHandlers();
+    const session = { session_id: 's1', task_id: 't1' };
+    applyFrame(store, 'session', { session, transition: null, usage: usage(), task_usage: totals() }, 0, handlers);
+    expect(store.getState().usage.byTask.t1?.cacheTokens).toBe(400);
+    // a frame of a state change carries none; one without a task changes nothing
+    applyFrame(store, 'session', { session: { session_id: 's2', task_id: 't2' }, transition: null }, 0, handlers);
+    applyFrame(store, 'session', { session: { session_id: 's3' }, task_usage: totals() }, 0, handlers);
+    expect(Object.keys(store.getState().usage.byTask)).toEqual(['t1']);
   });
 });

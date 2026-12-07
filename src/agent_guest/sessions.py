@@ -221,11 +221,14 @@ class System(Protocol):
 
     def remove_user(self, name: str) -> bool: ...
 
-    def chown(self, path: str, uid: int) -> None: ...
+    def chown(self, path: str, uid: int, dir_fd: int | None = None) -> None:
+        """``path`` (a name below the open directory ``dir_fd`` when given) to ``uid``, never through a link."""
 
     def stop_unit(self, name: str) -> None: ...
 
     def oom_killed(self, name: str, since: float | None = None) -> bool: ...
+
+    def vm_out_of_memory(self, name: str, since: float | None = None) -> bool: ...
 
 
 class LinuxSystem:
@@ -263,8 +266,8 @@ class LinuxSystem:
         self._call(["groupdel", name])
         return removed
 
-    def chown(self, path: str, uid: int) -> None:
-        os.chown(path, uid, uid, follow_symlinks=False)
+    def chown(self, path: str, uid: int, dir_fd: int | None = None) -> None:
+        os.chown(path, uid, uid, dir_fd=dir_fd, follow_symlinks=False)
 
     def stop_unit(self, name: str) -> None:
         self._call(["systemctl", "stop", name])
@@ -290,6 +293,39 @@ class LinuxSystem:
         except (OSError, subprocess.SubprocessError):
             return False
         return result.returncode == 0 and OOM_RESULT in result.stdout
+
+    def vm_out_of_memory(self, name: str, since: float | None = None) -> bool:
+        """The OOM kill of unit ``name`` came from a shortage of the whole VM, not from the unit's own ``MemoryMax``:
+        while the cgroup exists its ``memory.events`` show kills (``oom_kill``) without the unit ever reaching its
+        limit (``oom`` 0); once it is collected, the newest of the kernel's messages of a kill in the unit
+        (``_TRANSPORT=kernel``) has ``,global_oom,`` right before the unit as ``task_memcg`` - a part the kernel writes
+        itself; the only text of the session in the line, the process name, comes after it."""
+        try:
+            events = Path(f"{CGROUP_ROOT}/{UNIT_SLICE}/{name}.service/memory.events").read_text(encoding="ascii")
+        except (OSError, UnicodeDecodeError):
+            events = ""
+        counts: dict[str, int] = {}
+        for line in events.splitlines():
+            key, _, value = line.partition(" ")
+            if value.strip().isdigit():
+                counts[key] = int(value)
+        if counts.get("oom_kill", 0) > 0:
+            return counts.get("oom", 0) == 0
+        argv = ["journalctl", "_TRANSPORT=kernel", "--grep", "oom-kill:", "--output", "cat", "--no-pager", "--quiet"]
+        if since is not None:
+            argv.append(f"--since=@{int(since)}")
+        try:
+            result = self._run(argv, capture_output=True, text=True, check=False, env=SYSTEM_ENV, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            return False
+        if result.returncode != 0:
+            return False
+        # The kernel writes `...,global_oom,task_memcg=<path>,task=<comm>,...` (or `,oom_memcg=<path>` instead of
+        # `,global_oom`); only <comm> comes from the process, at most 15 characters and after the part matched here.
+        # The newest kill of the unit decides.
+        victim = f"task_memcg=/{UNIT_SLICE}/{name}.service,task="
+        kills = [line for line in result.stdout.splitlines() if line.startswith("oom-kill:") and victim in line]
+        return bool(kills) and f",global_oom,{victim}" in kills[-1]
 
 
 # useradd gives every new user a range of subordinate UIDs and GIDs (/etc/subuid, /etc/subgid; login.defs
@@ -565,7 +601,7 @@ class SessionManager:
             for path in (f"{base}/work", f"{base}/home", f"{base}/home/.claude", seeded):
                 self.system.chown(path, uid)
             if staged is not None:
-                contexts.restore(staged, base, lambda path: self.system.chown(path, uid))
+                contexts.restore(staged, base, lambda parent, name: self.system.chown(name, uid, dir_fd=parent))
             forget_logins(base)
             harness.write(self.paths.harness_file(session_id), text)
             undo.append(lambda: Path(self.paths.harness_file(session_id)).unlink(missing_ok=True))
@@ -663,7 +699,9 @@ class SessionManager:
         try:
             base = self.paths.session_dir(existing.id)
             if staged is not None:
-                contexts.restore(staged, base, lambda path: self.system.chown(path, existing.uid))
+                contexts.restore(
+                    staged, base, lambda parent, name: self.system.chown(name, existing.uid, dir_fd=parent)
+                )
             forget_logins(base)
             harness.write(self.paths.harness_file(existing.id), text)
             meta = {
@@ -733,6 +771,7 @@ class SessionManager:
         limits = start.limits
         extra = [
             f"MemoryMax={limits['memory_max']}",
+            unit.SWAP_MAX,
             f"CPUQuota={limits['cpu_quota']}%",
             f"TasksMax={limits['tasks_max']}",
             f"RuntimeMaxSec={limits['runtime_max_sec']}",
@@ -970,6 +1009,11 @@ class SessionManager:
             and not (running.stopped or session_id in self._stopping)
             and self.system.oom_killed(unit.UNIT_PREFIX + session_id, running.started_at)
         )
+        # a kill for a shortage of the whole VM is the platform's, not the session's own work: `agent_exited`, which
+        # the hub answers with a new attempt of the interrupted instruction (`agent_hub.sessions.recovery.CAUSES`)
+        vm_short = oom and self.system.vm_out_of_memory(unit.UNIT_PREFIX + session_id, running.started_at)
+        if vm_short:
+            sys.stderr.write(f"agent-guest-control: session {session_id} ended by the VM's out-of-memory killer\n")
         with self._lock:
             if running.status_file:
                 Path(running.status_file).unlink(missing_ok=True)
@@ -981,8 +1025,12 @@ class SessionManager:
             if session is not None and not stopped and session.state not in ENDED_STATES:
                 if code == SANDBOX_EXIT:
                     reason = "sandbox_failed"
-                elif oom:
+                elif oom and not vm_short:
                     reason = "oom"
+                elif vm_short:
+                    # also within the start window: the start did not fail, so the checkpoint is not to blame
+                    # (`agent_start_failed` marks a restored checkpoint as a start failure)
+                    reason = "agent_exited"
                 elif elapsed < START_WINDOW_SECONDS:
                     reason = "agent_start_failed"
                 else:

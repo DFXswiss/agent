@@ -137,6 +137,7 @@ OPS: dict[str, Callable[[Json], object]] = {
     "verify_register": lambda a: invite.verify_register(
         _b(a["pk_inv"]), a["user_id"], _b(a["challenge"]), a["inv_sig"]
     ),
+    "verify_lookup": lambda a: invite.verify_lookup(_b(a["pk_inv"]), a["invite_id"], a["lookup_sig"]),
     "dedupe_fields": lambda a: dedupe.dedupe_fields(a["type"], a["params"]),
     "check_frame": lambda a: browserframe.check_frame(a["frame"]),
     "open_frame": lambda a: browserframe.open_frame(
@@ -967,9 +968,11 @@ def build_invite() -> Json:
         "challenge": b64u_encode(challenge),
         "inv_sig": invite.sign_register(secrets, user, challenge),
     }
+    lookup = {"pk_inv": secrets.pk_inv, "invite_id": secrets.invite_id, "lookup_sig": invite.sign_lookup(secrets)}
+    other = invite.invite_secrets(fixed("other-code", 16))
     return {
-        "about": "Invitation code text, derivations, sealed package and registration proof of 04-crypto.md sections 3"
-        " and 4.6 (proof: ADR-043).",
+        "about": "Invitation code text, derivations, sealed package, registration proof (ADR-043) and lookup proof of"
+        " 04-crypto.md sections 3 and 4.6.",
         "code": b64u_encode(code),
         "text": text,
         "parse": [
@@ -987,6 +990,7 @@ def build_invite() -> Json:
         "sealed": sealed,
         "with_message": {"package": with_message, "sealed": sealed_message},
         "register": {**register, "text": b64u_encode(invite.register_text(user, challenge))},
+        "lookup": {**lookup, "text": b64u_encode(invite.lookup_text(secrets.invite_id))},
         "invalid": [
             negative("code_25_chars", "parse_code", {"text": text[:-1]}, "invite_code_length"),
             negative("code_27_chars", "parse_code", {"text": text + "A"}, "invite_code_length"),
@@ -1051,6 +1055,21 @@ def build_invite() -> Json:
             ),
             negative("register_non_ascii_user", "verify_register", {**register, "user_id": "\u00e4"}, "non_ascii"),
             negative("register_empty_user", "verify_register", {**register, "user_id": ""}, "header_invalid"),
+            negative(
+                "lookup_other_invite",
+                "verify_lookup",
+                {**lookup, "invite_id": other.invite_id},
+                "signature_invalid",
+            ),
+            negative("lookup_other_code", "verify_lookup", {**lookup, "pk_inv": other.pk_inv}, "signature_invalid"),
+            negative(
+                "lookup_register_proof",
+                "verify_lookup",
+                {**lookup, "lookup_sig": register["inv_sig"]},
+                "signature_invalid",
+            ),
+            negative("lookup_short_invite_id", "verify_lookup", {**lookup, "invite_id": "AAAA"}, "header_invalid"),
+            negative("lookup_missing_proof", "verify_lookup", {**lookup, "lookup_sig": None}, "signature_invalid"),
         ],
     }
 
@@ -1172,6 +1191,7 @@ def build_dedupe() -> Json:
         "subagent.request": {"session": SESSION, "purpose": "review", "prompt": "Prüfe den Diff."},
         "review.verdict": {"repo": "Example-Org/Example-Repo", "number": 12, "head_sha": "D" * 40, "session": SESSION},
         "github.merge": {"repo": "example-org/example-repo", "number": 12, "head_sha": "d" * 40},
+        "github.rerun": {"repo": "Example-Org/Example-Repo", "run_id": 9001, "run_attempt": 2, "failed_only": False},
     }
     tags = []
     for op_type in sorted(dedupe.DEDUPE_TYPES):

@@ -64,7 +64,8 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   their turn; the alarm `runner.alert read_slow` above 30 s; HOT-46 -, `executor`, `metrics`, `self-check` (below), `quota`, `requests`, `catchup`, `retention` – every 10 min, batches of 5000 rows,
   §2.3; `loop-watch` – HOT-40: a stalled event loop is logged once per stall with the frames that block it,
   `runner.loop stalled seconds=<s> at=<frames>`, then `runner.loop resumed`; HOT-49: a stall above one second also
-  writes `runner.alert loop_stalled seconds=<s> at=<frames>` once per stall, 08-monitoring.md §5). A task that raises is restarted with backoff
+  writes `runner.alert loop_stalled seconds=<s> at=<frames>` once per stall, counted in
+  `agent_runner_device_loop_stalls_total`, 08-monitoring.md §5). A task that raises is restarted with backoff
   1 s → 30 s; the log line `runner.supervisor task_failed` names the place of the failure (type, closed code, errno
   name, innermost frames; never the message, `agent_runner.failplace`). More than 10 restarts in 60 s of the same task
   raise the alarm `runner.alert task_failing name=<task>` once and the task stays in its restart (30 s backoff) while
@@ -82,7 +83,11 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   `threads_in_system`: the same below the 90 %; `open_files`: `EMFILE`; `open_files_in_system`: `ENFILE`; `processes`:
   `EAGAIN` of `fork`) counts `agent_runner_device_self_check_failures_total{reason}` and raises the pass alarm
   (`failplace.PassAlarm`: `runner.alert pass_failing area=selfcheck pass=probe reason=<reason>` once, `pass_recovered`
-  after three passing rounds in a row). When a limit of the process itself (`threads`, `open_files`) is
+  after three passing rounds in a row). Every round first reads the memory the process costs now
+  (`agent_runner.procmem`: its physical footprint on macOS, its resident size on Linux): above 4 GiB it counts as
+  `memory` and the probes do not run (2026-12-04: a daemon of 5.8 GiB stalled its event loop
+  on every `fork` and full garbage collection for 1.5 to 2.2 s, and operations of sessions stayed pending for a quarter
+  of an hour until a person restarted it). When a limit of the process itself (`threads`, `open_files`, `memory`) is
   still refused one minute after the first refusal, the daemon writes `runner.alert self_restart reason= failed_s=`,
   stores the restart (`runner.sync_state` key `self_restarts`, exported as `agent_runner_device_self_restarts_total
   {reason}` by every later daemon) and stops like on SIGTERM but exits 75 (`Supervisor.restart`, `runner.supervisor
@@ -108,7 +113,7 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
 | `agent-runner enroll --hub URL (--code CODE \| --code-file PATH) [--platform]` | §2.1; `--code-file` reads the code from a file (at most 4 KiB), so it never appears in an argv (§16) |
 | `agent-runner run` | foreground daemon (development, tests, launchd target) |
 | `agent-runner status [--json]` | identity, hub connection, outbox backlog, VMs (per VM `cordoned=no|cordon|replace|cordon,replace`: closed for new sessions, §3.3), sessions, pool, capacity; per golden version `runner.status.golden` (guest version, state, VMs, `supported` against the runner's minimum guest stand, role `current`/`previous`/`unused`/`kept`, bytes of its instance) and the sum `runner.status.goldens` (count, bytes, unused, unused bytes, `min_guest`, `vms_unsupported`; HOT-38, §3.9) |
-| `agent-runner doctor` | checks: Lima ≥ 2.3, vz available, golden ready, Landlock ABI in golden (from build record), PostgreSQL, the daemon's store connections (`store_connections`: ok `free`, warn `saturated` when every connection of its pool is busy, warn `outbox_lock_waits` when 4 or more wait for the outbox lock - its key only, no other advisory lock; value `busy=<n>/<size>,lock_waits=<n>`; HOT-40), login command on the host (`login_cli`: `LOGIN_ARGV[0]` resolved like §11.2; for the default command its `--version`, with a time limit and the login's allow-list env, equals the golden's Claude Code pin, else warn `version_mismatch`; missing or not executable: fail `login_cli_missing`; details in `runbooks/runner-installation.md` §4), hub reachability and pinned key, textfile dir writable, the operator's subscriptions (`operator_subscriptions`: ok `off`/`usable` with the count of usable token files, warn `files_ignored`/`none_usable`/`dir_unusable`; no file name or organization; ADR-052), clock skew < 5 s against hub time, the operator's GitHub token file (`operator_github`: ok `off`/`usable`, warn with the reason; §11.4), the volume of the work VM slot homes (`workvm_volume`: ok `off`/`self`/`mounted`, fail `not_mounted`, warn `fstab_missing`; `13-work-vm.md` §6.1, HOT-25), the launchd limits of the service (`service_throttle`: ok `interactive` or `no_service`, warn `throttled` with the `ProcessType` or `default` while the installed plist lacks `ProcessType=Interactive`; §1.1, HOT-61), the open files of the daemon (`open_files`: ok `enough`, fail `too_small` when the soft limit of its last start is below its need, warn `unknown`; value `limit=<n>,need=<n>`; §1.1, HOT-61), the work VM start queue (`workvm_queue`: ok `empty`/`moving`, fail `stuck` while a work VM request has waited longer than 60 s, warn `unknown`; value `waiting=<n>,oldest_s=<s>`; the release's operational check, `13-work-vm.md` §7), the guest stand of the VMs (`guest_stand`: ok `supported` with the VM count, warn `guest_unsupported` with the VMs below the minimum while the current golden reaches it) and the disk of the goldens (`golden_disk`: ok `measured` with the MiB of all golden instances, warn `unused` with the goldens the clean-up removes; HOT-38, §3.9) |
+| `agent-runner doctor` | checks: Lima ≥ 2.3, vz available, golden ready, Landlock ABI in golden (from build record), PostgreSQL, the daemon's store connections (`store_connections`: ok `free`, warn `saturated` when every connection of its pool is busy, warn `outbox_lock_waits` when 4 or more wait for the outbox lock - its key only, no other advisory lock; value `busy=<n>/<size>,lock_waits=<n>`; HOT-40), login command on the host (`login_cli`: `LOGIN_ARGV[0]` resolved like §11.2; for the default command its `--version`, with a time limit and the login's allow-list env, equals the golden's Claude Code pin, else warn `version_mismatch`; missing or not executable: fail `login_cli_missing`; details in `runbooks/runner-installation.md` §4), what of a credential function is left on the device (`hardware_only`, rule E-62, ADR-538 §6: ok `clean`, warn `credential_functions` naming each credential setting set in the environment or the installed plist, each login program in the daemon's `PATH`, the `login` extra, the Chromium of the login, each credential table of the store with a row and `store:unknown` for a store that exists but cannot be read; never a value; it stays a warning until the strip, ADR-538 P6, removes `login_cli`), hub reachability and pinned key, textfile dir writable, the operator's subscriptions (`operator_subscriptions`: ok `off`/`usable` with the count of usable token files, warn `files_ignored`/`none_usable`/`dir_unusable`; no file name or organization; ADR-052), clock skew < 5 s against hub time, the operator's GitHub token file (`operator_github`: ok `off`/`usable`, warn with the reason; §11.4), the volume of the work VM slot homes (`workvm_volume`: ok `off`/`self`/`mounted`, fail `not_mounted`, warn `fstab_missing`; `13-work-vm.md` §6.1, HOT-25), the launchd limits of the service (`service_throttle`: ok `interactive` or `no_service`, warn `throttled` with the `ProcessType` or `default` while the installed plist lacks `ProcessType=Interactive`; §1.1, HOT-61), the open files of the daemon (`open_files`: ok `enough`, fail `too_small` when the soft limit of its last start is below its need, warn `unknown`; value `limit=<n>,need=<n>`; §1.1, HOT-61), the work VM start queue (`workvm_queue`: ok `empty`/`moving`, fail `stuck` while a work VM request has waited longer than 60 s, warn `unknown`; value `waiting=<n>,oldest_s=<s>`; the release's operational check, `13-work-vm.md` §7), the guest stand of the VMs (`guest_stand`: ok `supported` with the VM count, warn `guest_unsupported` with the VMs below the minimum while the current golden reaches it) and the disk of the goldens (`golden_disk`: ok `measured` with the MiB of all golden instances, warn `unused` with the goldens the clean-up removes; HOT-38, §3.9) |
 | `agent-runner image build [--claude-version V]` / `image list` / `image retire VERSION` | §3.1 |
 | `agent-runner pool status` | pool VMs and refill state |
 | `agent-runner vm replace VM_ID` | replace one workgroup VM on purpose: stores a request (`runner.vm_replace_request`) that the daemon carries out with the steps of §3.6 (idle sessions paused, final checkpoints, stop, a fresh VM of the newest golden) – never while a session on it works; answers `working`/`paused`; refused `vm_not_replaceable` for an unknown, deleted, pool or task VM (HOT-38, §3.5); from the request until it is carried out or ends the VM is closed for new sessions like `vm cordon` |
@@ -129,6 +134,17 @@ in an older `runner.env` they are ignored, never `config_invalid`, and the start
 (`runner.config.ignored name=<NAME> reason=fixed_limit_removed`). The device admission (§3.8) decides by free RAM,
 CPU and disk.
 
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §6 (rule [E-62](../KONZEPT.md#e-62), step P6): the
+> credential settings in the table below (`OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE`,
+> `DFX_KEY_MAX_HEADROOM_USD`, `DFX_KEY_MAX_PER_ORG`, `OPERATOR_SUBSCRIPTION_DIR`, `OPERATOR_SUBSCRIPTION_ORGS`,
+> `OPERATOR_GITHUB_TOKEN_FILE`, `OPERATOR_GITHUB_USERS`, `OPERATOR_GITHUB_ORG`, `LOGIN_ARGV`,
+> `SUBSCRIPTION_LOGIN_ARGV`, `LOGIN_AUTOMATION`, `LOGIN_SANDBOX`, `CLAUDE_TOKEN_URL`, `CLAUDE_OAUTH_CLIENT_ID`,
+> `ANTHROPIC_USAGE_URL`, `GITHUB_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_APP_SLUG`, `MODEL_UPSTREAM_ANTHROPIC`,
+> `MODEL_UPSTREAM_OPENROUTER`, `GITHUB_API_URL`, `GITHUB_WEB_URL`, `MAC_MDM_COMMAND`) become settings of the central executor and are
+> refused on a runner device of the platform with `config_invalid <NAME>`; the platform install profile no longer
+> installs the `login` extra or sets `LOGIN_AUTOMATION`. Devices of an organization keep the settings they use until
+> open decision D-538-1 (ADR-538 §6, recorded exception). The table describes the state built today.
+
 | Name | Default | Notes |
 |---|---|---|
 | `HOME` | `~/.local/share/agent-runner` | 0700 |
@@ -139,7 +155,7 @@ CPU and disk.
 | `POOL_SIZE` | retired | no longer read: the warm pool is fixed at 1 on every device (§3.2, ADR-009 addendum of 2026-11-26); a set value is no `config_invalid`, the daemon reports it once at start (`runner.config_ignored name=POOL_SIZE pool_size=1`) and uses 1 |
 | `MEMORY_RESERVE_MIB` | empty = the host's base need, 4 GiB | the host's own need excluded from the VM budget; the same on every device, platform and own; each VM adds its host share when it is admitted (§1.3.1); a number replaces the base need |
 | `VM_LOAD_MAX_PERCENT` | 85 | a running workgroup VM takes one more session only while its own free resources last, measured before every placement: its 1-minute load per vCPU is at most this (10–100) and its free RAM is enough (§3.3.1, `vm.room`) |
-| `CPU_LOAD_MAX_PERCENT` | empty = about 1–2 cores stay free | the device admission (§3.8) starts a new VM of any kind only while the host's 1-minute load per core is at most this - a work VM waiting in the queue only while another start boots (§3.7: the starts go one after the other at the host's pace); no fixed CPU reserve: empty leaves an eighth of the cores, at least 1, at most 2, for macOS, the runner and the VMs' input and output (`vm.capacity.host_cpu_ratio`, at least half the cores admitted); a number (10–100) replaces the rule |
+| `CPU_LOAD_MAX_PERCENT` | empty = about 1–2 cores stay free | the busy share of the cores up to which the device admission (§3.8) starts a work, browser, test or CI VM: the rest of the cores is the host's reserve, which such a VM leaves idle (with 1 core more for a session's start); sessions need only 1 idle core; a work VM waiting in the queue is held back by it only while another start boots (§3.7: the starts go one after the other at the host's pace). Empty leaves an eighth of the cores, at least 1, at most 2, for macOS, the runner and the VMs' input and output (`vm.capacity.host_cpu_ratio`, at least half the cores admitted); a number (10–400) replaces the rule, 100 and above keep no reserve |
 | `SESSION_IDLE_SECONDS` / `VM_IDLE_SECONDS` | 1800 / 1800 | |
 | `TEXTFILE_DIR` | empty = textfile sink off | node_exporter textfile directory (08 §3) |
 | `MODEL_CATALOG` | packaged `model-catalog.json` | §10.5 |
@@ -162,7 +178,7 @@ CPU and disk.
 | `GITHUB_API_URL` / `GITHUB_WEB_URL` | `https://api.github.com` / `https://github.com` | doubles in tests |
 | `MODEL_UPSTREAM_ANTHROPIC` / `MODEL_UPSTREAM_OPENROUTER` | `https://api.anthropic.com` / `https://openrouter.ai/api` | doubles in tests |
 | `ANTHROPIC_USAGE_URL` | `https://api.anthropic.com/api/oauth/usage` | quota polling |
-| `LOGIN_ARGV` | `["claude","setup-token"]` (JSON array) | login-CLI double in tests; the default needs Claude Code on the host at the golden's pin (doctor `login_cli`) |
+| `LOGIN_ARGV` | `["claude","setup-token"]` (JSON array) | login-CLI double in tests; the default needs Claude Code on the host at the golden's pin (doctor `login_cli`); moves to the central executor (ADR-538), doctor `hardware_only` names it while set |
 | `SUBSCRIPTION_LOGIN_ARGV` | `["claude","auth","login","--claudeai"]` (JSON array) | the full login of a further subscription (§11.6, ADR-092); `--email <address>` is appended when known |
 | `CLAUDE_TOKEN_URL` | `https://platform.claude.com/v1/oauth/token` | token endpoint of the renewal of further subscriptions (§10.6, ADR-092); loopback `http` only in test mode |
 | `CLAUDE_OAUTH_CLIENT_ID` | `9d1c250a-e61b-44d9-88ed-5944d1962f5e` | client ID of that renewal (the pinned Claude Code's) |
@@ -196,6 +212,17 @@ There is no count of VM slots (ADR-364): admission follows the memory the host r
 - The base need covers macOS (about 1 GB), the store (1.73 GB) and the runner (0.23 GB) - about 3 GB measured, 4 GiB
   with a margin - and is the same on every device, platform and own; a Mac mini of 32 GB keeps 28 GiB for 3 VMs of
   8 GiB, the 512 GB platform device 508 GiB for 61.
+- The runner stays near what a fresh daemon of its device holds - the 0.23 GB of the base need above, about 400 MiB
+  on the 512 GB platform device, whose pools scale with the host (382 MiB right after a restart on 2026-12-04) - only
+  while its store connections give back what a large message made libpq hold:
+  libpq keeps a connection's buffers at the largest message it ever carried, and the pool hands out its connections in
+  turn, so every connection of a large pool ends up holding the largest messages of the device (2026-12-04: a pool of
+  about 550 connections, 5.8 GiB after 2 h 38 min). A connection that carried a message above 512 KiB (a statement's
+  parameters, a row) is therefore retired on its return and replaced by a fresh one (`agent_runner.store.pool`, metric
+  `agent_runner_store_connections_retired_total`); above 4 GiB the daemon restarts itself (§1.1). Not counted, and not
+  reached by the daemon's statements today (the module names each): a row never fetched, JSON inside an array column,
+  the statement text and values that are neither text nor bytes (numbers, arrays of numbers); the JSON of a named
+  cursor's page counts toward the page's first row only, not toward the row that carries it.
 - Each VM's host share is counted by the device admission when the VM is admitted (§3.8): workgroup VMs (in the
   capacity, in flight and in a refused session's hold), work, browser and test VMs and pool entries
   (`vm.capacity.vm_footprint_mib`).
@@ -212,9 +239,19 @@ There is no count of VM slots (ADR-364): admission follows the memory the host r
 ### 1.4 Files and store
 
 - `$AGENT_RUNNER_HOME/device.json` and `keys/device.key` (0600, `O_EXCL`, refuse symlinks; pattern of
-  `agent_cli.keys.create_key`), `pg/` (own PostgreSQL cluster managed like `agent_cli.pg`: `initdb --auth=trust`,
-  `127.0.0.1` only, own port file, `LC_ALL=C`), `golden/` build records, `log/`, `tmp/` (0700; per-operation
-  scratch, wiped at start).
+  `agent_cli.keys.create_key`), `pg/` (own PostgreSQL cluster managed like `agent_cli.pg`: `127.0.0.1` only, own
+  port file, `LC_ALL=C`), `golden/` build records, `log/`, `tmp/` (0700; per-operation scratch, wiped at start).
+- Store authentication: the cluster accepts only the role `agent` with the cluster's own password over `127.0.0.1`
+  (`scram-sha-256`, `pg_hba.conf` holds that one rule and nothing else). The password is random per cluster and kept
+  in `pg/pgpass` (libpq password file, 0600), on the drive (file and directory entry) before the cluster depends on
+  it; the store's DSN names that file, never the password (`password=''`: a `PGPASSWORD` of the environment is never
+  used instead of the file). A new cluster is
+  created with it (`initdb --auth=scram-sha-256`); a cluster of an older runner (`--auth=trust`) gets the password and
+  the rule at its next start (a reload, no restart; `store.cluster.ensure_device_cluster`). Every start waits until
+  the server answers logins, checks what it admits and ends only when it refuses a login without the password, so a start that stopped
+  half way is finished by the next one. A cluster that needs its password and has lost `pg/pgpass` does not start
+  (`store_unavailable`); it is never given a new password. `doctor` asks the running store the same question
+  (`store.cluster.store_auth`) and fails `postgresql` with `store_auth` unless it asks for the password.
 - Durable commits (HOT-25): a commit may already be on its way to the hub (outbox), so a power cut must not take it.
   On macOS `fsync` does not empty the drive's write cache (only `F_FULLFSYNC`), and PostgreSQL's default
   `wal_sync_method` there loses the last commits in a power cut. Every start of the store checks
@@ -253,7 +290,8 @@ capped reconnect backoff, supervisor restart limits, env allow-list from `spikes
 ### 2.1 Enrollment
 
 `enroll` (org device, `04-crypto.md` §5.8): parse code → derive `invite_id`, `package_key`, `sk_inv` →
-`POST /v1/invites/lookup` → open package (failure `invite_code_invalid`) → `GET /v1/device/logs` is not yet
+`POST /v1/invites/lookup` with the proof `lookup_sig` (`03-api.md` §4.1) → open package (failure
+`invite_code_invalid`) → `GET /v1/device/logs` is not yet
 possible, so the package `head` and the log returned by lookup (`log_head`) are verified with the anonymous
 `GET /v1/orgs/{org}/log`-equivalent included in the lookup response for device invites → generate X25519 +
 Ed25519, write `device.key` → build `accept` (`sig`, `inv_sig`) → `POST /v1/device/enroll` signed with the new
@@ -272,8 +310,8 @@ Triggers: every WebSocket hint, every 30 s, after reconnect. Steps (each idempot
 4. Assignments: compute added/removed workgroups → VM actions (§3.5).
 5. Sessions: for every desired session not running locally in the desired state → act (§6); for local sessions
    not in the desired set → stop.
-6. Prompts: deliver `pending_prompts` (§6.2) after verifying the prompt event (E1–E6, author `wg:write` at `lh`);
-   carry out each `interrupt_at` of a working session once (§6.3, CONTROL-DELIVERY).
+6. Prompts: deliver `pending_prompts` (§6.2) after verifying the prompt event (E1–E6, author `wg:write` at `lh` and,
+   when the inbox received it, in the verified head); carry out each `interrupt_at` of a working session once (§6.3, CONTROL-DELIVERY).
 7. Requests, pings, credential changes, rotation hints (devices never rotate; they only re-wrap per W2).
 8. Catch-up (§2.5).
 
@@ -357,7 +395,7 @@ Triggers: every WebSocket hint, every 30 s, after reconnect. Steps (each idempot
 
 ### 2.4 Inbound verification (mandatory before acting)
 
-Events: E1–E6 + author right at `lh`; device-relevant kinds only. Log entries: L1–L10. Wraps: W1–W3. Credential
+Events: E1–E6 + author right at `lh` (for a `prompt` also in the verified head at receipt); device-relevant kinds only. Log entries: L1–L10. Wraps: W1–W3. Credential
 records: author signature, author is the owner or a device eligible for the owner's `CK`. Device requests:
 user signature (identity key from a verified log of a shared org), addressed to this device, not expired.
 Anything failing verification is ignored, audited (`audit` outbox item, action `runner.inbound_rejected`, result
@@ -383,7 +421,11 @@ an organization it already acts in; a refusal (`seq_conflict`, `peer_outdated`, 
 is logged (`runner.platform_join refused org=… code=…`) and the item skipped. The hub's `log` hint of each join starts
 the next run, which fetches and verifies the organization's log; the devices and clients that hold its keys wrap them
 for this device by their catch-up (§2.5), and the scheduler places nothing of a workgroup there before its key is
-there (`keys_pending`).
+there (`keys_pending`). Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule
+[E-62](../KONZEPT.md#e-62), step P7): a runner device of the platform no longer receives organization and workgroup
+keys; the scheduler judges it by the sealed-session feature its release announces and by a central executor holding
+the workgroup's current key instead, and the guest's boot key is a precondition for delivering a session, not for
+placing it.
 
 ### 2.5b Platform key **(new, ADR-470)**
 
@@ -401,7 +443,17 @@ package, never one taken through the platform key) is sealed for it
 halving and wait for the next platform-log head). A record a platform device authored verifies with its key from the
 verified platform log (§2.6). A device of an organization never runs the step.
 
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §5 (rule [E-62](../KONZEPT.md#e-62)): from step P5 a
+> runner device seals no `CK` for the platform key any more (the desired state says so); `CK` go to the central
+> platform key (04-crypto.md §4.15), which only central executors hold. From the strip (P6) this step no longer runs on
+> a runner device: it holds no platform key, and the hub refuses its credential reads. This section describes the
+> state built today.
+
 ### 2.6 Credential cache
+
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §6 (rule [E-62](../KONZEPT.md#e-62), step P6): a runner
+> device of the platform has no credential cache; the records are fetched and opened by the central executor. This
+> section describes the state built today.
 
 Records are fetched on `credentials` hint or when a session needs them, cached encrypted (`credential_cache`),
 decrypted only for the duration of use (gateway provisioning, GitHub call, quota poll). Deleted credentials
@@ -421,7 +473,8 @@ point 9).
   `portForwards: [{guestSocket: "/run/agent-guest/control.sock", hostSocket: "{{.Dir}}/sock/agent-guest.sock"}]`.
 - Provisioning (system mode, idempotent, guarded by `/var/lib/agent-golden.done`): slim steps of Spike A
   (`slim.yaml`: purge snapd and listed packages, disable timers, mask `systemd-networkd-wait-online`, GRUB timeout
-  0); install `tmux`, `nftables`, `acl`; Node LTS from a pinned tarball (sha256 verified); Claude Code
+  0; no automatic package update (HOT-60): `apt-daily`, `apt-daily-upgrade` and `unattended-upgrades` masked,
+  `APT::Periodic` set to 0, `unattended-upgrades` and `needrestart` purged); install `tmux`, `nftables`, `acl`; Node LTS from a pinned tarball (sha256 verified); Claude Code
   **2.1.330** from a pinned npm tarball (`npm install -g <file>` after sha256 check) installed to
   `/opt/claude/claude` (real binary path recorded), auto-updater disabled (managed settings env + `DISABLE_AUTOUPDATER`);
   copy `agent_guest` to `/opt/agent-guest/` (root, 0755, files 0644); `/etc/claude-code/managed-settings.json`
@@ -444,8 +497,9 @@ point 9).
   `exec_libs` computation (`ldd` of `/opt/claude/claude` and of the Python interpreter + `_ctypes`; realpaths,
   sorted, unique) stored in `/opt/agent-guest/exec-paths.json` → Landlock ABI probe stored in
   `/opt/agent-guest/build.json` (`{claude_version, guest_version, landlock_abi, exec_paths_sha256, built_at}`) →
-  smoke tests inside (guest services healthy, `claude --version`, sandbox self-test §4.5, Claude TUI start time
-  under Landlock measured and stored in `build.json`) → `limactl stop` →
+  smoke tests inside (guest services healthy, `claude --version`, no automatic package updates (step `updates`,
+  `images/no-auto-updates-check.sh`, HOT-60), sandbox self-test §4.5, Claude TUI start time under Landlock measured
+  and stored in `build.json`) → `limactl stop` →
   `limactl rename` to `golden-<claude>-<guest>-<yyyymmdd>` → `golden` row `ready`. Build time target < 2 min.
   The build fails (`golden` row stays `building` then removed) if any check fails or Landlock ABI < 4.
 - Exactly one golden is `ready` for new clones (newest); the build makes the one before `retired`. The daemon deletes
@@ -540,16 +594,16 @@ point 9).
   fits= available_mib= need_mib= load_pct= after_pct= passed_over= [from= via=] [stay=] [cordoned=] [session_id=]
   [code=] [wg_wait_ms=]` - `wg_wait_ms` the wait for the workgroup's lock, from `WG_WAIT_NOTED_S` (1 s) on (every
   choice of a workgroup, with the clone or restart it ends in, runs under that lock, one after the other) -, the chosen
-  VM, its size, the room measured there (with `disk_free_mib=` and, below the minimum,
-  `disk=low`), the VMs passed over with their result
-  (`<vm_id>:full|disk|unmeasured|size|golden|cordoned`, a preferred VM left without room or closed included), `cordoned=`
-  when the chosen VM is closed for new sessions (a session tied to it, or the last resort) and the reason `preferred`, `room`
+  VM, its size, the room measured there (with `disk_free_mib=` and, below the minimum, `disk=low`), the VMs passed over
+  with their result (`<vm_id>:full|disk|unmeasured|size|golden|cordoned`, a preferred VM left without room or closed
+  included), `cordoned=` when the chosen VM is closed for new sessions (a session tied to it, or a resume's last
+  resort) or a resume refused with `vm_full` waits for a closed VM, and the reason `preferred`, `room`
   (room measured on a running VM), `restart`, `replaced`, `new_vm` (pool or clone; the start's `start_step path=`
   names which), `moved` (HOT-48: the session left the full or closed preferred VM `from=`; `via=` names the step that found the
   new one: `preferred`, `room`, `restart`, `replaced`, `new_vm`) or `refused`; each measurement also as
-  `runner.vm.session_room vm_id= fits=yes|no|unknown …`. A session that stays on a preferred VM without room
-  (`reason=preferred fits=no|unknown`) names why (`stay=`, §3.3.1), and the runner writes the alert line
-  `runner.alert vm_placed_full vm_id= wg_id= stay= [session_id=] fits= …`. Metrics
+  `runner.vm.session_room vm_id= fits=yes|no|unknown …`. No session is placed on a VM without room (ADR-364
+  addendum 1): a resume tied to such a VM is refused with `code=vm_full` and names why (`stay=`, §3.3.1), and the
+  runner writes the alert line `runner.alert vm_full_wait vm_id= wg_id= stay= [session_id=] fits= …`. Metrics
   `agent_runner_vm_placements_total{reason}` and `agent_runner_vm_room_checks_total{result}` (`room`, `full`, `disk`,
   `unmeasured`, `size`, `golden`, `cordoned`; 08-monitoring.md §3).
 
@@ -558,14 +612,16 @@ point 9).
 Before a **new task** (a main session without a preferred VM) is placed on a running VM, the runner measures that VM
 through its guest (`GET /v1/metrics`, the answer the monitoring samples, 08-monitoring.md §2; at most 2 s, `vm.room`).
 The unit is the **task** - its main session and its subagents on that VM, grouped by `runner.session.task_id` -,
-because subagents start on the VM of their parent while it has room. The new task fits while one more task as large as the largest task on the VM
+because new subagents start on the VM of their parent while it has room. The new task fits while one more task as
+large as the largest task on the VM
 now still fits - **both** hold:
 
 | Resource | Rule | Threshold and why |
 |---|---|---|
-| RAM | `MemAvailable` of the VM − what the largest task uses ≥ 10 % of the VM's RAM | What a task needs is measured, no fixed number: the sum of `memory.current` of the sessions of the largest task that have not ended (DFX workgroup VM 2026-11-26: 350-510 MB per session). The 10 % stay for the guest itself (guest API, journald, page cache) and short peaks; below it the guest's OOM killer would end a running session, which must never happen. |
+| RAM | `MemAvailable` of the VM − what the largest task uses ≥ the **reserve**: the larger of 25 % of the VM's RAM and 2 GiB (`RESERVE_FRACTION`, `RESERVE_MIB`; ADR-364 addendum 1) | What a task needs is measured, no fixed number: the sum of `memory.current` of the sessions of the largest task that have not ended (DFX workgroup VM 2026-11-26: 350-510 MB per session). The reserve stays for the tasks already there to grow (subagents, a build) and for the guest itself. Owner, 2026-12-01: "vm dürfen nicht am anschlag laufen sondern müssen immer reserve frei haben". Measured that day: the VM that ran into memory pressure (`some avg60` 0.13 %) at 1.0 of 7.7 GiB available had taken its last six sessions at 1.8-2.9 GiB available with a largest task of 1 GiB, leaving 0.9-2.0 GiB - the former 10 % (0.8 GiB) let all of them in; 2 GiB refuses all of them. |
+| Pressure | PSI of the VM (`/proc/pressure/memory`): `some avg60` ≤ 0.1 % and `full avg60` = 0; swap in use ≤ 256 MiB (`SWAP_USED_MIB`) | A VM whose tasks already wait for memory takes no new one, whatever the numbers say (a VM with room shows 0.00). Swap (zram) is a net, not room: background reclaim moves cold pages there without stalls and `MemAvailable` rises, so a VM using more than a little of it takes no new task either. Those pages stay until their process ends, so swap bars new tasks only - not a resume of a task on the VM and not the monitoring state. A guest without PSI or swap values (older golden) is judged by RAM alone. |
 | CPU | (1-minute load of the VM + the largest task's share) / its **own** vCPUs (`runner.vm.cpus`) ≤ `VM_LOAD_MAX_PERCENT` (default 85 %) | The guest reports no CPU rate per session, so the load is shared evenly over the open sessions and the largest task's share is that per-session load times its sessions. At a load per vCPU of 1.0 processes wait for a CPU and every tool call gets slower; 85 % after one more such task keeps about one vCPU in seven free for bursts (a build, a test run). The finding of 2026-11-27 - 11 sessions, load 4.3 on 4 vCPUs = 108 % already before, tool calls timing out - is full by this rule; the 1-minute load smooths single spikes. |
-| Disk (ADR-539) | free space of the guest's root file system (`disk_total_bytes` − `disk_used_bytes` of the same answer, which every guest reports) ≥ `VM_DISK_FREE_MIN_MIB` (default 5120; the free blocks include the 5 % ext4 keeps for root) | On 2026-12-03 a VM whose disk was 100 % full kept getting new sessions and resumes - RAM and load had room - and each failed `sandbox_failed` at once: 102 failures on one VM in a few hours, 14 on another, until an operator closed both (`vm cordon`). 5 GiB measured leave the sessions about 4 GiB for the workspaces the sessions there and a new task write and for the scratch file of a context export. Below it the VM is passed over as `disk` (not `full`), whatever its RAM and load, and as a preferred VM it is left by every session that may go elsewhere: unlike on a VM that is only full, a working session of the task ties no new session to it (`stay=task_active` does not apply). What exists on that VM alone stays as on a full VM - a resumed subagent (`stay=subagent`) and a resume without a complete checkpoint (`stay=checkpoint_due` …) - with the alert `vm_placed_full`: moving would lose its work. The guest frees space itself (§6.3), and the room is measured anew before every placement, so the VM takes sessions again once it is above the minimum - no operator step. The disk of a stopped VM is not measured: a restart for a session (step 3, a preferred stopped VM) checks no disk - RAM and load are fresh after a restart, the disk is not (ADR-539 §4 names this limit). |
+| Disk (ADR-539) | free space of the guest's root file system (`disk_total_bytes` − `disk_used_bytes` of the same answer, which every guest reports) ≥ `VM_DISK_FREE_MIN_MIB` (default 5120; the free blocks include the 5 % ext4 keeps for root) | On 2026-12-03 a VM whose disk was 100 % full kept getting new sessions and resumes - RAM and load had room - and each failed `sandbox_failed` at once: 102 failures on one VM in a few hours, 14 on another, until an operator closed both (`vm cordon`). 5 GiB measured leave the sessions about 4 GiB for the workspaces the sessions there and a new task write and for the scratch file of a context export. Below it the VM is passed over as `disk` (not `full`), whatever its RAM and load, and as a preferred VM it is left by every new session, as every VM without room is (ADR-364 addendum 1). What exists on that VM alone waits for it as on a full VM - a resumed subagent (`stay=subagent_resume`) and a resume without a complete checkpoint (`stay=task_active` when another session of its task works there, else `stay=checkpoint_due` …) - refused with `vm_full` and the alert `vm_full_wait` (ADR-364 addendum 1; `Room.takes_resume` is False below the minimum): moving would lose its work, and its sandbox could not start there. The guest frees space itself (§6.3), and the room is measured anew before every placement, so the VM takes sessions again once it is above the minimum - no operator step. The disk of a stopped VM is not measured: a restart for a session (step 3, a preferred stopped VM) checks no disk - RAM and load are fresh after a restart, the disk is not (ADR-539 §4 names this limit). |
 
 **Sessions placed but not started yet.** The placement names the VM of a session (`records.assign_session`) under
 the workgroup lock, long before the guest starts it and reports it in `GET /v1/metrics`. Each session of the VM that
@@ -573,47 +629,56 @@ has not ended and that its guest does not report yet holds one more largest task
 512 MiB (`PENDING_MIB`, the largest session of 2026-11-26) and a load of 0.5 (`PENDING_LOAD`, a starting agent) -, so
 a burst of new tasks of one workgroup does not land in one VM before any of them can be measured (`pending=` in
 `runner.vm.session_room`). An empty 4 vCPU VM takes at most six starting tasks this way; once the guest reports them,
-their measured use counts instead.
+their measured use counts instead. A session the guest reports while it still starts (up to `prompt_delivering`, or
+`resuming`) below 512 MiB has not loaded its agent yet and holds its room the same way, and so does every resume
+placed on the VM that its guest does not run yet (`VmEnv.held`: a resume keeps its row's VM until the guest took it;
+the hold ends when the guest reports it starting or working, at most after 300 s, `HOLD_S`, and a hold of the same
+session's earlier attempt never counts against it) - ADR-364 addendum 1: no burst of starts or resumes takes a VM below
+its reserve before any of them can be measured.
 
-**Reserve for subagents, and why this way.** A subagent is never refused because its parent's VM is full
-(`subagents.limits`, §13): it belongs to running work, and refusing it would take a running task its subagents. A new
-subagent goes to another VM of the workgroup instead (ADR-075 addendum 9, "Preferred VMs" below); only when none can
-be had does it stay on the full VM. The room is also kept where nothing runs yet - at the placement of a new task, so
-that a task's next subagents usually still fit beside it. Requiring room for one more task *as large as the largest one there* (subagents included)
+**Reserve for subagents, and why this way.** A subagent is never refused because the VM of its task is full
+(`subagents.limits`, §13): it belongs to running work; refusing it would take a running task its subagents. A **new**
+subagent has its own empty workspace and nothing on its parent's VM, so when that VM has no room it starts on another
+VM of the workgroup like a main session (ADR-075 addendum 9, "Preferred VMs" below; ADR-364 addendum 1: a VM below
+its reserve is filled no further, also not by subagents); a stalled start of it is set up again on another VM like a main session's (slow starts below). A
+**resumed** subagent has its conversation only on its VM and no checkpoint; it waits there for room
+(`code=vm_full stay=subagent_resume`, the instruction is retryable). The room is kept where nothing runs yet - at the
+placement of a new task. Requiring room for one more task *as large as the largest one there* (subagents included)
 leaves every task already on the VM about the room of a whole task for further subagents, and gives the new task room
 of the same size; it is measured, so it grows with tasks that use many subagents and needs nothing extra on a VM of
 single sessions. Not chosen: a fixed number of reserved subagents per task (a number, and wrong for most tasks), a
 separate lower threshold for new tasks (a second number without a measured reason), and refusing subagents above a
-hard bound (refuses running work). A task whose subagents outgrow its VM spreads to further VMs of the workgroup; when
-none can be had it slows down instead of being refused, and the placement log (`reason=preferred fits=no
-stay=capacity_exhausted`, for a resumed child on its own VM `stay=subagent`), the alert line `runner.alert
-vm_placed_full` and `agent_runner_vm_placements_total` show it.
+hard bound (refuses running work). A task whose new subagents outgrow its VM gets them on another VM
+(`reason=moved`); a resumed one that finds its VM full is logged (`reason=refused code=vm_full stay=subagent_resume`),
+alerted (`runner.alert vm_full_wait`) and counted (`agent_runner_vm_placements_total`).
 
 **Preferred VMs** (the user's choice `vm_id_pref`, the parent's VM of a subagent, the VM of the `resume_from`
 session, the own VM of a resumed session) get the same room check as a new task (HOT-48, ADR-075 addendum 6). Owner,
 2026-12-01: "warum sollte das system eine aufgabe in einem überlasteten vm starten? wenn das system nicht von alleine
 automatisch den neuen freien vm nimmt, dann ist das ein bug". With room, the session takes the VM. Without room
-(full or not measured) it leaves the VM for the next preferred VM, a running VM with room, a stopped VM or a new VM,
-in the order of §3.3, when nothing live ties it there:
+(full or not measured) no session starts or resumes there (ADR-364 addendum 1; owner, 2026-12-02: a start in a VM
+without reserve must not happen any more). It leaves the VM for the next preferred VM, a running VM with room, a
+stopped VM or a new VM, in the order of §3.3, or - when it is tied to the VM - waits for room:
 
-| Session | Leaves a preferred VM without room | Why |
+| Session | Without room on a preferred VM | Why |
 |---|---|---|
-| main session, new (`vm_id_pref`, `resume_from`) | yes, unless another session of its task works there | Its sandbox is new on any VM; its context comes from the checkpoint of the session it continues (`contexts.restore`, §6.1), which waits for that session's final checkpoint the same way on any VM of the device. |
-| main session, resumed (§6.3) | yes, when its newest checkpoint is complete (the rule of the golden switch, §3.6: `Retire.checkpoints`) and no other session of its task works there | It continues from that checkpoint on the new VM, the path a session takes after its VM was set aside (§3.3, HOT-34). A checkpoint still due, missing, with an incomplete workspace or impossible keeps it (`stay=checkpoint_due` …): moving would lose work. |
-| subagent, new (its parent's VM) | yes, also while its parent works there; and before any room is measured when the VM is of an older size or golden (ADR-075 addendum 9) | Owner, 2026-12-02: that a subagent always lands in its parent's VM regardless of the placement checks is a bug. Its sandbox is new and its own on any VM (own user and workspace); instructions, results, pings and reads go through the runner (§13). It follows the rules of a new task. |
-| subagent, resumed (its own VM) | no (`stay=subagent`) | Its conversation and workspace are only on its VM: a child has no context checkpoint (ADR-072). |
-| any other session of a task with another session there that is neither suspended nor ended | no (`stay=task_active`) | That session works on the VM; the task stays together. |
+| main session, new (a new task, `vm_id_pref`, `resume_from`) | leaves, also when sessions of its task work there | Its sandbox is new on any VM; its context comes from the checkpoint of the session it continues (`contexts.restore`, §6.1), which waits for that session's final checkpoint the same way on any VM of the device. |
+| subagent, new (its parent's VM) | leaves (ADR-364 addendum 1), also while its parent works there; and before any room is measured when the VM is of an older size or golden (ADR-075 addendum 9) | Owner, 2026-12-02: that a subagent always lands in its parent's VM regardless of the placement checks is a bug. It follows the rules of a new task. Its workspace is new and empty on any VM; it reaches its parent only through the runner (instructions, results, pings). Formerly `stay=subagent`, which filled the VM of 2026-12-01 beyond its room. |
+| main session, resumed on its own VM (§6.3) with a complete newest checkpoint (the rule of the golden switch, §3.6: `Retire.checkpoints`) | resumes there with room for itself, else leaves - also when sessions of its task work there | It continues from that checkpoint on the new VM, the path a session takes after its VM was set aside (§3.3, HOT-34); sessions of its task reach it through the runner. While its own VM has room for it (below) it stays: no move and restore for nothing. |
+| main session, resumed on its own VM without a complete checkpoint (`stay=task_active` when another session of its task works there, else `stay=checkpoint_due` …) | resumes there with room for itself, else waits (`code=vm_full`) | Moving would lose work. Its task is on the VM already and counted in what is used, so it needs room for itself only: 512 MiB (`PENDING_MIB`) above the reserve and no memory pressure (`Room.takes_resume`; not room for a second task as large as the largest one, which would count its own task twice). Without that, starting it there would take the VM below its reserve: the resume places the session before any transition and answers `retry` (`resume_deferred reason=vm_full`, not counted as an attempt) - the session stays `suspended` (not working on the VM), the prompt stays queued, and the hub's watchdog of undelivered prompts bounds the wait as for any prompt that is not delivered. |
+| subagent, resumed on its own VM (`stay=subagent_resume`) | resumes there with room for itself, else waits (`code=vm_full`) | Its conversation exists only on its VM and a child has no checkpoint (§6.6); a resumed child never moves. Same rule as the row above; it stays `suspended` and the instruction fails retryable until there is room. |
 
-"Works" means any state but `suspended`, `stopped` and `failed`. A session that may leave but whose move finds no VM
-(no slot, no ready golden, the clone failed) stays on the full VM with that code (`stay=capacity_exhausted` …), as
-before HOT-48: a running session is never refused. Every stay on a VM without room is logged (`reason=preferred
-fits=no stay=`) and alerted (`runner.alert vm_placed_full`); a move is logged as `reason=moved from= via=`. New tasks
-and new subagents avoid a full VM by the rule above; a new subagent that stays on its parent's VM of an older golden
-or size for want of another VM is logged the same way (`passed_over=<vm>:golden|size stay=capacity_exhausted`, with
-the room measured then). A stay after a refused VM start leaves no hold in the device's VM start queue (§3.8,
-VM-QUEUE): a placement that ends with a VM ends the task's hold, as no next attempt of the hub follows. A subagent
-whose start stalls is not set up again on another VM (slow starts, below): its
-first instruction comes from the request that started it, which the runner keeps only for that start.
+"Works" means any state but `suspended`, `stopped` and `failed`. A new session whose move finds no VM (no ready golden,
+the clone failed) is refused with that code (`capacity_exhausted` …; the hub places the next attempt of a main session,
+a subagent's parent learns the failed start); a resume that left its own VM and found no room anywhere
+(`capacity_exhausted`) waits (`vm_full` with that code as `stay=`), a real failure (a clone, a VM set aside) fails it
+as before. Every wait is logged (`reason=refused code=vm_full stay=`) and alerted (`runner.alert vm_full_wait`);
+a move is logged as `reason=moved from= via=`. New tasks and new subagents avoid a full VM by the rule above; a
+new subagent passes its parent's VM of an older golden or size over before its room is measured
+(`passed_over=<vm>:golden|size`) and takes it back only as the fallback of `capacity_exhausted` when it has room. A
+placement that ends with a VM ends the task's hold in the device's VM start queue (§3.8, VM-QUEUE), as no next
+attempt of the hub follows. Sessions of a test
+workgroup on their task's own VM (ADR-112) are the one exception: that VM gets no room check yet.
 
 **Closed VMs** (ADR-075 addendum 10). An operator closes one workgroup VM for new sessions with `agent-runner vm cordon
 VM_ID` (§1.2; `runner.vm_cordon`) and opens it again with `vm uncordon`; a requested `vm replace` closes its VM the same
@@ -626,30 +691,37 @@ room, by the same rule (`VmManager._stays`) - nothing else ties it there:
 
 | Session | Leaves a closed preferred VM | Why |
 |---|---|---|
-| main session, new (`vm_id_pref`, `resume_from`) | yes, unless another session of its task works there (`stay=task_active`) | as for a full VM above |
-| main session, resumed, whose own VM is closed | yes, with a complete checkpoint; else it stays (`stay=checkpoint_due` …) | it continues from that checkpoint on the new VM; without one moving would lose work |
+| main session, new (`vm_id_pref`, `resume_from`) | yes, also while another session of its task works there | as for a full VM above: a new session has nothing on the VM (ADR-364 addendum 1) |
+| main session, resumed, whose own VM is closed | yes, with a complete checkpoint; else it stays (`stay=checkpoint_due`, `stay=task_active` …) with room for itself or for a new task, otherwise it waits (`code=vm_full`) | it continues from that checkpoint on the new VM; without one moving would lose work |
 | subagent, new (its parent's VM) | yes, also while its parent works there (ADR-075 addendum 9); the closed check comes first, so a closed parent VM of an older golden is never its `capacity_exhausted` fallback | it follows the rules of a new task |
-| subagent, resumed (its own VM) | no (`stay=subagent`) | its conversation and workspace are only on its VM (ADR-072) |
+| subagent, resumed (its own VM) | no (`stay=subagent_resume`), with room for itself, otherwise it waits (`code=vm_full`) | its conversation and workspace are only on its VM (ADR-072) |
 
-A session that may leave but whose move finds no VM (`capacity_exhausted` and the like) stays on the closed VM as the
-last resort, a stopped one is restarted for it: a running session is never refused (`stay=<code>`). Every placement
-on a closed VM names it (`cordoned=cordon|replace|cordon,replace`); a stay with room writes no `vm_placed_full`. The
-sessions that live on the VM are not touched - nothing is stopped, interrupted or failed -, so it drains; the idle stop
-(§3.5) stops it once no session was active there for `VM_IDLE_SECONDS`, and a stopped closed VM is restarted only for a session tied to it or as the last resort. The state
-is kept in the runner store, survives a restart of the runner and ends with `vm uncordon` or by itself once the VM is
-deleted or replaced (the pool task's `replace_pass` removes it, `runner.vm.cordon_ended`; a closed VM moved by the
-golden switch is replaced and so opened). Shown in `agent-runner status` (`runner.status.vm … cordoned=`) and as the
-gauge `agent_runner_vm_cordoned{vm,wg}` (08-monitoring.md). The hub does not know the state: it may still choose this
-device for a session of the workgroup, and the runner then places it on another VM (ADR-075 addendum 10, open point).
+A resume that left its own closed VM with a complete checkpoint but whose move finds no VM (`capacity_exhausted` and
+the like) takes it back as the last resort with room for itself or for a new task, a stopped one is restarted for it
+(`stay=<code>`); without that room it waits (`code=vm_full`, detail the code). A new session is refused with the code
+instead, also by a closed VM with room, and a closed stopped VM is not restarted for it (ADR-364 addendum 1). Every
+placement on a closed VM names it (`cordoned=cordon|replace|cordon,replace`), also a resume refused with `vm_full`
+there; only a `vm_full` refusal writes `runner.alert vm_full_wait`. The sessions that live on the VM are not touched - nothing is
+stopped, interrupted or failed -, so it drains; the idle stop (§3.5) stops it once no session was active there for
+`VM_IDLE_SECONDS`, and a stopped closed VM is restarted only for a session tied to it or a resume as the last resort.
+The state is kept in the runner store, survives a restart of the runner and ends with `vm uncordon` or by itself once
+the VM is deleted or replaced (the pool task's `replace_pass` removes it, `runner.vm.cordon_ended`; a closed VM moved
+by the golden switch is replaced and so opened). Shown in `agent-runner status` (`runner.status.vm … cordoned=`) and as
+the gauge `agent_runner_vm_cordoned{vm,wg}` (08-monitoring.md). The hub does not know the state: it may still choose
+this device for a session of the workgroup, and the runner then places it on another VM (ADR-075 addendum 10, open
+point).
 
 **Slow starts** (reconcile step 56, HOT-42): a session `agent_starting` is looked at every 120 s; while the CPU time of
 its sandbox grows (`cpu_usage_usec` of the guest) the start goes on (`agent_start_slow`), up to 1800 s. Without
 progress, or after 1800 s, the start timed out (`agent_start_timeout`, metric
 `agent_runner_device_start_timeouts_total`, alert `agent-runner-agent-start-timeout`) and the runner tries it again
-itself: a main session is set up again once on another VM of the workgroup or a new one (`Starter.restart`, `ensure_vm`
-with `avoid`; it stays `agent_starting`, its old guest session is stopped, `start_restarted`), and when that is not
-possible or times out as well it ends `failed` with `capacity_exhausted`, so the hub creates the next attempt at once
-and the task never shows `failed`; a subagent ends `agent_start_failed`. What the starts of 1 December waited for: all
+itself: a session - a main session or a new subagent (ADR-364 addendum 1; the subagent area keeps the child's request
+until its agent started, so it is completed again; a child whose request is gone after a daemon restart, or a session
+on its test task's own VM, is not set up again) - is set up again once on another VM of the workgroup or a new one
+(`Starter.restart`, `ensure_vm` with `avoid`; it stays `agent_starting`, its old guest session is stopped,
+`start_restarted`), and when that is not possible or times out as well a main session ends `failed` with
+`capacity_exhausted`, so the hub creates the next attempt at once and the task never shows `failed`; a subagent ends
+`agent_start_failed`. What the starts of 1 December waited for: all
 sessions of a VM share one guest API process with at most 64 handlers, a tool call that waits for the runner holds
 one for up to 33 s, and while the runner answered slowly the VM's reads held every handler - the starting agent's
 `initialize`/`tools/list` got `503` and `tools_ready` came minutes late at a load of 40 %. The fixed 64 was the bug
@@ -729,12 +801,16 @@ The capacity report also carries (all optional for the hub, ADR-075): `cpus` and
 `disk_free_mib` of the volume holding `$LIMA_HOME`, `vms_running`, `sessions_active` (occupying sessions),
 `work_vms_running` (VMs of other runner areas, e.g. work VMs; areas report them through
 `<area>/capacity.py:USAGE`, which returns their VM count and the memory they hold, both counted against the
-budget), and both inputs of the capacity warning (`contracts/changes/DEVICE-CPU.md`): `memory_free_mib` (the room
-as far as the memory goes, whatever the CPU, at most the RAM above the reserve, less the RAM of the work and CI VMs
-waiting in this device's queue - `Admission.queued_mib`, never below 0 - so the hub places new sessions on another
-device while this one has a queue; owner, 2026-12-03) and `cpu_load_pct` with `cpu_load_max_pct` (the 1-minute load per core
-and the admission's bound for it in whole percent, the load rounded to the side of the admission's verdict,
-`vm.capacity.cpu_percents`). The former settings `sessions_per_vm` and `vms_max` are no longer reported (the hub
+budget), and every input of the capacity warning (`contracts/changes/DEVICE-CPU.md`, `CAPACITY-STATE.md`):
+`memory_free_mib` (the room as far as the memory goes, whatever the CPU, at most the RAM above the reserve - the room
+`vm_slots_free` is derived from), `memory_measured_free_mib` (the real room alone), `memory_promised_mib` with its
+bound `memory_promise_max_mib`, the work and CI VMs waiting in this device's queue with their RAM (`vms_queued`,
+`memory_queued_mib` - `Admission.queued`, `Admission.queued_mib`; the hub leaves that RAM out of the device's free RAM,
+so it places new sessions on another device while this one has a queue; owner, 2026-12-03) and `cpu_load_pct` with
+`cpu_load_max_pct` (the 1-minute load per core
+and the admission's bound for it in whole percent, `vm.capacity.cpu_percents`; since Release 44 the load follows the
+admission's idle-core verdict, §3.8: at most the bound while a session still finds an idle core (a higher load is
+reported at the bound), at least one percent over it when the admission refuses a session for the CPU). The former settings `sessions_per_vm` and `vms_max` are no longer reported (the hub
 treats their absence as no limit). The enrollment body keeps the five base counters. The
 live channel announces `log.org_assign` and `vm.choice` (`Agent-Features`, ADR-075).
 
@@ -874,12 +950,13 @@ counts only while its VM is needed, and **the free resources, not a fixed number
 - **Admission** (`WorkVms._fits`, for every new or restarted work VM, browser VM, test run VM and the work VM pool): the
   device admission (§3.8) as kind `work`: the VM's RAM fits into the RAM above the reserve that the workgroup VMs
   (also those being started) and the work VMs leave, less what waiting requests of a kind with fewer active instances
-  (or of the same count and older) need, the host's 1-minute load per core is at most `CPU_LOAD_MAX_PERCENT` - for a
-  request waiting in the queue only while another start boots (`Demand.booting`: on a busy host the starts go one
-  after the other at its pace; the pool refill, a look and a CI VM keep the hard bound) -, the disk quota
-  `WORKVM_DISK_QUOTA_GIB` holds, and a slot account is free or an idle VM gives one back. Otherwise the request waits in
-  the queue (below). A workgroup VM reserves its slot under the device's lock and gives room back (Lima stops, pool
-  deletions, idle work VMs) outside it, under its own `room_lock`: no work VM start waits for another VM's stop.
+  (or of the same count and older) need, enough cores are idle (§3.8: the host's reserve and 1 core for a session's
+  start above the 1 core the VM's boot takes) - for a request waiting in the queue the CPU holds it back only while
+  another start boots (`Demand.booting`: on a busy host the starts go one after the other at its pace; the pool
+  refill, a look and a CI VM keep the hard bound) -, the disk quota `WORKVM_DISK_QUOTA_GIB` holds, and a slot account
+  is free or an idle VM gives one back. Otherwise the request waits in the queue (below). A workgroup VM reserves its
+  slot under the device's lock and gives room back (Lima stops, pool deletions, idle work VMs) outside it, under its
+  own `room_lock`: no work VM start waits for another VM's stop.
 - **Idle and speculative VMs give way**: the running task and session work VMs and the work VM pool are reported as yielding
   (`Usage.yielding_vms`/`yielding_mib`, `workvm/capacity.py:USAGE`): they take no workgroup slot (`vm_slots_free` of
   the capacity report is not reduced by them; `work_vms_running` still counts them). A workgroup VM start (§3.4
@@ -917,7 +994,13 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   and at a restart. Every deletion is a `workvm.state` `deleted` event with its reason: nothing goes silently.
 - **New VMs** take the free slot with the fewest stopped VMs (then the lowest number), so the own slot of a stopped VM
   is mostly free when it is needed.
-- **Queue** (`WORKVM_QUEUE_SECONDS`, 13 §2): requests wait in the order they came in. A request goes when every
+- **Queue** (`WORKVM_QUEUE_SECONDS`, 13 §2): requests wait in the order of their place. The place belongs to the task
+  or session (`workvm.manager.Place`), not to the request: a request that timed out keeps it for another
+  `WORKVM_QUEUE_SECONDS`, and the next request of the task or session stands where the first one stood - in the queue
+  and in the device's admission (its age). Only the request after a time-out continues a place: a request that comes
+  while another one of the same task or session waits (parallel test runs, CI jobs) gets a place of its own, so no task
+  keeps its first age for ever. The place ends with the VM, another failure, or the end of the session or task. The `timeout` answer names the place and an estimate (the place times the mean interval of the work VMs
+  admitted in the last 30 minutes, `Admission.estimate_s`; none when none was admitted). A request goes when every
   request before it that has no VM yet is a stopped VM whose own slot another VM holds (it could not start now anyway).
   A request that got its VM no longer holds the ones behind it while it boots - its `starting` row already holds its
   slot, RAM and disk (HOT-42: before, work VMs started one after another, 5-6 minutes in the queue with 310 GiB free).
@@ -976,9 +1059,19 @@ use it up to 100 %.
   `Pool.slot_lock` and `WorkVms.slot_lock` are this lock) from the check to the row that holds the capacity. RAM of
   workgroup VMs being started or filled into the pool counts while they start (`Admission.pending`); the warm pool of
   workgroup VMs fills only room no waiting request needs.
-- **Checks** (`Admission.judge`, reasons `cpu`, `memory`, `disk`, `macos`, `turn`): the host's 1-minute load per core
-  leaves about 1–2 cores free (or `CPU_LOAD_MAX_PERCENT`, §1.3) - for a work VM waiting in its queue only while another
-  start of that queue boots (`Demand.booting`, §3.7); the VM's RAM plus its host share fits into the room
+- **Checks** (`Admission.judge`, reasons `cpu`, `memory`, `disk`, `macos`, `turn`): the **CPU by the cores really
+  idle** - `top -l 2 -n 0 -s 1`, the idle share of the second sample times the cores, one measurement for 5 s shared by
+  every check (without `top`: the cores less the 1-minute load) -, less 1 core for every VM admitted in the last 30 s
+  (it boots; a warm pool clone as well, and a second clone of one refill round only when the CPU still admits it), so
+  waiting requests are admitted one by one with the effect of the ones just started. A session - and
+  the warm pool of workgroup VMs - needs 1 idle core of that; a work, browser, test or CI VM needs it above the host's
+  reserve (about 1–2 cores, or what `CPU_LOAD_MAX_PERCENT` leaves, §1.3) and 1 more core for the start of a session:
+  when the CPU is short, work VMs wait first and a person's session is refused for CPU only when no core is idle; a
+  work VM waiting in its queue is held back by the CPU only while another start of that queue boots
+  (`Demand.booting`, §3.7). Not the load average
+  any more (Release 44, 2026-12-02: macOS counts briefly waiting threads of the virtualisation in it - load 38.1 on 36
+  cores with 18 % idle - and it lags a minute, so the admission stayed shut for 13 minutes, then let four starts
+  through in three seconds); the VM's RAM plus its host share fits into the room
   of §3.4 - the memory the host really has free beyond its base need, and the bounded promise of the VMs of every kind
   (ADR-364); the disk it needs is free; at most **2 macOS VMs per Mac** (`MACOS_VMS_MAX`, Apple's
   licence, 16 §8.4) - the only fixed number; then the turn (above).
@@ -987,9 +1080,24 @@ use it up to 100 %.
   started again on demand) - for a workgroup VM, for a work VM request whose RAM is short before it waits, and every
   minute while the host's really free memory is below its reserve (`WorkVms.pressure_pass`, ADR-364).
 - A workgroup VM refused here fails its session with `capacity_exhausted` (`cpu`, `disk`, `turn` or no slot), the hub
-  places the next attempt - here or on another device where it fits - unless the session stays on a preferred VM or
-  takes a VM of an older golden (§3.3, §3.3.1); a work VM request waits in its queue (§3.7).
-- **Visible**: `agent-runner status` prints `runner.status.admission kind= active= waiting=` per kind (from the store:
+  places the next attempt - here or on another device where it fits - unless the session takes a VM of an older
+  golden (§3.3, §3.3.1); a work VM request waits in its queue (§3.7).
+  A session start refused for a passing peak (`cpu`, `disk`, `turn`) chooses again every 2 s for up to 60 s first
+  (`vm.lifecycle.SLOT_WAIT_S`, `runner.vm.slot_wait`), outside the workgroup's lock, so the workgroup's resumes and
+  starts on a VM with room go on meanwhile: a peak passes within twice the 30 s of a VM's boot (Release 44,
+  2026-12-02: a golden build refused three starts for 30 s with two-thirds of the RAM free). Every refusal logs the numbers it was decided with: `runner.vm.slot_refused wg_id= reason= …` -
+  `idle_cores= starting_cores= reserve_cores= need_cores= cores= source=` (cpu), `disk_free_mib= need_mib=` (disk), `need_mib= room_mib= room_now_mib= used_mib= promised_mib=
+  budget_mib= in_flight=` and `ahead_mib=` (turn) or `released_mib=` (memory) -, and the refused placement names the
+  reason (`runner.vm.placement … code=capacity_exhausted detail=`). A stopped VM of an older golden whose replacement
+  was refused for capacity is not restarted against the same refusal (the restart needs the same slot). A waiting work,
+  browser, test or CI VM logs why it waits when it begins and every 30 s: `runner.workvm admission_wait ticket= kind=
+  waited_s= reason=` - `queue` (its turn in the FIFO), `slot`, or the admission's last refusal of its kind with its
+  numbers. `agent-runner status` shows per kind the active, the waiting and the longest wait (`status.admission …
+  waited_s=`); the metric `agent_runner_admission_wait_seconds{kind}` and the alert `agent-runner-admission-wait`
+  (over two minutes, 08-monitoring.md) watch it. The guest's control service takes about 1.6 cores per active session
+  VM (2026-12-02: 213 threads, 12-16 sessions) - together more than every test run; it counts in the measured idle
+  cores like any load (HOT-55 takes it on).
+- **Visible**: `agent-runner status` prints `runner.status.admission kind= active= waiting= waited_s=` per kind (from the store:
   the VM rows and the mirror `runner.workvm_wait`, which holds the work queue and the session holds with their kind),
   the metrics `agent_runner_admission_active{kind}` and `agent_runner_admission_waiting{kind}` (08 §3).
 - **The VM start queue for the hub** (VM-QUEUE, 08 §4.2): every ticket also names the task the VM is for (a work VM's
@@ -1101,7 +1209,7 @@ Per session (created by `agent-guest-control`):
 | Syscalls | `SystemCallFilter=@system-service landlock_create_ruleset landlock_add_rule landlock_restrict_self`, `SystemCallFilter=~@privileged @mount @debug @module @reboot @swap @obsolete @cpu-emulation`, `SystemCallFilter=~bind:EPERM listen:EPERM io_uring_setup:EPERM io_uring_enter:EPERM io_uring_register:EPERM` (no socket name another session could reach, ADR-064 §4; the launcher also refuses `setsockopt(SOL_SOCKET, SO_PASSCRED/SO_PASSPIDFD)` by seccomp) |
 | Network | `RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6`, `IPAddressDeny=any`, `IPAddressAllow=localhost` |
 | Exec | `NoExecPaths=/`, `ExecPaths=/opt/claude/claude <python3 realpath> <lib-dynload dir> <exec_paths from build.json>` |
-| Resources | main sessions: `MemoryMax=4G`, `CPUQuota=200%`, `TasksMax=256`, `IOAccounting=yes`, `RuntimeMaxSec=8h`; subagent sessions: same with `RuntimeMaxSec=30min` |
+| Resources | main sessions: `MemoryMax=4G`, `MemorySwapMax=512M` (a hard bound with zram in the VM, ADR-364 addendum 1), `CPUQuota=200%`, `TasksMax=256`, `IOAccounting=yes`, `RuntimeMaxSec=8h`; subagent sessions: same with `RuntimeMaxSec=30min` |
 
 - Landlock launcher `agent_guest/sandbox/landlock.py` (stdlib `ctypes`, run as
   `python3 -I /opt/agent-guest/agent_guest/sandbox/landlock.py <args> -- /opt/claude/claude …`): requires ABI ≥ 4
@@ -1195,9 +1303,30 @@ Failure ⇒ guest health `state:"broken"`, VM never assigned.
 | `agent-guest-api` | `platform` (system user, no login) | `127.0.0.1:7700` | `/mcp`, `/hooks/<Event>`, `/model/…`; forwards journal records and pending calls to control over `api.sock` (JSON lines request/response); the API process may journal only `session.hook`, `usage`, `ping.delivered`, `guest.error` and `platform.refused`, every other kind is written by control (KOR-07) |
 
 Group `agent-ctl` contains the Lima default user (so Lima's socket forwarder can connect) and nobody else.
-Both services: `Restart=always`, `NoNewPrivileges=yes`; api additionally `ProtectSystem=strict`, `ProtectHome=yes`,
-`PrivateTmp=yes`, no write paths. Hook and MCP handlers time out after 10 s internally (below the 15 s hook
-timeout).
+Both services: `Restart=always`, `NoNewPrivileges=yes`, `OOMScoreAdjust=-900` (when the whole VM runs out of memory
+the kernel ends a session's process, not the path every session's hooks and tools take) with a bound of their own,
+`MemoryMax=2G` for control and `1G` for api, so the protection never turns a growth of these services into kills of
+sessions (both hold about 50 MB on a fresh VM, the alert `agent-runner-guest-memory-high` fires above 300 MB; a kill at
+the bound stops the whole unit, `OOMPolicy=stop`, and `Restart=always` starts it again while the sessions' calls wait
+for it). The tmux server runs in a scope of its own (`tmux.py`), so the sessions survive that restart; it inherits
+`-900` from the control process without a bound of its own - its panes keep tmux's default 2000 lines each; api
+additionally
+`ProtectSystem=strict`, `ProtectHome=yes`, `PrivateTmp=yes`, no write paths. Hook and MCP handlers time out after 10 s
+internally (below the 15 s hook timeout). A request over `api.sock` that finds the control process away (its socket
+missing or refusing, or a new connection broken before the request left: it is starting again) waits for it, every
+0.25 s, at most 10 s and never longer than its own time limit (`apisock.RECONNECT_SECONDS`); nothing was sent, so this
+holds for every op. A `pending.wait` whose connection ended after it was sent is asked again for the rest of its time
+(it only reads; the pending call is in the journal). So a control process that is back within that wait (a restart:
+about one to three seconds) ends no session through a failed hook (`hook_unavailable`) and fails no platform tool
+with "The platform is not reachable right now" (2026-12-04). A `prompt.check` that was never sent because the control
+process stayed away longer (the client marks it `apisock.NOT_SENT`) accepted nothing: Claude Code has its `block` and
+the session goes on, like a refusal; an `unavailable` the control process answered itself may come after the
+acceptance was committed and still ends the session. A turn's end tries its calls again (`hooks._again`,
+`TURN_RETRY_SECONDS`) and waits no further after an attempt that found the control process away (`NOT_SENT`) once its
+attempts and waits took `TURN_RETRY_BUDGET_SECONDS`, since each such attempt may itself wait for it; a control process
+that is there but slow (`SENT`) keeps every wait (HOT-51 stage 2). A `pending.wait` whose connection broke when its
+time was over is no answer in time (the tool's `timeout`), not "not reachable". The change is a guest version of its
+own (`contract_changes/GUEST-OUTAGE.json`, no contract part), so the runner builds the golden image that carries it.
 
 ### 5.2 Hook events
 
@@ -1263,7 +1392,8 @@ blank line); it is part of the decision, not an addon. A row without it gets no 
   (or `tool_choice`, `mcp_servers`) only during a turn the `UserPromptSubmit` hook confirmed (session `working`),
   else `403` and `guest.error turn_unconfirmed`. A failed decision hook (`UserPromptSubmit`, `PreToolUse`, `Stop`,
   `StopFailure`: fault, failed control call, exception, answer later than the hook timeout) ends the session with
-  `failed hook_unavailable`. Layer 1 denies and the layer 2 sandbox remain; the attack suite proves layer 2 alone
+  `failed hook_unavailable` - except a `UserPromptSubmit` whose check never reached the control process (§5.1:
+  `apisock.NOT_SENT`, nothing accepted, Claude Code has its `block`) and a `PreToolUse`, which gets its `deny`. Layer 1 denies and the layer 2 sandbox remain; the attack suite proves layer 2 alone
   with the switch `open` and the production reaction with `500` (ATK-38 `outage`). Hook failures are counted
   (`agent_runner_session_hook_errors_total`).
 - Pings: see §9; the `additionalContext` text is exactly the one of `03-api.md` §8.2.
@@ -1359,6 +1489,11 @@ Each transition carries the device timestamp; the hub stores its receive time.
 
 ### 6.2 Prompt delivery (follow-up)
 
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), step P7): the
+> runner of the platform no longer decrypts a prompt; it carries the prompt sealed to the guest's session key by the
+> party open decision D-538-3 names (recommendation: the central executor, which checks the author's signature
+> first). The steps below describe the state built today.
+
 1. Verify the prompt event; decrypt; `POST /v1/sessions/{id}/prompts` (hash registered first).
 2. Control: empty the input box by reading it – capture the pane and send `C-e C-u` ×3 per round, at most 20
    rounds, until the box reads empty (text two rounds do not change is a hint, not input); an input that cannot be
@@ -1450,7 +1585,8 @@ null only for such a session resolved before the label was stored. Deltas of dif
   minute, an input box, no running turn; no key into the pane -; the waiting instructions are then delivered as
   after every end of a turn. A turn whose conversation ends with a prompt or a tool result is not noticed this way.
 - Idle: `idle` (or, since ADR-544 and on a guest with that change, `prompt_delivering` without an open prompt: a
-  session waiting in its terminal; an older guest's is not asked and keeps its VM) for
+  session waiting in its terminal; an older guest's is not asked and holds its VM until a prompt reaches it or it is
+  stopped) for
   `SESSION_IDLE_SECONDS`, counted from when the last attached terminal left → `suspend`: stop the unit, keep directories and transcript →
   `suspended`. Next prompt → `resuming` → start with `--resume <claude_session_id>` → deliver. When the workgroup's
   VM is no longer the session's VM (deleted, replaced, another VM), the session moves to it and is restored from its
@@ -1500,6 +1636,18 @@ null only for such a session resolved before the label was stored. Deltas of dif
   `agent_exited`, `prompt_refused`, `delivery_failed`, `device_offline`, `device_shutdown`, `capacity_exhausted`,
   `runtime_exceeded`, `budget_exceeded`, `oom`, `unassigned`; `device_short` only as the reason of the `stopping` and
   `stopped` of a session the device released or cut for a move (§6.7), never of a `failed`.
+- An agent the kernel's OOM killer ended is `oom` unless the kill was for a shortage of the whole VM
+  (`LinuxSystem.vm_out_of_memory`): while the unit exists its `memory.events` show the kill (`oom_kill`) without the
+  unit ever reaching its own `MemoryMax` (`oom` 0); once it is collected, the newest of the kernel's messages of a kill
+  in the unit (`_TRANSPORT=kernel`) has `,global_oom,` right before the unit as `task_memcg` (a part the kernel writes;
+  the process name, the only text of the session in the line, comes after it). Such a kill is the platform's, not the
+  session's own work: the session fails `agent_exited` - also within the start window, since `agent_start_failed`
+  would mark a restored checkpoint as the cause -, which the hub answers with a new attempt of the interrupted
+  instruction when it is the newest main session of an open task with an unanswered instruction
+  (`agent_hub.sessions.recovery`, at most three attempts in a row; a subagent is not started again, its main session
+  gets its end), and the control process logs
+  `agent-guest-control: session <id> ended by the VM's out-of-memory killer`. On 2026-12-04 two sessions of about
+  0.4 GiB each, far below their 4 GiB, ended `oom` this way and waited for a person to start them again.
 
 ### 6.4 Capture
 
@@ -1656,7 +1804,11 @@ null only for such a session resolved before the label was stored. Deltas of dif
   operation counts, the one nearest in time to the push. A failing
   hub (an outage, a missing key, a hub without the route) is retried as long as it fails, like the links, at most every
   hour; the waits and the failed attempts are counted apart, each pacing its own backoff
-  (`runner.context_pr_involvement` keeps the state of each operation).
+  (`runner.context_pr_involvement` keeps the state of each operation). Target of
+  [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), step P7): the links and
+  the involvement rows need the workgroup key, which a runner device of the platform no longer holds from P7; who
+  registers them then is open decision D-538-3 (recommendation: the central executor). These two items describe the
+  state built today.
 - What became of them (`contexts.outcomes`, HOT-53, runner migration `0054_pull_outcomes`): every 300 s the device
   reads the state of the pull requests whose task is not completed - a merged or closed one never again, an open one at
   most every 15 minutes and 20 per round, never while a session of its task works - with the identity the task's
@@ -1664,7 +1816,10 @@ null only for such a session resolved before the label was stored. Deltas of dif
   (`credentials.acting.still_acting`; else that read is skipped as `actor_gone`) -, and reports the ended ones to
   `POST /v1/device/pr-outcomes`; the hub's answer per
   task (`runner.pr_outcome.task_state`) ends the reports of a completed or closed task. The first rounds after the
-  update reach every pull request the device ever registered (the one-time catch-up).
+  update reach every pull request the device ever registered (the one-time catch-up). Target of
+  [ADR-538](../adr/538-a-runner-is-only-hardware.md) §2 and §4 (rule [E-62](../KONZEPT.md#e-62), step P4): a runner
+  device of the platform hands the sealed pull-request link to the central executor, which reads the outcome with the
+  acting identity and reports it; the runner holds no identity for it. This item describes the state built today.
 
 ### 6.7 Release and cut: a task moves off a device short of room (ADR-631)
 
@@ -1759,6 +1914,11 @@ registry of what a move closes is `agent_runner.sessions.moving`.
 - Generated context block (`agent_guest.harness.render`): org/workgroup/task/session names and IDs, task owner
   display name, rights, parent session (subagents), limits, the MCP tool list with one example each, and – for
   restarted sessions – the instruction to read history with `get_task_messages`.
+- Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §2 (rule [E-62](../KONZEPT.md#e-62), step P4): the
+  owner's personal rules below and the GitHub login line of the context block ("connected as …") are opened by the
+  central executor and handed to the guest sealed to its boot key; a runner device of the platform no longer opens the
+  owner's `personal_rules` or `github` record (a guest without a boot key keeps today's path until its VM moves). The
+  text below describes the state built today.
 - Personal rules of the task owner (ADR-344, rule E-48): the request amender `rules.personal` opens the owner's
   `personal_rules` credential record (cached, else fetched once within 0.5 s) for every session start – main session,
   subagent, restart – and sends the text as `harness.personal_rules` (guest 0.17.0 and later); the guest renders it
@@ -1799,6 +1959,12 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   marks the hub `session_ping` row delivered, the runner's own pings have no hub row (KOR-07). Never via `Stop` (a `Stop` hook answer with context would force the session to continue).
 
 ## 10. Model access (ADR-010, ADR-025, ADR-081)
+
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) (rule [E-62](../KONZEPT.md#e-62)): a runner device of
+> the platform holds no provider credential; the gateway's upstream becomes the central model relay, and selection,
+> quota measurement, renewal and the operator pool run in the central executor. Devices of an organization keep
+> today's model provisioning until open decision D-538-1 (ADR-538 §3, §6). This section describes the state built
+> today until the packages P2–P6 of ADR-538 change it (open deviation in [KONZEPT part D](../KONZEPT.md#d-offen)).
 
 ### 10.1 Selection
 
@@ -2111,7 +2277,7 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
 - Accepted: the file names (labels) of the operator's subscriptions are shown to the members of every organization
   granted the operator's subscriptions; the operator names the files accordingly (no personal data in a file name).
 - The hub keeps the newest snapshot per device and serves `GET /v1/orgs/{org}/quotas` (03-api.md §4.3): the web shows
-  it in the settings section "Model access and quotas" and, for the holder of the role `operator`, as the token-file
+  it in the section "Model access and quotas" of the page "Model access" (ADR-642) and, for the holder of the role `operator`, as the token-file
   rows of "My subscriptions"; the agent tool as `agent-platform quotas --org`. The snapshot, `doctor`
   `operator_subscriptions` and the metric `agent_runner_operator_subscription_files` list the token files only, never
   the shared subscriptions of the pool (`sub-<record ID>`); no count is made of them (ADR-091 §3b).
@@ -2147,6 +2313,13 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
 
 ## 11. Credentials, device requests, subscription login (ADR-011)
 
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) (rule [E-62](../KONZEPT.md#e-62)): every device
+> request of this section that needs a credential (`claude.login`, `credential.check`, `mailbox.check`,
+> `github.connect`, `github.pull_status`) is answered by the central executor, never by a runner device of the
+> platform; such a device holds no credential record. Devices of an organization are the recorded exception of
+> ADR-538 §6 until open decision D-538-1. This section describes the state built today until the packages P2–P6 of
+> ADR-538 change it.
+
 ### 11.1 Device request handling
 
 `request` hint → fetch, verify (§2.4), decrypt, process by kind; respond with encrypted, signed responses
@@ -2166,8 +2339,8 @@ side by side; the slot of `process.profile` is its `vm` and `target`, ADR-465; a
    Use the URL below to sign in" (`login/setup_token.py`; empty rows directly under that label are skipped) up to the
    next empty row or the input field "Paste code here if prompted", joined, and only once that input field is drawn
    below the link (as in §11.6). The program runs on the host and is looked up in the runner's `PATH`: Claude Code is a
-   host prerequisite of every runner device (`runbooks/runner-installation.md` §1), checked by `agent-runner doctor`
-   (`login_cli`).
+   host prerequisite of a runner device that still runs the login (`runbooks/runner-installation.md` §1) until the
+   strip of ADR-538, checked by `agent-runner doctor` (`login_cli`) and reported as left over by `hardware_only`.
 3. Response 1: `{step:"authorize", url}` with that screen link. The user opens it in their own browser, authorizes,
    copies the code.
 4. Follow-up request (new request ID, same kind `claude.login`, header `follows` = original request ID, `04-crypto.md` §4.5): `{code}` → typed
@@ -2261,6 +2434,11 @@ over. `mailbox.check {subscription_id}` checks the subscription's own mailbox. H
 + auth-page double + mail double); live tests of logins are forbidden.
 
 ### 11.3a `vnc.open` – the screen of a sandbox for its owner (ADR-106)
+
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §2 and §4 (rule [E-62](../KONZEPT.md#e-62), step P2):
+> `vnc.open` of `kind` `login` goes to the central executor, on whose host the login VMs run (one per login, isolated
+> from its keys); the login VMs leave the runner devices of the platform with P6.
+> `session` and `mac` stay on the runner device. This section describes the state built today.
 
 Root `{kind: "login"|"session"|"mac", id}`, slot `id`, no follow-ups (`vnc/requests.py`). A request of the owner's agent is
 `failed forbidden` (`runner.vnc refused reason=agent`); no screen of the owner under the target (a login's offered
@@ -2473,6 +2651,17 @@ or 1 h (the others), one login per record at a time, in the background; the logi
 
 ## 12. Operations (ADR-012)
 
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4 (rule [E-62](../KONZEPT.md#e-62), step P4): every
+> operation of this section that needs a credential (the GitHub operations, `mail.find` of §12.2, `dfx.debug` of
+> §12.3) is executed by the central executor for sessions on platform devices, never with a credential opened on a
+> runner device of the platform; the runner keeps the operations that act on VMs and carries only ciphertext for the
+> workspace transfers of `github.checkout`, `github.bundle` and `github.merge_base` (central executor to the guest's
+> boot key) and of `github.commit`, also with `merge: true` (guest to the central executor), and the branch keeper's
+> merge commit for a migration renumbering (export and import sealed the same way; the central executor signs and
+> pushes); a guest without a boot key
+> keeps the old path until its VM moves to a golden of P3 or later (ADR-538 §4). Devices of an organization are the recorded exception
+> of ADR-538 §6 until open decision D-538-1. This section describes the state built today.
+
 Pipeline for every `request_operation`:
 1. Guest api: tool arguments that break `mcp/tools/request_operation.input.json` or that the runner could not store
    (a NUL character or lone surrogate in a string, nesting deeper than 64 levels) are refused with `params_invalid`
@@ -2584,7 +2773,9 @@ Pipeline for every `request_operation`:
    writes); `github.list_issues`/`get_issue` `issues` read;
    `github.get_pull_request`/`list_pull_requests`/`list_reviews`/`list_commits` `pull_requests` read (a `brief`
    `github.get_pull_request` also `checks` and `statuses` read); `github.get_checks` `checks` and `statuses` read;
-   `github.checkout`/`bundle` `contents` read; the background readers (`ops.READ_PULL_STATUS`: the pull status with
+   `github.get_job_logs` `actions` read, for a pull request `number` also `pull_requests` read and for a `ref` also
+   `contents` read (`app.ACTIONS_HEAD`); `github.rerun` `actions` write and `pull_requests` read (the run, the task's
+   pull requests, the re-run); `github.checkout`/`bundle` `contents` read; the background readers (`ops.READ_PULL_STATUS`: the pull status with
    its migration check, `contents` and `pull_requests` read; `ops.READ_PULLS`: the outcomes and the moved-target
    check, `pull_requests` read; `ops.READ_CONTENTS`: the keeper's watch of a pull request from a fork and an
    upstream's tip, `contents` read); any other type and a token without repository (`github.list_repositories`)
@@ -2613,8 +2804,11 @@ Pipeline for every `request_operation`:
    unreachable; 10 min in `received` → `expired`, `hub_unreachable`).
 6. Decision: `accepted` → execute (§12.1) with transitions `executing` → `succeeded|failed`; `duplicate` → load
    the original's `operation.result` (if the original is not final yet: wait within the MCP wait time, else return
-   `pending` with `duplicate_of`), return with `status:"duplicate"`; `denied`/`rejected` → return.
-7. Result: outbox `event` (`operation.result`) then `operation_transition`, then `POST /v1/pending/{id}/answer`.
+   `pending` with `duplicate_of`), return with `status:"duplicate"`; `denied`/`rejected` → return. The original
+   counts only when it is of the same workgroup and carries this operation's dedupe tag (its local row's tag, or the
+   `dedupe_tag` of its `operation.result`); any other original the hub names stays `pending` with `duplicate_of`.
+7. Result: outbox `event` (`operation.result`, with `dedupe_tag` when the registration had a dedupe slot) then
+   `operation_transition`, then `POST /v1/pending/{id}/answer`.
    If the MCP call already returned `pending`, a ping `operation.finished` is sent.
 
 ### 12.1 Executors (host side, REST only, no `git` binary, scratch under `tmp/op-<id>`)
@@ -2630,10 +2824,8 @@ Pipeline for every `request_operation`:
 | `github.push` | check fast-forward (`GET /repos/{r}/compare/{head}...{sha}` status `ahead`/`identical`) → `PATCH /repos/{r}/git/refs/heads/{branch}` `force:false` or `POST /git/refs` if missing; the push of a merge commit marks its preparation `pushed` (KOR-48); with a company account's GitHub App the pre-check compares the branch's head (or the default branch) with the commit and asks for `workflows: write` only when the push brings a change below `.github/workflows/` (ADR-681 §2) |
 | `github.merge_base` (KOR-48, ADR-084 §4) | pre-check: `GET /repos/{r}/pulls/{n}` (open, head in the same repository) → base tip `GET /git/ref/heads/{base}` → merge base `GET /compare/{tip}...{head}` (`up_to_date` when equal) → workspace protection (one export, compared with the head's tree and the stored digest; `workspace_dirty`) · executor: the trees of merge base, head and tip (`GET /git/commits`, `GET /git/trees?recursive=1`) → `merge3.merge_entries` → contents from the head's, then the base's tarball, each member checked against its blob SHA (`GET /git/blobs/{sha}` for the rest, ≤ 1000) → line merges (diff3 style) → only what differs from the pre-check's export (`files/import?…&replace=true&changes=true`, HOT-52 stage 4; the whole tree when the guest refuses it or there was no export) → merged blobs of protected names `POST /git/blobs` → `runner.merge_prep` (migration `0027_merge_prep`) and `runner.workspace_state`; both pruned after 7 days by `retention` |
 | comment gate (ADR-382; pre-check of `github.comment`, `github.create_pull_request`, `github.update_pull_request` after the repository check, `github.text_gate`) | a comment's text (`body`) against the team rule (one English sentence visible, the rest in `<details>`), without a request; a pull request text against its repository's rule of the pull request text (labels also for one sentence): `GET /repos/{r}/pulls/{n}` (base branch; `404`: the default branch; a new pull request: `base`) → `GET /repos/{r}/contents/{.github/,,docs/}CONTRIBUTING.md?ref=<base>` until one exists → its `Visible summary:` rule, else the team rule; a comment first by its kind (`text_rules.shape`): report and review in one comment `review_mixed`, A38 review shape or review results (a result that belongs to the run named right before it, also in `<details>`) without machine block `review_unmarked`, local CI report block that `agent_cli.local_ci.parse_comment` refuses `local_ci_report_invalid`; an A38 review comment skips the visible rule, a valid report keeps the visible shape `agent a38 run` writes (`EN:`/`DE:`, a title and one sentence each) and review results in it are refused; a pull request text with a review block or review results is refused with `review_unmarked` (`text_rules.pull_shape`) before its visible rule. Refusal: `params_invalid`, pointer `/params/body`, message `comment_rules=<codes>: <rule and fix per code>`; a read failure `upstream_error` |
-| `github.create_pull_request` | `GET /repos/{r}/pulls?head=<owner>:<head>&base=<base>&state=open` (existing ⇒ operation `succeeded` with that PR and `result.existing:true`; MCP status `duplicate`) → else `POST /repos/{r}/pulls` |
 | `github.comment` | `POST /repos/{r}/issues/{n}/comments` (issues and pull requests alike); with `a38_review: true` (FIX-02), and for every body with the A38 review marker (ADR-382), first `GET /user` (a company account's GitHub App: the bot's account ID of its record, no request, ADR-681 §5) and the A38 guard's verdict on the comment (`agent_cli.a38_review.check_comment`: the pull request, `REVIEW.md` at the base, the head commit time, the changed files, a declared ancestor's history): posted only when the guard would count it, else `params_invalid` with the guard's reasons and nothing posted; the result's `a38` names the run, the head, a second run's signal and `timings_ms` (`queued`, `account`, `check`, `post`, `total` from the operation reaching the runner) |
-| `github.create_pull_request` | `GET /repos/{r}/pulls?head=<owner>:<head>&base=<base>&state=open` (existing ⇒ operation `succeeded` with that PR and `result.existing:true`, MCP status `duplicate` - unless the session opened it itself: the identity's own account is its author and GitHub's `created_at` lies in the span of an operation of the session that may have sent its `POST` without the answer, then without `existing`; [16 §18.6](16-ci-runners.md#186-pull-requests-of-every-pool-device-decided-2026-12-05), `github.pulls`) → else `POST /repos/{r}/pulls` (a `422` "already exists": the same lookup) |
-| `github.comment` | `POST /repos/{r}/issues/{n}/comments` (issues and pull requests alike); with `a38_review: true` (FIX-02), and for every body with the A38 review marker (ADR-382), first `GET /user` and the A38 guard's verdict on the comment (`agent_cli.a38_review.check_comment`: the pull request, `REVIEW.md` at the base, the head commit time, the changed files, a declared ancestor's history): posted only when the guard would count it, else `params_invalid` with the guard's reasons and nothing posted; the result's `a38` names the run, the head, a second run's signal and `timings_ms` (`queued`, `account`, `check`, `post`, `total` from the operation reaching the runner) |
+| `github.create_pull_request` | `GET /repos/{r}/pulls?head=<owner>:<head>&base=<base>&state=open` (existing ⇒ operation `succeeded` with that PR and `result.existing:true`, MCP status `duplicate` - unless the session opened it itself: the identity's own account is its author and GitHub's `created_at` lies in the span of an operation of the session that may have sent its `POST` without the answer, then without `existing`; [16 §18.6](16-ci-runners.md#186-pull-requests-of-every-pool-device-decided-2026-12-05), `github.pulls`) → else `POST /repos/{r}/pulls` (a `422` "already exists": the same lookup); CI counts only a result without `existing`, of the runner's own records the newest (spec 16 §17.3) |
 | `github.list_issues` | `GET /repos/{r}/issues?state&labels&sort&direction&per_page&page` (one page; entries with `pull_request` are left out; `next_page` from the `Link` header) |
 | `github.get_issue` | `GET /repos/{r}/issues/{n}` → `GET /repos/{r}/issues/{n}/comments?per_page&page` (one page; `comments_total` from the issue's `comments`); cut to 200 KiB (newest comments of the page first, then the body; `truncated`) |
 | `github.create_issue` | `POST /repos/{r}/issues` `{title, body?, labels?}` |
@@ -2641,6 +2833,8 @@ Pipeline for every `request_operation`:
 | `github.update_pull_request` (HOT-30) | `GET /repos/{r}/pulls/{n}` → `title`/`body`: `PATCH /repos/{r}/pulls/{n}` with exactly those fields → `labels`: `PATCH /repos/{r}/issues/{n} {labels}` (replaces all) → `draft` other than the current state: GraphQL `convertPullRequestToDraft` / `markPullRequestReadyForReview` with the node id (the one GraphQL call of the runner: REST cannot change the draft state; `POST <api>/graphql`, for an API URL `<host>/api/v3` `<host>/api/graphql`) → `GET /repos/{r}/pulls/{n}` for the result; never a merge, review or close |
 | `github.list_pull_requests` | `GET /repos/{r}/pulls?state&base&sort&direction&per_page&page` (one page; `next_page` from the `Link` header) |
 | `github.request_connection` | no GitHub call: `{login}` of the acting user's credential |
+| `github.get_job_logs` (ADR-552) | the runs: `GET /repos/{r}/actions/runs/{run_id}`, or the head of `GET /pulls/{n}` / the commit of `GET /commits/{ref}` → `GET /actions/runs?head_sha=<sha>` (newest 20) → per run `GET /actions/runs/{id}/jobs` (paginated), the failed jobs (at most 20) → per job `GET /actions/jobs/{id}/logs`: GitHub's redirect to the plain text log followed once without the token (any `https` URL without credentials, `client.log_allowed`), streamed into the excerpts (`github.joblogs`) in pieces off the event loop (`bulkio.run`), at most 64 MiB per log; `404`/`410` of a log → `log: "missing"` |
+| `github.rerun` (ADR-552) | pre-check: `GET /repos/{r}` → `GET /actions/runs/{run_id}` (finished) → the pull requests of the task (`results.task_pulls`: this device's `github.create_pull_request` operations, then the hub's registration) → `GET /pulls/{n}` until one's head repository and branch (or head commit) are the run's; the run's attempt is a dedupe field · executor: `GET /actions/runs/{run_id}` again (a higher attempt: started already, success) → `POST /actions/runs/{run_id}/rerun-failed-jobs` or `…/rerun`; `403` without an access step, `409`, `422` → `rights_denied` |
 | `subagent.request` | hub returns `child_session_id`; runner starts the child (§13) |
 | `task.set_title` | device-authored `task.meta` event |
 
@@ -2651,7 +2845,8 @@ reaches GitHub this holds the operation for a new connection, §12 step 3); `404
 that an organisation requires SSO authorisation of the token (the URL of the header is never kept); other `403` →
 `upstream_error`. Every executor works with both kinds of connection (device flow and existing token, §11.4).
 Every GitHub request carries `Accept: application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28`, timeout
-30 s, no redirects except for tarball downloads (to the codeload host of the configured web URL).
+30 s, no redirects except for tarball downloads (to the codeload host of the configured web URL) and job logs (to the
+`https` storage URL GitHub names, without the token; ADR-552).
 
 ### 12.2 Operations without a VM; `mail.find` (KOR-74, ADR-099)
 
@@ -2731,19 +2926,21 @@ A new need of sessions is checked against this rule before a VM tool is offered 
 - Created only after hub acceptance of `subagent.request` (the limits depth and total are settings of the hub,
   ADR-088 §2, enforced in check H4; the runner pre-checks them with the values of the device state's `limits`). How
   many children run at once is no fixed number (ADR-075 addendum 2); an older hub's `subagent_max_running` is read
-  past. A child is never refused because its parent's VM is full, nor a resumed child because its own VM is full: it
-  belongs to running work (HOT-32); a new child takes another VM of the workgroup instead (ADR-075 addendum 9). The
-  room for children is also kept when a new task is placed (§3.3.1).
+  past. A child is never refused because the VM of its task is full: it belongs to running work (HOT-32). It never
+  starts on a VM without its reserve either (ADR-364 addendum 1): a new child prefers its parent's VM and starts on
+  another VM of the workgroup when that one has no room (`reason=moved`); a suspended child, whose conversation exists
+  only on its own VM, resumes there with room for itself and otherwise waits (`vm_full`, the instruction fails
+  retryable). The room for children is kept when a new task is placed (§3.3.1).
 - Placed by the same rules as every other session (ADR-075 addendum 9, §3.3): its parent's VM is its first
   preference; full, not measured, of an older size or of an older golden, the child gets another VM of the workgroup
-  (running with room, restarted, or new), else it stays there with the logged reason. That is the choice within its
+  (running with room, restarted, or new). That is the choice within its
   parent's device; the device itself is the hub's (ADR-631 §7, only with `AGENT_HUB_CAPACITY_MOVE=1`): the parent's
   device while it is not short and has room for the child, else a device with room, else the parent's device as
   before; a child in a task's dedicated VM (§3.10) always stays with its parent. A child placed on another device is
   reached through the hub (a child on another device, below). Its sandbox is new and its own
   on any VM (own Unix user and workspace; its instructions, results, pings and reads go through the runner - for a
   child on another device through the hub and the inbox, below), so
-  nothing ties it to its parent's VM. A resumed child stays on its own VM (it has no context checkpoint). New sandbox,
+  nothing ties it to its parent's VM. New sandbox,
   `depth = parent.depth + 1`, `parent_session_id` set, same task. Model access as for the main
   session (§10.7: the owner's preference, `fallback`, the task's `model_consent`, the freest allowed access first),
   model of the parent. A given `model_id` must be in the catalog of some access kind (`model_not_allowed`) and is then
@@ -2761,7 +2958,8 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   like a main session (never while an instruction waits) and resumed with its conversation by the next instruction.
 - **Instructions.** `subagent.instruct {session_id, prompt}` gives a child of the requesting session its next
   instruction (runner pre-check: a child of this session in the same task that has not ended, else `not_found`; a
-  suspended child is resumed, so the VM's measured room is checked, `limit_exceeded`).
+  suspended child is resumed on its own VM when that VM has room for it, else the instruction fails retryable
+  `upstream_error` until there is room, §3.3.1).
   Instructions of one child (`runner.subagent_instruction`, the request first) are handed over one at a time in the
   order of their creation, one per turn: the next waits until the child accepted the previous one and that turn
   ended. The executor resumes a suspended child, registers the prompt at the guest with the child's sender line
@@ -2875,6 +3073,12 @@ like on every device, §3.2), `GOLDEN_TEMPLATE` of the
 payload, `LOGIN_AUTOMATION=off`, `VM_PREFIX=dfx-` (`TEST_MODE=1` only for a test build whose hub is loopback HTTP).
 No `GUEST_OPERATOR_ROOT`: an own device is an org device, so the operator's root in its guest VMs is off (§1.3,
 ADR-465 addendum); the package offers no way to change a setting, and an update writes the plist again.
+
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §6 and §9 (rule [E-62](../KONZEPT.md#e-62)): an own
+> device is a device of an organization and the recorded exception of ADR-538 §6 until open decision D-538-1 is taken;
+> with that decision the root helper no longer installs Claude Code for the host, the signed manifest no longer
+> carries the `claude-code` entry and the update removes the copy installed before. This section describes the state
+> built today.
 
 A verified `remove` of the device in every org whose log it holds is persisted as `device_removed` (§2.2 step 4,
 `assignments/teardown.py`; `status` prints `removed`); the maintenance daemon then removes the installation by itself.
@@ -3014,6 +3218,13 @@ for it. The relay also stops once the verified log no longer shows the organizat
 its only user (§17.2), and only the pairing's own key (`Agent-Key` = `agent.<pairing id hex>`) is relayed.
 
 ### 17.7 The hosted orchestrator across a pause and a VM switch (ADR-320 §4)
+
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §2 (rule [E-62](../KONZEPT.md#e-62), step P4): the
+> guest seals the orchestrator's state to the central executor, which opens it for the move and seals it to the boot
+> key of the new VM's guest; the runner stores that ciphertext in a table of its own and no longer seals it under
+> `CK` (the state of a guest without a boot key the runner seals to the central executor's public key itself); from P4
+> it re-seals every row left in `runner.orchestrator_state` to the central executor at each of its starts, so the table
+> is empty before the strip. The text below describes the state built today.
 
 The hub keeps the **hosted** orchestrator (`hub.hosted_orchestrator`) when its session is suspended (a device restart,
 a billing pause, a runner release). The VM is stopped and kept: the guest keeps a claimed orchestrator whose session is

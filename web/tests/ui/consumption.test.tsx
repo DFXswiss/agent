@@ -1,5 +1,6 @@
 // U-WEB-consumption (ADR-477, 06-web.md section 5.2c): the task tab "Consumption" - the summary with tokens, the
-// comparison value beside the charges, runtime of sessions, work VMs and Macs, CPU and memory or "not measured", the
+// comparison value (the charges are on the tab "Costs" only, ADR-642), runtime of sessions, work VMs and Macs, CPU
+// and memory or "not measured", the
 // time of the last measurement, the split per model and the breakdown per session and work VM; reloads, failures and
 // the cut list - and the consumption figures of a task list row ordered by one of them.
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
@@ -12,7 +13,7 @@ import { taskTabs } from '../../src/ui/registries/task-tabs';
 import { TaskItem } from '../../src/ui/screens/tasks/TaskItem';
 import { tab } from '../../src/ui/task-tabs/consumption';
 import { ConsumptionTab, type Item, newestFirst } from '../../src/ui/task-tabs/consumption/ConsumptionTab';
-import { consumptionBody, TOTAL_EQUIVALENT } from '../core/consumption/world';
+import { consumptionBody, SHOWN, TOTAL_EQUIVALENT } from '../core/consumption/world';
 import { taskRow, taskWorld } from '../core/tasks/world';
 import { mount, TASK, verified } from './chat-world';
 
@@ -23,13 +24,13 @@ const NO_EVENTS = () => ({ events: [], next_after: null, head: 0 });
 async function consumptionTab(
   answer: () => unknown,
   locale: 'en' | 'de' = 'en',
-  events: () => unknown = NO_EVENTS,
+  events: (target: string) => unknown = NO_EVENTS,
   state = 'working',
 ) {
   const t = await taskWorld();
   putTasks(t.store, [taskRow(t, { task_id: TASK, state }) as TaskRow]);
   t.client.on(`GET /v1/tasks/${TASK}/consumption`, () => answer());
-  t.client.on(`GET /v1/scopes/${t.wg}/events`, () => events());
+  t.client.on(`GET /v1/scopes/${t.wg}/events`, (_body, target) => events(target));
   mount(t, [{ path: '/', element: <ConsumptionTab orgId={t.org} taskId={TASK} /> }], '/', locale);
   return t;
 }
@@ -64,7 +65,8 @@ describe('the tab Consumption', () => {
     expect(screen.getByTestId('consumption.value')).toHaveTextContent(
       '$2.50 (list price, subscription equivalent) – a comparison value, not charged',
     );
-    expect(screen.getByTestId('consumption.charged')).toHaveTextContent('$0.45');
+    // the charges are on the tab "Costs" only (rule E-61, ADR-642)
+    expect(screen.queryByTestId('consumption.charged')).toBeNull();
     // the USD equivalent at market prices (ADR-477 section 7): per resource, what had no price named and left out
     expect(screen.getByTestId('consumption.equivalent')).toHaveTextContent(
       '$2.62 – a comparison value at market prices, not money spent ($2.50 of it AI tokens) · vCPUs reserved in' +
@@ -91,7 +93,8 @@ describe('the tab Consumption', () => {
     expect(sessions[0]).toHaveTextContent('CPU not measured · memory not measured');
     expect(sessions[1]).toHaveTextContent('Main session 0190f000 · claude-opus-5-5 · Working · 1 h');
     expect(sessions[1]).toHaveTextContent('USD equivalent $2.12 · tokens: 6,500');
-    expect(sessions[1]).toHaveTextContent('charged $0.45 · CPU 1 min 30 s (peak 2.00 cores) · memory peak 4.0 KiB');
+    expect(sessions[1]).toHaveTextContent('CPU 1 min 30 s (peak 2.00 cores) · memory peak 4.0 KiB');
+    expect(sessions[1]).not.toHaveTextContent('charged');
     expect(screen.getByTestId('consumption.workvm')).toHaveTextContent(
       'Work VM wvm-0a1b2c3d of session 0190f000 · measured 1 min · CPU 1 min 30 s (peak 2.00 cores)',
     );
@@ -135,14 +138,47 @@ describe('the tab Consumption', () => {
     await waitFor(() => expect(screen.getByTestId('consumption.runtime')).toHaveTextContent('dedicated Macs 2 min'));
   });
 
+  it("names a test run's size alone when the hub's sizes do not name it, never as a dedicated Mac", async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.parse('2026-11-21T12:00:00.000Z'));
+    const sizes = { standard: { cpus: 4, memory_mib: 8192, disk_gib: 50 } };
+    const t = await consumptionTab(() => consumptionBody(TASK, { sizes }));
+    await waitFor(() => expect(screen.getByTestId('consumption.test-runs')).toHaveTextContent('none'));
+    const run = {
+      run_id: 'tr-000000000003',
+      operation_id: '0190f000-0000-7000-8000-000000000003',
+      kind: 'unit',
+      command: 'npm test',
+      cwd: '/workspace',
+      size: 'xlarge',
+      state: 'passed',
+      exit_code: 0,
+      started_at: '2026-11-21T11:30:00.000Z',
+      ended_at: '2026-11-21T11:31:00.000Z',
+      duration_ms: 60_000,
+      ready_ms: 1000,
+      summary: null,
+      log: null,
+      tail: '',
+      reason: null,
+    };
+    act(() => putEvents(t.store, t.wg, [verified(t, 'test.run', run, { seq: 1 })]));
+    await waitFor(() => expect(screen.getByTestId('consumption.test-run')).toHaveTextContent('passed · xlarge'));
+    expect(screen.getByTestId('consumption.test-run')).not.toHaveTextContent('dedicated Mac');
+    expect(screen.getByTestId('consumption.test-run')).not.toHaveTextContent('cores');
+  });
+
   it('shows the waiting and run time of test runs and jobs and the capacity reserved, never as use', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(Date.parse('2026-11-21T12:00:00.000Z'));
     const t = await consumptionTab(() => consumptionBody(TASK));
     await waitFor(() => expect(screen.getByTestId('consumption.test-runs')).toHaveTextContent('none'));
+    // the reserved capacity is the hub's: its vCPU-hours and GiB-hours stand once, in the USD equivalent; the figure
+    // "Reserved capacity" only says what they are, never repeating the numbers
     expect(screen.getByTestId('consumption.reserved')).toHaveTextContent(
-      '0.00 core-hours · 0.00 GiB-hours reserved – a reservation, not use; the use is under CPU and memory',
+      'the vCPUs and memory reserved in the USD equivalent are a reservation, not use; the use is under CPU and memory',
     );
+    expect(screen.getByTestId('consumption.reserved')).not.toHaveTextContent(/hours/);
     // the owner's case: a test run that waited 12 min 16 s for its VM and ran 9 s (ADR-477 section 6)
     const run = {
       run_id: 'tr-000000000001',
@@ -215,9 +251,9 @@ describe('the tab Consumption', () => {
     expect(screen.getByTestId('consumption.jobs')).toHaveTextContent(
       '2 (exited: 1, lost: 1) · waited 2 min for a VM · ran 1 min 30 s',
     );
-    // reserved: 4 cores and 8 GiB while the test ran and while the work VM is up (18 min); measured use apart
+    // reserved: still the hub's figure; the events only name the VMs whose use was not measured
     expect(screen.getByTestId('consumption.reserved')).toHaveTextContent(
-      '1.21 core-hours · 2.42 GiB-hours reserved – a reservation, not use; use not measured inside test VMs: 1, work VMs: 1',
+      'the vCPUs and memory reserved in the USD equivalent are a reservation, not use; use not measured inside test VMs: 1, work VMs: 1',
     );
     expect(screen.getByTestId('consumption.cpu')).toHaveTextContent('1 min 30 s core time');
     expect(screen.getByTestId('consumption.test-run')).toHaveTextContent('Test run tr-000000000001 · requested');
@@ -330,7 +366,12 @@ describe('the tab Consumption', () => {
     const t = await consumptionTab(
       () => consumptionBody(TASK),
       'en',
-      () => ({ events: [], next_before: 5, head: 9 }),
+      // always an older page, each one further back (a page that leads no further back is refused as `unavailable`)
+      (target) => ({
+        events: [],
+        next_before: Math.min(Number(/before=(\d+)/.exec(target)![1]) - 1, 100_000),
+        head: 9,
+      }),
     );
     expect(await screen.findByTestId('consumption.machines-cut')).toHaveTextContent(
       'Only the newest 10,000 events of work VMs, Macs, test runs and jobs were read',
@@ -528,6 +569,15 @@ describe('the tab Consumption', () => {
     await act(async () => undefined);
     expect(screen.getByTestId('consumption.tab')).toHaveAttribute('data-state', 'ready');
     expect(screen.queryByTestId('consumption.load-failed')).toBeNull();
+  });
+
+  it('shows the reserved capacity of the shared fixture once, in the equivalent (the tool prints the same)', async () => {
+    await consumptionTab(() => ({ ...SHOWN, task_id: TASK }));
+    await waitFor(() => expect(screen.getByTestId('consumption.test-runs')).toHaveTextContent('none'));
+    const equivalent = screen.getByTestId('consumption.equivalent');
+    expect(equivalent).toHaveTextContent('vCPUs reserved in vCPU-hours: 2 without a price');
+    expect(equivalent).toHaveTextContent('memory reserved in GiB-hours: 4 without a price');
+    expect(screen.getByTestId('consumption.reserved')).not.toHaveTextContent(/hours|\b2\b|\b4\b/);
   });
 
   it('says when it cannot be read and shows nothing else', async () => {
