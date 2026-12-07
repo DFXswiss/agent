@@ -233,19 +233,19 @@ export async function readInvolvement(
   let unverified = 0;
   let truncated = false;
   let answered = 0;
+  // the row's own link stands only when it verified (opened, or `legacy` like a link in an answer); one that did not
+  // is never shown and counted once - by the answer of its own tag when that carries the link, else after the reads
+  const own = 'link' in target ? target.link : null;
+  const ownKey = own === null ? null : `${own.epoch}/${own.tag}`;
+  if (own !== null && (own.pull !== null || own.code === 'legacy')) links.set(ownKey!, own);
+  let ownCounted = false;
   const read = await places(context, org, wg, target);
-  if ('link' in target) {
-    // the row's own link stands only when it verified (opened, or `legacy` like a link in an answer); one that did not
-    // is counted - by the answer of its own tag when that is read, else here - and never shown
-    const own = target.link;
-    if (own.pull !== null || own.code === 'legacy') links.set(`${own.epoch}/${own.tag}`, own);
-    else if (read.length === 0) unverified += 1;
-  }
   for (const place of read) {
     const answer = await answerOf(context, wg, place.epoch, place.tag);
     if (answer === null) continue;
     answered += 1;
     if (isLinkRow(answer.link)) {
+      if (`${place.epoch}/${place.tag}` === ownKey) ownCounted = true;
       // a link whose body does not open is left out and counted, as the tool does; one an older runner registered
       // without a body (`legacy`) stands as it is
       const link = await openLink(context.store, org, wg, place.epoch, place.tag, answer.link);
@@ -263,6 +263,7 @@ export async function readInvolvement(
     }
     truncated ||= answer.truncated === true || answer.tasks_truncated === true;
   }
+  if (ownKey !== null && !links.has(ownKey) && !ownCounted) unverified += 1;
   for (const link of links.values()) {
     const entry = linkEntry(link, entries);
     if (entry !== null) entries.push(entry);

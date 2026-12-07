@@ -172,13 +172,27 @@ describe('readInvolvement', () => {
     // the device's link stands for its creation
     expect(found.tasks).toMatchObject([{ taskId: TASK, roles: ['created'], unplaced: [{ sessionId: SESSION }] }]);
     // a link whose body did not open is read under its own epoch and tag, without a key under none; it is never shown
-    // as an entry (it could be an adoption), and counted once: here by the answer of its tag, which carries no link
+    // as an entry (it could be an adoption) and counted exactly once
     const opaque = { ...link, pull: null, code: 'decrypt_failed' };
+    const outcome = async (own: PullLink) => {
+      const found = await readInvolvement(t.context, t.org, t.wg, { link: own });
+      return [found.tasks.map((task) => task.roles), found.unverified];
+    };
+    // the answer of its tag carries no link: counted after the reads
     t.client.on(route(t, link.tag), () => ({ involved: [good], tasks: [] }));
-    const read = await readInvolvement(t.context, t.org, t.wg, { link: opaque });
-    expect([read.tasks.map((task) => task.roles), read.unverified]).toEqual([[['commented']], 0]);
-    const unread = await readInvolvement(t.context, t.org, t.wg, { link: { ...opaque, epoch: 9 } });
-    expect([unread.tasks, unread.unverified]).toEqual([[], 1]);
+    expect(await outcome(opaque)).toEqual([[['commented']], 1]);
+    // the answer carries the link and it does not open there either: counted by the answer only
+    const row = await sealedRow(t, { task: TASK, ref: REF });
+    const broken = { ...row, sealed: `${row.sealed.startsWith('A') ? 'B' : 'A'}${row.sealed.slice(1)}` };
+    t.client.on(route(t, link.tag), () => ({ link: broken, involved: [good], tasks: [] }));
+    expect(await outcome(opaque)).toEqual([[['commented']], 1]);
+    // no key for its epoch, or an older hub (404): counted all the same
+    expect(await outcome({ ...opaque, epoch: 9 })).toEqual([[], 1]);
+    t.client.on(route(t, link.tag), () => {
+      throw new HubError('not_found', 404);
+    });
+    expect(await outcome(opaque)).toEqual([[], 1]);
+    t.client.on(route(t, link.tag), () => ({ involved: [good], tasks: [] }));
     // a link an older runner registered without a body stands as it is
     const legacy = { ...opaque, code: 'legacy' };
     expect((await readInvolvement(t.context, t.org, t.wg, { link: legacy })).tasks[0]!.roles).toEqual([
