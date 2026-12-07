@@ -18,10 +18,10 @@ from agent_runner.crypto import aead, prnotice
 from agent_runner.crypto.encoding import b64u_encode, canonical
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import keeper, ops, pulls, watch
+from agent_runner.github import keeper, merge_base, ops, pulls, watch
 from agent_runner.github.client import GitHubError
 from agent_runner.guestlink.errors import GuestUnreachable
-from agent_runner.operations.extensions import CheckFailed
+from agent_runner.operations.extensions import CheckFailed, OperationFailed
 from agent_runner.prompts import queue, speaker
 from agent_runner.prompts.resume import RESUMED
 from agent_runner.sessions import records
@@ -317,6 +317,13 @@ def test_a_working_session_gets_no_second_notice_of_the_same_files_for_a_new_tip
         advance(github, "main", {"docs/latest.md": "latest\n"})
         await watch.run_once(deliverer)
         assert len(files.prompts) == 3
+        # a row marked done without a notice (the keeper drops an untold conflict of an older tip, `_settled`) is no
+        # notice the session knows: the next tip with the same files in a turn is told (defect 3 of review 1 round 10)
+        async with r.ok.env.pool.connection() as conn:
+            await conn.execute("DELETE FROM runner.platform_prompt WHERE session_id = %s", (sid,))
+        advance(github, "main", {"docs/newest.md": "newest\n"})
+        await watch.run_once(deliverer)
+        assert len(files.prompts) == 4
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
@@ -633,6 +640,36 @@ def test_a_merge_too_large_to_compute_is_told_without_its_files(
         assert f"Conflicting files: {watch.UNNAMED}." in text
         assert [row[:2] for row in await rows(r)] == [("conflict", [watch.UNNAMED])]
         monkeypatch.setattr(keeper, "compute", compute)
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_tree_too_large_to_list_is_told_without_its_files(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Defect 4 of review 1 round 10: when GitHub truncates a tree listing the merge needs (`size_exceeded` of
+    `merge_base.tree_files`), the conflict GitHub reports is still told, without its file list; any other failure of
+    the listing ends the link's round."""
+    github = start_github(world=world())
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+    advance(github, "main", {APP: "x = 3\n"})
+    tree_files = merge_base.tree_files
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await state(r, sid, "working")
+        await assign(r, hub, sid, state_name="working")
+        monkeypatch.setattr(merge_base, "tree_files", _raises(OperationFailed("upstream_error")))
+        await watch.run_once(deliverer)
+        assert [report["state"] for report in hub.reports] == ["checking"]
+        monkeypatch.setattr(merge_base, "tree_files", _raises(OperationFailed("size_exceeded")))
+        await watch.run_once(deliverer)
+        assert hub.reports[-1]["state"] == "conflict"
+        [(_to, _id, text, _line)] = files.prompts
+        assert f"Conflicting files: {watch.UNNAMED}." in text
+        monkeypatch.setattr(merge_base, "tree_files", tree_files)
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 

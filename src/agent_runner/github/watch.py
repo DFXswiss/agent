@@ -41,7 +41,8 @@ differently on the same tip was never told.
    row the keeper is merging in (`merging`) is left alone, and so is a row of another outcome whose notice the keeper
    has not handed over yet while the keeper's round will hand it (it goes first; the round reports `checking`); for a
    session the keeper does not tell, the conflict replaces such a row. A merge that needs more file contents than the
-   keeper reads (`too_many_blobs`) is told without its file list (`UNNAMED`).
+   keeper reads (`too_many_blobs`) or a tree GitHub lists only truncated (`size_exceeded`) is told without its file
+   list (`UNNAMED`).
 4. **Delivery** of a row that was not told, by the state of the session:
    - `idle`, `suspended`: the keeper's round that follows hands it over (`keeper._settled`), exactly as its own notices;
      the watch hands it over itself (`_hand`, resumed when suspended) where the keeper does not: a pull request the task
@@ -106,7 +107,7 @@ from agent_runner.errors import RunnerError
 from agent_runner.github import keeper, merge_base, ops, pulls, quota, snapshot
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.guestlink.errors import GuestError
-from agent_runner.operations.extensions import CheckFailed
+from agent_runner.operations.extensions import CheckFailed, OperationFailed
 from agent_runner.operations.rules import branch_valid, protected
 from agent_runner.orgs.keys import load_scope_key
 from agent_runner.prompts import queue, speaker
@@ -413,24 +414,30 @@ def _mergeable(found: dict[str, Any]) -> str:
 
 async def _paths(env: SessionEnv, client: GitHubClient, item: keeper.Candidate) -> list[str] | None:
     """The conflicting files of the keeper's merge of a pull request of the repository itself, None when the merge
-    finds none (GitHub's state and the merge disagree for now: nothing is told); `[UNNAMED]` when the merge needs more
-    file contents than the keeper reads (`too_many_blobs`): the conflict is told, `github.merge_base` names the
-    files."""
+    finds none (GitHub's state and the merge disagree for now: nothing is told); `[UNNAMED]` when the merge cannot be
+    computed here for the size of the repository - it needs more file contents than the keeper reads
+    (`too_many_blobs`) or GitHub truncates a tree listing (`size_exceeded` of `merge_base.tree_files`): the conflict
+    GitHub reports is told, `github.merge_base` names the files."""
     pull = await keeper.read(client, item.repo, item.number)
     if pull is None or pull.merge_base_sha == pull.base_sha:
         return None
-    head = await merge_base.tree_files(client, item.repo, pull.head_sha)
     # one scratch per session and pull request: links of one session to two repositories run at the same time
     name = f"watch-{item.session_id}-{hashlib.sha256(item.repo.lower().encode()).hexdigest()[:12]}-{item.number}"
-    scratch = await bulkio.run(snapshot.fresh, env.context, name)
     try:
-        found = await keeper.compute(env.context, client, item.repo, pull, head, scratch=scratch)
+        head = await merge_base.tree_files(client, item.repo, pull.head_sha)
+        scratch = await bulkio.run(snapshot.fresh, env.context, name)
+        try:
+            found = await keeper.compute(env.context, client, item.repo, pull, head, scratch=scratch)
+        finally:
+            await bulkio.run(snapshot.remove, env.context, name)
     except keeper.Skip as skip:
         if str(skip) != "too_many_blobs":
             raise
         return [UNNAMED]
-    finally:
-        await bulkio.run(snapshot.remove, env.context, name)
+    except OperationFailed as failed:
+        if failed.code != "size_exceeded":
+            raise
+        return [UNNAMED]
     return sorted(found.conflicts) or None
 
 
@@ -570,18 +577,27 @@ async def _accepted(env: SessionEnv, session_id: str, prompt_id: str) -> bool:
 
 
 KNOWS = (
-    "SELECT EXISTS (SELECT 1 FROM runner.branch_keeper WHERE session_id = %s AND repo = %s AND number = %s"
+    "SELECT base_sha, created_at FROM runner.branch_keeper WHERE session_id = %s AND repo = %s AND number = %s"
     " AND base_sha <> %s AND head_sha = %s AND outcome = 'conflict' AND notified_at IS NOT NULL"
-    " AND conflicts::jsonb = %s::jsonb)"
+    " AND conflicts::jsonb = %s::jsonb"
 )
+HANDED = "SELECT EXISTS (SELECT 1 FROM runner.platform_prompt WHERE session_id = %s AND prompt_id = ANY(%s))"
 
 
 async def _knows(env: SessionEnv, item: keeper.Candidate, base_sha: str, head_sha: str, paths: list[str]) -> bool:
     """The session was handed a notice of the same conflicting files of this pull request for another base tip and the
     same head: the conflict it knows is still open (a branch that moved since means the session acted - a fixed
-    conflict that comes back in the same files is a new one, told at once)."""
+    conflict that comes back in the same files is a new one, told at once). Handed means its notice reached the
+    session (`acting.continuation` stored its platform prompt under the row's `keeper.prompt_id`); a row the keeper
+    only marked done without a notice (an untold conflict of an older tip it dropped, `keeper._settled`) is not
+    known."""
     async with env.transaction() as conn:
         cur = await conn.execute(KNOWS, (*item.key(), base_sha, head_sha, json.dumps(paths)))
+        rows = await cur.fetchall()
+        if not rows:
+            return False
+        ids = [keeper.prompt_id(item, str(row[0]), row[1]) for row in rows]
+        cur = await conn.execute(HANDED, (item.session_id, ids))
         row = await cur.fetchone()
     return bool(row and row[0])
 

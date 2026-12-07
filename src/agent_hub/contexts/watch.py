@@ -31,11 +31,13 @@ itself. It decides centrally **who** watches what and keeps the result:
   `stop`), not a failure a person must change (only where HOT-51 itself would start an attempt, `_may_restart`, and
   not once it gave up on the task), not a session this watch started itself (at most one start in a row, no loop),
   and never a closed task. The session's first transition
-  `requested` carries the reason `WAKE_REASON` and acts for nobody (`triggered_by` NULL); like HOT-51's attempt it
-  takes over the prompts its predecessor did not deliver, and HOT-51's count of attempts goes on across it
+  `requested` carries the reason `WAKE_REASON` and no `triggered_by` (the hub chooses nobody it acts for); like
+  HOT-51's attempt it takes over the prompts its predecessor did not deliver - each turn acts for its prompt's author,
+  the notice for the person sealed into it - and HOT-51's count of attempts goes on across it
   (`prompts.RETRY_REASONS`: the watch and HOT-51 never restart a task in turn without end); the report takes the prompt
-  lock of such a task before any other lock (the lock order of the tasks area), so a person's follow-up written at the
-  same moment is received after the new session; the device it is placed on
+  lock of such a task before any other lock, then the audit lock before any row (the lock order of the hub's writers,
+  `_lock`), so a person's follow-up written at the same moment is received after the new session, and starts sessions
+  only for the tasks it locked so (a session that ended later waits for the next report); the device it is placed on
   delivers the notice as a prompt of the platform (`notices`), which names the person the turn acts for inside its
   sealed body. A notice that cannot be delivered now - a person stopped
   the session, no device is free - waits and goes to the next main session of the task. The answer per item says what
@@ -66,7 +68,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
@@ -391,9 +393,18 @@ def _conflict(
 
 
 def _one(
-    connection: Connection, view: DeviceView, device: UUID, item: Item, *, now: datetime, online: int, effects: Effects
+    connection: Connection,
+    view: DeviceView,
+    device: UUID,
+    item: Item,
+    *,
+    now: datetime,
+    online: int,
+    effects: Effects,
+    locked: frozenset[UUID],
 ) -> tuple[dict[str, Any], list[str]]:
-    """The answer of one item and the events it audited."""
+    """The answer of one item and the events it audited; a session is started only for a task whose prompt lock the
+    report took first (`locked`) - a session that ended after the report took its locks waits for the next report."""
     answer: dict[str, Any] = {"wg_id": item.wg_id, "epoch": item.epoch, "tag": item.tag, "found": False}
     scope = _watched(connection, view, device, item)
     if scope is None:
@@ -411,6 +422,8 @@ def _one(
         events.append("detected")
 
     def wake(task_id: UUID, session: UUID) -> str:
+        if task_id not in locked:
+            return "waits"
         return _wake(connection, task_id, session, now=now, online_seconds=online, effects=effects)
 
     found = _conflict(connection, item, scope, told_key=told_key, now=now, wake=wake)
@@ -423,22 +436,29 @@ def _one(
     return answer, events
 
 
-def _lock_prompts(connection: Connection, view: DeviceView, device: UUID, items: list[Item]) -> None:
-    """The prompt lock of every task the report may start a main session for (an item with a notice of a task whose
-    newest main session ended), taken before any other lock of the transaction and in the order of the task IDs: the
-    lock order of the tasks area (`agent_hub.tasks.service._prompt_time`: prompt lock, audit lock, task row), so a
-    person's follow-up of that task waits for the start and is received after the new session (never before it)."""
+def _lock(connection: Connection, view: DeviceView, device: UUID, items: list[Item]) -> frozenset[UUID]:
+    """The locks of the report, taken before any row lock of the transaction, in the lock order of the hub's writers
+    (`agent_hub.tasks.service._prompt_time`, the watchdog, the sweep: prompt lock, audit lock, then rows):
+
+    - the prompt lock of every task the report may start a main session for (an item with a notice of a task whose
+      newest main session ended), in the order of the task IDs, so a person's follow-up of that task waits for the start
+      and is received after the new session (never before it); these tasks are returned - no other task gets a start;
+    - the audit lock when an item is a conflict (only a conflict audits, `pr.conflict`), so the report never holds a
+      link's watch row or a task row while it waits for the audit lock (no deadlock with a writer that audits first)."""
     from agent_hub.tasks.service import PROMPT_LOCK  # noqa: PLC0415 - the tasks area imports this one
 
-    tasks = {
+    tasks = frozenset(
         scope.task_id
         for item in items
         if item.notice is not None
         and (scope := _watched(connection, view, device, item)) is not None
         and scope.session_state in ENDING
-    }
+    )
     for task_id in sorted(tasks, key=str):
         connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (PROMPT_LOCK, str(task_id)))
+    if any(item.state == "conflict" for item in items):
+        connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+    return tasks
 
 
 def report(
@@ -454,11 +474,13 @@ def report(
     """`POST /v1/device/pr-watch` in one transaction (module docstring, "Report"); `{items}` in the order asked. A new
     conflict, a session told and a session started are audited `pr.conflict`; a report that only confirms or refreshes
     a state is the device's metadata and audits nothing (`unchanged`)."""
-    _lock_prompts(connection, view, device, items)
+    locked = _lock(connection, view, device, items)
     answers: list[dict[str, Any]] = []
     audited = False
     for item in items:
-        answer, events = _one(connection, view, device, item, now=now, online=online_seconds, effects=effects)
+        answer, events = _one(
+            connection, view, device, item, now=now, online=online_seconds, effects=effects, locked=locked
+        )
         answers.append(answer)
         audited = audited or bool(events)
     if not audited:

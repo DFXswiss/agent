@@ -12,7 +12,8 @@ signed by GitHub, and a merge its installation may not write for `workflows` end
 amended by [ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md) (2026-12-04): the hub assigns
 every linked pull request of an open task to the device of the task's newest main session, whatever opened it, and
 a conflict is told to that session in any state - held for the next step of a turn, relayed through the hub for a
-session that failed or stopped.
+session that failed or stopped - once per conflict state instead of once per base tip (amendment "2026-12-04,
+ADR-608").
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-25](../KONZEPT.md#e-25)
 - Deviates from DESIGN.md: no
@@ -211,3 +212,8 @@ every linked pull request of an open task the hub assigns to the device of the t
 opened it (`github.watch.extra`), and a conflict of one is told to that session in any state: held for the next step
 of a turn, handed over by the watch for a working session the keeper never tells, relayed through the hub for a
 session that failed or stopped ([ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md)).
+
+§3, bullet "Every base tip is one action and one notice per session and pull request": a conflict is told once per
+conflict state, not once per base tip. A later head whose conflicting files differ on the same tip renews the row of
+that tip (new head, files and time, so a new notice ID) and is told again; the same files on a new head are the same
+conflict and are not told again (ADR-608 section 2).

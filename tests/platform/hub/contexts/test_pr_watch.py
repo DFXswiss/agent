@@ -413,6 +413,109 @@ def test_a_start_keeps_the_lock_order_and_the_order_of_a_follow_up(checkpoints: 
     assert started[0][0] > created
 
 
+def test_the_report_takes_the_prompt_and_audit_locks_before_any_row(checkpoints: Checkpoints) -> None:
+    """Defect 2 of review 1 round 10 (and the test gap of defect 1): while another writer holds the audit lock, the
+    report already holds the prompt lock of the task it may start a session for and holds no row yet - neither the
+    link's watch row nor the task row - so it never waits for the audit lock with a row a writer that audits first
+    needs (no deadlock)."""
+    import threading  # noqa: PLC0415
+    import time  # noqa: PLC0415
+    from types import SimpleNamespace  # noqa: PLC0415
+    from uuid import UUID  # noqa: PLC0415
+
+    from agent_hub.audit.chain import AUDIT_LOCK  # noqa: PLC0415
+    from agent_hub.contexts import watch  # noqa: PLC0415
+    from agent_hub.sessions.effects import Effects  # noqa: PLC0415
+    from agent_hub.tasks.service import PROMPT_LOCK  # noqa: PLC0415
+
+    desk = checkpoints.outbox.desk
+    task, session = scene(checkpoints)
+    assert report(checkpoints, item("checking")) == (200, {"items": [answer()]})  # the link's watch row exists
+    failed(checkpoints, session, "guest_unreachable")
+    view = SimpleNamespace(reads_wg=lambda _wg: True)
+    entry = watch.Item(checkpoints_wg[0], 1, TAG, "conflict", KEY, None, NOTICE)
+    found: dict[str, Any] = {}
+
+    def run() -> None:
+        try:
+            with desk.hub.pool.connection() as connection, connection.transaction():
+                found["answer"] = watch.report(
+                    connection,
+                    cast(Any, view),
+                    UUID(str(checkpoints.outbox.device.id)),
+                    [entry],
+                    now=desk.hub.clock(),
+                    online_seconds=60,
+                    effects=Effects(),
+                )
+        except Exception as error:  # reported by the assertion below
+            found["error"] = error
+
+    pool = desk.hub.pool
+    with pool.connection() as blocker, pool.connection() as probe, blocker.transaction():
+        kept = probe.autocommit
+        probe.autocommit = True
+        blocker.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        worker = threading.Thread(target=run)
+        worker.start()
+        waiting = 0
+        for _ in range(100):
+            waiting = cast(
+                tuple[int],
+                probe.execute(
+                    "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND objid = %s",
+                    (AUDIT_LOCK,),
+                ).fetchone(),
+            )[0]
+            if waiting:
+                break
+            time.sleep(0.05)
+        assert waiting == 1  # the report waits for the audit lock
+        prompt = probe.execute(
+            "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted AND classid::bigint = %s",
+            (PROMPT_LOCK,),
+        ).fetchone()
+        assert prompt == (1,)  # ... with the task's prompt lock taken first
+        with probe.transaction():
+            probe.execute(
+                "SELECT 1 FROM hub.pr_link_watch WHERE wg_id = %s AND epoch = 1 AND tag = %s FOR UPDATE NOWAIT",
+                (checkpoints_wg[0], TAG),
+            )
+            probe.execute("SELECT 1 FROM hub.task WHERE id = %s FOR UPDATE NOWAIT", (task,))
+        probe.autocommit = kept
+    worker.join(10)  # the blocker's transaction ended with the block: the audit lock went, the report went on
+    assert "error" not in found, found
+    assert found["answer"]["items"][0]["wake"] == "started"
+
+
+def test_a_session_that_ended_after_the_locks_waits_for_the_next_report(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Defect 1 of review 1 round 10: the report starts a session only for a task whose prompt lock it took before any
+    other lock; a newest main session that ended after that (the device's failing transition arrives at the same time)
+    gets no start in this report - it waits for the next one, which locks it first."""
+    import dataclasses  # noqa: PLC0415
+
+    from agent_hub.contexts import watch  # noqa: PLC0415
+
+    desk = checkpoints.outbox.desk
+    task, session = scene(checkpoints)
+    failed(checkpoints, session, "guest_unreachable")
+    real = watch._watched
+    calls: list[int] = []
+
+    def live_at_the_locks(*args: Any) -> Any:
+        scope = real(*args)
+        calls.append(1)
+        return dataclasses.replace(scope, session_state="working") if len(calls) == 1 and scope else scope
+
+    monkeypatch.setattr(watch, "_watched", live_at_the_locks)
+    assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [answer("waits")]})
+    assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(1,)]
+    monkeypatch.setattr(watch, "_watched", real)
+    assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [answer("started")]})
+
+
 def test_pending_data_changes_nothing_and_ended_pull_requests_settle(checkpoints: Checkpoints) -> None:
     """Conformity 4 and defect 5 of review 1, defect 1 of round 8: `checking` keeps a stored conflict, its start and
     its notice; a notice is handed out while the link is in a conflict - also a newer one (the device then takes only

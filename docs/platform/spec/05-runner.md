@@ -2357,7 +2357,7 @@ a task ran `github.merge_base` on (any of its sessions on this device; the devic
 session only and told by
 the watch in every live state - never by the keeper, which must not merge into another task's branch. An untold keeper
 notice of another outcome on the same tip waits only while the keeper will hand it (an idle or suspended session); a
-merge too large for the keeper (`too_many_blobs`) is told without its file list. The links' rounds run at most eight at
+merge too large for the keeper (`too_many_blobs`, or a tree GitHub lists only truncated, `size_exceeded`) is told without its file list. The links' rounds run at most eight at
 a time (`watch.PARALLEL`). A session in a turn that holds or took a notice of the same conflicting files for an older base tip and the
 same head gets no second one until it is idle. An idle or suspended session the keeper skips (no person of its last turn who still writes
 in the workgroup, or a head branch protected in the workgroup) is told by the watch; a notice counts as told once the

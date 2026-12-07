@@ -1,6 +1,6 @@
 # ADR-608: Every session working on a pull request learns of its merge conflict
 
-Status: Accepted (2026-12-04); amends [ADR-352](352-base-into-task-branches-in-seconds.md) (section 3, the pull requests the keeper looks at) and
+Status: Accepted (2026-12-04); amends [ADR-352](352-base-into-task-branches-in-seconds.md) (section 3: the pull requests the keeper looks at, and one notice per conflict state instead of per base tip) and
 [ADR-497](497-a-moved-target-branch-is-never-a-reason-to-wait.md) (the keeper's notices)
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-50](../KONZEPT.md#e-50)
@@ -60,8 +60,8 @@ that task is not started again for it; the task that holds the link is told as a
 Each tick (`keeper.TICK_S`, 120 s) the device reads each assigned pull request (`GET /pulls/{n}`, `304` while
 unchanged, under the keeper's quota rules of HOT-52) and its base tip, with the identity of the person of the
 session's last turn while that person still writes in the workgroup (`acting.still_acting`), else of the person sealed
-into a notice the hub relays for the link while that person does (a session the hub started acts for nobody until
-that notice) - never the task's owner as such, because a personal connection is used only for the person a turn acts
+into a notice the hub relays for the link while that person does (a session the hub started has no turn of its own
+until it takes a prompt) - never the task's owner as such, because a personal connection is used only for the person a turn acts
 for (HOT-14, ADR-070); neither: nothing is read and the link is reported `checking`. A company App
 identity gets a token for exactly that repository with `contents: read` (ADR-681). GitHub's `mergeable` false or
 `dirty` is a conflict; its opaque key is an HMAC over base tip, head and tag under a key of the workgroup used for
@@ -95,7 +95,7 @@ notices; the route takes the event batch limit of 4 MiB), and one refused page n
 keeper notice was not handed over yet (a merge note, findings) is not overwritten while the keeper's round will hand it
 (an idle or suspended session): it goes first; a session the keeper never tells gets the conflict instead, and
 `github.merge_base` rebuilds what that notice was about. A merge that needs more file contents than the keeper reads
-(`too_many_blobs`) is told without its file list. A pull request a task only continues without a link of its own (a
+(`too_many_blobs`) or a tree GitHub lists only truncated (`size_exceeded`) is told without its file list. A pull request a task only continues without a link of its own (a
 session of the task ran `github.merge_base` on it) is watched for the live newest main session and told by the watch in every live state,
 never by the keeper, which must not merge into a branch of another task's pull request. The links' rounds run at the
 same time, at most eight at once (`PARALLEL`), so one tick of many links costs `ceil(links / 8)` rounds. A notice acts
@@ -122,9 +122,10 @@ for a notice (no restart loop),
 starts a new main session like a follow-up, first transition `requested` with the reason `platform_branch` - one of the hub's attempts
 (`prompts.RETRY_REASONS`): like HOT-51's attempt it takes over the prompts its predecessor did not deliver, and
 HOT-51's count of attempts goes on across it, so the watch and HOT-51 never restart a task in turn without end - in the
-lock order of a follow-up (the task's prompt lock first, then the audit lock and the task row) and at least one tick
-after the task's newest main session, so a person who writes into the task at that moment has the prompt received by
-the new session. The
+lock order of a follow-up (the task's prompt lock first, then the audit lock, then the task row and the link's rows;
+the report takes both locks before any row and starts sessions only for the tasks whose prompt lock it took first)
+and at least one tick after the task's newest main session, so a person who writes into the task at that moment has
+the prompt received by the new session. The
 device it is placed on gets the notice in `notices` of its next read and hands it over as a platform prompt (sender
 line `speaker.PLATFORM_BRANCH`) acting for the person of the session's last turn, else for the person sealed into it
 (re-checked) - the hub never chooses who a session acts for. The device hands it over in the round of its link and
@@ -194,7 +195,9 @@ whose device takes the watch over at its next read. It is visible: the link's `w
   `read.device.pr_watch`, the audit `pr.conflict {epoch, event}` on the task (`detected` for a new conflict, `told`
   when a session was told, `started` when a session was started for a notice; a report that only confirms a known
   state audits nothing), the runner module `github.watch` and the runner-only crypto module `crypto.prnotice`.
-- A failed task with a conflicting pull request gets a session started by the platform; that session's turn is the
-  platform's (`platform_prompt`) and acts for the person of the last turn of its predecessor.
+- A failed task with a conflicting pull request gets a session started by the platform. It first takes the prompts
+  its predecessor did not deliver, each turn acting for its prompt's author (as HOT-51's attempt); the notice is a
+  platform prompt (`platform_prompt`) acting for the person sealed into it - the person of the last turn of its
+  predecessor - while that person still writes in the workgroup.
 - The GitHub cost is one conditional pull-request read and one ref read per assigned link and tick (both `304` while
   unchanged) and one merge computation per new conflict.

@@ -637,9 +637,11 @@ def link_pr(
             " WHERE wg_id = %s AND epoch = %s AND tag = %s",
             (session.task_id, session.session_id, sealed, now, session.wg_id, epoch, tag),
         )
-        if str(found[3]) != str(session.task_id):
-            watch.forget_task(connection, session.wg_id, epoch, tag)  # what the other task was told is not this task's
         _device_audit(connection, session, device, now=now, action=LINKED, tag=tag, epoch=epoch, replaced=True)
+        if str(found[3]) != str(session.task_id):
+            # what the other task was told is not this task's; after the audit (audit lock before the watch row, the
+            # lock order of the conflict watch's report)
+            watch.forget_task(connection, session.wg_id, epoch, tag)
         from agent_hub.attention import store as attention  # noqa: PLC0415 - the attention area reads this table
 
         attention.refresh(connection, session.task_id, now, effects or Effects())
