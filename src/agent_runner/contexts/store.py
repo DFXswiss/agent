@@ -733,6 +733,13 @@ async def read_before(conn: AsyncConnection[Any], touch: Touch, repo: str, numbe
     return await cur.fetchone() is not None
 
 
+async def own_creation(conn: AsyncConnection[Any], operation_id: str) -> bool:
+    """Whether the session of the operation created the pull request it found open itself (`OWN_CREATION`, CI-02 D-12):
+    such an adoption is no involvement of its own, the creation's `created` row says it (`contexts.involvement`)."""
+    cur = await conn.execute(f"SELECT 1 FROM runner.operation o WHERE o.id = %s AND {OWN_CREATION}", (operation_id,))
+    return await cur.fetchone() is not None
+
+
 async def involvement_state(
     conn: AsyncConnection[Any],
     operation_id: str,

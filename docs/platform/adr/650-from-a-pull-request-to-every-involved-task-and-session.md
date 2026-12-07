@@ -36,7 +36,7 @@ their task.
 
 | Operation | Role |
 |---|---|
-| `github.create_pull_request` | `created`; `adopted` when it found the pull request open already (`result.existing`, CI-02) |
+| `github.create_pull_request` | `created`; `adopted` when it found the pull request open already (`result.existing`, CI-02) - none when its own session created it (CI-02 D-12) |
 | `github.push`, `github.rebase` (the pull request of the branch) | `pushed`, `rebased` |
 | `github.merge_base` (not when it found the branch up to date) | `resolved_conflicts` |
 | `github.comment` | `reviewed` for an A38 review comment, else `commented` |

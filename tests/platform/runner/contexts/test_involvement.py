@@ -74,6 +74,13 @@ def test_every_operation_that_touched_a_pull_request_is_registered_once(rig: Rig
         created = await op(
             ck, "github.create_pull_request", {"repo": REPO, "head": BRANCH, "base": "develop"}, {"number": 544}
         )
+        # the opener finds its own pull request open again: still its opener, no adoption (CI-02 D-12)
+        refound = await op(
+            ck,
+            "github.create_pull_request",
+            {"repo": REPO.lower(), "head": BRANCH, "base": "develop"},
+            {"number": 544, "existing": True},
+        )
         verdict = await op(ck, "review.verdict", pull(head_sha="b" * 40, outcome="passed", summary="ok"), session=2)
         a38 = await op(ck, "github.comment", pull(body="x", a38_review=True), session=3)
         # task B continues it on this device
@@ -119,7 +126,7 @@ def test_every_operation_that_touched_a_pull_request_is_registered_once(rig: Rig
         # what is no involvement: another type, a failed operation
         await op(ck, "github.checkout", {"repo": REPO})
         await op(ck, "github.comment", pull(body="x"), state="failed")
-        assert await involvement.round(ck.contexts) == 15
+        assert await involvement.round(ck.contexts) == 16
         expected = {
             push: (1, "pushed"),
             created: (1, "created"),
@@ -137,7 +144,8 @@ def test_every_operation_that_touched_a_pull_request_is_registered_once(rig: Rig
         }
         assert roles(ck) == {key: (session_id(n), tag(), role) for key, (n, role) in expected.items()}
         found = await states(ck)
-        assert {found[again], found[fresh]} == {"skipped"}
+        assert {found[again], found[fresh], found[refound]} == {"skipped"}
+        assert any(f"pr_involvement_skipped reason=own_creation operation_id={refound}" in line for line in ck.lines)
         assert all(found[key] == "done" for key in expected)
         # the sealed body names the pull request for a reader with WK, bound to the task and the session
         wk = scope_key("wg", WG, 1)

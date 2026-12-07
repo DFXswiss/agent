@@ -1636,7 +1636,8 @@ null only for such a session resolved before the label was stored. Deltas of dif
 - Pull requests: every succeeded `github.create_pull_request` of the device is registered once as an opaque tag
   (`POST /v1/device/pr-links`, ADR-072 §8); the accepted epoch and tag are kept (`runner.context_pr_link`, HOT-53).
 - Who took part in them (`contexts.involvement`, ADR-650, runner migration `0071_pr_involvement`): every succeeded
-  operation of the device that touched a pull request (opened or took over an open one - `adopted`, CI-02 -, pushed,
+  operation of the device that touched a pull request (opened or took over an open one - `adopted`, CI-02, never for
+  a session that finds its own pull request again -, pushed,
   rebased, resolved conflicts, commented, reviewed, changed, merged or read it) is registered once with its role (`POST /v1/device/pr-involvement`), oldest first and at
   most 50 per round of a loop of its own (every 15 s, beside the exports, so the back-fill never delays a checkpoint) -
   after the update also every older one of the store (the back-fill). A push or rebase finds its pull request through
