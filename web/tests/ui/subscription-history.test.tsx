@@ -149,7 +149,7 @@ describe('the course of "net free"', () => {
       `/v1/me/subscriptions/history?since=${encodeURIComponent(iso(DAY.from - DAY.step * 1000))}` +
         `&until=${encodeURIComponent(iso(DAY.to))}&step=300&cursor=start`,
     );
-    // the course alone (the switch "Preview as long as the range" off): 288 steps
+    // the course alone (the switch "Preview" off): 288 steps
     fireEvent.click(within(section).getByTestId('subscriptions.preview.switch'));
     fireEvent.click(within(section).getByTestId('monitoring.chart.table-toggle'));
     const rows = within(section).getAllByTestId('monitoring.chart.table.row');
@@ -179,7 +179,8 @@ describe('the course of "net free"', () => {
     // on by default, next to the range switch, with its sentence above the chart
     const toggle = within(section).getByTestId('subscriptions.preview.switch');
     expect(toggle).toBeChecked();
-    expect(within(section).getByRole('checkbox', { name: 'Preview as long as the range' })).toBe(toggle);
+    // its name is "Preview" alone (2026-12-07: "Vorschau" instead of "Vorschau gleich lang wie der Zeitraum")
+    expect(within(section).getByRole('checkbox', { name: 'Preview' })).toBe(toggle);
     expect(within(section).getByTestId('subscriptions.preview.note')).toHaveTextContent(
       'Right of “now”: how net free recovers if nothing more is used from now on – every step is the reset of a window or a release.',
     );
@@ -402,7 +403,7 @@ describe('the course of "net free"', () => {
     page(t);
     const section = await screen.findByTestId('subscriptions.history');
     await within(section).findByTestId('uplot');
-    // the course alone (the switch "Preview as long as the range" off): the table holds the measured steps only
+    // the course alone (the switch "Preview" off): the table holds the measured steps only
     fireEvent.click(within(section).getByTestId('subscriptions.preview.switch'));
     const switcher = within(section).getByRole('radiogroup');
     expect(

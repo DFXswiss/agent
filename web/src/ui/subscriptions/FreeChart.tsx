@@ -63,8 +63,7 @@ function useHistory(rangeId: string) {
   return { read: found !== null && found.range === rangeId ? found : null, error, reload };
 }
 
-/** The chart with, next to the range switch, the switch "Preview as long as the range" (on by default, ADR-091 section
- *  3d): on, the chart continues the course by how every line recovers if nothing more is used from now on, as far
+/** The chart with, next to the range switch, the switch "Preview" (on by default, ADR-091 section 3d): on, the chart continues the course by how every line recovers if nothing more is used from now on, as far
  *  after now as the range reaches before it ("now" in the middle of the axis), with one sentence of explanation above
  *  it and the milestones of the next 7 days below (`FreePreview.tsx`, `core/subscriptions/preview.ts`); off, the chart
  *  is the course alone, "now" at its right end. `now` is the page's clock: the preview starts at it, as the list

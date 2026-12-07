@@ -25,7 +25,7 @@
   "hours.series": "Tokens",
   "hours.axis.x": "Stunde (deine Zeit)",
   "hours.axis.y": "Tokens pro Stunde",
-  "preview.switch": "Vorschau gleich lang wie der Zeitraum",
+  "preview.switch": "Vorschau",
   "preview.note": "Rechts von „jetzt“: wie sich netto frei erholt, wenn ab jetzt nichts mehr verbraucht wird – jede Stufe ist der Reset eines Fensters oder eine Freigabe.",
   "preview.caption": "Vorschau · ohne weiteren Verbrauch",
   "preview.short": "Vorschau",
