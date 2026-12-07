@@ -30,12 +30,16 @@
   out as one message (their text and byte values and the JSON written), the other way each row it fetched, which
   comes in as one message (its text and byte values, and for each JSON column at most the largest JSON value the
   fetch read; `SizedCursor`, `SizedServerCursor`, the JSON adapters of `configure`). Text counts in UTF-8 bytes, a
-  received byte value in its hex form (rows come as text). Limits: a row counts when it is fetched, so a row the
-  caller never fetches does not count, and JSON inside an array column (`jsonb[]`, which no daemon code reads) does
-  not count. A connection that carried a message of more than `LARGE_MESSAGE_BYTES` is retired when it comes back
-  (`StorePool.putconn`): the pool closes it like an expired one and opens a fresh one in its place, so what the pool
-  holds stays bounded by its size times that bound. The count of retired connections is `PoolStats.retired` (metric
-  `agent_runner_store_connections_retired_total`).
+  received byte value in its hex form (rows come as text). Limits, none of them reached by the daemon's statements
+  today: a row counts when it is fetched, so a row the caller never fetches does not count; JSON inside an array
+  column (`jsonb[]`, which no daemon code reads) does not count; the statement text itself does not count (the
+  daemon's statements are fixed SQL of a few KiB); a value that is neither text nor bytes (a number, an array of
+  numbers - the only `bigint[]` parameter, `sync.outbox`, goes with a `bytea[]` that counts) does not count; and the
+  JSON of a page a named cursor loads at once counts for the page's first row only (no daemon code iterates a cursor,
+  the one named cursor uses `fetchmany`). A connection that carried a message of more than `LARGE_MESSAGE_BYTES` is
+  retired when it comes back (`StorePool.putconn`): the pool closes it like an expired one and opens a fresh one in
+  its place, so what the pool holds for the messages it counts stays bounded by its size times that bound. The count
+  of retired connections is `PoolStats.retired` (metric `agent_runner_store_connections_retired_total`).
 
 `stats(pool)` names the connections in use, idle and waiting per pool (metrics `agent_runner_store_connections`,
 `runner doctor` check `store_connections`); connections carry the pool's name as `application_name`.
@@ -205,7 +209,8 @@ class _Sized:
     row it fetches as one. A row read by `async for` counts through `__anext__`, which psycopg calls from 3.3 on, and
     the retirement uses psycopg_pool's expiry on return: the runner's package requires both at 3.3 or later
     (`scripts/macos-package/requirements.in`; the extras of `pyproject.toml` keep their values,
-    `tests/platform/test_legacy_untouched.py`). No code of the daemon iterates a cursor."""
+    `tests/platform/test_legacy_untouched.py`). No code of the daemon iterates a cursor; a named cursor iterated would
+    load a page at once and credit the page's JSON to its first row only (a limit of the module docstring)."""
 
     async def execute(self, query: Any, params: Any = None, **options: Any) -> Any:
         _sending(self, 0, sent=True)  # what an earlier statement left uncounted
