@@ -136,8 +136,9 @@ CPU and disk.
 > `SUBSCRIPTION_LOGIN_ARGV`, `LOGIN_AUTOMATION`, `LOGIN_SANDBOX`, `CLAUDE_TOKEN_URL`, `CLAUDE_OAUTH_CLIENT_ID`,
 > `ANTHROPIC_USAGE_URL`, `GITHUB_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_APP_SLUG`, `MODEL_UPSTREAM_ANTHROPIC`,
 > `MODEL_UPSTREAM_OPENROUTER`, `GITHUB_API_URL`, `GITHUB_WEB_URL`) become settings of the central executor and are
-> refused on a runner device with `config_invalid <NAME>`; the platform install profile no longer installs the `login`
-> extra or sets `LOGIN_AUTOMATION`. The table describes the state built today.
+> refused on a runner device of the platform with `config_invalid <NAME>`; the platform install profile no longer
+> installs the `login` extra or sets `LOGIN_AUTOMATION`. Devices of an organization keep the settings they use until
+> open decision D-538-1 (ADR-538 §6, recorded exception). The table describes the state built today.
 
 | Name | Default | Notes |
 |---|---|---|
@@ -2089,8 +2090,9 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
 
 > Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) (rule [E-58](../KONZEPT.md#e-58)): every device
 > request of this section that needs a credential (`claude.login`, `credential.check`, `mailbox.check`,
-> `github.connect`, `github.pull_status`) is answered by the central executor, never by a runner device; a runner
-> device holds no credential record. This section describes the state built today until the packages P2–P6 of
+> `github.connect`, `github.pull_status`) is answered by the central executor, never by a runner device of the
+> platform; such a device holds no credential record. Devices of an organization are the recorded exception of
+> ADR-538 §6 until open decision D-538-1. This section describes the state built today until the packages P2–P6 of
 > ADR-538 change it.
 
 ### 11.1 Device request handling

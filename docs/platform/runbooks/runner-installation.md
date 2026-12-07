@@ -12,9 +12,10 @@ credential function belongs to the central executor of the platform. Until that 
 the runner devices still carry the functions: the steps of this runbook that install Claude Code, the `login` extra or
 credential settings are marked as **legacy path**. A device installed before the strip follows them like the existing
 ones, so its sessions keep their model access; nothing beyond them is put on a device. They end with the strip (§7),
-and a device installed from the release of step P6 on gets none of them: no subscription, token, key file, mailbox or
-login program, and no `AGENT_RUNNER_*` setting that names a credential file. `agent-runner doctor` reports in
-`hardware_only` (§4) what of them is left on a device.
+and a platform device installed from the release of step P6 on gets none of them: no subscription, token, key file,
+mailbox or login program, and no `AGENT_RUNNER_*` setting that names a credential file (devices of an organization:
+the recorded exception of ADR-538 §6 until D-538-1). `agent-runner doctor` reports in `hardware_only` (§4) what of
+them is left on a device.
 
 ## 1. Prerequisites
 
@@ -74,7 +75,8 @@ org devices) and the operator's subscriptions, `AGENT_RUNNER_OPERATOR_SUBSCRIPTI
 `AGENT_RUNNER_OPERATOR_SUBSCRIPTION_ORGS` ([operator-subscriptions.md](operator-subscriptions.md); refused on org
 devices). Every setting of this paragraph and of the GitHub sign-in above is a credential setting of ADR-538 §6: it
 moves to the central executor, is named by `doctor` `hardware_only` while it is set, and is removed in the strip (§7).
-A device installed from the release of step P6 on refuses them. `AGENT_RUNNER_TEST_MODE` MUST be `0` in production. Home: `~/.local/share/agent-runner` (0700).
+A platform device installed from the release of step P6 on refuses them (devices of an organization: ADR-538 §6,
+D-538-1). `AGENT_RUNNER_TEST_MODE` MUST be `0` in production. Home: `~/.local/share/agent-runner` (0700).
 
 ## 3. Install
 
@@ -173,7 +175,7 @@ One line per check, in fixed order, result `ok`, `warn` or `fail` with a closed 
 | `postgresql` | store answers | warn `store_missing` before the first `run`/`enroll`; `store_unavailable` – see the daemon log |
 | `golden` | a `ready` golden | `no_golden` – build one |
 | `landlock` | ABI ≥ 4 in the build record | warn `record_missing`; fail – rebuild the golden |
-| `login_cli` (legacy path, until the strip of ADR-538) | the login command (`LOGIN_ARGV`, default `claude setup-token`) is found in the daemon's `PATH` (from the installed plist; before the install the caller's) and runs; for the default command `claude --version` equals the golden's pin (value: the version) | `login_cli_missing` – not found, not executable or `--version` fails: install Claude Code (§1) or fix the service `PATH`; warn `version_mismatch` (value: the host's version) – install the pinned version; warn `version_unknown` – no answer within 10 s or no version in the output, check `claude --version` by hand; warn `pin_missing` – `images/versions.json` of the checkout is unreadable. A different `LOGIN_ARGV` (test double) is only checked for being executable: ok `executable`. The release of step P6 removes this check |
+| `login_cli` (legacy path, until the strip of ADR-538) | the login command (`LOGIN_ARGV`, default `claude setup-token`) is found in the daemon's `PATH` (from the installed plist; before the install the caller's) and runs; for the default command `claude --version` equals the golden's pin (value: the version) | `login_cli_missing` – not found, not executable or `--version` fails: install Claude Code (§1) or fix the service `PATH`; warn `version_mismatch` (value: the host's version) – install the pinned version; warn `version_unknown` – no answer within 10 s or no version in the output, check `claude --version` by hand; warn `pin_missing` – `images/versions.json` of the checkout is unreadable. A different `LOGIN_ARGV` (test double) is only checked for being executable: ok `executable`. The release of step P6 removes this check on platform devices; on a device of an organization it stays until D-538-1 (ADR-538 §6) |
 | `hardware_only` | `clean`: nothing of a credential function is on the device (rule E-58, ADR-538 §6) | warn `credential_functions`, the value names each item left, never its value: `setting:<NAME>` (a credential setting in the caller's environment or in the installed plist), `program:claude` (a login program in the daemon's `PATH`), `extra:login` (Playwright importable), `browser:chromium` (`<home>/ms-playwright`), `store:<table>` (a credential table of the store with a row; `store:scope_key` – a credential or platform key). Expected on the legacy path; after the strip it must read `clean` (§7) |
 | `hub` | signed device state verifies with the pinned hub key | `hub_unreachable`, `response_unsigned`, `key_revoked`, `platform_root_mismatch`; warn `not_enrolled` |
 | `clock` | skew to the hub < 5 s | `skew_seconds` – fix NTP |

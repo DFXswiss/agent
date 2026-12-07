@@ -227,7 +227,8 @@ request, `adr/README.md`.)
   `subscription_cache`, `subscription_renewal`, `operator_binding`, `operator_origin`, `operator_github_user`,
   `mailbox_seen`, `access_limit`, `dfx_key`, `dfx_key_issued`) and the scope keys of the scopes `cred` and `platform` at
   the first start of that release.
-- `doctor` has no `login_cli` check after the strip; until then it stays, because the login still runs on the device.
+- `doctor` of a platform device has no `login_cli` check after the strip; until then it stays, because the login still
+  runs on the device. On a device of an organization `login_cli` stays until D-538-1 is decided.
   The check `hardware_only` (added in P0) reports every credential setting set, every login program on the service
   `PATH`, the `login` extra and its Chromium in the runner home, and every credential table of the store with a row; it
   warns while anything is left and fails from the release of step P6 on. It cannot see a file once its setting is gone,
@@ -302,15 +303,15 @@ path is removed only after every running session moved over by itself.
 ### 10. Superseded parts
 
 - [ADR-007](007-devices-receive-org-key.md), [ADR-075](075-resource-choice.md),
-  [ADR-471](471-platform-devices-serve-every-organization.md): runner devices no longer receive organization and
-  workgroup keys once session content is sealed to the guest (section 4a, P7); the central executor joins and receives
-  them like a platform device.
+  [ADR-471](471-platform-devices-serve-every-organization.md): runner devices of the platform no longer receive
+  organization and workgroup keys once session content is sealed to the guest (section 4a, P7); the central executor
+  joins and receives them like a platform device; devices of an organization keep their own (section 4a, D-538-1).
 - [ADR-010](010-model-access-and-gateway.md): the gateway in the VM no longer injects a provider credential; it forwards
   to the central model relay, which does (section 3).
 - [ADR-011](011-claude-subscription-login.md): "both run on the execution device host" – they run in the central
   executor.
 - [ADR-074](074-own-device-without-terminal.md): the signed manifest of the own-device package no longer carries
-  Claude Code for the host (section 6).
+  Claude Code for the host, with the decision of D-538-1 (sections 6 and 9).
 - [ADR-099](099-mailboxes-read-by-the-platform.md), [ADR-110](110-dfx-debug-queries-by-the-platform.md) §1:
   `mail.find` and `dfx.debug` are executed by the central executor, not by the runner on the device (section 4).
 - [ADR-015](015-github-app-device-flow-rest-only.md): the device flow and every GitHub REST call run in the central

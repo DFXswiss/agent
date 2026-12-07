@@ -1,7 +1,7 @@
 # ADR-007: Execution devices receive the org key
 
 Status: Accepted (2026-11-21)
-Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-58): runner devices no longer receive organization keys once session content is sealed to the guest (§4a, P7).
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-58): runner devices of the platform no longer receive organization keys once session content is sealed to the guest (§4a, P7); devices of an organization keep their own (§4a, D-538-1).
 
 - [KONZEPT](../KONZEPT.md): §8, §12
 - Deviates from DESIGN.md: no
