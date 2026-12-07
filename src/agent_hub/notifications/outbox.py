@@ -2,7 +2,8 @@
 area's base handler, ADR-037).
 
 - `audit`: a stored `session.skills` with the outcome `failed` notifies the admins of the session's organization
-  (`agent_hub.notifications.skills.failed_rule`, ADR-433 section 5), published after the commit.
+  (`agent_hub.notifications.skills.failed_rule`, ADR-433 section 5); the rows go into `item.notices`, which the outbox
+  publishes after the commit with their recipients' unread counts (`agent_hub.outbox.base`).
 """
 
 from __future__ import annotations
@@ -11,7 +12,7 @@ from collections.abc import Mapping
 from typing import cast
 from uuid import UUID
 
-from agent_hub.notifications import rules, skills
+from agent_hub.notifications import skills
 from agent_hub.outbox.base import Handler, ItemContext
 from agent_hub.outbox.bodies import AuditBody
 
@@ -26,8 +27,7 @@ def skills_notice(item: ItemContext, body: AuditBody) -> None:
         "SELECT org_id, wg_id, task_id FROM hub.session WHERE id = %s", (body.session_id,)
     ).fetchone()
     org, wg, task = cast(tuple[UUID, UUID, UUID], row)  # the base handler checked that the session runs on this device
-    written = skills.failed_rule(item.connection, body.detail, item.now, org=org, wg=wg, task=task)
-    item.after.append(lambda: rules.publish_rows(written))
+    item.notices.extend(skills.failed_rule(item.connection, body.detail, item.now, org=org, wg=wg, task=task))
 
 
 HANDLERS: Mapping[str, Handler] = {"audit": skills_notice}
