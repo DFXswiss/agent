@@ -1389,9 +1389,8 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    request (`github.create_pull_request` succeeded and opened it, not `existing`, as in §17.3: the runner's own
    `runner.operation`, else the link the creating device registered at the hub, read and opened with the workgroup
    key, §18.6). Every other
-   pull request is not checked, gets no status and is audited each time its head is attributed (once per head, and
-   again after a restart of the controller or after a poll saw the pull request closed and it was reopened; `ci.job`
-   `refused` under the repository's fixed task, reason `pull_request_not_from_agent` or `repository_not_served`). Before that the
+   pull request is not checked, gets no status and is audited each time its head is attributed (`ci.job` `refused`
+   under the repository's fixed task, reason `pull_request_not_from_agent` or `repository_not_served`). Before that the
    repository's **release rules** apply (§18.2): a pull request from the repository's own branch with exactly a rule's
    head and base branch is served whoever opened it and attributed to the fixed task (`ci.job` `accepted` with basis
    `repository_task` and reason `release_rule`).
@@ -1516,18 +1515,18 @@ the runner's CI area and the hub's outbox refuse any other `ci.job` target, and 
 broke after it) tie a target to its pull request number on the device (the lines name no repository, as every log
 line of the controller: where one controller serves several repositories, the number alone does not name the pull
 request).
-A restart of the controller draws a new key and forgets the heads it accepted and refused: a head it follows again
-gets a second `accepted` row, a check that had already ended a second `ended` row, and an open pull request it had
-refused is attributed anew - a second `refused` row at its first poll (the wait for a link, `LINK_WAIT_S`, counts from
-the pull request's creation and does not start anew), or an `accepted` row for the same head when a link or a release
-rule attributes it by then - each under a new target that nothing at the hub ties to the earlier one (the rows share
-the task; only the `ci.audit` and `ci.audit_failed` lines of the device's log tie both targets to the pull request
-number). Without a restart the rows of one head repeat under the same targets: a pull request that a poll saw closed
-and that is reopened is attributed anew (`accepted` and `ended`, or `refused`, again), and a base that changes
-`.agent/ci.json` ends the head's open checks (`ended`) and, when the new file defines checks and the head's archive is
-read, accepts it again (`accepted`, then `ended` per check; steps 3 and 4). Roll-out of this form: first `agent-ci`
-on every device that runs it, updated with `install --source <release commit> --start` (a restart keeps its program environment and with it the old controller),
-before the hub and at the latest together with that device's runner; then the hub; then the runners (the hub before
+A `ci.job` row is written each time the controller attributes a head (`accepted` or `refused`) and each time a check
+of an accepted head ends (`ended`); the controller keeps only the current head of each open pull request, in memory.
+A restart of the controller draws a new key and forgets those heads: each of them that is still open is attributed anew at its first
+poll (the wait for a link, `LINK_WAIT_S`, counts from the pull request's creation and does not start anew), so its
+`accepted` or `refused` row and the `ended` rows of its checks are written again, each under a new target that nothing
+at the hub ties to the earlier one (the rows share the task; only the `ci.audit` and `ci.audit_failed` lines of the
+device's log tie both targets to the pull request number). Without a restart the rows of a head come again under the
+same targets whenever the controller attributes that head anew - for example a pull request that a poll saw closed
+and that is reopened, a head that returns after another head, or a base that changes `.agent/ci.json`. Rows the hub
+stored before this form keep their former targets: the audit chain is append-only and nothing rewrites them. Roll-out
+of this form: first `agent-ci` on every device that runs it, updated with `install --source <release commit> --start`
+(a restart keeps its program environment and with it the old controller), before the hub and at the latest together with that device's runner; then the hub; then the runners (the hub before
 the runners, as for every contract change, §18.6). An older runner and an older hub take the opaque form (their
 former pattern covers it); a newer runner and a newer hub refuse the rows of an older controller, which are then lost
 (`contracts/changes/CI-01.md`). Stages `accepted` (a head whose checks run),
