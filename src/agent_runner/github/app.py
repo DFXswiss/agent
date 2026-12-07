@@ -119,7 +119,7 @@ WANTED: Mapping[str, Mapping[str, str]] = {
     **dict.fromkeys(("github.get_pull_request", "github.list_pull_requests", "github.list_reviews"), PULLS),
     "github.list_commits": PULLS,
     "github.get_checks": CHECKS,
-    # the runs, jobs and job logs of GitHub Actions; a pull request's head or a ref's commit adds a read (`ACTIONS_HEAD`)
+    # the runs, jobs and logs of GitHub Actions; a pull request's head or a ref's commit adds a read (`ACTIONS_HEAD`)
     "github.get_job_logs": {**META, "actions": "read"},
     # the run, the task's pull requests (`GET /pulls/{n}`) and the re-run
     "github.rerun": {**META, "actions": "write", "pull_requests": "read"},
