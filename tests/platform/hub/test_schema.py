@@ -1288,6 +1288,10 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("task_link", "(LEAST(from_task_id, to_task_id), GREATEST(from_task_id, to_task_id), kind)"),
         ("task_link", "(from_task_id)"),
         ("task_link", "(to_task_id)"),
+        # the time window of the audit lists, migration 0084_audit_time_window (rule E-58)
+        ("audit", "(org_id, at) WHERE (org_id IS NOT NULL)"),
+        ("audit", "(actor_id, at) WHERE ((actor_id IS NOT NULL) AND (org_id IS NULL))"),
+        ("audit", "(agent_id, at) WHERE (agent_id IS NOT NULL)"),
     ],
 )
 def test_named_indexes(owner: psycopg.Connection[Any], table: str, definition: str) -> None:
@@ -1381,7 +1385,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "support.people",
                 "subscription.attention",
                 "task.reply",  # ADR-351
-                "skills.failed",  # ADR-433, migration 0084_skill_sets
+                "skills.failed",  # ADR-433, migration 0085_skill_sets
             ],
         ),
         (

@@ -307,14 +307,14 @@ describe('a skill source that could not be used (ADR-433 section 5)', () => {
       target: { kind: 'org_skills', org: ORG },
     });
 
-  it("names the task, the organization and the hub's skill error, and leads to its organization's settings", () => {
+  it("names the task, the organization and the hub's skill error, and leads to its organization's skills page", () => {
     const row = failed({ setting: '0190f000-0000-7000-8000-0000000000f1', error: 'symlink' });
     expect(notificationMessage(row, NAMES, FALLBACK)).toEqual({
       key: 'notifications.text.skills.failed',
       params: { task: 'Fix the build', org: 'Acme', error: 'symlink' },
     });
-    expect(notificationTarget(row)).toBe('/settings');
-    // the settings show the active organization: the click makes the hub's target organization active first
+    expect(notificationTarget(row)).toBe(`/o/${ORG}/skills`);
+    // the page's section shows the active organization: the click makes the hub's target organization active first
     expect(notificationOrg(row)).toBe(ORG);
     expect(notificationOrg(row, false)).toBeNull(); // no member: nothing to switch to
     const failedTask = notification('n1', { kind: 'task.failed', detail: {}, target: { kind: 'org', org: ORG } });

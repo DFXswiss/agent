@@ -160,7 +160,7 @@ describe('notification center', () => {
           read_at: read,
           ref: 'skills::source_not_found',
           detail: { setting: null, error: 'source_not_found' },
-          // the hub's target: the settings section of the row's organization (agent_hub.notifications.view)
+          // the hub's target: the page "Organization skills" of the row's organization (agent_hub.notifications.view)
           target: { kind: 'org_skills', org: w.org },
         }),
       ],
@@ -168,11 +168,12 @@ describe('notification center', () => {
     }));
     const activate = vi.fn((org: string) => setActiveOrg(w.store, org));
     const rememberOrg = vi.fn();
-    const routes = [...ROUTES, { path: '/settings', element: <p data-testid="settings">settings</p> }];
+    const routes = [...ROUTES, { path: '/o/:org/skills', element: <p data-testid="skills">skills</p> }];
+    const skills = `/o/${w.org}/skills`;
     const { router } = mount(w, routes, '/notifications', 'en', undefined, undefined, { activate, rememberOrg });
     // another organization is active: the click makes the row's organization the active one first
     fireEvent.click(await screen.findByTestId('notifications.item'));
-    await waitFor(() => expect(router.state.location.pathname).toBe('/settings'));
+    await waitFor(() => expect(router.state.location.pathname).toBe(skills));
     expect(activate).toHaveBeenCalledWith(w.org);
     expect(rememberOrg).toHaveBeenCalledWith(w.org);
     expect(w.store.getState().session.activeOrg).toBe(w.org);
@@ -181,7 +182,7 @@ describe('notification center', () => {
     rememberOrg.mockClear();
     await act(() => router.navigate('/notifications'));
     fireEvent.click(await screen.findByTestId('notifications.item'));
-    await waitFor(() => expect(router.state.location.pathname).toBe('/settings'));
+    await waitFor(() => expect(router.state.location.pathname).toBe(skills));
     expect(activate).not.toHaveBeenCalled();
     expect(rememberOrg).not.toHaveBeenCalled();
   });

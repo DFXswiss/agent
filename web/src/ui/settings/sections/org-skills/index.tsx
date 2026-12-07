@@ -245,5 +245,6 @@ export const section: SettingsSection = {
   id: 'org-skills',
   order: 32,
   titleKey: 'settings.skills.title',
+  page: 'skills',
   Component: OrgSkillsSection,
 };

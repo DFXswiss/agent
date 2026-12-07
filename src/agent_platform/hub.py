@@ -4,7 +4,7 @@
   The hub does not sign answers to unsigned requests; what the tool takes from them is checked otherwise (the hub key
   is pinned from `/v1/config` at pairing; the pairing answer must name the pairing; an invitation package is
   authenticated by its code). In session mode (`agent_platform.relay`) there is no anonymous request:
-  `not_in_session`.
+  `not_in_session`. A lookup carries the proof of the code (`lookup_body`).
 - `AgentClient`: every other request, signed with `agent-request-v1` under the key ID `agent.<32 hex>` by the
   runner's signed client (`agent_runner.sync.http.HubClient`), whose answers must be signed by the pinned hub key; in
   session mode its transport is the guest's relay (`relay.RelayTransport`), the checks stay the same.
@@ -29,6 +29,7 @@ import httpx
 from agent_platform import relay
 from agent_platform.errors import PlatformError
 from agent_runner.crypto.ids import is_uuid7
+from agent_runner.crypto.invite import InviteSecrets, sign_lookup
 from agent_runner.crypto.keys import Identity
 from agent_runner.sync.codes import HUB_ERROR_CODES
 from agent_runner.sync.http import HubClient, HubRefusal, HubTransportError, encode_body
@@ -60,6 +61,12 @@ def refused(
     error = PlatformError("hub_refused", hub_error=code, status=status, **extra)
     error.detail = dict(found)
     return error
+
+
+def lookup_body(secrets: InviteSecrets) -> dict[str, str]:
+    """The body of `POST /v1/invites/lookup`: the code's `invite_id` and its proof `lookup_sig` (an org invitation is
+    answered only with it, 03-api.md section 4.1)."""
+    return {"invite_id": secrets.invite_id, "lookup_sig": sign_lookup(secrets)}
 
 
 def anon_request(origin: str, method: str, path: str, body: object | None = None) -> dict[str, Any]:

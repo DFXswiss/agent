@@ -127,7 +127,7 @@ export function peopleChange(row: Pick<NotificationRow, 'detail'>): 'joined' | '
 export const REPLY_KIND = 'task.reply';
 
 /** The organization's skill source could not be used for a session start (ADR-433 section 5); the hub's detail is
- *  `{setting, error}` and its target `org_skills` (the settings section of that organization). */
+ *  `{setting, error}` and its target `org_skills` (the page "Organization skills" of that organization). */
 export const SKILLS_KIND = 'skills.failed';
 
 /** The reasons of an `operator.request` (ADR-079 section 4). */
@@ -227,9 +227,9 @@ export function notificationMessage(row: NotificationRow, names: Names, fallback
 }
 
 /**
- * The organization a click makes active before it navigates, or null: the hub's target `org_skills` is the section
- * "Organization skills" of the settings, which shows the active organization, so it names the organization to make
- * active first (ADR-433 section 6) - for an admin of several, never another organization's source.
+ * The organization a click makes active before it navigates, or null: the hub's target `org_skills` is the page
+ * "Organization skills" (`/o/:org/skills`), whose section shows the active organization, so it names the organization
+ * to make active first (ADR-433 section 6) - for an admin of several, never another organization's source.
  */
 export function notificationOrg(row: NotificationRow, member = true): string | null {
   return row.target.kind === 'org_skills' && member ? (row.target.org ?? null) : null;
@@ -250,9 +250,10 @@ export function notificationTarget(row: NotificationRow, member = true): string 
       // one click opens the subscription's login (and with it a new check for humans) on "My subscriptions"
       return target.subscription === undefined ? '/subscriptions' : `/subscriptions?login=${id('subscription')}`;
     case 'settings':
-    case 'org_skills':
-      // the skill source is set in the section "Organization skills" of the settings (ADR-433 section 6)
       return '/settings';
+    case 'org_skills':
+      // the skill source is set on the page "Organization skills" of that organization (ADR-433 section 6, ADR-642)
+      return `/o/${id('org')}/skills`;
     case 'board':
       return boardPath({ level: target.level!, org: target.org!, wg: target.wg ?? null, task: target.task ?? null });
     case 'task':

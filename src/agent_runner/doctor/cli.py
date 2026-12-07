@@ -99,11 +99,14 @@ seconds, the RAM (MiB) and the disk (GiB) work VMs and their pool hold (ADR-059 
 ADMISSION = (
     "SELECT kind, (CASE kind WHEN 'session' THEN (SELECT count(*) FROM runner.vm WHERE state = ANY(%s))"
     " WHEN 'work' THEN (SELECT count(*) FROM runner.workvm WHERE state = ANY(%s)) ELSE 0 END),"
-    " (SELECT count(*) FROM runner.workvm_wait w WHERE w.kind = k.kind AND (w.until IS NULL OR w.until > now()))"
+    " (SELECT count(*) FROM runner.workvm_wait w WHERE w.kind = k.kind AND (w.until IS NULL OR w.until > now())),"
+    " (SELECT COALESCE(EXTRACT(EPOCH FROM now() - min(w.since))::int, 0) FROM runner.workvm_wait w"
+    " WHERE w.kind = k.kind AND (w.until IS NULL OR w.until > now()))"
     " FROM unnest(%s::text[]) AS k(kind)"
 )
 """Per kind of the device's admission (05-runner.md section 3.8): the active instances (workgroup VMs that hold a slot,
-work VMs that are not stopped; CI is not built) and the waiting requests (the mirror `runner.workvm_wait`)."""
+work VMs that are not stopped; CI is not built), the waiting requests and the longest wait in seconds (the mirror
+`runner.workvm_wait`; Release 44: the reason and its numbers are in the runner log, `runner.workvm admission_wait`)."""
 ACTIVE_VM_STATES = ["assigning", "running", "stopping"]
 ACTIVE_WORKVM_STATES = ["starting", "running", "stopping", "deleting"]
 
@@ -163,7 +166,7 @@ def _rows(dsn: str | None, lima: Path) -> dict[str, Any]:
         "vms": vms,
         "sessions": sessions,
         "workvm": tuple(int(value) for value in slots),
-        "kinds": [(str(kind), int(active), int(waiting)) for kind, active, waiting in kinds],
+        "kinds": [(str(kind), int(active), int(waiting), int(waited)) for kind, active, waiting, waited in kinds],
         "goldens": goldens,
     }
 
@@ -253,8 +256,8 @@ def cmd_status(_args: argparse.Namespace, ctx: Any) -> int:
     if found["workvm"] is not None:
         workgroup = sum(capacity_module.vm_footprint_mib(memory) for state, memory in slots if state in held)
         _workvm_fact(out, config, found["workvm"], physical, workgroup)
-    for kind, active, waiting in found["kinds"]:  # fewest active first (05-runner.md section 3.8)
-        out.fact("status.admission", {"kind": kind, "active": active, "waiting": waiting})
+    for kind, active, waiting, waited in found["kinds"]:  # fewest active first (05-runner.md section 3.8)
+        out.fact("status.admission", {"kind": kind, "active": active, "waiting": waiting, "waited_s": waited})
     return EXIT_OK
 
 
@@ -360,12 +363,17 @@ def own_work_tag(config: Config) -> str | None:
     return workvm_image.own_tag(config.workvm_template or workvm_service.default_template())
 
 
-def daemon_path(config: Config, ctx: Any) -> str:
-    """The `PATH` the daemon (and so the login) searches: the one of the installed plist, else the caller's."""
+def daemon_env(config: Config, ctx: Any) -> dict[str, str]:
+    """The environment of the installed LaunchDaemon plist (its text values; empty without a plist)."""
     plist = service.read_plist(service.plist_path(config, ctx.host))
     env = plist.get("EnvironmentVariables") if plist is not None else None
-    found = env.get("PATH") if isinstance(env, dict) else None
-    return found if isinstance(found, str) else str(ctx.host.env.get("PATH", ""))
+    return {str(key): value for key, value in env.items() if isinstance(value, str)} if isinstance(env, dict) else {}
+
+
+def daemon_path(config: Config, ctx: Any) -> str:
+    """The `PATH` the daemon (and so the login) searches: the one of the installed plist, else the caller's."""
+    found = daemon_env(config, ctx).get("PATH")
+    return found if found is not None else str(ctx.host.env.get("PATH", ""))
 
 
 def cmd_doctor(args: argparse.Namespace, ctx: Any) -> int:
@@ -396,6 +404,13 @@ def cmd_doctor(args: argparse.Namespace, ctx: Any) -> int:
         checks.check_golden_disk(facts),
         checks.check_landlock(facts, config.home / "golden"),
         checks.check_login_cli(config, daemon_path(config, ctx), options.login_timeout),
+        checks.check_hardware_only(
+            {**ctx.host.env, **daemon_env(config, ctx)},
+            daemon_path(config, ctx),
+            config.home,
+            facts,
+            options.login_extra,
+        ),
         *checks.check_hub(config, identity, options),
         checks.check_textfile(config.textfile_dir),
         checks.check_operator_subscriptions(config),

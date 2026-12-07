@@ -325,14 +325,15 @@ class Starter:
         session stays `agent_starting` (the hub's start states only go forward); a VM of the workgroup other than the
         old one is booked for it (`avoid`) - from then on the journal of the old VM no longer speaks for it -, the
         guest session on the old VM is stopped, and steps 2-4 run on the new VM; the next transition from the journal
-        names the new VM. False (logged `start_restart_failed`) when that is not possible: a subagent (its first
-        instruction comes from the request that started it, `subagents.controller.amend`, which a second start no
-        longer has), a session of a test workgroup (its VM is its task's own), no other VM, or a failed step. A step
-        that fails for a reason a new attempt cannot help (`FINAL_REASONS`: the organization's skill source, ADR-433
-        section 5) raises its `StartFailed`, so the caller ends the session with that reason instead of a retry."""
+        names the new VM. A new subagent is set up again the same way: it has its own empty workspace and may run on
+        another VM than its parent (ADR-364 addendum 1; its request is completed by the subagent area as at its start).
+        False (logged `start_restart_failed`) when that is not possible: a session of a test workgroup (its VM is its
+        task's own), no other VM, or a failed step. A step that fails for a reason a new attempt cannot help
+        (`FINAL_REASONS`: the organization's skill source, ADR-433 section 5) raises its `StartFailed`, so the caller
+        ends the session with that reason instead of a retry."""
         env = self.env
         sid, old = session.id, session.vm_id
-        if old is None or session.depth > 0 or vm_choice(desired):
+        if old is None or vm_choice(desired) or await self._dedicated(old):
             env.line(f"start_restart_failed session_id={sid} code=not_movable")
             return False
         try:
@@ -354,6 +355,10 @@ class Starter:
             env.line(f"start_restart_failed session_id={sid} code={exc.reason}")
             if exc.reason in FINAL_REASONS:
                 raise
+            return False
+        except RunnerError as exc:
+            # a request amender refused (e.g. a child the subagent area no longer knows: `subagent_not_requested`)
+            env.line(f"start_restart_failed session_id={sid} code={exc.code}")
             return False
         env.line(f"start_restarted session_id={sid} from_vm={old} vm_id={row.id}")
         return True
@@ -378,6 +383,12 @@ class Starter:
         except RunnerError:
             # token file or instance directory gone: the VM cannot be reached
             raise StartFailed("guest_unreachable") from None
+
+    async def _dedicated(self, vm_id: str) -> bool:
+        """The VM was made for one task of a test workgroup (ADR-112): its sessions never move to a shared VM - also a
+        child the hub does not list yet, whose `Desired` names no `vm_dedicated` (review of ADR-364 addendum 1)."""
+        row = await vm_records.get(self.env.db, vm_id)
+        return row is not None and row.dedicated_task_id is not None
 
     async def _origin_vm(self, desired: Desired) -> str | None:
         """The VM of the session this one continues: the parent of a subagent, else the `resume_from` session."""

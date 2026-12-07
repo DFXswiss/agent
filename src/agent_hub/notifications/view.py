@@ -27,9 +27,9 @@ values and split nothing themselves.
 `detail` is null when the row's `ref` does not have the form of its kind (a row written by an older hub). `target` is
 `{kind, ...}` with the IDs the route needs: `subscriptions` (`subscription` when known: its login), `settings` (every
 other account-level row), `board` (`level`, `org`, `wg`, `task` as the level has them), `task` (`org`, `task`), `org`,
-`members`, `devices`, `workgroups` (`org`), `workgroup_settings` (`org`, `wg`) and `org_skills` (`org`: the section
-"Organization skills" of the settings, which shows the active organization, so the client makes `org` the active one
-first, ADR-433 section 6). Only the viewer's own check stays in
+`members`, `devices`, `workgroups` (`org`), `workgroup_settings` (`org`, `wg`) and `org_skills` (`org`: the page
+"Organization skills" of that organization, whose section shows the active organization, so the client makes `org` the
+active one first, ADR-433 section 6). Only the viewer's own check stays in
 the client: a support person who is no member of the row's organization opens the support area instead (the client
 verifies membership from the signed log, which the hub does not take over).
 """
@@ -245,7 +245,7 @@ ORG_PAGES = {
     "invite.accepted": "members",
     "rotation.required": "members",
     "device.needed": "devices",
-    # the source is set in the section "Organization skills" of the settings, of this organization (ADR-433)
+    # the source is set on the page "Organization skills" of this organization (ADR-433, ADR-642)
     "skills.failed": "org_skills",
 }
 """Kinds that open a page of the organization; every other kind opens the org's home (`org`)."""

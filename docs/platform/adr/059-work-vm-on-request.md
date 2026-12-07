@@ -128,7 +128,8 @@ resources, not by a fixed number (points 7-9):
    (ADR-075 addendum 2: an older `runner.env` that sets them starts, the values are ignored and named once). A device
    admits a new work, browser or test run VM as long as its free resources last - RAM above the host's base need
    (4 GiB, each VM with its host share, ADR-075 addendum 4) that the workgroup VMs and the work VMs leave, the host's
-   1-minute load leaving about 1-2 cores free (or `CPU_LOAD_MAX_PERCENT`), the disk quota `WORKVM_DISK_QUOTA_GIB` - and its turn has come (point 8). Short of any of them
+   1-minute load leaving about 1-2 cores free (or `CPU_LOAD_MAX_PERCENT`; *changed by Release 44, HOT-50: the cores
+   really idle above the host's reserve and 1 core for a session's start, 05-runner.md §3.8*), the disk quota `WORKVM_DISK_QUOTA_GIB` - and its turn has come (point 8). Short of any of them
    the request waits in the queue as before. The slot accounts stay - they are the isolation boundary of the host
    filter (one account, one pinned SSH port per VM) - but their number follows the RAM: as many as the RAM above the
    reserve could ever hold standard work VMs (at most 100, the accounts' port range), so they never limit before the

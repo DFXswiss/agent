@@ -1,7 +1,7 @@
 # ORG-SKILLS – contract changes
 
 ADR-027 section 3 (additive: every message that was valid stays valid). Decision: ADR-433 (organization skill sets,
-rule E-62). This record replaces the placeholder that #422 left on `develop`.
+rule E-63). This record replaces the placeholder that #422 left on `develop`.
 
 ## Common (`common.json`)
 - `event_kind` and the header kinds add `settings.skills`.
@@ -43,7 +43,7 @@ rule E-62). This record replaces the placeholder that #422 left on `develop`.
   `outbox/objects.json` `body_audit` inlines it.
 - `api/objects.json` `$defs/notification_kind` adds `skills.failed` (`ref` = `skills:<setting or empty>:<error>`);
   `$defs/notification_detail` adds its variant `{setting, error}` (`setting` the `settings.skills` event or null); the
-  target kind `org_skills` `{org}` (`$defs/notification_target`) leads to the settings section "Organization skills"
+  target kind `org_skills` `{org}` (`$defs/notification_target`) leads to the page "Organization skills" (`/o/:org/skills`)
   after the client makes that organization active (rule E-58: the hub serves detail and target,
   `agent_hub.notifications.view`); the shared fixture `notifications-list.response/valid/every-kind.json` has a
   `skills.failed` row.
@@ -52,6 +52,6 @@ rule E-62). This record replaces the placeholder that #422 left on `develop`.
 
 Producers and consumers: the web client and the agent tool write `settings.skills`; the runner keeps it (runner
 migration `0072_skill_settings`), writes the `skills` status and the audit row, and fails a start with
-`skills_unavailable`; the hub stores the audit row, notifies the admins (hub migration `0084_skill_sets` widens the
+`skills_unavailable`; the hub stores the audit row, notifies the admins (hub migration `0085_skill_sets` widens the
 notification kinds), serves the notification's detail and target and derives the attention record. An older hub refuses the new audit action and failure reason,
 so the roll-out is hub first, then the runners and the goldens (guest change `ADR-433-skills`).
