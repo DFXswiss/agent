@@ -446,8 +446,9 @@ Findings of the second independent review and of the gate run of the package's c
 ## 15. GitHub identities of develop (KOR-47)
 
 - **Bounds.** `GET /v1/me/github-identities` and `GET /v1/device/github-identities` are `structural`: every GitHub
-  account is connected by an explicit sign-in at GitHub (an own one by the user, a company one by an admin of the org
-  on one of its devices), an administrative set like the paired agents; the device list must stay complete, since the
+  account is connected explicitly (an own one by the user with a sign-in at GitHub; a company one by an admin of the
+  org: its GitHub App registered with the agent tool from the App's ID and key, ADR-681, or the operator's account on
+  one of its devices), an administrative set like the paired agents; the device list must stay complete, since the
   device needs every account of the owner. The two reads of one record are one object.
 - **Lists.** The own accounts (settings), the company accounts (`/o/:org/github`) and the native `<option>`s of the
   task choice and the workgroup default stay plain lists for the same reason (allowed in `list-markup.test.ts`).
@@ -499,6 +500,9 @@ develop's pull-request views came after the gate's registries and failed them, a
 - **Data set.** `pr_links` (1 000): the founder links pull requests through the hub's own `link_by_user` with sealed
   bodies, 3 of 4 to the big task – the workgroup's view and the task's tab both exceed one hub page (100) and the
   window (200); the situation view's `ensureLinks` reads them in 5 of its 10 pages.
+- **Data set.** `task_links` (1 000, ADR-455 section 4): the big task "relates to" 1 000 other tasks – the hub's bound
+  per task –, rows without content inserted directly; the task page's links (`list:task.links`, measured with
+  `tab:details`) exceed the window (200), and only the shown links read their other task.
 - **Registries.** View types `pulls` and `task.pulls` (ui-views contract, web and hub copies), the two SPA routes
   of the hub, the bound `paged` of `GET /v1/workgroups/{wg}/pr-links`. KOR-48 adds no device event kind. The newest-first event pages are those of develop (KOR-44, `backwards`, `next_after` kept), with
 this package's index order (one kind is an equality) on top.

@@ -94,22 +94,21 @@ describe('groups', () => {
     expect(t.client.calls).toHaveLength(2);
   });
 
-  it('load a narrowed group apart from the whole category, with the owners of its tasks', async () => {
+  it('load a narrowed group apart from the whole category, by the person the hub says a record waits for', async () => {
     const t = await taskWorld();
     const mine = { owner: t.me.id, after: null };
     let fail = false;
     t.client.on(`GET /v1/orgs/${t.org}/attention`, (_body, target) => {
       if (fail) throw new HubError('forbidden', 403);
       return target.includes('before=')
-        ? { items: [item(t, 'c', { since: at(3) })], next_before: null }
-        : { items: [item(t, 'a', { since: at(1) })], next_before: 'cursor' };
+        ? { items: [item(t, 'c', { since: at(3), waits_for: t.me.id })], next_before: null }
+        : { items: [item(t, 'a', { since: at(1), waits_for: t.me.id })], next_before: 'cursor' };
     });
     expect(await loadGroup(t.context, t.org, 'needs_decision', false, false, mine)).toBe(1);
     expect(t.client.calls.at(-1)!.target).toContain('mine=1');
     const narrowed = () => attentionGroup(t.store.getState().attention, t.org, 'needs_decision', mine);
     expect(narrowed()).toMatchObject({ ids: ['a'], nextBefore: 'cursor', status: 'ready' });
     expect(group(t).status).toBe('idle');
-    expect(t.store.getState().attention.owners.a).toBe(t.me.id);
     expect(await loadGroupMore(t.context, t.org, 'needs_decision', mine)).toBe(1);
     expect(narrowed().ids).toEqual(['a', 'c']);
     fail = true;

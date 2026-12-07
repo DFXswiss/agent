@@ -1,15 +1,19 @@
-// U-WEB-core-subscriptions (ADR-091 section 3d): the preview of the next 7 days – the page's own total (`sections`)
-// evaluated at the resets of the counted windows and the releases ahead, as steps, with the milestones 50 %, 75 % and
-// 100 % free, and the course of the chart continued by it. Invented subscriptions and times only.
+// U-WEB-core-subscriptions (ADR-091 section 3d): the preview – the page's own total (`sections`) evaluated at the
+// resets of the counted windows and the releases ahead, as steps, over the next 7 days with the milestones 50 %, 75 %
+// and 100 % free, or as long as the range of the chart with "now" in the middle of its axis, and the course of the
+// chart continued by it. Invented subscriptions and times only.
 import { describe, expect, it } from 'vitest';
 import { lineTotals } from '../../../src/core/subscriptions/history';
 import {
+  centred,
   changes,
+  leadRange,
   MARKS,
   milestones,
   preview,
   PREVIEW_MS,
   releasedAt,
+  withoutLead,
   withPreview,
 } from '../../../src/core/subscriptions/preview';
 import {
@@ -208,6 +212,90 @@ describe('the preview of the lines', () => {
       { mark: 75, at: T + 3 * D },
       { mark: 100, at: T + 5 * D },
     ]);
+  });
+});
+
+describe('the preview as long as the range of the chart', () => {
+  // the rows of the preview: A and B as above, and one only to look at whose week resets after 10 days (beyond the 7
+  // days): 40 % until then
+  const later = row('later', [win('five_hour', 0, T + H), win('seven_day', 60, T + 10 * D)], usable, look);
+  const ranges = [
+    { name: '5 h', length: 5 * H },
+    { name: '24 h', length: D },
+    { name: '30 days', length: 30 * D },
+  ];
+
+  it.each(ranges)('ends exactly at now + $name, with "now" in the middle of the axis', ({ length }) => {
+    const found = preview([A, B, later], [WORK], T, length);
+    expect(found.from).toBe(T);
+    expect(found.to).toBe(T + length);
+    expect(found.x[0]).toBe(T);
+    expect(found.x.at(-1)).toBe(T + length);
+    // every point in [now, now + length], none beyond it
+    expect(found.x.every((at) => at >= T && at <= T + length)).toBe(true);
+    expect(centred(found)).toEqual([(T - length) / 1000, (T + length) / 1000]);
+    const [start, end] = centred(found);
+    expect(T / 1000 - start).toBe(end - T / 1000);
+  });
+
+  it('steps only at the resets and releases within the range, also beyond 7 days', () => {
+    // 5 hours: the release of B (T+1h) and the reset of A's 5 hours (T+2h); nothing later
+    expect(changes([A, B, later], T, 5 * H)).toEqual([T + H, T + 2 * H]);
+    expect(preview([A, B, later], [WORK], T, 5 * H).x).toEqual([T, T + H, T + 2 * H, T + 5 * H]);
+    // 24 hours: the same steps, the end a day later
+    expect(preview([A, B, later], [WORK], T, D).x).toEqual([T, T + H, T + 2 * H, T + D]);
+    // 30 days: the curve goes on past the 7 days, to the reset of the week after 10 days
+    const month = preview([A, B, later], [WORK, VIEW], T, 30 * D);
+    expect(month.x).toEqual([T, T + H, T + 2 * H, T + 3 * D, T + 5 * D, T + 10 * D, T + 30 * D]);
+    expect(month.lines.get(WORK)).toEqual([10, 50, 65, 90, 100, 100, 100]);
+    expect(month.lines.get(VIEW)).toEqual([40, 40, 40, 40, 40, 100, 100]);
+    // the default length is the 7 days of the milestones
+    expect(preview([A, B, later], [WORK], T).to).toBe(T + PREVIEW_MS);
+  });
+
+  it('keeps the course in the left half and the step that holds its left end', () => {
+    const found = preview([A, B], [WORK], T, 5 * H);
+    const step = 300;
+    // from 6 hours before now, the left end in the middle of a step (2.5 minutes after its start)
+    const first = (T - 6 * H) / 1000 + 150;
+    const chart = {
+      x: Array.from({ length: 72 }, (_, index) => first + index * step),
+      series: [{ metric: WORK, values: Array.from({ length: 72 }, (_, index) => index) }],
+    };
+    const both = withPreview(chart, found);
+    const [start, end] = centred(found);
+    expect(start).toBe((T - 5 * H) / 1000);
+    // the step that holds the left end comes first (drawn from there, cut at the end), the older ones are left out
+    expect(both.x[0]).toBe(start - 150);
+    expect(both.series[0]!.values[0]).toBe(11);
+    expect(both.x[1]).toBe(start + 150);
+    expect(both.x.at(-1)).toBe(end);
+    expect(both.x.filter((x) => x < T / 1000)).toHaveLength(61);
+    expect(both.series[0]!.values).toHaveLength(both.x.length);
+    // a course that starts inside the left half has no such step
+    const late = { x: chart.x.slice(20), series: [{ metric: WORK, values: chart.series[0]!.values.slice(20) }] };
+    expect(withPreview(late, found).x[0]).toBe(late.x[0]);
+    // a step that starts exactly at the left end holds it: it comes first, once, and the step before it is left out
+    const exact = {
+      x: Array.from({ length: 72 }, (_, index) => (T - 6 * H) / 1000 + index * step),
+      series: [{ metric: WORK, values: Array.from({ length: 72 }, (_, index) => index) }],
+    };
+    const aligned = withPreview(exact, found);
+    expect(aligned.x[0]).toBe(start);
+    expect(aligned.series[0]!.values[0]).toBe(12);
+    expect(aligned.x.filter((x) => x === start)).toHaveLength(1);
+    expect(aligned.x.filter((x) => x < T / 1000)).toHaveLength(60);
+  });
+
+  it('reads one step more than the range and drops it again without a preview', () => {
+    expect(leadRange({ id: '5h', seconds: 18_000, step: 300, rollup: true })).toEqual({
+      id: '5h',
+      seconds: 18_300,
+      step: 300,
+      rollup: true,
+    });
+    const chart = { x: [1, 2, 3], series: [{ metric: WORK, values: [null, 20, 30] }] };
+    expect(withoutLead(chart)).toEqual({ x: [2, 3], series: [{ metric: WORK, values: [20, 30] }] });
   });
 });
 

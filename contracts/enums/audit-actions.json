@@ -410,6 +410,10 @@
       "group": "session"
     },
     {
+      "action": "session.pr_resealed",
+      "group": "session"
+    },
+    {
       "action": "pr.linked",
       "group": "pr"
     },
@@ -423,6 +427,10 @@
     },
     {
       "action": "pr.unlinked",
+      "group": "pr"
+    },
+    {
+      "action": "pr.involved",
       "group": "pr"
     },
     {
@@ -822,6 +830,10 @@
       "group": "read"
     },
     {
+      "action": "read.device.pr_link",
+      "group": "read"
+    },
+    {
       "action": "read.device.attachment.chunk",
       "group": "read"
     },
@@ -847,6 +859,10 @@
     },
     {
       "action": "read.workgroup.pr_link",
+      "group": "read"
+    },
+    {
+      "action": "read.workgroup.pr_involvement",
       "group": "read"
     },
     {
@@ -1004,6 +1020,18 @@
     {
       "action": "task.fields",
       "group": "task"
+    },
+    {
+      "action": "task.link",
+      "group": "task"
+    },
+    {
+      "action": "task.unlink",
+      "group": "task"
+    },
+    {
+      "action": "read.task.links",
+      "group": "read"
     },
     {
       "action": "read.me.github_identities",

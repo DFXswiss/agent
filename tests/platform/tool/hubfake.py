@@ -30,7 +30,8 @@ from urllib.parse import parse_qs, urlsplit
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from agent_cli.keys import request_text, response_text
-from agent_hub.attention.derive import OVERVIEW, overview_of
+from agent_hub.attention.derive import OVERVIEW, overview_of, served
+from agent_hub.requests import purposes
 from agent_platform.batch import build_batch, make_wrap
 from agent_runner.crypto import agent as agent_crypto
 from agent_runner.crypto import enroll
@@ -523,7 +524,7 @@ class HubFake:
             ("GET", r"/v1/me/credentials", self.r_credentials),
             ("GET", r"/v1/me/credentials/(?P<kind>[a-z_]+)", self.r_credential_get),
             ("PUT", r"/v1/me/credentials/(?P<kind>[a-z_]+)", self.r_credential_put),
-            ("GET", r"/v1/me/devices", self.r_devices),
+            ("GET", r"/v1/me/devices", self.r_devices_chosen),
             ("GET", r"/v1/wraps", self.r_wraps),
             ("POST", r"/v1/wraps", self.r_wraps_post),
             ("POST", r"/v1/orgs", self.r_org_create),
@@ -698,6 +699,33 @@ class HubFake:
 
     def r_devices(self, request: Request, body: Any) -> tuple[int, Any]:
         return 200, {"devices": self.devices.get(cast(str, request.user), [])}
+
+    def r_devices_chosen(self, request: Request, body: Any) -> tuple[int, Any]:
+        """`GET /v1/me/devices` as the hub answers it: the rows of `r_devices` (which the fakes replace) with `can`, and
+        for the query `purpose` in the order and with the `preferred` device of the hub's own rule
+        (`agent_hub.requests.purposes`); the device of a task's main session from `tasks`."""
+        status, answer = self.r_devices(request, body)
+        if status != 200:
+            return status, answer
+        rows = [
+            {**row, "can": row.get("can", purposes.can(row.get("features") or []))} if isinstance(row, dict) else row
+            for row in answer["devices"]
+        ]
+        purpose = request.query.get("purpose")
+        if purpose is None:
+            return 200, {**answer, "devices": rows}
+        task = request.query.get("task")
+        first = None
+        if task is not None:
+            found = self.tasks.get(task)
+            if found is None:
+                return 404, {"error": "not_found"}
+            main = found["task"].get("main_session_id")
+            sessions = [item["session"] for item in found.get("sessions", []) if isinstance(item, dict)]
+            first = next((item.get("device_id") for item in sessions if item.get("session_id") == main), None)
+        query = request.query
+        ordered, preferred = purposes.choose(rows, purpose, org=query.get("org"), wg=query.get("wg"), first=first)
+        return 200, {**answer, "devices": ordered, "preferred": preferred}
 
     def r_wraps(self, request: Request, body: Any) -> tuple[int, Any]:
         return 200, {"wraps": [wrap for wrap in self.wraps if wrap["recipient_id"] == request.user]}
@@ -976,9 +1004,18 @@ class HubFake:
 
     # --- the situation view (the shapes of 03-api.md section 4.6 and agent_hub's attention endpoints) ---
 
+    def served(self, task: Json, row: Json) -> Json:
+        """A stored record as the hub serves it: with what `agent_hub.attention.store.attention_json` derives on every
+        read (the hub's own `served`, so the double never drifts from it)."""
+        pinned = isinstance(task.get("placement"), dict)
+        derived = served(
+            row["category"], row["reason"], owner=task["owner_id"], ref_id=row.get("ref_id"), pinned=pinned
+        )
+        return {**row, **derived}
+
     def _attention_rows(self, request: Request, org: str) -> list[tuple[Json, Json]]:
         rows = [(self.tasks[task]["task"], row) for task, row in self.attention.items() if task in self.tasks]
-        return [(task, row) for task, row in rows if task["org_id"] == org]
+        return [(task, self.served(task, row)) for task, row in rows if task["org_id"] == org]
 
     def r_attention(self, request: Request, body: Any, org: str) -> tuple[int, Any]:
         if self._member(request, org) is None:
@@ -988,14 +1025,14 @@ class HubFake:
             if overview not in OVERVIEW or category is not None:
                 return 400, {"error": "invalid"}
             found = self._attention_rows(request, org)
-            rows = [(t, a) for t, a in found if overview_of(a["category"], a["reason"]) == overview]
+            rows = [(t, a) for t, a in found if a["overview"] == overview]
             category = OVERVIEW[overview][0]
         elif category not in ("needs_decision", "blocked", "working", "done"):
             return 400, {"error": "invalid"}
         else:
             rows = [(t, a) for t, a in self._attention_rows(request, org) if a["category"] == category]
         if request.query.get("mine") == "1":
-            rows = [(t, a) for t, a in rows if t["owner_id"] == request.user]
+            rows = [(t, a) for t, a in rows if a["waits_for"] == request.user]
         ascending = category == "needs_decision"
         rows.sort(key=lambda pair: (pair[1]["since"], pair[1]["task_id"]), reverse=not ascending)
         before = request.query.get("before")

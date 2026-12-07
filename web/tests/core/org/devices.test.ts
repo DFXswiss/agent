@@ -28,8 +28,7 @@ import {
   loadCandidates,
   listedRows,
   loadOrgDevices,
-  lowReasons,
-  memoryShort,
+  memoryFigures,
   renameDevice,
   selectDeviceLabels,
   sessionsPerVm,
@@ -38,6 +37,7 @@ import {
   unpairPlan,
   WHOLE_ORG,
 } from '../../../src/core/org/devices';
+import { capacityReasons, hostShort, isCapacityReasons } from '../../../src/core/org/capacity';
 import { createStore } from '../../../src/core/store';
 import { putEvents } from '../../../src/core/store/slices/events';
 import { orgEntry, setPlatform } from '../../../src/core/store/slices/orgs';
@@ -218,16 +218,7 @@ describe('labels, the command and capacity', () => {
       boundPct: 94,
       short: true,
     });
-    expect(lowReasons({ ...busy, cpus: undefined } as unknown as Capacity)).toEqual(['cpu']);
     expect(cpuLoad(CAPACITY)).toBeNull();
-    expect(memoryShort(busy)).toBe(false);
-    expect(lowReasons(busy)).toEqual(['cpu']);
-    // the tenth of the RAM above the reserve in exact integers: 49 971.2 MiB
-    expect(memoryShort({ ...busy, memory_free_mib: 49_971 })).toBe(true);
-    expect(memoryShort({ ...busy, memory_free_mib: 49_972 })).toBe(false);
-    expect(memoryShort({ ...busy, vm_memory_budget_mib: 0, memory_free_mib: 0 })).toBe(true);
-    expect(lowReasons({ ...busy, memory_free_mib: 0 })).toEqual(['cpu', 'memory']);
-    expect(lowReasons({ ...busy, cpu_load_pct: 10, memory_free_mib: 0 })).toEqual(['memory']);
     // the cores stand in the CPU bar, so not in the details as well
     expect(capacityDetails(busy)).toEqual([]);
     expect(capacityDetails({ ...busy, cpu_load_pct: undefined } as unknown as Capacity)).toEqual([['cpus', 36]]);
@@ -241,9 +232,61 @@ describe('labels, the command and capacity', () => {
     ] as Capacity[]) {
       expect(cpuUse(capacity)).toBeNull();
     }
-    expect(memoryShort(CAPACITY)).toBeNull();
-    expect(memoryShort({ ...busy, memory_free_mib: -1 })).toBeNull();
-    expect(lowReasons(CAPACITY)).toEqual([]);
+  });
+
+  it('reads the memory figures beside the measured use and the reasons the hub names (CAPACITY-STATE)', () => {
+    const m6: Capacity = {
+      ...CAPACITY,
+      vm_memory_budget_mib: 28_672,
+      memory_free_mib: 11_818,
+      memory_measured_free_mib: 11_818,
+      memory_promised_mib: 16_800,
+      memory_promise_max_mib: 57_344,
+      memory_queued_mib: 16_384,
+      vms_queued: 2,
+    };
+    expect(memoryFigures(m6)).toEqual({
+      measuredFree: 11_818,
+      roomFree: null,
+      promised: { used: 16_800, max: 57_344, free: 11_818 },
+      queued: { vms: 2, memory: 16_384 },
+    });
+    // a runner before CAPACITY-STATE: its one free figure, nothing promised or queued
+    expect(memoryFigures({ ...CAPACITY, memory_free_mib: 0 })).toEqual({
+      measuredFree: null,
+      roomFree: 0,
+      promised: null,
+      queued: null,
+    });
+    // a figure missing or malformed leaves its group out
+    const { memory_queued_mib: _queued, memory_promised_mib: _promised, memory_free_mib: _free, ...bare } = m6;
+    expect(memoryFigures({ ...bare, memory_promised_mib: 16_800, memory_promise_max_mib: -1 })).toMatchObject({
+      promised: null,
+      queued: null,
+    });
+    expect(memoryFigures({ ...bare, memory_free_mib: 11_818, memory_queued_mib: 0, vms_queued: 1.5 })).toMatchObject({
+      promised: null,
+      queued: null,
+    });
+    expect(memoryFigures({ ...bare, memory_promised_mib: 16_800 })).toMatchObject({ promised: null, roomFree: null });
+    expect(memoryFigures(CAPACITY)).toEqual({ measuredFree: null, roomFree: null, promised: null, queued: null });
+    // the reasons the hub names, as they are: a newer hub's unknown reason is left out, no list is null
+    expect(capacityReasons(['queued'])).toEqual(['queued']);
+    expect(capacityReasons(['cpu', 'disk', 'memory', 3])).toEqual(['cpu', 'memory']);
+    expect(capacityReasons(undefined)).toBeNull();
+    expect(capacityReasons('memory')).toBeNull();
+    expect(isCapacityReasons(undefined)).toBe(true);
+    expect(isCapacityReasons(['promised'])).toBe(true);
+    expect(isCapacityReasons([1])).toBe(false);
+    expect(isCapacityReasons(null)).toBe(false);
+    // red while the host itself is short or no reason is named; amber for the promise and the queue alone
+    expect(hostShort(null)).toBe(true);
+    expect(hostShort([])).toBe(true);
+    expect(hostShort(['queued'])).toBe(false);
+    expect(hostShort(['promised'])).toBe(false);
+    expect(hostShort(['cpu', 'queued'])).toBe(true);
+    expect(hostShort(['memory', 'promised'])).toBe(true);
+    expect(hostShort(['slots'])).toBe(true);
   });
 });
 

@@ -1,7 +1,9 @@
 """U-RUN-model (KOR-75, ADR-103 section 1): towards a hub whose device state has `subscriptions.api >= 2` a `usage`
 item names the Claude subscription record that served the request (`model.served`): the owner's own primary record,
-the record of a shared pool entry `sub-<id>`, and nothing for a token file of the operator, for a session that was
-provisioned from the pool once, or for any other access; an older hub gets no `subscription_id`."""
+the record of a shared pool entry `sub-<id>` - also after the renewal dropped the binding (the label and access key
+the last resolution stored, ADR-103 section 5) -, and nothing for a token file of the operator, for a session without
+a stored label that was provisioned from the pool once, or for any other access; an older hub gets no
+`subscription_id`."""
 
 from __future__ import annotations
 
@@ -112,5 +114,55 @@ def test_the_subscription_of_a_session(store_dsn: str) -> None:
                     (ALICE, "claude_subscription", Jsonb(cached)),
                 )
                 assert await served.subscription(conn, _session()) == expected
+
+    run(store_dsn, body)
+
+
+async def _stored(conn: Any, session: LocalSession, label: str | None, key: str | None) -> None:
+    """The session's row with the label and access key its last resolution stored (`model.access._remember`)."""
+    await conn.execute(
+        "INSERT INTO runner.session (id, task_id, org_id, wg_id, vm_id, depth, state, created_at, model_label,"
+        " model_key) VALUES (%s, %s, %s, %s, NULL, 0, 'stopped', %s, %s, %s)",
+        (session.id, session.task_id, session.org_id, session.wg_id, session.created_at, label, key),
+    )
+
+
+def test_a_pool_session_whose_binding_was_dropped_still_names_its_subscription(store_dsn: str) -> None:
+    """The root cause of the missing rows (ADR-103 section 5): the renewal drops the binding of a session that is not
+    live (`model.operator.prune`) while the journal may still hand over its requests; only the origin was left, so
+    those requests named no subscription. The label and access key the last resolution stored name the entry."""
+
+    async def body(env: Env) -> None:
+        async with env.pool.connection() as conn:
+            for label, key, expected in (
+                ("operator", f"operator:sub-{RECORD}", RECORD),  # a shared subscription of the pool
+                ("operator", "operator:team", None),  # a token file of the operator: no record
+                ("operator", None, None),
+                ("api_key", None, None),  # the last resolution chose another access
+            ):
+                session = _session()
+                await _stored(conn, session, label, key)
+                await conn.execute("INSERT INTO runner.operator_origin (session_id) VALUES (%s)", (session.id,))
+                assert await served.subscription(conn, session) == expected, (label, key)
+            # the owner's own subscription: its record, also after a move away from the pool and back
+            await conn.execute(
+                "INSERT INTO runner.credential_cache (owner_id, kind, version, record) VALUES (%s, %s, 1, %s)",
+                (ALICE, "claude_subscription", Jsonb({"header": {"id": RECORD}})),
+            )
+            session = _session()
+            await _stored(conn, session, "subscription", f"own:{ALICE}")
+            await conn.execute("INSERT INTO runner.operator_origin (session_id) VALUES (%s)", (session.id,))
+            assert await served.subscription(conn, session) == RECORD
+            nobody = _session(owner=None)
+            await _stored(conn, nobody, "subscription", None)
+            assert await served.subscription(conn, nobody) is None
+            # a live binding still wins over the stored label (the renewal moved it in place)
+            bound = _session()
+            await _stored(conn, bound, "operator", "operator:team")
+            await conn.execute(
+                "INSERT INTO runner.operator_binding (session_id, file_name) VALUES (%s, %s)",
+                (bound.id, f"sub-{RECORD}"),
+            )
+            assert await served.subscription(conn, bound) == RECORD
 
     run(store_dsn, body)

@@ -12,7 +12,6 @@ import {
   connectProgress,
   credentialKey,
   githubWays,
-  offersSignIn,
   defaultWorkgroup,
   disconnectGithub,
   loadGithub,
@@ -305,15 +304,35 @@ describe('connectDevices', () => {
         item(t.device.id, true, ['0190f000-0000-7000-8000-00000000ffff']),
         item(t.device.id, false, [t.wg], '0190f000-0000-7000-8000-00000000eeee'),
         item(t.device.id, false, [t.wg]),
-        item('0190f000-0000-7000-8000-0000000000aa', true, [t.wg]),
+        item('0190f000-0000-7000-8000-0000000000aa', false, [t.wg]), // a device the verified logs do not know
       ],
     }));
     const found = await connectDevices(t.context);
+    // the hub's order (E-58), one choice per device, a device the verified logs do not know left out
     expect(found.devices).toEqual([
-      { device: t.device.id, kind: 'org', online: true, defaultWg: true, deviceFlow: true, oauthApp: false },
-      { device: other.id, kind: 'org', online: false, defaultWg: true, deviceFlow: true, oauthApp: false },
+      { device: t.device.id, kind: 'org', online: true, defaultWg: true, can: ['github_sign_in'] },
+      { device: other.id, kind: 'org', online: false, defaultWg: true, can: ['github_sign_in'] },
     ]);
     expect(found.preselected).toBe(t.device.id);
+    expect(t.client.of('GET /v1/me/devices').at(-1)!.target).toBe(`/v1/me/devices?purpose=request&wg=${t.wg}`);
+  });
+
+  it('preselects the device the hub prefers only when the verified logs confirm it', async () => {
+    const t = await world();
+    const row = { kind: 'org', org_id: t.org, wg_ids: [t.wg], online: true, last_seen_at: null, can: [] };
+    const unknown = '0190f000-0000-7000-8000-0000000000aa';
+    t.client.on('GET /v1/me/devices', () => ({
+      devices: [
+        { ...row, device_id: unknown },
+        { ...row, device_id: t.device.id },
+      ],
+      preferred: unknown,
+    }));
+    expect(await connectDevices(t.context, 'subscription_login')).toEqual({
+      devices: [{ device: t.device.id, kind: 'org', online: true, defaultWg: false, can: [] }],
+      preselected: null,
+    });
+    expect(t.client.of('GET /v1/me/devices').at(-1)!.target).toBe('/v1/me/devices?purpose=subscription_login');
   });
 
   it('orders equal devices by ID and has no preselection without an online device', async () => {
@@ -357,24 +376,6 @@ describe('connectDevices', () => {
     t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({ devices: [{ device_id: 'd' }] }));
     expect(await connectDevices(t.context)).toEqual({ devices: [], preselected: null });
     expect(t.client.of('GET /v1/me/devices')).toHaveLength(2);
-  });
-
-  it('offers only the devices of the organization of a company account, without an assignment', async () => {
-    const t = await world();
-    setProfile(t.store, meProfile(t));
-    const item = (org: string) => ({
-      device_id: t.device.id,
-      kind: 'org',
-      org_id: org,
-      wg_ids: [t.wg],
-      online: true,
-      last_seen_at: null,
-    });
-    t.client.on('GET /v1/me/devices', () => ({ devices: [item('0190f000-0000-7000-8000-00000000eeee')] }));
-    expect(await connectDevices(t.context, t.org)).toEqual({ devices: [], preselected: null });
-    expect(t.client.of('GET /v1/me/devices')).toHaveLength(1);
-    t.client.on('GET /v1/me/devices', () => ({ devices: [item(t.org)] }));
-    expect((await connectDevices(t.context, t.org)).preselected).toBe(t.device.id);
   });
 
   it('does not assign without a profile', async () => {
@@ -431,24 +432,19 @@ describe('startConnect and connectProgress', () => {
     });
   });
 
-  it('names the identity, the organization (also in plaintext) and the signing key (KOR-47)', async () => {
+  it('names the own identity and the signing key (KOR-47), never an organization (ADR-681)', async () => {
     const t = await world();
     t.client.on('POST /v1/device-requests', (body) => ({
       request_id: (body as { envelope: { header: { id: string } } }).envelope.header.id,
       state: 'pending',
     }));
     const id = '0190f000-0000-7000-8000-0000000000e1';
-    const prepared = await startConnect(t.context, t.device.id, undefined, {
-      orgId: t.org,
-      identityId: id,
-      signingKey: true,
-    });
+    const prepared = await startConnect(t.context, t.device.id, undefined, { identityId: id, signingKey: true });
     const opened = JSON.parse(
       fromUtf8(await openRequest(t.device.identity.kem, prepared.envelope, t.me.identity.sigPublic())),
     );
-    expect(opened).toEqual({ org_id: t.org, identity_id: id, signing_key: true });
-    expect(prepared.orgId).toBe(t.org);
-    expect(t.client.calls.at(-1)!.body).toEqual({ envelope: prepared.envelope, org_id: t.org });
+    expect(opened).toEqual({ identity_id: id, signing_key: true });
+    expect(t.client.calls.at(-1)!.body).toEqual({ envelope: prepared.envelope });
     const plain = await startConnect(t.context, t.device.id, undefined, { signingKey: false });
     expect(
       JSON.parse(fromUtf8(await openRequest(t.device.identity.kem, plain.envelope, t.me.identity.sigPublic()))),
@@ -527,15 +523,7 @@ describe('GitHub ways of the devices (KOR-65)', () => {
     ...(features === undefined ? {} : { features }),
   });
 
-  it('knows which device runs a sign-in through GitHub', () => {
-    expect(offersSignIn(item('a'))).toBe(true); // an older hub or runner: as before
-    expect(offersSignIn(item('a', ['log.admit']))).toBe(true);
-    expect(offersSignIn(item('a', ['github.ways']))).toBe(false);
-    expect(offersSignIn(item('a', ['github.ways', 'github.device_flow']))).toBe(true);
-    expect(offersSignIn(item('a', ['github.ways', 'github.operator']))).toBe(true);
-  });
-
-  it('offers the sign-in when any device runs it, and does not know without a device', async () => {
+  it('offers the sign-in when any device runs it (`can` of the hub), and does not know without a device', async () => {
     const t = await world();
     const lists = [
       { devices: [] },
@@ -550,21 +538,19 @@ describe('GitHub ways of the devices (KOR-65)', () => {
     await expect(githubWays(t.context)).rejects.toThrow();
   });
 
-  it('marks the choices that run a sign-in, also when only one item of a device announces it', async () => {
+  it('carries what each device can serve, as the hub computes it', async () => {
     const t = await world();
     const device = (features: string[]) => ({ ...item(t.device.id, features), org_id: t.org, wg_ids: [t.wg] });
     t.client.on('GET /v1/me/devices', () => ({
-      devices: [device(['github.ways', 'github.device_flow']), { ...device(['github.ways']), org_id: 'x' }],
+      devices: [device(['github.ways', 'github.device_flow', 'github.oauth_app'])],
     }));
-    expect((await connectDevices(t.context)).devices.map((d) => d.deviceFlow)).toEqual([true]);
-    t.client.on('GET /v1/me/devices', () => ({
-      devices: [
-        device(['github.ways', 'github.device_flow', 'github.oauth_app']),
-        { ...device(['github.ways']), org_id: 'x' },
-      ],
-    }));
-    expect((await connectDevices(t.context)).devices.map((d) => d.oauthApp)).toEqual([true]);
+    expect((await connectDevices(t.context, 'github_oauth_app')).devices.map((d) => d.can)).toEqual([
+      ['github_sign_in', 'github_oauth_app'],
+    ]);
     t.client.on('GET /v1/me/devices', () => ({ devices: [device(['github.ways'])] }));
-    expect((await connectDevices(t.context)).devices.map((d) => d.deviceFlow)).toEqual([false]);
+    expect(await connectDevices(t.context, 'github_sign_in')).toMatchObject({
+      devices: [{ device: t.device.id, can: [] }],
+      preselected: null,
+    });
   });
 });
