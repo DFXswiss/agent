@@ -1241,7 +1241,7 @@ class VmManager:
             if short is not None:
                 async with self.room_lock:
                     await self._give_room(short, wg_id, evict=evict)
-            await self.env.admission.started(SESSION, booked=True)
+            await self.env.admission.started(SESSION, booked=booked)
         except BaseException:
             self.reserved -= 1
             self.env.admission.unbook(booked)

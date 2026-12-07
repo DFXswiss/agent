@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from agent_runner import admission as admission_module
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink import cursor
 from agent_runner.vm import lifecycle, records
@@ -545,6 +546,34 @@ def test_a_cancelled_claim_gives_its_reservation_back(harness: Harness) -> None:
 
     # the boot core booked with the slot goes back with it (review 2 of c789f2e0)
     assert harness.run(body) == (0, [])
+
+
+def test_the_boot_core_counts_from_the_boot_also_after_a_long_give_back(harness: Harness) -> None:
+    """Review 1 of 733aaeb3: giving room back (a `limactl stop`, the wait for `room_lock`) can take longer than
+    `START_S`. The core booked at the claim counts while room is given back, and the boot books it anew, so it still
+    counts while the VM boots - exactly once."""
+    harness.add_golden()
+    harness.physical_mib = 32768 + 8400
+    harness.settings = settings(pool_size=0)
+    harness.other = Usage(vms=1, memory_mib=8192, yielding_vms=1, yielding_mib=8192)
+
+    async def body(manager: VmManager) -> list[Any]:
+        admission = manager.env.admission
+        clock, late = admission.clock, [0.0]
+        admission.clock = lambda: clock() + late[0]
+        reclaim = manager.env.reclaim
+        during: list[float] = []
+
+        async def slow(need_mib: int) -> int:
+            during.append(admission.starting())
+            late[0] = admission_module.START_S + 1  # the give-back outlasts the booking of the claim
+            return await reclaim(need_mib)
+
+        manager.env.reclaim = slow
+        await manager.ensure_vm(ORG, WG_A)
+        return [during, admission.starting(), len(admission.starts)]
+
+    assert harness.run(body) == [[admission_module.START_CORES], admission_module.START_CORES, 1]
 
 
 def test_a_workgroup_vm_nothing_gives_way_for_is_refused_after_the_look_outside_the_lock(harness: Harness) -> None:
