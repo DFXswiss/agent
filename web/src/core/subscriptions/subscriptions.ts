@@ -4,7 +4,7 @@
 // - `GET /v1/me/subscriptions`: every `claude_subscription` record of the user with its newest reading (windows,
 //   reading device, `unreadable`). Each record is fetched (`GET /v1/subscriptions/{id}`; again only when its listed
 //   version changed, `keptAnswers`) and opened here like every own
-//   record (owner, ID and kind of the header, author the user, the user's active agent or a device the verified logs
+//   record (owner, ID and kind of the header, author the user, any active agent of the user or a device the verified logs
 //   entitle to the user's `CK`, signature, `CK` of the record's epoch) for what only the owner may read: name, note,
 //   address, whether it holds a token ("not logged in" without one) and its use. A record that does not open still
 //   shows its reading (`unverifiable` with the code) but nothing the hub says about it: no state, no need – it is
@@ -15,6 +15,10 @@
 //   (`summary.ts`, `GET /v1/me/subscriptions/summary`, ADR-091 sections 3b-3d as of 2026-12-04): the browser brings what
 //   only it knows of the own records (which do not verify, which it could not load, the keys of their sealed names) and
 //   shows the figures as they are. A token file's row comes from its entry in that answer (`operatorRow`).
+// - `shared` of the same answer (ADR-703, `sharedRows`): every subscription of another owner the user's sessions may
+//   use (the operator's pool, an organization's share), never named by its owner, with the user's own use and tasks
+//   on it. The hub counts them in "DFX Workspace" like the own ones (the headline, "usable now"); the page lists
+//   them apart ("Used by your tasks, owned by others").
 //
 // What stays here: loading and opening the records, their status and need, the way to a login, the time to a reset,
 // the age of a read and the colour of a share left (30 % left or less amber, 10 % or less red, `freeLevel`). Nothing
@@ -95,11 +99,47 @@ export interface Use {
   readonly orgs: readonly string[];
 }
 
+/** The user's own use of another owner's subscription in one running window (ADR-703; the hub's `mine`). */
+export interface WindowUse {
+  readonly window: 'five_hour' | 'week';
+  /** Unix ms: the start of the running window. */
+  readonly since: number;
+  readonly requests: number;
+  readonly tokens: number;
+  readonly sessions: number;
+  /** The user's tokens over every token on it in the window (0 to 1). */
+  readonly tokenShare: number;
+  /** The estimated share of the quota in percent (token share × measured use), null without a measured window. */
+  readonly estimatedPercent: number | null;
+}
+
+/** A task of the user with its sessions on another owner's subscription in the running week (newest use first). */
+export interface SharedTask {
+  readonly taskId: string;
+  /** The task's organization (its page `/o/<org>/t/<task>`). */
+  readonly orgId: string;
+  readonly sessions: readonly string[];
+  /** Unix ms of its newest use. */
+  readonly lastUsedAt: number;
+}
+
+/** What only a subscription of another owner carries (ADR-703): the user's use of it and the user's tasks on it. */
+export interface SharedUse {
+  readonly windows: readonly WindowUse[];
+  readonly tasks: readonly SharedTask[];
+  /** The hub's bound of sessions left some of the user's tasks out (`tasks_truncated`; ADR-086 section 2). */
+  readonly tasksTruncated: boolean;
+  /** The hub listed only the most recently changed of them (`shared_truncated`, its bound; ADR-086 section 2): the
+   *  user's sessions may use more than the page counts. */
+  readonly truncated: boolean;
+}
+
 export interface SubscriptionRow {
   /** The record ID, or `operator:<label>` for an operator subscription of a token file. */
   readonly key: string;
   readonly provider: string;
-  readonly source: 'record' | 'operator';
+  /** `shared`: a subscription of another owner the user's sessions may use (ADR-703). */
+  readonly source: 'record' | 'operator' | 'shared';
   /** The record that serves the user's own sessions. */
   readonly primary: boolean;
   readonly name: string | null;
@@ -122,6 +162,8 @@ export interface SubscriptionRow {
   readonly need: Need | null;
   /** The record holds its own mailbox: its login runs automatically, with the check for humans shown here. */
   readonly mailbox: boolean;
+  /** A subscription of another owner (`source` `shared`): the user's use of it; absent for every other row. */
+  readonly shared?: SharedUse;
 }
 
 const time = (value: unknown): number | null => {
@@ -203,6 +245,89 @@ const text = (value: unknown, most: number): string | null =>
 function parseUse(value: unknown): Use | null {
   if (!isRecord(value) || typeof value.pool !== 'boolean' || !Array.isArray(value.orgs)) return null;
   return { pool: value.pool, orgs: value.orgs.filter((org): org is string => typeof org === 'string') };
+}
+
+const count = (value: unknown): number | null =>
+  typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : null;
+
+/** The user's use of one running window of `mine` (ADR-703), null when malformed. */
+function windowUse(window: WindowUse['window'], value: unknown): WindowUse | null {
+  if (!isRecord(value)) return null;
+  const since = time(value.since);
+  const requests = count(value.requests);
+  const tokens = count(value.tokens);
+  const sessions = count(value.sessions);
+  const share = value.token_share;
+  const estimated = value.estimated_percent;
+  if (
+    since === null ||
+    requests === null ||
+    tokens === null ||
+    sessions === null ||
+    typeof share !== 'number' ||
+    !(estimated === null || typeof estimated === 'number')
+  )
+    return null;
+  return { window, since, requests, tokens, sessions, tokenShare: share, estimatedPercent: estimated };
+}
+
+function sharedTask(value: unknown): SharedTask | null {
+  const lastUsedAt = isRecord(value) ? time(value.last_used_at) : null;
+  if (
+    !isRecord(value) ||
+    typeof value.task_id !== 'string' ||
+    typeof value.org_id !== 'string' ||
+    !Array.isArray(value.sessions) ||
+    lastUsedAt === null
+  )
+    return null;
+  const sessions = value.sessions.filter((session): session is string => typeof session === 'string');
+  return { taskId: value.task_id, orgId: value.org_id, sessions, lastUsedAt };
+}
+
+/**
+ * The rows of `shared` of `GET /v1/me/subscriptions` (ADR-703): every subscription of another owner the user's
+ * sessions may use – the operator's pool, an organization's share. No name, address or owner: the page names them by a
+ * sentence with their ID beside it (ADR-073); their use is `via` (the hub counts them in "DFX Workspace", never
+ * "view only"); the reading (without its device) as for an own record – their figures are the hub's (`summary.ts`) –;
+ * `shared` the user's use per running window and tasks. An older hub sends none; a malformed item and a repeated ID
+ * are left out.
+ */
+export function sharedRows(body: unknown): SubscriptionRow[] {
+  if (!isRecord(body) || !Array.isArray(body.shared)) return [];
+  const truncated = body.shared_truncated === true;
+  const seen = new Set<string>();
+  return body.shared.flatMap((item): SubscriptionRow[] => {
+    const use = isRecord(item) ? parseUse(item.via) : null;
+    if (!isRecord(item) || typeof item.id !== 'string' || seen.has(item.id) || use === null || !isRecord(item.mine))
+      return [];
+    seen.add(item.id);
+    const mine = item.mine;
+    const windows = (['five_hour', 'week'] as const)
+      .map((window) => windowUse(window, mine[window]))
+      .filter((found) => found !== null);
+    const tasks = Array.isArray(item.tasks) ? item.tasks.map(sharedTask).filter((found) => found !== null) : [];
+    return [
+      {
+        key: item.id,
+        provider: 'claude',
+        source: 'shared',
+        primary: false,
+        name: null,
+        note: null,
+        email: null,
+        status: 'measured',
+        code: null,
+        use,
+        state: null,
+        reading: reading(item.reading),
+        changedAt: null,
+        need: null,
+        mailbox: false,
+        shared: { windows, tasks, tasksTruncated: item.tasks_truncated === true, truncated },
+      },
+    ];
+  });
 }
 
 /** What the opened body says: name, note, address, token or none, use (lenient: a field it cannot read is null). */
@@ -445,8 +570,9 @@ async function recordAnswer(
   return answer;
 }
 
-/** Every own subscription record of the user (module comment), in the alphabetical order (`byName`); a reload opens a
- *  record unchanged since the last read from its kept answer (`recordAnswer`). */
+/** Every own subscription record of the user (module comment), in the alphabetical order (`byName`), then those of
+ *  other owners the user's sessions may use (`sharedRows`, ADR-703); a reload opens a record unchanged since the last
+ *  read from its kept answer (`recordAnswer`). */
 export async function loadSubscriptions(context: LoadContext): Promise<SubscriptionRow[]> {
   const body = await context.client.request('GET', '/v1/me/subscriptions');
   const listed = listedItems(body);
@@ -501,7 +627,7 @@ export async function loadSubscriptions(context: LoadContext): Promise<Subscript
       }
     }
   }
-  return rows.sort(byName);
+  return [...rows.sort(byName), ...sharedRows(body)];
 }
 
 /** The subscriptions that ask their owner to act ("Needs your decision" of the home page), the longest waiting

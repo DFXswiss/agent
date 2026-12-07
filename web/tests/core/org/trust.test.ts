@@ -17,7 +17,7 @@ describe('trustOrg', () => {
     expect(done.built).not.toBeNull();
     const head = t.world.log!.entries.at(-1)!.body;
     expect(head).toMatchObject({ type: 'trust', subject: bob.id, by: bob.id });
-    expect(orgEntry(t.store.getState().orgs, t.org).log!.state.member(bob.id)!.anchor).toBe(bob.id);
+    expect(orgEntry(t.store.getState().orgs, t.org).log!.state.member(bob.id)!.anchors).toEqual([bob.id]);
     expect(unconfirmedOrgs(t.store)).toEqual([]);
     expect(credReaders([t.world.state], bob.id)).toEqual(new Set([bob.id, t.bobBot2.id, dev1.id]));
     // nothing is left to confirm: no second entry

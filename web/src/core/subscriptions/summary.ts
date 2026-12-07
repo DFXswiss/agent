@@ -117,7 +117,8 @@ export type Verdict = 'verified' | 'unverifiable' | 'unloaded';
 export interface Account {
   /** The record ID, or `operator:<label>` for a token file. */
   readonly key: string;
-  readonly source: 'record' | 'operator';
+  /** `shared`: a subscription of another owner the user's sessions may use (ADR-703), by its record ID. */
+  readonly source: 'record' | 'operator' | 'shared';
   readonly category: Category;
   readonly provider: string;
   readonly verdict: Verdict;
@@ -354,11 +355,13 @@ function figure(value: unknown): Figure | null | undefined {
 const VERDICTS: readonly string[] = ['verified', 'unverifiable', 'unloaded'];
 const STATES: readonly (string | null)[] = ['usable', 'exhausted', 'other', null];
 
+const SOURCES: readonly Account['source'][] = ['record', 'operator', 'shared'];
+
 /** One subscription, null when it is malformed (a token file needs its entry, a record has none). */
 export function parseAccount(value: unknown): Account | null {
   if (!isRecord(value) || typeof value.key !== 'string' || value.key === '') return null;
   const { source, category, provider, verdict } = value;
-  if ((source !== 'record' && source !== 'operator') || !isCategory(category) || !isProvider(provider)) return null;
+  if (!SOURCES.includes(source as Account['source']) || !isCategory(category) || !isProvider(provider)) return null;
   if (typeof verdict !== 'string' || !VERDICTS.includes(verdict) || typeof value.unreadable !== 'boolean') return null;
   if (typeof value.by_file !== 'boolean') return null;
   if (!STATES.includes(value.state as string | null)) return null;
@@ -372,7 +375,7 @@ export function parseAccount(value: unknown): Account | null {
     return null;
   return {
     key: value.key,
-    source,
+    source: source as Account['source'],
     category,
     provider,
     verdict: verdict as Verdict,

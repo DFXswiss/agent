@@ -4,11 +4,13 @@ Status: Accepted (2026-11-25); §3 corrected 2026-11-26 (what is left, all windo
 2026-12-01 (one count of the subscriptions); §3c added 2026-12-02 ("net free" over time); §3d added 2026-12-02
 (preview of the next 7 days); §3d changed 2026-12-04 (the chart's preview as long as the range, "now" in the middle);
 §3e added 2026-12-04 (the hub computes every figure, the page and the agent tool show the same; §§3b-3d changed
-accordingly; "Sorted by")
+accordingly; "Sorted by"); amended by ADR-703 (2026-12-03): §1, §3b, §3c and §5 - the page also lists and counts
+the subscriptions of other owners the user's sessions may use, from the hub's new `shared` of the list, counted by
+the hub's summary (§3e)
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
-- Summary: Every subscription at a glance: card on the home page and page "My subscriptions" after the local dashboard (remaining quota: provider rows, windows, every account with all its windows and the binding one, sorted by) from the readings of ADR-090 and, for the operator, the token-file subscriptions; records opened in the browser, every figure computed once by the hub and shown alike by the page and the agent tool (§3e)
+- Summary: Every subscription at a glance: card on the home page and page "My subscriptions" after the local dashboard (remaining quota: provider rows, windows, every account with all its windows and the binding one, sorted by) from the readings of ADR-090 and, for the operator, the token-file subscriptions; records opened in the browser, every figure computed once by the hub and shown alike by the page and the agent tool (§3e; amended by ADR-703: the hub's `shared`, the subscriptions of other owners the user's sessions may use)
 
 Implements [E-30](../KONZEPT.md#e-30) on the readings of [ADR-090](090-every-subscription-logged-in-centrally.md)
 (KOR-69, [E-31](../KONZEPT.md#e-31)) and of the operator's token files
@@ -28,7 +30,10 @@ subscriptions of the operator, records measured by the central executor, and end
 
 ## Decision
 
-1. **No new hub data** (but the samples of §3c and, since 2026-12-04, the figures of §3e). The web client reads `GET /v1/me/subscriptions` (records with their newest reading) and opens
+1. **No new hub data** (but the samples of §3c and, since 2026-12-04, the figures of §3e; amended by
+   [ADR-703](703-subscriptions-my-tasks-may-use.md): `shared` of the list, the subscriptions of other owners the
+   user's sessions may use, with their reading, the hub's states and the user's own use and tasks - shown as the hub
+   gives them, never opened). The web client reads `GET /v1/me/subscriptions` (records with their newest reading) and opens
    every record itself (`GET /v1/subscriptions/{id}`, checked like every own record) for name, note, address, token or
    none ("not logged in") and use – the hub never sees them. A record that does not verify keeps its reading and
    shows "not verifiable (code)" ("nicht prüfbar", §3); one the browser cannot load now (the hub or the own keys do
@@ -179,7 +184,9 @@ subscriptions of the operator, records measured by the central executor, and end
    12 of 13, …, next release 20:50"). The summary counted the caller's own subscription and the operator's token files
    of the platform devices only (`hub.operator_quota`: the snapshot lists the token files, never the shared
    subscriptions `sub-<record ID>` the pool uses for new sessions, ADR-090 §3); the provider line counts every
-   subscription of the user and the token files once (a file named like a record is that record). So the two figures
+   subscription of the user and the token files once (a file named like a record is that record; amended by
+   [ADR-703](703-subscriptions-my-tasks-may-use.md): also every subscription of another owner the user's sessions may
+   use, `shared`, with its known limit for a second operator). So the two figures
    counted different subscriptions, and their next releases were releases of different subscriptions – both times
    pass as UTC instants from the hub and are written by the same `formatClock` in the user's zone, so the gap of one
    hour was no zone error. Decision: the provider line of this card is the **one** count of the subscriptions on the
@@ -212,7 +219,8 @@ subscriptions of the operator, records measured by the central executor, and end
    `agent_hub.subscriptions.history`; the devices measure every 15
    minutes, so every round is a sample; the bucket bounds the rows when a device reports more often) and kept 90 days,
    like the rollups of the monitoring (job `subscriptions.prune_history`; the newest sample of a subscription the page
-   lists stays whatever its age, as the page counts its newest reading). The hub reads, of each own record and, for the
+   lists stays whatever its age, as the page counts its newest reading). The hub reads, of each own record, of each record of
+   `shared` ([ADR-703](703-subscriptions-my-tasks-may-use.md) §3) and, for the
    organizations the platform log grants them, of each token file the devices list now (the files the page lists), the
    newest sample before a span and the newest sample of each of its steps, and computes every point with the rule of
    the page (§3e, `agent_hub.subscriptions.summary`; until 2026-12-04 the browser did, from `GET
@@ -300,8 +308,9 @@ subscriptions of the operator, records measured by the central executor, and end
    – by the page (`web/src/core/subscriptions/*.ts`) and by the agent tool (`subscriptions history`, its own Python
    twin) – and the tool printed no "net free" at all. Decision:
    - **One computation, on the hub**: `GET /v1/me/subscriptions/summary` (03-api.md §4.8, `agent_hub.subscriptions
-     .summary`, a port of the page's rule, same right as the page: the caller's own records, the token files only for
-     the holder of the role `operator`) gives per subscription its one figure (§3), its factors and the windows that
+     .summary`, a port of the page's rule, same right as the page: the caller's own records, the subscriptions of other
+     owners the caller's sessions may use ([ADR-703](703-subscriptions-my-tasks-may-use.md): source `shared`, by
+     their ID, in "DFX Workspace"), the token files only for the holder of the role `operator`) gives per subscription its one figure (§3), its factors and the windows that
      are no factor, per category and per category and provider the totals – the number of
      subscriptions, "usable now: x of y", "net x% free" with every subscription's part, the next release –, the preview
      of §3d with the times of 50, 75 and 100 %, and with a span the course of §3c; each with the switch "Fable" off
@@ -341,7 +350,9 @@ subscriptions of the operator, records measured by the central executor, and end
    settings is gone; the page `/subscriptions`, the overview of the category "AI subscriptions", is the one place, and
    the home page shows the link "Go to your AI subscriptions" instead.)
 5. **Only the owner.** The data are the caller's own records; the token files only for the operator. Organizations,
-   admins and other members see nothing of it here.
+   admins and other members see nothing of it here. Amended by [ADR-703](703-subscriptions-my-tasks-may-use.md): the
+   caller also sees every subscription of another owner the caller's sessions may use, with its measured use, the
+   caller's own use and tasks, never its owner and nothing of other people's use.
 6. **One presentation, two categories, (i)** (2026-12-02). The page showed every subscription twice – in the levels
    and again in the table. The table is removed (rule 06-web.md §12.3b: every piece of information once on a page);
    what only it showed (status, note, use, listed, plan, changed) is on the third level, "Log in now" in the line of

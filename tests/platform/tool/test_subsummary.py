@@ -126,6 +126,44 @@ def test_no_key_of_a_name_without_token_files(tool: Tool, hub: HubFake, account:
     assert state_of(hub).summary_queries[-1] == {"skip": SKIPPED}
 
 
+def test_a_subscription_of_another_owner_is_named_by_its_label_and_counted(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    """ADR-703: the hub's summary counts the subscriptions of other owners the user's sessions may use (source
+    `shared`); the tool names each by its label of `subscriptions list`, never by an owner, marks it `shared`, sorts it
+    by its key and passes on the list's `shared_truncated` (the hub listed and counts only the newest 100)."""
+    seed(hub, account)
+    other = "0193002d-0000-7000-8000-00000000b0b0"
+    answer = json.loads(json.dumps(ANSWER))
+    for variant in (answer["general"], answer["fable"]):
+        template = next(item for item in variant["subscriptions"] if item["key"] == POOL)
+        variant["subscriptions"].append({**template, "key": other, "source": "shared"})
+        workspace = variant["sections"][0]
+        part = next(item for item in workspace["subscriptions"] if item["key"] == POOL)
+        workspace["subscriptions"].append({**part, "key": other})
+        workspace["groups"][0]["subscriptions"].append({**part, "key": other})
+    state_of(hub).summary = answer
+    state_of(hub).shared = []
+    code, found = tool.run("subscriptions", "summary")
+    assert code == 0, found
+    accounts = {item["key"]: item for category in found["categories"] for item in category["accounts"]}
+    assert (accounts[other]["name"], accounts[other]["shared"]) == ("shared-0000b0b0", True)
+    assert (accounts[POOL]["name"], accounts[POOL]["shared"]) == ("Zeta", False)
+    assert accounts[other]["net_free"] == accounts[POOL]["net_free"]
+    assert found["shared_truncated"] is False
+    assert found["categories"][0]["subscriptions"] == len(ANSWER["general"]["sections"][0]["subscriptions"]) + 1
+    # no name: it sorts by its key, after the own subscription
+    names = [item["key"] for item in found["categories"][0]["accounts"]]
+    assert names[0] == PRIMARY
+    assert subsummary._sort_name(answer["general"]["subscriptions"][-1], {}) == other
+    # the hub's bound left some out: `summary` and `history` say so, as `list`
+    state_of(hub).raw_list = {"subscriptions": [], "shared": [], "shared_truncated": True}
+    code, found = tool.run("subscriptions", "summary")
+    assert (code, found["shared_truncated"]) == (0, True)
+    code, found = tool.run("subscriptions", "history", "--range", "1h")
+    assert (code, found["shared_truncated"]) == (0, True)
+
+
 def test_the_lines_of_the_page(tool: Tool, hub: HubFake, account: User) -> None:
     seed(hub, account)
     code, found = tool.run("subscriptions", "summary")

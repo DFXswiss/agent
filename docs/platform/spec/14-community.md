@@ -9,7 +9,11 @@ Status: binding (KOR-26, ADR-069). Extends `02-data-model.md` (§2 here), `03-ap
 - Read and write for every user with an account; live delivery; sender name and exact time; history with loading of
   older messages; unread count in the navigation; Enter sends, Shift+Enter breaks the line; links clickable, no HTML,
   nothing loaded from elsewhere (the CSP of `03-api.md` §1 is unchanged); usable on a phone.
-- Order: limits per user; authors delete their own messages; moderators remove any message and mute users.
+- Order: limits per user; authors delete their own messages; moderators remove any message and mute users. An
+  own-identity agent (ADR-082) shares its user's limits, and a mute binds the person: a mute of its user binds it as
+  well (it neither posts nor serves key requests), a mute named through the agent binds its user and every agent of
+  the user, and an unmute through any of them frees them all. A moderator is never muted: a user granted the role
+  while a mute of it or of its agent is stored is free.
 - Not in this version: files and images, direct messages, several rooms, reactions, mentions with notifications,
   KI-session access (ADR-069 §9), key rotation (ADR-069 §10).
 
@@ -78,7 +82,7 @@ that fails any check shows "Message could not be verified", never its content. V
 
 | Method and path | Right | Request → response |
 |---|---|---|
-| `GET /v1/community` | `user` | → `{epoch, wrap, request, member, moderator, unread, head_seq, limits}`: `epoch` `{epoch, key_check}` of the current epoch or `null`; `wrap` my self-wrap `{epoch, wrap, sig}` or `null`; `request` my open request `{id, wrapped}` with `wrapped` = `{epoch, wrap, sig, wrapped_by, wrapper_sig}` or `null`, or `null` without request; `member` `{joined, muted, posted, last_read_seq}`; `unread` messages of others after `last_read_seq` that are not deleted; `head_seq` the newest `seq` or 0; `limits {text_chars, name_chars, burst, refill_seconds}` |
+| `GET /v1/community` | `user` | → `{epoch, wrap, request, member, moderator, unread, head_seq, limits}`: `epoch` `{epoch, key_check}` of the current epoch or `null`; `wrap` my self-wrap `{epoch, wrap, sig}` or `null`; `request` my open request `{id, wrapped}` with `wrapped` = `{epoch, wrap, sig, wrapped_by, wrapper_sig}` or `null`, or `null` without request; `member` `{joined, muted, posted, last_read_seq}`; `moderator` the caller's role (for an own-identity agent: its user's); `unread` messages of others after `last_read_seq` that are not deleted; `head_seq` the newest `seq` or 0; `limits {text_chars, name_chars, burst, refill_seconds}` |
 | `POST /v1/community/join` | `user` | `{}` → `{joined:true}`; idempotent |
 | `POST /v1/community/epochs` | member | `{epoch:1, key_check, wrap, sig}` (self-wrap) → `{epoch}`; only while no epoch exists (`409 community_epoch_exists`) |
 | `PUT /v1/community/request` | member without self-wrap of the current epoch | `{id, kem_pub, sig}` → `{id}`; replaces the user's open request; same body again → same answer; per user 3 requests, then one every 20 s (`429 rate_limited`, `Retry-After`) |
@@ -86,13 +90,13 @@ that fails any check shows "Message could not be verified", never its content. V
 | `POST /v1/community/requests/wraps` | holder | `{wraps:[{request, epoch, wrap, sig}]}` (≤ 100) → `{stored, skipped}`; a request that is gone, already wrapped or rejected the caller is skipped; publishes `community {change:"key"}` to each requester |
 | `POST /v1/community/request/reject` | `user` with a wrapped request | `{}` → `{rejected:true}`; clears the wrap, records the wrapper |
 | `POST /v1/community/wraps` | member | `{epoch, wrap, sig}` (self-wrap of the current epoch, `recipient` = caller) → `{epoch}`; only after a holder wrapped the epoch for the caller's request (rule C1, else `403 forbidden`); removes the caller's request; idempotent once stored |
-| `GET /v1/community/messages` | `user` | `?before=<seq>` (newest first, page) or `?after=<seq>` (ascending, catch-up), `limit` ≤ 100 (default 50) → `{messages:[row], authors:{user:{sig_pub, moderator}}, next_before}`; `row = {seq, id, author, created_at, deleted: null \| "author" \| "moderator", message: {header,ct,sig} \| null}` |
+| `GET /v1/community/messages` | `user` | `?before=<seq>` (newest first, page) or `?after=<seq>` (ascending, catch-up), `limit` ≤ 100 (default 50) → `{messages:[row], authors:{user:{sig_pub, moderator}}, next_before}` (for an own-identity agent `moderator` is its user's role); `row = {seq, id, author, created_at, deleted: null \| "author" \| "moderator", message: {header,ct,sig} \| null}` |
 | `POST /v1/community/messages` | holder, member, not muted | `{message}` → `{seq, replayed?}`; idempotent by `header.id` (same bytes → `replayed:true`; other bytes or a deleted ID → `409 id_conflict`) |
 | `DELETE /v1/community/messages/{id}` | author, or `community:moderator` | → `{deleted:"author"\|"moderator"}`; an already deleted message answers the same (idempotent) |
 | `PUT /v1/community/read` | member | `{seq}` → `{last_read_seq}`; the position never moves back nor beyond the newest message |
 | `GET /v1/community/mutes` | `community:moderator` | → `{mutes:[{user, muted_at}]}` |
-| `PUT /v1/community/mutes/{user}` | `community:moderator` | `{}` → `{muted:true}`; the user must be a member and no moderator |
-| `DELETE /v1/community/mutes/{user}` | `community:moderator` | → `{muted:false}` |
+| `PUT /v1/community/mutes/{user}` | `community:moderator` | `{}` → `{muted:true}`; the user must be a member and no moderator (for an own-identity agent: its user no moderator); it mutes the person (§1) |
+| `DELETE /v1/community/mutes/{user}` | `community:moderator` | → `{muted:false}`; frees the user and every agent of the user (§1) |
 | `GET /v1/community/moderators` | `root` | → `{moderators:[{user, granted_at}]}` |
 | `POST /v1/community/moderators` | `root` | `{user, granted: bool}` → `{user, moderator}`; the user must exist |
 
@@ -137,7 +141,7 @@ New audience `all`: every open `GET /v1/stream` of every user, whichever `org` i
 
 | Frame | Data |
 |---|---|
-| `community` | `{change, seq}`: `message` (`seq` of the new message, to all), `delete` (`seq` of the removed message, to all), `request` (newest `seq`, to all; at most one per 5 s per hub process; repeated when a requester with an open, unwrapped and unleased request reads `GET /v1/community` after that window, so a request made inside the window waits at most for the requester's next one-minute read), `key` (to the requester), `mute` (to the muted or unmuted user) |
+| `community` | `{change, seq}`: `message` (`seq` of the new message, to all), `delete` (`seq` of the removed message, to all), `request` (newest `seq`, to all; at most one per 5 s per hub process; repeated when a requester with an open, unwrapped and unleased request reads `GET /v1/community` after that window, so a request made inside the window waits at most for the requester's next one-minute read), `key` (to the requester), `mute` (to the user the muted or unmuted principal acts for; its agents receive on that channel, ADR-082) |
 
 ## 6. Web (`06-web.md` additions)
 
@@ -173,7 +177,8 @@ like `agent-hub platform` (root-signed requests, pinned hub key). Output: one li
 Hub: every endpoint, check and error of §4 with real PostgreSQL, including a wrong-key rejection, a wrap of a
 non-holder, a wrap for a rejecting user, a request that names another user, `author` ≠ caller, re-posting a deleted
 ID, a muted user repeating an earlier post, two concurrent epoch creations, the lease and the frame coalescing, `key`
-and `mute` frames reaching only the affected user, the audit rows (no names), the backup tables, the column map
+and `mute` frames reaching only the affected user (for an agent: its user's channel), two concurrent mutes of one
+person through different IDs changing it once, the audit rows (no names), the backup tables, the column map
 (ADR-046), the org wrap endpoint refusing the `community` scope, and a zero-knowledge test that writes messages with
 canary text and names and scans every table of the hub database and the published frames for them. Contracts:
 schemas, fixtures, vectors in Python and TypeScript. Web: Vitest for the core (formats, store, job) at 100 %;

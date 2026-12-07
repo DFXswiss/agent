@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import uuid
 from types import SimpleNamespace
 from typing import Any
 
@@ -13,6 +14,7 @@ import psycopg
 import pytest
 
 from agent_runner.crypto.ids import uuid7
+from agent_runner.crypto.log import vectors
 from agent_runner.operations import journal, records, results, settings
 from agent_runner.operations.settings import DEFAULTS, UNREADABLE, SettingsInvalid, WorkgroupSettings
 from agent_runner.operations.stored import open_stored
@@ -179,6 +181,157 @@ def test_the_latest_verified_settings_event_wins(rig: Rig) -> None:
         assert REPO not in str(rows)
 
     run(rig, body)
+
+
+OPEN = {"repositories": [], "protected_branches": [], "pr_draft_default": True, "unsigned_commits": True}
+STRICT = {
+    "repositories": [REPO],
+    "protected_branches": ["main"],
+    "pr_draft_default": True,
+    "unsigned_commits": False,
+    "merge_criteria": {"passed_verdicts": 1},
+}
+SIG = vectors.sig_pk("alice")
+STRICT_SETTINGS = WorkgroupSettings(
+    frozenset({REPO}), ("main",), True, merge_criteria=settings.MergeCriteria(passed_verdicts=1)
+)
+
+
+def settings_event(env: Any, label: str, ts: str, body: dict[str, Any]) -> dict[str, Any]:
+    return seal(env.world.orgs[ORG], "alice", "settings.workgroup", label=label, body=body, ts=ts)
+
+
+async def stored_settings(env: Any) -> tuple[WorkgroupSettings, list[Any]]:
+    async with env.pool.connection() as conn:
+        found = await settings.load(conn, env.sync.storage_key, WG)
+    return found, await env.rows("SELECT event_id::text, scope_seq FROM runner.workgroup_settings")
+
+
+def test_the_signed_time_orders_settings_events_not_their_scope_position(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        await setup(env)
+        earlier = settings_event(env, "earlier", "2026-11-21T12:20:00.000Z", OPEN)
+        later = settings_event(env, "later", "2026-11-21T12:40:00.000Z", STRICT)
+        env.world.add_event(WG, 1, later)
+        env.world.add_event(WG, 2, earlier)
+        assert await pull(env) == 2
+        found, rows = await stored_settings(env)
+        assert found == STRICT_SETTINGS
+        assert rows == [(later["header"]["id"], 1)]
+
+    run(rig, body)
+
+
+def test_an_earlier_settings_event_served_again_after_a_restart_changes_nothing(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        await setup(env)
+        earlier = settings_event(env, "earlier", "2026-11-21T12:20:00.000Z", OPEN)
+        later = settings_event(env, "later", "2026-11-21T12:40:00.000Z", STRICT)
+        env.world.add_event(WG, 1, earlier)
+        env.world.add_event(WG, 2, later)
+        await pull(env)
+        assert (await stored_settings(env))[0] == STRICT_SETTINGS
+        env.context.inbox = None  # a new daemon: a new inbox that has handled no event yet
+        env.world.add_event(WG, 3, earlier)
+        assert await pull(env) == 1
+        found, rows = await stored_settings(env)
+        assert found == STRICT_SETTINGS
+        assert rows == [(later["header"]["id"], 2)]
+
+    run(rig, body)
+
+
+def test_a_row_kept_by_the_scope_order_gives_way_to_the_next_later_signed_event(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        await setup(env)
+        # the device handled `handled` (signed 12:30) at position 1, then the scope order kept `kept` (position 2),
+        # although a writer whose clock was behind signed it at 12:20
+        handled = settings_event(env, "handled", "2026-11-21T12:30:00.000Z", STRICT)
+        env.world.add_event(WG, 1, handled)
+        await pull(env)
+        kept = settings_event(env, "kept", "2026-11-21T12:20:00.000Z", OPEN)
+        env.world.add_event(WG, 2, kept)
+        async with env.pool.connection() as conn:
+            await conn.execute("DELETE FROM runner.workgroup_settings")
+            stored = await settings.keep(
+                conn, org_id=ORG, wg_id=WG, event_id=kept["header"]["id"], scope_seq=2, author_sig=SIG, sealed=kept
+            )
+        assert stored is True
+        assert await pull(env) == 1  # position 2 is handled again: the row stays as it is
+        found, rows = await stored_settings(env)
+        assert found.repositories == frozenset()
+        assert rows == [(kept["header"]["id"], 2)]
+        # the next save of any writer is signed after the newest event it shows (`handled`) and replaces the row
+        later = settings_event(env, "after", "2026-11-21T12:30:00.001Z", STRICT)
+        env.world.add_event(WG, 3, later)
+        await pull(env)
+        found, rows = await stored_settings(env)
+        assert found == STRICT_SETTINGS
+        assert rows == [(later["header"]["id"], 3)]
+
+    run(rig, body)
+
+
+def test_settings_events_signed_at_the_same_time_are_ordered_by_event_id(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        await setup(env)
+        ts = "2026-11-21T12:40:00.000Z"
+        one, two = settings_event(env, "same-a", ts, OPEN), settings_event(env, "same-b", ts, STRICT)
+        low, high = sorted((one, two), key=lambda sealed: uuid.UUID(sealed["header"]["id"]))
+        env.world.add_event(WG, 1, high)
+        env.world.add_event(WG, 2, low)
+        await pull(env)
+        assert (await stored_settings(env))[1] == [(high["header"]["id"], 1)]
+
+    run(rig, body)
+
+
+def test_a_settings_event_signed_ahead_of_its_receipt_is_refused_and_audited(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        await setup(env)
+        kept = settings_event(env, "kept", "2026-11-21T12:20:00.000Z", STRICT)
+        ahead = settings_event(env, "ahead", "9999-12-31T23:59:59.999Z", OPEN)
+        env.world.add_event(WG, 1, kept, received_at="2026-11-21T12:20:00.000Z")
+        env.world.add_event(WG, 2, ahead, received_at="2026-11-21T12:21:00.000Z")
+        await pull(env)
+        found, rows = await stored_settings(env)
+        assert found == STRICT_SETTINGS
+        assert rows == [(kept["header"]["id"], 1)]
+        (audit,) = await env.audits()
+        assert audit["detail"] == {"source": "setting", "code": "time_skew"}
+
+    run(rig, body)
+
+
+def test_a_row_kept_before_the_window_and_signed_far_ahead_gives_way_to_the_next_event(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        await setup(env)
+        # a row the scope order kept before the window applied, signed far ahead of every clock
+        ahead = settings_event(env, "ahead", "9999-12-31T23:59:59.999Z", OPEN)
+        async with env.pool.connection() as conn:
+            stored = await settings.keep(
+                conn, org_id=ORG, wg_id=WG, event_id=ahead["header"]["id"], scope_seq=1, author_sig=SIG, sealed=ahead
+            )
+        assert stored is True
+        env.world.add_event(WG, 1, ahead, received_at="2026-11-21T12:10:00.000Z")
+        assert await pull(env) == 1  # position 1 is refused now (`time_skew`); the row stays until the next event
+        assert (await stored_settings(env))[1] == [(ahead["header"]["id"], 1)]
+        later = settings_event(env, "later", "2026-11-21T12:20:00.000Z", STRICT)
+        env.world.add_event(WG, 2, later, received_at="2026-11-21T12:20:00.000Z")
+        assert await pull(env) == 1
+        found, rows = await stored_settings(env)
+        assert found == STRICT_SETTINGS
+        assert rows == [(later["header"]["id"], 2)]
+
+    run(rig, body)
+
+
+def test_the_signed_time_may_be_up_to_two_minutes_after_the_receipt() -> None:
+    received = "2026-11-21T12:20:00.000Z"
+    assert settings.signed_in_time("2026-11-21T12:22:00.000Z", received)
+    assert not settings.signed_in_time("2026-11-21T12:22:00.001Z", received)
+    assert settings.signed_in_time("2026-11-21T12:00:00.000Z", received)
+    assert not settings.signed_in_time("2026-11-21T12:00:00.000Z", "yesterday")
 
 
 def test_invalid_settings_events_are_refused_and_audited(rig: Rig) -> None:
@@ -623,8 +776,8 @@ def pull_result(number: int, url: str | None = None, **extra: Any) -> dict[str, 
 
 def test_task_pulls_on_this_device_and_from_the_hub(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """ADR-552 (`github.rerun`): the pull requests the task opened or found, here - succeeded, or a duplicate whose
-    original succeeded - and, with `hub`, those the hub registered for it on another device (the repository from the
-    signed result's URL)."""
+    original with its dedupe tag succeeded - and, with `hub`, those the hub registered for it on another device (the
+    repository from the signed result's URL)."""
 
     async def body(env: Any) -> None:
         kit_ = await setup(env)
@@ -638,9 +791,9 @@ def test_task_pulls_on_this_device_and_from_the_hub(rig: Rig, monkeypatch: pytes
         unknown = uuid7()
         async with env.pool.connection() as conn:
             await records.update(conn, opened, state="succeeded", result=pull_result(5))
-            await records.update(conn, found, state="succeeded", result=pull_result(6, existing=True))
-            # a duplicate takes the original's pull request; one whose original is not known names none
-            await records.update(conn, again, state="duplicate", duplicate_of=found)
+            await records.update(conn, found, state="succeeded", result=pull_result(6, existing=True), dedupe_tag=TAG)
+            # a duplicate takes its tagged original's pull request; one whose original is not known names none
+            await records.update(conn, again, state="duplicate", duplicate_of=found, dedupe_tag=TAG)
             await records.update(conn, lost, state="duplicate", duplicate_of=unknown)
             await records.update(conn, failed, state="failed", error_code="not_found")
         remote = remote_result(kit_, 1, succeeded(pull_result(8, f"https://github.example/{REPO}/pull/8", fork="u/r")))
@@ -665,6 +818,48 @@ def test_task_pulls_on_this_device_and_from_the_hub(rig: Rig, monkeypatch: pytes
         every = await results.task_pulls(None, env.pool, TASK, wg_id=WG, storage_key=key, hub=True)
         assert every == here | {(REPO, 8)}
         assert asked == [(TASK, ("github.create_pull_request",))]
+
+    run(rig, body)
+
+
+def test_a_duplicate_s_original_counts_for_task_pulls_only_with_the_duplicate_s_tag(rig: Rig) -> None:
+    """#592 for `task_pulls`: a duplicate's original names the task's pull request only when it carries the dedupe
+    tag of the duplicate (local row or stored result event, in the duplicate's workgroup), as in the pipeline."""
+
+    async def body(env: Any) -> None:
+        kit_ = await setup(env)
+        sid = await kit_.session()
+        params = {"head": "feat", "base": "develop", "title": "T"}
+
+        async def request(repo: str) -> str:
+            return await kit_.request(sid, "github.create_pull_request", {**params, "repo": repo})
+
+        tagged, untagged = await request("example-org/a"), await request("example-org/b")
+        same, other, bare = (
+            await request("example-org/a"),
+            await request("example-org/b"),
+            # a repository of its own: counted wrongly, the untagged duplicate would add ("example-org/e", 5)
+            await request("example-org/e"),
+        )
+        remote_same, remote_other = await request("example-org/c"), await request("example-org/d")
+        stored_same = remote_result(kit_, 1, {**succeeded(pull_result(7)), "dedupe_tag": TAG}, task=OTHER_TASK)
+        stored_other = remote_result(kit_, 2, {**succeeded(pull_result(8)), "dedupe_tag": OTHER_TAG}, task=OTHER_TASK)
+        await pull(env)
+        async with env.pool.connection() as conn:
+            # originals of another task (dedupe spans the workgroup): only the duplicates belong to this task
+            for op, number, tag in ((tagged, 5, TAG), (untagged, 6, OTHER_TAG)):
+                await records.update(conn, op, state="succeeded", result=pull_result(number), dedupe_tag=tag)
+                await conn.execute("UPDATE runner.operation SET task_id = %s WHERE id = %s", (OTHER_TASK, op))
+            # a duplicate whose original carries its tag, one whose original carries another, one without a tag
+            await records.update(conn, same, state="duplicate", duplicate_of=tagged, dedupe_tag=TAG)
+            await records.update(conn, other, state="duplicate", duplicate_of=untagged, dedupe_tag=TAG)
+            await records.update(conn, bare, state="duplicate", duplicate_of=tagged)
+            # the same for an original that ran on another device (its stored `operation.result`)
+            await records.update(conn, remote_same, state="duplicate", duplicate_of=stored_same, dedupe_tag=TAG)
+            await records.update(conn, remote_other, state="duplicate", duplicate_of=stored_other, dedupe_tag=TAG)
+        key = env.sync.storage_key
+        found = await results.task_pulls(None, env.pool, TASK, wg_id=WG, storage_key=key)
+        assert found == {("example-org/a", 5), ("example-org/c", 7)}
 
     run(rig, body)
 

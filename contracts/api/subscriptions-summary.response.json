@@ -127,7 +127,8 @@
           "type": "string",
           "enum": [
             "record",
-            "operator"
+            "operator",
+            "shared"
           ]
         },
         "category": {

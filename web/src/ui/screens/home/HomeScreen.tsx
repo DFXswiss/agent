@@ -39,7 +39,7 @@ import { useAppEnv } from '../../shell/context';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import '../../../core/i18n/lazy/mainagent';
 import { AttentionGroup } from './AttentionGroup';
-import { type GroupBy, Overview, useOrgs } from './Overview';
+import { type GroupBy, Overview } from './Overview';
 import { PeopleView } from './people/PeopleView';
 import { SubscriptionRequests } from '../../subscriptions/SubscriptionRequests';
 import { useSubscriptions, useSummary } from '../../subscriptions/useSubscriptions';
@@ -58,8 +58,7 @@ export function HomeScreen() {
   const { state, userId } = useOrgView(org);
   const directory = useDirectory(org, state !== null);
   const { app } = useAppEnv();
-  const orgs = useOrgs(org);
-  const summaries = useStore((store) => store.attention.summaries, app.store);
+  const across = useStore((store) => store.attention.across, app.store);
   const empty = useStore(
     useMemo(() => selectNoTask(org), [org]),
     app.store,
@@ -109,7 +108,7 @@ export function HomeScreen() {
   const requests = owned === null ? 0 : ownerRequests(owned).length;
   // the tile counts every org, the list only this one: where they differ the list names the split right at its head
   // (the subscriptions stand in both, so they count on both sides)
-  const split = tileSplit(show, org, orgs, summaries, show === 'decision' ? requests : 0);
+  const split = tileSplit(show, org, across, show === 'decision' ? requests : 0);
   const scope =
     split !== null && split.total > split.here
       ? t('attention.overview.list.scope', {

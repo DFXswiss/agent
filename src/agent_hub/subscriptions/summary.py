@@ -21,6 +21,11 @@ owner can open a record, so the query brings what only the owner knows, as the c
   holder of the role `operator` with a granted organization, the only one with token files; the names stay sealed: the
   hub learns a name only by guessing it.
 
+Beside them every subscription of another owner the caller's sessions may use (ADR-703: the operator's pool, an
+organization's share; `agent_hub.subscriptions.shared.usable_by`, the scope of `shared` in `GET /v1/me/subscriptions`,
+at most `MAX_SHARED`): source `shared`, by its ID, category `workspace`, its newest reading and the hub's states by the
+rule of a further subscription - figures only, never its owner, its name or the measuring device.
+
 A record's category is that of its use (`workspace`: the primary record, a record whose mirrored use -
 `subscription_use`, ADR-090 section 3 - names the pool or an organization, a skipped or unloaded record; `view`: measure
 only); a token file is `workspace` (the pool uses it). Every subscription is one of Claude (`PROVIDER`).
@@ -75,9 +80,11 @@ from agent_hub.credentials.records import MAX_SUBSCRIPTIONS
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.errors import HubError
 from agent_hub.log.platform import PlatformState
-from agent_hub.models.quotas import is_fable, operator_subscriptions
+from agent_hub.models.quotas import is_fable, operator_subscriptions, subscription_usage
 from agent_hub.orgs.logs import member_orgs
 from agent_hub.subscriptions import history
+from agent_hub.subscriptions.shared import Shared, usable_by
+from agent_hub.subscriptions.store import reading_of as stored_reading
 from agent_hub.subscriptions.store import rows_for
 
 Connection = psycopg.Connection[Any]
@@ -937,9 +944,9 @@ def course_charts(
 
 
 def _record_rows(rows: Iterable[tuple[Any, ...]]) -> dict[str, list[RecordSample]]:
-    """Per own record its samples from the rows of `history.own_rows` (its sample before the span first, then oldest
-    first), each with its reading and both states; the time of a sample is the database's, never formatted and parsed
-    again."""
+    """Per record its samples from the rows of `history.own_rows` and `history.shared_rows` (its sample before the
+    span first, then oldest first), each with its reading and both states; the time of a sample is the database's,
+    never formatted and parsed again."""
     found: dict[str, list[RecordSample]] = {}
     for record, at, reading, state, fable in rows:
         found.setdefault(str(record), []).append(_record_sample(ms_of(at), reading, state, fable))
@@ -1020,6 +1027,34 @@ def _records(connection: Connection, user: UUID, query: Query, now: datetime) ->
     return rows
 
 
+def _shared(connection: Connection, usable: Sequence[Shared], now: datetime) -> list[Row]:
+    """The rows of the subscriptions of other owners the caller's sessions may use (ADR-703, `usable_by`): each by
+    its ID, in "DFX Workspace" (its use is never "measure only"), with its newest reading and the hub's states by
+    the rule of a further subscription, as `shared` of `GET /v1/me/subscriptions` names them; never a name (it
+    stays sealed for everybody but the owner)."""
+    rows = []
+    for shared in usable:
+        reading = stored_reading(connection, shared.id, shared.owner, False)
+        windows = None if reading is None else reading["windows"]
+        rows.append(
+            Row(
+                key=str(shared.id),
+                source="shared",
+                category=WORKSPACE,
+                verdict=VERIFIED,
+                reading=reading_of(reading),
+                usage=None if windows is None else usage_of(subscription_usage(windows, now)),
+                fable_usage=None
+                if windows is None
+                else usage_of(subscription_usage(windows, now, fable=True), fable=True),
+                fable_windows=None,
+                name=None,
+                entry=None,
+            )
+        )
+    return rows
+
+
 def _files(connection: Connection, orgs: Sequence[UUID], now: datetime) -> list[dict[str, Any]]:
     """The token files of the granted organizations (`newest_files`)."""
     return newest_files(operator_subscriptions(connection, org, now) for org in orgs)
@@ -1041,8 +1076,9 @@ def newest_files(per_org: Iterable[list[dict[str, Any]]]) -> list[dict[str, Any]
     return [newest[label] for label in sorted(newest)]
 
 
-def subscription_rows(records: list[Row], files: Sequence[dict[str, Any]]) -> list[Row]:
-    """The records, then every token file that is no record (module docstring)."""
+def subscription_rows(records: list[Row], files: Sequence[dict[str, Any]], shared: Sequence[Row] = ()) -> list[Row]:
+    """The records, then every token file that is no record, then the subscriptions of other owners (`shared`,
+    ADR-703; module docstring)."""
     by_name = {row.name: index for index, row in enumerate(records) if row.name is not None}
     listed = []
     for entry in files:
@@ -1059,7 +1095,7 @@ def subscription_rows(records: list[Row], files: Sequence[dict[str, Any]]) -> li
                 fable_windows=file.fable_windows,
                 by_file=True,
             )
-    return [*records, *listed]
+    return [*records, *listed, *shared]
 
 
 def _window(window: Window) -> dict[str, Any]:
@@ -1157,8 +1193,9 @@ def variant(
 @dataclass(frozen=True)
 class Inputs:
     """What the figures are computed from, read in one transaction (`read`): the rows and, with a span, the
-    database's rows of the samples of the course (`own`: `history.own_rows`, `files`: per organization
-    `history.operator_rows`), which `compute` turns into samples outside the transaction."""
+    database's rows of the samples of the course (`own`: `history.own_rows` and, of the subscriptions of other
+    owners, `history.shared_rows`; `files`: per organization `history.operator_rows`), which `compute` turns into
+    samples outside the transaction."""
 
     rows: list[Row]
     own: list[tuple[Any, ...]] | None = None
@@ -1170,12 +1207,18 @@ def read(connection: Connection, user: UUID, query: Query, platform: PlatformSta
     nothing computed yet (`compute` runs outside the transaction, and builds the samples there too: at 200
     subscriptions over 90 days they are 72 000)."""
     orgs = _granted(connection, user, platform)
-    rows = subscription_rows(_records(connection, user, query, now), _files(connection, orgs, now))
+    usable = usable_by(connection, user, platform).found
+    rows = subscription_rows(
+        _records(connection, user, query, now), _files(connection, orgs, now), _shared(connection, usable, now)
+    )
     if query.span is None:
         return Inputs(rows)
     span = query.span
     files = [history.operator_rows(connection, org, span) for org in orgs]
-    return Inputs(rows, history.own_rows(connection, user, span), files)
+    records = history.own_rows(connection, user, span)
+    if usable:
+        records += history.shared_rows(connection, [shared.id for shared in usable], span)
+    return Inputs(rows, records, files)
 
 
 def course_of(inputs: Inputs, span: history.Query) -> Course | None:

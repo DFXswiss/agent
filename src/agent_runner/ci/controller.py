@@ -15,8 +15,15 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    repository's own branch (equal repository IDs, no fork) with exactly a rule's head and base branch is served
    whoever opened it, attributed to the fixed task (audited `accepted` with basis `repository_task` and reason
    `release_rule`; the log line `ci.head_accepted` ends with `rule=release_rule`), and is never held for Review 1.
-3. **Definition**: `.agent/ci.json` at the head (`definition.parse`). Without the file nothing runs. A file that does
-   not fit gets the status `error` on the context `agent/ci` with the JSON pointer of the problem.
+3. **Definition**: `.agent/ci.json` on the base branch of the pull request (`definition.parse`): the checks and their
+   commands are those the base defines, so a change of the file in a pull request takes effect after its merge.
+   Without the file nothing runs. A file that does not fit gets the status `error` on the context `agent/ci` with the
+   JSON pointer of the problem. The file is read again on every poll for each head the controller follows
+   (conditional requests): when the base changed it, the head's unfinished checks end (`superseded`, their statuses
+   `error` "superseded by a changed .agent/ci.json on the base") and the head is checked again as a new one. The key
+   of each check carries a digest of the definition (`Head.version`), so the runner never joins a check of an
+   earlier definition. Statuses an earlier definition left on the head stay until its next head; the merge gate does
+   not count them.
 4. **Archive**: the head's tarball into the spool (`<spool>/<random>.tar.gz`, `AppGitHub.archive`), deleted when every
    check of the head has ended. Each check gets the status `pending` ("queued") and the head is audited `accepted`.
 5. **Migration numbers** (HOT-54, `migrations.MigrationGate`): every open pull request of a base that declares
@@ -33,7 +40,8 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    open pull request per head and base, so a restart or a second controller opens no duplicate; GitHub's refusal is
    counted and logged like every failed call (`call=release_compare`, `call=release_open`).
 
-Every `TICK_S` seconds (`advance`), for every check:
+Every `TICK_S` seconds (`advance`), the controller first names its app to the runner (`announce`, op `app`: the slug
+read once with `GET /app`), so the merge gate counts only the statuses of `<slug>[bot]`; then, for every check:
 
 - **held** (ADR-655): a check of a head starts only once the defect-free Review 1 comment of that head exists: the
   runner's record of a `github.comment` of this device (`review`, asked once per tick while a check of the head is
@@ -45,8 +53,8 @@ Every `TICK_S` seconds (`advance`), for every check:
   commits were each reviewed in their own pull request.
 - **queued**: started only while a CI VM of its size would start now (`capacity`, the device's admission): the
   controller takes a check only for capacity it has (spec 16 section 6.6); otherwise it waits
-  (`agent_ci_checks_deferred_total`). Started (`check`, with a key of repository, pull request, head and name, so a
-  restarted controller joins a check that still runs), its status says "running".
+  (`agent_ci_checks_deferred_total`). Started (`check`, with a key of repository, pull request, head, digest of the
+  definition and name, so a restarted controller joins a check that still runs), its status says "running".
 - **running**: `result`; once final, the status becomes `success` (`passed`), `failure` (`failed`, `timed_out`) or
   `error` (`cancelled`, `error`) with a short description (state, duration, counts of the summary) and the link of
   the head's page (`target`, below); the check is audited `ended` with the state, the reason, the size, the duration
@@ -61,8 +69,12 @@ only when every check passed, and `error` "superseded by a newer head" when its 
 open (a superseded head whose checks had ended gets its final aggregate if GitHub had not taken it). That last word of
 a superseded head is posted again every tick until GitHub takes it (`leftovers`), so it does not stay `pending`: at
 most `LEFTOVER_KEEP_S` (1 h) and `LEFTOVER_MAX` (200) of them, and one GitHub refuses for good (`PERMANENT`: the
-commit is gone) is dropped (`ci.leftover_dropped reason=<expired|full|kind>`). Its link is the head's page, as for
-every status of a check.
+commit is gone, or the client refuses its text, ADR-657) is dropped (`ci.leftover_dropped
+reason=<expired|full|kind>`). Its link is the head's page, as for every status of a check.
+
+Every status of a check, the aggregate and the `error` on `agent/ci` start with the digest of the definition they
+belong to (`[<digest>] queued`, `definition.stamped`): the merge gate counts a `success` only under the digest of the
+base's current file, and leaves out the statuses of an earlier definition.
 
 A status that GitHub did not take is posted again on the next tick (the migration status on the next poll). The app
 writes only statuses on the commit of a head and the release pull requests of step 6.
@@ -101,7 +113,7 @@ import sys
 import tempfile
 import time
 from collections import Counter
-from collections.abc import Callable, Coroutine, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -111,8 +123,8 @@ from agent_runner.ci import aggregate
 from agent_runner.ci.area import NOT_READY, Owner
 from agent_runner.ci.attribution import RELEASE_RULE, Attribution, Pulls, Refusal, attribute, release_attribution
 from agent_runner.ci.bounds import LINK_WAIT_S
-from agent_runner.ci.definition import PATH, Check, DefinitionError, parse
-from agent_runner.ci.github import GitHubUnavailable, Pull
+from agent_runner.ci.definition import PATH, Check, DefinitionError, parse, stamped, version_of
+from agent_runner.ci.github import VENDOR_NAMES, GitHubUnavailable, Pull
 from agent_runner.ci.link import LinkDown, LinkRefused
 from agent_runner.ci.migrations import MigrationGate
 from agent_runner.ci.repos import CiConfig, Repository
@@ -126,6 +138,8 @@ ENDING_KEEP_S = 900.0
 """How long the last reports of a head that ended are asked again (the runner keeps a check's log for up to 300 s)."""
 METRICS_FILE = "agent_ci.prom"
 DEFINITION_CONTEXT = aggregate.CONTEXT
+NEWER_HEAD = aggregate.SUPERSEDED
+NEW_DEFINITION = f"superseded by a changed {PATH} on the base"
 EVENT = "pull_request"
 HELD = aggregate.HELD
 """The pending status of a check held until its head's Review 1 comment exists (ADR-655)."""
@@ -140,7 +154,7 @@ class Link(Protocol):
 class GitHub(Protocol):
     async def open_pulls(self, repository: Repository) -> list[Pull]: ...
 
-    async def definition(self, repository: Repository, sha: str) -> bytes | None: ...
+    async def definition(self, repository: Repository, ref: str) -> bytes | None: ...
 
     async def first_review(self, repository: Repository, number: int, sha: str) -> bool: ...
 
@@ -224,6 +238,8 @@ class Head:
     archive: Path | None = None
     extra: list[tuple[str, str, str]] = field(default_factory=list)
     """Statuses of other contexts still to post: `(context, state, description)`."""
+    definition: bytes | None = None
+    """The base's `.agent/ci.json` the checks come from (None: the base has none)."""
     reviewed: bool = False
     """The defect-free Review 1 comment of this head was posted (`Controller._reviewed`); its checks start only then."""
     review_read_at: float | None = None
@@ -234,6 +250,12 @@ class Head:
     @property
     def done(self) -> bool:
         return all(run.state in FINAL for run in self.runs)
+
+    @property
+    def version(self) -> str:
+        """The digest of `definition` (`definition.version_of`): part of each check's key, so a changed definition
+        never joins a check of the earlier one in the runner, and in front of each status description of the head."""
+        return version_of(self.definition)
 
     def summary(self) -> tuple[str, str]:
         """The aggregate status of the head's checks (`aggregate.aggregate`)."""
@@ -247,8 +269,9 @@ posting a status to GitHub, which also ends at GitHub's permanent refusal (`PERM
 again."""
 LEFTOVER_MAX = 200
 """At most this many leftovers wait; a new one drops the oldest."""
-PERMANENT = frozenset({"not_found", "unprocessable", "gone"})
-"""Refusals of GitHub that a later post does not change (the commit is gone or the status is refused for good)."""
+PERMANENT = frozenset({"not_found", "unprocessable", "gone", VENDOR_NAMES})
+"""Refusals that a later post does not change (the commit is gone, GitHub refuses the status for good, or the client
+refuses its text, ADR-657)."""
 
 
 @dataclass(frozen=True)
@@ -401,6 +424,9 @@ class Controller:
     metrics: Metrics = field(default_factory=Metrics)
     migrations: MigrationGate | None = None
     """Step 5 of the module docstring (None: not checked)."""
+    app: Callable[[], Awaitable[str]] | None = None
+    """Reads the app's slug at GitHub (`AppGitHub.app_slug`) for `announce` (None: the runner gets no app named)."""
+    slug: str | None = None
     leftovers: list[Leftover] = field(default_factory=list)
     """The last aggregate of superseded heads that GitHub has not taken yet, posted again every tick (`_flush`)."""
     reports: bool = True
@@ -518,13 +544,15 @@ class Controller:
             key for key in self.unattributed if key[0] == repository.key and key[1] not in open_numbers
         }
 
-    async def _end_head(self, head: Head, reason: str) -> None:
-        """Cancel the checks of a head that is no longer the head of an open pull request; a superseded head's open
-        checks, and its aggregate while one was open, become `error` "superseded by a newer head". A superseded head
-        whose checks had all ended gets its final aggregate when GitHub had not taken it yet."""
+    async def _end_head(self, head: Head, reason: str, note: str = NEWER_HEAD) -> None:
+        """Cancel the checks of a head that is no longer the head of an open pull request, or whose base changed its
+        definition; a superseded head's open checks, and its aggregate while one was open, become `error` with `note`
+        ("superseded by a newer head" or by a changed definition of the base). A superseded head whose checks had all
+        ended gets its final aggregate when GitHub had not taken it yet. Each of these statuses carries the head's
+        digest (`definition.stamped`)."""
         repository = head.repository
         superseded = reason == "superseded" and not head.done
-        last = ("error", aggregate.SUPERSEDED) if superseded else head.summary()
+        last = ("error", note) if superseded else head.summary()
         for run in head.runs:
             if run.state in FINAL:
                 continue
@@ -540,14 +568,23 @@ class Controller:
                         head.sha,
                         state="error",
                         context=run.check.context,
-                        description=aggregate.SUPERSEDED,
+                        description=stamped(head.version, note),
                         target_url=self.target(head),
                     )
             await self._audit_end(head, run, duration_ms=None, workvm_id=None)
         if reason == "superseded" and repository.aggregated and head.runs and last != head.summary_posted:
             # the last aggregate GitHub took may still be pending (its final post was refused): post the head's
             # last word, again on later ticks until GitHub takes it (`_flush`)
-            item = Leftover(repository, head.sha, aggregate.CONTEXT, *last, self.target(head), self.clock())
+            state, description = last
+            item = Leftover(
+                repository,
+                head.sha,
+                aggregate.CONTEXT,
+                state,
+                stamped(head.version, description),
+                self.target(head),
+                self.clock(),
+            )
             self.leftovers.append(item)
             if len(self.leftovers) > LEFTOVER_MAX:
                 self._drop(self.leftovers[0], "full")
@@ -557,13 +594,26 @@ class Controller:
         self._drop_archive(head)
         self.log(f"ci.head_ended number={head.number} reason={reason}")
 
+    async def _definition(self, repository: Repository, ref: str) -> tuple[bool, bytes | None]:
+        """`(read, file)`: `.agent/ci.json` on `ref`; a failed read is `(False, None)`, counted and asked again."""
+        try:
+            return True, await self.github.definition(repository, ref)
+        except GitHubUnavailable as error:
+            self.metrics.github["definition"] += 1
+            self.log(f"ci.github_failed call=definition error={error.kind}")
+            return False, None
+
     async def _pull(self, repository: Repository, pull: Pull) -> None:
         key = (repository.key, pull.number)
         head = self.heads.get(key)
         if head is not None:
             if head.sha == pull.head_sha:
-                return
-            await self._end_head(head, "superseded")
+                read, raw = await self._definition(repository, pull.base_ref)
+                if not read or raw == head.definition:
+                    return
+                await self._end_head(head, "superseded", NEW_DEFINITION)
+            else:
+                await self._end_head(head, "superseded", NEWER_HEAD)
             del self.heads[key]
         if self.refused.get(key) == pull.head_sha:
             return
@@ -612,14 +662,11 @@ class Controller:
         self.heads[(head.repository.key, head.number)] = head
 
     async def _accept(self, repository: Repository, pull: Pull, attribution: Attribution) -> None:
-        try:
-            raw = await self.github.definition(repository, pull.head_sha)
-        except GitHubUnavailable as error:
-            self.metrics.github["definition"] += 1
-            self.log(f"ci.github_failed call=definition error={error.kind}")
+        read, raw = await self._definition(repository, pull.base_ref)
+        if not read:
             return
         # a release rule's head is not held for a Review 1 comment (`attribution.release_attribution`)
-        head = Head(repository, pull.number, pull.head_sha, attribution, reviewed=attribution.release)
+        head = Head(repository, pull.number, pull.head_sha, attribution, definition=raw, reviewed=attribution.release)
         if raw is None:
             self._store(head)  # nothing to check
             self.log(f"ci.head_without_checks number={pull.number}")
@@ -628,7 +675,7 @@ class Controller:
             checks = parse(raw, repository.size)
         except DefinitionError as error:
             self.metrics.invalid += 1
-            head.extra.append((DEFINITION_CONTEXT, "error", str(error)))
+            head.extra.append((DEFINITION_CONTEXT, "error", stamped(head.version, str(error))))
             self._store(head)
             self.log(f"ci.definition_invalid number={pull.number} pointer={error.pointer or '/'}")
             await self._post(head)
@@ -661,10 +708,28 @@ class Controller:
 
     # -- checks ----------------------------------------------------------------------------------------------------
 
+    async def announce(self) -> None:
+        """Name the app to the runner (`app`): the merge gate counts only the statuses of `<slug>[bot]`. The slug is
+        read at GitHub once; the runner keeps it in memory only, so it is named again on every tick."""
+        if self.app is None:
+            return
+        if self.slug is None:
+            try:
+                self.slug = await self.app()
+            except GitHubUnavailable as error:
+                self.metrics.github["app"] += 1
+                self.log(f"ci.github_failed call=app error={error.kind}")
+                return
+        try:
+            await self.link.call("app", slug=self.slug)
+        except (LinkDown, LinkRefused):
+            return  # the runner is away or refuses: the gate refuses until a later tick names the app
+
     async def advance(self) -> None:
-        """Post the leftovers of superseded heads again (`_flush`), report again what heads that ended still owe
-        (`ending`), start queued checks while there is capacity and their head has its Review 1 comment, read the
-        running ones, post the statuses."""
+        """Name the app (`announce`), post the leftovers of superseded heads again (`_flush`), report again what heads
+        that ended still owe (`ending`), start queued checks while there is capacity and their head has its Review 1
+        comment, read the running ones, post the statuses."""
+        await self.announce()
         await self._flush()
         ending: list[tuple[Head, float]] = []
         for head, since in self.ending:
@@ -736,7 +801,7 @@ class Controller:
                 "check",
                 owner=head.attribution.owner.body(),
                 archive=head.archive.name,
-                key=f"{head.repository.key}#{head.number}@{head.sha}/{check.name}",
+                key=f"{head.repository.key}#{head.number}@{head.sha}/{head.version}/{check.name}",
                 check={
                     "name": check.name,
                     "command": check.command,
@@ -819,11 +884,13 @@ class Controller:
             for run in head.runs:
                 if run.want is not None and run.want != run.posted:
                     state, description = run.want
-                    if await self._status(head, run.check.context, state, description, page):
+                    if await self._status(head, run.check.context, state, stamped(head.version, description), page):
                         run.posted = run.want
         if head.repository.aggregated and head.runs:
             summary = head.summary()
-            if summary != head.summary_posted and await self._status(head, aggregate.CONTEXT, *summary, page):
+            if summary != head.summary_posted and await self._status(
+                head, aggregate.CONTEXT, summary[0], stamped(head.version, summary[1]), page
+            ):
                 head.summary_posted = summary
 
     def _drop(self, item: Leftover, reason: str) -> None:
@@ -1170,7 +1237,7 @@ def main(
         return 2
 
     github = AppGitHub(config, config.key_file.read_bytes)
-    controller = Controller(config, RunnerLink(config.socket), github, line)
+    controller = Controller(config, RunnerLink(config.socket), github, line, app=github.app_slug)
     controller.migrations = MigrationGate(github, line, failed=lambda call: controller.metrics.github.update([call]))
 
     async def service() -> None:

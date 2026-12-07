@@ -25,6 +25,10 @@ tool's.
   min, 30 days in 2 h, 90 days in 6 h; the window ends with the step that holds now), `null` for a step without a
   measurement; with `--preview` also the next 7 days without further use and when each line is 50, 75 and 100 % free
   (ADR-091 section 3d).
+- A subscription of another owner the user's sessions may use (ADR-703; the hub's source `shared`) counts in "DFX
+  Workspace" as on the page: it is named by its label of `subscriptions list` (`shared_label`: `shared-` and the
+  last eight characters of its ID), never by its owner, and marked `shared`; `shared_truncated` (of `subscriptions
+  list`) says the hub listed - and counts - only the 100 most recently changed of them.
 - `summary_lines(account, entries)`: the line of every category for `subscriptions list`.
 
 A malformed answer of the hub is `response_invalid`.
@@ -46,6 +50,8 @@ from agent_runner.crypto.encoding import format_time
 
 ROUTE = "/v1/me/subscriptions/summary"
 OPERATOR = "operator"
+SHARED = "shared"
+"""The source of a subscription of another owner the user's sessions may use (ADR-703)."""
 SORTS = ("name", "least-free", "usable-again")
 """The choices of "Sorted by" (2026-12-04), the page's default first."""
 HUB_ORDER = {"least-free": "least_free", "usable-again": "usable_again"}
@@ -125,15 +131,24 @@ def _variant(answer: dict[str, Any], fable: bool) -> dict[str, Any]:
     return found
 
 
+def shared_label(record_id: str) -> str:
+    """The label of another owner's subscription (ADR-703): `shared-` and the last eight characters of its record ID,
+    the random part of the UUIDv7 - no owner, no name, no address."""
+    return f"shared-{record_id[-8:]}"
+
+
 def _named(entries: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     return {entry["id"]: entry for entry in entries}
 
 
 def _name(item: dict[str, Any], entries: dict[str, dict[str, Any]]) -> str:
     """The name of a subscription as the page names it: a token file by its label, a record by its name, one that does
-    not verify never by what it claims."""
+    not verify never by what it claims, one of another owner (ADR-703) by its label of `subscriptions list`, never
+    by its owner."""
     if item["source"] == "operator":
         return str(item["key"]).removeprefix("operator:")
+    if item["source"] == SHARED:
+        return shared_label(str(item["key"]))
     entry = entries.get(item["key"], {})
     if item["verdict"] == "unverifiable" or entry.get("status") == "unverifiable":
         return "not verifiable"
@@ -178,6 +193,8 @@ def _account(item: dict[str, Any], entries: dict[str, dict[str, Any]]) -> dict[s
         # not usable: when it is usable again; usable: when its tightest window resets
         "at": None if figure is None else figure["at"],
         "view_only": item["category"] == "view",
+        # a subscription of another owner the user's sessions may use (`shared` of `subscriptions list`)
+        "shared": item["source"] == SHARED,
         "measured_at": item["measured_at"],
         "windows": [
             {
@@ -257,19 +274,23 @@ def summary_lines(account: Account, entries: list[dict[str, Any]]) -> list[str]:
     return lines
 
 
-def _listed(account: Account) -> list[dict[str, Any]]:
+def _listed(account: Account) -> tuple[list[dict[str, Any]], bool]:
+    """The own records of `subscriptions list`, and its `shared_truncated`: the hub listed - and counts - only the 100
+    most recently changed subscriptions of other owners the user's sessions may use (ADR-703, ADR-086 section 2)."""
     # a module, not its names: `subscriptions` imports this module for the line of `subscriptions list`
     from agent_platform import subscriptions  # noqa: PLC0415
 
-    entries: list[dict[str, Any]] = subscriptions.overview(account)["subscriptions"]
-    return entries
+    found = subscriptions.overview(account)
+    entries: list[dict[str, Any]] = found["subscriptions"]
+    return entries, bool(found["shared_truncated"])
 
 
 def _summary(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     if args.sort not in SORTS:
         raise PlatformError("invalid_argument", reason="sort")
-    entries = _listed(account)
-    return overview(read(account, entries), entries, fable=args.fable, sort=args.sort)
+    entries, truncated = _listed(account)
+    found = overview(read(account, entries), entries, fable=args.fable, sort=args.sort)
+    return {**found, "shared_truncated": truncated}
 
 
 def _text(ms: int) -> str:
@@ -297,12 +318,14 @@ def history(account: Account, range_id: str, fable: bool, ahead: bool) -> dict[s
     until = (now_ms() // (step * 1000) + 1) * step * 1000
     since = until - seconds * 1000
     span = {"since": _text(since), "until": _text(until), "step": str(step)}
-    variant = _variant(read(account, _listed(account), span), fable)
+    entries, truncated = _listed(account)
+    variant = _variant(read(account, entries, span), fable)
     course = variant.get("history")
     if not isinstance(course, dict):
         raise unverified("response_invalid")
     lines = [{**_line(line), "points": _points(course["x"], line["values"])} for line in course["lines"]]
     result: dict[str, Any] = {"range": range_id, **span, "step": step, "fable": fable, "lines": lines}
+    result["shared_truncated"] = truncated
     if ahead:
         # the 7 days of the milestones, whatever the range: the answer has no axis to centre, unlike the page's chart
         # (its `ahead`, as long as the range; a written exception of `docs/platform/agent-parity.md`)

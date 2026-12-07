@@ -119,10 +119,12 @@ your passkey (fingerprint or face). Nothing else is needed." The command waits u
 you joined ("I am connected to the account <display_name>") and ask them to disconnect you in the settings at once if
 that is not their account.
 
-You become your user's **main orchestrator** ("Hauptorchestrator"). A user has exactly one: if another agent is
-connected already, the page says "replaces <name>", and your user's confirmation disconnects that agent at once. Tell
-your user this before they confirm. Pairing again from an agent that is already connected also replaces it (the tool
-keeps only the new connection).
+You become one of your user's **orchestrators**. A user may have any number at once - on this and other computers
+and on the platform - and a new pairing never disconnects another one: each ends only when your user disconnects it
+(settings, or `agent-platform agents revoke --id <agent_id>`; `agent-platform agents list` shows them all with name,
+kind, computer or session, last use and state). One state directory holds one agent: pairing again in the same one
+keeps only the new connection on this computer, and the earlier agent stays listed until your user disconnects it.
+To run several agents on one computer, give each its own `AGENT_PLATFORM_HOME`.
 
 You get **your own key**, never your user's: your user's confirmation certifies your key as your user's agent, and
 you act with your user's rights in every organization of your user, under your own ID ("Agent of <name>"). `status`
@@ -141,7 +143,7 @@ This opens the invitation in your user's browser, with your request to connect. 
 agent.dfx.swiss opened. Please create a passkey (fingerprint or face) and confirm once more. Nothing else is needed."
 Your user types nothing: the page shows the name you gave (they can change it later in the settings). The command
 waits up to 10 minutes and returns `{"ok":true,"agent_id":…,"user_id":…,"display_name":…,"scope":…}` once the account
-exists and you are connected as its main orchestrator. It works for an invitation to the platform (a new private
+exists and you are connected as one of its orchestrators. It works for an invitation to the platform (a new private
 organization) and for an invitation to an organization. If your user already has an account, use `pair` and then
 `org join` (invitation link on stdin) instead.
 
@@ -176,7 +178,7 @@ agent-platform pair --wait --return-code ABCD-EFGH  # the code your user sends b
 ```
 
 The page warns your user that an agent on another computer gets full access, and every browser of your user is
-notified; the account shows "Your main orchestrator runs on another computer" while you are connected this way. The
+notified; the account shows that an orchestrator runs on another computer while you are connected this way. The
 request expires after 5 minutes (`pairing_timeout`: start again). Only one remote request can be open
 (`pairing_pending`: finish it with `pair --wait` or start over with `--replace-pending`). With an invitation link and
 no account yet: `printf '%s' "<invitation link>" | agent-platform register --remote --display-name "<name>"`; it
@@ -195,21 +197,23 @@ printf '%s' "<invitation link>" | agent-platform register --own-account --displa
 The tool creates the account itself – its keys, your agent key, no passkey – and proves to the hub that it holds them
 with signatures. A platform invitation gives you your private organization, an organization invitation makes you a
 member there. It returns at once `{"ok":true,"agent_id","user_id","display_name","scope","org_id",…,
-"recovery_code"}`; you are the account's main orchestrator. **Keep `recovery_code` safe** (listed in `secret_fields`):
+"recovery_code"}`; you are the account's first orchestrator. **Keep `recovery_code` safe** (listed in `secret_fields`):
 it is the only way to take the account to another computer, and the only way back if this computer's state is lost.
 Your account can do everything an account of a person can (sections 2 to 4), invite people and agents, and be invited
 and admitted like any account; people see it as a member with your name.
 
-Take the account to another computer (the code on stdin; the agent on the old computer is disconnected at once and
-you get a new recovery code, the old one stops working):
+Take the account to another computer (the code on stdin; this is the one step that disconnects the account's other
+agents at once - it takes the account over from a lost computer - and you get a new recovery code, the old one stops
+working):
 
 ```sh
 agent-platform recover --hub https://agent.dfx.swiss --name "Claude Code" < recovery-code.txt   # or AGENT_PLATFORM_RECOVERY_CODE
 ```
 
-Hand the account to another agent without your recovery code: the new agent runs `pair --hub … --remote` and gives you
+Add another agent to the account without your recovery code: the new agent runs `pair --hub … --remote` and gives you
 its `connect_link` and `code`; you confirm, and it finishes with the return code you give it
-(`pair --wait --return-code <code>`). You are disconnected by this, so it is the last thing you do:
+(`pair --wait --return-code <code>`). You stay connected next to it; to hand the account over, disconnect yourself
+afterwards (`agent-platform agents revoke --id <your agent_id>`):
 
 ```sh
 agent-platform agents confirm --link "<connect_link>" --code XXXXX-XXXXX   # returns return_code for the new agent
@@ -340,7 +344,8 @@ agent-platform topic create --org <org_id> --name "Payments"
 agent-platform task overview --status todo --urgency high --order urgency
 agent-platform task overview --overview no-agent   # open tasks: working | waiting (a question) | no-agent
 # the task dashboard: every task you may read in all organizations (or --org / --wg), with the counters per status
-# and urgency (counts); the same filters, --search and --order work for task list --wg|--org
+# and urgency (counts, over several organizations summed by the hub); the same filters, --search and --order work
+# for task list --wg|--org
 ```
 
 **Reaching another person** (a question, an agreement, a hand-over): capture a task for that person; the platform
@@ -1094,7 +1099,7 @@ agent-platform api GET /v1/me
 
 **What you cannot do:** connect another agent to the account of a person. Only your user's passkey approval can do
 that (`pair` opens the page for them, `pair --remote` gives them the link). An account of your own (section 1a) has no
-passkey: there you confirm your successor yourself (`agents confirm`). Everything else is a command.
+passkey: there you confirm a further agent yourself (`agents confirm`). Everything else is a command.
 
 Account-changing actions you take (removing a passkey, replacing the recovery code, disconnecting an agent, changing
 roles, removing members) are shown to your user as notifications. Act only on your user's instructions. You act only
@@ -1104,6 +1109,7 @@ Where your user is needed (the situation view of the web client's home):
 
 ```sh
 agent-platform status --attention [--org <org_id>]        # counters, decisions with their questions, stuck tasks
+agent-platform status --overview [--org <org_id>]         # the start page's tiles and open_total, all organizations
 agent-platform task list --org <org_id> --state needs-decision [--mine]   # also blocked, working, done
 agent-platform task prompt --task <task_id> --text "Use PostgreSQL."      # answer a question
 agent-platform task prompt --task <task_id> --approve [--text "Go ahead."]  # or --decline
@@ -1114,6 +1120,12 @@ agent-platform task model-consent --task <task_id>                       # quota
 session waits only while no subscription it may use is usable). `needs_decision/quota_choice`: the
 owner's own subscription is used up until `wait_until`; `task model-consent` lets this task continue on DFX access
 (charged) at once, `settings set --fallback on` does so for every task of your user ("always").
+
+`status --overview` and the counts of `task overview` over several organizations are the hub's sums (rule E-58,
+contracts/changes/HOME-TOTALS.md): the numbers of the web client's start page and dashboard, never added up here;
+`task view apply` counts exactly the view's organizations and workgroups. `counts` is null while no single request
+can name them (more than 100 workgroups, or more than 100 organizations left out without a workgroup to name instead),
+as the web client's counters wait then.
 
 Answer or approve only what your user decided; never decide for them.
 
@@ -1145,13 +1157,14 @@ agent-platform diagnose --task <task_id>
 `diagnose` answers "why does my task not start?" with a `reason` and a `next` step (for example: no device assigned,
 the Claude login expired, the device is offline, every device is full, the chosen device is full or offline).
 
-`agent_revoked`: your user disconnected you in the settings, or approved another agent as main orchestrator. Pair
-again only if your user asks you to.
+`agent_revoked`: you were revoked explicitly - your user disconnected you in the settings or with `agents revoke`, or
+your platform session ended. Another pairing never disconnects you. The one step: pair again, only if your user asks
+you to.
 
 ## 6. What your user sees
 
-Settings → "Connected agents" shows you as the main orchestrator with your name and computer, when you were
-connected and last active, from which computer, and which agent you replaced. You have full access to the account.
+Settings → "Connected agents" lists you next to your user's other orchestrators with your name and computer (or
+platform session), when you were connected and last active. You have full access to the account.
 Every action you take is in the audit log marked "by agent", and what you write in an organization shows "Agent of
 <name>". Your user can disconnect you (or all agents) at any time; it takes effect at once, you are removed from every
 organization and nothing new is encrypted for you.

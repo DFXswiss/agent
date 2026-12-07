@@ -8,6 +8,8 @@ and the agent tool show the same (ADR-091 section 3e). Replaces the route of SUB
 |---|---|---|
 | `GET /v1/me/subscriptions/summary` (`subscriptions-summary`) | `user` | every figure of "My subscriptions" – per subscription its figure, factors and windows; per category and per category and provider the totals; the orders of "Sorted by"; the preview of the next 7 days; with a span the course – with the switch "Fable" off and on |
 
+- ADR-703 (SUB-SHARED): a subscription of another owner the caller's sessions may use is listed and counted with
+  `source` `shared`, by its record ID, in the category `workspace` (fixture `valid/shared.json`).
 - New `api/subscriptions-summary.request.json` (`skip`, `unloaded`, `names`, `since`, `until`, `step`, `ahead`) and
   `api/subscriptions-summary.response.json` (per variant also `ahead`: the chart's preview as long as its range, since
   #601 put "now" in the middle of the chart, ADR-091 section 3d; null without `ahead`).

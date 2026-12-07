@@ -29,7 +29,9 @@ change of the rule applies to every stored sample at the next read.
   summary builds its samples from them afterwards, `agent_hub.subscriptions.summary.compute`); per subscription first
   its newest sample before the span (when there is one: the page counts every subscription with its newest reading,
   also an older one), then the newest sample of each step with a measurement (`at` in the span), oldest first.
-  `own_rows`: the caller's own records. `operator_rows`, grouped per label by `operator_grouped`: the token files of
+  `own_rows`: the caller's own records. `shared_rows` (ADR-703): the same of the given records of other owners,
+  those the caller's sessions may use (`agent_hub.subscriptions.shared.usable_by`, the scope of `shared` in `GET
+  /v1/me/subscriptions`). `operator_rows`, grouped per label by `operator_grouped`: the token files of
   an organization's active platform devices (the scope of `GET /v1/orgs/{org}/quotas`) per label,
   the newest read of its devices per step (a file never read only without a read one, as the page keeps the newest
   read), only for the files of the devices' current snapshots (the files the page lists: a removed file counts in no
@@ -84,14 +86,17 @@ IN_SPAN = (
     " {table}.at >= %(since)s AND {table}.at < %(until)s"
     " AND {table}.bucket >= %(since)s - make_interval(secs => %(sample)s) AND {table}.bucket < %(until)s"
 )
-OWN_SAMPLES = (
+RECORD_SAMPLES = (
     "SELECT s.credential_id, s.at, s.reading, s.state, s.fable_state FROM hub.subscription_sample s JOIN ("
-    f"SELECT p.credential_id, max(p.bucket) AS bucket FROM hub.subscription_sample p WHERE p.owner_id = %(user)s"
+    "SELECT p.credential_id, max(p.bucket) AS bucket FROM hub.subscription_sample p WHERE {which}"
     f" AND{IN_SPAN.format(table='p')} GROUP BY p.credential_id, {STEP_OF.format(table='p')}) n"
     " ON s.credential_id = n.credential_id AND s.bucket = n.bucket ORDER BY s.credential_id, s.at"
 )
-"""Per own record the newest sample of each step: one row per bucket, so the newest bucket of a step holds its newest
-measurement; chosen on the keys alone, the payload joined through the primary key."""
+"""Per record (`which`: the caller's own, or the ones of `ids` of other owners) the newest sample of each step: one
+row per bucket, so the newest bucket of a step holds its newest measurement; chosen on the keys alone, the payload
+joined through the primary key."""
+OWN_SAMPLES = RECORD_SAMPLES.replace("{which}", "p.owner_id = %(user)s")
+SHARED_SAMPLES = RECORD_SAMPLES.replace("{which}", "p.credential_id = ANY(%(ids)s::uuid[])")
 CURRENT_FILES = (
     "SELECT q.device_id, e.value->>'name' AS label FROM hub.operator_quota q CROSS JOIN LATERAL"
     f" jsonb_array_elements(q.snapshot) e WHERE q.device_id IN ({OPERATOR_DEVICES.replace('%s', '%(org)s')})"
@@ -124,13 +129,16 @@ PRUNE_OPERATOR = (
     " AND e.value->>'name' = o.label))"
 )
 """The same per device and token file: the newest stays while the device's current snapshot lists the file."""
-OWN_BEFORE = (
+RECORD_BEFORE = (
     "SELECT c.id, b.at, b.reading, b.state, b.fable_state FROM hub.credential c CROSS JOIN LATERAL ("
     "SELECT s.at, s.reading, s.state, s.fable_state FROM hub.subscription_sample s WHERE s.credential_id = c.id"
     " AND s.bucket <= %(since)s AND s.at < %(since)s ORDER BY s.bucket DESC LIMIT 1) b"
-    " WHERE c.owner_id = %(user)s AND c.kind = 'claude_subscription' ORDER BY c.id"
+    " WHERE {which} AND c.kind = 'claude_subscription' ORDER BY c.id"
 )
-"""Per own record its newest sample before the span (through the primary key, one row each)."""
+"""Per record (`which`, as `RECORD_SAMPLES`) its newest sample before the span (through the primary key, one row
+each)."""
+OWN_BEFORE = RECORD_BEFORE.replace("{which}", "c.owner_id = %(user)s")
+SHARED_BEFORE = RECORD_BEFORE.replace("{which}", "c.id = ANY(%(ids)s::uuid[])")
 OPERATOR_BEFORE = (
     f"SELECT DISTINCT ON (f.label) f.label, b.at, b.entry FROM ({CURRENT_FILES}) f"
     " CROSS JOIN LATERAL (SELECT o.at, o.entry FROM hub.operator_sample o WHERE o.device_id = f.device_id"
@@ -247,6 +255,14 @@ def own_rows(connection: Connection, user: UUID, query: Query) -> list[tuple[Any
     work of turning them into anything (`agent_hub.subscriptions.summary.read`)."""
     params = _params(query, user=user)
     return [row for statement in (OWN_BEFORE, OWN_SAMPLES) for row in connection.execute(statement, params)]
+
+
+def shared_rows(connection: Connection, ids: list[UUID], query: Query) -> list[tuple[Any, ...]]:
+    """The same rows of the records `ids` of other owners (ADR-703: the ones the caller's sessions may use,
+    `agent_hub.subscriptions.shared.usable_by`); the caller's summary shows figures of them only, never a
+    reading's measuring device."""
+    params = _params(query, ids=ids)
+    return [row for statement in (SHARED_BEFORE, SHARED_SAMPLES) for row in connection.execute(statement, params)]
 
 
 def fable_floor(entry: dict[str, Any]) -> dict[str, Any]:
