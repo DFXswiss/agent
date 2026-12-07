@@ -355,7 +355,7 @@ describe('the login dialog', () => {
     let mode: 'hold' | 'fail' | 'post' | 'pass' = 'pass';
     const settled = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));
     t.client.request = async (method: string, target: string, options?: { body?: unknown }) => {
-      const held = mode === 'post' ? target === '/v1/device-requests' : target === '/v1/me/devices';
+      const held = mode === 'post' ? target === '/v1/device-requests' : target.startsWith('/v1/me/devices');
       if (held && mode !== 'pass' && gate.open === undefined) {
         await new Promise<void>((resolve, reject) => {
           gate.open = resolve;

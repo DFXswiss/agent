@@ -114,6 +114,11 @@
     "body": "Dieser Browser ist der Community noch nicht beigetreten.",
     "action": "Lade die Seite neu und versuche es noch einmal."
   },
+  "conflict": {
+    "title": "Schon vorhanden",
+    "body": "Ein gleicher Eintrag besteht schon.",
+    "action": "Lade die Seite neu, um ihn zu sehen."
+  },
   "conflict_markers": {
     "title": "Marker übrig",
     "body": "Eine Datei hat Konfliktmarker.",

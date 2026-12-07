@@ -105,6 +105,7 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
     modules: ['src/ui/screens/monitoring/EntityCharts.tsx', 'src/ui/subscriptions/FreePreview.tsx'],
     reason: 'the chart building block (it shows the series it is given)',
   },
+  ToggleGroup: { modules: [], reason: 'the switch building block between two views of a page (it shows no data)' },
   WindowedList: { modules: [], reason: 'the list building block of every list (ADR-086 section 1)' },
 };
 

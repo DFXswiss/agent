@@ -2,6 +2,7 @@
   "filter.label": "State",
   "filter.all": "All",
   "reload": "Try again",
+  "not-unique-unknown": "Not every task of the topic could be read: whether a value is not unique is unknown for some tasks.",
   "empty": "No tasks yet.",
   "loading": "Loading…",
   "not-found": "This workgroup was not found.",

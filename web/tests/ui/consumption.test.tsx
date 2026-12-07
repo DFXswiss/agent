@@ -24,13 +24,13 @@ const NO_EVENTS = () => ({ events: [], next_after: null, head: 0 });
 async function consumptionTab(
   answer: () => unknown,
   locale: 'en' | 'de' = 'en',
-  events: () => unknown = NO_EVENTS,
+  events: (target: string) => unknown = NO_EVENTS,
   state = 'working',
 ) {
   const t = await taskWorld();
   putTasks(t.store, [taskRow(t, { task_id: TASK, state }) as TaskRow]);
   t.client.on(`GET /v1/tasks/${TASK}/consumption`, () => answer());
-  t.client.on(`GET /v1/scopes/${t.wg}/events`, () => events());
+  t.client.on(`GET /v1/scopes/${t.wg}/events`, (_body, target) => events(target));
   mount(t, [{ path: '/', element: <ConsumptionTab orgId={t.org} taskId={TASK} /> }], '/', locale);
   return t;
 }
@@ -333,7 +333,12 @@ describe('the tab Consumption', () => {
     const t = await consumptionTab(
       () => consumptionBody(TASK),
       'en',
-      () => ({ events: [], next_before: 5, head: 9 }),
+      // always an older page, each one further back (a page that leads no further back is refused as `unavailable`)
+      (target) => ({
+        events: [],
+        next_before: Math.min(Number(/before=(\d+)/.exec(target)![1]) - 1, 100_000),
+        head: 9,
+      }),
     );
     expect(await screen.findByTestId('consumption.machines-cut')).toHaveTextContent(
       'Only the newest 10,000 events of work VMs, Macs, test runs and jobs were read',
