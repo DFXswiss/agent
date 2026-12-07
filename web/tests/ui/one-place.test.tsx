@@ -48,6 +48,7 @@ const VIEWS: Readonly<Record<string, string>> = {
   AddSeveral: 'src/ui/subscriptions/SubscriptionManager.tsx',
   SubscriptionRequests: 'src/ui/screens/home/HomeScreen.tsx',
   PeopleView: 'src/ui/screens/home/HomeScreen.tsx',
+  GithubRelease: 'src/ui/settings/sections/github/index.tsx',
 };
 
 /** View components rendered by several modules, with why that is one place. */
