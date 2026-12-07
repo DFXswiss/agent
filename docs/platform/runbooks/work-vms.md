@@ -146,7 +146,9 @@ for the disk the device can give work VMs (about 100 GiB each, stopped ones incl
   requests=… starts=…`), audit rows `task.moved` and `ci.handover`, and the note "Moved to … because … had no room" on
   the task page. That is by design, not a fault. A `workvm_start_wait` alert while another device has room means the
   task could not move (a turn with an effect outside the platform, a terminal attached, a pinned task, a dedicated Mac,
-  the main orchestrator, a child busy on another device: 03-api.md §4.6.3, §4.6.5) or the gate is off.
+  the main orchestrator, a child busy on another device: 03-api.md §4.6.3, §4.6.5), the device answered `busy` to the
+  cut of the waiting turn (the task then moves right after that turn, and the hub does not ask that turn again), or the
+  gate is off.
 - The slot accounts follow what the admission admits (the RAM above the reserve times the overcommit, at most 250):
   a release that raises their number needs `workvm install` again as root; until then the daemon logs
   `runner.workvm slots_short installed=… possible=…` and uses the accounts it has.

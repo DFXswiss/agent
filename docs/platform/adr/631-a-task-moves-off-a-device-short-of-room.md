@@ -655,3 +655,14 @@ open, it is recorded here; the sections above stay as accepted.
    later session, or when the follow-up runs on another device, no note is shown.
 8. **Migrations.** Until IDs replace numbers (ADR-504), the later merge of the stack renumbers a migration that
    collides (decided 2026-12-05 by the person instructing the task).
+9. **What counts as a move, the booked need and a refused cut (sections 1, 3, 4 and 6; review of #672).**
+   - Only the release itself makes a session a released one: an open mark, the device's answer `releasing` or
+     `cutting`, or its `stopping` or `stopped` with `device_short`. The `device_short` of the first transition of a
+     next session a move created never does, so a failed start, a later end or a follow-up after a normal end of the
+     moved session creates and places its next session as after any other end and writes no further `task.moved`.
+   - The mark stores the task's need at the request (its work VMs and its waiting starts). It stays booked on the
+     target while the mark is open and for the next session until that session has a VM, so the start that caused a
+     cut stays booked after the device withdrew it (section 6 step 3).
+   - After the device answered `busy` to a cut, the job does not ask for a cut of that turn again: the task moves
+     right after the turn (section 6 step 5), and no further request holds its prompts, refuses its operations or
+     uses one of the round's releases.

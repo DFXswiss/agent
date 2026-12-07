@@ -154,8 +154,11 @@ session keeps its state) and `release_closed_at` (cleared again on `busy`, witho
 or at the end of the session; the mark is open while the first is set and the second is not), `release_target` (the
 device with room the hub chose, `ON DELETE SET NULL`), `release_cut` (the request cuts a turn that waits for a work VM,
 ADR-631 §6) with `release_event_id` (the queue prompt of that turn, set exactly with a cut; CHECK
-`session_release_mark`) and `release_outcome` (`releasing`, `cutting` or `busy`, the device's outbox item
-`session_release`); on the next main session a move created, `moved_from` (the released session, unique: at most one
+`session_release_mark`), `release_outcome` (`releasing`, `cutting` or `busy`, the device's outbox item
+`session_release`) and `release_need_mib` (integer ≥ 0: the task's need at the request - its work VMs and its starts
+waiting in a VM start queue -, booked on the target while the mark is open and for the next session until it has a VM,
+also after the device withdrew the waiting start at a cut; CHECK `session_release_mark`: set exactly when
+`release_requested_at` is set, kept after the mark is cleared like `release_target`); on the next main session a move created, `moved_from` (the released session, unique: at most one
 next session per release) and, after a cut, `failover_of` = the cut session, read as `session_row.cut`; on the task,
 `task.moved_at` (its newest move to another device: the cooldown `MOVE_COOLDOWN` of the job `capacity.rebalance`; a
 request answered `busy` or not answered starts none) and `task.move_after_turn` (set while a turn that could not be cut
