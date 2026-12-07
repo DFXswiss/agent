@@ -100,7 +100,7 @@ import secrets
 import tempfile
 import time
 from collections import Counter
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Hashable, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -385,12 +385,18 @@ class _Gone(Exception):
 class Evidence:
     """What a pass decides a deletion on because something is absent (a Lima listing, a job list) against the volume
     of the slot homes (HOT-25, `WorkVms.volume_gone`): `since` is the time (`time.monotonic`) just before the pass
-    began to gather it; `looked` and `in_place` keep the one fresh look at the volume taken for it, so a pass whose
-    evidence is complete before its first deletion looks once, not once per VM."""
+    began to gather it and `mount` what hung at the mount point then (`Deps.volume_identity`; `WorkVms.evidence` takes
+    both). `looked`, `in_place` and `changed` keep the one fresh look at the volume taken for it, set only once that
+    look returned, so a pass whose evidence is complete before its first deletion looks once, not once per VM. Fail
+    closed: `in_place` is False until a look said otherwise, and a look that raised (`failed`) holds every deletion
+    decided on this evidence."""
 
     since: float = field(default_factory=time.monotonic)
+    mount: Hashable = None
     looked: bool = False
-    in_place: bool = True
+    in_place: bool = False
+    changed: bool = False
+    failed: bool = False
 
 
 @dataclass
@@ -432,6 +438,11 @@ class Deps:
     volume_away_at: Callable[[], float] = field(default_factory=lambda: _never_away)
     """When a look last found the volume away (`time.monotonic`), also a look that then mounted it back
     (`VolumeCheck.away_at`); `-inf`: never. `volume_gone` holds a deletion whose evidence was gathered since then."""
+    volume_identity: Callable[[], Awaitable[Hashable]] = field(default_factory=lambda: _no_identity)
+    """What hangs at the mount point of the slot homes now (`volume.identity`: device and inode of its root, None
+    without one): taken before a pass gathers its evidence and again after its look (`volume_gone`), so an unmount or a
+    remount by something else than the runner's own looks between them holds the deletion (`volume_changed`); default:
+    always None."""
     alert: Callable[[WorkVm, int], Awaitable[None]] = field(default_factory=lambda: _no_alert)
     """Raises the alarm of a work VM that has not answered for `UNRESPONSIVE_SECONDS` (VM, seconds; HOT-45)."""
     slow_start: Callable[[str, int, str], Awaitable[None]] = field(default_factory=lambda: _no_slow_start)
@@ -577,6 +588,10 @@ async def _in_place() -> bool:
 
 def _never_away() -> float:
     return -math.inf
+
+
+async def _no_identity() -> Hashable:
+    return None
 
 
 def _always() -> bool:
@@ -737,12 +752,19 @@ class WorkVms:
         This hold reads the cached answer (`Deps.volume_ok`): the round's `volume_pass` looked first in the round,
         before every other pass, and every deletion a pass decides because an instance or a job list is absent waits
         for a fresh look and for the volume to have stayed in place since the pass gathered that evidence
-        (`volume_gone`)."""
+        (`volume_gone`): fail closed - a look that raised holds every such deletion of the pass, and so does a mount
+        point whose identity changed between the evidence and the look (an unmount or remount by something else)."""
         return bool(self.deps.settings.slots) and not await self.deps.volume_ok()
 
     async def _look(self) -> bool:
         """A fresh look at the volume (`Deps.volume_look`), never a cached answer."""
         return await (self.deps.volume_look or self.deps.volume_ok)()
+
+    async def evidence(self) -> Evidence:
+        """New evidence of a pass, taken before it lists or asks for anything: the time and what hangs at the mount
+        point of the slot homes (`Deps.volume_identity`)."""
+        since = time.monotonic()
+        return Evidence(since=since, mount=await self.deps.volume_identity())
 
     async def volume_gone(self, step: str, subject: str, evidence: Evidence) -> bool:
         """Before a deletion decided because something is absent (an instance Lima does not list, a job list that
@@ -754,17 +776,35 @@ class WorkVms:
           (`volume_not_in_place`), or
         - a look found it away at any time since `evidence.since` (`Deps.volume_away_at`, `volume_was_away`): also one
           that then mounted it back - this pass's own look or that of a start waiting for the volume - answers "in
-          place", while the listing or job list taken before it lacked every instance and job.
+          place", while the listing or job list taken before it lacked every instance and job, or
+        - what hangs at the mount point after that look is not what hung there before the pass gathered its evidence
+          (`Deps.volume_identity`, `volume_changed`): an unmount or remount by something else than the runner's looks,
+          which `volume_away_at` never records.
+        Fail closed: until a look returned, `evidence` counts as "not in place"; a look (or the identity after it) that
+        raised holds this deletion and every later one on the same `evidence` (`look_failed`, logged once with the
+        error's type) - the next VM of the pass never decides on a look that was not taken.
         Nothing is deleted then; the pass decides again in the next round on new evidence."""
         if not self.deps.settings.slots:
             return False
+        if evidence.failed:
+            return True
         if not evidence.looked:
-            evidence.looked = True
-            evidence.in_place = await self._look()
+            try:
+                in_place = await self._look()
+                mount = await self.deps.volume_identity()
+            except Exception as error:  # fail closed: no deletion of this pass without a look
+                evidence.failed = True
+                self.deps.log(
+                    f"runner.workvm deletion_held step={step} {subject} cause=look_failed error={type(error).__name__}"
+                )
+                return True
+            evidence.looked, evidence.in_place, evidence.changed = True, in_place, mount != evidence.mount
         if not evidence.in_place:
             cause = "volume_not_in_place"
         elif self.deps.volume_away_at() >= evidence.since:
             cause = "volume_was_away"
+        elif evidence.changed:
+            cause = "volume_changed"
         else:
             return False
         self.deps.log(f"runner.workvm deletion_held step={step} {subject} cause={cause}")
@@ -2136,7 +2176,7 @@ class WorkVms:
         if await self.volume_away():
             return 0
         swept: list[str] = []
-        evidence = Evidence()
+        evidence = await self.evidence()
         for vm in await records.live(self.deps.db, "deleting"):
             if self._lock(vm.id).locked():
                 continue
@@ -2185,7 +2225,7 @@ class WorkVms:
         last = max(vm.last_used_at, self.last_call.get(vm.id, vm.last_used_at))
         if self.deps.now() - last < timedelta(seconds=self.deps.settings.idle_seconds):
             return
-        evidence = Evidence()  # one per VM: a list asked for after an earlier VM's look needs a look of its own
+        evidence = await self.evidence()  # one per VM: a list asked for after an earlier VM's look needs its own look
         try:
             running = [job for job in await self._jobs(vm) if job["state"] == "running"]
         except WorkVmError:
@@ -2222,7 +2262,7 @@ class WorkVms:
             self.deps.log("runner.workvm slot_pass_resumed")
         changed: list[str] = []
         rows = [vm for vm in await records.live(self.deps.db) if vm.state != "deleting"]  # the sweep's
-        evidence = Evidence()
+        evidence = await self.evidence()
         listed: dict[int, dict[str, str]] = {}
         refused: list[LimaError] = []
         for slot in sorted({vm.slot for vm in rows if not self._beyond(vm)}):  # no Lima beyond the slots (HOT-57)
@@ -2467,7 +2507,7 @@ class WorkVms:
                 await self._step("reconcile", "pool_entry", self._drop(entry))
             self.pool_cleared = True
         leftovers = list(await records.live(self.deps.db) if left is None else left)
-        evidence = Evidence()  # every listing before the first deletion: one look decides for all of them
+        evidence = await self.evidence()  # every listing before the first deletion: one look decides for all of them
         listed: dict[int, dict[str, str] | None] = {}
         for slot in sorted({vm.slot for vm in leftovers if not self._beyond(vm)}):  # HOT-57: no Lima beyond the count
             listed[slot] = await self._statuses(slot)
@@ -2593,7 +2633,7 @@ class WorkVms:
         workgroup VMs never wait for the listings. When Lima fails on every slot, that failure is noted for the alarm of
         the pass (`failplace.note`). The orphans go only after a fresh look at the volume of the slot homes, taken once
         there is one, and only when no look found it away since the listing began (`volume_gone`)."""
-        evidence = Evidence()
+        evidence = await self.evidence()
         listed: list[tuple[int, Lima, list[Instance]]] = []
         refused: list[LimaError] = []
         for slot in range(self.deps.settings.slots):

@@ -7,6 +7,7 @@ from __future__ import annotations
 import plistlib
 import subprocess
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -25,6 +26,12 @@ def listing(*volumes: dict[str, Any]) -> str:
 
 def ours(**fields: Any) -> dict[str, Any]:
     return {"VolumeName": VOLUME_NAME, "DeviceIdentifier": "disk3s7", "VolumeUUID": UUID, **fields}
+
+
+def test_the_identity_names_device_and_inode_of_the_mount_point_and_none_without_one(tmp_path: Path) -> None:
+    status = tmp_path.stat()
+    assert volume.identity(str(tmp_path)) == (status.st_dev, status.st_ino)
+    assert volume.identity(str(tmp_path / "absent")) is None
 
 
 class Diskutil:

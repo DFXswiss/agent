@@ -161,6 +161,8 @@ class FakeLima:
 
     def list(self) -> list[Instance]:
         """The instances of this slot's Lima home (an instance a test added directly is in every slot)."""
+        if self.world.on_list is not None:
+            self.world.on_list(self.world)
         if self.slot in self.world.fail_list:
             raise LimaError("lima_failed", "list", returncode=1, detail=self.world.lima_stderr)
         return [
@@ -498,6 +500,14 @@ class World:
     """A fresh look that finds the volume away mounts it back (`volume.keep_in_place`): `mount` and "in place"."""
     away_at: float = -math.inf
     """When a fresh look last found the volume away, also one that mounted it back (`Deps.volume_away_at`)."""
+    mounted_as: Any = "volume-1"
+    """What hangs at the mount point of the slot homes (`Deps.volume_identity`)."""
+    look_error: Exception | None = None
+    """A fresh look raises this when set (`Deps.volume_look`)."""
+    on_list: Callable[[World], None] | None = None
+    """Called before every Lima listing (`FakeLima.list`)."""
+    on_look: Callable[[World], None] | None = None
+    """Called before every fresh look (`Deps.volume_look`)."""
     hidden: dict[str, str] = field(default_factory=dict)
     """The instances out of sight while the volume is unmounted (`unmount`)."""
     holds: bool | None = None
@@ -583,11 +593,18 @@ class World:
 
         async def volume_look() -> bool:
             world.volume_looks += 1
+            if world.on_look is not None:
+                world.on_look(world)
+            if world.look_error is not None:
+                raise world.look_error
             if not world.volume:
                 world.away_at = time.monotonic()
                 if world.remounts:
                     world.mount()
             return world.volume
+
+        async def volume_identity() -> Any:
+            return world.mounted_as
 
         async def free_memory_mib() -> int:
             return world.free_mib
@@ -622,6 +639,7 @@ class World:
             volume_ok=volume_ok,
             volume_look=volume_look,
             volume_away_at=lambda: world.away_at,
+            volume_identity=volume_identity,
             free_memory_mib=free_memory_mib,
             log=self.logs.append,
             sleep=sleep,

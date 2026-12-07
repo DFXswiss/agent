@@ -33,7 +33,7 @@ from agent_runner.store.migrate import migrate
 from agent_runner.store.pool import open_pool
 from agent_runner.vm import records as vm_records
 from agent_runner.vm.lima import Lima, LimactlRun
-from agent_runner.workvm import accounts, firewall, records, service
+from agent_runner.workvm import accounts, firewall, records, service, volume
 from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import VOLUME_POLL, Identity, Settings, WorkVms
 from agent_runner.workvm.records import WorkVm
@@ -641,6 +641,13 @@ def test_wiring_with_slot_accounts(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
     assert deps.volume_ok.self_mode is False
     assert deps.volume_look == deps.volume_ok.fresh  # the same check: a fresh look updates the cached answer
     assert deps.volume_away_at == deps.volume_ok.last_away  # and records when it found the volume away
+    assert deps.volume_identity == deps.volume_ok.identity  # what hangs at the mount point (volume_changed)
+
+
+def test_the_volume_check_names_what_hangs_at_the_mount_point(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(volume, "identity", lambda: (7, 2))
+    assert asyncio.run(service.VolumeCheck(False).identity()) == (7, 2)
+    assert asyncio.run(service.VolumeCheck(True).identity()) is None  # self mode: no volume of its own
 
 
 def test_wiring_in_self_mode_with_a_template(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

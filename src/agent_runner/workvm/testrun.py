@@ -77,7 +77,6 @@ from agent_runner.workvm.manager import (
     SIZE_ORDER,
     WORKSPACE,
     CallFailed,
-    Evidence,
     Identity,
     WorkVms,
     export_workspace,
@@ -654,7 +653,7 @@ class TestRuns:
         vm = None if workvm_id is None else await records.get(self.store.db, workvm_id)
         if vm is None or vm.state != "running":
             return "", None
-        evidence = Evidence()
+        evidence = await self.workvms.evidence()
         try:
             job_id = await self._job_of(vm, run)
         except WorkVmError:

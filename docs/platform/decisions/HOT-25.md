@@ -80,7 +80,14 @@ Each is closed as a class (rule [E-19](../KONZEPT.md#e-19)); nothing beyond that
      cannot be read. It is held when that look does not find the volume in place (`cause=volume_not_in_place`) and
      also when any look found the volume away since the pass began to gather that evidence (`cause=volume_was_away`,
      the away-since rule): a look that mounted the volume back answers "in place", while the listing taken before it
-     lacked every instance. The pass decides again in the next round on a new listing. A pass whose evidence is
+     lacked every instance. It is also held when what hangs at the mount point (device and inode, `volume.identity`,
+     taken before the evidence and after the look) changed between the two (`cause=volume_changed`): the away-since
+     rule records only the runner's own looks, not an unmount or remount by something else (Review 1 of #604; the same
+     volume mounted back may keep its device and inode, so this check narrows the gap, it cannot close it). The looks
+     fail closed: until a look returned the evidence counts as "not in place", and a look that raised holds every
+     deletion of the pass (`cause=look_failed`, logged once) - before, the next VM of the pass found the evidence
+     marked looked and in place and was deleted without any look. The pass decides again in the next round on a new
+     listing. A pass whose evidence is
      complete before its first deletion (the slot pass, the start reconciliation, the sweep) looks once, not once per
      VM; the sweep looks outside the VM locks. The one exception is the boundary guard (`guard_pass`): a boundary that
      no longer holds tears every VM down at once, whatever the volume. The teardowns of one VM that its own event

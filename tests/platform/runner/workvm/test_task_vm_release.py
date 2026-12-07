@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import math
 import time
 from datetime import timedelta
 from pathlib import Path
@@ -614,7 +615,7 @@ def test_a_row_of_the_sweep_is_held_when_a_look_found_the_volume_away_after_the_
         await records.update(vms.deps.db, task_vm["workvm_id"], state="deleting")
         vm = await records.get(vms.deps.db, task_vm["workvm_id"])
         assert vm is not None
-        evidence = manager_module.Evidence(looked=True)  # the pass's look found the volume in place
+        evidence = manager_module.Evidence(looked=True, in_place=True)  # the pass's look found the volume in place
         world.away_at = time.monotonic()  # then a start's look found it away and mounted it back
         swept: list[str] = []
         await vms._sweep_one(vm, swept, evidence)
@@ -624,6 +625,102 @@ def test_a_row_of_the_sweep_is_held_when_a_look_found_the_volume_away_after_the_
     assert states(world) == {"task": "deleting"}
     (line,) = held_lines(world, "sweep")
     assert line.endswith(" cause=volume_was_away")
+
+
+def test_a_look_that_raises_holds_every_deletion_of_the_slot_pass(world: World) -> None:
+    """Review 1 of #604: the first VM's look raised, `_step` caught it, and the next VM of the same pass found the
+    evidence marked looked and in place and was deleted on an empty listing without any look. Now the evidence counts
+    as not in place until a look returned, and a look that raised holds the whole pass; the next round is normal."""
+    child = session(CHILD, parent_id=SESSION)
+    live_session(world, SESSION)
+    live_session(world, CHILD)
+
+    async def body(vms: WorkVms) -> tuple[Any, ...]:
+        await vms.request(session(), {})
+        await vms.request(child, {})
+        world.unmount(remounts=False)
+        world.look_error = OSError("diskutil hangs")
+        held = await vms.slot_pass()
+        looks, kept = world.volume_looks, states(world)
+        world.look_error = None
+        world.mount()
+        again = await vms.slot_pass()
+        world.instances.clear()  # now really gone
+        return held, looks, kept, again, await vms.slot_pass()
+
+    held, looks, kept, again, gone = world.run(body)
+    assert (held, looks, kept, again) == ([], 1, {"task": "running", "session": "running"}, [])
+    assert len(gone) == 2
+    assert states(world) == {"task": "deleted", "session": "deleted"}
+    (line,) = held_lines(world, "slot_pass")  # logged once for the pass, not per VM
+    assert line.endswith(" cause=look_failed error=OSError")
+
+
+def test_a_look_that_raises_holds_every_leftover_of_the_start_reconciliation(world: World) -> None:
+    child = session(CHILD, parent_id=SESSION)
+
+    async def body(vms: WorkVms) -> tuple[Any, ...]:
+        await vms.request(session(), {})
+        await vms.request(child, {})
+        left = await records.live(vms.deps.db)
+        world.unmount(remounts=False)
+        world.look_error = RuntimeError("look failed")
+        await vms.reconcile(left)
+        held = (vms.reconciled, len(await vms.left_over()), world.volume_looks, states(world))
+        world.look_error = None
+        world.mount()
+        await vms.reconcile(await vms.left_over())
+        return held, vms.reconciled
+
+    held, done = world.run(body)
+    assert held == (False, 2, 1, {"task": "running", "session": "running"})
+    assert done is True
+    assert states(world) == {"task": "running", "session": "running"}  # taken up again, not deleted
+    (line,) = held_lines(world, "reconcile")
+    assert line.endswith(" cause=look_failed error=RuntimeError")
+
+
+def test_an_unmount_and_remount_by_something_else_holds_the_slot_pass(world: World) -> None:
+    """Review 1 of #604: the away-since rule records only the runner's own looks. Something else unmounts the volume
+    before the listing (Lima lists nothing) and mounts it back before the pass's look ("in place", no away time): what
+    hangs at the mount point changed between the evidence and the look, so nothing is deleted."""
+    child = session(CHILD, parent_id=SESSION)
+    live_session(world, SESSION)
+    live_session(world, CHILD)
+
+    def unmounted(world: World) -> None:
+        world.hidden.update(world.instances)
+        world.instances.clear()
+        world.mounted_as = None
+
+    def mounted_back(world: World) -> None:
+        world.instances.update(world.hidden)
+        world.hidden.clear()
+        world.mounted_as = "volume-2"
+
+    async def body(vms: WorkVms) -> tuple[Any, ...]:
+        await vms.request(session(), {})
+        await vms.request(child, {})
+        world.on_list, world.on_look = unmounted, mounted_back
+        held = await vms.slot_pass()
+        kept = states(world)
+        world.on_list = world.on_look = None
+        again = await vms.slot_pass()
+        world.instances.clear()  # now really gone
+        return held, kept, again, await vms.slot_pass()
+
+    held, kept, again, gone = world.run(body)
+    assert (held, kept, again) == ([], {"task": "running", "session": "running"}, [])
+    assert len(gone) == 2
+    lines = held_lines(world, "slot_pass")
+    assert len(lines) == 2
+    assert all(line.endswith(" cause=volume_changed") for line in lines)
+    assert world.away_at == -math.inf  # no look of the runner found the volume away
+
+
+def test_without_a_volume_identity_the_mount_point_never_counts_as_changed() -> None:
+    """The default of `Deps.volume_identity`: always None, so only the looks decide."""
+    assert asyncio.run(manager_module._no_identity()) is None
 
 
 def test_without_slots_no_deletion_is_held_and_no_look_taken(world: World) -> None:

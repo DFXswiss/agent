@@ -938,16 +938,18 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   old process), a start or deletion the restart cut off, and a VM whose instance is gone; every own `wvm-` instance
   without a row too, and the mirror rows of requests of the old process are removed (`runner.workvm waits_cleared
   count=`). The slots of all leftovers are listed first; a deletion follows one fresh look at the volume per pass
-  and only when no look found it away since the listing began, else the VM stays a leftover for the next round
+  and only when no look found it away since the listing began and the mount point's identity did not change (a look
+  that raised holds every leftover), else the VM stays a leftover for the next round
   (`deletion_held step=reconcile`, 13 §6.1); the orphans follow a look of their own.
 - **Slot pass** (task `workvm`, every minute after the idle pass; held while the volume of the slot homes is away,
   `slot_pass_held`, 13 §6.1): per slot `limactl list` (a slot whose listing fails
   is skipped this time, `runner.workvm slot_check_failed slot= code=`), then for every row that is not `deleting` (the
   sweep's) and not being started, stopped or deleted right now:
   - instance missing → deleted (`failed`; its open runs `lost`) - only after one fresh look at the volume per pass,
-    taken once every slot is listed, finds it in place and no look found it away since the listing began; else
-    nothing is deleted this round (`deletion_held step=slot_pass ... cause=volume_not_in_place|volume_was_away`,
-    13 §6.1);
+    taken once every slot is listed, finds it in place, no look found it away since the listing began and what hangs
+    at the mount point is what hung there before the listing; else nothing is deleted this round (`deletion_held
+    step=slot_pass ... cause=volume_not_in_place|volume_was_away|volume_changed|look_failed`, 13 §6.1; a look that
+    raised holds every VM of the pass, logged once);
   - `starting` without a request that starts it → deleted (`failed`);
   - `running`/`stopping` but the instance does not run → `stopped` (`workvm.state` `stopped`, reason `failed`; disk
     kept); a run or browser VM is deleted instead (its owner obtains a new one);
