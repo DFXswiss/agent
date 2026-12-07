@@ -11,6 +11,7 @@ from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
 from .coordinator_common import redact
+from .driver_ids import driver_ids, without_driver_ids
 from .github_accounts import AccountError, load_accounts
 from .runner_status import STATUS_MARKER_RE
 from .runtime import Completed
@@ -1244,6 +1245,29 @@ GITHUB_ACTIVITY_TYPES = frozenset(
 )
 
 
+def _named_by_placeholder(store: Store, row: dict[str, Any]) -> dict[str, Any]:
+    """``row`` with every driver id in the text it sends replaced (ADR-657).
+
+    Only the copy sent to GitHub changes: the stored row and the activity id,
+    derived from the original text, stay as they are.
+    """
+    payload = row.get("payload")
+    if not isinstance(payload, dict):
+        return row
+    ids = driver_ids(store.home)
+    return dict(
+        row,
+        payload={
+            key: (
+                without_driver_ids(ids, value)
+                if key in ("body", "title") and isinstance(value, str)
+                else value
+            )
+            for key, value in payload.items()
+        },
+    )
+
+
 def _execute_row(
     store: Store,
     runner: Runner,
@@ -1269,6 +1293,7 @@ def _execute_row(
         raise AccountError("Activity account binding changed; refusing account switch")
     row = dict(row, execution_account=binding)
     store.write("activity", "update", row["id"], _strip(row))
+    row = _named_by_placeholder(store, row)
     scoped_runner = account.runner(runner)
     if typ == "pr.open":
         return _run_pr_open(

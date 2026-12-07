@@ -12,7 +12,7 @@ reviewed with the unification; they may change but not disappear. The CI files t
 4 December (`ORDERED_CI_FILES`: the A38 guard installation without `pull_request_target`, `test.yml`,
 `.github/pr-guard.json`, `.github/a38.json`, the coverage floor of `CONTRIBUTING.md` and the guard groups the docstring
 of `src/agent_cli/pr_lifecycle.py` names) may change as well, and so may the legacy files the owner ordered changed
-the same day so that no review comment, review or analysis names a vendor or a model (`ORDERED_NAME_FILES`,
+the same day so that no text agent_cli posts to GitHub names a vendor, a model or a driver id (`ORDERED_NAME_FILES`,
 ADR-657).
 """
 
@@ -90,9 +90,12 @@ ORDERED_NAME_FILES = frozenset(
         "docs/issue-coordinator.md",
         "docs/runner.md",
         "examples/a38-review-comments.md",
+        "src/agent_cli/conflict_mandate.py",
+        "src/agent_cli/conflict_mandate_github.py",
         "src/agent_cli/coordinator_a38.py",
-        "src/agent_cli/coordinator_github.py",
         "src/agent_cli/coordinator_lanes.py",
+        "src/agent_cli/driver_ids.py",
+        "src/agent_cli/github_act.py",
         "src/agent_cli/main.py",
         "src/agent_cli/runner_worker.py",
         "src/agent_cli/skills/pr-review/SKILL.md",
@@ -100,6 +103,7 @@ ORDERED_NAME_FILES = frozenset(
         "tests/test_coordinator_a38.py",
         "tests/test_coordinator_a38_model.py",
         "tests/test_coordinator_text.py",
+        "tests/test_driver_ids.py",
         "tests/test_order_report.py",
         "tests/test_orders_runtime.py",
         "tests/test_runner_worker.py",

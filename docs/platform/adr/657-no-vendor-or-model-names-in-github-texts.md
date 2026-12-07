@@ -67,13 +67,15 @@ Status: Accepted (2026-12-04, the owner's rule of 2026-12-04); amends
    so. The other texts `agent_cli` posts through its own path name neither the driver nor the model either: a
    rejected gate's review reads `**<stage> <dimension> — rejected** at <head>` (`coordinator_lanes`, `agent gate
    record` in `main.py`), and the runner worker's review and analysis read `Review at <head>: <result>` and
-   `Analysis at <head>: <result>` (`runner_worker`, `docs/runner.md`). A blocker the coordinator posts names the
-   stage of an incomplete review, not its driver, and every driver id of `drivers.json` in a posted blocker - a
-   configuration error or a lane output may quote one - reads `<driver>` (`coordinator_github.without_driver_ids`,
-   used by `publish_blocker` and the blocker of an incomplete review). The legacy files this changes outside the
-   platform areas (the coordinator, the runner worker and their tests, the guides, the worked comments and the review
-   skill) are named as ordered by the owner in `tests/platform/test_legacy_untouched.py` (`ORDERED_NAME_FILES`, next
-   to `ORDERED_CI_FILES`).
+   `Analysis at <head>: <result>` (`runner_worker`, `docs/runner.md`); the blocker of an incomplete review names its
+   stage. The operator chooses the driver ids of `drivers.json`, and an evidence text, a lane output or an error may
+   quote one, so every text `agent_cli` sends to GitHub reads `<driver>` for each of them (`agent_cli/driver_ids.py`;
+   the ids of a file the strict parse refuses still count): the title and text of every activity `github_act`
+   executes - comments, blockers, reviews, pull request and issue texts - and the comments of the conflicts worker.
+   The stored activity keeps its text and its ID. The legacy files this changes outside the platform areas (the
+   coordinator, the activity executor, the conflicts worker, the runner worker and their tests, the guides, the
+   worked comments and the review skill) are named as ordered by the owner in `tests/platform/test_legacy_untouched.py`
+   (`ORDERED_NAME_FILES`, next to `ORDERED_CI_FILES`).
 6. **No attribution.** The managed settings of every session VM and of the work image set `includeCoAuthoredBy` false
    and both `attribution` texts empty (`agent_guest/sandbox/settings.py`, and the managed settings file of the work
    image below `images/workvm/files/etc/`, installed by `images/workvm/provision.sh`).
