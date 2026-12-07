@@ -17,7 +17,8 @@ A history is a list of cumulative file sets; the loader of the series is run onc
 sequences (owner, row-security flags, grants, sequence settings), columns (name, type, default, nullability, identity -
 not the position, which two late `ADD COLUMN` may swap), types and enum labels in their order, constraints, indexes,
 functions, triggers (also whether they are enabled), policies, grants (the test roles of a database replaced by
-placeholders) and the rows of every table but `schema_version` (as `jsonb`, by column name, not position).
+placeholders) and the rows of every table but `schema_version` (as `jsonb`, by column name, not position), without the
+columns of `RUN_TIME_COLUMNS` (values a migration wrote with the time it ran).
 """
 
 from __future__ import annotations
@@ -173,8 +174,9 @@ def snapshot(
     roles: Mapping[str, str] | None = None,
 ) -> Snapshot:
     """The normalized catalog of `schema` (module docstring); `roles` maps role names to placeholders. The rows of every
-    table but `schema_version` (whose rows differ in time) are part of it: a database that only ran migrations holds no
-    other rows than those the migrations wrote."""
+    table but `schema_version` (whose rows differ in time) are part of it, without the columns of `RUN_TIME_COLUMNS`
+    (values a migration wrote with the time it ran): a database that only ran migrations holds no other rows than those
+    the migrations wrote."""
     names = dict(roles or {})
     found: Snapshot = {}
     for key, query in _QUERIES.items():
