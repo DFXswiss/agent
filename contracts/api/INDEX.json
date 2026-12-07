@@ -1894,6 +1894,27 @@
       "owner": "KOR-33"
     },
     {
+      "method": "GET",
+      "path": "/v1/device/pr-links/{wg}/{epoch}/{tag}",
+      "name": "device-pr-link",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {
+        "wg": "uuid",
+        "epoch": "q_epoch",
+        "tag": "b64u_32"
+      },
+      "request_kind": "query",
+      "request": "api/device-pr-link.request.json",
+      "response": "api/device-pr-link.response.json",
+      "read_resource": "device.pr_link",
+      "streaming": false,
+      "owner": "CI-02"
+    },
+    {
       "method": "POST",
       "path": "/v1/device/pr-outcomes",
       "name": "device-pr-outcomes-post",
