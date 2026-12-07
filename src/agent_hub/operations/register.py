@@ -55,7 +55,8 @@ registration runs in one transaction:
    a `github_identity` passes the feature gate of the org first (`409 peer_outdated`, nothing stored).
 
 5a. A `test.run` registered with `workspace_copy` (ADR-631 section 8, `agent_hub.handover.runs`): the copy is checked
-   with the session (`400 request_invalid` at `/workspace_copy`), the devices with room are computed before the audit
+   with the session (`400 request_invalid` at `/workspace_copy`) only for a new operation - a repeated registration
+   answers the stored decision although the copy is gone -, the devices with room are computed before the audit
    lock, and an accepted run is booked on one of them under it and answered with `handed_to`; otherwise the copy is
    deleted and the run starts on the session's device.
 
@@ -491,8 +492,6 @@ def register(
     connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
     _check_header(request, stored)
     _check_session(request, session)
-    if copy is not None:
-        runs.check_copy(connection, device, UUID(request.session_id), copy.object_id)
     if request.type == SUBAGENT_REQUEST and request.github_identity is not None:
         identities.require_feature(connection, session.org_id, root_key)
     operation = UUID(request.operation_id)
@@ -515,6 +514,10 @@ def register(
     ).fetchone()
     if inserted is None:
         return _replay(connection, request, stored.id)
+    if copy is not None:
+        # only a new operation checks its copy: a repeated registration finds it dropped once the run was decided
+        # (`runs.hand`) or ended, and answers with the stored decision; a refusal here rolls the insert back
+        runs.check_copy(connection, device, UUID(request.session_id), copy.object_id)
     add_transition(connection, operation, "received", None, at=requested_at, by_id=device)
     task = cast(TaskRow, lock_task(connection, session.task_id))
     state_row = cast(

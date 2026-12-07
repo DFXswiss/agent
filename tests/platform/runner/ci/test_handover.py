@@ -125,6 +125,68 @@ def test_a_check_that_would_not_start_is_handed_and_answered_from_the_hub(world:
     _run(world, body, spool=spool, handover=handover)
 
 
+def test_a_check_asked_again_while_it_is_handed_joins_it_and_a_deferred_one_frees_its_key(
+    world: World, spool: Path
+) -> None:
+    """The key of a check is reserved across its awaited handover: a second `check` of the key (the controller asks
+    again before the first answer) waits and joins the handed check - one upload, one check ID. A refused handover
+    (`handover_deferred`) releases the key, and the `check` that waited tries anew."""
+    handover = Handover()
+    hand = handover.hand
+    gates: list[asyncio.Event] = []
+    targets: list[str | None] = []
+
+    async def slow(owner: HandedOwner, spec: Mapping[str, Any], archive: Path, memory_mib: int) -> str | None:
+        gate = asyncio.Event()
+        gates.append(gate)
+        await gate.wait()
+        handover.target = targets.pop(0)
+        return await hand(owner, spec, archive, memory_mib)
+
+    handover.hand = slow  # type: ignore[method-assign]
+
+    async def body(area: Area) -> None:
+        await _full(area)
+
+        async def ask() -> Any:
+            try:
+                return (await area.handle("check", request()))["check_id"]
+            except LinkRefused as refused:
+                return refused
+
+        async def handing(count: int) -> None:
+            while len(gates) < count:
+                await asyncio.sleep(0)
+
+        targets.append(HANDOVER)
+        first, second = asyncio.ensure_future(ask()), asyncio.ensure_future(ask())
+        await handing(1)
+        for _ in range(5):
+            await asyncio.sleep(0)
+        assert len(gates) == 1  # the second waits for the key, it does not hand the check again
+        assert area._keys[request()["key"]][1] == 2
+        gates[0].set()
+        assert await first == await second
+        assert len(handover.handed) == 1
+        assert len(area.checks) == 1
+        assert area._keys == {}
+        area.checks.clear()
+        targets.extend([None, HANDOVER])  # the first is refused, the waiting one is handed
+        first, second = asyncio.ensure_future(ask()), asyncio.ensure_future(ask())
+        await handing(2)
+        gates[1].set()
+        await handing(3)
+        gates[2].set()
+        refused, handed = await first, await second
+        assert isinstance(refused, LinkRefused)
+        assert refused.code == "handover_deferred"
+        assert area.checks[handed].handover_id == HANDOVER
+        assert len(handover.handed) == 3
+        assert area._keys == {}
+
+    _run(world, body, spool=spool, handover=handover)
+
+
 def _no_vm_asked(area: Area) -> list[str]:
     """Records every VM the area asks for (`WorkVms.obtain`): a check that waits for a VM here."""
     asked: list[str] = []

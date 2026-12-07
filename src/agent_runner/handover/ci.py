@@ -21,7 +21,10 @@ back and keeps it queued at the controller until its own admission would start i
 is fetched (`objects.fetch`), unpacked into the scratch directory and run by the area like a local check (`Area.take`),
 which reports `running` once its VM is there and `ended` with the controller's answer at its end (`report`, `POST
 /v1/device/ci-handovers/{handover}/report`). A listed `cancel` cancels it. A check listed `running` that this runner
-does not know (it restarted) is reported `gone`; one that cannot be fetched or unpacked ends `error`.
+does not know (it restarted) is reported `gone`. One this device cannot read now (`restore_failed`,
+`context_unavailable` - the hub or the object not reachable, a key epoch this device does not know yet) is reported
+`gone` before it started, so the source takes it back and keeps it queued (`never_ran`); one whose object or payload is
+broken (`context_invalid`, `payload_invalid`) ends `error` (`transfer_failed`).
 
 Every step is a log line with IDs only (`runner.handover ...`).
 """
@@ -45,6 +48,8 @@ HEAD = "head.tar.gz"
 FORBIDDEN = 403
 ci_final = frozenset({"passed", "failed", "timed_out", "cancelled", "error"})
 PAYLOAD = "payload.tar"
+UNREADABLE = frozenset({"restore_failed", "context_unavailable"})
+"""Fetch failures of this device, not of the check: reported `gone`, the source keeps the check (module docstring)."""
 API = 1
 WAITING = {
     "state": "queued",
@@ -256,8 +261,12 @@ class CiHandover:
         try:
             await objects.fetch(self.env, owner, str(item["object_id"]), payload)
             spec = await bulkio.run(objects.unpack, payload, HEAD, head)
-        except HandoverFailed:
+        except HandoverFailed as failed:
             head.unlink(missing_ok=True)
+            if str(failed) in UNREADABLE:  # not this check's fault: the source takes it back (module docstring)
+                self.line(f"gone handover_id={handover} reason={failed}")
+                await self.report(handover, {"state": "gone"})
+                return
             await self.report(
                 handover, {"state": "ended", "result": {**WAITING, "state": "error", "reason": "transfer_failed"}}
             )

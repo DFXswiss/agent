@@ -645,6 +645,10 @@ open, it is recorded here; the sections above stay as accepted.
      restart ends the run `failed` and never repeats it. A handed run is cancelled on the target when its task closes
      or its session ends. The target skips a run accepted 25 minutes or more ago, so the hub's 30-minute expiry ends
      it instead of a late start. The source takes only the result the hub attests, written by the target.
+   - **The result before the hub attests it.** While `handed_runs_out` of the source's device state lists nothing for
+     a handed run yet, the source also takes the first `operation.result` of the operation signed by the device it
+     handed the run to (the target), as soon as it reaches the source's inbox; once the hub lists the run ended with a
+     result, the source takes exactly that attested one.
    - A CI check uses the device-wide hint `handover_room` for the controller's `capacity` probe and asks
      `POST /v1/device/ci-handovers/room` before it uploads anything; a refused check backs off per size. A check that
      the target never started may run on the source after all; one that started is never repeated (D-14). For a CI

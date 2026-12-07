@@ -764,7 +764,9 @@ whose device would not start its VM now may run on another device:
   (`task_closed`, `session_ended`): the target then ends it.
 - **Back on the session's device**: `handed_runs_out` of its device state lists every run it handed away that ended in
   the last hour with the hub's final state, its error code and the `operation.result` event the target named; the
-  device ends such a run from it instead of reading the hub's operation and takes only that attested result.
+  device ends such a run from it instead of reading the hub's operation and takes only that attested result. While
+  `handed_runs_out` lists nothing for the run yet, the device takes the first `operation.result` of the operation
+  signed by the device it handed the run to (the target), as soon as it reaches the device's inbox.
 - A CI check of a pull request (not an operation) is handed the same way, from the controller's head archive
   (`ci.handover`, 16-ci-runners.md §18.1 step 5), but only to a device that announces a CI area (feature
   `ci.checks`). A handed check the target never started comes back to its source and waits there queued at the

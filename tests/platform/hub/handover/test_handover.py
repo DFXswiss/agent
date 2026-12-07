@@ -388,6 +388,55 @@ def test_a_denied_run_drops_its_copy(scene: Scene) -> None:
     assert not scene.exists(sealed.object_id)
 
 
+def test_a_repeated_registration_answers_its_decision_after_the_copy_was_dropped(scene: Scene) -> None:
+    """A repeated registration (the runner's retry after a transport error) answers the stored decision although
+    `runs.hand` dropped the copy (a denied run, a run kept by the source) - never `/workspace_copy/object_id`."""
+    task, session = scene.session()
+    sealed = scene.copy(task, session)
+    scene.desk.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", session)
+    body = scene.ops.request(session, "test.run")
+    body["workspace_copy"] = {"object_id": sealed.object_id, "memory_mib": 8192}
+    first = scene.ops.register(body)
+    assert first.status_code == 200, first.text
+    assert first.json()["state"] == "denied"
+    assert not scene.exists(sealed.object_id)
+    again = scene.ops.register(body)
+    assert again.status_code == 200, again.text
+    assert again.json() == {**first.json(), "replayed": True}
+    gate(scene.desk, False)
+    task, session = scene.session()
+    kept = scene.copy(task, session)
+    body = scene.ops.request(session, "test.run")
+    body["workspace_copy"] = {"object_id": kept.object_id, "memory_mib": 8192}
+    assert scene.ops.register(body).json() == {"state": "accepted"}
+    assert not scene.exists(kept.object_id)
+    assert scene.ops.register(body).json() == {"state": "accepted", "replayed": True}
+
+
+def test_a_repeated_registration_answers_its_decision_after_the_run_ended(scene: Scene) -> None:
+    task, session = scene.session()
+    sealed = scene.copy(task, session)
+    body = scene.ops.request(session, "test.run")
+    body["workspace_copy"] = {"object_id": sealed.object_id, "memory_mib": 8192}
+    assert scene.ops.register(body).json() == {"state": "accepted", "handed_to": scene.room.id}
+    operation = str(body["operation_id"])
+    assert [status for _seq, status, _error in scene.finish(operation, session, scene.room)] == ["ok", "ok", "ok"]
+    assert not scene.exists(sealed.object_id)  # `runs.ended` dropped it
+    again = scene.ops.register(body)
+    assert again.status_code == 200, again.text
+    assert again.json() == {"state": "accepted", "handed_to": scene.room.id, "replayed": True}
+
+
+def test_a_refused_copy_stores_no_operation(scene: Scene) -> None:
+    """The copy is checked after the insert of a new operation: its refusal rolls the insert back."""
+    _task, session = scene.session()
+    other_task, other = scene.session()
+    body = scene.ops.request(session, "test.run")
+    body["workspace_copy"] = {"object_id": scene.copy(other_task, other).object_id, "memory_mib": 8192}
+    assert scene.ops.register(body).status_code == 400
+    assert scene.desk.rows("SELECT 1 FROM hub.operation WHERE id = %s", str(body["operation_id"])) == []
+
+
 # -- the target reports, writes events and stores the log -------------------------------------------------------------
 
 

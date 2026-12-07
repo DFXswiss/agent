@@ -34,6 +34,7 @@ from .kit import CKit, ckit, transport_error
 TARGET = "01930015-0000-7000-8000-000000000015"
 SPEC = {"name": "unit", "command": "pytest -q", "cwd": ".", "size": "standard", "timeout_seconds": 600}
 MOVE = {"capacity_move": {"api": 1}}
+TRANSFER_FAILED = {**ci.WAITING, "state": "error", "reason": "transfer_failed"}
 
 
 class Runs:
@@ -544,6 +545,60 @@ def test_ci_handover_failures_keep_the_check_or_end_it(rig: Rig, tmp_path: Path)
         ck.hub.answers["/v1/device/ci-handovers/01930063-0000-7000-8000-000000000063/report"] = [{}]
         await handover.reconcile({"ci_handovers": [{**broken, "object_id": object_id}]}, refusing_area)
         assert any("report_failed" in line for line in ck.lines)
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize(
+    ("reason", "report"),
+    [
+        ("restore_failed", {"state": "gone"}),
+        ("context_unavailable", {"state": "gone"}),
+        ("context_invalid", {"state": "ended", "result": TRANSFER_FAILED}),
+        ("payload_invalid", {"state": "ended", "result": TRANSFER_FAILED}),
+    ],
+)
+def test_a_check_the_target_cannot_read_now_goes_back_and_a_broken_one_ends_error(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, reason: str, report: Mapping[str, Any]
+) -> None:
+    """A fetch that fails for this device (`restore_failed`, `context_unavailable`: an unknown key epoch, the hub not
+    reachable) is reported `gone` before a start, so the source takes the check back and keeps it queued
+    (`never_ran`); a broken object or payload (`context_invalid`, `payload_invalid`) ends it `error`."""
+
+    async def failing(_env: Any, _owner: Owner, _object_id: str, _payload: Path) -> None:
+        raise HandoverFailed(reason)
+
+    monkeypatch.setattr(objects, "fetch", failing)
+
+    async def body(env: Any) -> None:
+        ck, owner = await setup(env)
+        handover = CiHandover(ck.contexts, lambda: MOVE)
+        handed = "01930065-0000-7000-8000-000000000065"
+        reports = f"/v1/device/ci-handovers/{handed}/report"
+        sent: list[object] = []
+        original = ck.hub.request
+
+        async def recording(method: str, target: str, body: object | None = None) -> dict[str, object]:
+            if target == reports:
+                sent.append(body)
+                return {}
+            return await original(method, target, body)
+
+        ck.hub.request = recording  # type: ignore[method-assign]
+        item = {
+            "handover_id": handed,
+            "session_id": owner.session_id,
+            "task_id": TASK,
+            "wg_id": WG,
+            "org_id": ORG,
+            "object_id": "01930066-0000-7000-8000-000000000066",
+            "state": "booked",
+        }
+        area = Area()
+        await handover.reconcile({"ci_handovers": [item]}, area)
+        assert sent == [report]
+        assert not area.taken
+        assert not list(ck.contexts.scratch.glob(f"handover-{handed}*"))  # nothing left in the scratch directory
 
     run(rig, body)
 

@@ -12,6 +12,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.device.features import CI_CHECKS
 from agent_hub.failover import sweep
 from agent_hub.handover import checks, runs
 from agent_hub.handover import jobs as handover_jobs
@@ -29,6 +30,7 @@ def scene(world: World, fleet: Fleet) -> Iterator[Scene]:
     desk = Desk(org_device_scene(world))
     desk.online(desk.scene.device, SHORT)
     desk.online(desk.scene.other_device, ROOM)
+    desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", [CI_CHECKS], desk.scene.other_device.id)
     found = Scene(desk, fleet)
     found.queue(found.short)
     original = desk.hub.app.state.hub

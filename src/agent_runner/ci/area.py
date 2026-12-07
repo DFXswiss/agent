@@ -268,6 +268,9 @@ class Area:
     defer_s: float = DEFER_S
     _deferred: dict[str, tuple[float, int]] = field(default_factory=dict)
     """ADR-631 section 8: size -> clock and hint epoch of the last refused handover (the back-off of `capacity`)."""
+    _keys: dict[str, tuple[asyncio.Lock, int]] = field(default_factory=dict)
+    """Key -> the lock a `check` of it holds across its handover and the number of `check` calls that hold or wait for
+    it (`check`)."""
     _reports: set[asyncio.Future[None]] = field(default_factory=set)
     """Reports of taken checks cancelled before they began (kept until they ran)."""
     pulls: Any = None
@@ -375,12 +378,28 @@ class Area:
             raise LinkRefused("request_invalid")
         if self.spool is None:
             raise LinkRefused("checks_unavailable")
+        # the key is reserved across the awaited `_hand`: a second `check` of it (a controller that asks again before
+        # the first answer) waits and then joins the check, so it is never handed or started twice; a refusal
+        # (`handover_deferred`) releases the key with nothing kept, and the next `check` tries anew
+        lock, users = self._keys.get(key, (asyncio.Lock(), 0))
+        self._keys[key] = (lock, users + 1)
+        try:
+            async with lock:
+                return await self._check(key, owner, spec, self.spool / archive)
+        finally:
+            users = self._keys[key][1] - 1
+            if users:
+                self._keys[key] = (lock, users)
+            else:
+                del self._keys[key]
+
+    async def _check(self, key: str, owner: Owner, spec: Spec, path: Path) -> Mapping[str, Any]:
+        """`check` while it holds the key."""
         self._prune()
         joined = next((found for found in self.checks.values() if found.key == key), None)
         if joined is not None:  # a restarted controller asks again for a check that runs or ran
             await self._resume(joined)
             return {"check_id": joined.check_id}
-        path = self.spool / archive
         if not path.is_file():
             raise LinkRefused("archive_missing")
         found = Check("ck-" + secrets.token_hex(6), key, owner, spec, path)
