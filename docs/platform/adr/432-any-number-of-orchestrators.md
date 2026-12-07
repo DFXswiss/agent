@@ -62,7 +62,7 @@ until the person paired again and connected each account anew. The next pairing 
 ### 2. The hub
 - `POST /v1/me/agents` (and the confirmation by the agent of an account without a passkey) revokes no agent any more;
   the unique index `agent_one_per_user` is dropped and the index `agent_user_gen` on `(user_id, gen)` becomes unique
-  (migration `0085_agents_alongside`): a generation names one agent of a user. `replaces` is no longer written.
+  (migration `0087_agents_alongside`): a generation names one agent of a user. `replaces` is no longer written.
 - Every new agent entry must be `alongside` (`409 client_outdated` for an `agent_add`, or a `genesis`/`accept` with an
   `agent` member, without it): the hub no longer revokes the other agents, so an entry that would remove them from a
   log while the hub keeps them active is refused.
