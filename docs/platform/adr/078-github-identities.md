@@ -10,6 +10,7 @@ its commits carry no author, committer or own signature, so that GitHub signs th
 addendum); amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05,
 [E-62](../KONZEPT.md#e-62) point 1B): the human H of section 2 is the task owner, whose own records act only while
 released to the workgroup.
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §7: the operator's token file is replaced by a GitHub identity record of the operator; and the device that opens identity records, holds their signing keys and signs commits is the central executor for sessions on platform devices, never a runner device of the platform (ADR-538 §2, §4, P4; devices of an organization keep this decision until D-538-1).
 
 - [KONZEPT](../KONZEPT.md): [Idee 31](../KONZEPT.md#k-idee-31), [Idee 37](../KONZEPT.md#k-idee-37), [Idee 42](../KONZEPT.md#k-idee-42), [§16 Punkt 7](../KONZEPT.md#k-16-b7)
 - Deviates from DESIGN.md: yes (as ADR-015)

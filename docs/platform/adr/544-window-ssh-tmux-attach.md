@@ -33,8 +33,9 @@ Decision for [E-56](../KONZEPT.md#e-56). (Numbered after its pull request, `adr/
    paired, starts in the VM `agent-guest-attach.sh sshd SESSION ACCESS KEY` over the VM's `limactl shell` and joins its
    standard input and output with the tunnel. The hub's relay is the one of the VNC tunnels (`agent_hub.vnc.relay`,
    generalized for the pairing text and the audit names); the records are those of `agent_runner.vnc.tunnel`; the
-   tool's local end is the one of the VNC viewer (`agent_platform.vnc.join`, generalized for the starter and the
-   check of the pairing message), with its time limits.
+   tool's local end is `agent_platform.vnc.join` (with the starter and the check of the pairing message), with the
+   time limits of the VNC viewer; the VNC viewer itself has its own local end, which first takes the one-time password
+   (`agent_platform.vnc.bridge`).
 2. **The VM side: one `sshd -i` per connection, a forced command.** `agent_guest.attach` writes a private directory
    below `/run/agent-guest/attach` with an `sshd_config` and the one allowed key (`restrict,pty,command=...`) and runs
    `sshd -i`: public key only, only `root` and only with the forced command (`PermitRootLogin forced-commands-only`,

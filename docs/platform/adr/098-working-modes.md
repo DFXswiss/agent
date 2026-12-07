@@ -9,6 +9,7 @@ never switches a mode on (`runner.session.turn_typed`, stamped on the operation 
 chooser's rights - the chooser is their acting user for the audit only. The switch-off when the chooser loses
 `wg:write` (`chooser_left`, and the hold until it reaches the device) stays: it ends a mode whose chooser may no
 longer write there, it grants nothing
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the mode `subscription_login` logs in and renews subscriptions in the central executor, never on a runner device of the platform (§2, P2); devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [E-32](../KONZEPT.md#e-32), [§10](../KONZEPT.md#k-10), [Idee 34](../KONZEPT.md#k-idee-34)
 - Deviates from DESIGN.md: no

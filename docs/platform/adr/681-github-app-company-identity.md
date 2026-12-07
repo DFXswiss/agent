@@ -5,6 +5,7 @@ Status: Accepted (2026-12-05); amended by [ADR-636](636-the-agent-acts-as-the-ag
 whose own account acts only where released to the workgroup; the acting person of a commit's trailer is the person of
 the turn, the task owner for a typed turn or a turn without one known person, and the keeper's App merge commit names
 the task owner
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): for sessions on platform devices the central executor, not the runner, holds the App's private key and mints the installation tokens (§4, P4), and the organization's `cred` scope is rotated at the strip (§5, P6); on devices of an organization the runner keeps doing it until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [A15](../KONZEPT.md#a-15), [Idee 37](../KONZEPT.md#k-idee-37), [E-05](../KONZEPT.md#e-05)
 - Deviates from DESIGN.md: no

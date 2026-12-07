@@ -352,12 +352,25 @@ def workvm_slots(config: Config, installed: Callable[[Sequence[tuple[int, str, i
     return count if probe(accounts.slot_accounts(config.vm_prefix, count, config.workvm_ssh_port_base)) else 0
 
 
-def daemon_path(config: Config, ctx: Any) -> str:
-    """The `PATH` the daemon (and so the login) searches: the one of the installed plist, else the caller's."""
+def own_work_tag(config: Config) -> str | None:
+    """The source tag of the runner's own work image sources (`workvm.image.own_tag`, HOT-60)."""
+    from agent_runner.workvm import image as workvm_image  # noqa: PLC0415 - the daemon's area, only here
+    from agent_runner.workvm import service as workvm_service  # noqa: PLC0415
+
+    return workvm_image.own_tag(config.workvm_template or workvm_service.default_template())
+
+
+def daemon_env(config: Config, ctx: Any) -> dict[str, str]:
+    """The environment of the installed LaunchDaemon plist (its text values; empty without a plist)."""
     plist = service.read_plist(service.plist_path(config, ctx.host))
     env = plist.get("EnvironmentVariables") if plist is not None else None
-    found = env.get("PATH") if isinstance(env, dict) else None
-    return found if isinstance(found, str) else str(ctx.host.env.get("PATH", ""))
+    return {str(key): value for key, value in env.items() if isinstance(value, str)} if isinstance(env, dict) else {}
+
+
+def daemon_path(config: Config, ctx: Any) -> str:
+    """The `PATH` the daemon (and so the login) searches: the one of the installed plist, else the caller's."""
+    found = daemon_env(config, ctx).get("PATH")
+    return found if found is not None else str(ctx.host.env.get("PATH", ""))
 
 
 def cmd_doctor(args: argparse.Namespace, ctx: Any) -> int:
@@ -388,6 +401,13 @@ def cmd_doctor(args: argparse.Namespace, ctx: Any) -> int:
         checks.check_golden_disk(facts),
         checks.check_landlock(facts, config.home / "golden"),
         checks.check_login_cli(config, daemon_path(config, ctx), options.login_timeout),
+        checks.check_hardware_only(
+            {**ctx.host.env, **daemon_env(config, ctx)},
+            daemon_path(config, ctx),
+            config.home,
+            facts,
+            options.login_extra,
+        ),
         *checks.check_hub(config, identity, options),
         checks.check_textfile(config.textfile_dir),
         checks.check_operator_subscriptions(config),
@@ -398,6 +418,7 @@ def cmd_doctor(args: argparse.Namespace, ctx: Any) -> int:
     boundary = options.boundary or read_boundary
     found += [
         checks.check_workvm_volume(config, slots, options.volume, options.fstab),
+        checks.check_workvm_image(facts, slots, own_work_tag(config)),
         checks.check_workvm_boundary(config, slots, options.watcher_state, lambda: boundary(config)),
         checks.check_service_throttle(service.read_plist(service.plist_path(config, ctx.host))),
         checks.check_open_files(facts),
