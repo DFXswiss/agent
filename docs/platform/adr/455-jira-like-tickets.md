@@ -327,7 +327,7 @@ run `task import` without `--apply`, fix what it reports, run it with `--apply`,
 | label names | `label.profile`, sealed (org key) | members |
 | view names, filters, columns | `view.profile`, sealed (org key) | members |
 | links | `hub.task_link`: task IDs, kind code, user ID, time | the hub (IDs and codes, ADR-046) |
-| `imported`, initial urgency/person/topic | audit `task.create` (codes and IDs) | the hub, as `task.fields` today |
+| `imported`, initial urgency/person/topic | audit `task.create` (codes and IDs) | the hub, as the audit action `task.fields` (status, urgency, person and topic codes) today |
 
 Filtering and sorting on sealed values happens in the client with the bounded scan of ADR-086, as for title and
 repository today.
@@ -353,7 +353,8 @@ repository today.
 - A list kept in git becomes a set of captured tasks with the same columns, the same overview as a table and a history
   per row; who changed what and when is the audit chain and the signed events, not a second log.
 - The hub learns links between task IDs and, for new tasks, the initial codes – nothing it could not already see in
-  `task.fields`; every text stays sealed.
+  the audit action `task.fields` (status, urgency, person and topic codes); the sealed event kind `task.fields` and
+  every other text stay sealed.
 - Sorting and filtering by a sealed column read pages in the client (bounded, with the count of searched tasks).
 - Unique text fields are checked by the clients; a race of two writers is shown, not prevented, and the check covers
   only the workgroups the writer reads (§2), so a key list lives in one workgroup.
