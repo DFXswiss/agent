@@ -1158,7 +1158,7 @@ describe('inline edit', () => {
       expect([shown.textContent, shown.dataset.pending]).toEqual(['locked', 'locked']);
       expect(shown).toHaveAttribute(
         'title',
-        'The values of this task are locked: this browser holds no key for its newest values.',
+        'The values of this task are locked: this browser holds no key for its newest values, or they do not fit the format this browser knows.',
       );
       expect(within(cell(B, column)).queryByTestId('table.edit.open')).toBeNull();
     }
