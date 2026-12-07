@@ -93,6 +93,13 @@ def test_a_missing_directory_fails(tmp_path: Path) -> None:
     assert TOOL.problems(root) == (1, ["hub: directory m/hub is missing"])
 
 
+def test_a_series_directory_without_a_migration_fails(tmp_path: Path) -> None:
+    """A declaration pointing at an existing directory without migrations would check nothing."""
+    root = _repo(tmp_path, {"hub": ["0001_a.sql"], "runner": []})
+    (root / "m" / "runner" / "README.md").write_text("not a migration", encoding="utf-8")
+    assert TOOL.problems(root) == (2, ["runner: directory m/runner holds no migration"])
+
+
 def test_an_unreadable_file_fails(tmp_path: Path) -> None:
     """A directory named like a migration cannot be read: one line for its series, no traceback."""
     root = _repo(tmp_path, {"hub": ["0001_a.sql"], "runner": ["0001_r.sql"]})
