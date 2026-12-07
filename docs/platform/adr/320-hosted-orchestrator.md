@@ -155,10 +155,10 @@ The mode routes judge the orchestrator's agent as every agent inside a platform 
 - **The hub**: the agent of a hosted orchestrator's session passes only the writes of the table
   (`agent_hub.agents.scope.ORCHESTRATION_WRITES`, `403 forbidden` otherwise); its reads stay open, because reading a
   task's state and messages needs its user's logs, keys and rows. The hub recognizes that agent by the profile snapshot
-  of the agent's own task (the built-in `orchestrator`, which this task never loses), not by `hub.hosted_orchestrator`:
-  that row names the user's newest hosted task, so after a close and a new hosted task the agent of the old session
-  keeps its limit until it is revoked (`agent_hub.agents.keys.resolve_agent`). Only this creation gives a task that
-  snapshot (below), so it marks exactly the tasks created as a hosted orchestrator.
+  of the agent's own task (the built-in `orchestrator`, which this task never loses), not by `hub.hosted_orchestrator`,
+  which names only the user's newest hosted task; so the agent keeps its limit until it is revoked
+  (`agent_hub.agents.keys.resolve_agent`). Only this creation gives a task that snapshot (below), so it marks exactly
+  the tasks created as a hosted orchestrator.
 - **The runner**: the relay forwards for a session with the profile `orchestrator` only a read, an agent route and the
   writes of the table (`agent_runner.orchestrator.scope.relay_allowed`); every other request is refused before it
   reaches the hub.
@@ -168,13 +168,11 @@ The mode routes judge the orchestrator's agent as every agent inside a platform 
   reason `orchestrator`, also for the user's agent), and no other task gets the built-in profile `orchestrator` by a
   change (the same refusal); no session gets it as the profile of a child either (`subagent.request` with
   `child_profile` `orchestrator` is `denied` with `rights_denied`, H2b of `agent_hub.operations.register`). The task's
-  own snapshot decides (`hosted.locked`), not `hub.hosted_orchestrator`, so the lock holds also after a newer hosted
-  task replaced that row. A previous hub decided the lock by that row and let a writer assign the built-in
-  `orchestrator` to any task or child session; migration `0083_orchestrator_profile_hosted_only` aligns the stored
-  snapshots (decision of this change): it gives the built-in `orchestrator` back to every task created as a hosted
-  orchestrator whose snapshot a writer changed or cleared (possible once a newer hosted task had replaced its row), so
-  the lock and every limit below apply to it again, and renames that snapshot to `orchestrator_assigned` on every task
-  not created as a hosted orchestrator and on every child session of such a task. A task counts as created so when its
+  own snapshot decides (`hosted.locked`), not `hub.hosted_orchestrator`. Migration
+  `0083_orchestrator_profile_hosted_only` aligns the stored snapshots with this rule (decision of this change): it
+  gives the built-in `orchestrator` to every task created as a hosted orchestrator whose snapshot differs, so the lock
+  and every limit below apply to it, and renames that snapshot to `orchestrator_assigned` on every task not created as
+  a hosted orchestrator and on every child session of such a task. A task counts as created so when its
   `task.create` audit row carries `orchestrator: true` (complete, because the audit is never shortened) or
   `hub.hosted_orchestrator` names it. The rename keeps the snapshot's operation types (none) and read reach. It lifts
   every limit bound to the name `orchestrator` alone: the lock of the profile (its writers change it as any other
@@ -292,7 +290,7 @@ Decision:
 - Rollback behind migration `0053`: the table is ignored by the older hub; the hosted orchestrators stay ordinary tasks
   with the profile `orchestrator`; their agents follow the older rules (revoked at the next suspend).
 - Migration `0083_orchestrator_profile_hosted_only` changes data only (§3): it gives the built-in `orchestrator` back
-  to tasks created as a hosted orchestrator whose snapshot was changed or cleared, and renames it on tasks not created
+  to tasks created as a hosted orchestrator whose snapshot differs, and renames it on tasks not created
   as a hosted orchestrator and their child sessions to `orchestrator_assigned`: that keeps their operation types (none)
   and read reach and lifts the limits bound to the name `orchestrator` (§3 lists them); a rollback keeps both
   snapshots, which the older hub, runner and guest apply as before (the renamed one as the same profile without those

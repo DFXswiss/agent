@@ -1,9 +1,8 @@
 """MIG-01 for migration 0083_orchestrator_profile_hosted_only (ADR-320 section 3): it applies on the previous schema
-with data. A task created as a hosted orchestrator (its `task.create` audit row with `orchestrator: true`, also one
-whose row of `hub.hosted_orchestrator` a newer hosted task replaced, or one that row names) keeps its snapshot of the
-built-in profile `orchestrator`, or gets it back when a writer changed or cleared it; any other task with that
-snapshot, and a child session of such a task started with it, keeps its operation types and read reach under the name
-`orchestrator_assigned`, which is not locked; other profiles stay."""
+with data. A task created as a hosted orchestrator (its `task.create` audit row with `orchestrator: true`, or one
+that `hub.hosted_orchestrator` names) keeps its snapshot of the built-in profile `orchestrator`, or gets it when its
+snapshot differs; any other task with that snapshot, and a child session of such a task with it, keeps its operation
+types and read reach under the name `orchestrator_assigned`, which is not locked; other profiles stay."""
 
 from __future__ import annotations
 
@@ -81,14 +80,14 @@ def test_the_migration_keeps_the_orchestrator_profile_only_on_hosted_tasks(hub_d
             "INSERT INTO hub.hosted_orchestrator (user_id, task_id, created_at) VALUES (%s, %s, %s)",
             (uuid7(), named, AT),
         )
-        changed = _task(writer, REVIEW, hosted=True)  # a hosted task a writer gave another profile after its row moved
-        cleared = _task(writer, None, hosted=True)  # a hosted task whose profile a writer cleared
-        assigned = _task(writer, SNAPSHOT, hosted=False)  # an ordinary task a writer gave the built-in profile
+        changed = _task(writer, REVIEW, hosted=True)  # a hosted task with another snapshot
+        cleared = _task(writer, None, hosted=True)  # a hosted task without a snapshot
+        assigned = _task(writer, SNAPSHOT, hosted=False)  # an ordinary task with the built-in profile
         unaudited = _task(writer, SNAPSHOT, hosted=None)
         narrow = _task(writer, {**SNAPSHOT, "reads": "task"}, hosted=False)
         review = _task(writer, REVIEW, hosted=False)
         plain = _task(writer, None, hosted=False)
-        assigned_child = _child_session(writer, review, SNAPSHOT)  # a child a writer's session gave the profile
+        assigned_child = _child_session(writer, review, SNAPSHOT)  # a child of an ordinary task with the profile
         hosted_child = _child_session(writer, current, SNAPSHOT)
     assert run_migrate(hub_db.migrate_env()) == (f"applied {len(load_migrations())}", 0)
     with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
