@@ -7,8 +7,9 @@ commit statuses (`agent/ci` and/or `agent/<name>`, §9), whichever pool device c
 
 **Legacy path until ADR-538 P4** (rule [E-62](../KONZEPT.md#e-62), [ADR-538](../adr/538-a-runner-is-only-hardware.md)
 §2): the App's private key and the GitHub calls belong to the central executor of the platform, never to a pool
-device. Until the central executor takes them, the steps below that create the App key file and let the controller
-call GitHub stay as they are; the strip ([runner-installation.md §7](runner-installation.md#7-strip-an-existing-runner-device))
+device. From P4 `agent-ci setup` converts the manifest code and reads the installations in the central executor, which
+keeps the key as a record; the steps in the platform browser stay. Until the central executor takes them, the steps
+below that create the App key file and let the controller call GitHub stay as they are; the strip ([runner-installation.md §7](runner-installation.md#7-strip-an-existing-runner-device))
 deletes the key file. Do not put the key on a further device.
 
 ## 1. Prerequisites

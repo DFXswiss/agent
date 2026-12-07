@@ -53,7 +53,8 @@ request, `adr/README.md`.)
   - on a pool device with the CI controller `agent-ci`, holds the private key of the GitHub App "agent CI" in a key
     file of the controller's account (`app.key_file`, `<base>/app.pem`; `ci/repos.py`), mints installation tokens with
     it and calls GitHub: open pull requests, definitions, head tarballs, statuses, release pull requests (`ci/github.py`,
-    `github/app.py`; spec 16 §18);
+    `github/app.py`; spec 16 §18); `agent-ci setup` (`ci/setup.py`, spec 16 §17.9) converts the manifest code into
+    that private key, writes it into the key file and reads the App's installations with a JWT signed by it;
   - reads the tool state of a claimed hosted orchestrator from its guest in plaintext - with the agent's key pair,
     which opens what its user can read (KM-40) - seals it under the owner's `CK` in `runner.orchestrator_state` and
     opens it again for the move to another VM (`orchestrator/moves.py`, migration `0049_orchestrator_state`; ADR-320
@@ -115,7 +116,7 @@ sentence names devices of an organization itself, that sentence holds.
 | `OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE` | Platform secret records authored by the operator and sealed to the central executor (section 1) - not to the platform key of ADR-470 (the step (c) of ADR-470 §6), which every runner device holds until P6 and which would widen their readers. The DFX key issuer runs in the central executor. |
 | Platform key, `CK` of every person, sealing `CK` for the platform key | Only central executors receive wraps of the central platform key (section 5, P5); new secrets are sealed for it; the platform key of ADR-470 leaves the runner devices with the strip (P6). |
 | Model credential in plaintext to the gateway in the VM | The central model relay (section 3). |
-| The CI controller's GitHub App "agent CI" (private key in `<base>/app.pem` of `agent-ci`, installation tokens, the GitHub calls of spec 16 §18) | The central executor holds the App key and makes the GitHub calls; the pool device's controller receives the open jobs, their definitions and the head archives as data and reports the results back to it, which sets the statuses and opens the release pull requests (P4). |
+| The CI controller's GitHub App "agent CI" (private key in `<base>/app.pem` of `agent-ci`, installation tokens, the GitHub calls of spec 16 §18) and its creation by `agent-ci setup` (`ci/setup.py`: conversion of the manifest code into the private key, the installation reads with the App's JWT) | The central executor holds the App key and makes the GitHub calls; it also converts the manifest code and reads the installations, so a new or re-issued App key is written only as a record of the central family, never into a key file of a pool device (the steps in the platform browser stay); the pool device's controller receives the client ID and the installation IDs as configuration; the pool device's controller receives the open jobs, their definitions and the head archives as data and reports the results back to it, which sets the statuses and opens the release pull requests (P4). |
 | The operator's MDM connector of the dedicated Macs (`MAC_MDM_COMMAND`, [ADR-325](325-dedicated-mac.md) §6a), which calls the MDM's API with the operator's credential | The central executor makes every MDM call of the connector - `devices`, `device`, `clear-activation-lock`, `erase`, `install` (the bootstrap package `agent-mac-bootstrap`) and `command` (the state of a command) - and runs the MDM follow-up of `MdmEraser`, also after a DFU restore (re-enrollment, package, Setup Assistant pane; [17-dedicated-mac.md](../spec/17-dedicated-mac.md)); the Mac controller asks it for the erase and the follow-up of its box by serial, reads the state from it and keeps the DFU restore, which needs no credential (P4). |
 | The branch keeper's merge commit for a migration renumbering (ADR-504 §6, ADR-386 §3): export of the session's workspace, merge, signature with the identity's signing key or the organization's App, ref move at GitHub, import into the workspace | The central executor computes, signs and pushes the merge; the export and the import are sealed between the guest's boot key and the central executor like the transfers of `github.merge_base` and `github.commit` (section 4); the runner keeps only the timing of the round (when the session is idle) and carries the ciphertext. A guest without a boot key keeps the old path until its VM moves (P4). |
 | The hosted orchestrator's tool state across a VM switch ([ADR-320](320-hosted-orchestrator.md) §4): read from the guest in plaintext, sealed and opened under the owner's `CK` in `runner.orchestrator_state` | The guest seals its state to the central executor's key and the runner stores only that ciphertext, in a table of its own that P4 adds (never in `runner.orchestrator_state`, which holds only rows sealed under `CK`); for the move the central executor opens it and seals it to the boot key of the new VM's guest (section 3), so the runner never sees the agent's key pair (P4). A guest without a boot key cannot seal: from P4 the runner seals the plaintext state such a guest gives to the central executor's public key, into the same new table, and writes no new row under `CK` (it sees that plaintext as today until the VM moves to a golden of P3 or later, section 4). With P4 the runner re-seals every row left in `runner.orchestrator_state` at each of its starts: it still holds `CK` until P6, opens the row, seals it to the central executor's key into the new table and deletes the row. The strip requires that `runner.orchestrator_state` is empty (section 6), so it deletes no state an orchestrator still needs, and `hardware_only` counts only that table. |
@@ -351,8 +352,9 @@ sentence names devices of an organization itself, that sentence holds.
   credential cache, the platform-key sync, the GitHub, mail and `dfx.debug` executors with credentials, the GitHub
   reads, merge and signature of the branch keeper and the moved-target check (the keeper's timing stays), the MDM client
   of the Mac controller (`mac/mdm.py` `CommandMdm`; the command `agent-runner mac devices` stays and asks the central
-  executor), the GitHub part of the CI controller (`ci/github.py`, the App key file `<base>/app.pem` and its entry
-  `app.key_file` in the controller's configuration), the `login`
+  executor), the GitHub part of the CI controller (`ci/github.py`, the conversion and the installation reads of
+  `agent-ci setup` in `ci/setup.py`, the App key file `<base>/app.pem` and its entry `app.key_file` in the
+  controller's configuration), the `login`
   extra in the install profile and the download of Claude Code for the host (`install/hosttools.py`); the
   `claude-code` entry of the signed manifest of the own-device package (ADR-074), whose update removes the copy it
   installed, goes with the decision of D-538-1. A store migration deletes
@@ -360,7 +362,12 @@ sentence names devices of an organization itself, that sentence holds.
   `subscription_cache`, `subscription_renewal`, `operator_binding`, `operator_origin`, `operator_github_user`,
   `mailbox_seen`, `access_limit`, `dfx_key`, `dfx_key_issued`, `orchestrator_state` - the last one empty already by the
   re-sealing of P4, section 2; the table of the central ciphertext of P4 stays) and the scope keys of the scopes `cred` and `platform` at
-  the first start of that release.
+  the first start of that release. Two of these tables hold state that is still needed, so the strip requires them
+  handled first: `subscription_renewal` must be empty - a row holds a provider's new refresh token until the hub
+  confirms it (ADR-092 §2), and the runner keeps retrying such a row also after P2 until the hub confirms it - and the
+  hashes of `github_minted` are handed to the central executor with P4 (sealed to its key), so that a
+  `github disconnect` after the strip still revokes at GitHub the tokens a runner device minted
+  (`github/revoke.py`). The runbook checks both before the strip.
 - `doctor` of a platform device has no `login_cli` check after the strip; until then it stays, because the login still
   runs on the device. On a device of an organization `login_cli` stays until D-538-1 is decided.
   The check `hardware_only` (added in P0) reports every credential setting set, every login program on the service
@@ -392,7 +399,9 @@ path is removed only after every running session moved over by itself.
    [model-access.md](../runbooks/model-access.md)); the runner devices stop issuing keys when the desired state says
    so.
 5. **P4 operations**: `github.*`, `mail.find`, `dfx.debug`, `github.connect`, the MDM calls of the Mac controllers,
-   the GitHub calls of the CI controller, the pull requests' outcome reads, the branch keeper's reads and merge commit
+   the GitHub calls of the CI controller and the key conversion and installation reads of `agent-ci setup`, the
+   revocation of minted tokens (the runner devices hand their `github_minted` hashes to the central executor), the pull
+   requests' outcome reads, the branch keeper's reads and merge commit
    and the moved-target check, the personal harness rules and the GitHub
    login line of every session start, `rules.set`, and the hosted orchestrator's state across a VM switch (section 2: no new row
    under `CK`, also for a guest without a boot key, and the re-sealing of the rows left in `runner.orchestrator_state`
