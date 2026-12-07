@@ -41,7 +41,8 @@ Status: Accepted (2026-12-04, the owner's rule of 2026-12-04); amends
    the messages a rebase replays and the merge commits the platform writes), tags, releases, commit statuses, check
    runs and commit comments, replies, file commits and deletions through the contents endpoint, branch merges,
    labels, milestones and the variables of a GraphQL mutation (`vendor_names.OUTGOING`). A test compares that list
-   with every write request of `agent_runner` whose path is written in the call, and a second test lists every write
+   with every write request to GitHub whose path is written in the call (below `/repos/` from all of
+   `agent_runner`, any path from `agent_runner/github` and `agent_runner/ci`), and a second test lists every write
    request of the GitHub writers (`agent_runner/github`, `agent_runner/ci`) whose path is held in a name: a new write
    request fails them until its fields are listed or it is named as one without a text.
    The platform has no operation for tags and releases today; a future one is covered by the client without a

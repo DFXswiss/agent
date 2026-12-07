@@ -249,30 +249,45 @@ def test_file_content_refs_reads_and_clean_texts_pass(method: str, path: str, bo
 
 
 SOURCES = Path(__file__).resolve().parents[4] / "src" / "agent_runner"
-_WRITE_CALL = re.compile(r"""request\(\s*"(POST|PATCH|PUT|DELETE)",\s*f?"(/repos/[^"]*)\"""")
+GITHUB_WRITERS = (SOURCES / "github", SOURCES / "ci")
+"""The packages of `agent_runner` that write to GitHub."""
+_WRITE_CALL = re.compile(r"""request\(\s*"(POST|PATCH|PUT|DELETE)",\s*f?"(/[^"]*)\"""")
 _PLACEHOLDER = re.compile(r"\{[^}]*\}")
 NO_TEXT = (
     re.compile(r"/repos/o/r/git/(blobs|trees|refs)(/.*)?"),
     re.compile(r"/repos/o/r/forks"),
     re.compile(r"/repos/o/r/merge-upstream"),
+    re.compile(r"/app/installations/1/access_tokens"),
+    re.compile(r"/app-manifests/1/conversions"),
 )
-"""The write requests of `agent_runner` that carry no text: file content, refs, forks."""
+"""The write requests of `agent_runner` that carry no text: file content, refs, forks, App tokens and the App's
+manifest."""
 
 
 def _sample(path: str) -> str:
-    """A path of a source call with its placeholders filled: the repository (its first placeholder) `o/r`, a number for
-    the rest."""
+    """A path of a source call with its placeholders filled: below `/repos/` the repository (its first placeholder)
+    `o/r`, a number for the rest."""
+    if not path.startswith("/repos/"):
+        return _PLACEHOLDER.sub("1", path)
     _repo, rest = path.removeprefix("/repos/").split("}", 1)
     return "/repos/o/r" + _PLACEHOLDER.sub("1", rest)
 
 
+def _writes_to_github(source: Path, path: str) -> bool:
+    """A write of `agent_runner` goes to GitHub when it is below `/repos/` or comes from a GitHub writer (the other
+    packages also write to the hub)."""
+    return path.startswith("/repos/") or any(source.is_relative_to(package) for package in GITHUB_WRITERS)
+
+
 def test_every_write_request_of_the_runner_is_judged_or_carries_no_text() -> None:
-    """ADR-657: every `POST`/`PATCH`/`PUT`/`DELETE` below `/repos/` that `agent_runner` sends is either in
-    `vendor_names.OUTGOING` or in `NO_TEXT`; a new write request with a text needs its fields in `OUTGOING`."""
+    """ADR-657: every `POST`/`PATCH`/`PUT`/`DELETE` to GitHub whose path is written in the call - below `/repos/` from
+    all of `agent_runner`, any path from the GitHub writers - is either in `vendor_names.OUTGOING` or in `NO_TEXT`; a
+    new write request with a text needs its fields in `OUTGOING`."""
     found: list[tuple[str, str, str]] = []
     for source in sorted(SOURCES.rglob("*.py")):
         for verb, path in _WRITE_CALL.findall(source.read_text(encoding="utf-8")):
-            found.append((source.name, verb, _sample(path)))
+            if _writes_to_github(source, path):
+                found.append((source.name, verb, _sample(path)))
     assert len(found) >= 15  # the scan sees the writers (commits, pulls, issues, comments, refs, statuses ...)
     unjudged = [
         item
@@ -283,8 +298,6 @@ def test_every_write_request_of_the_runner_is_judged_or_carries_no_text() -> Non
     assert unjudged == []
 
 
-GITHUB_WRITERS = (SOURCES / "github", SOURCES / "ci")
-"""The packages of `agent_runner` that write to GitHub."""
 _NAMED_WRITE = re.compile(r"""request\(\s*"(POST|PATCH|PUT|DELETE)",\s*([A-Za-z_][\w.]*)\s*,""")
 VARIABLE_WRITES: dict[tuple[str, str], tuple[str, str] | None] = {
     ("pull_update.py", "path"): ("PATCH", "/repos/o/r/pulls/1"),  # title and text of a pull request
