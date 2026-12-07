@@ -38,7 +38,8 @@ produce it.
   a commit message. The branch keeper writes repository data into its notice only through `inline`: on one line, every
   control character, format character (zero width, a change of the writing direction), lone surrogate, line or
   paragraph separator and backslash escaped as Python writes it (`\\n`, `\\x1b`, `\\u200b`, `\\u2028`, `\\\\`), so no
-  such value starts a line of its own and two values never read the same.
+  such value starts a line of its own, none of these characters hides in a value and two different values never give
+  the same text (other characters stay as they are, also one that looks like another or shows nothing).
 - **Older guest** (`register`, `unsupported`): a guest whose golden does not know the field refuses it with
   `400 request_invalid` (the line passed the contract, so nothing else can be meant). The registration is sent once
   more without it; this is logged (`runner.prompts speaker_unsupported ...`) and reported once per VM and daemon as
@@ -140,8 +141,8 @@ def imitates(text: str) -> bool:
 
 def inline(value: str) -> str:
     """Repository data for the text of a platform prompt (module docstring): one line, every character of `_BLANKED`
-    and the backslash written as Python escapes them, so two different values never read the same. Apply it once to a
-    value: a second application escapes the backslashes of the first."""
+    and the backslash written as Python escapes them, so two different values never give the same text. Apply it once to
+    a value: a second application escapes the backslashes of the first."""
     return "".join(
         char.encode("unicode_escape").decode("ascii")
         if char == "\\" or unicodedata.category(char) in _BLANKED

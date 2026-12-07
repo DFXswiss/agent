@@ -63,7 +63,9 @@ stays traceable internally), [Idee 46](../KONZEPT.md#k-idee-46) (consumption ass
     message). Such data stands in the text on one line: every control character, format character (zero width, a
     change of the writing direction), lone surrogate, line or paragraph separator and backslash is written escaped
     as Python writes it (a line feed as `\n`, an escape as `\x1b`, a zero-width space as `\u200b`, a backslash as
-    `\\`), so no value of a repository starts a line of its own and two values never read the same.
+    `\\`), so no value of a repository starts a line of its own, none of these characters hides in a value and
+    two different values never give the same text. Other characters stay as they are, also one that looks like
+    another or shows nothing (a combining mark, a filler letter).
   - The name is normalised (NFC; control, format and line/paragraph separators become spaces; `"` becomes `'`;
     white space collapsed; at most 100 characters; none: `an unnamed member`). The user ID is always written in
     full: members choose their names themselves.
