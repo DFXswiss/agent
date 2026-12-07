@@ -114,7 +114,7 @@ Status: Accepted (2026-11-23)
   sees only the logs of its own orgs, so users of other orgs could never be served; and an active hub can read anyway
   (decision 1).
 
-## Amendment 2026-12-04 (rule E-57: the hub computes business figures once)
+## Amendment 2026-12-04 (rule E-58: the hub computes business figures once)
 The unread count of a reader and the actions a reader may take on a message (delete, remove, mute) are computed by
 the hub alone and served with the messages, the read position and a deletion (`14-community.md` §4.1,
 `contracts/changes/COMMUNITY-READER.md`); the web client and the agent tool show them and count nothing themselves.

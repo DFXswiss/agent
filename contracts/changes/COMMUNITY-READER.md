@@ -1,7 +1,7 @@
 # COMMUNITY-READER – the hub counts the unread messages and names the actions of a message
 
 Additive contract changes (ADR-027 section 3). The unread count of the community and what a reader may do on a
-message are computed once, by the hub (KONZEPT rule E-57, owner's decision of 2026-12-04); the web client and the agent
+message are computed once, by the hub (KONZEPT rule E-58, owner's decision of 2026-12-04); the web client and the agent
 tool show the hub's values and compute neither.
 
 - The reader's figures `unread`, `head_seq`, `last_read_seq` and `posted` (`agent_hub.community.store.reader`, the same
