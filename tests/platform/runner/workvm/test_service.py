@@ -508,8 +508,9 @@ INSTALLED = service.installed
 
 @pytest.fixture(autouse=True)
 def installed_device(monkeypatch: pytest.MonkeyPatch) -> None:
-    """An installed device whose RAM above the reserve (4096 MiB here) holds two standard work VMs: two accounts."""
-    monkeypatch.setattr(service, "physical_memory_mib", lambda: 4096 + 2 * 8400 + 100)
+    """An installed device whose RAM above the reserve (4096 MiB here) holds one standard work VM, two with the
+    overcommit of the admission: two accounts."""
+    monkeypatch.setattr(service, "physical_memory_mib", lambda: 4096 + 8400 + 100)
     monkeypatch.setattr(service, "installed", lambda slots: True)
 
 
@@ -542,8 +543,9 @@ def test_the_ram_decides_the_accounts_and_the_installation_switches_on(
 def test_a_device_installed_with_fewer_accounts_offers_those_it_has(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """HOT-45: the RAM would hold five, `workvm install` created three (an older install). Before, the daemon counted
-    five slots and its boundary check failed for the missing accounts; now it offers the three and says so."""
+    """HOT-45: the admission would admit ten (the RAM holds five, twice with the overcommit), `workvm install` created
+    three (an older install). Before, the daemon counted every slot and its boundary check failed for the missing
+    accounts; now it offers the three and says so."""
     monkeypatch.setattr(service, "installed", INSTALLED)
     fake_service(monkeypatch)
     present = {"agentwvm00", "agentwvm01", "agentwvm02"}
@@ -562,7 +564,7 @@ def test_a_device_installed_with_fewer_accounts_offers_those_it_has(
     assert isinstance(bases, Bases)
     assert [account for _, account, _ in boundary.slots] == sorted(present)
     assert bases.command.accounts == ("agentwvm00", "agentwvm01", "agentwvm02")
-    assert "runner.workvm slots_short installed=3 possible=5\n" in ctx.log.getvalue()
+    assert "runner.workvm slots_short installed=3 possible=10\n" in ctx.log.getvalue()
 
 
 def test_no_work_vms_before_enrollment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -976,6 +978,44 @@ def test_the_alarm_writes_an_audit_row_through_the_outbox(monkeypatch: pytest.Mo
                 "target_kind": "workvm",
                 "target_id": "wvm-0000000a",
                 "detail": {"alert": "workvm_unresponsive", "value": 130},
+            },
+        )
+    ]
+
+
+def test_the_alarm_of_a_slow_start_writes_an_audit_row_through_the_outbox(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Owner, 2026-12-03: a start that waited longer than 60 s in the queue is an audit row `runner.alert`
+    `workvm_start_wait` with the seconds - what the release's operational check counts."""
+    enqueued: list[tuple[Any, str, dict[str, Any]]] = []
+
+    class Outbox:
+        async def enqueue(self, conn: Any, kind: str, body: dict[str, Any]) -> None:
+            enqueued.append((conn, kind, body))
+
+    class Env:
+        outbox = Outbox()
+
+        @contextlib.asynccontextmanager
+        async def transaction(self) -> Any:
+            yield "conn"
+
+    found: list[Any] = [None]
+    monkeypatch.setattr(sessions_service, "service_for", lambda ctx: found[0])
+    alarm = service.SlowStartAlarm("ctx")
+    asyncio.run(alarm("wvm-0000000b", 377, "slot"))  # not enrolled: nothing to write to
+    assert enqueued == []
+    found[0] = SimpleNamespace(env=Env())
+    asyncio.run(alarm("wvm-0000000b", 377, "slot"))
+    assert enqueued == [
+        (
+            "conn",
+            "audit",
+            {
+                "action": "runner.alert",
+                "result": "failed",
+                "target_kind": "workvm",
+                "target_id": "wvm-0000000b",
+                "detail": {"alert": "workvm_start_wait", "value": 377},
             },
         )
     ]

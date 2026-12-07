@@ -1,55 +1,76 @@
-# Platform web gate (docs/platform/spec/07-testing.md section 8): the same commands as `make platform-web`.
-# The Playwright suite runs against the real hub (scripts/hub_test_server.py) on a throwaway PostgreSQL.
+# Platform web gate of every pull request to develop and of every push to it (docs/platform/spec/07-testing.md
+# section 8; ADR-552): the release checks, lint, types, the Vitest suite with its coverage thresholds and the build on
+# a GitHub-hosted runner, about two minutes. The execution of every run stays under ten minutes. The Playwright suite
+# against the real hub with the merged browser coverage gate takes far longer than ten minutes in one job; it runs in
+# platform-web-e2e.yml every night on develop and by hand, never on a pull request or a push. On a pull request the
+# job starts with the step `review 1` (ADR-692): it fails, and with it the job, until the defect-free Review 1 comment
+# of the head exists; platform-review-hold re-runs a held run then.
 name: platform-web
 
 on:
   pull_request:
-    branches: [ad5f2026-agent-platform]
+    branches: [develop]
   push:
-    branches: [ad5f2026-agent-platform]
+    branches: [develop]
 
+# actions, pull-requests and issues: the step `review 1` reads whether the release workflow is active, the pull request
+# and its comments
 permissions:
   contents: read
+  actions: read
+  pull-requests: read
+  issues: read
+
+# a newer head of a pull request cancels the run of the older one; every push runs at once, in a group of its own
+concurrency:
+  group: platform-web-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   web:
     runs-on: ubuntu-latest
-    services:
-      # Throwaway test server; the password is a constant of this container only.
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_PASSWORD: postgres
-        ports:
-          - 127.0.0.1:55432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 20
-    env:
-      AGENT_HUB_TEST_POSTGRES: postgresql://postgres:postgres@127.0.0.1:55432/postgres
-      WEB_E2E_PYTHON: python
+    timeout-minutes: 9
     defaults:
       run:
         working-directory: web
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      # ADR-692: the decision runs from the sources of the default branch, never from the pull request; a push to
+      # develop skips both steps
+      - name: Sources of the review hold (default branch)
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          python-version: "3.12"
-      - working-directory: .
-        run: pip install -e ".[platform]"
-      - uses: actions/setup-node@v4
+          ref: ${{ github.event.repository.default_branch }}
+          path: .review-hold
+          persist-credentials: false
+          sparse-checkout: |
+            scripts
+            src/agent_cli
+      - name: review 1
+        if: github.event_name == 'pull_request'
+        working-directory: .review-hold
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HOLD_REPO: ${{ github.repository }}
+          HOLD_PR: ${{ github.event.pull_request.number }}
+          HOLD_HEAD: ${{ github.event.pull_request.head.sha }}
+          HOLD_BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HOLD_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          HOLD_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          if [ ! -f scripts/review_hold.py ]; then echo "review 1: the default branch holds no pull request CI"; exit 0; fi
+          PYTHONPATH=src python3 -P scripts/review_hold.py gate
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: web/.nvmrc
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci
+      - run: npm run build:check
       - run: npm run lint
       - run: npm run typecheck
       - run: npm run test:coverage
-      - run: npx playwright install --with-deps chromium
-      - run: npm run test:e2e
-      - run: npm run build:check
       - run: npm run build

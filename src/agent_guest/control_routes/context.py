@@ -8,20 +8,31 @@
   ``transcript_max_bytes`` ``413 size_exceeded``; a workspace over ``workspace_max_bytes`` is left out
   (``context.json`` ``workspace: "omitted_too_large"``). The export first waits, bounded, for a quiet transcript -
   for an ``idle`` session until the turn's final answer is written - and a conversation without a complete turn
-  (no ``user`` and ``assistant`` record) is ``409 state_conflict`` as well (``contexts.settle``, KOR-33 E2E).
+  (no ``user`` and ``assistant`` record) is ``409 state_conflict`` as well (``contexts.settle``, KOR-33 E2E). An
+  export that fails otherwise is ``503 unavailable`` with ``detail.cause``: ``file_changed`` (a ``.jsonl`` file
+  became shorter while it was read), ``owner_unknown``, the error number of a failed file operation (``enospc``,
+  ``emfile``, ``eio``, ...) or ``out_of_memory``, each with its traceback in the control process's log; any other
+  error stays a bare ``unavailable`` of the router (the runner logs ``cause=unknown``). An export that began after
+  the session ended and was handed out to its last byte - or found nothing to save - tells the session manager that
+  the host holds the session's final state (``SessionManager.saved``, ADR-539): its directories may leave the guest.
 * ``POST /v1/contexts/{id}/stage`` - body ``application/x-tar`` (a context archive, ``Content-Length`` at most
   ``contexts.MAX_STAGE_BYTES``, ``413 size_exceeded`` before anything is read) -> ``{files, bytes}``: staged for the
   session ``{id}`` that a following ``POST /v1/sessions`` with ``restore`` creates (or resumes, when a ``suspended``
   session of this ID exists here). The stage also rewrites the transcript for the session's directory and records
   its baseline, so the create only moves files (KOR-33 review no. 9). A guest session with this ID that is not
-  ``suspended`` is ``409 state_conflict``; a refused archive ``400 request_invalid`` (anything but regular files,
+  ``suspended`` is ``409 state_conflict``; a staging root that is no directory ``503 unavailable`` with
+  ``detail.cause`` ``stage_root_invalid``; a refused archive ``400 request_invalid`` (anything but regular files,
   directories and links inside ``work/``; transcript files of another conversation; a bad ``context.json``) or
   ``path_invalid``, ``413 size_exceeded``.
 """
 
 from __future__ import annotations
 
+import errno
+import sys
 import time
+import traceback
+from collections.abc import Callable, Generator, Iterable
 
 from agent_guest import contexts, sessions
 from agent_guest.clock import iso_ms
@@ -34,22 +45,49 @@ def export_context(context: ControlContext, request: Request) -> Response:
     session = context.state.session(request.params["id"])
     if session is None:
         raise HttpError("not_found")
-    task_id = sessions.manager(context).task_id(session.id)
+    manager = sessions.manager(context)
+    task_id = manager.task_id(session.id)
     if task_id is None:
         raise HttpError("state_conflict")
+    began = context.journal.clock.now()
     try:
         stream = contexts.export_context(
             session,
             task_id=task_id,
             agent_version=context.info.claude_version,
-            created_at=iso_ms(context.journal.clock.now()),
+            created_at=iso_ms(began),
             workspace_max=request.data["workspace_max_bytes"],
             transcript_max=request.data["transcript_max_bytes"],
             clock=contexts.Settle(state=lambda: _state(context, session.id)),
         )
     except FilesError as error:
-        raise HttpError(error.code) from None
-    return Response(body=stream, content_type="application/x-tar")
+        if error.code == "state_conflict":
+            manager.saved(session.id, began)  # no complete turn: the host keeps nothing of it (`nothing`, HOT-24)
+        raise HttpError(error.code, cause=error.cause) from None
+    except OSError as error:
+        # the stage could not be written or a file not read (a full disk, too many open files, an I/O error): named
+        # by its error number, so the runner's log tells why the checkpoint failed (before: a bare `unavailable`);
+        # the traceback stays in this process's log, as the router writes it for any other error
+        traceback.print_exc(file=sys.stderr)
+        raise HttpError("unavailable", cause=os_cause(error)) from None
+    except MemoryError:
+        traceback.print_exc(file=sys.stderr)
+        raise HttpError("unavailable", cause="out_of_memory") from None
+    body = _handed_out(stream, lambda: manager.saved(session.id, began))
+    return Response(body=body, content_type="application/x-tar")
+
+
+def os_cause(error: OSError) -> str:
+    """`enospc`, `emfile`, `eio`, ... of an `OSError`; `oserror` without a known error number."""
+    name = errno.errorcode.get(error.errno or 0)
+    return name.lower() if name is not None else "oserror"
+
+
+def _handed_out(stream: Iterable[bytes], done: Callable[[], None]) -> Generator[bytes, None, None]:
+    """``stream``, then ``done()`` once its last byte was handed to the connection - never when the runner went away
+    before (ADR-539: an ended session's directory leaves the guest once the host holds its final state)."""
+    yield from stream
+    done()
 
 
 def _state(context: ControlContext, session_id: str) -> str | None:
@@ -69,7 +107,7 @@ def stage_context(context: ControlContext, request: Request) -> Response:
     try:
         done = contexts.stage(root, session_id, stream, now=time.time())
     except FilesError as error:
-        raise HttpError(error.code) from None
+        raise HttpError(error.code, cause=error.cause) from None
     return json_response(done)
 
 

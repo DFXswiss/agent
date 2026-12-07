@@ -157,7 +157,7 @@ Five MCP tools of the `platform` server. The guest forwards each call as journal
 {pending_id, tool, arguments}` (pending kind `workvm`), waits for the runner's answer up to the call's
 `wait_seconds` + 5 s (at most 33 s, below the `/mcp` route limit) and returns it. They are not reads: no
 `platform.read` event, no `read.session.*` audit; every call is visible in the chat as the `session.tool` event of the
-transcript (input and result) and in the read-only terminal (Claude Code's own rendering).
+transcript (input and result) and in the terminal (Claude Code's own rendering).
 
 | Tool | Input | Output |
 |---|---|---|
@@ -290,9 +290,11 @@ state file while it waits and asks systemd once, for its answer.
 
 ## 6. The outside boundary (threat model `docs/platform/security/work-vm-threat-model.md`)
 ### 6.1 Slot accounts
-- Slot accounts `<prefix>wvm00` … (ADR-059 addendum 4: as many as the RAM above `MEMORY_RESERVE_MIB` could hold
-  standard work VMs, at most 100 - isolation units, not a limit: the free RAM, CPU and disk decide how many VMs run,
-  05-runner.md §3.7 and §3.8; the former `WORKVM_SLOTS` is ignored) as macOS accounts,
+- Slot accounts `<prefix>wvm00` … (ADR-059 addendum 4: as many standard work VMs as the device's admission could
+  admit - the RAM above `MEMORY_RESERVE_MIB` times the bounded overcommit (`MEMORY_OVERCOMMIT`, ADR-364) - at most 250
+  (store migration `0067_workvm_slot_range`); isolation units, not a limit: the free RAM, CPU and disk decide how many
+  VMs run, 05-runner.md §3.7 and §3.8; when every account is held, the least recently used idle VM gives its slot back
+  at once; the former `WORKVM_SLOTS` is ignored) as macOS accounts,
   created by `agent-runner workvm install` (root): no login shell, hidden, own home `/var/agent-workvm/<account>`
   (0700) holding the Lima home `lima/` (short socket paths), on the APFS volume `AgentWorkVM` with a quota
   (`WORKVM_VOLUME_QUOTA_GIB`) so work VMs can never fill the device's main volume. `_config/` of each Lima home
@@ -366,7 +368,7 @@ refused address-independently; private ranges are in the table.
   `workvm_firewall_install` and the reason (`watcher_not_unloaded`, `watcher_not_running`, `watcher_down`,
   `watcher_unhooked`, `anchor_mismatch`, …). While it reloads and verifies the watcher it holds the lock
   `/var/run/agent.workvm.lock` (so does `uninstall`); the maintenance daemon leaves the watcher alone meanwhile.
-- HOT-57: when the slot number shrinks (it follows the RAM), the slot accounts beyond it (`<prefix>wvm<NN>` up to 99)
+- HOT-57: when the slot number shrinks (it follows the RAM), the slot accounts beyond it (`<prefix>wvm<NN>` up to 249)
   stay, but `install` first writes the wrapper and sudoers without them (the runner can no longer act as them), then
   kills every process of them before the new anchor loads (while the old anchor still names them); the new anchor ends
   with `# retired slot account` and one `block return out quick user U` per such account. `check` accepts such
@@ -552,16 +554,28 @@ machine-id at first boot (cloud-init new instance-id).
   entries would make it fit. Boundary failure and restart delete the pool. Larger sizes are always cloned on demand.
   Log lines `runner.workvm pool_ready slot= start_ms=` (cold start time of the device) and `created … pooled=0|1`.
 - Start phases (measurement only): every start of a work VM (any scope) logs `runner.workvm start_phases workvm_id=
-  scope= pooled=0|1 queue_ms= clone_ms= boot_ms= ready_ms= total_ms=` - waiting in the capacity queue (from entering
-  it to the row insert or the pool assignment), clone (the slot's base and `limactl clone`), boot (`limactl start`)
-  and the ready check (until the job helper answers); a VM from the warm pool has no clone, boot or ready phase - and
-  adds them to the device counters `agent_runner_workvm_starts_total`, `agent_runner_workvm_cold_starts_total` and
-  `agent_runner_workvm_start_<phase>_seconds_total` (08-monitoring.md section 3). A failed start logs `start_failed`
-  as before and is not counted.
-- Scale: one device holds `floor((RAM − reserve − workgroup VMs) / 8 GiB)` standard work VMs (512 GiB, 32 GiB reserve:
-  60); more parallel agents need more execution devices (ADR-059 decision 11).
-- Installed slots (HOT-45): the daemon offers the slot accounts that exist, from `wvm00` on, up to what the RAM could
-  hold. A device installed with fewer accounts than its RAM holds (an older installation) works with those and logs
+  scope= pooled=0|1 queue_ms= clone_ms= boot_ms= ready_ms= total_ms= held_back=` - waiting in the capacity queue (from
+  entering it to the row insert or the pool assignment), clone (the slot's base and `limactl clone`), boot (`limactl
+  start`) and the ready check (until the job helper answers); a VM from the warm pool has no clone, boot or ready phase
+  - and adds them to the device counters `agent_runner_workvm_starts_total`, `agent_runner_workvm_cold_starts_total`
+  and `agent_runner_workvm_start_<phase>_seconds_total` (08-monitoring.md section 3). `held_back` names what held the
+  start back at its last look in the queue (`turn`, `cpu`, `memory`, `disk`, `slot`; `none`). A failed start logs
+  `start_failed` as before and is not counted.
+- Slow start (owner, 2026-12-03): a request (new or stopped VM) that waited longer than 60 s in the queue logs
+  `runner.alert workvm_start_wait workvm_id= queue_s= held_back= outcome=` (`started`, or `timeout`, `cancelled`,
+  `failed` when it left the queue without a VM; `workvm_id=none` before a VM was known) and writes the audit row
+  `runner.alert` `{alert: "workvm_start_wait", value: <seconds>}` with target the work VM; `agent-runner doctor` fails
+  `workvm_queue` while a request has waited longer than 60 s (its mirror row goes once it got its slot: the clone and
+  boot that follow are no wait). Both are the release's operational check (runbooks/work-vms.md §4).
+- Pace (owner, 2026-12-03): a busy CPU (the 1-minute load over the admission's bound) holds a work VM back only while
+  another start boots - the starts go one after the other at the host's pace; a workgroup VM, a CI VM and the pool
+  refill keep the hard bound. The device's heartbeat leaves the RAM of its waiting work VMs out of `memory_free_mib`, so
+  the hub places new sessions on another device while this one has a queue.
+- Scale: one device holds as many work VMs as its measured room admits (ADR-364: the RAM above the reserve with the
+  bounded overcommit, less what the workgroup VMs hold); more parallel agents need more execution devices (ADR-059
+  decision 11).
+- Installed slots (HOT-45): the daemon offers the slot accounts that exist, from `wvm00` on, up to what the admission
+  could admit. A device installed with fewer accounts than its RAM holds (an older installation) works with those and logs
   `runner.workvm slots_short installed= possible=` at the start - before, it counted the RAM's number and its
   boundary check failed for the missing accounts. `agent-runner workvm install` adds the missing accounts.
 - Health and alarm (HOT-45): the daemon task `workvm_health` asks every running work VM's job helper (`list`, 20 s)
@@ -669,6 +683,17 @@ and exit code are kept outside the VM. The work VM stays unrestricted (E-08).
   run VMs, ADR-075 addendum 2), `workvm_unavailable`, `timeout` of the
   capacity queue, `upstream_error` (workspace not readable, VM did not start; retryable). Once the command started the
   operation succeeds with the run's state.
+- Public repositories (E-54, ADR-552): a run whose command or `cwd` names `repos/<owner>/<name>` or
+  `bundles/<owner>/<name>` of a repository the task fetched as public (`github.checkout` / `github.bundle` pre-check
+  data `public`), or that names none while every repository the task fetched is public, is refused `repo_not_allowed`
+  by its pre-check before any VM: its tests run on GitHub Actions. `workvm_exec` of `agent a38 run` for such a
+  repository (or with `--public`) is the tool error `params_invalid` by the same rule; every other command stays allowed.
+- Full suite before Review 1 (E-57, ADR-655, `workvm/full_suite.py`): a run whose command runs `agent a38 run` or
+  `agent a38 job` (every form `public_ci` recognises) is refused `params_invalid` by its pre-check before any VM while
+  no `github.comment` of the platform posted the first review run naming exactly the head the task fetched with
+  `github.bundle` (the run's `--repository`, else the bundled repository the command names, else the newest bundle);
+  without a known head as well. `workvm_exec` of such a command is the tool error `params_invalid` by the same rule.
+  Every other command is a targeted run and stays allowed.
 - Duplicates (§11 of the concept): a request of the same session with the same `kind`, `command`, `cwd`, `size`,
   `timeout_seconds` and workspace digest (SHA-256 over the export manifest's paths and hashes, a hash with the suffix
   `+x` for an executable file - `sync.mirror_value`, HOT-62) while a run is queued, starting or running joins it (same

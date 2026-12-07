@@ -18,6 +18,7 @@ import math
 import re
 import urllib.parse
 from typing import Any, Mapping
+from . import object_ids
 
 SCHEMA_ID = "pr-guard/v1"
 CONFIG_PATH = ".github/pr-guard.json"
@@ -29,10 +30,21 @@ ONE_REVIEW_AUTHORS_KEY = "one_review_authors"
 MAX_ONE_REVIEW_AUTHORS = 64
 # Company GitHub accounts (ADR-113 of the platform): a commit whose author or
 # committer is one of these logins must name at least one human co-author.
+# A company account may be the bot user of a GitHub App, ``<slug>[bot]``
+# (ADR-681 of the platform).
 COMPANY_ACCOUNTS_KEY = "company_accounts"
+# ADR-552 of the platform: a public target's GitHub checks replace the author
+# local-CI report (tests of a public repository never run in a work VM).
+PUBLIC_CI_KEY = "public_ci_on_github"
 # GitHub login: 1–39 characters, letters, digits, and hyphens that are not
 # leading, trailing, or doubled.
 _LOGIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$")
+# The bot user of a GitHub App: its slug (same characters as a login) and the
+# suffix ``[bot]`` GitHub appends.
+BOT_SUFFIX = "[bot]"
+_BOT_LOGIN_RE = re.compile(
+    r"^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}" + re.escape(BOT_SUFFIX) + "$"
+)
 WORKFLOW_PATH_RE = re.compile(r"^\.github/workflows/[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(?:yml|yaml)$")
 A38_KEYS = frozenset({"enforce", "exclude", "default"})
 SCOPE_MODES = frozenset({"enforce", "exclude"})
@@ -125,7 +137,19 @@ def _parse_branch_list(raw: Any, label: str) -> list[str]:
     return out
 
 
-def _parse_login_list(raw: Any, label: str) -> list[str]:
+def _is_listed_login(item: Any, *, bots: bool) -> bool:
+    if not isinstance(item, str):
+        return False
+    if _LOGIN_RE.fullmatch(item) is not None:
+        return True
+    return bots and _BOT_LOGIN_RE.fullmatch(item) is not None
+
+
+def _parse_login_list(raw: Any, label: str, *, bots: bool = False) -> list[str]:
+    """A bounded, duplicate-free list of GitHub logins, case-folded.
+
+    ``bots`` also accepts the bot login of a GitHub App (``<slug>[bot]``).
+    """
     if not isinstance(raw, list):
         raise PrGuardConfigError(f"{label} must be an array")
     if len(raw) > MAX_ONE_REVIEW_AUTHORS:
@@ -133,10 +157,11 @@ def _parse_login_list(raw: Any, label: str) -> list[str]:
     out: list[str] = []
     seen: set[str] = set()
     for index, item in enumerate(raw):
-        if not isinstance(item, str) or _LOGIN_RE.fullmatch(item) is None:
+        if not _is_listed_login(item, bots=bots):
             raise PrGuardConfigError(
                 f"{label}[{index}] must be a GitHub login "
-                "(1–39 characters, letters, digits, single hyphens)"
+                "(1–39 characters, letters, digits, single hyphens"
+                + (", optionally followed by [bot])" if bots else ")")
             )
         folded = item.casefold()
         if folded in seen:
@@ -166,6 +191,7 @@ def one_review_for(config: Mapping[str, Any] | None, login: str) -> bool:
 def company_accounts(config: Mapping[str, Any] | None) -> frozenset[str]:
     """The company account logins of the trusted config, case-folded.
 
+    A login may be a GitHub App's bot login ``<slug>[bot]`` (ADR-681).
     A missing file or a missing key lists none. Only the trusted
     default-branch file counts, as for ``one_review_authors``.
     """
@@ -194,6 +220,7 @@ def load_pr_guard_config(text: str) -> dict[str, Any]:
                 "lifecycle",
                 ONE_REVIEW_AUTHORS_KEY,
                 COMPANY_ACCOUNTS_KEY,
+                PUBLIC_CI_KEY,
             }
         },
         TOP_KEYS,
@@ -340,9 +367,32 @@ def load_pr_guard_config(text: str) -> dict[str, Any]:
         )
     if COMPANY_ACCOUNTS_KEY in payload:
         normalized[COMPANY_ACCOUNTS_KEY] = _parse_login_list(
-            payload[COMPANY_ACCOUNTS_KEY], COMPANY_ACCOUNTS_KEY
+            payload[COMPANY_ACCOUNTS_KEY], COMPANY_ACCOUNTS_KEY, bots=True
         )
+    if PUBLIC_CI_KEY in payload:
+        if type(payload[PUBLIC_CI_KEY]) is not bool:
+            raise PrGuardConfigError(f"{PUBLIC_CI_KEY} must be boolean")
+        normalized[PUBLIC_CI_KEY] = payload[PUBLIC_CI_KEY]
     return normalized
+
+
+def public_ci_on_github(config: Mapping[str, Any] | None) -> bool:
+    """True when the trusted config sets ``public_ci_on_github`` (ADR-552).
+
+    A public target then needs no author local-CI report: its GitHub checks
+    are the evidence and stay required. The key counts only together with an
+    enabled lifecycle that names required workflows, so the waiver never
+    passes without a required check. A missing file or key keeps the report
+    gate. Only the trusted default-branch file counts.
+    """
+    if not isinstance(config, Mapping) or config.get(PUBLIC_CI_KEY) is not True:
+        return False
+    lifecycle = config.get("lifecycle")
+    return (
+        isinstance(lifecycle, Mapping)
+        and lifecycle.get("enabled") is True
+        and bool(lifecycle.get("required_workflows"))
+    )
 
 
 def evaluate_a38_scope(
@@ -401,7 +451,7 @@ def evaluate_a38_scope(
 
 
 _REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
-_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+_SHA_RE = object_ids.FULL_RE
 
 
 def _lookup_completed(runner: Any, argv: list[str]) -> Any:

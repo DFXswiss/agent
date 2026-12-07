@@ -1,6 +1,8 @@
 # ADR-370: GitHub's request quota - measured, asked once, waited for
 
-Status: Accepted (2026-12-01)
+Status: Accepted (2026-12-01); the App part of section 6 decided by
+[ADR-681](681-github-app-company-identity.md) (2026-12-05): each team organization's own GitHub App, for every
+`github.*` type, not one platform App for reads.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
@@ -79,7 +81,9 @@ platform used the same GitHub account.
 
 The rate gate belongs to the GitHub account (`ops.quota_owner`: the account ID the identity check of ADR-078 §4
 confirmed), per resource: every record of one account - a person's own and a company record of the same login - shares
-it, and a used-up `graphql` no longer stops `core`.
+it, and a used-up `graphql` no longer stops `core`. A company record that holds a GitHub App (ADR-681) has no login of
+its own to share: its installation tokens use the gate of their installation (`installation:<id>`) and its JWT
+requests the gate `app:<app_id>`.
 
 ### 4. At the end of the quota: wait, do not fail
 
@@ -103,7 +107,7 @@ pool, the archive is written through a `bulkio.FileSink`, single contents are st
 `write <- github/client.py download`, `shutil.py rmtree <- github/snapshot.py`, `pathlib.py write_bytes <-
 github/merge_base.py`).
 
-### 6. Other accounts (proposal, needs the owner)
+### 6. Other accounts (proposal; the App part decided by ADR-681)
 
 Not built; for a decision of the owner, together with the task "Welches GitHub-Konto Commits und PRs macht" (company
 account with the person as co-author):
@@ -120,6 +124,15 @@ account with the person as co-author):
   connect their own GitHub accounts. On 2026-12-01 the person's record and both organisation records named the same
   login, so nothing would have been spread. A company account for writes (the other task) concentrates writes on one
   account again: with this change its gate is shared and measured, and the reads should not go through it.
+
+> **Decided by [ADR-681](681-github-app-company-identity.md) (2026-12-05):** the App part of this proposal is decided
+> differently: not one platform App for reads, but each team organization's own GitHub App as its company account, for
+> **every** `github.*` type (reads, branch, commit, push, pull request, comments, reviews) in the workgroups where an
+> admin enabled it and made it the default. Its private key is a company record of the organization (sealed for the
+> organization's devices, not an operator secret); the runner mints installation tokens narrowed to the repository and
+> the permissions of each operation, and every client of the record keeps the rate gate of its installation
+> (`installation:<id>`, section 3). A private organization keeps the person's own account (ADR-113 section 1). The
+> part "each person's own account" stays as written.
 
 ## Consequences
 
@@ -171,7 +184,7 @@ ended after the reset at 00:34:37 UTC). Three things were missing:
   the keeper starts its rounds at that moment too. A pre-check is not retried, so any GitHub failure of that moment
   (unreachable, a server error) rejected the operation with `upstream_error`. Now a pre-check that failed with
   `upstream_error` after a request found GitHub unreachable or failing (`quota.Note.transient`) is held with the reason
-  `github_unavailable` (runner migration `0065_operation_github_wait`) and checked again after 30 s; nobody is asked and
+  `github_unavailable` (runner migration `0066_operation_github_wait`) and checked again after 30 s; nobody is asked and
   no fixed number limits how many wait. The keeper does nothing while any operation waits for GitHub
   (`skipped reason=github_waiting`), so after the reset the steps of persons ask first. A secondary rate limit in the
   burst was already held for the quota (section 4).

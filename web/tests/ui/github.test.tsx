@@ -188,6 +188,28 @@ describe('GitHub section', () => {
     expect(screen.getByTestId('github.disconnect')).toBeVisible();
   });
 
+  it('names the repair for a record whose author is no writer any more', async () => {
+    // ADR-082 §9.14: the catalog's text, not "disconnect and connect again", which would lose the record
+    const t = await world();
+    const replaced = await actor('ui-gh-replaced');
+    const header = newHeader({
+      id: '0190f000-0000-7000-8000-0000000000c2',
+      owner: t.me.id,
+      kind: 'github',
+      version: 1,
+      epoch: 1,
+      author: replaced.id,
+      ts: '2026-11-21T12:00:00.000Z',
+    });
+    const body = { token: 'gho_x', login: 'octo-cat', user_id: 1, scopes: [], created_at: '2026-11-21T12:00:00.000Z' };
+    connected(t, await sealCredential(t.credKey, header, bodyJson(body), replaced.identity.sig.privateKey));
+    page(t);
+    const shown = await screen.findByTestId('github.unverifiable');
+    expect(shown).toHaveTextContent('Not verifiable (author_not_writer):');
+    expect(shown).toHaveTextContent('credentials rotate --force');
+    expect(shown).not.toHaveTextContent('Disconnect it and connect again');
+  });
+
   it('reports a failed load and loads again', async () => {
     const t = await world();
     let fail = true;

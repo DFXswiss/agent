@@ -6,7 +6,7 @@ booleans; the guest's `local_check:"passed"` is only a hint) and adds the rules 
 
 1. type known (`unknown_type`), parameters (`params_invalid` with every JSON pointer, at most 32): required and
    unknown keys, types, lengths in code points, `repo`, branch rules (`refs/heads/` removed first), `ref` (branch or
-   tag name or 7-40 hex SHA), full SHAs, PR numbers, single-line title, model ID syntax, label names, pages, the
+   tag name or 7-64 hex SHA), full SHAs, PR numbers, single-line title, model ID syntax, label names, pages, the
    question of `human.question` / `human.approval` (1-4000 characters); `github_identity`, `author`, `committer` and
    `co_authors` are identity and user IDs (canonical UUIDs, never free text); `github.commit`: a message without a
    trailer-like line `co-authored-by:`, `signed-off-by:` or `committed-by:` (any case, leading spaces allowed) and
@@ -555,7 +555,8 @@ class CheckRequest:
     """A GitHub identity may be available for the acting user on this device (`github.identity.available`); the
     pre-check's resolution decides which one (KOR-47)."""
     task_commits: frozenset[str]
-    """Commit SHAs of the task's succeeded `github.commit` operations."""
+    """Commit SHAs the task created: its succeeded `github.commit` operations and the heads its `github.rebase`
+    operations wrote, also on another device of the workgroup (`results.own_commits`)."""
 
 
 def _pointer(name: str) -> str:

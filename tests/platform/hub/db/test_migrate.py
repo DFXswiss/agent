@@ -2,7 +2,9 @@
 
 Applies on an empty database (the schema before 0001), `unchanged` on re-run, forward migration on top of an applied
 schema, checksum mismatch, refusal of a superuser, of the writer role and of a role that does not own the database,
-the lock timeout, and output of exactly one line without configuration values or database error text.
+the lock timeout, and output of exactly one line without configuration values or database error text. `agent-hub
+migrate --plan` (`run_plan`, ADR-504 section 9): the applied and pending migrations, late ones marked, read-only, with
+the same refusals and the same promise about its output.
 """
 
 from __future__ import annotations
@@ -28,6 +30,7 @@ from agent_hub.db.migrate import (
     load_migrations,
     pending,
     run_migrate,
+    run_plan,
 )
 from tests.platform.hub.conftest import HubDatabase
 
@@ -316,6 +319,7 @@ def test_a_failed_connection_fails_step_owner(hub_db: HubDatabase) -> None:
     # The test server trusts loopback logins, so an unknown role is what makes the connection fail.
     wrong = hub_db.url("t_hub_nobody", "f" * 64)
     assert run_migrate({OWNER_VARIABLE: wrong, WRITER_VARIABLE: hub_db.writer_url}) == ("failed owner", 1)
+    assert run_plan({OWNER_VARIABLE: wrong, WRITER_VARIABLE: hub_db.writer_url}) == (["failed owner"], 1)
 
 
 def test_a_missing_writer_role_fails_step_migrate(hub_db: HubDatabase) -> None:
@@ -354,6 +358,34 @@ def test_the_lock_timeout_fails_step_lock(hub_db: HubDatabase) -> None:
     assert run_migrate(hub_db.migrate_env(), lock_timeout_ms=200) == (f"applied {COUNT}", 0)
 
 
+def test_the_plan_takes_no_lock_widens_nothing_and_reads_read_only(
+    hub_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-504 section 9: `--plan` answers while `migrate` holds its lock, leaves an `integer` version column as it is
+    and reads the applied migrations in a read-only transaction."""
+    env = hub_db.migrate_env()
+    assert run_migrate(env) == (f"applied {COUNT}", 0)
+    read_only: list[str] = []
+    applied = migrate._applied
+
+    def spy(connection: Any) -> Any:
+        row = connection.execute("SHOW transaction_read_only").fetchone()
+        read_only.append(row[0])
+        return applied(connection)
+
+    monkeypatch.setattr(migrate, "_applied", spy)
+    with psycopg.connect(**{**hub_db.admin_params, "dbname": hub_db.name}, autocommit=True) as holder:
+        holder.execute("ALTER TABLE hub.schema_version ALTER COLUMN version TYPE integer")
+        holder.execute("SELECT pg_advisory_lock(%s)", (MIGRATE_LOCK,))
+        assert run_plan(env) == ([f"plan {COUNT} 0"], 0)
+        column = holder.execute(
+            "SELECT data_type FROM information_schema.columns"
+            " WHERE table_schema = 'hub' AND table_name = 'schema_version' AND column_name = 'version'"
+        ).fetchone()
+    assert read_only == ["on"]
+    assert column == ("integer",)
+
+
 def test_the_default_lock_timeout_is_sixty_seconds() -> None:
     assert migrate.LOCK_TIMEOUT_MS == 60000
     assert MIGRATE_LOCK == 742180100
@@ -385,6 +417,36 @@ def test_output_never_contains_secrets(hub_db: HubDatabase, tmp_path: Path) -> N
         run_migrate(hub_db.migrate_env())[0],
     ]
     assert lines == ["failed migrate", "failed config", f"applied {COUNT}"]
-    for line in lines:
+    planned = [
+        *run_plan(hub_db.migrate_env(), directory=directory, listing=True)[0],
+        *run_plan({**hub_db.migrate_env(), WRITER_VARIABLE: hub_db.owner_url})[0],
+    ]
+    assert planned == [f"plan {COUNT} 1", f"{COUNT + 1:04d}", "failed config"]  # the broken file is only named
+    for line in [*lines, *planned]:
         for secret in hub_db.secret_values():
             assert secret not in line
+
+
+def test_the_plan_names_applied_pending_and_late_migrations(hub_db: HubDatabase, tmp_path: Path) -> None:
+    """ADR-504 section 9 (`agent-hub migrate --plan`): read-only; a pending ID below the newest applied one is late."""
+    env = hub_db.migrate_env()
+    directory = _copy_migrations(tmp_path / "m")
+    assert run_plan(env, directory=directory) == ([f"plan 0 {COUNT}"], 0)
+    (directory / f"{ID + 10}_later.sql").write_text("CREATE TABLE hub.plan_later (id int);\n", encoding="utf-8")
+    assert run_migrate(env, directory=directory) == (f"applied {COUNT + 1}", 0)
+    (directory / f"{ID}_earlier.sql").write_text("CREATE TABLE hub.plan_earlier (id int);\n", encoding="utf-8")
+    (directory / f"{ID + 20}_newer.sql").write_text("CREATE TABLE hub.plan_newer (id int);\n", encoding="utf-8")
+    before = _versions(hub_db)
+    assert run_plan(env, directory=directory, listing=True) == (
+        [f"plan {COUNT + 1} 2", f"{ID} late", f"{ID + 20}"],
+        0,
+    )
+    assert _versions(hub_db) == before  # nothing applied
+    # an applied migration the files do not have, a broken file, another role, no configuration
+    (directory / f"{ID + 10}_later.sql").unlink()
+    assert run_plan(env, directory=directory) == (["failed checksum"], 1)
+    (directory / "bad.sql").write_text("x", encoding="utf-8")
+    assert run_plan(env, directory=directory) == (["failed files"], 1)
+    writer = {**env, OWNER_VARIABLE: env[WRITER_VARIABLE], WRITER_VARIABLE: env[OWNER_VARIABLE]}
+    assert run_plan(writer) == (["failed owner"], 1)
+    assert run_plan({}) == (["failed config"], 1)

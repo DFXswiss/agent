@@ -1,6 +1,7 @@
 # ADR-076: The situation view – every task in one attention category the hub derives from metadata
 
 Status: Accepted (2026-11-24)
+Changed 2026-12-02 by [ADR-484](484-cloud-task-window.md): the local session of E-47 is removed, and with it the attention rule for a local main session (rule 4).
 
 - [KONZEPT](../KONZEPT.md): [§6](../KONZEPT.md#k-6), [§12](../KONZEPT.md#k-12), [Idee 31](../KONZEPT.md#k-idee-31), [Idee 32](../KONZEPT.md#k-idee-32)
 - Deviates from DESIGN.md: no
@@ -75,9 +76,9 @@ session created after the end of its previous turn and decided after the last hu
    `needs_decision/device_missing`; `device_offline`, `placement_offline` → `blocked/device_unreachable`;
    `credit_exhausted` → `needs_decision/credit_empty`; `capacity_exhausted`, `wg_vm_limit`, `placement_full`,
    `keys_pending` (a key of an organization device is still on its way) → `working/queued`; without a known reason:
-   no active device assigned to the workgroup → `needs_decision/device_missing`, otherwise `working/queued`. Before
-   all of these: a local main session (ADR-308 second revision; it runs on its starter's own computer, which is no
-   device) → `working/starting`.
+   no active device assigned to the workgroup → `needs_decision/device_missing`, otherwise `working/queued`. (The
+   rule for a local main session of ADR-308, `working/starting` before all of these, is gone with the local session,
+   [ADR-484](484-cloud-task-window.md).)
 5. Task `starting` → `working/starting`. Task `working` → an operation of the task `accepted` or `executing` →
    `working/operation`; no session of depth 0 `working` but a subagent `working` → `working/subagents`; else
    `working/working`.
@@ -158,6 +159,21 @@ task out of `needs_decision` in the same transaction that stores the prompt.
   assign a computer (admins), open the model settings; "Try again" only where a new attempt can help (`session_failed`,
   `guest_error`, `device_unreachable`, `no_capacity`); `credit_empty` says that the operator sets the balance
   ([E-14](../KONZEPT.md#e-14)) and offers "Continue" once it is set.
+
+### 9. Change note (2026-12-04): what a client shows of a record is the hub's
+Owner's decision of 2026-12-04: a business figure, state or rule is computed once, by the hub. The `attention_row`
+therefore carries, derived on every read (`agent_hub.attention.derive.served`; nothing stored, so records written
+before read with the same values and need no backfill - except a `done/idle` record of a task that never had a session,
+written before HOT-53, which `attention.recheck` re-derives once as `done/unstarted`, `none`/`todo`, as it has since
+HOT-53), the one state word of the task (`agent_state`, 06-web.md §4.0)
+with the kind of its "since" line (`since_kind`), the overview and the situation of an open task (`overview`,
+`situation`), the next step of §8 (`next_action`; "Choose automatically" only for `device_failed` of a task pinned to
+the failed device, ADR-087 §3) and the person the record waits for (`waits_for`, the filter `mine`). The rows of
+`GET /v1/workgroups/{wg}/tasks` carry their record, and a waiting task's row its `waiting_action`. The web client and
+`agent-platform` show these values in their own words and compute none of them; until then the web client derived the
+state word from the record, the main session and the task row, the lists of a tile and "mine" from category and
+reason, and the next step from the reason, and the tool printed a group of four words of its own. Contract note:
+`contracts/changes/ATTENTION-STATE.md`.
 
 ## Consequences
 - The organization's home is the situation view; a compact prompt field with the workgroup selector stays at its top

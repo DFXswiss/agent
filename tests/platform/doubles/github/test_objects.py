@@ -175,6 +175,22 @@ def test_store_refuses_invalid_objects() -> None:
     assert store.kind(blob) == "blob"
     assert store.kind(EMPTY_TREE) == "tree"
     assert store.kind("f" * 40) is None
+    with pytest.raises(ObjectError, match="unknown object format"):
+        ObjectStore("md5")
+
+
+def test_a_sha256_store_hashes_like_git_init_object_format_sha256() -> None:
+    """The values of `git hash-object` and `git hash-object -t tree /dev/null` in a SHA-256 repository."""
+    store = ObjectStore("sha256")
+    assert store.put_blob(b"hello\n") == "2cf8d83d9ee29543b34a87727421fdecb7e3f3a183d337639025de576db9ebb4"
+    empty = "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321"
+    assert store.kind(empty) == "tree"
+    sig = Signature("n", "e", 0)
+    head = store.put_commit(Commit(empty, (), sig, sig, "m", "sig\n"))
+    stored = store.commit(head)
+    assert stored.object_format == "sha256"
+    assert b"\ngpgsig-sha256 sig\n" in stored.payload()
+    assert len(head) == 64
 
 
 def test_modes_and_entries() -> None:

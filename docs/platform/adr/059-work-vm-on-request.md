@@ -133,6 +133,11 @@ resources, not by a fixed number (points 7-9):
    filter (one account, one pinned SSH port per VM) - but their number follows the RAM: as many as the RAM above the
    reserve could ever hold standard work VMs (at most 100, the accounts' port range), so they never limit before the
    resources do. A device offers work VMs once `agent-runner workvm install` created them.
+   Amended 2026-12-03 (DFXswiss/agent#523): the number follows what the admission admits - the RAM above the reserve
+   times the overcommit (ADR-364), at most 250 - and an idle VM gives its account back when every account is held; with
+   the former rule a 512 GiB device had 61 accounts for 123 admissible VMs, and work VM starts waited for minutes. The
+   CPU bound holds a work VM waiting in the queue back only while another start boots (the starts go one after the
+   other at the host's pace, 05-runner.md §3.7).
 8. **One admission per device, fewest active first.** The work VMs use the device's one admission (05-runner.md §3.8,
    `agent_runner/admission.py`) that also admits the workgroup VMs and later CI VMs, in one transaction (one lock). No
    kind has a rank or a fixed share (final rule of the client, 2026-11-26: "immer der von dem es am wenigsten aktive

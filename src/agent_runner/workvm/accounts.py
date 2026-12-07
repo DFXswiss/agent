@@ -38,13 +38,14 @@ from collections.abc import Callable, Sequence
 from xml.parsers.expat import ExpatError
 
 from agent_runner.errors import RunnerError
-from agent_runner.vm.capacity import host_reserve_mib, vm_footprint_mib
+from agent_runner.vm.capacity import MEMORY_OVERCOMMIT, host_reserve_mib, vm_footprint_mib
 from agent_runner.workvm import firewall
 
 Run = Callable[[Sequence[str], float], "subprocess.CompletedProcess[str]"]
 RunInput = Callable[[Sequence[str], str, float], "subprocess.CompletedProcess[str]"]
 
-MAX_SLOTS = 100
+MAX_SLOTS = firewall.MAX_SLOTS
+"""The range of the slot accounts (pinned SSH ports, the anchor, the store's `slot` checks)."""
 HOME_ROOT = "/var/agent-workvm"
 VOLUME_NAME = "AgentWorkVM"
 WRAPPER_PATH = "/usr/local/libexec/agent-runner-workvm-limactl"
@@ -99,11 +100,14 @@ SMALLEST_VM_MIB = 8192
 
 
 def slot_count(physical_mib: int, reserve_mib: int | None) -> int:
-    """The number of slot accounts (ADR-059 addendum 4): as many as the RAM above the host reserve (`reserve_mib`, None:
-    the host's base need, `vm.capacity.host_reserve_mib`) could ever hold standard work VMs with their host share (at
-    least 1, at most `MAX_SLOTS`, the range of the pinned ports and the store), so the accounts - isolation units -
-    never limit before the free resources do. There is no setting for it."""
-    room = physical_mib - host_reserve_mib(reserve_mib)
+    """The number of slot accounts (ADR-059 addendum 4): as many standard work VMs with their host share as the device's
+    admission could ever admit - the RAM above the host reserve (`reserve_mib`, None: the host's base need,
+    `vm.capacity.host_reserve_mib`) times the bounded overcommit (`vm.capacity.MEMORY_OVERCOMMIT`, ADR-364) - at least
+    1, at most `MAX_SLOTS` (the range of the pinned ports and the store), so the accounts - isolation units - never
+    limit before the free resources do. There is no setting for it. Before 2026-12-03 the overcommit was left out: 61
+    accounts on a 512 GiB device whose admission held 123 VMs, the fixed bound behind the queue of up to six minutes
+    after the restart of release 48."""
+    room = (physical_mib - host_reserve_mib(reserve_mib)) * MEMORY_OVERCOMMIT
     return max(1, min(MAX_SLOTS, room // vm_footprint_mib(SMALLEST_VM_MIB)))
 
 

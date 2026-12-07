@@ -1,6 +1,7 @@
 """Executor `github.create_branch` (05-runner.md section 12.1, 03-api.md section 9).
 
-`from` is resolved to a commit: a full SHA is used as it is; a branch name through
+`from` is resolved to a commit: a full SHA (40 or 64 digits, `rules.FULL_SHA_RE`) is used as it is - also 40 digits in a
+SHA-256 repository, where they are no full ID and `POST .../git/refs` refuses them; a branch name through
 `GET /repos/{r}/git/ref/heads/{from}`; a short SHA through `GET /repos/{r}/commits/{from}` (an unknown name or SHA is
 `not_found`). Then `POST /repos/{r}/git/refs {ref: refs/heads/<branch>, sha}`. A branch that exists already (GitHub:
 `409`, or `422` "Reference already exists") is `branch_exists` (not retryable) - except on a retry of this operation
@@ -10,6 +11,9 @@ An identity that may only read the repository creates the branch in its fork (th
 `from` is resolved in the repository, the fork is created when it has none yet (`fork.ensure`), a `from` that names a
 branch is brought to the repository's state in the fork first (`fork.sync`, merge-upstream), and the branch is created
 in the fork at the repository's commit. The result names the fork (`fork`).
+
+A company account's GitHub App (ADR-681 section 2) creates a branch whose files below `.github/workflows/` differ from
+the default branch with a token that holds `workflows: write` (`push.app_widens_new_ref`, `ops.widened_client`).
 """
 
 from __future__ import annotations
@@ -17,7 +21,7 @@ from __future__ import annotations
 from typing import Any
 from urllib.parse import quote
 
-from agent_runner.github import fork, ops
+from agent_runner.github import fork, ops, push
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.operations.rules import FULL_SHA_RE, SHA_RE
@@ -58,7 +62,11 @@ async def create_branch(ctx: OperationContext, client: GitHubClient) -> dict[str
             await fork.sync(client, target, source)
     body = {"ref": f"refs/heads/{branch}", "sha": sha}
     try:
-        await client.request("POST", f"/repos/{target}/git/refs", body=body)
+        if await push.app_widens_new_ref(client, target, sha):  # a company account's App: `workflows` (ADR-681)
+            async with ops.widened_client(ctx.context, ctx.operation, ctx.data, "workflows") as wide:
+                await wide.request("POST", f"/repos/{target}/git/refs", body=body)
+        else:
+            await client.request("POST", f"/repos/{target}/git/refs", body=body)
     except GitHubError as error:
         exists = error.kind == "conflict" or (error.kind == "unprocessable" and EXISTS_TEXT in error.message.lower())
         if not exists:

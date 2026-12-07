@@ -12,10 +12,12 @@
 
 VM memory inside the VM (MemAvailable, PSI, OOM kills, swap) comes from the guest's answer and from the work VMs'
 `/proc` (`agent_runner.metrics.memory`); one `memory.Watch` judges every VM's light and logs `runner.alert vm_memory`
-when a VM enters an alarm. VM CPU: the guest's `cpu_usage_usec` delta (exact, 1.0 = one core) when two answers
-exist, else the VZ process' `%cpu` from `ps`. Uptime: the VZ process' elapsed time, else the guest's uptime. A sink
-that fails is logged (`runner.metrics textfile_failed|outbox_failed error=<type>`) and the round still counts;
-nothing here depends on the hub being reachable.
+when a VM enters an alarm. The free disk inside a workgroup VM comes from the same answer; one `vmdisk.Watch` judges it
+against `VM_DISK_FREE_MIN_MIB` and logs `runner.alert vm_disk_low` when a VM falls below it (ADR-539). VM CPU: the
+guest's `cpu_usage_usec` delta (exact, 1.0 = one core) when two answers exist, else the VZ process' `%cpu` from
+`ps`. Uptime: the VZ process' elapsed time, else the guest's uptime. A sink that fails is logged
+(`runner.metrics textfile_failed|outbox_failed error=<type>`) and the round still counts; nothing here depends on the
+hub being reachable.
 """
 
 from __future__ import annotations
@@ -30,7 +32,7 @@ from typing import Any
 from agent_runner import admission, threads
 from agent_runner.github import client as github_client
 from agent_runner.github.quota import Sample
-from agent_runner.metrics import counters, device, memory, outbox, textfile, vm, workvm
+from agent_runner.metrics import counters, device, memory, outbox, textfile, vm, vmdisk, workvm
 from agent_runner.metrics.parsers import GuestMetrics
 from agent_runner.metrics.probes import Tools
 from agent_runner.metrics.session import SessionEntry, SessionTracker, session_rows
@@ -75,6 +77,7 @@ class Sampler:
         self.vm_cpu: dict[str, tuple[int, float]] = {}
         self.final_sent: set[str] = set()
         self.memory = memory.Watch(self._clock, self.runner_line)
+        self.disk = vmdisk.Watch(self.runner_line)
 
     def _clock(self) -> float:
         """The host's monotonic clock (read at each call: tests replace the context's clock)."""
@@ -144,6 +147,9 @@ class Sampler:
             memory=self.memory.judge(row.id, guest.memory if guest is not None else None),
             guest_services=dict(guest.services) if guest is not None else {},
             cordoned=cordoned,
+            disk=self.disk.judge(
+                row.id, row.wg_id, guest.vm if guest is not None else None, self.context.config.vm_disk_free_min_mib
+            ),
         )
 
     async def snapshot(self) -> Snapshot:
@@ -210,6 +216,7 @@ class Sampler:
         )
         workvms = await workvm.entries(context, self.tools, at, self.line, self.memory)
         self.memory.forget({row.id for row in rows} | {entry.workvm_id for entry in workvms})
+        self.disk.forget({row.id for row in rows})
         return Snapshot(
             wall=wall,
             at=at,

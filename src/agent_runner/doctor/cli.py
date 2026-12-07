@@ -339,7 +339,7 @@ def _report(ctx: Any, found: list[checks.Check]) -> int:
 
 
 def workvm_slots(config: Config, installed: Callable[[Sequence[tuple[int, str, int]]], bool] | None = None) -> int:
-    """The work VM slots of this device for the volume check: as many as the RAM holds (`accounts.slot_count`, at
+    """The work VM slots of this device for the volume check: as many as the admission admits (`accounts.slot_count`, at
     least 1, no setting, ADR-059 addendum 4) once the slot accounts are installed (`agent-runner workvm install`),
     else 0; in self mode the RAM alone."""
     count = accounts.slot_count(capacity_module.physical_memory_mib(), config.memory_reserve_mib)
@@ -397,6 +397,7 @@ def cmd_doctor(args: argparse.Namespace, ctx: Any) -> int:
         checks.check_workvm_boundary(config, slots, options.watcher_state, lambda: boundary(config)),
         checks.check_service_throttle(service.read_plist(service.plist_path(config, ctx.host))),
         checks.check_open_files(facts),
+        checks.check_workvm_queue(facts),
         *checks.check_sync(facts),
     ]
     return _report(ctx, found)

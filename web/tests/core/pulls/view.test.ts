@@ -11,7 +11,7 @@ import { fixConflicts } from '../../../src/core/pulls/fix';
 import { conflictsFixed, selectFixed } from '../../../src/core/pulls/fixed';
 import { fixConflictsInstruction } from '../../../src/core/pulls/instruction';
 import { reviewVerdict, selectVerdict, verdictApplies } from '../../../src/core/pulls/verdict';
-import { canFix, displayOf, levelCurrent, migrationNumber } from '../../../src/core/pulls/view';
+import { canFix, displayOf, isMigrationId, levelCurrent, migrationNumber } from '../../../src/core/pulls/view';
 import type { PullState } from '../../../src/core/pulls/checks';
 import { type EventEntry, putEvents } from '../../../src/core/store/slices/events';
 import type { OperationRow } from '../../../src/core/store/slices/operations';
@@ -96,6 +96,9 @@ describe('displayOf', () => {
     expect(displayOf(REF, ready({ migrations, state: 'closed', merged: true }))).toMatchObject({ migrations: null });
     expect(migrationNumber(49)).toBe('0049');
     expect(migrationNumber(12345)).toBe('12345');
+    // ADR-504: an ID has 14 digits
+    expect(migrationNumber(20261203101530)).toBe('20261203101530');
+    expect([isMigrationId(20261203101530), isMigrationId(49), isMigrationId(null)]).toEqual([true, false, false]);
   });
 
   it('takes the conflict from mergeable alone and shows closed and merged pull requests by their state', () => {
@@ -334,11 +337,15 @@ describe('fixConflicts', () => {
     const row = taskRow(t, { task_id: TASK }) as TaskRow;
     t.client.on(`GET /v1/tasks/${TASK}`, () => ({ task: row, sessions: [] }));
     t.client.on(`POST /v1/tasks/${TASK}/prompts`, () => ({ session_id: 's1', scope_seq: 3 }));
-    expect(await fixConflicts(t.context, TASK, REF)).toBe('s1');
+    t.client.on(`POST /v1/workgroups/${t.wg}/pr-involvement`, () => ({ created: true, involvement: {} }));
+    const place = { org: t.org, wg: t.wg };
+    expect(await fixConflicts(t.context, TASK, REF, place)).toBe('s1');
     expect(t.client.of(`GET /v1/tasks/${TASK}`)).toHaveLength(1);
     putTasks(t.store, [row]);
-    await fixConflicts(t.context, TASK, REF);
+    await fixConflicts(t.context, TASK, REF, place);
     expect(t.client.of(`GET /v1/tasks/${TASK}`)).toHaveLength(1);
+    // each request is recorded as the task's `asked` involvement (ADR-650)
+    expect(t.client.of(`POST /v1/workgroups/${t.wg}/pr-involvement`)).toHaveLength(2);
     const key = t.world.held.get(t.me.id)!.get(epochKey(WG, t.wg, 1))!;
     const sig = b64uDecode(t.me.identity.public().sig);
     for (const call of t.client.of(`POST /v1/tasks/${TASK}/prompts`)) {

@@ -19,7 +19,7 @@ scale sets, runner labels and push attribution only describe today's state; they
 | D-1 (a), (b) | Linux jobs first; macOS jobs are listed but move only after the spike (spec 16 §12.4) |
 | D-1 (c) | Host-bound jobs (deploy, drift, reconcile, key and connector installation on a device) are listed separately: they move to the signed pull deployment, not into a CI VM |
 | D-9 (b) | One scale set per repository: the unit of the inventory is the repository, not the runner group |
-| D-12 | A job runs on agent.dfx.swiss only for a pull request a session created, the push after its merge, and scheduled runs and deploys under the repository's fixed task. For every repository: who opens pull requests today, and which workflows run on `schedule` / `workflow_dispatch` |
+| D-12 | A job runs on agent.dfx.swiss only for a pull request a session created, the push after its merge, and scheduled runs and deploys under the repository's fixed task; since 2026-12-06 also the release pull request a release rule of the repository names, whoever opened it (spec 16 §18.2). For every repository: who opens pull requests today, and which workflows run on `schedule` / `workflow_dispatch` |
 | D-13 | For every repository: the workgroup it belongs to (its fixed task is created there) |
 
 ## 2. What is recorded per repository

@@ -1,0 +1,59 @@
+{
+  "step": "done",
+  "pulls": [
+    {
+      "repo": "Example-Org/example-repo",
+      "number": 17,
+      "found": true,
+      "title": "Add the quota table",
+      "state": "open",
+      "draft": true,
+      "merged": false,
+      "mergeable": true,
+      "mergeable_state": "draft",
+      "head_ref": "feature/quota",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "head_repo": "Example-Org/example-repo",
+      "base_ref": "develop",
+      "url": "https://github.com/Example-Org/example-repo/pull/17",
+      "updated_at": "2026-12-01T21:07:00Z",
+      "migrations": {
+        "blocked": true,
+        "findings": [
+          {
+            "series": "runner",
+            "code": "name",
+            "file": "0066_operation_quota.sql",
+            "free": 20261203130001
+          },
+          {
+            "series": "runner",
+            "code": "duplicate",
+            "file": "20261203130000_cordon.sql",
+            "free": 20261203130002
+          },
+          {
+            "series": "hub",
+            "code": "requires",
+            "file": "20261203130000_links.sql",
+            "free": null
+          }
+        ],
+        "added": [
+          {
+            "series": "hub",
+            "version": 20261203110000,
+            "late": 9999
+          }
+        ],
+        "overlaps": [
+          {
+            "number": 18,
+            "series": "runner",
+            "version": 20261203130000
+          }
+        ]
+      }
+    }
+  ]
+}

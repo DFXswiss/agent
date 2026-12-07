@@ -107,8 +107,9 @@ def _vm_count(field: str, key: str) -> Callable[[Any, int], int]:
 PLACEMENT_REASONS = ("preferred", "room", "restart", "replaced", "new_vm", "refused")
 """Reasons of a session placement (`vm.lifecycle`, HOT-32): a preferred VM, a running VM with measured room, a
 restarted or replaced stopped VM, a new VM (pool or clone), or refused (`capacity_exhausted` and other refusals)."""
-ROOM_RESULTS = ("room", "full", "unmeasured", "size", "golden", "cordoned")
-"""Results of the room check of a VM before a placement: room, full (measured), not measured (its guest did not
+ROOM_RESULTS = ("room", "full", "disk", "unmeasured", "size", "golden", "cordoned")
+"""Results of the room check of a VM before a placement: room, full (measured), its guest's free disk below
+`VM_DISK_FREE_MIN_MIB` (ADR-539), not measured (its guest did not
 answer, no room), an older size (takes no new session), an older golden while a newer one is ready (takes no new task;
 a running one still does when no VM of the newest golden can be made), closed for new sessions by an operator
 (`agent-runner vm cordon`, a requested `vm replace`)."""

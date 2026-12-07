@@ -14,6 +14,7 @@ from typing import Any
 from .conflict_mandate_config import ConflictWorker
 from .coordinator_common import redact
 from .store import StoreError, utcnow
+from . import object_ids
 
 
 CONTROL_DIR = ".conflicts-control"
@@ -333,7 +334,7 @@ def _validate_owned_state(path: Path, data: dict[str, Any]) -> None:
         value = data.get(key)
         if value is not None and (
             not isinstance(value, str)
-            or re.fullmatch(r"[0-9a-fA-F]{40}", value) is None
+            or object_ids.FULL_ANY_CASE_RE.fullmatch(value) is None
         ):
             raise StateUnreadable(path, _has_type(key, value))
     for key in ("conflict_stops", "rebase_stops", "replayed_commits"):

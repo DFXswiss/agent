@@ -17,6 +17,7 @@ import {
   lineOf,
   lineParts,
   loadHistory,
+  MAX_PAGES,
   measuredLines,
   parseHistory,
   rowsAt,
@@ -114,9 +115,59 @@ describe('ranges and the read', () => {
     });
     expect(historyRange('7d').step).toBe(1800);
     expect(historyRange('1y').id).toBe(DEFAULT_HISTORY_RANGE);
-    expect(historyTarget(WINDOW)).toBe(
-      '/v1/me/subscriptions/history?since=2026-12-02T11%3A30%3A00.000Z&until=2026-12-02T12%3A00%3A00.000Z&step=300',
+    const target =
+      '/v1/me/subscriptions/history?since=2026-12-02T11%3A30%3A00.000Z&until=2026-12-02T12%3A00%3A00.000Z&step=300';
+    expect(historyTarget(WINDOW)).toBe(`${target}&cursor=start`);
+    expect(historyTarget(WINDOW, 'abc')).toBe(`${target}&cursor=abc`);
+  });
+
+  it('reads the pages of up to 200 subscriptions: every page its records, the token files of the first', async () => {
+    const ids = ['0190f000-0000-7000-8000-000000000501', '0190f000-0000-7000-8000-000000000502'];
+    const asked: string[] = [];
+    const answers: Record<string, unknown> = {
+      start: { subscriptions: [{ id: ids[0], samples: [] }], operator: [], next_cursor: ids[0] },
+      [ids[0]!]: { subscriptions: [{ id: ids[1], samples: [] }], operator: [], next_cursor: null },
+    };
+    const contextOf = (answer: (cursor: string) => unknown) =>
+      ({
+        store: { getState: () => ({ me: { userId: null, profile: null }, orgs: { platform: null } }) },
+        client: {
+          request: async (_method: string, target: string) => {
+            asked.push(target);
+            return answer(new URL(target, 'https://hub.invalid').searchParams.get('cursor')!);
+          },
+        },
+      }) as never;
+    const found = await loadHistory(
+      contextOf((cursor) => answers[cursor]),
+      historyRange('24h'),
+      T + 1000,
     );
+    expect(asked).toEqual([historyTarget(found.window), historyTarget(found.window, ids[0])]);
+    expect([...found.records.keys()]).toEqual(ids);
+    // a page without `next_cursor` (as a hub from before answers) is the last one
+    asked.length = 0;
+    const whole = await loadHistory(
+      contextOf(() => ({ subscriptions: [], operator: [] })),
+      historyRange('1h'),
+      T,
+    );
+    expect(whole.records.size).toBe(0);
+    expect(asked).toHaveLength(1);
+    // cursors that do not grow, a cursor that is no text, too many pages and a malformed page are no answer
+    const code = (answer: (cursor: string) => unknown) =>
+      loadHistory(contextOf(answer), historyRange('1h'), T).then(
+        () => 'none',
+        (error: { code: string }) => error.code,
+      );
+    const again = { subscriptions: [], operator: [], next_cursor: ids[0] };
+    expect(await code(() => again)).toBe('unavailable');
+    expect(await code(() => ({ subscriptions: [], operator: [], next_cursor: 5 }))).toBe('unavailable');
+    expect(await code((cursor) => (cursor === 'start' ? answers.start : null))).toBe('unavailable');
+    let count = 0;
+    const endless = () => ({ subscriptions: [], operator: [], next_cursor: `c${String(++count).padStart(4, '0')}` });
+    expect(await code(endless)).toBe('unavailable');
+    expect(count).toBe(MAX_PAGES);
   });
 
   it('reads the range up to now with the granted organizations', async () => {
@@ -282,6 +333,51 @@ describe('rowsAt and historyChart', () => {
     expect(rowsAt(history, rows, T - 25 * MIN).every((item) => item.reading === null)).toBe(true);
     expect(measuredLines(history, rows, T - 5 * MIN, T)).toEqual(new Set(['workspace:claude', 'view:claude']));
     expect(measuredLines(history, rows, T - 30 * MIN, T - 25 * MIN)).toEqual(new Set());
+  });
+
+  it('counts a record the browser could not load in no total, as the page does (ADR-082 section 9.14)', () => {
+    const both = parseHistory(
+      {
+        subscriptions: [
+          // the hub's word: 90 % free and usable, for a record nobody signed for (an unknown author, a log missing)
+          { id: 'gone', samples: [sample(T - 4 * MIN, [win('five_hour', 10)])] },
+          { id: 'fine', samples: [sample(T - 4 * MIN, [win('five_hour', 80)])] },
+        ],
+        operator: [],
+      },
+      WINDOW,
+      [],
+    );
+    const shown = [
+      row('gone', { status: 'measured', code: 'author_not_writer' }),
+      row('fine'),
+      row('bad', { status: 'unverifiable', code: 'author_not_writer', use: null }), // left out of every total
+    ];
+    const [gone] = rowsAt(both, shown, T);
+    expect(gone).toMatchObject({ usage: null, fableUsage: null, fableWindows: null });
+    expect(gone!.reading).not.toBeNull(); // it keeps its reading
+    expect(historyChart(both, shown, false, T).series[0]!.values.at(-1)).toBe(20);
+  });
+
+  it('lets a record that does not verify measure no line, as in the CLI (ADR-082 section 9.14)', () => {
+    const samples = parseHistory(
+      {
+        subscriptions: [
+          // counted, its device offline for two hours
+          { id: 'old', samples: [sample(T - 120 * MIN, [win('five_hour', 40)], false)] },
+          // measured now, but it does not verify
+          { id: 'bad', samples: [sample(T - 4 * MIN, [win('five_hour', 10)])] },
+        ],
+        operator: [],
+      },
+      WINDOW,
+      [],
+    );
+    const bad = row('bad', { status: 'unverifiable', code: 'author_not_writer', use: null });
+    // the line has no fresh counted measurement: a gap, not the old figure
+    expect(historyChart(samples, [row('old'), bad], false, T).series[0]!.values.at(-1)).toBeNull();
+    // only records that do not verify: no line at all
+    expect(historyChart(samples, [bad], false, T).series).toEqual([]);
   });
 
   it('counts an old reading as the page does while another subscription of the provider is measured', () => {

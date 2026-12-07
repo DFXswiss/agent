@@ -7,6 +7,9 @@
 | `POST /v1/me/credentials/rotate` | `user`: `CK` rotation with every record re-encrypted, atomically |
 | `GET /v1/device/credentials/{owner}/{kind}` | `device_eligible`: the device is eligible for the owner's `CK` |
 | `PUT /v1/device/credentials/{owner}/{kind}` | `device_eligible` and answering an active request (`request_id`) |
+| `GET /v1/me/personal-rules` | `user`: every own `personal_rules` record with its workgroup mirror, no text |
+| `GET/PUT/DELETE /v1/personal-rules/{id}` | `user`: an own `personal_rules` record of one workgroup (ADR-478) |
+| `GET /v1/device/personal-rules/{owner}?wg_id=` | `device_eligible`: the owner's record of the workgroup |
 
 Of kind `github` these endpoints address the user's primary record only, and only user-owned records at all
 (`agent_hub.credentials.records`, ADR-078 section 1); further and company records live behind the routes of
@@ -29,6 +32,14 @@ section 8; any other kind with it is `400 params_invalid`): when that account is
 owner's organizations nothing is stored (`409 subscription_duplicate_account`,
 `agent_hub.subscriptions.accounts.refuse_duplicate`); otherwise the naming is kept with the record, and a write without
 it forgets the previous naming until the next measurement names the account again.
+
+**Personal rules per workgroup (ADR-478 section 3).** The general `personal_rules` record stays behind
+`/v1/me/credentials/personal_rules`; the routes `/v1/personal-rules/{id}` address the user's records of one workgroup
+(`agent_hub.credentials.personal_rules`): a browser write is signed by the caller or the caller's own-identity agent,
+sealed under the caller's current `CK` and names the workgroup (`wg`, the plaintext mirror of the sealed one). A device
+reads the owner's record of a workgroup when it holds the owner's `CK` (`404 not_found` otherwise, and when the owner
+has no record of that workgroup). After a committed change the noticed devices get `credentials {owner_id}`; a write or
+delete writes the account notification `credential_changed` (target `personal_rules`).
 """
 
 from __future__ import annotations
@@ -43,7 +54,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from agent_hub.agents.identity import actor, audience_of
 from agent_hub.agents.notify import account_change
 from agent_hub.agents.store import agent_author_key
-from agent_hub.credentials import notices, records
+from agent_hub.credentials import notices, personal_rules, records
 from agent_hub.credentials.eligibility import holds, is_eligible
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
@@ -61,6 +72,7 @@ from agent_hub.subscriptions import accounts
 router = HubRouter()
 MAX_SAFE_INTEGER = 2**53 - 1
 Version = Annotated[int, Field(strict=True, ge=0, le=MAX_SAFE_INTEGER)]
+UUID7 = r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
 
 
 class RecordBody(BaseModel):
@@ -80,7 +92,13 @@ class PutBody(RecordBody):
 class DevicePutBody(RecordBody):
     """Body of `PUT /v1/device/credentials/{owner}/{kind}`."""
 
-    request_id: Annotated[str, Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")]
+    request_id: Annotated[str, Field(pattern=UUID7)]
+
+
+class RulesPutBody(RecordBody):
+    """Body of `PUT /v1/personal-rules/{id}`: `wg` the workgroup of the record (ADR-478 section 3)."""
+
+    wg: Annotated[str, Field(pattern=UUID7)]
 
 
 class RotateBody(BaseModel):
@@ -278,3 +296,84 @@ async def put_device_credential(
     notices.hint_devices(change.devices, owner_id)
     effects.flush()
     return {"version": change.version}
+
+
+RULES = records.PERSONAL_RULES
+
+
+def _after_rules(change: records.Change, user: UUID, account: list[Notification]) -> None:
+    notices.hint_devices(change.devices, user)
+    publish_rows(account)
+
+
+@router.get("/v1/me/personal-rules", auth="browser", right="user", read_resource="me.personal_rules")
+async def get_personal_rules_list(context: Context, principal: CurrentPrincipal) -> dict[str, Any]:
+    user = user_id(principal)
+    return {"personal_rules": await _in_transaction(context, lambda c: personal_rules.rows_for(c, user))}
+
+
+@router.get("/v1/personal-rules/{id}", auth="browser", right="user", read_resource="personal_rules")
+async def get_personal_rules(context: Context, principal: CurrentPrincipal, id: str) -> dict[str, Any]:
+    user, record_id = user_id(principal), _owner(id, write=False)
+    return await _in_transaction(context, lambda c: personal_rules.answer(*personal_rules.own(c, record_id, user)))
+
+
+@router.put("/v1/personal-rules/{id}", auth="browser", right="user", max_body=EVENT_BATCH_BYTES)
+async def put_personal_rules(
+    context: Context, principal: CurrentPrincipal, id: str, body: RulesPutBody
+) -> dict[str, Any]:
+    user, record_id, now = user_id(principal), _owner(id, write=True), context.clock()
+
+    def work(connection: Any) -> tuple[records.Change, list[Notification]]:
+        change = personal_rules.put(
+            connection,
+            user=user,
+            record_id=record_id,
+            record=body.record,
+            expected_version=body.expected_version,
+            wg=UUID(body.wg),
+            author=user_author(connection, principal),
+            now=now,
+            root_key=context.config.platform_root_key,
+        )
+        return change, account_change(connection, user, "credential_changed", now, target=RULES)
+
+    change, account = await _in_transaction(context, work)
+    _after_rules(change, user, account)
+    return {"version": change.version}
+
+
+@router.delete("/v1/personal-rules/{id}", auth="browser", right="user")
+async def delete_personal_rules(context: Context, principal: CurrentPrincipal, id: str) -> dict[str, Any]:
+    user, record_id, now = user_id(principal), _owner(id, write=False), context.clock()
+
+    def work(connection: Any) -> tuple[records.Change, list[Notification]]:
+        root_key = context.config.platform_root_key
+        change = personal_rules.delete(connection, record_id, user, now=now, root_key=root_key)
+        return change, account_change(connection, user, "credential_changed", now, target=RULES)
+
+    change, account = await _in_transaction(context, work)
+    _after_rules(change, user, account)
+    return {}
+
+
+@router.get(
+    "/v1/device/personal-rules/{owner}",
+    auth="device",
+    right="device_eligible",
+    read_resource="device.personal_rules",
+)
+async def get_device_personal_rules(
+    context: Context, principal: ActiveDevice, owner: str, *, wg_id: str | None = None
+) -> dict[str, Any]:
+    device, owner_id, wg = device_id(principal), _owner(owner, write=False), _owner(wg_id or "", write=False)
+
+    def work(connection: Any) -> dict[str, Any] | None:
+        if not holds(connection, device, owner_id, context.config.platform_root_key):
+            return None
+        return personal_rules.for_device(connection, owner_id, wg)
+
+    found = await _in_transaction(context, work)
+    if found is None:
+        raise HubError("not_found")
+    return found

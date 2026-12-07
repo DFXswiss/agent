@@ -236,6 +236,8 @@ class VmEnv:
     dirs: dict[str, str] = field(default_factory=dict)
     # Per-instance locks of the provisioning: a deletion waits until the `limactl` call in flight on it returned.
     guards: dict[str, threading.Lock] = field(default_factory=dict)
+    tokens_read: dict[str, tuple[str, str]] = field(default_factory=dict)
+    """The control token of each VM as read from its file, with the hash it was checked against (`client`)."""
     # VMs and memory of the other runner areas (`<area>/capacity.py:USAGE`, ADR-075 section 2).
     other_usage: Callable[[], Awaitable[Usage]] = _no_usage
     reclaim: Callable[[int], Awaitable[int]] = _no_reclaim
@@ -351,8 +353,17 @@ class VmEnv:
         return os.path.join(await self.instance_dir(name), "sock", "agent-guest.sock")
 
     async def client(self, row: VmRow) -> GuestClient:
-        """A control client for the VM (token from its file, checked against the row's hash)."""
-        token = self.tokens.read(row.id, row.control_token_hash)
+        """A control client for the VM (token from its file, checked against the row's hash). The file is read once
+        per VM and token, in a worker thread (`blocking`): every guest call asks for a client - journal pages, the
+        priority lane, deliveries, metrics, checkpoints -, and the read on the event loop's thread held the whole
+        daemon whenever the disk was slow (`runner.alert loop_stalled at=pathlib.py:1028`, 2026-12-03). A row with
+        another hash (a new token) reads the file again."""
+        known = self.tokens_read.get(row.id)
+        if known is not None and known[0] == row.control_token_hash:
+            token = known[1]
+        else:
+            token = await self.blocking(self.tokens.read, row.id, row.control_token_hash)
+            self.tokens_read[row.id] = (row.control_token_hash, token)
         return self.client_factory(await self.socket_path(row.lima_name), token)
 
     def guard(self, name: str) -> threading.Lock:
@@ -395,6 +406,7 @@ class VmEnv:
                 row, "deleted", report=None if replaced_by is None else {"replaced_by": replaced_by}
             )
         self.tokens.remove(row.id)
+        self.tokens_read.pop(row.id, None)
         await cursor.delete_cursor(self.db, row.id)
         self.log("vm.deleted", {"vm_id": row.id, "lima_name": row.lima_name})
         return deleted

@@ -147,7 +147,7 @@ def test_a_prompt_held_through_a_pause_is_handed_over_again_in_the_continuation_
         await pk.deliverer.advance(sid)
         assert (await pk.row(event_id)).state == "typed"
         await pk.set_state(sid, "suspended")  # the pause
-        with mock.patch.object(pause, "deferred", lambda _env, _session: True):
+        with mock.patch.object(pause, "deferred", return_value=True):
             await pk.deliverer.advance(sid)
         # nothing goes to a paused session, but the row is to be handed over again
         assert pk.guest.sent() == [event_id]

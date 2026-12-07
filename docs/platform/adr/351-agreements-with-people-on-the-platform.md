@@ -83,7 +83,8 @@ manages other sessions): an agreement with a person is one more kind of task it 
   `whiteboards/event_hooks.py`, `tasks/fields.py`, migration `0054_person_requests.sql`.
 - Contracts: `enums/attention.json`, `api/objects.json` (`attention_row.ref_kind`, `notification_row.kind` and `ref`),
   fixtures.
-- Web: `core/store/slices/attention.ts` (`waitsFor`), `core/attention/view.ts`, `core/notifications/text.ts`, texts.
+- Web: `core/store/slices/attention.ts` (the filter "mine" by the hub's `waits_for` since 2026-12-04, ADR-076 §9;
+  before, the client's `waitsFor`), `core/attention/view.ts`, `core/notifications/text.ts`, texts.
 - Agent tool: `agent_platform/tickets.py` (`task_replies`), `cli.py` (`task replies`).
 - Tests: `tests/platform/hub/notifications/test_person_requests.py` (there and back, reassignment, start, who hears
   of a reply), `tests/platform/hub/tasks/test_captured.py`, `tests/platform/tool/realhub/test_tickets_realhub.py`

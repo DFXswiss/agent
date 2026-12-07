@@ -24,8 +24,8 @@ from agent_doubles.github.objects import Commit, Signature
 from agent_runner.billing import pause as credit
 from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import keeper, merge_prep, signing, snapshot, tasks
-from agent_runner.github.client import GitHubError
+from agent_runner.github import keeper, merge_base, merge_prep, ops, pulls, signing, snapshot, tasks
+from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.guestlink.errors import GuestUnreachable
 from agent_runner.operations.extensions import CheckFailed
 from agent_runner.prompts.resume import RESUMED
@@ -269,6 +269,84 @@ def test_findings_that_went_away_and_came_back_are_told_again(
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
+def test_told_findings_are_forgotten_by_other_findings_and_a_late_fixed_notice(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review of the merged #510: a round with other findings forgets the told ones, a late round that finds the
+    waiting ones fixed drops them without a word, and the same finding that comes back later is told again instead of
+    being turned quiet (the late forget of a note an older daemon kept: the next test)."""
+    github = start_github(world=keyed_world(**{"db/mine.sql": "CREATE TABLE mine ();\n"}))
+    advance(github, "main", THEIRS)
+    files = guest(tmp_path)
+
+    async def refused(*_args: Any) -> bool:
+        return False
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        assert await keeper.keep(deliverer, item(sid)) == keeper.FINDINGS  # told: mine.sql
+        assert len(files.prompts) == 1
+        advance(github, "feature", {"db/other.sql": "CREATE TABLE other ();\n"})  # another finding
+        advance(github, "main", {"docs/later.md": "later\n"})
+        notify = keeper.notify
+        monkeypatch.setattr(keeper, "notify", refused)  # its notice cannot be handed over now
+        assert await keeper.keep(deliverer, item(sid)) is None  # pending: nothing acted on yet
+        monkeypatch.setattr(keeper, "notify", notify)
+        assert await told_notes(r) == [None, None]  # other findings: the told ones are forgotten
+        renamed = {"db/mine.sql": None, "db/other.sql": None, "db/0003_mine.sql": "CREATE TABLE mine ();\n"}
+        advance(github, "feature", renamed)
+        assert await keeper.keep(deliverer, item(sid)) is None  # the late notice finds them fixed: dropped
+        assert len(files.prompts) == 1
+        assert await told_notes(r) == [None, None]
+        advance(github, "feature", {"db/0003_mine.sql": None, "db/mine.sql": "CREATE TABLE mine ();\n"})
+        advance(github, "main", {"docs/latest.md": "latest\n"})
+        assert await keeper.keep(deliverer, item(sid)) == keeper.FINDINGS  # the same finding again: told again
+        assert len(files.prompts) == 2
+        assert "mine.sql" in files.prompts[1][2]
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_late_fixed_findings_notice_forgets_a_told_note_an_older_daemon_kept(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #694: a daemon from before this change forgot a told note only on a round without findings, so it
+    kept it while a notice with other findings waited. The late round that finds the findings fixed forgets it, so the
+    same finding that comes back is told again instead of being turned quiet."""
+    github = start_github(world=keyed_world(**{"db/mine.sql": "CREATE TABLE mine ();\n"}))
+    advance(github, "main", THEIRS)
+    files = guest(tmp_path)
+
+    async def refused(*_args: Any) -> bool:
+        return False
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        assert await keeper.keep(deliverer, item(sid)) == keeper.FINDINGS  # told: mine.sql
+        [told] = await told_notes(r)
+        assert told
+        advance(github, "feature", {"db/other.sql": "CREATE TABLE other ();\n"})  # another finding
+        advance(github, "main", {"docs/later.md": "later\n"})
+        notify = keeper.notify
+        monkeypatch.setattr(keeper, "notify", refused)
+        assert await keeper.keep(deliverer, item(sid)) is None  # pending
+        monkeypatch.setattr(keeper, "notify", notify)
+        async with r.ok.env.pool.connection() as conn:  # the state an older daemon left: the told note still stored
+            await conn.execute("UPDATE runner.branch_keeper SET findings = %s WHERE notified_at IS NOT NULL", (told,))
+        assert await told_notes(r) == [told, None]
+        renamed = {"db/mine.sql": None, "db/other.sql": None, "db/0003_mine.sql": "CREATE TABLE mine ();\n"}
+        advance(github, "feature", renamed)
+        assert await keeper.keep(deliverer, item(sid)) is None  # the late notice finds them fixed: dropped
+        assert await told_notes(r) == [None, None]  # and the told note is forgotten
+        assert len(files.prompts) == 1
+        advance(github, "feature", {"db/0003_mine.sql": None, "db/mine.sql": "CREATE TABLE mine ();\n"})
+        advance(github, "main", {"docs/latest.md": "latest\n"})
+        assert await keeper.keep(deliverer, item(sid)) == keeper.FINDINGS  # the same finding again: told again
+        assert len(files.prompts) == 2
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
 def test_a_findings_notice_is_told_late_although_the_branch_caught_up_with_the_base(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -285,7 +363,7 @@ def test_a_findings_notice_is_told_late_although_the_branch_caught_up_with_the_b
         sid, deliverer = await ready(r)
         notify = keeper.notify
         monkeypatch.setattr(keeper, "notify", refused)
-        assert await keeper.keep(deliverer, item(sid)) == keeper.FINDINGS
+        assert await keeper.keep(deliverer, item(sid)) is None  # pending: nothing acted on yet
         monkeypatch.setattr(keeper, "notify", notify)
         held = repo(github)
         objects = held.objects
@@ -298,7 +376,7 @@ def test_a_findings_notice_is_told_late_although_the_branch_caught_up_with_the_b
         who = Signature("Octo", "octo@example.com", 1_800_000_000)
         merged = objects.put_commit(Commit(objects.build(both), (head_sha, base_sha), who, who, "Merge main.\n"))
         held.refs["refs/heads/feature"] = merged
-        assert await keeper.keep(deliverer, item(sid)) is None
+        assert await keeper.keep(deliverer, item(sid)) == keeper.FINDINGS  # told late: acted on now
         [(_to, _id, text, _line)] = files.prompts
         assert "mine.sql" in text
         async with r.ok.env.pool.connection() as conn:
@@ -326,7 +404,7 @@ def test_a_findings_notice_that_could_not_be_handed_over_is_told_after_the_base_
 
     async def body(r: R10) -> None:
         sid, deliverer = await ready(r)
-        assert await keeper.keep(deliverer, item(sid)) == keeper.FINDINGS
+        assert await keeper.keep(deliverer, item(sid)) is None  # pending: nothing acted on yet
         assert files.prompts == []  # a prompt of a person came first, say
         assert await told_notes(r) == [None]
         advance(github, "main", {"docs/later.md": "later\n"})  # the base moves before the notice is retried
@@ -356,7 +434,7 @@ def test_a_findings_notice_the_branch_fixed_by_itself_is_not_handed_over(
         sid, deliverer = await ready(r)
         notify = keeper.notify
         monkeypatch.setattr(keeper, "notify", refused)
-        assert await keeper.keep(deliverer, item(sid)) == keeper.FINDINGS
+        assert await keeper.keep(deliverer, item(sid)) is None  # pending: nothing acted on yet
         monkeypatch.setattr(keeper, "notify", notify)
         advance(github, "feature", {"db/mine.sql": None, "db/0003_mine.sql": "CREATE TABLE mine ();\n"})
         assert await keeper.keep(deliverer, item(sid)) is None
@@ -461,12 +539,12 @@ def test_a_suspended_session_is_resumed_for_the_notice(store_dsn: str, start_git
         await state(r, sid, "suspended")
         deliverer.answer = "not_resumed"
         # suspended: never merged over (the workspace may be gone), and the notice waits while it cannot be resumed
-        assert await keeper.keep(deliverer, item(sid)) == keeper.BEHIND
+        assert await keeper.keep(deliverer, item(sid)) is None  # behind, pending: nothing acted on yet
         assert files.prompts == []
         assert await keeper.keep(deliverer, item(sid)) is None
         assert deliverer.resumed == [sid, sid]
         deliverer.answer = RESUMED  # the resumer turns it idle again in production; here it stays as it is
-        assert await keeper.keep(deliverer, item(sid)) is None
+        assert await keeper.keep(deliverer, item(sid)) == keeper.BEHIND  # handed over late: acted on now
         assert len(files.prompts) == 1
         async with r.ok.env.pool.connection() as conn:
             cur = await conn.execute("SELECT notified_at IS NOT NULL FROM runner.branch_keeper")
@@ -493,9 +571,9 @@ def test_nothing_happens_during_a_turn_or_when_up_to_date(store_dsn: str, start_
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
-async def fork_pull(r: R10) -> tuple[str, Deliverer, keeper.Candidate]:
+async def fork_pull(r: R10, *, draft: bool = False) -> tuple[str, Deliverer, keeper.Candidate]:
     """An idle main session whose pull request comes from the identity's fork (HOT-33), opened through the real
-    operations: branch, commit and push in the fork, the pull request in the repository."""
+    operations: branch, commit and push in the fork, the pull request in the repository (a draft with `draft`)."""
     sid = await r.session()
     assert (await r.run(sid, "github.create_branch", {"repo": REPO, "branch": "work", "from": "main"})).state == (
         "succeeded"
@@ -504,11 +582,20 @@ async def fork_pull(r: R10) -> tuple[str, Deliverer, keeper.Candidate]:
     (r.guest.work(sid) / "repos" / "octo-org" / "hello" / APP).write_text("x = 2\n")
     committed = await r.run(sid, "github.commit", {"repo": REPO, "branch": "work", "message": "Change."})
     assert committed.state == "succeeded", committed.answer
+    assert committed.result is not None
     sha = str(committed.result["commit_sha"])
     assert (await r.run(sid, "github.push", {"repo": REPO, "branch": "work", "commit_sha": sha})).state == "succeeded"
-    params = {"repo": REPO, "head": "work", "base": "main", "title": "Change from the fork", "body": FORK_SUMMARY}
+    params: dict[str, Any] = {
+        "repo": REPO,
+        "head": "work",
+        "base": "main",
+        "title": "Change from the fork",
+        "body": FORK_SUMMARY,
+        "draft": draft,
+    }
     made = await r.run(sid, "github.create_pull_request", params)
     assert made.state == "succeeded", made.answer
+    assert made.result is not None
     assert made.result["fork"] == FORK
     await state(r, sid, "idle")
     return sid, Deliverer(r.ok.kit.session_env), keeper.Candidate(sid, REPO, int(made.result["number"]), FORK)
@@ -536,8 +623,10 @@ def test_a_pull_request_from_a_fork_is_told_when_it_starts_to_conflict(
         deliverer.answer = RESUMED
         notify = keeper.notify
         monkeypatch.setattr(keeper, "notify", refused)  # a prompt of a person came first, say
-        assert await keeper.keep(deliverer, watched) == keeper.CONFLICT
+        assert await keeper.keep(deliverer, watched) is None  # not handed over: no outcome, the next round tries
         assert files.prompts == []
+        assert any(f"keeper pending session_id={sid} outcome=conflict fork=yes" in line for line in r.ok.lines)
+        assert not any(f"keeper acted session_id={sid}" in line for line in r.ok.lines)
         monkeypatch.setattr(keeper, "notify", notify)
         assert await keeper.keep(deliverer, watched) == keeper.CONFLICT  # retried in the next round
         [(to, _id, text, line)] = files.prompts
@@ -570,10 +659,10 @@ def test_a_fork_round_keeps_the_quota_and_a_closed_pull_request_or_a_paused_sess
         monkeypatch.setattr(credit, "deferred", lambda *_args: True)
         assert await keeper.keep(deliverer, watched) is None  # told in the first round after the pause
         monkeypatch.undo()
-        monkeypatch.setattr(keeper.merge_base, "_tip", raising_tip)
+        monkeypatch.setattr(merge_base, "_tip", raising_tip)
         assert await keeper.keep(deliverer, watched) is None  # the base cannot be read now: the next round
         monkeypatch.undo()
-        monkeypatch.setattr(keeper.GitHubClient, "low", lambda _self: True)
+        monkeypatch.setattr(GitHubClient, "low", lambda _self: True)
         with pytest.raises(keeper.Skip, match="quota_low"):
             await keeper.keep(deliverer, watched)
         monkeypatch.undo()
@@ -582,8 +671,8 @@ def test_a_fork_round_keeps_the_quota_and_a_closed_pull_request_or_a_paused_sess
             head = {"ref": "work", "sha": "a" * 40}
             return {"state": "open", "mergeable": False, "head": head, "base": {"ref": "bad..ref"}}
 
-        monkeypatch.setattr(keeper.pulls, "read_pull", bad_base)
-        with pytest.raises(type(keeper.ops.invalid())):  # an answer of GitHub that cannot be read
+        monkeypatch.setattr(pulls, "read_pull", bad_base)
+        with pytest.raises(type(ops.invalid())):  # an answer of GitHub that cannot be read
             await keeper.keep(deliverer, watched)
         monkeypatch.undo()
         held = repo(github)
@@ -671,6 +760,83 @@ def test_a_migration_number_the_base_took_is_renamed_in_the_merge_commit(
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
+IDS = {
+    ".agent/migrations.json": DECLARATION,
+    ".agent/migration-ids.json": json.dumps({"series": ["db"]}),
+    "db/0001_a.sql": "a\n",
+    "db/20261203101530_theirs.sql": "theirs\n",
+}
+"""The base switched `db` to IDs (ADR-504 section 6) and took the ID `20261203101530` the branch's `OWN_ID` has too."""
+OWN_ID = "db/20261203101530_own.sql"
+
+
+def test_an_id_series_converts_and_restamps_the_branch_in_the_merge_commit(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """ADR-504 section 6: the branch's numbered `MINE` is converted to an ID from the time of the round and its own ID
+    that the base took moves after it; the requirement between them follows (`rivals` reads the blob and the open pull
+    requests at the double)."""
+    own = "-- requires: 0002_mine\nCREATE TABLE own ();\n"
+    github = start_github(world=keyed_world(**{MINE: "CREATE TABLE mine ();\n", OWN_ID: own}))
+    advance(github, "main", IDS)
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        assert await keeper.keep(deliverer, item(sid)) == keeper.MERGED
+        tree = files_of(github, repo(github).refs["refs/heads/feature"])
+        new = sorted(path for path in tree if path.startswith("db/2") and path != "db/20261203101530_theirs.sql")
+        assert [path[17:] for path in new] == ["_mine.sql", "_own.sql"]  # the converted one first
+        assert int(new[1][3:17]) == int(new[0][3:17]) + 1 > 20261203101530
+        assert tree[new[0]][1] == b"CREATE TABLE mine ();\n"  # converted: the same bytes
+        # restamped: its requirement takes the converted migration's new name
+        assert tree[new[1]][1] == f"-- requires: {new[0][3:-4]}\nCREATE TABLE own ();\n".encode()
+        assert MINE not in tree
+        assert OWN_ID not in tree
+        [(_to, _id, text, _line)] = files.prompts
+        assert "the platform gave them new IDs in the merge commit, in their order:" in text
+        assert f"db/0002_mine.sql -> {new[0]}" in text
+        reads = [line for line in github.paths() if line.startswith("GET ")]
+        assert f"GET /repos/{REPO}/pulls" in reads  # the other open pull requests of the base, for the tie-break
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+REPAIR_BASE = {
+    ".agent/migrations.json": DECLARATION,
+    "db/0001_a.sql": "a\n",
+    "db/0002_b.sql": "b\n",
+    "db/0002_c.sql": "c\n",
+    "db/released.txt": "# seed 1\n0001_a 1\n",
+}
+"""A base with `0002` twice (ADR-504 section 7); `released.txt` lists no release above its seed."""
+
+
+def test_a_repair_branch_is_never_renumbered_and_its_notice_names_the_repair(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """The branch moves `0002_c` to `0003_c` with its bytes; the base then takes `0003` once more. The keeper renames
+    nothing in the repaired series (`rivals` reads `released.txt` from the base tree at the double) and its notice
+    names the repair text and the closing sentence of ADR-504 section 7, never the undo text."""
+    data = keyed_world(**{"db/0002_c.sql": None, "db/0003_c.sql": "c\n"})
+    data["repositories"][0]["branches"][0]["commits"].append({"files": REPAIR_BASE})
+    github = start_github(world=data)
+    head = repo(github).refs["refs/heads/feature"]
+    advance(github, "main", {"db/0003_new.sql": "new\n"})
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        assert await keeper.keep(deliverer, item(sid)) == keeper.FINDINGS
+        assert repo(github).refs["refs/heads/feature"] == head  # nothing merged, nothing renamed
+        [(_to, _id, text, _line)] = files.prompts
+        assert "db 0002_c.sql: repair of a duplicate: the series is not unique and gapless after it" in text
+        assert "undo the change" not in text
+        assert "This branch repairs a duplicate on main: move only unreleased migrations" in text
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
 def test_a_collision_the_keeper_cannot_merge_names_the_free_number(
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:
@@ -704,7 +870,7 @@ def test_a_notice_handed_over_later_names_the_collision_again(
         sid, deliverer = await ready(r)
         await state(r, sid, "suspended")
         deliverer.answer = "not_resumed"
-        assert await keeper.keep(deliverer, item(sid)) == keeper.BEHIND  # never renamed over a suspended session
+        assert await keeper.keep(deliverer, item(sid)) is None  # pending: never renamed over a suspended session
         assert files.prompts == []
         recall, deferred = keeper.recall, credit.deferred
         monkeypatch.setattr(keeper, "recall", no_recall)
@@ -715,7 +881,7 @@ def test_a_notice_handed_over_later_names_the_collision_again(
         monkeypatch.setattr(keeper, "recall", recall)
         monkeypatch.setattr(credit, "deferred", deferred)
         deliverer.answer = RESUMED
-        assert await keeper.keep(deliverer, item(sid)) is None
+        assert await keeper.keep(deliverer, item(sid)) == keeper.BEHIND  # handed over late: acted on now
         [(_to, _id, text, _line)] = files.prompts
         assert "did not merge" in text
         assert "rename it to 0003_mine.sql" in text
@@ -916,7 +1082,7 @@ def test_a_notice_the_branch_caught_up_with_by_itself_is_not_handed_over(
         sid, deliverer = await ready(r)
         await state(r, sid, "suspended")
         deliverer.answer = "not_resumed"
-        assert await keeper.keep(deliverer, item(sid)) == keeper.BEHIND
+        assert await keeper.keep(deliverer, item(sid)) is None  # behind, pending
         repo(github).refs["refs/heads/feature"] = repo(github).refs["refs/heads/main"]  # merged by the session
         deliverer.answer = RESUMED
         assert await keeper.keep(deliverer, item(sid)) is None
@@ -1016,6 +1182,14 @@ def test_the_notice_texts_and_ids() -> None:
     assert keeper.notice_text(behind, found, pull, "Migration numbers: x.").endswith(
         "never wait for develop to stop moving.\n\nMigration numbers: x."
     )
+    assert "workspace holds work" in keeper.notice_text(behind, found, pull)
+    # a merge the company's App may not write (its installation lacks `workflows`): that reason, not the workspace's
+    blocked = keeper.Row(keeper.BEHIND, None, list(keeper.WORKFLOWS_BLOCKED), stamp, False)
+    reason = keeper.notice_text(blocked, found, pull)
+    assert "develop changed files below .github/workflows/" in reason
+    assert "may not write workflow files in this repository" in reason
+    assert "grants the App Workflows read and write" in reason
+    assert "workspace holds work" not in reason
     first = keeper.prompt_id(found, "b" * 40, stamp)
     assert first == keeper.prompt_id(keeper.Candidate(found.session_id, "octo-org/hello", 7), "b" * 40, stamp)
     assert first != keeper.prompt_id(found, "e" * 40, stamp)
@@ -1123,7 +1297,7 @@ def test_a_workspace_that_cannot_be_shown_equal_to_the_head_is_never_merged_over
             monkeypatch.setattr(merge_prep, "latest", pending)
         elif case == "export_fails":
 
-            async def broken(*_args: Any) -> Any:
+            async def broken(*_args: Any, **_kwargs: Any) -> Any:
                 raise snapshot.SnapshotInvalid("member")
 
             monkeypatch.setattr(snapshot, "take", broken)

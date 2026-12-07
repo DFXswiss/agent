@@ -58,12 +58,19 @@ export const chatQuery = (task: string, session?: string): ListQuery => ({
 });
 
 export const SYSTEM_STATES: ReadonlySet<string> = new Set(['suspended', 'stopped', 'failed']);
-export const HIDDEN_KINDS: ReadonlySet<string> = new Set(['task.meta', 'task.agent_name', 'browser.action']);
+export const HIDDEN_KINDS: ReadonlySet<string> = new Set([
+  'task.meta',
+  'task.agent_name',
+  'browser.action',
+  // the checks of the platform's own CI: the task's tab "CI" shows them (ADR-691), not the chat
+  'ci.check',
+]);
 
 /** Rank of items at the same time: events by `scope_seq` first, then system rows. */
 const SYSTEM_SEQ = Number.MAX_SAFE_INTEGER;
 
-export type ItemSource = 'event' | 'unverifiable' | 'transition' | 'task' | 'countdown';
+/** `turn`: the end of a turn the tab "Claude Code" adds (`claude.ts` `turns`). */
+export type ItemSource = 'event' | 'unverifiable' | 'transition' | 'task' | 'countdown' | 'turn';
 
 export interface TimelineItem {
   readonly key: string;

@@ -598,7 +598,11 @@ SPEC_HOOK_EVENTS = (
     " InstructionsLoaded CwdChanged"
 )
 # 03-api.md section 8.2, verbatim.
-SPEC_PROMPT_BLOCK = "Prompts are accepted only from agent.dfx.swiss."
+SPEC_PROMPT_BLOCK = (
+    "Not taken by agent.dfx.swiss: a platform prompt is being delivered into this session, the delivery of this same"
+    " text just failed, or the check could not be made. Send it again once the session is idle; the text of a failed"
+    " prompt is taken again 10 minutes after its failure."
+)
 SPEC_NOTICE = (
     "agent.dfx.swiss notice: <n> new item(s) available (<kinds>). Use mcp__platform__get_notifications to see them."
 )
