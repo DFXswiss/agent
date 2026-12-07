@@ -236,15 +236,17 @@ added to §11 and the contracts with their packages: `login_failed`, `handle_inv
 
 Task rows carry `analysis` (`{scope,since,until}` of an analysis task, null otherwise; ADR-097 §1).
 
-`POST /v1/tasks` takes `orchestrator: true` for one more hosted orchestrator of the user (ADR-320, ADR-432 §7,
-11-agent-access.md §11a): only in the user's private organization (`409 orchestrator_unavailable`, `not_private`), any
-number per user, never captured or with `analysis` (`400 request_invalid` `/orchestrator`); the
-task gets the built-in profile `orchestrator`, which is never changed.
-`GET /v1/me/orchestrator` (`user`) answers `{orchestrators: [{task_id, number, org_id, wg_id, task_state, created_at,
-session, agent, status}], orchestrator: null | <the first of orchestrators>, truncated?: true}`: the user's hosted
-orchestrators whose task is not closed, newest first, at most 100 (`truncated` when there are more); `number` is the
-smallest number no other open one of the user held at its creation; `agent` carries `last_used_at`; `status` is the
-state the hub computes (`{phase, step, since, reason, until, resumable, prompt_waiting}`, ADR-320 §1a).
+`POST /v1/tasks` takes `orchestrator: true` for the user's hosted orchestrator (ADR-320, ADR-763,
+11-agent-access.md §11a): only in the user's private organization (`409 orchestrator_unavailable`, `not_private`),
+exactly one per user (`409 orchestrator_unavailable`, `exists`, while the user has one, whatever the state of its task;
+the creations of one user are serialised), never captured or with `analysis` (`400 request_invalid` `/orchestrator`);
+the task gets the built-in profile `orchestrator`, which is never changed.
+`GET /v1/me/orchestrator` (`user`) answers `{orchestrator: null | {task_id, number, org_id, wg_id, task_state,
+created_at, session, agent, status}, orchestrators: [...]}`: `orchestrator` is the user's hosted orchestrator, also
+when its task is closed; `orchestrators` holds the same entry while its task is not closed, else nothing (for the web
+client of ADR-432 §7 during a rollout); `number` is 1; `agent` carries `last_used_at`; `status` is the state the hub
+computes (`{phase, step, since, reason, until, resumable, prompt_waiting}`, ADR-320 §1a; `closed` is `resumable`: a
+prompt reopens the task).
 
 **Captured tasks (KOR-77, ADR-107, E-41).** `POST /v1/tasks` with `events:[task.meta]` alone captures a task without
 an agent: no session and no scheduler decision, state `idle`, answer `session: null`, audit `task.create` with

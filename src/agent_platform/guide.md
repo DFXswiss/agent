@@ -1114,7 +1114,9 @@ A used-up subscription is passed over: the next subscription of the organization
 (`--fallback-platform`, on by default). From your user's own subscription the platform never moves to paid DFX access
 by itself (`--fallback`, off by default): the task waits until the subscription is released and continues by itself.
 Your user's hosted orchestrator never uses their own subscription: it runs on the subscriptions of an organization of
-your user (ADR-320); `api GET /v1/me/orchestrator` shows its `status` (phase, reason, since, until, resumable).
+your user (ADR-320); `api GET /v1/me/orchestrator` shows its `status` (phase, reason, since, until, resumable). Your
+user has exactly one hosted orchestrator, always the same one (ADR-763): the hub refuses a second one
+(`orchestrator_unavailable`, reason `exists`), so never try to create another.
 `quotas --org` shows the subscriptions with their state, their release (`until`) and, where a quota cannot be read,
 the last time a limit was observed (`limited_at`); it gives no count (the one count is that of "My subscriptions"). Change `--fallback` only on your user's word.
 

@@ -1,27 +1,26 @@
-// The user's hosted orchestrators behind the menu entry "Orchestrator" (ADR-320, ADR-432 section 7; 11-agent-access.md
-// section 11a). A user has any number of them; the page lists them (`loadHosted`: at most 100, the newest, `truncated`
-// when there are more) and does nothing else by itself. The hub numbers the open ones (the smallest number no other open
-// one holds); the page names them by it (`numberedTitle`: "Orchestrator", "Orchestrator 2", ...).
+// The user's one hosted orchestrator behind the menu entry "Orchestrator" (ADR-320, ADR-763; 11-agent-access.md
+// section 11a). Exactly one per user, always the same one: the page gets it, creates it on first use, and opens it;
+// there is no list and no second one (the hub refuses it).
 //
-// `startHosted` runs for the one the person chose ("Open": its task ID) or for a new one ("New orchestrator": null), in
-// the background, without a dialog and without another passkey gesture (decision of the owner, ADR-320 section 2): the
-// unlocked identity of the signed-in browser session is the approval. Steps, each reported through `progress` with the
-// task once it is known and the hub's status:
+// `startHosted` runs in the background, without a dialog and without another passkey gesture (decision of the owner,
+// ADR-320 section 2): the unlocked identity of the signed-in browser session is the approval. Steps, each reported
+// through `progress` with the task once it is known and the hub's status:
 //
-// 1. `create` (only for a new one): a task in the default workgroup of the user's private organization (the verified
-//    log: private, founded by the user, no other active user member, `privateOf`) with the fixed first prompt and
-//    `orchestrator: true` (`POST /v1/tasks`; the hub gives it the built-in profile `orchestrator` and its number; the
-//    user's other hosted orchestrators stay as they are). The sealed title is the numbered default name of the number
-//    the hub will give it (`nextNumber` of the list read just before; the hub, which never reads the title, decides the
-//    number). No private organization: `orchestrator_unavailable`.
-//    `find` (only for an existing one): `GET /v1/me/orchestrator` names it (task, newest main session, its agent and the
-//    `status` the hub computes, ADR-320 section 1a); a task that is closed or gone meanwhile is `unavailable`. The page
-//    shows that status as it is and derives nothing.
+// 1. `find`: `GET /v1/me/orchestrator` names the user's hosted orchestrator (task, newest main session, its agent and
+//    the `status` the hub computes, ADR-320 section 1a), also when its task is closed. The page shows that status as
+//    it is and derives nothing.
+//    `create` (only while the user has none): a task in the default workgroup of the user's private organization (the
+//    verified log: private, founded by the user, no other active user member, `privateOf`) with the fixed first prompt,
+//    the sealed title and `orchestrator: true` (`POST /v1/tasks`; the hub gives it the built-in profile
+//    `orchestrator`). The hub refuses a second one (`orchestrator_unavailable` with reason `exists`): a creation that
+//    raced with another tab, or a retry after an answer that was lost, then reads the one again and goes on with it -
+//    get or create, never two. No private organization: `orchestrator_unavailable`.
 // 2. `session`: the page follows the status (read every `POLL_MS`) until it is `running` or `connecting`. A status that
-//    is `resumable` (the hub's: ended, or paused and able to go on, and no prompt waits for it yet) gets one prompt -
-//    the first prompt again for an `ended` one, which starts a new main session, the resume prompt (`resume`) for a
-//    `paused` one: opening an orchestrator continues it when it is paused (ADR-320 section 4). A `paused` one that is
-//    not resumable (its quota or its organization's credit still used up, a prompt already waiting), one still paused
+//    is `resumable` (the hub's: ended, closed, or paused and able to go on, and no prompt waits for it yet) gets one
+//    prompt - the first prompt again for an `ended` or `closed` one, which starts a new main session (and reopens a
+//    closed task: the orchestrator stays the same one, ADR-763 section 5), the resume prompt (`resume`) for a `paused`
+//    one: opening the orchestrator continues it when it is paused (ADR-320 section 4). A `paused` one that is not
+//    resumable (its quota or its organization's credit still used up, a prompt already waiting), one still paused
 //    `RESUME_MS` after the prompt, and any state that lasts longer than `START_MS` (a long start, a stop, a failover)
 //    end the start with `Held`: the page shows why and since when, when it continues by itself, follows it live and
 //    offers "Continue now" where possible.
@@ -34,12 +33,8 @@
 //    session's claim (the agent list, every `POLL_MS`, at most `CLAIM_MS`).
 // 4. `ready`: the answer names the organization, the task and the session; the page opens it.
 //
-// `closeHosted` closes one of them: its task is closed (`POST /v1/tasks/{task}/close`), the hub ends its session and
-// revokes its agent (`session_ended`); the others are not touched.
-//
 // Without an unlocked identity the step is the normal sign-in (`unauthorized`; the page sends the user to the login
 // and back). Any refusal ends with its code; the page offers to try again.
-import { closeTask } from '../chat/actions';
 import { parseTime } from '../encoding/time';
 import { HubError } from '../net/signedFetch';
 import { verifiedPlatform } from '../org/batch';
@@ -113,8 +108,6 @@ export interface HostedAgent {
 
 export interface Hosted {
   readonly taskId: string;
-  /** The hub's number among the user's open hosted orchestrators (1, 2, ...): its default name. */
-  readonly number: number;
   readonly orgId: string;
   readonly wgId: string;
   readonly taskState: string;
@@ -130,8 +123,6 @@ function fail(code: string): never {
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : fail('header_invalid'));
 const nullableText = (value: unknown): string | null => (value === null ? null : text(value));
-const positive = (value: unknown): number =>
-  typeof value === 'number' && Number.isInteger(value) && value >= 1 ? value : fail('header_invalid');
 
 function parseStatus(value: unknown): HostedStatus {
   if (!isRecord(value)) fail('header_invalid');
@@ -171,7 +162,6 @@ function parseEntry(found: unknown): Hosted {
   if (!isRecord(found)) fail('header_invalid');
   return {
     taskId: text(found.task_id),
-    number: positive(found.number),
     orgId: text(found.org_id),
     wgId: text(found.wg_id),
     taskState: text(found.task_state),
@@ -182,34 +172,16 @@ function parseEntry(found: unknown): Hosted {
   };
 }
 
-/** The list of `GET /v1/me/orchestrator`: newest first, `truncated` when the hub cut it at its bound. */
-export interface HostedList {
-  readonly entries: readonly Hosted[];
-  readonly truncated: boolean;
+/** The checked `orchestrator` of `GET /v1/me/orchestrator`: the user's one hosted orchestrator, null without one
+ * (`header_invalid` when malformed). */
+export function parseHosted(body: unknown): Hosted | null {
+  if (!isRecord(body) || !('orchestrator' in body)) fail('header_invalid');
+  return body.orchestrator === null ? null : parseEntry(body.orchestrator);
 }
 
-/** The checked list of `GET /v1/me/orchestrator` (`header_invalid` when malformed). */
-export function parseHosted(body: unknown): HostedList {
-  if (!isRecord(body) || !Array.isArray(body.orchestrators)) fail('header_invalid');
-  return { entries: body.orchestrators.map(parseEntry), truncated: body.truncated === true };
-}
-
-/** The user's hosted orchestrators whose task is not closed, newest first. */
-export async function loadHosted(client: TasksContext['client']): Promise<HostedList> {
+/** The user's hosted orchestrator (also when its task is closed), null while the user has none. */
+export async function loadHosted(client: TasksContext['client']): Promise<Hosted | null> {
   return parseHosted(await client.request('GET', '/v1/me/orchestrator'));
-}
-
-/** The default name of the hosted orchestrator with `number`: `base` for the first, else `base` and the number. */
-export function numberedTitle(base: string, number: number): string {
-  return number === 1 ? base : `${base} ${number}`;
-}
-
-/** The number the hub gives a new hosted orchestrator: the smallest that none of `entries` holds. */
-export function nextNumber(entries: readonly Hosted[]): number {
-  const taken = new Set(entries.map((entry) => entry.number));
-  let number = 1;
-  while (taken.has(number)) number += 1;
-  return number;
 }
 
 /** The user's private organization in the verified logs of the store (the smallest ID when there are several). */
@@ -226,10 +198,8 @@ export interface HostedEnv extends Waiting {
   readonly confirm: ConfirmContext;
   readonly userId: string;
   readonly rootKey: string;
-  /**
-   * The first prompt of the orchestrator's task, the base of its numbered title and the label the browser seals for it
-   * (in the user's language).
-   */
+  /** The first prompt of the orchestrator's task, its title and the label the browser seals for it (in the user's
+   * language). */
   readonly prompt: string;
   /** The prompt that continues a paused orchestrator (in the user's language). */
   readonly resume: string;
@@ -244,25 +214,40 @@ export interface Started {
 }
 
 /**
- * `progress(step, task, status)`: the step that begins, the task of the start once it is known (null before `create`)
- * and the hub's status of the orchestrator at that moment (null before it is read).
+ * `progress(step, task, status)`: the step that begins, the task of the start once it is known (null before it is
+ * read or created) and the hub's status of the orchestrator at that moment (null before it is read).
  */
 export type Progress = (step: Step, task: string | null, status: HostedStatus | null) => void;
 
-/** Creates the task of a new hosted orchestrator; `known` gets its ID before it is sent, whatever the sending does. */
-async function create(env: HostedEnv, known: (task: string) => void): Promise<string> {
-  const org = privateOrg(env.tasks, env.userId) ?? fail('orchestrator_unavailable');
-  const wg = orgEntry(env.tasks.store.getState().orgs, org).log!.state.defaultWg;
-  const title = numberedTitle(env.title, nextNumber((await loadHosted(env.tasks.client)).entries));
-  const prepared = await prepareTask(env.tasks, { org, wg, prompt: env.prompt, title });
-  known(prepared.taskId);
-  await sendTask(env.tasks, { ...prepared, body: { ...prepared.body, orchestrator: true } });
-  return prepared.taskId;
+/** Whether `caught` is the hub's refusal of a second hosted orchestrator (ADR-763): the user has one already. */
+export function isExists(caught: unknown): boolean {
+  return (
+    caught instanceof HubError &&
+    caught.code === 'orchestrator_unavailable' &&
+    isRecord(caught.detail) &&
+    caught.detail.reason === 'exists'
+  );
 }
 
-/** The hosted orchestrator of `task` as the hub lists it now (`unavailable` when it is closed or gone). */
+/** Creates the task of the user's hosted orchestrator; a refusal because it exists already is no error (the caller
+ * reads the one again). */
+async function create(env: HostedEnv, progress: Progress): Promise<void> {
+  const org = privateOrg(env.tasks, env.userId) ?? fail('orchestrator_unavailable');
+  const wg = orgEntry(env.tasks.store.getState().orgs, org).log!.state.defaultWg;
+  const prepared = await prepareTask(env.tasks, { org, wg, prompt: env.prompt, title: env.title });
+  progress('create', prepared.taskId, null);
+  try {
+    await sendTask(env.tasks, { ...prepared, body: { ...prepared.body, orchestrator: true } });
+  } catch (caught) {
+    if (!isExists(caught)) throw caught;
+  }
+}
+
+/** The user's hosted orchestrator as the hub names it now; `task`: the one this start follows (`unavailable` when the
+ * hub names none or another one meanwhile). */
 async function find(env: HostedEnv, task: string): Promise<Hosted> {
-  return (await loadHosted(env.tasks.client)).entries.find((entry) => entry.taskId === task) ?? fail('unavailable');
+  const found = await loadHosted(env.tasks.client);
+  return found !== null && found.taskId === task ? found : fail('unavailable');
 }
 
 /** A start that ends without a running orchestrator (step 2 of the module comment): the page shows `status`;
@@ -286,12 +271,11 @@ async function follow(env: HostedEnv, first: Hosted, progress: Progress): Promis
   for (;;) {
     const { status } = current;
     if (status.phase === 'running' || status.phase === 'connecting') return current;
-    if (status.phase === 'closed') fail('unavailable'); // closed while the page waited: it left the list
     if (prompted === null && status.resumable) {
-      // an ended or paused orchestrator that no prompt waits for yet (the hub's `resumable`)
+      // an ended, closed or paused orchestrator that no prompt waits for yet (the hub's `resumable`)
       prompted = env.now();
       progress('resume', current.taskId, status);
-      await prompt(env, current.taskId, status.phase === 'ended' ? env.prompt : env.resume);
+      await prompt(env, current.taskId, status.phase === 'paused' ? env.resume : env.prompt);
     } else if (status.phase === 'paused' && (prompted === null || env.now() - prompted >= RESUME_MS)) {
       // a pause that cannot go on now (credit, quota ahead, a prompt that already waits), or one that stays
       return { held: status, resumed: prompted !== null };
@@ -327,31 +311,21 @@ async function pair(env: HostedEnv, org: string, sessionId: string): Promise<voi
 }
 
 /**
- * Starts the hosted orchestrator of `target` (its task), or a new one for null, or holds it with its status (module
- * comment); `progress` names each step as it begins, with the task once it is known and the hub's status. `unsure`:
- * the creation of `target` failed, so the hub may or may not have stored it - the start goes on with it when the hub
- * lists it and creates a new one only when it does not.
+ * Starts the user's hosted orchestrator - found, or created on first use - or holds it with its status (module
+ * comment); `progress` names each step as it begins, with the task once it is known and the hub's status. A retry is
+ * the same call: whatever an earlier start stored, the hub names the one (get or create, never two).
  */
-export async function startHosted(
-  env: HostedEnv,
-  target: string | null,
-  progress: Progress = () => undefined,
-  unsure = false,
-): Promise<Started | Held> {
+export async function startHosted(env: HostedEnv, progress: Progress = () => undefined): Promise<Started | Held> {
   if (env.tasks.store.getState().me.identity === null) fail('unauthorized');
-  let task = target;
-  if (task !== null && unsure) {
-    const stored = (await loadHosted(env.tasks.client)).entries.some((entry) => entry.taskId === target);
-    if (!stored) task = null;
-  }
-  if (task === null) {
+  progress('find', null, null);
+  let hosted = await loadHosted(env.tasks.client);
+  if (hosted === null) {
     progress('create', null, null);
-    // the page holds the task before it is sent, so a retry after a failed creation never creates a second one
-    task = await create(env, (prepared) => progress('create', prepared, null));
+    await create(env, progress);
+    // the one the hub stored: this start's task, or the one another tab or an earlier try created
+    hosted = (await loadHosted(env.tasks.client)) ?? fail('unavailable');
   }
-  // and before it is read, so a retry after a failed reading goes to this task, never a new one
-  progress('find', task, null);
-  let hosted = await find(env, task);
+  const task = hosted.taskId;
   progress('session', task, hosted.status);
   const followed = await follow(env, hosted, progress);
   if ('held' in followed) return followed;
@@ -364,9 +338,4 @@ export async function startHosted(
   }
   progress('ready', task, hosted.status);
   return { orgId: hosted.orgId, taskId: hosted.taskId, sessionId: session.sessionId };
-}
-
-/** Closes the hosted orchestrator of `task` (its task; module comment). */
-export async function closeHosted(context: TasksContext, task: string): Promise<void> {
-  await closeTask(context, task);
 }

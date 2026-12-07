@@ -1,0 +1,90 @@
+# ADR-763: Exactly one hosted orchestrator per user, always the same one at /orchestrator
+
+Status: Accepted (2026-12-07, decision of the owner). Supersedes [ADR-432](432-any-number-of-orchestrators.md) §7
+("Several hosted orchestrators") and restores "exactly one per user" of [ADR-320](320-hosted-orchestrator.md) §1 for
+the orchestrator the platform hosts. ADR-432 §1-§6 and §8-§9 (any number of orchestrators of a person, added
+`alongside`, revoked only explicitly) stay as they are.
+
+- [KONZEPT](../KONZEPT.md): [Idee 34](../KONZEPT.md#k-idee-34), [E-63](../KONZEPT.md#e-63)
+- Deviates from DESIGN.md: no
+- Summary: The page `/orchestrator` always leads to the user's one hosted orchestrator and creates it in the background on first use; the hub refuses a second one for the same user (`409 orchestrator_unavailable`, reason `exists`, serialised by the user's lock), the page and the agent tool get it or create it; closing it ends its session while the task stays the user's hosted orchestrator, and the next opening reopens it; users who got several before keep them, the owner decides what happens to the extra ones
+
+## Context
+
+The owner, verbatim (2026-12-07), about the page `https://agent.dfx.swiss/orchestrator`, which said "Deine
+Orchestratoren auf der Plattform. Jeder ist eine eigene Aufgabe in deiner privaten Organisation; du kannst mehrere
+gleichzeitig haben." above the button "Neuer Orchestrator" and a list:
+
+> das ist falsch. das system darf mehrere gleichzeitig haben ja das stimmt, aber auf
+> https://agent.dfx.swiss/orchestrator soll es immer derselbe sein. es gibt pro nutzer nur einen einzigen hostet
+> https://agent.dfx.swiss/orchestrator orchestrator.
+
+What allowed several hosted orchestrators until now: ADR-432 §7 (built after the owner's E-63 "Es soll beliebig viele
+Orchestratoen geben", which named every orchestrator of a person) - migration `0088_hosted_orchestrator_tasks` (one row
+per task instead of one per user), `agent_hub.agents.hosted.check_new` without the refusal of a second one,
+`GET /v1/me/orchestrator` with the list `orchestrators` and the numbers, and the page with "New orchestrator", "Open"
+and "Close" (`web/src/ui/screens/orchestrator/OrchestratorScreen.tsx`, `web/src/core/agents/hosted.ts`).
+
+## Decision
+
+### 1. The system keeps any number of orchestrators; the hosted one is exactly one
+E-63 and ADR-432 §1-§6 stay: a person has any number of orchestrators at once (local agents paired from computers, a
+main orchestrator made by hand from a session, ADR-082 §6), each added next to the others. Of these, the orchestrator
+the platform hosts behind the menu entry "Orchestrator" is exactly one per user, and it is always the same one.
+
+### 2. The hub refuses a second one
+`POST /v1/tasks` with `orchestrator: true` creates the user's hosted orchestrator only while the user has none
+(`hosted.check_new`): with one row of the user in `hub.hosted_orchestrator_task` or in the table of 0053 - whatever the
+state of its task, also a closed one - the answer is `409 orchestrator_unavailable` with `detail.reason` `exists`. The
+check runs under the user's advisory lock (`store.lock_user`, held to the commit), so of concurrent creations exactly
+one commits and every other one sees its row and is refused. A repetition of the creating request (same `task_id`, same
+events) still answers it with `replayed: true`. Every caller goes through this route - the web page, the agent tool
+(`agent-platform api POST /v1/tasks`) and any other client - so the rule holds for all of them. No migration: users
+who got several before keep their rows (§4), so no unique index on `user_id` is possible yet.
+
+### 3. `/orchestrator` gets or creates it and opens it
+- **`GET /v1/me/orchestrator`**: `orchestrator` names the user's hosted orchestrator, also when its task is closed
+  (`status.phase` `closed`), or null while the user has none. `orchestrators` keeps its form for the web client of
+  ADR-432 §7 during a rollout: the same entry while its task is not closed, else empty; `truncated` is no longer sent;
+  `number` is 1. The route keeps its read audit `read.me.orchestrator`.
+- **The page** has no list and no "New orchestrator" any more. Opening it runs the start of ADR-320 §1 for the one:
+  read it; without one create it (the sealed title "Orchestrator"); a `409 orchestrator_unavailable` (`exists`) of a
+  creation that raced with another tab or a retry reads it again and goes on with that one; then follow its status,
+  continue it when it is resumable, approve its session in the background (ADR-320 §2) and open its task on "Claude
+  Code". The texts in German and English say "your orchestrator" in the singular.
+
+### 4. Users who already have several (open, the owner decides)
+Nothing is closed or deleted automatically. Until the owner decides, the hub names one of them - the newest whose task
+is not closed, else the newest (`hosted.THE_ONE_ORDER`) - on the page and in `GET /v1/me/orchestrator`; the others
+stay ordinary tasks of the user with the fixed profile `orchestrator`, their sessions and agents unchanged and their
+task pages reachable from the task list, and the user can close them there. Proposal (pull request #763): keep the one
+named above, close the task of every other open one with the normal close (its session ends, its agent is revoked,
+`session_ended`), keep all rows, then add a unique index on `hub.hosted_orchestrator_task (user_id)` in a later
+migration once every user has at most one row (which means deleting the rows of the closed extra tasks, or marking the
+one with a flag). The number of affected users is `SELECT count(*) FROM (SELECT user_id FROM
+hub.hosted_orchestrator_task GROUP BY user_id HAVING count(*) > 1) s`; it was not measured on production.
+
+### 5. What "close" means for the one
+Closing its task (`POST /v1/tasks/{task}/close`, on the task page or by another orchestrator of the person) ends its
+current session and revokes its agent (`session_ended`, ADR-432 §4), as before. The orchestrator itself stays the same
+one: the task keeps its row and its fixed profile, `status` `closed` is `resumable`, and the next opening of
+`/orchestrator` sends the first prompt again, which reopens the task with a new main session (03-api.md §4.6.3: a
+prompt on a closed task reopens it) - the same task, its chat and its title. The page itself offers no "Close": ending
+its session is the task page's "Stop" or "Close".
+
+This replaces ADR-432 §7 "Closing one is closing its task ... The closed task keeps its row and leaves the list" and
+ADR-320 §1a's "`closed`: its task is closed; the page sets up a new one".
+
+## Consequences
+- Hub: `agents/hosted.py` (`check_new`, `mark` with number 1, `view` of the one, `status` of a closed one resumable).
+  No migration; the table of 0053 keeps naming the one for the previous hub code.
+- Contracts (`contracts/changes/ADR-763.md`): reason `exists` of `orchestrator_unavailable`; the descriptions of
+  `orchestrator` in `POST /v1/tasks` and of `GET /v1/me/orchestrator`; fixture `valid/closed.json`.
+- Web: `core/agents/hosted.ts` (get or create, `exists` reads again, a closed one is continued), the page without list,
+  texts.
+- Agent tool: no command of its own creates a hosted orchestrator; `agent-platform api POST /v1/tasks` with
+  `orchestrator: true` gets the hub's refusal (`hub_error` `orchestrator_unavailable`) for a second one, and
+  `api GET /v1/me/orchestrator` names the one (`tests/platform/tool/realhub/test_hosted_realhub.py`).
+- Rollout: hub first. The web client of ADR-432 §7 still shows its list of at most one entry; its "New orchestrator"
+  gets the refusal while the user has one. A hub before this decision does not name a closed one, so the new web
+  client would create one more there; that is why the hub goes first.

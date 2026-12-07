@@ -641,49 +641,48 @@ task owner of a running main session for which `GET /v1/sessions/{id}/orchestrat
 | A session outside the private organization or on an org device | refused by the hub and not offered by the page | – |
 | Handover withheld or replayed | pairing single-use, claim deadline 120 s, claim bound to the agent key | denial only |
 
-## 11a. The hosted orchestrators (ADR-320, ADR-432 §7)
+## 11a. The hosted orchestrator (ADR-320, ADR-763)
 
-A user has any number of hosted orchestrators (ADR-432 §7), next to each other and next to the user's local agents.
-The menu entry **Orchestrator** (every signed-in user; desktop navigation below Home and Tasks, the phone's bottom bar)
-opens `/orchestrator`, the list of the user's hosted orchestrators (`core/agents/hosted.ts`). Opening the page only
-reads the list; it creates, pairs and revokes nothing by itself. A start shows the orchestrator's state as the hub
-computes it (ADR-320 §1a: "Orchestrator wird gestartet …" only while it starts).
+A user has exactly one hosted orchestrator, always the same one (ADR-763, the owner's decision of 2026-12-07), next to
+any number of other orchestrators of the user (local agents, a main orchestrator made by hand; ADR-432). The menu entry
+**Orchestrator** (every signed-in user; desktop navigation below Home and Tasks, the phone's bottom bar) opens
+`/orchestrator`, which finds or creates that one in the background and opens it (`core/agents/hosted.ts`); there is no
+list and no way to create a second one. The page shows the orchestrator's state as the hub computes it (ADR-320 §1a:
+"Orchestrator wird gestartet …" only while it starts).
 
-1. `GET /v1/me/orchestrator` (`user`, read audit `read.me.orchestrator`): `{orchestrators: [...], orchestrator}`.
-   `orchestrators` holds every hosted orchestrator of the user whose task is not closed, newest first (at most 100),
-   each `{task_id, number, org_id, wg_id, task_state, created_at, session: {session_id, state, device_id} | null, agent:
+1. `GET /v1/me/orchestrator` (`user`, read audit `read.me.orchestrator`): `{orchestrator, orchestrators}`.
+   `orchestrator` is the user's hosted orchestrator, also when its task is closed, or null while the user has none:
+   `{task_id, number, org_id, wg_id, task_state, created_at, session: {session_id, state, device_id} | null, agent:
    {agent_id, state, last_used_at} | null, status}` – the newest main session of the task, that session's newest
    orchestrator agent (`state` as the agent list shows it) and the computed `status` (`phase`
    `closed|ended|stopping|waiting|starting|paused|connecting|running`, the `step` of a start, `since`, `reason`,
-   `until` of a quota pause, `resumable`, `prompt_waiting`; `agent_hub.agents.hosted.status`); a longer list adds `truncated: true` and the page says that
-   only the newest 100 are shown. `number` is the smallest number no other open hosted orchestrator of the user held
-   at its creation; the page names the entry by it ("Orchestrator", "Orchestrator 2", ...) and shows the sealed title
-   below it where it differs. `orchestrator` is the first entry or null (for a web client before ADR-432 §7). The page
-   shows per entry the task's title, its state, the session's device and when it was created, with **Open** and
-   **Close**, and the button **New orchestrator**; the last use of each one's agent stands only in the settings list
-   "Connected agents" (§5.3, ADR-642).
-2. **New orchestrator**: `POST /v1/tasks` in the default workgroup of the user's private organization (the verified
-   log, `privateOf`) with a fixed first prompt and `orchestrator: true`. The hub stores one more row of
-   `hub.hosted_orchestrator_task` (one per task, with its number; `hub.hosted_orchestrator` names the newest one for the
-   previous hub code) and the task's snapshot of the built-in profile `orchestrator` in the
-   creating transaction, audit `task.create` with `orchestrator: true`; the user's other hosted orchestrators do not
-   matter (no `409 id_conflict` for an open one any more); `409 orchestrator_unavailable` (`not_private`) outside the
-   user's private organization, `400 request_invalid` (`/orchestrator`) for a captured task or an analysis. Then the
-   steps 3 to 5 run for the new task, with the progress on the page.
-3. **Open** (and after step 2): the page follows that orchestrator's status until it is `running` or `connecting`: a
-   `resumable` one gets one prompt (the first prompt again when `ended`, a resume prompt when `paused`; never while
-   `prompt_waiting`); a pause that cannot go on now, one still paused a minute after that prompt and any state that
-   lasts longer than a start are shown with their reason, since when and until when, followed live, and "Jetzt
-   fortsetzen" stands where a resume is possible.
+   `until` of a quota pause, `resumable`, `prompt_waiting`; `agent_hub.agents.hosted.status`). `orchestrators` holds the
+   same entry while its task is not closed, else nothing (the web client of ADR-432 §7 during a rollout); `number` is
+   1. A user who got several before ADR-763 keeps them; the hub names the newest whose task is not closed, else the
+   newest (ADR-763 §4).
+2. **Creation** (only without one): `POST /v1/tasks` in the default workgroup of the user's private organization (the
+   verified log, `privateOf`) with a fixed first prompt, the sealed title "Orchestrator" and `orchestrator: true`. The
+   hub stores the row of `hub.hosted_orchestrator_task` (and names it in `hub.hosted_orchestrator` for the previous hub
+   code) and the task's snapshot of the built-in profile `orchestrator` in the creating transaction, audit
+   `task.create` with `orchestrator: true`. Under the user's lock it refuses a second one: `409
+   orchestrator_unavailable` (`exists`) while the user has a hosted orchestrator, whatever the state of its task, also
+   for concurrent requests; the page then reads the one again and goes on with it. `409 orchestrator_unavailable`
+   (`not_private`) outside the user's private organization, `400 request_invalid` (`/orchestrator`) for a captured task
+   or an analysis.
+3. The page follows the orchestrator's status until it is `running` or `connecting`: a `resumable` one gets one prompt
+   (the first prompt again when `ended` or `closed` - the prompt reopens a closed task -, a resume prompt when
+   `paused`; never while `prompt_waiting`); a pause that cannot go on now, one still paused a minute after that prompt
+   and any state that lasts longer than a start are shown with their reason, since when and until when, followed live,
+   and "Jetzt fortsetzen" stands where a resume is possible.
 4. Unless the session's agent is active, the steps of §11 run without the dialog: request, keys, the browser's checks
    (private organization, `fp`, `device_sig` under the device key of the verified platform log), the confirmation and
    the signed handover. **No pairing-tagged login**: the hub accepts the confirmation of a pairing of the main session
-   of one of the user's own hosted orchestrators from the user's browser session (owner's decision, ADR-320 §2); every
+   of the user's own hosted orchestrator from the user's browser session (owner's decision, ADR-320 §2); every
    other check of §11 stays. An expired sign-in is the normal sign-in (the route needs the unlocked identity).
 5. The page opens the task (`/o/{org}/t/{task}`, the Claude Code view).
-6. **Close** asks first, then closes that task (`POST /v1/tasks/{task}/close`): its session ends and its agent is
-   revoked (`session_ended`, §11.5); the other hosted orchestrators stay as they are. The closed one leaves the list;
-   its row stays (the profile of the closed task stays fixed).
+6. **Closing** its task (the task page, or another orchestrator of the person: `POST /v1/tasks/{task}/close`) ends its
+   session and revokes its agent (`session_ended`, §11.5); the orchestrator stays the same one: its row and its fixed
+   profile stay, and the next opening of `/orchestrator` reopens the task with the first prompt (ADR-763 §5).
 
 The task's profile `orchestrator` is never changed or cleared (`PUT /v1/tasks/{task}/agent-profile` → `403
 forbidden`, reason `orchestrator`). By the owner's decision of 2026-12-01 the orchestrator only captures tasks and

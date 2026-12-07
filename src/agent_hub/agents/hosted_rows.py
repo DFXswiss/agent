@@ -2,7 +2,8 @@
 0088_hosted_orchestrator_tasks), without imports, so the key
 resolution (`agents.keys`) uses them as well as `agents.hosted`.
 
-`hub.hosted_orchestrator_task` holds one row per hosted orchestrator with its number. The table of 0053
+`hub.hosted_orchestrator_task` holds one row per hosted orchestrator with its number (one per user since ADR-763;
+users who got several before keep them). The table of 0053
 (`hub.hosted_orchestrator`, one row per user) names the user's newest one for the hub code of the previous release; a
 row there that is missing in the new table was written by that code during the rollout and counts as well, without a
 number until `hosted.mark` takes it over.
