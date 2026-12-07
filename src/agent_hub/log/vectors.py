@@ -3118,6 +3118,13 @@ def build_events() -> Json:
         "entries": reassigned.entries[full:],
         "platform": _platform_ref(len(recert.entries), "platform_recertified"),
     }
+    # the org device `device`, removed and joined again with new keys: its keys at an `lh` before the removal are those
+    # of the ended membership
+    rejoined = LogBuilder(entries=main.entries)
+    rejoined.add("remove", "alice", subject=pid("device"))
+    rejoined.invite_device("alice", "device-again", [W1])
+    rejoined.accept("device", "device", code_label="device-again", key_label="device-new")
+    rejoined_args = {"entries": rejoined.entries[full:]}
 
     def ev(
         author: str, kind: str, scope: str, scope_id: str, epoch: int, /, *, lh: int, label: str, **extra: str
@@ -3383,6 +3390,18 @@ def build_events() -> Json:
             "hub_author_key_of_ended_certification",
             "check_event_hub",
             _main_args(full, event=reader_cases["platform_read"], now=now, **reassigned_args),
+            "author_not_writer",
+        ),
+        neg(
+            "author_key_of_ended_membership",
+            "check_event",
+            _main_args(full, event=reader_cases["operation_params"], **rejoined_args),
+            "author_not_writer",
+        ),
+        neg(
+            "hub_author_key_of_ended_membership",
+            "check_event_hub",
+            _main_args(full, event=reader_cases["operation_params"], now=now, **rejoined_args),
             "author_not_writer",
         ),
         neg(

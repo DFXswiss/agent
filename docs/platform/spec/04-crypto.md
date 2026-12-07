@@ -1015,6 +1015,9 @@ author is never covered by the grace period – readers accept any epoch they ho
 the session belongs to the author device (hub), and for `ci.check` the binding of its run to the author device and task
 (hub, §4.3, ADR-691); E8 sizes: `ct` ≤ 256 KiB decoded (terminal chunks ≤ 64 KiB);
 E9 `id` unique (same `id` + identical bytes → idempotent success; different bytes → `event_conflict`).
+The author's keys and `platform_seq` at `lh` must be the ones it has in the current state of the log (every checker,
+`author_not_writer`): a device that rejoined with new keys (§4.7) or was assigned again under a later certification
+(§6.2) authors nothing with its earlier keys, its history included (CRY-02 no. 8).
 Support authors (ADR-096): an author outside the org log is looked up in the support authors of the reader's platform
 state (the hub: its current roster); E3 allows such an author only `prompt` and the workgroup whiteboard kinds, E5
 needs a `write` release at `lh` (hub: also at receipt); a member that is also support writes when either right holds.

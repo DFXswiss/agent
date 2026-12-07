@@ -5,8 +5,8 @@
 // 1. E1/E2 object and header format (`header_invalid`, `non_ascii`), header `org` equals the log's org
 //    (`header_invalid`);
 // 2. L10 `lh` within the verified log (`log_fork`; readers call `resolveLh` and refresh first);
-// 3. author: an active principal of the org at `lh`, not excluded, and a platform device's keys at `lh` come from the
-//    certification it has in the current state (`author_not_writer`);
+// 3. author: an active principal of the org at `lh`, not excluded, whose keys and certification at `lh` are the ones it
+//    has in the current state (`author_not_writer`);
 // 4. E3 `(kind, scope, author kind)` allowed (`kind_not_allowed`), then the kind's header rules (`header_invalid`);
 // 5. E8 size (`size_exceeded`) and E4 author signature under the author's key at `lh` (`signature_invalid`);
 // 6. E5 the kind's right at `lh` (`author_not_writer`; no event is written into an archived workgroup);
@@ -260,9 +260,9 @@ export function hasRight(kind: KindRule, state: OrgState, header: F.Fields, supp
   }
 }
 
-/** The author at `lh` (step 3). `current`: the log's current state; a platform device whose certification there is
- *  not the one its keys at `lh` come from is no author (a device is certified again only after its earlier
- *  certification ended, 04-crypto.md section 6.2). */
+/** The author at `lh` (step 3). `current`: the log's current state; a principal whose keys or certification there
+ *  are not the ones it had at `lh` is no author (a device rejoins with new keys or is certified again only after its
+ *  earlier membership or certification ended, 04-crypto.md sections 4.7 and 6.2). */
 function eventAuthor(
   state: OrgState,
   current: OrgState,
@@ -289,7 +289,8 @@ function eventAuthor(
     };
   }
   if (found === null || excluded.has(found.id)) fail('author_not_writer');
-  if (found.platformSeq !== null && current.principals.get(found.id)!.platformSeq !== found.platformSeq) {
+  const now = found.kind === SUPPORT ? undefined : current.principals.get(found.id);
+  if (now !== undefined && (now.platformSeq !== found.platformSeq || now.kem !== found.kem || now.sig !== found.sig)) {
     fail('author_not_writer');
   }
   return found;
