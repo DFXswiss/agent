@@ -14,8 +14,9 @@ carries a "Generated with" footer or a co-author trailer of AI. `findings(text)`
 at the start of a word, whatever follows (a product name glued to it, a model name joined with a hyphen); names that
 are also words of English (`WORD_TERMS`) count as whole words, a version number may follow. The three letters of the
 chat model family count with a version only: the bare letters also name a partition table. Case does not matter.
-Before matching, the text is normalised (`normalised`): compatibility forms (NFKC: full-width letters), invisible
-characters (`INVISIBLE`: format characters, variation selectors, combining marks) are removed, and the Cyrillic and
+Before matching, the text is normalised (`normalised`): compatibility forms and precomposed letters are decomposed
+(NFKD: full-width letters, accented letters), invisible characters (`INVISIBLE`: format characters, variation
+selectors, combining marks and so accents) are removed, and the Cyrillic and
 Greek letters that look like Latin ones are read as Latin, so a disguised name still counts.
 
 **Footers and trailers.** A line that starts (after marks such as an emoji or `-`) with `Generated with`, `Generated
@@ -162,9 +163,10 @@ def normalised(text: str) -> tuple[str, list[int]]:
     out: list[str] = []
     origin: list[int] = []
     for index, char in enumerate(text):
-        if unicodedata.category(char) in INVISIBLE:
-            continue  # zero-width space, joiners, soft hyphen, direction marks, variation selectors, combining marks
-        for piece in unicodedata.normalize("NFKC", char).translate(_LOOKALIKE):
+        # decomposed first, so a precomposed accented letter loses its accent as the same letter with a combining one
+        for piece in unicodedata.normalize("NFKD", char).translate(_LOOKALIKE):
+            if unicodedata.category(piece) in INVISIBLE:
+                continue  # zero-width space, joiners, soft hyphen, direction marks, variation selectors, accents
             out.append(piece)
             origin.append(index)
     return "".join(out), origin
@@ -287,16 +289,35 @@ OUTGOING: tuple[tuple[str, re.Pattern[str], tuple[str, ...]], ...] = (
     ("POST", re.compile(r"(?:/api)?/graphql"), ("variables",)),
 )
 """The GitHub write requests that carry a text, and the fields of their body that hold it; GraphQL by the values of
-its variables. Blobs and trees (the content of files) and refs are not among them. A test compares this list with
-every write request of `agent_runner` (`NO_TEXT` there names those without a text)."""
+its variables except node IDs (`texts_of`). Blobs and trees (the content of files) and refs are not among them. A test
+compares this list with every write request of `agent_runner` (`NO_TEXT` there names those without a text)."""
+
+
+def is_id(key: object) -> bool:
+    """Whether a GraphQL variable named `key` holds a node ID (`id`, `pullRequestId`, `subject_id`): GitHub's opaque
+    value, not a text the session wrote or could correct."""
+    return isinstance(key, str) and (key.lower() == "id" or key.endswith(("Id", "_id", "Ids", "_ids")))
+
+
+def texts_of(value: object) -> object:
+    """`value` without its node IDs (`is_id`), at every depth of its objects and lists."""
+    if isinstance(value, Mapping):
+        return {key: texts_of(item) for key, item in value.items() if not is_id(key)}
+    if isinstance(value, list | tuple):
+        return [texts_of(item) for item in value]
+    return value
 
 
 def outgoing(method: str, path: str, body: Mapping[str, object] | None) -> tuple[str, str] | None:
     """The first text of a write request to GitHub that breaks the rule (`first_refusal`), None when it carries none
-    or no text (`OUTGOING`); `path` is below the API URL, without a query."""
+    or no text (`OUTGOING`); `path` is below the API URL, without a query. GraphQL variables are judged without their
+    node IDs (`texts_of`)."""
     if body is None:
         return None
     for verb, pattern, fields in OUTGOING:
         if verb == method.upper() and pattern.fullmatch(path):
-            return first_refusal({name: body[name] for name in fields if name in body})
+            sent = {name: body[name] for name in fields if name in body}
+            if "variables" in sent:
+                sent["variables"] = texts_of(sent["variables"])
+            return first_refusal(sent)
     return None

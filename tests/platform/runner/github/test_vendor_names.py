@@ -92,6 +92,8 @@ def test_other_text_passes(text: str) -> None:
         C[:3] + chr(0xAD) + C[3:],  # soft hyphen
         C[:2] + chr(0xFE0F) + C[2:],  # a variation selector
         C[:2] + chr(0x034F) + C[2:],  # the combining grapheme joiner
+        C[:3] + chr(0x301) + C[3:],  # a combining acute accent
+        C[:2] + chr(0xE1) + C[3:],  # the same letter with its accent precomposed
         C[:2] + chr(0x430) + C[3:],  # Cyrillic a
         "".join(chr(ord(char) + 0xFEE0) for char in C),  # full-width letters
         OP[0] + chr(0x3C1) + OP[2:],  # Greek rho
@@ -246,6 +248,25 @@ def test_every_write_path_with_a_text_is_judged(method: str, path: str, body: di
 )
 def test_file_content_refs_reads_and_clean_texts_pass(method: str, path: str, body: dict[str, Any] | None) -> None:
     assert vendor_names.outgoing(method, path, body) is None
+
+
+def test_graphql_node_ids_are_no_text() -> None:
+    """A node ID is GitHub's opaque value (`pull_update` sends `{"id": node}`): one that holds a listed word between
+    `-` or `_` is not judged, at any depth; a text next to it still is."""
+    node = f"PR_kw-{OP.lower()}_x9"
+    assert codes(node) == ["ai_name"]  # as a text it would be refused
+    for variables in (
+        {"id": node},
+        {"ID": node},
+        {"input": {"pullRequestId": node, "labelIds": [node], "subject_id": node, "item_ids": (node,)}},
+    ):
+        assert vendor_names.outgoing("POST", "/graphql", {"query": "mutation", "variables": variables}) is None
+    texts = {"input": {"pullRequestId": node, "items": [{"body": f"By {C}"}]}}
+    found = vendor_names.outgoing("POST", "/graphql", {"query": "mutation", "variables": texts})
+    assert found is not None
+    assert found[0] == "variables"
+    assert vendor_names.is_id("identity") is False
+    assert vendor_names.is_id(7) is False
 
 
 SOURCES = Path(__file__).resolve().parents[4] / "src" / "agent_runner"

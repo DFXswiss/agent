@@ -26,7 +26,7 @@ Status: Accepted (2026-12-04, the owner's rule of 2026-12-04); amends
    (`generated_footer`), or when a `Co-authored-by:` trailer names AI or an address of a vendor of AI
    (`ai_co_author`). Distinctive names count at the start of a word, names that are also English words count as
    whole words (a version number may follow), case does not matter, and the text is normalised first: compatibility
-   forms, invisible format characters and Latin look-alikes of other scripts do not hide a name. The list of names is
+   forms, accents (precomposed or combining), invisible format characters and Latin look-alikes of other scripts do not hide a name. The list of names is
    in the module (`TERMS`); a new vendor is one more entry. Trailers of the people who instructed a task
    (`github.commit` `co_authors`) stay allowed.
 2. **Pre-checks.** Every operation type that sends a text - `github.comment`, `github.create_pull_request`,
