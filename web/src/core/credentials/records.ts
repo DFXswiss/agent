@@ -37,9 +37,17 @@ import { isRecord } from '../registry';
 import { EMAIL_RE } from '../requests/bodies';
 import { type RequestsContext, RequestError } from '../requests/client';
 import { type CredentialEntry, setCredentials } from '../store/slices/credentials';
+import { isTelegramBotBody } from './telegram-body';
 
 export type CredentialKind =
-  'github' | 'anthropic_api_key' | 'claude_subscription' | 'mailbox' | 'dfx_debug' | 'personal_rules' | 'kas';
+  | 'github'
+  | 'anthropic_api_key'
+  | 'claude_subscription'
+  | 'mailbox'
+  | 'dfx_debug'
+  | 'personal_rules'
+  | 'kas'
+  | 'telegram_bot';
 export const CREDENTIAL_KINDS = KINDS as readonly CredentialKind[];
 
 export const isCredentialKind = (value: unknown): value is CredentialKind =>
@@ -221,6 +229,7 @@ const BODY_CHECKS: Readonly<Record<CredentialKind, (value: unknown) => boolean>>
   dfx_debug: isDfxDebugBody,
   personal_rules: isPersonalRulesBody,
   kas: isKasBody,
+  telegram_bot: isTelegramBotBody,
 };
 
 /** Whether `body` is exactly what `contracts/credentials/<kind>.json` allows. */
@@ -242,7 +251,9 @@ export type Summary =
   | { readonly kind: 'mailbox'; readonly email: string; readonly host: string }
   | { readonly kind: 'dfx_debug'; readonly apiUrl: string; readonly wgs: readonly string[] }
   | { readonly kind: 'personal_rules'; readonly characters: number }
-  | { readonly kind: 'kas'; readonly login: string };
+  | { readonly kind: 'kas'; readonly login: string }
+  /** Nothing of the Telegram bot: its one place is the settings section "Telegram" (rule E-61). */
+  | { readonly kind: 'telegram_bot' };
 
 /** The non-secret part of a checked body (`validBody`). */
 export function summarize(kind: CredentialKind, body: unknown): Summary {
@@ -251,6 +262,7 @@ export function summarize(kind: CredentialKind, body: unknown): Summary {
     case 'github':
       return { kind, login: value.login as string };
     case 'anthropic_api_key':
+    case 'telegram_bot':
       return { kind };
     case 'claude_subscription':
       return {

@@ -195,6 +195,9 @@ KOR31_AUDIT = "credit.changed billing.fx_set billing.export"
 
 ADR544_AUDIT = "terminal.connect terminal.close"
 """ADR-544: the tunnel of the person's terminal on a session's pane joined and ended (metadata only)."""
+ADR706_AUDIT = "telegram.status"
+"""ADR-706: the device of the hosted orchestrator stored the state of its owner's Telegram bot; the read comes from
+INDEX.json."""
 # ADR-477 section 7 (contracts/changes/ADR-477.md): the operator adds a market price of the USD equivalent.
 ADR477_AUDIT = "consumption.price_added"
 # ADR-078 (contracts/changes/KOR-47.md): defaults, primary mark and the task's identity; the reads come from INDEX.json.

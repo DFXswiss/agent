@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-telegram-put.request.json",
+  "title": "PUT /v1/device/telegram/{owner} request",
+  "description": "ADR-706: the device that runs the owner's hosted orchestrator's newest main session reports the state of the owner's Telegram bot (metadata only): 404 not_found for an unknown or foreign owner (no telegram_bot record, no hosted orchestrator), 403 forbidden for a device that does not run that session. The hub stores it with the time and the device in hub.telegram_bot_use.",
+  "type": "object",
+  "properties": {
+    "state": {
+      "type": "string",
+      "enum": [
+        "ok",
+        "token_revoked",
+        "conflict",
+        "unreachable",
+        "mismatch"
+      ]
+    },
+    "refused": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2147483647
+    },
+    "blocked": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2147483647
+    }
+  },
+  "required": [
+    "state",
+    "refused",
+    "blocked"
+  ],
+  "additionalProperties": false
+}

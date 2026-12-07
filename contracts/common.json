@@ -616,7 +616,8 @@
         "mailbox",
         "dfx_debug",
         "personal_rules",
-        "kas"
+        "kas",
+        "telegram_bot"
       ]
     },
     "request_kind": {
@@ -630,7 +631,8 @@
         "vnc.open",
         "mac.restore",
         "process.profile",
-        "terminal.attach"
+        "terminal.attach",
+        "telegram.link"
       ]
     },
     "request_state": {
@@ -859,9 +861,10 @@
                 "not_platform",
                 "not_running",
                 "not_requested",
-                "orchestrator"
+                "orchestrator",
+                "bot_in_use"
               ],
-              "description": "orchestrator_unavailable: why the session cannot become the main orchestrator (ADR-082 section 9.6, 11-agent-access.md section 11; `analysis`: a session of an analysis task, ADR-097 section 2); forbidden with `analysis`: the profile of an analysis task is only narrowed (ADR-097 section 2); forbidden with `orchestrator`: the profile of the hosted orchestrator's task never changes (ADR-320 section 3)"
+              "description": "orchestrator_unavailable: why the session cannot become the main orchestrator (ADR-082 section 9.6, 11-agent-access.md section 11; `analysis`: a session of an analysis task, ADR-097 section 2); forbidden with `analysis`: the profile of an analysis task is only narrowed (ADR-097 section 2); forbidden with `orchestrator`: the profile of the hosted orchestrator's task never changes (ADR-320 section 3); id_conflict with `bot_in_use`: the Telegram bot of a telegram_bot record is already the bot of another user (ADR-706)"
             }
           },
           "additionalProperties": false

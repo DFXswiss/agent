@@ -334,6 +334,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "dfx_debug",
                         "personal_rules",
                         "kas",
+                        "telegram_bot",
                     ],
                 }
             ],
@@ -358,6 +359,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "dfx_debug",
                         "personal_rules",
                         "kas",
+                        "telegram_bot",
                     ],
                 }
             ],
@@ -415,6 +417,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mac.restore",
                         "process.profile",
                         "terminal.attach",
+                        "telegram.link",
                     ],
                 }
             ],
@@ -437,6 +440,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mac.restore",
                         "process.profile",
                         "terminal.attach",
+                        "telegram.link",
                     ],
                 }
             ],
@@ -459,6 +463,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mac.restore",
                         "process.profile",
                         "terminal.attach",
+                        "telegram.link",
                     ],
                 }
             ],
@@ -481,6 +486,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mac.restore",
                         "process.profile",
                         "terminal.attach",
+                        "telegram.link",
                     ],
                 }
             ],
@@ -503,6 +509,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mac.restore",
                         "process.profile",
                         "terminal.attach",
+                        "telegram.link",
                     ],
                 }
             ],
@@ -1641,6 +1648,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.me.subscriptions": {"properties": {}, "required": []},
     "read.me.subscriptions.usage": {"properties": {}, "required": []},
     "read.me.subscriptions.history": {"properties": {}, "required": []},
+    "read.me.telegram": {"properties": {}, "required": []},
     "read.monitoring.overview": {"properties": {}, "required": []},
     "read.monitoring.series": {"properties": {}, "required": []},
     "read.notifications": {"properties": {}, "required": []},
@@ -2547,6 +2555,14 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "direction": [{"type": "string", "enum": ["out", "in"]}],
         },
         "required": ["link_id", "kind", "other_task_id", "direction"],
+    },
+    "telegram.status": {
+        "properties": {
+            "state": [{"type": "string", "enum": ["ok", "token_revoked", "conflict", "unreachable", "mismatch"]}],
+            "refused": [{"type": "integer", "minimum": 0, "maximum": 2147483647}],
+            "blocked": [{"type": "integer", "minimum": 0, "maximum": 2147483647}],
+        },
+        "required": ["state", "refused", "blocked"],
     },
     "terminal.close": {
         "properties": {

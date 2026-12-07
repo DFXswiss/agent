@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/telegram.status.json",
+  "title": "audit detail telegram.status",
+  "description": "detail of audit rows with action telegram.status: the device of the owner's hosted orchestrator stored the state of the owner's Telegram bot (PUT /v1/device/telegram/{owner}, ADR-706) - the state and the counters it reported; actor the device, target the owner. Metadata only (02-data-model.md section 2.9): no token, no Telegram ID of a person, no text.",
+  "type": "object",
+  "properties": {
+    "state": {
+      "type": "string",
+      "enum": [
+        "ok",
+        "token_revoked",
+        "conflict",
+        "unreachable",
+        "mismatch"
+      ]
+    },
+    "refused": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2147483647
+    },
+    "blocked": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2147483647
+    }
+  },
+  "required": [
+    "state",
+    "refused",
+    "blocked"
+  ],
+  "additionalProperties": false
+}

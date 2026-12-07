@@ -730,6 +730,18 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     # the workgroup of a personal rules record as its owner's client tells it (migration
     # 0075_personal_rules_per_workgroup, ADR-478 section 3)
     "personal_rules_use": [("credential_id", U), ("owner_id", U), ("wg_id", U), ("set_at", TS)],
+    # the bot of a telegram_bot record as its owner's client names it, and the bot's state as the device of the owner's
+    # hosted orchestrator reports it (migration 0084_telegram_bot, ADR-706)
+    "telegram_bot_use": [
+        ("credential_id", U),
+        ("owner_id", U),
+        ("bot_id", BI),
+        ("state", T),
+        ("refused", INT),
+        ("blocked", INT),
+        ("state_at", TS),
+        ("device_id", U),
+    ],
     # the hub's push key and the browsers with push notifications (migration 0067, ADR-456)
     "push_key": [("id", SI), ("private_key", B), ("public_key", B), ("created_at", TS)],
     "push_subscription": [
@@ -1230,6 +1242,9 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         ("session", "task_id, agent_path"),
         ("push_subscription", "endpoint"),  # migration 0067 (ADR-456)
         ("personal_rules_use", "owner_id, wg_id"),  # migration 0075_personal_rules_per_workgroup (ADR-478)
+        # one bot per user and one user per bot (migration 0084_telegram_bot, ADR-706)
+        ("telegram_bot_use", "owner_id"),
+        ("telegram_bot_use", "bot_id"),
     ],
 )
 def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns: str) -> None:
@@ -1396,15 +1411,30 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "mac.restore",
                 "process.profile",
                 "terminal.attach",
+                "telegram.link",  # migration 0084_telegram_bot (ADR-706)
             ],
         ),
         ("device_request", "state", ["pending", "delivered", "answered", "failed", "expired"]),
-        # the change notices know every credential kind, the personal rules (ADR-344, migration 0055) and the KAS
-        # login (migration 0061) too
+        # the change notices know every credential kind, the personal rules (ADR-344, migration 0055), the KAS
+        # login (migration 0061) and the Telegram bot (migration 0084_telegram_bot, ADR-706) too
         (
             "credential_notice",
             "kind",
-            ["github", "anthropic_api_key", "claude_subscription", "mailbox", "dfx_debug", "personal_rules", "kas"],
+            [
+                "github",
+                "anthropic_api_key",
+                "claude_subscription",
+                "mailbox",
+                "dfx_debug",
+                "personal_rules",
+                "kas",
+                "telegram_bot",
+            ],
+        ),
+        (
+            "telegram_bot_use",
+            "state",
+            ["unchecked", "ok", "token_revoked", "conflict", "unreachable", "mismatch"],
         ),
         ("github_default", "scope", ["org", "wg"]),
         ("push_subscription", "service", ["apple", "google", "mozilla", "microsoft"]),  # migration 0067 (ADR-456)
@@ -1454,6 +1484,10 @@ def test_session_states_equal_the_contract(owner: psycopg.Connection[Any], repo_
         ("session", "agent_kind", "'claude-code'::text"),
         ("task", "status", "'inProgress'::text"),  # KOR-77: the previous hub code inserts agent tasks
         ("task", "urgency", "'normal'::text"),
+        # a bot no device has reported yet (migration 0084_telegram_bot, ADR-706)
+        ("telegram_bot_use", "state", "'unchecked'::text"),
+        ("telegram_bot_use", "refused", "0"),
+        ("telegram_bot_use", "blocked", "0"),
     ],
 )
 def test_defaults(owner: psycopg.Connection[Any], table: str, column: str, default: str) -> None:

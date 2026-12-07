@@ -28,7 +28,16 @@ from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7, uuid7
 from agent_runner.github.app import app_of, is_app
 
-KINDS = ("github", "anthropic_api_key", "claude_subscription", "mailbox", "dfx_debug", "personal_rules", "kas")
+KINDS = (
+    "github",
+    "anthropic_api_key",
+    "claude_subscription",
+    "mailbox",
+    "dfx_debug",
+    "personal_rules",
+    "kas",
+    "telegram_bot",
+)
 RULES_MAX_CHARS = 20000
 """The `text` bound of `contracts/credentials/personal_rules.json` (ADR-344)."""
 LOGIN_RE = re.compile(r"[A-Za-z0-9-]{1,39}")
@@ -206,6 +215,46 @@ def valid_kas(body: dict[str, Any]) -> bool:
     )
 
 
+TELEGRAM_TOKEN_RE = re.compile(r"([0-9]{5,20}):[A-Za-z0-9_-]{30,64}")
+"""A Telegram bot token (`contracts/credentials/telegram_bot.json`): the bot's numeric ID, a colon, the secret part."""
+TELEGRAM_USERNAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]{4,31}")
+TELEGRAM_FIELDS = frozenset({"token", "bot_id", "bot_username", "accounts", "notice_confirmed_at"})
+TELEGRAM_ACCOUNT_FIELDS = frozenset({"user_id", "chat_id", "linked_at"})
+MAX_TELEGRAM_ACCOUNTS = 10
+"""The `accounts` bound of `contracts/credentials/telegram_bot.json` (ADR-706)."""
+
+
+def _telegram_account(value: object) -> bool:
+    """One linked account `{user_id, chat_id, linked_at}` of a `telegram_bot` body."""
+    return (
+        isinstance(value, dict)
+        and set(value) == TELEGRAM_ACCOUNT_FIELDS
+        and _count(value["user_id"], 1, 2**53 - 1)
+        and _count(value["chat_id"], 1, 2**53 - 1)
+        and _time(value["linked_at"])
+    )
+
+
+def valid_telegram_bot(body: dict[str, Any]) -> bool:
+    """A body of `contracts/credentials/telegram_bot.json` (ADR-706) with the two rules its schema cannot state: the
+    `bot_id` is the number before the colon of the token, and no Telegram account is linked twice."""
+    if set(body) != TELEGRAM_FIELDS:
+        return False
+    token, accounts, username = body["token"], body["accounts"], body["bot_username"]
+    match = TELEGRAM_TOKEN_RE.fullmatch(token) if isinstance(token, str) else None
+    return (
+        match is not None
+        and _count(body["bot_id"], 1, 2**53 - 1)
+        and match.group(1) == str(body["bot_id"])
+        and (username is None or _text(username, TELEGRAM_USERNAME_RE))
+        and isinstance(accounts, list)
+        and len(accounts) <= MAX_TELEGRAM_ACCOUNTS
+        and all(_telegram_account(account) for account in accounts)
+        and len({account["user_id"] for account in accounts}) == len(accounts)
+        and _time(body["notice_confirmed_at"])
+    )
+
+
 def _subscription(body: dict[str, Any]) -> bool:
     keys = {"token", "email", "kind", *(("expires_at",) if "expires_at" in body else ())}
     return (
@@ -238,6 +287,7 @@ BODY_CHECKS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "dfx_debug": valid_dfx_debug,
     "personal_rules": _personal_rules,
     "kas": valid_kas,
+    "telegram_bot": valid_telegram_bot,
 }
 """The body check of each kind; every other kind is a subscription record."""
 

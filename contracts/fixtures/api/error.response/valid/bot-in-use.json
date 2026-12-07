@@ -1,0 +1,6 @@
+{
+  "error": "id_conflict",
+  "detail": {
+    "reason": "bot_in_use"
+  }
+}
