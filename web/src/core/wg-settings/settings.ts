@@ -4,8 +4,8 @@
 // applies) and the PR draft default (true). They are a `settings.workgroup` event of
 // the workgroup scope, written by users with `wg:write`; the newest verified one wins by its signed header (`ts`,
 // then the event ID), never by the hub's `scope_seq`, as the runner decides (ADR-039). As the runner does, an event
-// signed more than the hub's request window (120 seconds) after the hub received it, or after this browser's clock
-// for a frame of the live stream, counts nowhere here (`signedInTime`).
+// signed more than the hub's request window (120 seconds) after the hub received it, or for a frame of the live stream
+// after this browser's clock when the frame arrived (`arrivedAt`), counts nowhere here (`signedInTime`).
 //
 // - merge criteria and separate duties (KOR-51, ADR-094 sections 5 and 6): optional, off by default; the body carries
 //   `merge_criteria` only when one criterion is set and `separate_duties` only when it is on, so a workgroup that sets
@@ -280,18 +280,21 @@ export const orderOf = (current: Current): string =>
 
 /** True when the signed `ts` is at most the hub's request window (`WINDOW_SECONDS`) after `receivedAt`, the time the
  *  hub received the event; an event without one (a frame of the live stream, or this browser's own event read back
- *  after the save) is bounded by this browser's clock `now` instead; a time that does not parse is not in time. */
-export function signedInTime(ts: unknown, receivedAt: string | null, now: number = Date.now()): boolean {
+ *  after the save) is bounded by `arrived`, this browser's clock when the event arrived, instead; a time that does not
+ *  parse is not in time. */
+export function signedInTime(ts: unknown, receivedAt: string | null, arrived: number): boolean {
   try {
-    return parseTime(ts) <= (receivedAt === null ? now : parseTime(receivedAt)) + WINDOW_SECONDS * 1000;
+    return parseTime(ts) <= (receivedAt === null ? arrived : parseTime(receivedAt)) + WINDOW_SECONDS * 1000;
   } catch {
     return false;
   }
 }
 
-/** A checked `settings.workgroup` entry signed in time (`signedInTime`). */
+/** A checked `settings.workgroup` entry signed in time (`signedInTime`): a frame of the live stream is measured against
+ *  the time the reader stored it (`arrivedAt`), which never moves, so an event left out stays left out when this
+ *  browser's clock goes on; an entry stored without that time is measured against the clock of this read. */
 const counts = (entry: EventEntry): boolean =>
-  entry.header!.kind === KIND && signedInTime(entry.header!.ts, entry.receivedAt);
+  entry.header!.kind === KIND && signedInTime(entry.header!.ts, entry.receivedAt, entry.arrivedAt ?? Date.now());
 
 const currentOf = memoize((scope: ScopeEvents): Current => {
   let newest: Current = NONE;

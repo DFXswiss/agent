@@ -267,9 +267,9 @@ describe('saveSettings', () => {
     const sent = (t.client.of('POST /v1/events')[0]!.body as { events: { event: { header: { ts: string } } }[] })
       .events[0]!.event.header.ts;
     expect(sent).toBe(formatTime(t.clock.now));
-    expect(signedInTime('2026-11-21T12:22:00.000Z', '2026-11-21T12:20:00.000Z')).toBe(true);
-    expect(signedInTime('2026-11-21T12:22:00.001Z', '2026-11-21T12:20:00.000Z')).toBe(false);
-    expect(signedInTime('2026-11-21T12:00:00.000Z', 'yesterday')).toBe(false);
+    expect(signedInTime('2026-11-21T12:22:00.000Z', '2026-11-21T12:20:00.000Z', 0)).toBe(true);
+    expect(signedInTime('2026-11-21T12:22:00.001Z', '2026-11-21T12:20:00.000Z', 0)).toBe(false);
+    expect(signedInTime('2026-11-21T12:00:00.000Z', 'yesterday', 0)).toBe(false);
   });
 
   it('bounds an event of the live stream, which carries no receipt time, by this clock', async () => {
@@ -283,6 +283,22 @@ describe('saveSettings', () => {
     const now = parseTime('2026-11-21T12:20:00.000Z');
     expect(signedInTime('2026-11-21T12:22:00.000Z', null, now)).toBe(true);
     expect(signedInTime('2026-11-21T12:22:00.001Z', null, now)).toBe(false);
+  });
+
+  it('keeps a live stream event left out when this clock goes on and the scope changes', async () => {
+    const t = await taskWorld();
+    // arrived at 12:00 by this clock, signed more than two minutes later; the clock of every later read is past both
+    const arrivedAt = parseTime('2026-11-21T12:00:00.000Z');
+    putEvents(t.store, t.wg, [
+      { ...entry(t, 1, VALID, 'verified', 'settings.workgroup', '2026-11-21T11:59:00.000Z'), arrivedAt },
+      {
+        ...entry(t, 2, { ...VALID, repositories: [] }, 'verified', 'settings.workgroup', '2026-11-21T12:02:00.001Z'),
+        arrivedAt,
+      },
+    ]);
+    expect(selectCurrent(t.wg)(t.store.getState())).toMatchObject({ seq: 1, settings: VALID });
+    putEvents(t.store, t.wg, [{ ...entry(t, 3, { title: 'x' }, 'verified', 'task.meta'), arrivedAt }]);
+    expect(selectCurrent(t.wg)(t.store.getState())).toMatchObject({ seq: 1, settings: VALID });
   });
 
   it('refuses a save after an event two minutes or more ahead of this clock', async () => {
