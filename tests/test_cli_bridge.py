@@ -210,7 +210,7 @@ def test_load_or_create_token_refuses_a_symlink(tmp_path: Path) -> None:
 def test_load_or_create_token_refuses_a_file_of_another_user(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     load_or_create_token(tmp_path)
     owner = os.geteuid()
-    monkeypatch.setattr("agent_cli.cli_bridge.os.geteuid", lambda: owner + 1)
+    monkeypatch.setattr("agent_cli.keys.os.geteuid", lambda: owner + 1)
     with pytest.raises(StoreError, match="belongs to another user"):
         load_or_create_token(tmp_path)
 

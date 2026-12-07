@@ -153,6 +153,20 @@ def test_load_mailbox_refuses_group_or_other_permissions(tmp_path: Path, mode: i
     assert PASSWORD not in str(info.value)
 
 
+def test_load_mailbox_refuses_a_file_of_another_user(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    write_mailbox(tmp_path, mailbox_data())
+    owner = os.geteuid()
+    monkeypatch.setattr("agent_cli.keys.os.geteuid", lambda: owner + 1)
+    with pytest.raises(StoreError, match="belongs to another user"):
+        load_mailbox(tmp_path, EMAIL)
+
+
+def test_load_mailbox_refuses_a_directory(tmp_path: Path) -> None:
+    mailbox_path(tmp_path, EMAIL).mkdir(parents=True)
+    with pytest.raises(StoreError, match="is not a regular file"):
+        load_mailbox(tmp_path, EMAIL)
+
+
 @pytest.mark.parametrize(
     "data",
     [

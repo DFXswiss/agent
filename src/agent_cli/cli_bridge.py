@@ -13,15 +13,13 @@ import json
 import os
 import re
 import secrets
-import shlex
 import socket
-import stat
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from .daemon import agent_argv
-from .keys import _ensure_home, _write_new_file
+from .keys import _ensure_home, _write_new_file, check_private_file
 from .runtime import Completed
 from .runtime import run_argv as _default_run_argv
 from .store import StoreError
@@ -53,24 +51,14 @@ def load_or_create_token(agent_home: Path) -> str:
     _ensure_home(agent_home)
     path = agent_home / TOKEN_FILE_NAME
     _create_token_file(path)
-    _check_token_file(path, path.lstat())
+    check_private_file(path, path.lstat())
     # The name may change between `lstat` and `open`: the opened file is checked again and is the one read.
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as handle:
-        _check_token_file(path, os.fstat(handle.fileno()))
+        check_private_file(path, os.fstat(handle.fileno()))
         token = handle.read().decode("ascii", errors="replace").strip()
     if not _TOKEN_SHAPE.fullmatch(token):
         raise StoreError(f"cli-bridge token {path} is malformed; remove it and restart the bridge")
     return token
-
-
-def _check_token_file(path: Path, info: os.stat_result) -> None:
-    """Refuse a token file that is not a regular file of the current user or that grants any group or other bit."""
-    if not stat.S_ISREG(info.st_mode):
-        raise StoreError(f"{path} is not a regular file")
-    if info.st_uid != os.geteuid():
-        raise StoreError(f"{path} belongs to another user")
-    if info.st_mode & 0o077:
-        raise StoreError(f"{path} grants group or other permissions; run chmod 600 {shlex.quote(str(path))}")
 
 
 def _create_token_file(path: Path) -> None:
