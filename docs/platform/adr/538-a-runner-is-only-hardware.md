@@ -432,8 +432,9 @@ path is removed only after every running session moved over by itself.
   executors) and derives `dk_e` from the workgroup key it holds; all session content then passes the central executor;
   or (b) the session key is wrapped for the readers of the workgroup (a wrap event under the workgroup key), the guest
   signs the session's events with a per-boot signing key certified by the central executor, and the dedupe tags are
-  made by the central executor. Either way the pull-request links, involvement rows, the CI area's link reads and
-  its `ci.check` events of section 4a go with the event sealing. Recommendation: (a), because it needs no new key in the guest beyond the session key
+  made by the central executor. Either way the central executor, which holds the workgroup key, does the
+  pull-request links, involvement rows, the CI area's link reads and its `ci.check` events of section 4a (with (b)
+  like the dedupe tags). Recommendation: (a), because it needs no new key in the guest beyond the session key
   and keeps every reader's verification rules as they are apart from one new author kind.
 
 ### 10. Superseded parts

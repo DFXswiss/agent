@@ -1604,6 +1604,7 @@ statuses keep their context `agent/<name>` of the check, whatever the app is cal
 > runner device of the platform no longer holds the workgroup key, so the CI area cannot open the links nor write
 > `ci.check` events with it; who does that from P7 is open decision D-538-3 (recommendation: the central executor).
 > This section describes the state built today.
+
 Ordered by the owner: a pull request a platform session created gets its `agent/<name>` statuses whichever pool device
 created it and posted its Review 1 comment. Before, both lookups of the controller's runner read only that device's
 `runner.operation`, so a pull request of another device was refused (`pull_request_not_from_agent`) or held for ever.
