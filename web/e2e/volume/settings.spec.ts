@@ -1,6 +1,6 @@
 // Volume gate (ADR-086 §4): the pages of the settings registry (ADR-642: the category "Account", the pages "Manage
-// subscriptions" and "Model access" of the category "AI subscriptions", "Credit and usage" of the organization) and
-// every settings section on its page, for a member of a large org (the security activity of the agents section reads
+// subscriptions" and "Model access" of the category "AI subscriptions", "Organization skills" (ADR-433) and
+// "Credit and usage" of the organization) and every settings section on its page, for a member of a large org (the security activity of the agents section reads
 // the user's audit).
 import type { Locator, Page } from '@playwright/test';
 import { orgPath, test } from './fixtures.ts';
@@ -63,6 +63,12 @@ const PAGES: readonly {
     sections: ['model', 'credentials', 'model-quotas'],
   },
   {
+    route: '/o/:org/skills',
+    path: (data) => orgPath(data, '/skills'),
+    primary: (page) => page.getByTestId('skills.org-source'),
+    sections: ['org-skills'],
+  },
+  {
     route: '/o/:org/billing',
     path: (data) => orgPath(data, '/billing'),
     primary: (page) => page.getByTestId('settings.billing'),
@@ -77,6 +83,7 @@ export const COVERS = [
   'route:/settings/connections',
   'route:/subscriptions/manage',
   'route:/subscriptions/access',
+  'route:/o/:org/skills',
   'route:/o/:org/billing',
   'settings:account',
   'settings:agents',
