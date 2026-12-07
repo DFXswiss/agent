@@ -399,6 +399,7 @@ def test_parallel_requests_of_one_session_do_not_carry_their_first_age_forward(w
     have one request waiting would otherwise keep the first age for ever and push every other task back; a second run
     that comes while the first waits stands behind the task that came in between."""
     world.settings = dataclasses.replace(world.settings, slots=1, queue_seconds=1000)
+    add_session(world, main_of(TASK), TASK, "working")  # the VM in the one slot is in use: it does not give way
 
     async def no_time(seconds: float) -> None:
         await asyncio.sleep(0.01)
