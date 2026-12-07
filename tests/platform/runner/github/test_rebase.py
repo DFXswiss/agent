@@ -21,7 +21,7 @@ from agent_runner.github import access, commit, gitobj, rebase, signing
 from agent_runner.github.client import GitHubClient, GitHubError, GitHubSettings
 from agent_runner.github.executors import EXECUTORS
 from agent_runner.github.op_prechecks import PRECHECKS
-from agent_runner.operations import checks, records
+from agent_runner.operations import checks, results
 from agent_runner.operations.extensions import CheckFailed, OperationContext, OperationFailed, PrecheckRequest
 from agent_runner.operations.settings import DEFAULTS, WorkgroupSettings
 
@@ -554,21 +554,22 @@ def precheck(
         async with client_for(git) as github:
             yield github
 
-    async def task_commits(_conn: Any, _task: str) -> set[str]:
+    async def own_commits(
+        _context: Any, pool: Any, task: str, *, wg_id: str, storage_key: bytes, needed: str | None = None
+    ) -> set[str]:
+        # the task's commits on every device of its workgroup, the hub asked only for a head this device does not know
+        assert (pool, task, wg_id, storage_key) == ("pool", "t", "w", b"storage-key")
+        assert needed is not None
         return own
-
-    @asynccontextmanager
-    async def store(_pool: Any) -> AsyncIterator[None]:
-        yield None
 
     monkeypatch.setattr(commit, "commit_identity", identity)
     monkeypatch.setattr(access, "client", client)
-    monkeypatch.setattr(records, "task_commits", task_commits)
-    monkeypatch.setattr(rebase, "store_session", store)
+    monkeypatch.setattr(results, "own_commits", own_commits)
+    monkeypatch.setattr(rebase, "runtime", lambda _context: SimpleNamespace(storage_key=b"storage-key"))
     request = PrecheckRequest(
-        context=SimpleNamespace(pool=None),
+        context=SimpleNamespace(pool="pool"),
         operation=SimpleNamespace(id="op"),  # type: ignore[arg-type]
-        session=SimpleNamespace(task_id="t"),  # type: ignore[arg-type]
+        session=SimpleNamespace(task_id="t", wg_id="w"),  # type: ignore[arg-type]
         settings=settings,
         params={"repo": FORK, "branch": "feat", "onto": "develop", **params},
     )

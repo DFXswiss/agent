@@ -9,6 +9,11 @@ this file are outside this enforcement; see A38 visibility below for the
 explicit `--github-session` path and the standalone PR guard's documented
 workflow-token configuration.
 
+This manifest is for the static scripts of the `agent` CLI. On agent.dfx.swiss the
+company identity of a team organization is a GitHub App owned by its GitHub
+organization; how an admin creates and registers it is
+[GitHub App as company identity](github-app-company-identity.md).
+
 The following is an operator-supplied example, not an installed default:
 
 ```json
@@ -72,7 +77,7 @@ supported transfer, all configured `http.*extraHeader` keys, including
 repository-specific URL matches, are reset for that invocation so ambient
 Authorization headers cannot override the selected account.
 Accepted `clone` value forms include `--separate-git-dir <path>`.
-`--force-with-lease=refs/heads/<branch>:<40 hex>` is accepted only when the
+`--force-with-lease=refs/heads/<branch>:<40 or 64 hex>` is accepted only when the
 account runner is created with `allow_force_with_lease=True`; every other caller
 rejects that argument. The exact `--no-follow-tags` flag is accepted for push
 and narrows the refs sent by that transfer.
