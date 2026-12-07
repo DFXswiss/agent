@@ -1,6 +1,6 @@
 {
   "default": {
-    "model_access": "subscription",
+    "model_access": "auto",
     "model_id": null
   },
   "models": [
@@ -16,27 +16,27 @@
         "cache_read": 0.2,
         "cache_write": 10.0
       },
-      "available": false,
-      "state": "not_preferred",
+      "available": true,
+      "state": "available",
       "until": null,
-      "selectable": false,
+      "selectable": true,
       "access": [
         {
           "kind": "subscription",
           "available": false,
-          "reason": "not_preferred",
+          "reason": "no_access",
           "until": null
         },
         {
           "kind": "operator",
           "available": false,
-          "reason": "no_access",
+          "reason": "dfx_setting",
           "until": null
         },
         {
           "kind": "api_key",
-          "available": false,
-          "reason": "no_access",
+          "available": true,
+          "reason": null,
           "until": null
         },
         {

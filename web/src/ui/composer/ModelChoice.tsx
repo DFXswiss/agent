@@ -3,8 +3,9 @@
 // `core/tasks/models.ts`; no list of models in the client). The first entry is "Default (settings)" (no `model_id`:
 // the person's default of the settings), then every model of the list in the hub's order with its label, its
 // retirement day and – when no access offers it now – its reason: "quota used up until <time>" (still selectable: the
-// task waits for the release, and a line below the select says so), "no access" or "not offered" (not selectable: no
-// access of the person can serve it). Below them, as a group that cannot be chosen, the models the provider withholds
+// task waits for the release, and a line below the select says so), "not with your settings for DFX access", "not
+// with your setting “Model access”", "no access" or "not offered" (not selectable: no access the person's settings
+// let a task use can serve it; the hub's `state`, KONZEPT E-58). Below them, as a group that cannot be chosen, the models the provider withholds
 // with their reason ("only for organizations the provider verified", "retired").
 // `useOrgModels` reads the list for an organization; the answer belongs to its organization.
 import { useCallback, useEffect, useId, useState } from 'react';

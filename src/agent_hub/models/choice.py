@@ -1,4 +1,4 @@
-"""The model of a task and the list of models one may choose (KONZEPT E-62, ADR-641 sections 1 and 4).
+"""The model of a task and the list of models one may choose (KONZEPT E-63, ADR-641 sections 1 and 4).
 
 - `set_task_model(connection, user, task_id, model_id, *, now, catalog, root_key)`: `PUT /v1/tasks/{task}/model` in
   the caller's transaction - `task:write` (`task_for_write`) and the task's owner only (`403 forbidden` for every other
