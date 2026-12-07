@@ -647,6 +647,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     # what the rollup job has seen (HUB-16, migration 0005)
     # `folded_through`: how far the totals of the tasks are folded (ADR-477, migration 0070_task_consumption)
     "metric_rollup_cursor": [("id", SI), ("received_through", TS), ("folded_through", TS)],
+    # since when a step delivers only a prompt received before it (migration 0083_prompt_steps_by_time)
+    "prompt_steps_by_time": [("only_row", BOOL), ("since", TS)],
     # the folded CPU and memory of every session and work VM, and its newest egress counter (ADR-477, migration
     # 0070_task_consumption)
     "metric_total": [
@@ -1227,7 +1229,7 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         ("task", "org_id, number"),  # KOR-52
         ("session", "task_id, agent_path"),
         ("push_subscription", "endpoint"),  # migration 0067 (ADR-456)
-        ("agent", "user_id, gen) WHERE (gen IS NOT NULL"),  # ADR-432, migration 0083_agents_alongside
+        ("agent", "user_id, gen) WHERE (gen IS NOT NULL"),  # ADR-432, migration 0084_agents_alongside
         ("personal_rules_use", "owner_id, wg_id"),  # migration 0075_personal_rules_per_workgroup (ADR-478)
     ],
 )

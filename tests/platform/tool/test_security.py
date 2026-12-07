@@ -177,6 +177,10 @@ def test_platform_invitations(tool: Tool, hub: HubFake, account: User) -> None:
     grant_inviter(hub, account.id)
     code, invited = tool.run("platform", "invite", "--expires-hours", "720")
     assert code == 0, invited
+    # the tool sends the hours and prints the expiry the hub set by its own clock
+    stored = views(hub).platform_invites[invited["invite_id"]]
+    assert (stored["body"]["hours"], "expires_at" in stored["body"]) == (720, False)
+    assert invited["expires_at"] == stored["row"]["expires_at"]
     assert invited["invite_link"].startswith(f"{hub.origin}/invite#")
     assert invited["secret_fields"] == ["invite_link"]
     secret = invited["invite_link"].split("#", 1)[1]
@@ -191,6 +195,9 @@ def test_platform_invitations(tool: Tool, hub: HubFake, account: User) -> None:
     assert tool.run("platform", "revoke", "--id", used)[1]["hub_error"] == "invite_consumed"
     for argv in (("invite", "--expires-hours", "0"), ("invite", "--expires-hours", "721"), ("revoke", "--id", "a b")):
         assert tool.run("platform", *argv)[1]["error"] == "invalid_argument", argv
+    # an answer without the expiry is not taken
+    hub.hooks[("POST", "/v1/platform/invites")] = lambda body, request: (200, {})
+    assert tool.run("platform", "invite")[1]["reason"] == "response_invalid"
 
 
 def test_platform_fleet(tool: Tool, hub: HubFake, account: User) -> None:
