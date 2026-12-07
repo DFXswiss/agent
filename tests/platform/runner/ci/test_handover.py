@@ -20,7 +20,7 @@ from agent_runner.handover.objects import Owner as HandedOwner
 from agent_runner.store.migrate import migrate
 
 from ..workvm.kit import World
-from .kit import ORG, PR_SESSION, PR_TASK, REPO, WG, config
+from .kit import ORG, PR_SESSION, PR_TASK, REPO, SHA, WG, config
 from .test_area import ARCHIVE, OWNER, PASSING, TAIL, check, head_archive, request
 
 HANDOVER = "01930060-0000-7000-8000-000000000060"
@@ -211,6 +211,7 @@ def test_a_burst_of_checks_the_hub_refuses_stays_queued_at_the_controller(world:
     spool.mkdir()
     handover = Handover(target=None)
     github = FakeGitHub(spool)
+    github.reviewed.add(SHA)  # the head's Review 1 comment exists (ADR-655): the check is not held
 
     async def body(area: Area) -> int:
         await _full(area)
@@ -301,6 +302,7 @@ def test_the_short_devices_controller_sets_the_status_of_a_handed_check(world: W
     spool.mkdir()
     handover = Handover()
     github = FakeGitHub(spool)
+    github.reviewed.add(SHA)  # the head's Review 1 comment exists (ADR-655): the check is not held
     clock = [100.0]
 
     async def body(area: Area) -> None:
