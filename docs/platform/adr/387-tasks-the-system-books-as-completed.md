@@ -1,7 +1,8 @@
 # ADR-387: Done tasks are booked as completed by the system and shown as such
 
 Status: Accepted (2026-12-01)
-Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): for sessions on platform devices the central executor reads the pull requests' state with the acting identity and reports `POST /v1/device/pr-outcomes`; the runner hands it the sealed link (§2, §4, P1 and P4); devices of an organization keep this decision until D-538-1 (§6).
+Changed 2026-12-04 (HOME-TOTALS, rule E-58 of the owner): the sum of the situations is the hub's `open_total`, and the tiles over every organization of the user are the hub's sums (`GET /v1/me/attention/summary`); the web client and the agent tool show them and no longer add them up (section 4).
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): for sessions on platform devices the central executor reads the pull requests' state with the acting identity and reports `POST /v1/device/pr-outcomes`; the runner hands it the sealed link (§2, §4, P1 and P4); with the last steps of P7 the result text of `task.complete` is sealed by the guest under the session key and written by the party open decision D-538-3 names (§4a); devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [E-41](../KONZEPT.md#e-41), [E-21](../KONZEPT.md#e-21)
 - Deviates from DESIGN.md: no
@@ -99,9 +100,10 @@ the task dashboard and `task overview` count the same tasks:
 | "Läuft" (`working`) | `working` | working |
 | "Fertig" | `done/closed`: not open; "Heute fertig" counts the tasks closed since local midnight | - |
 
-- The summary counts each situation (`open_answer` … `open_result`, `open_todo`, `open_working`) and `closed_since`; the attention
-  list and the task lists take `situation`, the task counters answer `by_situation`; `task overview` names the
-  situations of every organization.
+- The summary counts each situation (`open_answer` … `open_result`, `open_todo`, `open_working`), their sum
+  `open_total` and `closed_since`; `GET /v1/me/attention/summary` sums them over every organization of the user
+  (HOME-TOTALS); the attention list and the task lists take `situation`, the task counters answer `by_situation`;
+  `task overview` names the situations of every organization.
 - **"Heute fertig" counts every booking** (point 4): inside the category `done` a change of reason (`idle` to `closed`)
   restarts the record's `since`, so a task that lay idle and is then closed - by a person, the system or its agent -
   counts as finished at its close. The tile counts only closed tasks (`closed_since`), so a task is never both open and

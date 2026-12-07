@@ -1,7 +1,8 @@
 """U-HUB-github (ADR-078 sections 2 and 3): the identity of a task (`PUT /v1/tasks/{task}/github-identity`). Writers
-of the workgroup set it to an identity they may use (own, or a company record of an org they are a member of; never
-another person's: `identity_forbidden`), clearing is always allowed, the feature gate refuses a choice while a device
-of the org runs an older runner; the task row, the `task` frame and the device state carry it."""
+of the workgroup set it to an identity they and the task owner may use (own, or a company record of an org they are
+a member of; never another person's: `identity_forbidden`, ADR-628), clearing is always allowed, the feature gate
+refuses a choice while a device of the org runs an older runner; the task row, the `task` frame and the device state
+carry it."""
 
 from __future__ import annotations
 
@@ -72,6 +73,24 @@ def test_another_persons_identity_is_forbidden(studio: Studio) -> None:
         response = _put(writer, task, identity)
         assert (response.status_code, response.json()) == (403, {"error": "identity_forbidden"})
     assert studio.audit("task.github_identity") == []
+
+
+def test_a_writer_of_another_persons_task_may_not_choose_their_own_identity(studio: Studio) -> None:
+    """ADR-628: the identity of a task is one its owner may use - a writer of the workgroup who is not the owner never
+    gives the task their own account; a company record the owner may use stays possible, and so does clearing."""
+    writer, reader = studio.scene.writer, studio.scene.reader
+    studio.announce()
+    task, _session = studio.scene.start_session()
+    own = studio.created(writer)["header"]["id"]
+    studio.execute("UPDATE hub.task SET owner_id = %s WHERE id = %s", reader.id, task)
+    response = _put(writer, task, own)
+    assert (response.status_code, response.json()) == (403, {"error": "identity_forbidden"})
+    assert studio.rows("SELECT github_identity FROM hub.task WHERE id = %s", task) == [(None,)]
+    company = studio.created_company()["header"]["id"]
+    assert studio.enable(company).status_code == 200
+    assert _put(writer, task, company).status_code == 200
+    assert _put(writer, task, None).status_code == 200
+    assert [row[5] for row in studio.audit("task.github_identity")] == [{"identity_id": company}, {"identity_id": None}]
 
 
 def test_the_feature_gate_refuses_a_task_choice(studio: Studio) -> None:

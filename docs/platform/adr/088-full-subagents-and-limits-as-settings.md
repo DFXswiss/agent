@@ -3,6 +3,7 @@
 Status: Accepted (2026-11-25) – supersedes [ADR-017](017-subagent-limits.md) (fixed limits, one-shot children) and the
 one-shot end, the 30-minute runtime and the single ping of [ADR-038](038-runner-subagent-control.md); supersedes
 decision 11 of `decisions/KOR-40.md` ("subagents stay one-shot").
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): with the last steps of P7 the prompt of a child, each further instruction and the child's answer are sealed between the parent's guest and the child's guest; the executor on the runner device starts, resumes and ends the child and no longer hands over or reads the prompt (§4a). Until then this decision holds as written.
 
 - [KONZEPT](../KONZEPT.md): [Idee 26](../KONZEPT.md#k-idee-26), [A1](../KONZEPT.md#a-1), [A5](../KONZEPT.md#a-5), [A10](../KONZEPT.md#a-10), [A14](../KONZEPT.md#a-14), [E-02](../KONZEPT.md#e-02), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no

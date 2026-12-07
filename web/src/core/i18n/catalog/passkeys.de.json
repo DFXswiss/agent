@@ -16,7 +16,7 @@
   "remove.cancel": "Abbrechen",
   "removed": "Der Passkey wurde entfernt.",
   "add.title": "Passkey hinzufügen",
-  "add.explain": "Ein zweiter Passkey hält Ihr Konto erreichbar, wenn Sie ein Gerät verlieren.",
+  "add.explain": "Ein zweiter Passkey hält Ihr Konto erreichbar, wenn Sie ein Gerät verlieren. Bestätigen Sie zuerst mit einem Passkey, den Sie schon haben, dann erstellen Sie den neuen.",
   "add.this-device": "Passkey auf diesem Gerät hinzufügen",
   "add.other-device": "Passkey auf einem anderen Gerät hinzufügen (QR-Code oder Sicherheitsschlüssel)",
   "add.confirm.explain": "Der Passkey wurde erstellt. Bestätigen Sie einmal mit dem neuen Passkey, damit er Ihre Daten öffnen kann.",

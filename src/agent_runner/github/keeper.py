@@ -19,10 +19,12 @@ ref update, the workspace import and the notice - and only when nobody waits for
 safe point to a prompt that arrived (`Deliverer.wanted`, an open delivery, any prompt since the export: `_marker`);
 then the round does nothing for the candidate (`skipped reason=prompt_waiting`) and the next round tries again:
 
-1. the identity: the ADR-078 resolution of an operation of the task (`github.identity.resolve`) whose acting user is
-   the person of the session's last turn (`credentials.acting.turn_actor`, as for the continuations of HOT-28) while
-   that person still writes in the session's workgroup (`credentials.acting.still_acting`; else `actor_gone`);
-   none, or no usable identity, is a round without action; the workgroup's repository list and protected branches
+1. the identity: the ADR-078 resolution of an operation of the task (`github.identity.resolve`) for the task owner
+   (`Stand.owner_id`, ADR-628), whose acting user is the person of the session's last turn
+   (`credentials.acting.turn_actor`, as for the continuations of HOT-28) while that person still writes in the
+   session's workgroup (`credentials.acting.still_acting`; else `actor_gone`) and the task owner does too (else
+   `owner_gone`); none, or no usable identity, is a round without action; the workgroup's repository list and
+   protected branches
    apply (`operations.settings`);
 2. a base tip seen before for the pull request (`Seen`, in memory) is checked with one `GET /git/ref` only (after a
    quiet round, step 4a, also the branch head: two): unchanged means nothing to do. Otherwise `GET /pulls/{n}`:
@@ -139,7 +141,7 @@ import hashlib
 import json
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
@@ -173,6 +175,7 @@ from agent_runner.github import (
     signing,
     snapshot,
     tarsafe,
+    vendor_names,
 )
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.guestlink.errors import GuestError
@@ -216,9 +219,11 @@ QUIET = "quiet"
 notice."""
 SEEN_ATTRIBUTE = "github_keeper_seen"
 MESSAGE = (
-    "Merge {base} into {branch}\n\nKept current by the platform: migrations of the branch were renamed against the"
-    " base."
+    "Merge {base} into pull request #{number}\n\nKept current by the platform: migrations of the branch were renamed"
+    " against the base."
 )
+"""The message of the keeper's merge commit. It names the pull request by its number, not by its branch: a branch name
+is chosen freely and may hold a word the rule of ADR-657 refuses in every text the platform writes to GitHub."""
 NEW_HEAD = (
     " The branch has a new head: run the checks your repository's rules require for a new head of your change (its"
     " tests, and the reports and reviews those rules bind to the head) now, as part of your work. A moved target"
@@ -349,10 +354,15 @@ class Stand:
     params: Mapping[str, Any] = field(default_factory=dict)
     """`repo` of the candidate a round's client is opened for: the scope of a company account's App token (ADR-681,
     `app.scope_of`; the merge's permissions on that repository, `MERGE_TYPE`)."""
+    owner_id: str | None = None
+    """The task owner, whose identities alone the round may use (ADR-628)."""
+    task_id: str | None = None
+    session_id: str | None = None
+    """The session the round reads for (named by the alarm line, `identity.foreign`)."""
 
     def on(self, repo: str) -> Stand:
         """The stand-in for one candidate's repository, scoped as the keeper's merge (`MERGE_TYPE`)."""
-        return Stand(self.actor_id, MERGE_TYPE, self.id, {"repo": repo})
+        return replace(self, type=MERGE_TYPE, params={"repo": repo})
 
 
 class Skip(Exception):
@@ -564,11 +574,24 @@ async def signer_of(env: SessionEnv, operation: Any, data: Mapping[str, Any]) ->
 
 
 async def merge_commit(
-    client: GitHubClient, repo: str, pull: Pull, found: Computed, signer: Signer, *, migrations: str = ""
+    client: GitHubClient,
+    repo: str,
+    pull: Pull,
+    found: Computed,
+    signer: Signer,
+    *,
+    migrations: str = "",
+    number: int = 0,
 ) -> str:
     """The signed merge commit at GitHub (module docstring, step 5); its SHA. The branch does not move here. The note
     of `keeper_migrations` (`migrations`: the renames, or what the branch still has to fix) is added to the message
-    before it is signed."""
+    before it is signed. A message the rule of ADR-657 refuses (a base or migration name that holds such a word) is
+    `Skip("vendor_names")` before anything is uploaded; the log line names it for the operator."""
+    message = MESSAGE.format(base=pull.base_ref, number=number) + (f"\n\n{migrations}" if migrations else "")
+    # an App's commit carries the acting person as co-author: judged as written, before anything is uploaded
+    written = message if signer.seed is not None else commit.full_message(message, signer.co_authors)
+    if vendor_names.findings(written):
+        raise Skip("vendor_names")
     entries = tree_entries(found)
     known = {sha for _, sha in found.a.values()} | {sha for _, sha in found.b.values()}
     for sha in sorted({entry["sha"] for entry in entries if entry["sha"] is not None} - known):
@@ -583,12 +606,9 @@ async def merge_commit(
     answer = await client.request("POST", f"/repos/{repo}/git/trees", body={"base_tree": tree, "tree": entries})
     if ops.obj(answer.data).get("sha") != expected:
         raise Skip("tree_mismatch")
-    message = MESSAGE.format(base=pull.base_ref, branch=pull.branch) + (f"\n\n{migrations}" if migrations else "")
     parents = [pull.head_sha, pull.base_sha]
-    created: dict[str, Any] = {"message": message, "tree": expected, "parents": parents}
-    if signer.seed is None:  # a company account's App: the acting person as co-author (`commit.full_message`)
-        created["message"] = commit.full_message(message, signer.co_authors)
-    else:
+    created: dict[str, Any] = {"message": written, "tree": expected, "parents": parents}
+    if signer.seed is not None:  # else a company account's App: the acting person as co-author (`written`)
         person = signing.Person(signer.name, signer.email, int(client.wall()))
         text = signing.commit_text(expected, parents, person, person, message)
         created |= {"author": person.api(), "committer": person.api(), "signature": signing.sign(signer.seed, text)}
@@ -758,7 +778,7 @@ async def act(
     told = keeper_migrations.note(plan, pull.base_ref, merged=True, edited=edited, done=done, left=left)
 
     async def merged(writer: GitHubClient) -> tuple[str, str | None, list[str], str]:
-        sha = await merge_commit(writer, item.repo, pull, found, signer, migrations=told)
+        sha = await merge_commit(writer, item.repo, pull, found, signer, migrations=told, number=item.number)
         outcome = await _merged(deliverer, session, item, client=writer, pull=pull, found=found, sha=sha, marker=marker)
         return outcome, sha, [], told
 
@@ -1059,7 +1079,7 @@ async def _client_data(
 ) -> tuple[Any, dict[str, Any], WorkgroupSettings]:
     async with env.transaction() as conn:
         settings = await workgroup_settings.load(conn, env.storage_key, session.wg_id)
-    operation = cast(Any, Stand(actor))
+    operation = cast(Any, Stand(actor, owner_id=session.owner_id, task_id=session.task_id, session_id=session.id))
     try:
         found = await identity.resolve(PrecheckRequest(env.context, operation, session, settings, {}))
     except (CheckFailed, HubTransportError):
@@ -1067,6 +1087,14 @@ async def _client_data(
     if found is None:
         raise Skip("identity")
     return operation, found.data(), settings
+
+
+async def owner_writes(context: Any, conn: Any, session: LocalSession) -> bool:
+    """The task owner, whose identities the keeper's rounds and the moved-target check use (ADR-628), still writes in
+    the session's workgroup (`acting.still_acting`); a session without a known owner counts as writing here, because
+    the identity resolution refuses it anyway (`identity.OWNER_UNKNOWN`)."""
+    owner = session.owner_id
+    return owner is None or await acting.still_acting(context, conn, session.id, owner) is not None
 
 
 async def keep(deliverer: Any, item: Candidate) -> str | None:
@@ -1079,12 +1107,15 @@ async def keep(deliverer: Any, item: Candidate) -> str | None:
         session = await records.get(conn, item.session_id)
         actor = None if session is None else await acting.turn_actor(conn, item.session_id)
         acts = None if session is None else await acting.still_acting(env.context, conn, item.session_id, actor)
+        owner_acts = session is not None and await owner_writes(env.context, conn, session)
     if session is None or session.state not in ACTIVE:
         return None
     if actor is None:
         raise Skip("no_actor")
     if acts is None:
         raise Skip("actor_gone")  # that person no longer writes in the session's workgroup
+    if not owner_acts:
+        raise Skip("owner_gone")  # the task owner, whose identities the round uses, no longer writes there (ADR-628)
     operation, data, settings = await _client_data(env, session, actor)
     if not settings.allows(item.repo):
         raise Skip("repo_not_allowed")

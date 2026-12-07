@@ -4,10 +4,13 @@ Status: Accepted (2026-12-01); amended by [ADR-681](681-github-app-company-ident
 account of a team organization is a GitHub App owned by its GitHub organization, acting as `<slug>[bot]`; a person's
 user token is no longer a company account (those records were removed on 2026-12-05), GitHub signs the App's commits
 instead of a key of the record (sections 2 and 3), and the guard's `company_accounts` accepts bot logins (section 5).
+Amended by [ADR-628](628-github-identity-of-the-task-owner.md) (2026-12-04): "the person" whose own account writes is
+the task owner, not the person who gave the instruction; the co-author line still names the person who gave the
+instruction.
 
 - [KONZEPT](../KONZEPT.md): [A15](../KONZEPT.md#a-15), [Idee 37](../KONZEPT.md#k-idee-37), [E-05](../KONZEPT.md#e-05), [E-04](../KONZEPT.md#e-04), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
-- Summary: Which GitHub account writes: in a private organization every GitHub write uses the own connection of the person who gave the instruction, never a company or the operator's account; in a team organization an admin enables a company account per workgroup, tasks there may choose it (the workgroup may make it its default), and then the company account is author and committer, signs with its own key, opens the pull request and names the person as `Co-authored-by` when that person has an own GitHub account (without one the commit goes on without the trailer); the guard can require that trailer for listed company accounts
+- Summary: Which GitHub account writes: in a private organization every GitHub write uses the own connection of the task owner (ADR-628; before: of the person who gave the instruction), never a company or the operator's account; in a team organization an admin enables a company account per workgroup, tasks there may choose it (the workgroup may make it its default), and then the company account is author and committer, signs with its own key, opens the pull request and names the person as `Co-authored-by` when that person has an own GitHub account (without one the commit goes on without the trailer); the guard can require that trailer for listed company accounts
 
 Builds on [ADR-053](053-operator-github-account.md) (the operator's account), [ADR-070](070-personal-connections-follow-the-instruction.md)
 (a personal connection follows the person who gave the instruction) and [ADR-078](078-github-identities.md) (GitHub
@@ -33,14 +36,14 @@ What ADR-078 left open:
 
 ### 1. The private organization: always the person's own account
 In a private organization (the `private` flag of its verified genesis; the hub's `org.private`) every `github.*`
-write – commit, push, pull request, comment and every other type – acts with the own GitHub connection of the person
-who gave the instruction (the acting user of ADR-070). A company account, a default and the operator's account are
-never chosen there and never a fallback:
+write – commit, push, pull request, comment and every other type – acts with the own GitHub connection of the task
+owner (ADR-628; until then of the person who gave the instruction, the acting user of ADR-070). A company account, a
+default and the operator's account are never chosen there and never a fallback:
 - the runner's rule `identity.usable` answers nothing but `own` for a task of a private organization; the resolution
   of ADR-078 section 3 therefore skips every default and step 7, and an explicit choice of another record is
   `identity_forbidden`;
-- without the person's connection the operation waits for it (`github_not_connected`, held, E-05) – the existing card
-  asks exactly that person (ADR-070);
+- without the owner's connection the operation waits for it (`github_not_connected`, held, E-05) – the existing card
+  asks exactly the task owner (ADR-628);
 - the hub refuses a company record as task choice, workgroup or organization default and enablement in a private
   organization (`403 identity_forbidden`) and denies the registration of an operation that names a company record for
   a task of a private organization (H2a, `rights_denied`), so an older runner cannot act with one there either.

@@ -13,7 +13,9 @@
         "last_activity_at": "2026-11-21T12:00:00.000Z",
         "closed_at": null,
         "main_session_id": "01930031-0000-7000-8000-000000000031",
-        "title_event_id": null
+        "title_event_id": null,
+        "pr_links": 0,
+        "pr_open": 0
       },
       "attention": {
         "task_id": "01930011-0000-7000-8000-000000000011",
@@ -47,7 +49,9 @@
         "last_activity_at": "2026-11-21T12:00:00.000Z",
         "closed_at": null,
         "main_session_id": "01930032-0000-7000-8000-000000000032",
-        "title_event_id": null
+        "title_event_id": null,
+        "pr_links": 0,
+        "pr_open": 0
       },
       "attention": {
         "task_id": "01930012-0000-7000-8000-000000000012",
@@ -81,7 +85,9 @@
         "last_activity_at": "2026-11-21T12:00:00.000Z",
         "closed_at": null,
         "main_session_id": "01930033-0000-7000-8000-000000000033",
-        "title_event_id": null
+        "title_event_id": null,
+        "pr_links": 0,
+        "pr_open": 0
       },
       "attention": {
         "task_id": "01930013-0000-7000-8000-000000000013",
@@ -115,7 +121,9 @@
         "last_activity_at": "2026-11-21T12:00:00.000Z",
         "closed_at": null,
         "main_session_id": "01930034-0000-7000-8000-000000000034",
-        "title_event_id": null
+        "title_event_id": null,
+        "pr_links": 0,
+        "pr_open": 0
       },
       "attention": {
         "task_id": "01930014-0000-7000-8000-000000000014",
@@ -149,7 +157,9 @@
         "last_activity_at": "2026-11-21T12:00:00.000Z",
         "closed_at": null,
         "main_session_id": "01930035-0000-7000-8000-000000000035",
-        "title_event_id": null
+        "title_event_id": null,
+        "pr_links": 0,
+        "pr_open": 0
       },
       "attention": {
         "task_id": "01930015-0000-7000-8000-000000000015",
@@ -183,7 +193,9 @@
         "last_activity_at": "2026-11-21T12:00:00.000Z",
         "closed_at": null,
         "main_session_id": "01930036-0000-7000-8000-000000000036",
-        "title_event_id": null
+        "title_event_id": null,
+        "pr_links": 0,
+        "pr_open": 0
       },
       "attention": {
         "task_id": "01930016-0000-7000-8000-000000000016",
@@ -217,7 +229,9 @@
         "last_activity_at": "2026-11-21T12:00:00.000Z",
         "closed_at": null,
         "main_session_id": null,
-        "title_event_id": null
+        "title_event_id": null,
+        "pr_links": 0,
+        "pr_open": 0
       },
       "attention": {
         "task_id": "01930017-0000-7000-8000-000000000017",
@@ -251,7 +265,9 @@
         "last_activity_at": "2026-11-21T12:00:00.000Z",
         "closed_at": null,
         "main_session_id": "01930038-0000-7000-8000-000000000038",
-        "title_event_id": null
+        "title_event_id": null,
+        "pr_links": 0,
+        "pr_open": 0
       },
       "attention": {
         "task_id": "01930018-0000-7000-8000-000000000018",
@@ -290,7 +306,9 @@
           "device_id": "01930070-0000-7000-8000-000000000070",
           "vm_id": null
         },
-        "waiting_action": "automatic"
+        "waiting_action": "automatic",
+        "pr_links": 0,
+        "pr_open": 0
       },
       "attention": {
         "task_id": "01930019-0000-7000-8000-000000000019",
@@ -324,7 +342,9 @@
         "last_activity_at": "2026-11-21T12:00:00.000Z",
         "closed_at": null,
         "main_session_id": "01930040-0000-7000-8000-000000000040",
-        "title_event_id": null
+        "title_event_id": null,
+        "pr_links": 0,
+        "pr_open": 0
       },
       "attention": {
         "task_id": "01930020-0000-7000-8000-000000000020",
@@ -359,7 +379,9 @@
         "last_activity_at": "2026-11-21T12:00:00.000Z",
         "closed_at": "2026-11-21T12:00:00.000Z",
         "main_session_id": "01930041-0000-7000-8000-000000000041",
-        "title_event_id": null
+        "title_event_id": null,
+        "pr_links": 0,
+        "pr_open": 0
       },
       "attention": {
         "task_id": "01930021-0000-7000-8000-000000000021",
@@ -393,7 +415,9 @@
         "last_activity_at": "2026-11-21T12:00:00.000Z",
         "closed_at": null,
         "main_session_id": null,
-        "title_event_id": null
+        "title_event_id": null,
+        "pr_links": 0,
+        "pr_open": 0
       },
       "attention": {
         "task_id": "01930022-0000-7000-8000-000000000022",

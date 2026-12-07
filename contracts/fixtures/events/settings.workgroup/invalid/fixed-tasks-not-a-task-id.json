@@ -1,0 +1,8 @@
+{
+  "repositories": [],
+  "protected_branches": [],
+  "pr_draft_default": true,
+  "fixed_tasks": {
+    "example-org/example-repo": "ci-task"
+  }
+}
