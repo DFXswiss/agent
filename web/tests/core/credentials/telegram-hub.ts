@@ -1,0 +1,142 @@
+// The Telegram part of the hub in memory, behind the credential world's client: the `telegram_bot` record (`GET`, `PUT`
+// with `expected_version`, the stored ID and the plaintext `bot_id`, which another user's bot refuses with `409
+// id_conflict` `bot_in_use`; `DELETE`), `GET /v1/me/telegram` and `GET /v1/me/orchestrator`. Shared by the core and UI
+// tests of the section "Telegram". The token is obviously fake and matches the form only.
+import { b64uDecode } from '../../../src/core/encoding/b64u';
+import { parseJson } from '../../../src/core/encoding/json';
+import { openCredential } from '../../../src/core/crypto/credential';
+import type { Secret } from '../../../src/core/crypto/secret';
+import type { Sealed } from '../../../src/core/crypto/signed';
+import { HubError } from '../../../src/core/net/signedFetch';
+import type { Actor } from '../log/world';
+import { sealed } from '../github/identity-hub';
+import { credWorld, type CredWorld } from './world';
+
+export const TOKEN = '123456789:FAKE-test-token-not-real-000000000000';
+export const BOT_ID = 123456789;
+export const OTHER_TOKEN = '987654321:FAKE-test-token-not-real-111111111111';
+export const RECORD_ID = '0190f000-0000-7000-8000-0000000000c1';
+export const SESSION = '0190f000-0000-7000-8000-0000000000c2';
+export const ORCH_TASK = '0190f000-0000-7000-8000-0000000000c3';
+export const T0 = '2026-11-21T12:00:00.000Z';
+
+export const botBody = (extra: Record<string, unknown> = {}) => ({
+  token: TOKEN,
+  bot_id: BOT_ID,
+  bot_username: 'fake_test_bot',
+  accounts: [] as unknown[],
+  notice_confirmed_at: T0,
+  ...extra,
+});
+
+export const account = (userId: number, linkedAt = T0) => ({ user_id: userId, chat_id: userId, linked_at: linkedAt });
+
+interface Stored {
+  record: Sealed;
+  version: number;
+}
+
+/** The status of `GET /v1/me/orchestrator` for a phase and a session device (null: no session). */
+export function orchestrator(t: CredWorld, phase: string, device: string | null, session = true) {
+  return {
+    orchestrator: {
+      task_id: ORCH_TASK,
+      org_id: t.org,
+      wg_id: t.wg,
+      task_state: 'working',
+      created_at: T0,
+      session: session ? { session_id: SESSION, state: 'running', device_id: device } : null,
+      agent: null,
+      status: {
+        phase,
+        step: null,
+        since: T0,
+        reason: null,
+        until: null,
+        resumable: false,
+        prompt_waiting: false,
+      },
+    },
+  };
+}
+
+export class TelegramHub {
+  stored: Stored | null = null;
+  readonly puts: Record<string, unknown>[] = [];
+  /** Bot IDs of other users. */
+  readonly taken = new Set<number>();
+  failPut: HubError[] = [];
+  failGet: HubError | null = null;
+  failDelete: HubError | null = null;
+  deleted = 0;
+  status: unknown = { telegram: null };
+  hosted: unknown = { orchestrator: null };
+
+  constructor(readonly t: CredWorld) {
+    const path = '/v1/me/credentials/telegram_bot';
+    t.client.on(`GET ${path}`, () => {
+      if (this.failGet !== null) throw this.failGet;
+      if (this.stored === null) throw new HubError('not_found', 404);
+      return { record: this.stored.record };
+    });
+    t.client.on(`PUT ${path}`, (body) => this.put(body as Record<string, unknown>));
+    t.client.on(`DELETE ${path}`, () => {
+      if (this.failDelete !== null) throw this.failDelete;
+      if (this.stored === null) throw new HubError('not_found', 404);
+      this.stored = null;
+      this.deleted += 1;
+      return {};
+    });
+    t.client.on('GET /v1/me/telegram', () => {
+      if (this.status instanceof HubError) throw this.status;
+      return this.status;
+    });
+    t.client.on('GET /v1/me/orchestrator', () => {
+      if (this.hosted instanceof HubError) throw this.hosted;
+      return this.hosted;
+    });
+  }
+
+  put(body: Record<string, unknown>) {
+    this.puts.push(body);
+    const failure = this.failPut.shift();
+    if (failure !== undefined) throw failure;
+    const record = body.record as Sealed;
+    const header = record.header as Record<string, unknown>;
+    if (header.epoch !== 1) throw new HubError('epoch_stale', 400);
+    if ((this.stored?.version ?? 0) !== body.expected_version) throw new HubError('version_conflict', 409);
+    if (this.stored !== null && (this.stored.record.header as Record<string, unknown>).id !== header.id)
+      throw new HubError('request_invalid', 400);
+    if (!Number.isSafeInteger(body.bot_id)) throw new HubError('params_invalid', 400);
+    if (this.taken.has(body.bot_id as number)) throw new HubError('id_conflict', 409, { reason: 'bot_in_use' });
+    this.stored = { record, version: header.version as number };
+    return { version: header.version };
+  }
+
+  /** Stores a record straight away (as the runner or another browser would write it). */
+  async seed(
+    content: unknown,
+    extra: { author?: Actor; key?: Secret; epoch?: number; version?: number; owner?: string } = {},
+  ): Promise<Sealed> {
+    const options: Parameters<typeof sealed>[1] = { id: RECORD_ID, kind: 'telegram_bot', body: content };
+    if (extra.author !== undefined) options.author = extra.author;
+    if (extra.key !== undefined) options.key = extra.key;
+    if (extra.epoch !== undefined) options.epoch = extra.epoch;
+    if (extra.version !== undefined) options.version = extra.version;
+    if (extra.owner !== undefined) options.owner = extra.owner;
+    const record = await sealed(this.t, options);
+    this.stored = { record, version: extra.version ?? 1 };
+    return record;
+  }
+
+  /** The stored body, opened with the user's CK (signed by the user). */
+  async opened(): Promise<Record<string, unknown>> {
+    const key = b64uDecode(this.t.me.identity.public().sig);
+    return parseJson(await openCredential(this.t.credKey, this.stored!.record, key)) as Record<string, unknown>;
+  }
+}
+
+export async function telegramWorld() {
+  const t = await credWorld();
+  return { t, hub: new TelegramHub(t) };
+}

@@ -48,6 +48,7 @@
   "chat.usage": "Usage",
   "chat.author.you": "You",
   "chat.author.unknown": "Member",
+  "chat.via.telegram": "via Telegram",
   "triggered-by": "Triggered by {name}",
   "triggered-by.you": "Triggered by you",
   "chat.subagent": "Subagent {path}",

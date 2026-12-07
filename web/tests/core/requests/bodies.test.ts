@@ -236,6 +236,28 @@ describe('mac.restore (ADR-325)', () => {
   });
 });
 
+describe('telegram.link', () => {
+  const HASH = 'q'.repeat(42) + 'A';
+
+  it('carries the hash of the link code only, never as a follow-up', () => {
+    expect(isRequestKind('telegram.link')).toBe(true);
+    expect(validRequestBody('telegram.link', { code_hash: HASH }, false)).toBe(true);
+    expect(validRequestBody('telegram.link', { code_hash: HASH }, true)).toBe(false);
+    expect(validRequestBody('telegram.link', { code_hash: 'q'.repeat(42) + 'B' }, false)).toBe(false);
+    expect(validRequestBody('telegram.link', { code_hash: 'ABCD2345' }, false)).toBe(false);
+    expect(validRequestBody('telegram.link', { code_hash: HASH, code: 'ABCD2345' }, false)).toBe(false);
+    expect(validRequestBody('telegram.link', {}, false)).toBe(false);
+  });
+
+  it('is answered done or failed', () => {
+    expect(checkResponseBody('telegram.link', { step: 'done' })).toEqual({ step: 'done' });
+    expect(checkResponseBody('telegram.link', { step: 'done', valid: true })).toBeNull();
+    expect(checkResponseBody('telegram.link', { step: 'progress', stage: 'verified' })).toBeNull();
+    expect(checkResponseBody('telegram.link', { step: 'failed', code: 'code_invalid' })).not.toBeNull();
+    expect(checkResponseBody('telegram.link', { step: 'failed', code: 'timeout' })).not.toBeNull();
+  });
+});
+
 describe('process.profile and terminal.attach (ADR-544)', () => {
   it('are never sent by the browser, which reads only their failure', () => {
     for (const kind of ['process.profile', 'terminal.attach'] as const) {

@@ -32,6 +32,9 @@ function useDetail(): (summary: Summary) => string | null {
         return t('credentials.list.rules', { characters: summary.characters });
       case 'kas':
         return t('credentials.list.kas', { login: summary.login });
+      default:
+        // the Telegram bot shows nothing here: its one place is the section "Telegram" (rule E-61)
+        return null;
     }
   };
 }

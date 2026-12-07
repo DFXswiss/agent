@@ -13,8 +13,9 @@
 // section 12.2), and no such request is sent before it registered. Without a registration every body of the kind is
 // refused.
 //
-// Used by WEB-09 (`github.connect`), WEB-10 (`claude.login`, `credential.check`, `mailbox.check`) and KOR-48
-// (`github.pull_status`, `core/pulls/status.ts`).
+// Used by WEB-09 (`github.connect`), WEB-10 (`claude.login`, `credential.check`, `mailbox.check`), KOR-48
+// (`github.pull_status`, `core/pulls/status.ts`) and the Telegram link (`telegram.link {code_hash}`, answered `done`
+// or failed, `core/credentials/telegram.ts`).
 import { isUuid7 } from '../encoding/ids';
 import type { PullState } from '../pulls/checks';
 import { isRecord } from '../registry';
@@ -29,6 +30,7 @@ export const REQUEST_KINDS = [
   'mac.restore',
   'process.profile',
   'terminal.attach',
+  'telegram.link',
 ] as const;
 export type RequestKind = (typeof REQUEST_KINDS)[number];
 
@@ -277,6 +279,9 @@ export function validRequestBody(kind: RequestKind, body: unknown, followUp: boo
         (body.email === undefined || (body.mode === 'automatic' && matches(body.email, EMAIL_RE, 254))) &&
         (body.account === undefined || (body.mode === 'automatic' && isAccount(body.account)))
       );
+    case 'telegram.link':
+      // the hash of the link code the user sends to the bot (`core/credentials/telegram.ts`)
+      return !followUp && keysAre(body, ['code_hash']) && matches(body.code_hash, B64U_32_RE);
     case 'vnc.open':
     case 'mac.restore':
     case 'process.profile':
@@ -388,6 +393,9 @@ export function checkResponseBody(kind: RequestKind, body: unknown): ResponseBod
         return body.step === 'done' && keysAre(body, ['step', 'valid']) && typeof body.valid === 'boolean';
       case 'github.pull_status':
         return registered.get(kind)?.response(body) ?? false;
+      case 'telegram.link':
+        // the account is linked; the record's next version names it (the runner wrote it)
+        return body.step === 'done' && keysAre(body, ['step']);
       case 'vnc.open':
       case 'mac.restore':
       case 'process.profile':

@@ -48,6 +48,10 @@ const VIEWS: Readonly<Record<string, string>> = {
   AddSeveral: 'src/ui/subscriptions/SubscriptionManager.tsx',
   SubscriptionRequests: 'src/ui/screens/home/HomeScreen.tsx',
   PeopleView: 'src/ui/screens/home/HomeScreen.tsx',
+  // the user's Telegram bot (its state, the linked accounts, the link and the notice): the section "Telegram" on
+  // "Connections" only; the chat shows at most the mark "via Telegram" of a prompt, no view of the bot
+  TelegramView: 'src/ui/settings/sections/telegram/index.tsx',
+  TelegramLink: 'src/ui/settings/sections/telegram/TelegramView.tsx',
 };
 
 /** View components rendered by several modules, with why that is one place. */
@@ -202,6 +206,8 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/subscriptions/ProviderList.tsx',
   ],
   '/settings/connections': ['src/ui/screens/home/Actions.tsx'],
+  // the hosted orchestrator's page: the bottom bar, and the link of the section "Telegram" when linking needs it
+  '/orchestrator': ['src/ui/responsive/BottomNav.tsx', 'src/ui/settings/sections/telegram/TelegramLink.tsx'],
   '/o/:org/billing': ['src/ui/shell/header/billing.tsx', 'src/ui/subscriptions/UsageOverview.tsx'],
   '?tab=pulls': ['src/ui/screens/home/PullLine.tsx', 'src/ui/task-tabs/details/DetailsTab.tsx'],
   '?tab=charges': ['src/ui/task-tabs/details/DetailsTab.tsx'],

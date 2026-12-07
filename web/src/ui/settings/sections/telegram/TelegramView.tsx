@@ -1,0 +1,394 @@
+// Settings section "Telegram": the user's own Telegram bot for the hosted orchestrator, the one place of it (rule E-61).
+// - Without a bot: the notice that Telegram bot chats are not end-to-end encrypted, which the user confirms first, then
+//   the token (a password field; its text lives only in this form until the sealing call and is cleared after it) and
+//   the optional username for the deep link. `bot_in_use` (another account's bot) has its own sentence.
+// - With a bot: its ID and username, the confirmed notice, the state the hub reports (`GET /v1/me/telegram`, shown as it
+//   is), the linked Telegram accounts (user ID and link time; each removable), "Link a Telegram account"
+//   (`TelegramLink`) and "Disconnect the bot" with one confirmation.
+// The record is opened and sealed in the browser under the user's `CK` (`core/credentials/telegram`); the token never
+// reaches this view from the record.
+import { useCallback, useEffect, useState } from 'react';
+import '../../../../core/i18n/lazy/telegram-bot';
+import { MAX_ACCOUNTS } from '../../../../core/credentials/telegram-body';
+import {
+  connectTelegram,
+  disconnectTelegram,
+  loadTelegramStatus,
+  parseToken,
+  parseUsername,
+  readTelegram,
+  removeAccount,
+  type TelegramRecord,
+  type TelegramStatus,
+} from '../../../../core/credentials/telegram';
+import { formatEventTime } from '../../../../core/i18n';
+import { requestErrorCode } from '../../../../core/requests/client';
+import { useNow } from '../../../countdown/useNow';
+import { useI18n } from '../../../i18n';
+import { useAppEnv } from '../../../shell/context';
+import { BUTTON, PRIMARY } from '../credentials/DevicePicker';
+import { useReason } from '../github/reason';
+import { TelegramLink } from './TelegramLink';
+
+type Status =
+  | { readonly kind: 'ready'; readonly value: TelegramStatus | null }
+  | { readonly kind: 'error'; readonly code: string };
+
+interface Ready {
+  readonly kind: 'ready';
+  readonly record: TelegramRecord;
+  readonly status: Status;
+}
+
+type State =
+  // the shown bot stays while it is read again, so an open link flow and its outcome stay visible
+  | { readonly kind: 'loading'; readonly previous: Ready | null }
+  | Ready
+  | { readonly kind: 'error'; readonly code: string };
+
+function useTime(): (ms: number) => string {
+  const { locale } = useI18n();
+  const now = useNow(false);
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return (ms) => formatEventTime(ms, { locale, timeZone, now });
+}
+
+/** The notice, its confirmation and the token form (module comment). */
+function ConnectForm({ onConnected }: { readonly onConnected: () => void }) {
+  const { app } = useAppEnv();
+  const { t } = useI18n();
+  const reason = useReason();
+  const [understood, setUnderstood] = useState(false);
+  const [confirmedAt, setConfirmedAt] = useState<number | null>(null);
+  const [token, setToken] = useState('');
+  const [username, setUsername] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  if (confirmedAt === null)
+    return (
+      <div className="flex flex-col gap-2 rounded border border-amber-400 bg-amber-50 p-3" data-testid="telegram.notice">
+        <p className="font-medium">{t('telegram-bot.notice.title')}</p>
+        <p>{t('telegram-bot.notice.body')}</p>
+        <label className="flex items-start gap-2">
+          <input
+            type="checkbox"
+            checked={understood}
+            onChange={(event) => setUnderstood(event.target.checked)}
+            data-testid="telegram.notice.confirm"
+          />
+          <span>{t('telegram-bot.notice.confirm')}</span>
+        </label>
+        <button
+          type="button"
+          className={PRIMARY}
+          disabled={!understood}
+          onClick={() => setConfirmedAt(app.tasks.now())}
+          data-testid="telegram.notice.continue"
+        >
+          {t('telegram-bot.notice.continue')}
+        </button>
+      </div>
+    );
+  const tokenOk = parseToken(token) !== null;
+  const usernameOk = parseUsername(username) !== false;
+  const submit = async () => {
+    setBusy(true);
+    setFailure(null);
+    try {
+      await connectTelegram(app.tasks, { token, username, noticeConfirmedAt: confirmedAt });
+      onConnected();
+    } catch (error) {
+      setFailure(requestErrorCode(error));
+    } finally {
+      // the token stays in this form only until the sealing call
+      setToken('');
+      setBusy(false);
+    }
+  };
+  return (
+    <form
+      className="flex flex-col gap-2"
+      data-testid="telegram.form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void submit();
+      }}
+    >
+      <label className="flex flex-col gap-1">
+        <span>{t('telegram-bot.token.label')}</span>
+        <input
+          type="password"
+          autoComplete="off"
+          className="min-h-11 rounded border border-gray-400 px-2"
+          value={token}
+          onChange={(event) => setToken(event.target.value)}
+          data-testid="telegram.token"
+        />
+      </label>
+      {token !== '' && !tokenOk && (
+        <p role="alert" className="text-sm text-red-800" data-testid="telegram.token.invalid">
+          {t('telegram-bot.token.invalid')}
+        </p>
+      )}
+      <label className="flex flex-col gap-1">
+        <span>{t('telegram-bot.username.label')}</span>
+        <input
+          type="text"
+          autoComplete="off"
+          className="min-h-11 rounded border border-gray-400 px-2"
+          value={username}
+          onChange={(event) => setUsername(event.target.value)}
+          data-testid="telegram.username"
+        />
+      </label>
+      {!usernameOk && (
+        <p role="alert" className="text-sm text-red-800" data-testid="telegram.username.invalid">
+          {t('telegram-bot.username.invalid')}
+        </p>
+      )}
+      {failure !== null && (
+        <p role="alert" data-testid="telegram.connect.failed" data-code={failure}>
+          {failure === 'bot_in_use'
+            ? t('telegram-bot.bot-in-use')
+            : t('telegram-bot.connect-failed', { reason: reason(failure) })}
+        </p>
+      )}
+      {busy && <p data-testid="telegram.connecting">{t('telegram-bot.connecting')}</p>}
+      <button type="submit" className={PRIMARY} disabled={busy || !tokenOk || !usernameOk} data-testid="telegram.connect">
+        {t('telegram-bot.connect')}
+      </button>
+    </form>
+  );
+}
+
+function StatusLine({ status }: { readonly status: Status }) {
+  const { t } = useI18n();
+  const reason = useReason();
+  const time = useTime();
+  if (status.kind === 'error')
+    return (
+      <p role="alert" data-testid="telegram.status.failed" data-code={status.code}>
+        {t('telegram-bot.status.failed', { reason: reason(status.code) })}
+      </p>
+    );
+  const value = status.value;
+  if (value === null) return <p data-testid="telegram.status.none">{t('telegram-bot.status.none')}</p>;
+  return (
+    <div className="flex flex-col gap-1" data-testid="telegram.status" data-state={value.state}>
+      <p data-testid="telegram.status.state">{t(`telegram-bot.status.${value.state}`)}</p>
+      {value.stateAt !== null && (
+        <p className="text-sm text-gray-600" data-testid="telegram.status.since">
+          {t('telegram-bot.status.since', { time: time(value.stateAt) })}
+        </p>
+      )}
+      <p className="text-sm" data-testid="telegram.status.refused">
+        {t('telegram-bot.status.refused', { count: value.refused })}
+      </p>
+      <p className="text-sm" data-testid="telegram.status.blocked">
+        {t('telegram-bot.status.blocked', { count: value.blocked })}
+      </p>
+    </div>
+  );
+}
+
+function Accounts({
+  record,
+  onChanged,
+}: {
+  readonly record: Extract<TelegramRecord, { status: 'verified' }>;
+  readonly onChanged: () => void;
+}) {
+  const { app } = useAppEnv();
+  const { t } = useI18n();
+  const reason = useReason();
+  const time = useTime();
+  const [linking, setLinking] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const remove = async (userId: number) => {
+    setFailure(null);
+    try {
+      await removeAccount(app.tasks, userId);
+      onChanged();
+    } catch (error) {
+      setFailure(requestErrorCode(error));
+    }
+  };
+  const full = record.accounts.length >= MAX_ACCOUNTS;
+  return (
+    <div className="flex flex-col gap-2" data-testid="telegram.accounts">
+      <p className="font-medium">{t('telegram-bot.accounts.title')}</p>
+      {record.accounts.length === 0 ? (
+        <p data-testid="telegram.accounts.empty">{t('telegram-bot.accounts.empty')}</p>
+      ) : (
+        <ul className="flex flex-col divide-y divide-gray-200">
+          {record.accounts.map((item) => (
+            <li
+              key={item.userId}
+              className="flex flex-wrap items-center gap-3 py-2"
+              data-testid={`telegram.account.${item.userId}`}
+            >
+              <div className="flex min-w-0 flex-1 flex-col">
+                <span>{t('telegram-bot.accounts.item', { id: String(item.userId) })}</span>
+                <span className="text-sm text-gray-600">
+                  {t('telegram-bot.accounts.linked', { time: time(item.linkedAt) })}
+                </span>
+              </div>
+              <button
+                type="button"
+                className={BUTTON}
+                onClick={() => void remove(item.userId)}
+                data-testid={`telegram.account.${item.userId}.remove`}
+              >
+                {t('telegram-bot.accounts.remove')}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {failure !== null && (
+        <p role="alert" data-testid="telegram.accounts.failed" data-code={failure}>
+          {t('telegram-bot.accounts.remove-failed', { reason: reason(failure) })}
+        </p>
+      )}
+      {linking ? (
+        <TelegramLink username={record.botUsername} onLinked={onChanged} onClose={() => setLinking(false)} />
+      ) : full ? (
+        <p data-testid="telegram.accounts.full">{t('telegram-bot.accounts.full', { count: MAX_ACCOUNTS })}</p>
+      ) : (
+        <button type="button" className={PRIMARY} onClick={() => setLinking(true)} data-testid="telegram.link">
+          {t('telegram-bot.link.start')}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function Disconnect({ onDone }: { readonly onDone: () => void }) {
+  const { app } = useAppEnv();
+  const { t } = useI18n();
+  const reason = useReason();
+  const [asking, setAsking] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const confirm = async () => {
+    setFailure(null);
+    try {
+      await disconnectTelegram(app.tasks);
+      onDone();
+    } catch (error) {
+      setFailure(requestErrorCode(error));
+    }
+  };
+  if (!asking)
+    return (
+      <button type="button" className={BUTTON} onClick={() => setAsking(true)} data-testid="telegram.disconnect">
+        {t('telegram-bot.disconnect')}
+      </button>
+    );
+  return (
+    <div className="flex flex-col gap-2" role="alertdialog" data-testid="telegram.disconnect.confirm">
+      <p>{t('telegram-bot.disconnect.confirm')}</p>
+      {failure !== null && (
+        <p role="alert" data-testid="telegram.disconnect.failed" data-code={failure}>
+          {t('telegram-bot.disconnect.failed', { reason: reason(failure) })}
+        </p>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className={PRIMARY} onClick={() => void confirm()} data-testid="telegram.disconnect.yes">
+          {t('telegram-bot.disconnect.yes')}
+        </button>
+        <button type="button" className={BUTTON} onClick={() => setAsking(false)} data-testid="telegram.disconnect.no">
+          {t('telegram-bot.disconnect.no')}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function TelegramView() {
+  const { app } = useAppEnv();
+  const { t } = useI18n();
+  const reason = useReason();
+  const time = useTime();
+  const [state, setState] = useState<State>({ kind: 'loading', previous: null });
+  const reload = useCallback(
+    () => setState((current) => ({ kind: 'loading', previous: current.kind === 'ready' ? current : null })),
+    [],
+  );
+  useEffect(() => {
+    if (state.kind !== 'loading') return;
+    let live = true;
+    const load = async (): Promise<Ready> => {
+      const record = await readTelegram(app.tasks);
+      if (record.status === 'none') return { kind: 'ready', record, status: { kind: 'ready', value: null } };
+      let status: Status;
+      try {
+        status = { kind: 'ready', value: await loadTelegramStatus(app.tasks) };
+      } catch (error) {
+        status = { kind: 'error', code: requestErrorCode(error) };
+      }
+      return { kind: 'ready', record, status };
+    };
+    load().then(
+      (next) => live && setState(next),
+      (error: unknown) => live && setState({ kind: 'error', code: requestErrorCode(error) }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [app, state]);
+  const shown = state.kind === 'ready' ? state : state.kind === 'loading' ? state.previous : null;
+  const record: TelegramRecord | null = shown?.record ?? null;
+  const status: Status | null = shown?.status ?? null;
+  return (
+    <section className="flex flex-col gap-3" data-testid="telegram.section">
+      <p className="text-sm text-gray-600">{t('telegram-bot.intro')}</p>
+      {state.kind === 'loading' && state.previous === null && (
+        <p aria-live="polite" data-testid="telegram.reading">
+          {t('telegram-bot.loading')}
+        </p>
+      )}
+      {state.kind === 'error' && (
+        <>
+          <p role="alert" data-testid="telegram.failed" data-code={state.code}>
+            {t('telegram-bot.load-failed', { reason: reason(state.code) })}
+          </p>
+          <button type="button" className={BUTTON} onClick={reload} data-testid="telegram.retry">
+            {t('telegram-bot.retry')}
+          </button>
+        </>
+      )}
+      {record?.status === 'none' && <ConnectForm onConnected={reload} />}
+      {record?.status === 'unverifiable' && status !== null && (
+        <>
+          <p role="alert" className="text-red-800" data-testid="telegram.unverifiable" data-code={record.code}>
+            {t('telegram-bot.unverifiable', { code: record.code })}
+          </p>
+          <StatusLine status={status} />
+          <ConnectForm onConnected={reload} />
+          <Disconnect onDone={reload} />
+        </>
+      )}
+      {record?.status === 'verified' && status !== null && (
+        <>
+          <div className="flex flex-col" data-testid="telegram.bot" data-bot={record.botId}>
+            <span className="font-medium">{t('telegram-bot.bot.id', { id: String(record.botId) })}</span>
+            {record.botUsername !== null && (
+              <span data-testid="telegram.bot.username">
+                {t('telegram-bot.bot.username', { name: record.botUsername })}
+              </span>
+            )}
+            <span className="text-sm text-gray-600" data-testid="telegram.bot.notice">
+              {t('telegram-bot.bot.notice', { time: time(record.noticeConfirmedAt) })}
+            </span>
+          </div>
+          <p className="font-medium">{t('telegram-bot.status.title')}</p>
+          <StatusLine status={status} />
+          <Accounts record={record} onChanged={reload} />
+          <Disconnect onDone={reload} />
+        </>
+      )}
+    </section>
+  );
+}
+
+export default TelegramView;

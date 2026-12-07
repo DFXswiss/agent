@@ -1,0 +1,384 @@
+// The settings section "Telegram" in jsdom: the notice on end-to-end encryption confirmed before the token form, an
+// invalid token and username refused, connecting (the token never in the DOM afterwards), another account's bot
+// (`bot_in_use`), the link of a Telegram account (done, expired, too many wrong codes, other failures, no hosted
+// orchestrator, no username, a refused start), removing a linked account, disconnecting, every state of the bot the hub
+// reports, a record that does not open, and a failed load in German.
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import { bodyJson } from '../../src/core/encoding/json';
+import { sealResponse } from '../../src/core/crypto/request';
+import { HubError } from '../../src/core/net/signedFetch';
+import { noteResponse } from '../../src/core/store/slices/requests';
+import { section } from '../../src/ui/settings/sections/telegram';
+import { TelegramView } from '../../src/ui/settings/sections/telegram/TelegramView';
+import type { CredWorld } from '../core/credentials/world';
+import {
+  account,
+  BOT_ID,
+  botBody,
+  orchestrator,
+  type TelegramHub,
+  telegramWorld,
+  TOKEN,
+} from '../core/credentials/telegram-hub';
+import { mount } from './chat-world';
+
+const SECRET = TOKEN.split(':')[1]!;
+
+interface Sent {
+  id: string;
+  posted: unknown;
+  bodies: { body: unknown; final: boolean }[];
+  tick: number;
+  state: string;
+}
+
+/** The device side of device requests: answers are sealed by `t.device` and read by the browser on a frame. */
+function device(t: CredWorld) {
+  const sent: Sent[] = [];
+  const state = { refuse: null as HubError | null };
+  t.client.on('POST /v1/device-requests', (posted) => {
+    if (state.refuse !== null) throw state.refuse;
+    const header = (posted as { envelope: { header: { id: string; kind: string } } }).envelope.header;
+    const request: Sent = { id: header.id, posted, bodies: [], tick: 0, state: 'delivered' };
+    sent.push(request);
+    t.client.on(`GET /v1/device-requests/${header.id}`, async () => {
+      const responses = [];
+      for (const [index, item] of request.bodies.entries()) {
+        const response = {
+          v: 1,
+          id: `0190f000-0000-7000-8000-0000000${String(sent.indexOf(request)).padStart(2, '0')}${index}f0`,
+          user: t.me.id,
+          device: t.device.id,
+          kind: header.kind,
+          in_reply_to: request.id,
+          seq: index + 1,
+          final: item.final,
+          ts: '2026-11-21T12:00:01.000Z',
+          enc_alg: 'HPKE-X25519-A256GCM',
+        };
+        const envelope = await sealResponse(
+          response,
+          t.me.identity.kemPublic(),
+          bodyJson(item.body),
+          t.device.identity.sig.privateKey,
+        );
+        responses.push({ seq: index + 1, envelope, created_at: response.ts });
+      }
+      return {
+        request_id: request.id,
+        kind: header.kind,
+        device_id: t.device.id,
+        state: request.state,
+        created_at: '2026-11-21T12:00:00.000Z',
+        expires_at: '2026-11-21T12:10:00.000Z',
+        responses,
+      };
+    });
+    return { request_id: header.id, state: 'pending' };
+  });
+  const tick = async (index: number) => {
+    const request = sent[index]!;
+    request.tick += 1;
+    await act(async () => noteResponse(t.store, request.id, request.tick));
+  };
+  const respond = async (index: number, answer: unknown) => {
+    sent[index]!.bodies.push({ body: answer, final: true });
+    await tick(index);
+  };
+  const expire = async (index: number) => {
+    sent[index]!.state = 'expired';
+    await tick(index);
+  };
+  return { sent, respond, expire, state };
+}
+
+async function page(
+  options: { seed?: (hub: TelegramHub, t: CredWorld) => Promise<void> | void; locale?: 'en' | 'de' } = {},
+) {
+  const { t, hub } = await telegramWorld();
+  await options.seed?.(hub, t);
+  const d = device(t);
+  mount(t, [{ path: '/s', element: <TelegramView /> }], '/s', options.locale);
+  return { t, hub, d };
+}
+
+const noToken = () => expect(document.body.innerHTML).not.toContain(SECRET);
+
+async function confirmNotice() {
+  const notice = await screen.findByTestId('telegram.notice');
+  expect(screen.queryByTestId('telegram.token')).toBeNull();
+  const go = within(notice).getByTestId('telegram.notice.continue');
+  expect(go).toBeDisabled();
+  fireEvent.click(within(notice).getByTestId('telegram.notice.confirm'));
+  expect(go).toBeEnabled();
+  fireEvent.click(go);
+}
+
+const linked = (hub: TelegramHub, t: CredWorld) => hub.seed(botBody(), { author: t.device });
+
+describe('TelegramView', () => {
+  it('is the settings section "Telegram" on the page "Connections"', () => {
+    expect(section).toMatchObject({ id: 'telegram', page: 'connections', order: 64, titleKey: 'telegram.title' });
+  });
+
+  it('asks for the confirmation of the notice before the token and connects the bot', async () => {
+    const { t, hub } = await page();
+    expect(screen.getByTestId('telegram.reading')).toBeVisible();
+    const notice = await screen.findByTestId('telegram.notice');
+    expect(notice).toHaveTextContent('Telegram bot chats are not end-to-end encrypted.');
+    expect(notice).toHaveTextContent('The end-to-end protection of this platform ends at Telegram.');
+    await confirmNotice();
+    const token = screen.getByTestId('telegram.token');
+    expect(token).toHaveAttribute('type', 'password');
+    expect(screen.getByTestId('telegram.connect')).toBeDisabled();
+    fireEvent.change(token, { target: { value: TOKEN } });
+    fireEvent.change(screen.getByTestId('telegram.username'), { target: { value: '@fake_test_bot' } });
+    expect(screen.getByTestId('telegram.connect')).toBeEnabled();
+    fireEvent.click(screen.getByTestId('telegram.connect'));
+    const bot = await screen.findByTestId('telegram.bot');
+    expect(bot).toHaveAttribute('data-bot', String(BOT_ID));
+    expect(within(bot).getByTestId('telegram.bot.username')).toHaveTextContent('@fake_test_bot');
+    expect(within(bot).getByTestId('telegram.bot.notice')).toHaveTextContent('Notice on end-to-end encryption confirmed');
+    expect(hub.puts[0]).toMatchObject({ expected_version: 0, bot_id: BOT_ID });
+    expect(await hub.opened()).toMatchObject({
+      token: TOKEN,
+      bot_username: 'fake_test_bot',
+      accounts: [],
+      notice_confirmed_at: new Date(t.context.now()).toISOString(),
+    });
+    expect(screen.getByTestId('telegram.status.none')).toBeVisible();
+    expect(screen.getByTestId('telegram.accounts.empty')).toBeVisible();
+    noToken();
+  });
+
+  it('refuses an invalid token and username, names the bot of another account and clears the token', async () => {
+    const { hub } = await page();
+    await confirmNotice();
+    const token = screen.getByTestId('telegram.token');
+    fireEvent.change(token, { target: { value: '12345:short' } });
+    expect(screen.getByTestId('telegram.token.invalid')).toBeVisible();
+    expect(screen.getByTestId('telegram.connect')).toBeDisabled();
+    fireEvent.change(token, { target: { value: TOKEN } });
+    expect(screen.queryByTestId('telegram.token.invalid')).toBeNull();
+    fireEvent.change(screen.getByTestId('telegram.username'), { target: { value: 'a b' } });
+    expect(screen.getByTestId('telegram.username.invalid')).toBeVisible();
+    expect(screen.getByTestId('telegram.connect')).toBeDisabled();
+    fireEvent.change(screen.getByTestId('telegram.username'), { target: { value: '' } });
+    hub.taken.add(BOT_ID);
+    fireEvent.click(screen.getByTestId('telegram.connect'));
+    const failed = await screen.findByTestId('telegram.connect.failed');
+    expect(failed).toHaveAttribute('data-code', 'bot_in_use');
+    expect(failed).toHaveTextContent('This bot is already connected to another account.');
+    expect(screen.getByTestId('telegram.token')).toHaveValue('');
+    noToken();
+    hub.taken.clear();
+    hub.failPut = [new HubError('forbidden', 403)];
+    fireEvent.change(screen.getByTestId('telegram.token'), { target: { value: TOKEN } });
+    fireEvent.submit(screen.getByTestId('telegram.form'));
+    await waitFor(() => expect(screen.getByTestId('telegram.connect.failed')).toHaveAttribute('data-code', 'forbidden'));
+    expect(screen.getByTestId('telegram.connect.failed')).toHaveTextContent('The bot could not be connected:');
+    expect(hub.stored).toBeNull();
+  });
+
+  it('links a Telegram account through the device of the orchestrator and shows it from the record', async () => {
+    const { t, hub, d } = await page({
+      seed: async (h, w) => {
+        await linked(h, w);
+        h.hosted = orchestrator(w, 'running', w.device.id);
+      },
+    });
+    fireEvent.click(await screen.findByTestId('telegram.link'));
+    const flow = await screen.findByTestId('tglink');
+    const code = (await within(flow).findByTestId('tglink.code')).textContent!.split('/start ')[1]!;
+    expect(code).toMatch(/^[0-9A-HJKMNP-TV-Z]{8}$/);
+    expect(within(flow).getByTestId('tglink.deep')).toHaveAttribute('href', `https://t.me/fake_test_bot?start=${code}`);
+    expect(within(flow).getByTestId('tglink.expires')).toHaveTextContent('The code is valid until');
+    expect(await within(flow).findByTestId('tglink.waiting')).toHaveTextContent('Waiting for the bot');
+    expect(d.sent[0]!.posted).toMatchObject({ envelope: { header: { kind: 'telegram.link', device: t.device.id } } });
+    expect(JSON.stringify(d.sent[0]!.posted)).not.toContain(code);
+    // the runner writes the record's next version with the account and answers the request
+    await hub.seed(botBody({ accounts: [account(42)] }), { author: t.device, version: 2 });
+    await d.respond(0, { step: 'done' });
+    expect(await within(flow).findByTestId('tglink.done')).toHaveTextContent('The Telegram account is linked.');
+    expect(await screen.findByTestId('telegram.account.42')).toHaveTextContent('Telegram user 42');
+    fireEvent.click(within(screen.getByTestId('tglink')).getByTestId('tglink.close'));
+    expect(screen.queryByTestId('tglink')).toBeNull();
+  });
+
+  it('says when the code expired, when wrong codes ended the link and any other failure', async () => {
+    const { hub, d } = await page({
+      seed: async (h, w) => {
+        await linked(h, w);
+        h.hosted = orchestrator(w, 'paused', w.device.id);
+      },
+    });
+    const run = async (index: number, end: () => Promise<void>) => {
+      fireEvent.click(await screen.findByTestId('telegram.link'));
+      await screen.findByTestId('tglink.waiting');
+      await end();
+      const failed = await screen.findByTestId('tglink.failed');
+      const shown = [failed.getAttribute('data-code'), failed.textContent];
+      fireEvent.click(screen.getByTestId('tglink.close'));
+      expect(d.sent).toHaveLength(index + 1);
+      return shown;
+    };
+    expect(await run(0, () => d.expire(0))).toEqual([
+      'timeout',
+      'The code expired before the bot received it. Start a new link.',
+    ]);
+    expect(await run(1, () => d.respond(1, { step: 'failed', code: 'code_invalid' }))).toEqual([
+      'code_invalid',
+      'The bot received wrong codes too often. Start a new link.',
+    ]);
+    const [code, text] = await run(2, () => d.respond(2, { step: 'failed', code: 'busy' }));
+    expect(code).toBe('busy');
+    expect(text).toContain('The account could not be linked:');
+    expect(hub.puts).toEqual([]);
+  });
+
+  it('points to the page "Orchestrator" without a hosted orchestrator and reports a refused start', async () => {
+    const { hub, d } = await page({ seed: (h, w) => linked(h, w) });
+    fireEvent.click(await screen.findByTestId('telegram.link'));
+    expect(await screen.findByTestId('tglink.missing')).toHaveTextContent('Linking needs your hosted orchestrator');
+    expect(screen.getByTestId('tglink.orchestrator')).toHaveAttribute('href', '/orchestrator');
+    expect(d.sent).toEqual([]);
+    fireEvent.click(screen.getByTestId('tglink.close'));
+    hub.hosted = new HubError('unavailable', 503);
+    fireEvent.click(screen.getByTestId('telegram.link'));
+    expect(await screen.findByTestId('tglink.failed')).toHaveAttribute('data-code', 'unavailable');
+    fireEvent.click(screen.getByTestId('tglink.close'));
+    hub.hosted = orchestrator(hub.t, 'running', hub.t.device.id);
+    d.state.refuse = new HubError('rate_limited', 429);
+    fireEvent.click(screen.getByTestId('telegram.link'));
+    expect(await screen.findByTestId('tglink.failed')).toHaveAttribute('data-code', 'rate_limited');
+    expect(screen.queryByTestId('tglink.code')).toBeNull();
+  });
+
+  it('asks to send the code by hand when the bot has no username', async () => {
+    await page({
+      seed: async (h, w) => {
+        await h.seed(botBody({ bot_username: null }));
+        h.hosted = orchestrator(w, 'connecting', w.device.id);
+      },
+    });
+    expect(screen.queryByTestId('telegram.bot.username')).toBeNull();
+    fireEvent.click(await screen.findByTestId('telegram.link'));
+    expect(await screen.findByTestId('tglink.no-username')).toBeVisible();
+    expect(screen.queryByTestId('tglink.deep')).toBeNull();
+  });
+
+  it('removes a linked account as the next version of the record and reports a failure', async () => {
+    const { hub } = await page({ seed: (h) => h.seed(botBody({ accounts: [account(42), account(43)] })) });
+    await screen.findByTestId('telegram.account.42');
+    hub.failPut = [new HubError('forbidden', 403)];
+    fireEvent.click(screen.getByTestId('telegram.account.42.remove'));
+    expect(await screen.findByTestId('telegram.accounts.failed')).toHaveAttribute('data-code', 'forbidden');
+    fireEvent.click(screen.getByTestId('telegram.account.42.remove'));
+    await waitFor(() => expect(screen.queryByTestId('telegram.account.42')).toBeNull());
+    expect(screen.getByTestId('telegram.account.43')).toBeVisible();
+    expect((await hub.opened()).accounts).toEqual([account(43)]);
+    expect(hub.stored!.version).toBe(2);
+  });
+
+  it('offers no further link when ten accounts are linked', async () => {
+    const accounts = Array.from({ length: 10 }, (_, i) => account(i + 1));
+    await page({ seed: (h) => h.seed(botBody({ accounts })) });
+    expect(await screen.findByTestId('telegram.accounts.full')).toHaveTextContent('At most 10 accounts');
+    expect(screen.queryByTestId('telegram.link')).toBeNull();
+  });
+
+  it('disconnects after one confirmation and reports a failure', async () => {
+    const { hub } = await page({ seed: (h) => h.seed(botBody()) });
+    fireEvent.click(await screen.findByTestId('telegram.disconnect'));
+    expect(screen.getByTestId('telegram.disconnect.confirm')).toHaveTextContent('Disconnect the bot?');
+    fireEvent.click(screen.getByTestId('telegram.disconnect.no'));
+    fireEvent.click(screen.getByTestId('telegram.disconnect'));
+    hub.failDelete = new HubError('forbidden', 403);
+    fireEvent.click(screen.getByTestId('telegram.disconnect.yes'));
+    expect(await screen.findByTestId('telegram.disconnect.failed')).toHaveAttribute('data-code', 'forbidden');
+    hub.failDelete = null;
+    fireEvent.click(screen.getByTestId('telegram.disconnect.yes'));
+    expect(await screen.findByTestId('telegram.notice')).toBeVisible();
+    expect(hub.stored).toBeNull();
+  });
+
+  it.each([
+    ['unchecked', 'Not checked yet.'],
+    ['ok', 'Connected: the bot receives the messages of linked accounts.'],
+    ['token_revoked', 'Telegram no longer accepts the token.'],
+    ['conflict', 'Another program reads the messages of this bot.'],
+    ['unreachable', 'Telegram cannot be reached at the moment.'],
+    ['mismatch', 'The token belongs to another bot than the one stored.'],
+  ])('shows the state %s as the hub reports it', async (state, text) => {
+    await page({
+      seed: async (h) => {
+        await h.seed(botBody());
+        h.status = {
+          telegram: { bot_id: BOT_ID, state, state_at: '2026-11-21T11:00:00.000Z', refused: 4, blocked: 2 },
+        };
+      },
+    });
+    const status = await screen.findByTestId('telegram.status');
+    expect(status).toHaveAttribute('data-state', state);
+    expect(within(status).getByTestId('telegram.status.state')).toHaveTextContent(text);
+    expect(within(status).getByTestId('telegram.status.since')).toHaveTextContent('Since');
+    expect(within(status).getByTestId('telegram.status.refused')).toHaveTextContent(
+      'Messages of accounts that are not linked, refused: 4',
+    );
+    expect(within(status).getByTestId('telegram.status.blocked')).toHaveTextContent(
+      "Linked accounts whose chat refused the bot's answers: 2",
+    );
+  });
+
+  it('shows a state without its time', async () => {
+    await page({
+      seed: async (h) => {
+        await h.seed(botBody());
+        h.status = { telegram: { bot_id: BOT_ID, state: 'ok', state_at: null, refused: 0, blocked: 0 } };
+      },
+    });
+    await screen.findByTestId('telegram.status');
+    expect(screen.queryByTestId('telegram.status.since')).toBeNull();
+  });
+
+  it('shows the bot when the state cannot be read', async () => {
+    await page({
+      seed: async (h) => {
+        await h.seed(botBody({ accounts: [account(9)] }));
+        h.status = new HubError('unavailable', 503);
+      },
+    });
+    expect(await screen.findByTestId('telegram.status.failed')).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.getByTestId('telegram.account.9')).toBeVisible();
+  });
+
+  it('shows a record that does not open, which can be connected again or disconnected', async () => {
+    const { hub } = await page({ seed: (h) => h.seed(botBody({ bot_id: 1 })) });
+    expect(await screen.findByTestId('telegram.unverifiable')).toHaveAttribute('data-code', 'params_invalid');
+    expect(screen.getByTestId('telegram.notice')).toBeVisible();
+    expect(screen.getByTestId('telegram.disconnect')).toBeVisible();
+    expect(screen.queryByTestId('telegram.bot')).toBeNull();
+    await confirmNotice();
+    fireEvent.change(screen.getByTestId('telegram.token'), { target: { value: TOKEN } });
+    fireEvent.click(screen.getByTestId('telegram.connect'));
+    expect(await screen.findByTestId('telegram.bot')).toBeVisible();
+    expect(hub.puts[0]).toMatchObject({ expected_version: 1 });
+  });
+
+  it('reports a failed load and loads again, in German', async () => {
+    const { hub } = await page({
+      locale: 'de',
+      seed: (h) => {
+        h.failGet = new HubError('unavailable', 503);
+      },
+    });
+    expect(await screen.findByTestId('telegram.failed')).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.getByTestId('telegram.failed')).toHaveTextContent('Dein Telegram-Bot konnte nicht gelesen werden');
+    hub.failGet = null;
+    fireEvent.click(screen.getByTestId('telegram.retry'));
+    expect(await screen.findByTestId('telegram.notice')).toHaveTextContent(
+      'Chats mit Telegram-Bots sind nicht Ende-zu-Ende-verschlüsselt.',
+    );
+  });
+});

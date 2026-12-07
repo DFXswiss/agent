@@ -1,9 +1,11 @@
 // Claude Code item `prompt` (ADR-105 addendum of 2026-12-02; reference Claude Code 2.1.330): `❯ text` on Claude
 // Code's prompt bar, with its bare URLs as links and `CLIP_CHARS` characters at a time (HOT-05), the files of the
 // prompt below it (ADR-109) and, for a withdrawn prompt, a dim `⎿` line with the withdrawal's outcome (ADR-083). Who
-// wrote it and when is the meta line of the detailed transcript (Ctrl+O) and stays in the tab Chat. A prompt that
+// wrote it and when (with "via Telegram" for a prompt of that channel) is the meta line of the detailed transcript
+// (Ctrl+O) and stays in the tab Chat. A prompt that
 // still waits in the queue does not reach this renderer: the tab draws it below the conversation as Claude Code draws
 // a queued message (`TerminalTab.tsx`), and here once it was delivered.
+import { promptChannel } from '../../core/chat/channel';
 import { isRecord } from '../../core/registry';
 import type { TimelineItem } from '../../core/chat/timeline';
 import { selectWithdrawal } from '../../core/store/slices/queue';
@@ -24,12 +26,13 @@ export function ClaudePrompt({ item }: ChatItemProps) {
   const { t } = useI18n();
   const withdrawal = useStore(selectWithdrawal(eventId!), app.store);
   const name = useAuthorName(author);
+  const channel = promptChannel(body);
   const { shown, more } = useClipped(isRecord(body) && typeof body.text === 'string' ? body.text : '', {
     controls: 'chat',
   });
   return (
-    <div data-testid="claude.prompt" data-withdrawal={withdrawal ?? undefined}>
-      <Meta at={at} who={name} />
+    <div data-testid="claude.prompt" data-withdrawal={withdrawal ?? undefined} data-channel={channel ?? undefined}>
+      <Meta at={at} who={channel === null ? name : `${name} · ${t(`task.chat.via.${channel}`)}`} />
       <PromptBar testId="chat.prompt.text">
         <LinkedText text={shown} />
       </PromptBar>
