@@ -28,7 +28,7 @@ end tracks them.
 - **Compatibility fallbacks for older hubs** (task `status`/`urgency`, `agent_path` numbering, old-hub paging): they
   are removed once no supported hub lacks the field, not moved.
 
-## In progress elsewhere
+## Moved already
 
 - **"Abos" figures** (net free per subscription, headline, Fable variant, history curve, 7-day preview, "usable now x
   of y", next release, least-free order, token-file state): moved by pull request #637 (task `01a24219-07a5`). The hub
