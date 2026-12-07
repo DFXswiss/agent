@@ -76,6 +76,7 @@ OUTBOX_AUDIT_ACTIONS = (
     "session.continued",
     "ci.job",
     "session.pr_missing",
+    "runner.task_wiped",
 )
 """A copy of `contracts/enums/outbox-audit-actions.json` (a test compares them)."""
 OPERATION_ERROR_CODES = (
@@ -821,6 +822,19 @@ class PrMissing(Strict):
     since: Time
 
 
+class TaskWiped(Strict):
+    """`runner.task_wiped` (ADR-724): the device removed what a closed task left on it (`ok`) or an attempt failed
+    (`failed`, retried); counts and a closed code only - never a path, a name or content."""
+
+    rows: Count
+    entries: Count
+    bytes: Count
+    guest: Count
+    guest_left: Count
+    attempts: Annotated[int, Field(ge=1, le=1_000_000)]
+    reason: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,63}$")] | None
+
+
 AUDIT_DETAILS: dict[str, type[Strict]] = {
     "hook.denied": HookDenied,
     **{action: ReadCount for action in OUTBOX_AUDIT_ACTIONS if action.startswith("read.session.")},
@@ -841,6 +855,7 @@ AUDIT_DETAILS: dict[str, type[Strict]] = {
     "session.continued": Continued,
     "ci.job": CiJob,
     "session.pr_missing": PrMissing,
+    "runner.task_wiped": TaskWiped,
 }
 
 
@@ -881,6 +896,7 @@ class AuditBody(Strict):
         "session.continued",
         "ci.job",
         "session.pr_missing",
+        "runner.task_wiped",
     ]
     result: Literal["ok", "denied", "rejected", "duplicate", "failed"]
     task_id: Uuid7 | None = None

@@ -30,7 +30,7 @@ saw the task closed counts as a failed attempt (`held_<gate>`).
 4. In one transaction: every row of every table of the schema `runner` (but `task_wipe` and `schema_version`) one of
    whose `uuid` columns, or `text` columns named `*_id` or `*_key`, holds one of the IDs (`delete_rows`; the table list
    is read from the catalog, so a table added later is covered without a change here); the row of `task_wipe`; and the
-   outbox item `audit` `runner.task_wiped` with result `ok` and the counts only (`rows`, `paths`, `bytes`, `guest`,
+   outbox item `audit` `runner.task_wiped` with result `ok` and the counts only (`rows`, `entries`, `bytes`, `guest`,
    `guest_left`, `attempts`, `reason` null) - never a path, a name or content.
 
 **Failure** (`_fail`): any exception of an attempt is a failed attempt. The row becomes `failed` with a closed code
@@ -291,6 +291,25 @@ def naming(table: str, cols: Mapping[str, str]) -> sql.Composed | None:
     return sql.SQL("FROM runner.{} WHERE ").format(sql.Identifier(table)) + predicate
 
 
+async def referencing_first(conn: AsyncConnection[Any], tables: Iterable[str]) -> list[str]:
+    """`tables` ordered so that a table comes before every table it references (foreign keys of the schema
+    `runner`): a cascade then never deletes rows the count of their own table's statement would miss."""
+    cursor = await conn.execute(
+        "SELECT t.relname, r.relname FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid"
+        " JOIN pg_class r ON r.oid = c.confrelid JOIN pg_namespace n ON n.oid = t.relnamespace"
+        " WHERE n.nspname = 'runner' AND c.contype = 'f'"
+    )
+    edges = {(str(child), str(parent)) for child, parent in await cursor.fetchall()}
+    remaining = set(tables)
+    order: list[str] = []
+    while remaining:
+        free = {table for table in remaining if not any(c in remaining and c != p for c, p in edges if p == table)}
+        ready = sorted(free) or sorted(remaining)  # a cycle of references takes any order
+        order += ready
+        remaining -= set(ready)
+    return order
+
+
 async def delete_rows(conn: AsyncConnection[Any], ids: Iterable[str]) -> int:
     """Delete every row of the schema `runner` that names one of `ids` (module docstring, step 4); the row count."""
     params = {"ids": sorted(ids)}
@@ -300,13 +319,14 @@ async def delete_rows(conn: AsyncConnection[Any], ids: Iterable[str]) -> int:
         " (SELECT id FROM runner.mac WHERE task_id = ANY(%(ids)s::uuid[]))",
         params,
     )
+    tables = await columns(conn)
     total = 0
-    for table, cols in (await columns(conn)).items():
-        found = None if table in SKIPPED_TABLES else naming(table, cols)
+    for table in await referencing_first(conn, tables):
+        found = None if table in SKIPPED_TABLES else naming(table, tables[table])
         if found is None:
             continue
         cursor = await conn.execute(sql.SQL("DELETE ") + found, params)
-        total += max(cursor.rowcount, 0)
+        total += cursor.rowcount
     return total
 
 
@@ -510,7 +530,7 @@ class Wiper:
             await conn.execute("DELETE FROM runner.task_wipe WHERE task_id = %s", (task_id,))
             detail = {
                 "rows": rows,
-                "paths": paths,
+                "entries": paths,
                 "bytes": size,
                 "guest": guest,
                 "guest_left": guest_left,
@@ -520,7 +540,7 @@ class Wiper:
             await self.enqueue(conn, "audit", audit_body(task_id, "ok", detail))
         self.stats.wiped += 1
         self.line(
-            f"runner.task_wipe done task_id={task_id} rows={rows} paths={paths} bytes={size} guest={guest}"
+            f"runner.task_wipe done task_id={task_id} rows={rows} entries={paths} bytes={size} guest={guest}"
             f" guest_left={guest_left} attempts={row.attempts + 1}"
         )
 
@@ -544,7 +564,7 @@ class Wiper:
             if cursor.rowcount and (row.state, row.reason) != ("failed", reason):
                 detail = {
                     "rows": 0,
-                    "paths": 0,
+                    "entries": 0,
                     "bytes": 0,
                     "guest": 0,
                     "guest_left": 0,
