@@ -21,7 +21,7 @@ from agent_runner.handover import objects
 from agent_runner.handover.ci import CiHandover, Forbidden
 from agent_runner.handover.objects import Owner as HandedOwner
 from agent_runner.store.migrate import migrate
-from agent_runner.sync.http import HubTransportError
+from agent_runner.sync.http import HubRefusal, HubTransportError
 
 from ..workvm.kit import World
 from .kit import ORG, PR_SESSION, PR_TASK, REPO, SHA, WG, config
@@ -42,7 +42,6 @@ class Handover:
         self.taking = True
         self.hint = True
         self.room_epoch = 1
-        self.given_up: list[str] = []
 
     async def hand(
         self, owner: HandedOwner, spec: Mapping[str, Any], archive: Path, memory_mib: int, *, key: str
@@ -53,8 +52,8 @@ class Handover:
     def unanswered(self, _key: str) -> bool:
         return False
 
-    async def give_up(self, key: str) -> None:
-        self.given_up.append(key)
+    def waiting(self, _size: str) -> bool:
+        return False
 
     def answer(self, handover: str) -> Mapping[str, Any] | None:
         return self.answers.get(handover)
@@ -302,6 +301,9 @@ class CommittingHub:
         self.bookings: dict[str, Mapping[str, Any]] = {}
         self.sent: list[tuple[str, Mapping[str, Any]]] = []
         self.lose = True
+        self.refuse: HubRefusal | None = None
+        """Refuses a handover without booking it."""
+        self.target: str | None = HANDOVER
 
     async def request(self, _method: str, target: str, body: Mapping[str, Any]) -> dict[str, object]:
         self.sent.append((target, dict(body)))
@@ -309,20 +311,26 @@ class CommittingHub:
             return {"room": True}
         if target.endswith("/cancel"):
             return {}
+        if self.refuse is not None:
+            raise self.refuse
         handover = str(body["handover_id"])
         replayed = handover in self.bookings
         self.bookings.setdefault(handover, dict(body))
         if self.lose:
             raise HubTransportError("hub_unreachable", cause="ReadTimeout")
-        return {"target": HANDOVER, "replayed": replayed}
+        return {"target": self.target, "replayed": replayed}
 
     def targets(self, suffix: str) -> list[Mapping[str, Any]]:
         return [body for target, body in self.sent if target.endswith(suffix)]
 
 
-def _real_handover(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hub: CommittingHub) -> tuple[CiHandover, list[str]]:
-    """The real `CiHandover` over `hub`; the sealed upload stands in (`objects.upload`, its own tests in
-    `tests/platform/runner/contexts/test_handover.py`) and names each object it made."""
+def _real_handover(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hub: CommittingHub, desired: dict[str, Any] | None = None
+) -> tuple[CiHandover, list[str]]:
+    """The real `CiHandover` over `hub` and the device state `desired` (default: the hub hands and hints room); the
+    sealed upload stands in (`objects.upload`, its own tests in `tests/platform/runner/contexts/test_handover.py`) and
+    names each object it made."""
+    state = {"capacity_move": {"api": 1}, "handover_room": True} if desired is None else desired
     uploads: list[str] = []
 
     async def upload(_env: Any, _owner: Any, _payload: Path) -> str:
@@ -333,7 +341,7 @@ def _real_handover(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hub: Committ
     scratch = tmp_path / "scratch"
     scratch.mkdir()
     env = SimpleNamespace(hub=hub, scratch=scratch, line=lambda _text: None)
-    return CiHandover(cast(Any, env), lambda: {"capacity_move": {"api": 1}, "handover_room": True}), uploads
+    return CiHandover(cast(Any, env), lambda: state), uploads
 
 
 def test_a_handover_whose_answer_was_lost_is_sent_again_and_the_check_runs_once(
@@ -370,12 +378,78 @@ def test_a_handover_whose_answer_was_lost_is_sent_again_and_the_check_runs_once(
     _run(world, body, spool=spool, handover=handover)
 
 
-def test_a_check_that_starts_here_after_a_lost_handover_answer_cancels_that_handover(
+def test_a_lost_handover_is_sent_again_while_the_hint_is_off_and_joined_when_a_vm_would_start_here(
     world: World, spool: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """L-1: the answer of a handover was lost, and by the next `check` of the key the admission would start its VM
-    here: the check runs here, and the handover the hub may have booked is recorded as handed away and cancelled
-    (`superseded`), so the target never runs it too."""
+    """L-1: the hub booked the check but its answer was lost, and its booking filled the target, so the hint
+    `handover_room` goes off. `capacity` answers fits for that size all the same, so the controller sends `check` of
+    the key again, which repeats the handover (lost again: still kept). By the next `check` the admission would start
+    a VM here, but the kept handover goes first: the hub answers its booking, and the check joins it - no VM here, no
+    cancel, one booking. Another size is not let through."""
+    hub = CommittingHub()
+    desired: dict[str, Any] = {"capacity_move": {"api": 1}, "handover_room": True}
+    handover, uploads = _real_handover(tmp_path, monkeypatch, hub, desired)
+
+    async def body(area: Area) -> None:
+        await _full(area)
+        asked = _no_vm_asked(area)
+        with pytest.raises(LinkRefused, match="handover_deferred"):
+            await area.handle("check", request())
+        [booked] = hub.bookings
+        desired["handover_room"] = False  # the booking filled the target: no device has room now
+        assert (await area.handle("capacity", {"size": "standard"}))["fits"] is True  # the kept handover's size
+        assert (await area.handle("capacity", {"size": "large"}))["fits"] is False
+        with pytest.raises(LinkRefused, match="handover_deferred"):  # sent again, lost again: still kept
+            await area.handle("check", request())
+        assert handover.unanswered(request()["key"])
+        await _room_here(area)
+        hub.lose = False
+        check_id = (await area.handle("check", request()))["check_id"]
+        assert area.checks[check_id].handover_id == booked  # joined the booking
+        assert area.checks[check_id].task is None
+        assert asked == []  # no VM here
+        assert hub.targets("/cancel") == []  # nothing cancelled
+        assert [body["handover_id"] for body in hub.targets("/v1/device/ci-handovers")] == [booked] * 3
+        assert (list(hub.bookings), len(uploads), len(hub.targets("/room"))) == ([booked], 1, 1)
+        assert handover.pending == {}
+        assert (await area.handle("result", {"check_id": check_id}))["state"] == "queued"  # from the hub's listing
+
+    _run(world, body, spool=spool, handover=handover)
+
+
+def test_a_lost_handover_the_hub_lists_is_joined_without_a_request(
+    world: World, spool: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """L-1: once the hub lists a kept handover in `ci_handovers_out` (`reconcile`), the next `check` of its key joins
+    it without a request, also when the admission would start a VM here, and answers from the listing."""
+    hub = CommittingHub()
+    desired: dict[str, Any] = {"capacity_move": {"api": 1}, "handover_room": True}
+    handover, _uploads = _real_handover(tmp_path, monkeypatch, hub, desired)
+
+    async def body(area: Area) -> None:
+        await _full(area)
+        asked = _no_vm_asked(area)
+        with pytest.raises(LinkRefused, match="handover_deferred"):
+            await area.handle("check", request())
+        [booked] = hub.bookings
+        listed = {"handover_id": booked, "target_id": HANDOVER, "state": "running", "result": None}
+        await handover.reconcile({**desired, "handover_room": False, "ci_handovers_out": [listed]}, area)
+        await _room_here(area)
+        check_id = (await area.handle("check", request()))["check_id"]
+        assert area.checks[check_id].handover_id == booked
+        assert len(hub.targets("/v1/device/ci-handovers")) == 1  # joined: not sent again
+        assert (asked, hub.targets("/cancel")) == ([], [])
+        assert (await area.handle("result", {"check_id": check_id}))["state"] == "running"
+
+    _run(world, body, spool=spool, handover=handover)
+
+
+def test_a_refused_repeat_cancels_the_lost_handover_and_the_check_is_decided_anew(
+    world: World, spool: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """L-1: the source gives a kept handover up only when the hub refuses its repeat (`4xx`: the first send may have
+    booked it, so it is cancelled, `superseded`) or answers it without a target (nothing booked, nothing cancelled);
+    the check is then decided as a new one - here it starts on this device, whose admission would start its VM."""
     world.scripts[PASSING] = (TAIL, "exited", 0)
     hub = CommittingHub()
     handover, _uploads = _real_handover(tmp_path, monkeypatch, hub)
@@ -386,18 +460,59 @@ def test_a_check_that_starts_here_after_a_lost_handover_answer_cancels_that_hand
             await area.handle("check", request())
         [booked] = hub.bookings
         await _room_here(area)
+        hub.refuse = HubRefusal(409, "conflict")
         check_id = (await area.handle("check", request()))["check_id"]
-        assert area.checks[check_id].handover_id is None
+        assert area.checks[check_id].handover_id is None  # it runs here
         assert hub.targets(f"/{booked}/cancel") == [{"reason": "superseded"}]
-        assert booked in handover.fresh
-        assert handover.cancels == {}
-        assert len(hub.targets("/v1/device/ci-handovers")) == 1  # never sent again
+        assert (booked in handover.fresh, handover.cancels, handover.pending) == (True, {}, {})
         task = area.checks[check_id].task
         assert task is not None
         await task
         return str((await area.handle("result", {"check_id": check_id}))["state"])
 
     assert _run(world, body, spool=spool, handover=handover) == "passed"
+
+
+def test_a_check_let_through_only_for_a_lost_handover_is_not_handed_without_the_hint_or_while_held(
+    world: World, spool: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`capacity` answers fits for the size of a kept handover whatever the hint, so the controller also sends `check`
+    of another key of that size: without the hint, or while the hub's refusal holds that size, it is refused
+    `handover_deferred` without a request. A repeat the hub answers without a target ends the kept handover (nothing
+    booked, nothing cancelled) and decides the check anew."""
+    hub = CommittingHub()
+    desired: dict[str, Any] = {"capacity_move": {"api": 1}, "handover_room": True}
+    handover, uploads = _real_handover(tmp_path, monkeypatch, hub, desired)
+
+    def counts() -> tuple[int, int]:
+        return len(hub.targets("/room")), len(hub.targets("/v1/device/ci-handovers"))
+
+    async def body(area: Area) -> None:
+        await _full(area)
+        with pytest.raises(LinkRefused, match="handover_deferred"):
+            await area.handle("check", request())
+        desired["handover_room"] = False
+        assert (await area.handle("capacity", {"size": "standard"}))["fits"] is True
+        with pytest.raises(LinkRefused, match="handover_deferred"):  # another key of the size: no hint, no request
+            await area.handle("check", request("lint"))
+        assert counts() == (1, 1)
+        desired["handover_room"] = True
+        hub.lose, hub.target = False, None
+        with pytest.raises(LinkRefused, match="handover_deferred"):  # handed, no device: its size backs off
+            await area.handle("check", request("lint"))
+        assert (counts(), "standard" in area._deferred) == ((2, 2), True)
+        assert (await area.handle("capacity", {"size": "standard"}))["fits"] is True  # still the kept handover's
+        with pytest.raises(LinkRefused, match="handover_deferred"):  # comes while held: no request
+            await area.handle("check", request("lint"))
+        assert counts() == (2, 2)
+        with pytest.raises(LinkRefused, match="handover_deferred"):  # no target for the repeat, nor for a new one
+            await area.handle("check", request())
+        assert (handover.pending, hub.targets("/cancel")) == ({}, [])
+        assert (counts(), len(uploads)) == ((3, 4), 3)
+        assert (await area.handle("capacity", {"size": "standard"}))["fits"] is False  # held, nothing kept
+        assert sum("reason=no_room" in line for line in world.logs) == 2
+
+    _run(world, body, spool=spool, handover=handover)
 
 
 def test_a_refused_handover_defers_the_check_and_a_hub_without_handovers_keeps_it_here(
@@ -417,7 +532,6 @@ def test_a_refused_handover_defers_the_check_and_a_hub_without_handovers_keeps_i
         handover.taking = False  # a hub without handovers: the check waits for this device's VM as before
         check_id = (await area.handle("check", request()))["check_id"]
         assert len(handover.handed) == 1
-        assert handover.given_up == [request()["key"]]  # it runs here: a lost handover of its key is cancelled
         task = area.checks[check_id].task
         assert task is not None
         await task

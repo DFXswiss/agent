@@ -457,16 +457,16 @@ def test_a_handover_whose_answer_was_lost_is_sent_again_as_it_was(rig: Rig, tmp_
 
 
 def test_a_lost_handover_the_source_gives_up_is_cancelled(rig: Rig, tmp_path: Path) -> None:
-    """L-1: a `4xx` refusal of a repeat may leave the booking of the first send, so that handover is recorded as handed
-    away and cancelled, as is a kept handover of a check that runs here after all (`give_up`); while the hub takes no
-    handed checks a kept handover waits unsent. A `404` to the cancel says the hub never booked it: a record the hub
-    never listed goes, one it listed stays."""
+    """L-1: the source gives a kept handover up only when the hub refuses its repeat with a `4xx` - the first send may
+    have left a booking, so that handover is recorded as handed away and cancelled - or answers it without a target
+    (nothing booked, nothing cancelled). A kept handover is sent again also while the hub sends no `capacity_move`. A
+    `404` to the cancel says the hub never booked it: a record the hub never listed goes, one it listed stays."""
 
     async def body(env: Any) -> None:
         ck, owner = await setup(env)
         lossy = LostAnswers(ck, owner, head(tmp_path / "in.tar.gz"))
         handover, sent, hand = lossy.handover, lossy.sent, lossy.hand
-        lossy.outcomes.extend([transport_error(), HubRefusal(404, "not_found")])
+        lossy.outcomes.extend([transport_error(), HubRefusal(409, "conflict")])
         assert await hand() is None
         assert await hand() is None  # the repeat refused: the first send may have booked it
         lost = str(sent[-1]["handover_id"])
@@ -475,24 +475,73 @@ def test_a_lost_handover_the_source_gives_up_is_cancelled(rig: Rig, tmp_path: Pa
         assert ck.hub.targets.count(cancel) == 1
         assert (lost in handover.fresh, handover.outgoing[lost]["state"], handover.cancels) == (True, "booked", {})
         assert not handover.unanswered(KEY)
-        lossy.outcomes.append(transport_error())
+        lossy.outcomes.extend([transport_error(), HubRefusal(400, "request_invalid")])
+        assert await hand() is None
+        refused = str(sent[-1]["handover_id"])
+        ck.hub.errors.append(HubRefusal(404, "not_found"))
+        assert await hand() is None  # refused again, and the cancel says the hub never booked it: the record goes
+        assert ("POST", f"/v1/device/ci-handovers/{refused}/cancel") in ck.hub.targets
+        assert (refused in handover.fresh, refused in handover.outgoing, handover.cancels) == (False, False, {})
+        lossy.outcomes.extend([transport_error(), {"target": None, "replayed": True}])
         assert await hand() is None
         kept = str(sent[-1]["handover_id"])
-        lossy.desired.clear()  # the hub takes no handed checks now: the kept handover waits, nothing is sent
-        assert await hand() is None
-        assert handover.unanswered(KEY)
-        ck.hub.errors.append(HubRefusal(404, "not_found"))
-        await handover.give_up(KEY)  # the check runs here: cancelled, and the hub never booked it
-        assert ("POST", f"/v1/device/ci-handovers/{kept}/cancel") in ck.hub.targets
-        assert (kept in handover.fresh, kept in handover.outgoing, handover.cancels) == (False, False, {})
-        before = len(ck.hub.targets)
-        await handover.give_up(KEY)  # nothing kept: nothing sent
-        assert len(ck.hub.targets) == before
+        lossy.desired.clear()  # the hub sends no capacity_move now: the kept handover is sent all the same
+        before = (len(sent), len(ck.hub.targets))
+        assert await hand() is None  # answered without a target: nothing booked, nothing to cancel
+        assert sent[-1]["handover_id"] == kept
+        assert not handover.unanswered(KEY)
+        assert (kept in handover.outgoing, len(sent), len(ck.hub.targets)) == (False, before[0] + 1, before[1])
+        assert await hand() is None  # nothing kept, no capacity_move: nothing sent
+        assert (len(sent), len(ck.hub.targets)) == (before[0] + 1, before[1])
         handover.fresh.discard(lost)  # listed by the hub once: a 404 to its cancel keeps the record
         ck.hub.errors.append(HubRefusal(404, "not_found"))
         await handover.cancel(lost, "closed")
         assert (lost in handover.outgoing, handover.cancels) == (True, {})
         assert sum("given_up handover_id=" in line for line in ck.lines) == 2
+
+    run(rig, body)
+
+
+def test_a_kept_handover_the_hub_lists_is_joined_and_one_listed_ended_or_gone_is_dropped(
+    rig: Rig, tmp_path: Path
+) -> None:
+    """L-1: a kept handover holds its check's size (`waiting`: the area's capacity probe answers fits for it). Once the
+    hub lists it in `ci_handovers_out` it was booked: the next `hand` of its key joins it without a request; one the
+    hub lists ended or gone is dropped (N-1), and a listing without it changes nothing."""
+
+    async def body(env: Any) -> None:
+        ck, owner = await setup(env)
+        archive = head(tmp_path / "in.tar.gz")
+        lossy = LostAnswers(ck, owner, archive)
+        handover, sent = lossy.handover, lossy.sent
+        other = "o/r#7@0123456789abcdef0123456789abcdef01234567/lint"
+        lossy.outcomes.extend([transport_error(), transport_error(), transport_error()])
+        assert await lossy.hand() is None
+        assert await handover.hand(owner, {**SPEC, "size": "large"}, archive, 16384, key=other) is None
+        assert handover.waiting("standard")
+        assert handover.waiting("large")
+        assert not handover.waiting("small")
+        kept, dropped = str(sent[0]["handover_id"]), str(sent[1]["handover_id"])
+        listed = {"handover_id": kept, "target_id": TARGET, "state": "running", "result": None}
+        await handover.reconcile({**MOVE, "ci_handovers_out": []}, Area())  # not listed: kept as it was
+        assert handover.unanswered(KEY)
+        assert not handover.pending[KEY].listed
+        gone = {**listed, "handover_id": dropped, "state": "gone"}
+        await handover.reconcile({**MOVE, "ci_handovers_out": [listed, gone]}, Area())
+        assert not handover.unanswered(other)  # listed gone: dropped
+        assert not handover.waiting("large")
+        assert handover.pending[KEY].listed
+        assert await lossy.hand() == kept  # joined: nothing sent, the hub's listing answers
+        assert len(sent) == 2
+        assert state(handover, kept) == "running"
+        assert not handover.waiting("standard")
+        assert await lossy.hand() is None  # a new handover of the key: lost again, kept
+        again = str(sent[-1]["handover_id"])
+        ended = {**listed, "handover_id": again, "state": "ended"}
+        await handover.reconcile({**MOVE, "ci_handovers_out": [ended]}, Area())
+        assert not handover.unanswered(KEY)
+        assert any(line.endswith(f"joined handover_id={kept}") for line in ck.lines)
+        assert sum("kept_dropped handover_id=" in line for line in ck.lines) == 2
 
     run(rig, body)
 

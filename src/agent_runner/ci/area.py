@@ -7,7 +7,7 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 |---|---|---|
 | `pull` | `repo`, `number`, `org_id` (optional) | `owner`: task, workgroup, organization and creating session |
 | `review` | `repo`, `sha` | `first`: the defect-free Review 1 comment of the head was posted (`full_suite.reviewed`) |
-| `capacity` | `size` | `fits`: a CI VM would start now (`can_start`, kind `ci`) or the hub hints `handover_room` |
+| `capacity` | `size` | `fits`: a CI VM would start now (`can_start`), a lost handover answer or `handover_room` |
 | `check` | `owner`, `key`, `archive`, `check` (`name`, `command`, `cwd`, `size`, `timeout_seconds`) | `check_id` |
 | `result` | `check_id` | `state`; once final `exit_code`, `duration_ms`, `ready_ms`, `summary`, `log`, `reason`, VM |
 | `cancel` | `check_id`, `reason` | the check ends `cancelled` within one poll |
@@ -49,8 +49,12 @@ the controller's head archive through the hub to a device with room (the owner r
 `cancel` is forwarded. When the hub takes no handover (`target: null`, or the handover failed), `check` refuses with
 `handover_deferred` and the hub has dropped the copy: the controller keeps the check queued, and `capacity` answers
 `fits: False` for that size for `DEFER_S` seconds or until the hint comes on again - except after a handover whose
-answer was lost (`CiHandover.unanswered`): the next `check` of the key sends it again with the same handover ID, and a
-check of such a key that starts here cancels it (`CiHandover.give_up`), so it never runs twice. A check whose owner's
+answer was lost (`CiHandover.unanswered`): no back-off, `capacity` answers `fits` for its size whatever the hint
+(`CiHandover.waiting`), and the next `check` of the key sends it again with the same handover ID before the admission
+decides (`CiHandover.repeat`), or joins it once the hub lists it; only a repeat the hub refuses (`4xx`, then cancelled)
+or answers without a target ends it, and the check is then decided as a new one - so it never runs twice. Another
+check of that size, which `capacity` lets through while such a handover is kept, is not handed while the hint is off
+or its size backs off (`handover_deferred`, no request). A check whose owner's
 session is not in this runner's own records (`runner.session`: a session of another device, which `pull` resolved
 through the hub's pull links, spec 16 section 18.6 - decided from the records, so also after a restart of the runner
 while the controller kept its heads) is never handed - the hub hands only checks of the calling device's own sessions
@@ -339,14 +343,18 @@ class Area:
             raise LinkRefused("request_invalid")
         if await self.workvms.can_start(str(size), kind=CI):
             return {"fits": True}
+        if self.handover is not None and self.handover.waiting(str(size)):
+            return {"fits": True}  # a handover of this size whose answer was lost: the next `check` sends it again
         # ADR-631 section 8: the hub hints that another device would take the check now (`handover_room`); `check`
         # hands it over, and a refused handover leaves it queued at the controller (`DEFERRED`)
-        if self.handover is None or not self.handover.room():
-            return {"fits": False}
-        held = self._deferred.get(str(size))
-        if held is not None and self.clock() - held[0] < self.defer_s and held[1] == self.handover.room_epoch:
-            return {"fits": False}  # the hub refused this size under the same hint: no upload per tick
+        if self.handover is None or not self.handover.room() or self._held(str(size)):
+            return {"fits": False}  # a held size: the hub refused it under the same hint, no upload per tick
         return {"fits": True}
+
+    def _held(self, size: str) -> bool:
+        """The hub refused a check of `size` within `defer_s` under the same hint (`DEFER_S`)."""
+        held = self._deferred.get(size)
+        return held is not None and self.clock() - held[0] < self.defer_s and held[1] == self.handover.room_epoch
 
     async def vms(self, _body: Mapping[str, Any]) -> Mapping[str, Any]:
         found = [vm for vm in await records.live(self.db) if vm.scope == CI_SCOPE]
@@ -425,11 +433,19 @@ class Area:
         the hub has one (`agent_runner.handover.ci`); None: it runs here."""
         if self.handover is None:
             return None
+        if self.handover.unanswered(found.key):
+            # a handover of its key whose answer was lost goes first, before the admission decides: the hub may hold
+            # its booking, so it is sent again (or joined once listed) and never cancelled for a check started here
+            repeated = cast(str | None, await self.handover.repeat(found.key))
+            if repeated is not None:
+                self._deferred.pop(found.spec.size, None)
+                return repeated
+            if self.handover.unanswered(found.key):  # lost again: kept, no back-off, the next `check` repeats it
+                self.log(f"runner.ci check_deferred check_id={found.check_id} reason=unanswered")
+                raise LinkRefused(DEFERRED)
+            # refused (`4xx`: cancelled at the hub) or no target (nothing booked): decided as a new check below
         if await self.workvms.can_start(found.spec.size, kind=CI) or not self.handover.available():
-            # it runs here (without handed checks it waits for this device's VM as before ADR-631): a handover of
-            # its key whose answer was lost is cancelled at the hub, so the check never runs twice
-            await self.handover.give_up(found.key)
-            return None
+            return None  # it runs here (without handed checks it waits for this device's VM as before ADR-631)
         owner = found.owner
         async with self.db.connection() as conn:
             local = bool(await known_ids(conn, [owner.session_id]))
@@ -438,8 +454,14 @@ class Area:
             # outlive a restart of the runner and of the controller), and the hub's `room` and `hand` refuse it (403):
             # no request and no back-off of the size, which would delay the handable checks too. It stays queued at
             # the controller (not in this device's VM queue, which would end it `error` after `WORKVM_QUEUE_SECONDS`)
-            # and starts here once `can_start` holds (the first line above)
+            # and starts here once `can_start` holds (the admission line above)
             self.log(f"runner.ci check_kept check_id={found.check_id} reason=remote_owner")
+            raise LinkRefused(DEFERRED)
+        size = found.spec.size
+        if self.handover.waiting(size) and (not self.handover.room() or self._held(size)):
+            # `capacity` let it through for a lost handover of its size only (`CiHandover.waiting`): no hint, or the
+            # hub refused this size under the same hint - no request, no upload per tick
+            self.log(f"runner.ci check_deferred check_id={found.check_id} reason=no_room")
             raise LinkRefused(DEFERRED)
         try:
             handed = cast(
