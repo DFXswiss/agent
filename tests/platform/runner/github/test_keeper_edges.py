@@ -218,11 +218,8 @@ def test_a_notice_waits_for_a_session_and_a_vm_and_survives_a_refusing_guest(mon
     async def vm_running(_env: Any, _session: Any) -> Any:
         return rows.pop(0) if rows else type("Row", (), {"id": "vm-00000001"})()
 
-    async def turn_actor(_conn: Any, _sid: str) -> str:
+    async def continue_turn(_context: Any, _conn: Any, **_kwargs: Any) -> str:
         return "actor"
-
-    async def continuation(_conn: Any, **_kwargs: Any) -> None:
-        return None
 
     async def register(*_args: Any, **_kwargs: Any) -> None:
         raise GuestError("guest_refused", "register_prompt")
@@ -230,9 +227,7 @@ def test_a_notice_waits_for_a_session_and_a_vm_and_survives_a_refusing_guest(mon
     monkeypatch.setattr(records, "get", get)
     monkeypatch.setattr(keeper, "vm_running", vm_running)
     monkeypatch.setattr(credit, "deferred", lambda _env, _session: False)
-    monkeypatch.setattr(acting, "turn_actor", turn_actor)
-    monkeypatch.setattr(acting, "still_acting", still_acting)
-    monkeypatch.setattr(acting, "continuation", continuation)
+    monkeypatch.setattr(acting, "continue_turn", continue_turn)
     monkeypatch.setattr(speaker, "register", register)
 
     async def free(*_args: Any) -> bool:

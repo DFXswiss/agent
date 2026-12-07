@@ -74,9 +74,12 @@ Decision for [E-58](../KONZEPT.md#e-58). (Numbered after its pull request, `adr/
    writer neither as the automatic first `Co-authored-by` nor accepts them in `co_authors` without a delivered prompt
    (`github.commit._turn_person`). A company or App commit of such a turn (and of a turn without one known person)
    names the task owner first instead, whose agent the session is - the same person the keeper's App merge commit names
-   - so it still carries a human trailer where a repository's guard requires one (ADR-113 section 5). The guess is not passed on either: a pause of a typed turn records nobody for its
-   continuation (`acting.TURN_ACTOR`), and a child's instruction from a typed turn carries nobody
-   (`subagents.turns._passed_on`). That person is named as
+   - so it still carries a human trailer where a repository's guard requires one (ADR-113 section 5). A continuation
+   of a typed turn keeps its writer for the audit like every continuation keeps its acting user, and is a typed turn
+   again: the pause and the continuation prompt record the person with the typed flag (`acting.TURN_TYPED`,
+   `acting.continue_turn`, runner migration `0073_continuation_actor_typed`). The guess is not passed on to a child:
+   a child's instruction from a typed turn and its sender line carry nobody (`subagents.turns.passed_on`), and a
+   child takes no person from a typed `subagent.request` (`acting.stamp`). That person is named as
    `triggered_by` of every operation of the turn and so as `on_behalf_of` of the hub's audit row `operation.<state>`
    (ADR-095 section 4), next to `terminal.connect {session_id, access}` of the connection itself. The name is
    attribution only: what the turn may do follows from the task (points 1-4). One thing needs a person's verified
@@ -106,6 +109,7 @@ Decision for [E-58](../KONZEPT.md#e-58). (Numbered after its pull request, `adr/
 
 ## What this changes in earlier decisions
 - **[A15](../KONZEPT.md#a-15) / ADR-070 / HOT-14**: the acting user decides no connection any more; it is kept for the audit.
+- **ADR-077 decision 2**: the card of a held access refusal asks the task owner (`for_user`).
 - **ADR-078 section 2**: the human H is the task owner; the owner's own records act only where released.
 - **ADR-083**: the sender line names the sender for the conversation and the audit, not for rights.
 - **ADR-089 / [A11](../KONZEPT.md#a-11)**: the read scope is the own workgroup, for a process analysis too.

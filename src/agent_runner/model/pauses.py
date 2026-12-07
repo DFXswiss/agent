@@ -106,11 +106,13 @@ class Pause:
     suspended: bool
     actor_id: str | None = None
     """The acting user of the interrupted turn (HOT-28, `acting.TURN_ACTOR`; None: that turn had none)."""
+    actor_typed: bool = False
+    """That turn was typed into the pane (`acting.TURN_TYPED`, ADR-636 point 5)."""
 
 
 COLUMNS = (
     "session_id::text, kind, interrupted, paused_at, until, dfx_choice, from_access, from_model, suspended,"
-    " actor_id::text"
+    " actor_id::text, actor_typed"
 )
 
 
@@ -130,14 +132,17 @@ async def record(
     from_access: str,
     from_model: str | None,
 ) -> None:
-    """Open (or carry on) the pause of a session with the acting user of its turn (`acting.TURN_ACTOR`); an open pause
-    keeps its start, its `interrupted` and `suspended`, and an open pause of an interrupted turn its person."""
+    """Open (or carry on) the pause of a session with the acting user of its turn (`acting.TURN_ACTOR`) and whether
+    that turn was typed (`acting.TURN_TYPED`); an open pause keeps its start, its `interrupted` and `suspended`, and an
+    open pause of an interrupted turn its person."""
     await conn.execute(
         "INSERT INTO runner.model_pause (session_id, kind, interrupted, paused_at, until, dfx_choice, from_access,"
-        f" from_model, actor_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, {acting.TURN_ACTOR})"
-        " ON CONFLICT (session_id) DO UPDATE SET"
+        f" from_model, actor_id, actor_typed) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, {acting.TURN_ACTOR},"
+        f" {acting.TURN_TYPED}) ON CONFLICT (session_id) DO UPDATE SET"
         " actor_id = CASE WHEN runner.model_pause.resumed_at IS NULL AND runner.model_pause.interrupted"
         " THEN runner.model_pause.actor_id ELSE EXCLUDED.actor_id END,"
+        " actor_typed = CASE WHEN runner.model_pause.resumed_at IS NULL AND runner.model_pause.interrupted"
+        " THEN runner.model_pause.actor_typed ELSE EXCLUDED.actor_typed END,"
         " kind = EXCLUDED.kind, until = EXCLUDED.until, dfx_choice = EXCLUDED.dfx_choice,"
         " interrupted = CASE WHEN runner.model_pause.resumed_at IS NULL"
         " THEN runner.model_pause.interrupted OR EXCLUDED.interrupted ELSE EXCLUDED.interrupted END,"
@@ -148,7 +153,18 @@ async def record(
         " THEN runner.model_pause.from_access ELSE EXCLUDED.from_access END,"
         " from_model = CASE WHEN runner.model_pause.resumed_at IS NULL"
         " THEN runner.model_pause.from_model ELSE EXCLUDED.from_model END, resumed_at = NULL",
-        (session_id, kind, interrupted, stamp(at), stamp(until), choice, from_access, from_model, session_id),
+        (
+            session_id,
+            kind,
+            interrupted,
+            stamp(at),
+            stamp(until),
+            choice,
+            from_access,
+            from_model,
+            session_id,
+            session_id,
+        ),
     )
 
 

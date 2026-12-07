@@ -765,8 +765,7 @@ async def _answer(deliverer: Any, session: LocalSession, answer: str, text: str)
 async def _register(env: SessionEnv, row: Any, session_id: str, answer: str, text: str) -> bool:
     """The answer stored with the person of the last turn and registered with the guest (under the session's lock)."""
     async with env.transaction() as conn:
-        actor = await acting.still_acting(env.context, conn, session_id, await acting.turn_actor(conn, session_id))
-        await acting.continuation(conn, session_id=session_id, prompt_id=answer, actor_id=actor, cause=CAUSE)
+        await acting.continue_turn(env.context, conn, session_id=session_id, prompt_id=answer, cause=CAUSE)
     try:
         async with await env.client(row) as guest:
             await speaker.register(

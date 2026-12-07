@@ -54,15 +54,18 @@ only for the audit (`triggered_by` of the registration, `stamp`), so every opera
   (`billing.pause` after a credit, `model.fallback` after a move to another model access or the end of a model
   wait; both survive a restart of the daemon in their pause rows) is no new instruction of a person, but it continues
   the turn of one. The pause records the acting user of the interrupted turn (`TURN_ACTOR`: the session's
-  `turn_actor` when the pause is recorded, NULL when that turn had none or was typed - the writer of a typed turn is a
-  guess for the audit and is not passed on, ADR-636 point 5); before the prompt is handed to the guest,
-  `continuation` stores that person with the prompt (`runner.platform_prompt`). Its `prompt_accepted` then makes
-  that person the acting user, exactly like the prompt of the turn it continues - once (`accepted_at`), only for the
-  session it was written for; the sender line stays the platform's (`prompts.speaker`). `continued(...)` is its
-  audit row `session.continued`, naming the person taken over (`triggered_by`). The continuation after a model rate
-  limit (`model.retry`, FIX-02, cause `retry`) and the renewal sentence after a refused model access
-  (`model.fallback`, HOT-26, cause `model`; HOT-51 point 7) have no pause row: they take the session's `turn_actor`
-  when they are handed over (`turn_actor`; it stays after `idle`), so the audit names the person of the continued turn.
+  `turn_actor` when the pause is recorded, NULL when that turn had none) and whether that turn was typed
+  (`TURN_TYPED`, runner migration `0073_continuation_actor_typed`); before the prompt is handed to the guest,
+  `continuation` stores both with the prompt (`runner.platform_prompt`). Its `prompt_accepted` then makes that person
+  the acting user, exactly like the prompt of the turn it continues - once (`accepted_at`), only for the session it
+  was written for - and the continuation of a typed turn a typed turn again, so the audit keeps its writer while a
+  commit never names that guess and a child never gets it (ADR-636 point 5); the sender line stays the platform's
+  (`prompts.speaker`). `continued(...)` is its audit row `session.continued`, naming the person taken over
+  (`triggered_by`). The continuation after a model rate limit (`model.retry`, FIX-02, cause `retry`), the renewal
+  sentence after a refused model access (`model.fallback`, HOT-26, cause `model`; HOT-51 point 7) and the notices of
+  the branch keeper and the moved-target check have no pause row: they take the session's `turn_actor` and its typed
+  flag when they are handed over (`continue_turn`; both stay after `idle`), so the audit names the person of the
+  continued turn.
   Every prompt the runner writes itself goes through `continuation` (a structural test keeps it so).
 - **Still acting** (ADR-070, ADR-089, for the audit since ADR-636): the person a continuation of the platform names
   (the session's `turn_actor`, a pause's recorded person, the chooser of a working mode) is remembered from an earlier
@@ -142,8 +145,11 @@ OWNER_UNKNOWN = (
     "The owner of this task is not known on this device, so none of the owner's records may be used (a GitHub"
     " connection, the DFX debug sign-in). Nothing was sent."
 )
-TURN_ACTOR = "(SELECT CASE WHEN s.turn_typed THEN NULL ELSE s.turn_actor END FROM runner.session s WHERE s.id = %s)"
+TURN_ACTOR = "(SELECT s.turn_actor FROM runner.session s WHERE s.id = %s)"
 """SQL of the acting user of a session's turn (parameter: the session ID), recorded with a pause."""
+TURN_TYPED = "COALESCE((SELECT s.turn_typed FROM runner.session s WHERE s.id = %s), false)"
+"""SQL of whether that turn was typed into the pane (parameter: the session ID), recorded with a pause next to the
+acting user, so its continuation keeps the person for the audit and stays a typed turn (`continuation`)."""
 CONTINUED = "session.continued"
 CAUSES = frozenset({"credit", "model", "retry", "branch", "mode"})
 """The causes of a prompt the runner writes itself: a credit or model pause, a model retry, the branch keeper's notice
@@ -191,23 +197,39 @@ async def prompt_accepted(
     A prompt ID that names no stored prompt being delivered to this session (its delivery row `registered` or `typed`;
     this observer runs before the delivery's, which marks it `accepted`) has no known author - a replayed or forged
     acceptance of an earlier prompt never brings back its author. A continuation the platform wrote for this session
-    (`continuation`, not accepted before) is attributed to the person of the turn it continues (module docstring). A
-    turn of text typed into the pane - a prompt ID that names neither a delivery nor a continuation of this session,
-    the `typed_prompt` of `sessions.journal.turn_reason` - is attributed to `typed_by`, the one person attached to write
+    (`continuation`, not accepted before) is attributed to the person of the turn it continues (module docstring), and
+    the continuation of a typed turn is a typed turn again (`platform_prompt.actor_typed`). A turn of text typed into
+    the pane - a prompt ID that names neither a delivery nor a continuation of this session, the `typed_prompt` of
+    `sessions.journal.turn_reason` - is attributed to `typed_by`, the one person attached to write
     (`terminal.attached.writer`; module docstring, "Typed turn"), and marks the turn typed (`turn_typed`, migration
     `0071_session_turn_typed`) until the next turn: such a turn has no verified text of an instruction."""
     known = prompt_id if _UUID_RE.fullmatch(prompt_id) else None
     await conn.execute(
         "UPDATE runner.session s SET turn_actor = CASE WHEN s.turn_open AND s.turn_actor IS DISTINCT FROM a.author"
         " THEN NULL ELSE a.author END, turn_typed = (s.turn_open AND s.turn_typed) OR a.typed, turn_open = true"
-        " FROM (SELECT t.typed, COALESCE((SELECT e.author_id FROM runner.prompt_event e"
-        " JOIN runner.prompt_delivery d ON d.event_id = e.event_id WHERE e.event_id = %s AND d.session_id = %s"
-        " AND d.state IN ('registered', 'typed')), (SELECT p.actor_id FROM runner.platform_prompt p"
-        " WHERE p.prompt_id = %s AND p.session_id = %s AND p.accepted_at IS NULL), CASE WHEN t.typed THEN %s::uuid END)"
+        " FROM (SELECT t.typed OR COALESCE(t.continued_typed, false) AS typed, COALESCE((SELECT e.author_id"
+        " FROM runner.prompt_event e JOIN runner.prompt_delivery d ON d.event_id = e.event_id WHERE e.event_id = %s"
+        " AND d.session_id = %s AND d.state IN ('registered', 'typed')), (SELECT p.actor_id"
+        " FROM runner.platform_prompt p WHERE p.prompt_id = %s AND p.session_id = %s AND p.accepted_at IS NULL),"
+        " CASE WHEN t.typed THEN %s::uuid END)"
         " AS author FROM (SELECT NOT EXISTS (SELECT 1 FROM runner.prompt_delivery d WHERE d.event_id = %s"
         " AND d.session_id = %s) AND NOT EXISTS (SELECT 1 FROM runner.platform_prompt p WHERE p.prompt_id = %s"
-        " AND p.session_id = %s) AS typed) t) a WHERE s.id = %s",
-        (known, session_id, known, session_id, typed_by, known, session_id, known, session_id, session_id),
+        " AND p.session_id = %s) AS typed, (SELECT p.actor_typed FROM runner.platform_prompt p WHERE p.prompt_id = %s"
+        " AND p.session_id = %s AND p.accepted_at IS NULL) AS continued_typed) t) a WHERE s.id = %s",
+        (
+            known,
+            session_id,
+            known,
+            session_id,
+            typed_by,
+            known,
+            session_id,
+            known,
+            session_id,
+            known,
+            session_id,
+            session_id,
+        ),
     )
     await conn.execute(
         "UPDATE runner.platform_prompt SET accepted_at = now() WHERE prompt_id = %s AND session_id = %s"
@@ -217,21 +239,42 @@ async def prompt_accepted(
 
 
 async def continuation(
-    conn: AsyncConnection[Any], *, session_id: str, prompt_id: str, actor_id: str | None, cause: str
+    conn: AsyncConnection[Any],
+    *,
+    session_id: str,
+    prompt_id: str,
+    actor_id: str | None,
+    cause: str,
+    actor_typed: bool = False,
 ) -> None:
     """Store a continuation prompt the platform writes for the session's interrupted turn with that turn's acting user
     (module docstring); a repeated hand-over of the same prompt keeps the first row, but a row of the same session the
     guest has not accepted yet takes the person `still_acting` checked for this hand-over: nobody when that person was
     dropped meanwhile, the person again once they write again. The row so never names a person the latest check did
-    not keep, and it names the person `session.continued` names."""
+    not keep, and it names the person `session.continued` names. `actor_typed`: the continued turn was typed into the
+    pane (`TURN_TYPED`), so its person is the attached writer, kept for the audit, and the continuation is a typed
+    turn again (`prompt_accepted`): never named as a co-author, never passed on (ADR-636 point 5)."""
     if cause not in CAUSES:
         raise ValueError("unknown continuation cause")
     await conn.execute(
-        "INSERT INTO runner.platform_prompt (prompt_id, session_id, actor_id, cause) VALUES (%s, %s, %s, %s)"
-        " ON CONFLICT (prompt_id) DO UPDATE SET actor_id = EXCLUDED.actor_id"
+        "INSERT INTO runner.platform_prompt (prompt_id, session_id, actor_id, cause, actor_typed)"
+        " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (prompt_id) DO UPDATE SET actor_id = EXCLUDED.actor_id,"
+        " actor_typed = EXCLUDED.actor_typed"
         " WHERE runner.platform_prompt.session_id = EXCLUDED.session_id AND runner.platform_prompt.accepted_at IS NULL",
-        (prompt_id, session_id, actor_id, cause),
+        (prompt_id, session_id, actor_id, cause, actor_typed and actor_id is not None),
     )
+
+
+async def continue_turn(
+    context: Any, conn: AsyncConnection[Any], *, session_id: str, prompt_id: str, cause: str
+) -> str | None:
+    """Store a continuation of the session's current turn (`continuation`): its acting user while that person still
+    acts in the workgroup (`still_acting`) and whether the turn was typed (`typed_turn`); the person stored, for
+    `continued`."""
+    actor = await still_acting(context, conn, session_id, await turn_actor(conn, session_id))
+    typed = await typed_turn(conn, session_id)
+    await continuation(conn, session_id=session_id, prompt_id=prompt_id, actor_id=actor, cause=cause, actor_typed=typed)
+    return actor
 
 
 def continued(*, task_id: str, session_id: str, prompt_id: str, actor_id: str | None, cause: str) -> dict[str, Any]:
@@ -259,7 +302,8 @@ async def typed_turn(conn: AsyncConnection[Any], session_id: str) -> bool:
 
 async def turn_actor(conn: AsyncConnection[Any], session_id: str) -> str | None:
     """The acting user of the session's turn now (`TURN_ACTOR`; it stays after `idle`), None without one - the person
-    the audit names for a continuation after a model rate limit (`model.retry`, FIX-02)."""
+    the audit names for a continuation after a model rate limit (`model.retry`, FIX-02); for a typed turn its attached
+    writer, whose continuation is stored with `actor_typed` (`typed_turn`)."""
     cursor = await conn.execute(f"SELECT {TURN_ACTOR}::text", (session_id,))
     found = await cursor.fetchone()
     return None if found is None else found[0]
@@ -322,7 +366,8 @@ async def stamp(conn: AsyncConnection[Any], session: Session) -> str | None:
             "SELECT CASE WHEN s.turn_open OR EXISTS (SELECT 1 FROM runner.subagent_instruction i"
             " WHERE i.child_session_id = s.id AND i.accepted_at IS NOT NULL) THEN s.turn_actor::text"
             " ELSE (SELECT o.actor_id::text FROM runner.operation o WHERE o.child_session_id = s.id"
-            " AND o.type = 'subagent.request' AND o.actor_id IS NOT NULL ORDER BY o.created_at, o.id LIMIT 1) END"
+            " AND o.type = 'subagent.request' AND o.actor_id IS NOT NULL AND NOT o.actor_typed"
+            " ORDER BY o.created_at, o.id LIMIT 1) END"
             " FROM runner.session s WHERE s.id = %s",
             (session.id,),
         )

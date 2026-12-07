@@ -907,10 +907,7 @@ async def notify(deliverer: Any, session_id: str, notice_id: str, text: str) -> 
     try:
         async with _switch(deliverer, session_id, None):
             async with env.transaction() as conn:
-                actor = await acting.still_acting(
-                    env.context, conn, session_id, await acting.turn_actor(conn, session_id)
-                )
-                await acting.continuation(conn, session_id=session_id, prompt_id=notice_id, actor_id=actor, cause=CAUSE)
+                await acting.continue_turn(env.context, conn, session_id=session_id, prompt_id=notice_id, cause=CAUSE)
             async with await env.client(row) as guest:
                 await speaker.register(
                     env, guest, vm_id=row.id, session_id=session_id, prompt_id=notice_id, text=text, line=LINE

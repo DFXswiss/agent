@@ -34,23 +34,23 @@ def test_every_platform_prompt_records_the_person_of_its_turn() -> None:
         "model/retry.py",
     ]
     for name, text in writers.items():
-        assert "acting.continuation(" in text, name
+        assert "acting.continuation(" in text or "acting.continue_turn(" in text, name
 
 
 def test_every_continuation_checks_that_its_person_still_writes_in_the_workgroup() -> None:
     """ADR-070, ADR-089: the person a continuation is stored with is remembered from an earlier turn, a pause or the
-    choice of a mode; each caller passes it through `acting.still_acting` first (`credentials/acting.py`)."""
+    choice of a mode; each caller passes it through `acting.still_acting` first (`credentials/acting.py`), or stores
+    the current turn's person with `acting.continue_turn`, which does so itself (ADR-636: with the typed flag)."""
     callers = {name: text for name, text in _modules().items() if "acting.continuation(" in text}
-    assert sorted(callers) == [
-        "billing/pause.py",
-        "github/keeper.py",
-        "github/moved_target.py",
-        "model/fallback.py",
-        "model/retry.py",
-        "modes/drivers.py",
-    ]
+    assert sorted(callers) == ["billing/pause.py", "model/fallback.py", "modes/drivers.py"]
     for name, text in callers.items():
         assert text.count("acting.still_acting(") >= text.count("acting.continuation("), name
+    helpers = sorted(name for name, text in _modules().items() if "acting.continue_turn(" in text)
+    assert helpers == ["github/keeper.py", "github/moved_target.py", "model/fallback.py", "model/retry.py"]
+    acting = _modules()["credentials/acting.py"]
+    helper = acting[acting.index("async def continue_turn(") : acting.index("def continued(")]
+    assert "await still_acting(" in helper
+    assert "await continuation(" in helper
 
 
 def test_every_background_use_of_the_last_turns_person_checks_it() -> None:
@@ -58,13 +58,8 @@ def test_every_background_use_of_the_last_turns_person_checks_it() -> None:
     for a continuation checks it with `acting.still_acting`. Background GitHub work no longer reads it at all: it acts
     with the task owner's records (`acting.writing_owner`, ADR-636)."""
     readers = {
-        name: text for name, text in _modules().items() if "turn_actor" in text and not name.startswith("credentials/")
+        name: text
+        for name, text in _modules().items()
+        if "acting.turn_actor(" in text and not name.startswith("credentials/")
     }
-    assert sorted(readers) == [
-        "github/keeper.py",
-        "github/moved_target.py",
-        "model/fallback.py",
-        "model/retry.py",
-    ]
-    for name, text in readers.items():
-        assert "acting.still_acting(" in text, name
+    assert sorted(readers) == []  # every reader goes through `acting.continue_turn`, which checks it (above)

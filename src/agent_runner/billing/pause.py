@@ -142,18 +142,21 @@ async def guest_control(
 
 async def _record(env: SessionEnv, session: LocalSession, interrupted: bool) -> None:
     """Open (or carry on) the credit pause of the session (`runner.credit_pause`) with the acting user of its turn
-    (`acting.TURN_ACTOR`, HOT-28); an open pause of an interrupted turn keeps the person it recorded."""
+    (`acting.TURN_ACTOR`, HOT-28) and whether that turn was typed (`acting.TURN_TYPED`, ADR-636); an open pause of an
+    interrupted turn keeps the person it recorded."""
     async with env.transaction() as conn:
         await conn.execute(
-            "INSERT INTO runner.credit_pause (session_id, org_id, interrupted, paused_at, actor_id) VALUES (%s, %s,"
-            f" %s, %s, {acting.TURN_ACTOR}) ON CONFLICT (session_id) DO UPDATE SET"
+            "INSERT INTO runner.credit_pause (session_id, org_id, interrupted, paused_at, actor_id, actor_typed)"
+            f" VALUES (%s, %s, %s, %s, {acting.TURN_ACTOR}, {acting.TURN_TYPED}) ON CONFLICT (session_id) DO UPDATE SET"
             " actor_id = CASE WHEN runner.credit_pause.resumed_at IS NULL AND runner.credit_pause.interrupted"
             " THEN runner.credit_pause.actor_id ELSE EXCLUDED.actor_id END,"
+            " actor_typed = CASE WHEN runner.credit_pause.resumed_at IS NULL AND runner.credit_pause.interrupted"
+            " THEN runner.credit_pause.actor_typed ELSE EXCLUDED.actor_typed END,"
             " interrupted = CASE WHEN runner.credit_pause.resumed_at IS NULL"
             " THEN runner.credit_pause.interrupted OR EXCLUDED.interrupted ELSE EXCLUDED.interrupted END,"
             " paused_at = CASE WHEN runner.credit_pause.resumed_at IS NULL"
             " THEN runner.credit_pause.paused_at ELSE EXCLUDED.paused_at END, resumed_at = NULL",
-            (session.id, session.org_id, interrupted, datetime.fromtimestamp(env.wall(), UTC), session.id),
+            (session.id, session.org_id, interrupted, datetime.fromtimestamp(env.wall(), UTC), session.id, session.id),
         )
 
 
@@ -205,19 +208,28 @@ async def continue_after_credit(
     """Step 2 of the module docstring."""
     async with env.transaction() as conn:
         cursor = await conn.execute(
-            "SELECT session_id::text, org_id::text, interrupted, paused_at, actor_id::text FROM runner.credit_pause"
-            " WHERE resumed_at IS NULL ORDER BY paused_at, session_id"
+            "SELECT session_id::text, org_id::text, interrupted, paused_at, actor_id::text, actor_typed"
+            " FROM runner.credit_pause WHERE resumed_at IS NULL ORDER BY paused_at, session_id"
         )
         pauses = await cursor.fetchall()
-    for session_id, org_id, interrupted, paused_at, actor_id in pauses:
+    for session_id, org_id, interrupted, paused_at, actor_id, actor_typed in pauses:
         if state.exhausted(desired, org_id) or model_pauses.held(env.context, session_id):
             continue
         async with lock(session_id):
-            await _continue(env, resumer, session_id, interrupted, paused_at, actor_id=actor_id)
+            await _continue(
+                env, resumer, session_id, interrupted, paused_at, actor_id=actor_id, actor_typed=actor_typed
+            )
 
 
 async def _continue(
-    env: SessionEnv, resumer: Any, session_id: str, interrupted: bool, paused_at: datetime, *, actor_id: str | None
+    env: SessionEnv,
+    resumer: Any,
+    session_id: str,
+    interrupted: bool,
+    paused_at: datetime,
+    *,
+    actor_id: str | None,
+    actor_typed: bool = False,
 ) -> None:
     """One recorded pause whose org has credit again (step 2); the continuation is attributed to the person of the
     interrupted turn (`actor_id`, `acting.continuation`, HOT-28; for the audit only, KONZEPT E-58)."""
@@ -236,7 +248,9 @@ async def _continue(
         continued = prompt_id(session_id, paused_at)
         async with env.transaction() as conn:
             actor = await acting.still_acting(env.context, conn, session_id, actor_id)
-            await acting.continuation(conn, session_id=session_id, prompt_id=continued, actor_id=actor, cause=CAUSE)
+            await acting.continuation(
+                conn, session_id=session_id, prompt_id=continued, actor_id=actor, cause=CAUSE, actor_typed=actor_typed
+            )
         try:
             async with await env.client(row) as guest:
                 await speaker.register(

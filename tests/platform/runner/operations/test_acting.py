@@ -291,10 +291,11 @@ def test_a_typed_turn_names_the_one_writer_attached_to_its_pane(rig: Rig) -> Non
     run(rig, body)
 
 
-def test_the_guessed_writer_of_a_typed_turn_is_not_passed_on(rig: Rig) -> None:
-    """ADR-636 point 5: the writer of a typed turn is a guess for the audit. A pause of that turn (the person a later
-    continuation takes over, `acting.TURN_ACTOR`) and a child's instruction (`subagents.turns._passed_on`) carry
-    nobody, so neither a continuation nor a subagent names that person, e.g. as a co-author."""
+def test_the_continuation_of_a_typed_turn_keeps_its_writer_for_the_audit_and_stays_typed(rig: Rig) -> None:
+    """ADR-636 point 5 with REVIEW.md (a continuation keeps its acting user): the writer of a typed turn is a guess for
+    the audit. A continuation of that turn (`acting.TURN_ACTOR`, `TURN_TYPED`, `continue_turn`) keeps the writer and is
+    a typed turn again, so its operations name the writer and are stamped typed (never a co-author); a child's
+    instruction (`subagents.turns.passed_on`) and a child's stamp from a typed `subagent.request` carry nobody."""
 
     async def body(env: Any) -> None:
         kit = await setup(env)
@@ -303,15 +304,56 @@ def test_the_guessed_writer_of_a_typed_turn_is_not_passed_on(rig: Rig) -> None:
             await conn.execute("UPDATE runner.session SET turn_open = false")
         with attached.writing(turns.sid, BOB):
             await turns.accepted(uuid7())
-            assert await turns.request() == BOB  # the turn's own operations still name bob
-            async with env.pool.connection() as conn:
-                assert await acting.turn_actor(conn, turns.sid) is None
-            await turns.idle()
-            await turns.accepted(await turns.prompt(ALICE))
-            async with env.pool.connection() as conn:
-                assert await acting.turn_actor(conn, turns.sid) == ALICE  # a delivered prompt's author is passed on
-        assert subagent_turns._passed_on(SimpleNamespace(actor_id=BOB, actor_typed=True)) is None
-        assert subagent_turns._passed_on(SimpleNamespace(actor_id=BOB, actor_typed=False)) == BOB
+            assert await turns.request() == BOB  # the turn's own operations name bob
+        async with env.pool.connection() as conn:
+            assert await acting.turn_actor(conn, turns.sid) == BOB
+            assert await acting.typed_turn(conn, turns.sid) is True
+        await turns.idle()  # the platform interrupted the typed turn
+        prompt_id = uuid7()
+        async with env.pool.connection() as conn:
+            kept = await acting.continue_turn(
+                env.context, conn, session_id=turns.sid, prompt_id=prompt_id, cause="retry"
+            )
+        assert kept == BOB
+        rows = await env.rows("SELECT actor_id::text, actor_typed FROM runner.platform_prompt")
+        assert rows == [(BOB, True)]
+        await turns.accepted(prompt_id)
+        assert await turns.turn() == (BOB, True)
+        async with env.pool.connection() as conn:
+            assert await acting.typed_turn(conn, turns.sid) is True  # the continuation is a typed turn again
+        await turns.request()
+        typed = await env.rows("SELECT actor_id::text, actor_typed FROM runner.operation ORDER BY created_at, id")
+        assert typed[-1] == (BOB, True)
+        # a delivered prompt's turn is no typed turn: its author is passed on
+        await turns.idle()
+        await turns.accepted(await turns.prompt(ALICE))
+        async with env.pool.connection() as conn:
+            assert await acting.turn_actor(conn, turns.sid) == ALICE
+            assert await acting.typed_turn(conn, turns.sid) is False
+        assert subagent_turns.passed_on(SimpleNamespace(actor_id=BOB, actor_typed=True)) is None
+        assert subagent_turns.passed_on(SimpleNamespace(actor_id=BOB, actor_typed=False)) == BOB
+
+    run(rig, body)
+
+
+def test_a_child_never_takes_the_writer_of_a_typed_subagent_request(rig: Rig) -> None:
+    """ADR-636 point 5: before its first accepted instruction a child's operations take the person of its
+    `subagent.request` - never the guessed writer of a typed turn (`acting.stamp`)."""
+
+    async def body(env: Any) -> None:
+        kit = await setup(env)
+        parent = await kit.session(actor=BOB)
+        child = await kit.session(3, depth=1, actor=None)
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET turn_open = false WHERE id = %s", (child,))
+        turns = Turns(kit, parent)
+        assert await turns.request("subagent.request") == BOB
+        async with env.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE runner.operation SET child_session_id = %s, actor_typed = true WHERE type = 'subagent.request'",
+                (child,),
+            )
+        assert await turns.request(sid=child) is None
 
     run(rig, body)
 

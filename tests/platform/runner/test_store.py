@@ -261,7 +261,8 @@ TABLES = {
     "operator_binding": ["session_id", "file_name", "bound_at"],
     "billing_meter": ["vm_id", "measured_through"],
     "operator_origin": ["session_id", "bound_at"],
-    "credit_pause": ["session_id", "org_id", "interrupted", "paused_at", "resumed_at", "actor_id"],  # actor_id: 0040
+    # actor_id: 0040; actor_typed: 0073_continuation_actor_typed (ADR-636)
+    "credit_pause": ["session_id", "org_id", "interrupted", "paused_at", "resumed_at", "actor_id", "actor_typed"],
     # 0022 (KOR-50, ADR-081 sections 2-4): used-up and refused accesses, the model pauses of main sessions
     "access_limit": ["access_key", "kind", "until", "readable", "limited_at", "identity"],
     "model_pause": [
@@ -276,9 +277,11 @@ TABLES = {
         "suspended",
         "resumed_at",
         "actor_id",  # 0040 (HOT-28)
+        "actor_typed",  # 0073_continuation_actor_typed (ADR-636)
     ],
-    # 0040 (HOT-28): the continuation prompts the platform wrote, with the person of the turn they continue
-    "platform_prompt": ["prompt_id", "session_id", "actor_id", "cause", "created_at", "accepted_at"],
+    # 0040 (HOT-28): the continuation prompts the platform wrote, with the person of the turn they continue;
+    # 0073_continuation_actor_typed (ADR-636): whether that turn was typed
+    "platform_prompt": ["prompt_id", "session_id", "actor_id", "cause", "created_at", "accepted_at", "actor_typed"],
     # 0041 (FIX-02): turns a retryable model error ended and that the platform continues
     "turn_retry": ["session_id", "stop_error", "failed_at", "attempts", "due_at", "continued_at"],
     # 0047 (HOT-34): workgroup VMs set aside after a failed restart, kept for the analysis

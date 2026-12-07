@@ -114,7 +114,7 @@ from agent_runner.subagents.extensions import (
 )
 from agent_runner.subagents.instructions import Instruction
 from agent_runner.subagents.rules import child_limits, harness_line, initial_prompt
-from agent_runner.subagents.turns import Turns
+from agent_runner.subagents.turns import Turns, passed_on
 from agent_runner.vm import records as vm_records
 from agent_runner.vm.records import VmRow
 
@@ -322,7 +322,7 @@ class Subagents:
             task_id=parent.task_id,
             purpose=str(ctx.params["purpose"]),
             prompt=str(ctx.params["prompt"]),
-            actor_id=op.actor_id,
+            actor_id=passed_on(op),  # never the guessed writer of a typed turn (ADR-636 point 5)
         )
         await self.turns.record_request(op, child, parent.id)
         try:

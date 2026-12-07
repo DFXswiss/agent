@@ -1966,15 +1966,17 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
   turn ended early. Continue the interrupted work where you stopped." and the platform's sender line
   (`runner.turn_retry`). A person's waiting prompt, an ended session or a credit or model pause drops it. The
   continuation keeps the person of the turn it continues for the audit, like the other continuations below: it takes
-  the session's `turn_actor` when it is handed over (`credentials.acting.turn_actor`, nobody for a typed turn) and is
-  stored with that person (`runner.platform_prompt`, cause `retry`); its access follows the task, as for every turn
+  the session's `turn_actor` when it is handed over (`credentials.acting.continue_turn`; for a typed turn its writer
+  with the typed flag) and is stored with that person (`runner.platform_prompt`, cause `retry`); its access follows the task, as for every turn
   (KONZEPT E-58, ADR-636).
 - **Continuation keeps the person** (HOT-28, ADR-070): a continuation the runner writes itself – the sentences above
   and the continuation after a credit (`billing.pause`, ADR-062 section 6) – is no new instruction, but it continues the turn of one. The pause
   records the acting user of the interrupted turn (`model_pause.actor_id`, `credit_pause.actor_id`: the session's
-  `turn_actor` then, NULL for a typed turn); the prompt is stored with that person (`runner.platform_prompt`) before
-  it is handed to the guest, and its `prompt_accepted` makes that person the acting user of the continued turn (once,
-  only for that session), so the operations after the continuation name the same person in the audit as before -
+  `turn_actor` then) and whether that turn was typed (`actor_typed`, runner migration `0073_continuation_actor_typed`);
+  the prompt is stored with both (`runner.platform_prompt`) before it is handed to the guest, and its
+  `prompt_accepted` makes that person the acting user of the continued turn (once, only for that session) - the
+  continuation of a typed turn a typed turn again, so its writer is never a co-author or passed on (ADR-636 point 5) -
+  so the operations after the continuation name the same person in the audit as before -
   also after a restart of the daemon. Which connections they use follows the task, never that person (KONZEPT E-58,
   ADR-636: the task owner's records, the owner's GitHub connection only where released). A turn without acting user
   stays without one. The person is remembered from an earlier turn, so it is checked again when the continuation is
@@ -2687,7 +2689,8 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   ended. The executor resumes a suspended child, registers the prompt at the guest with the child's sender line
   (prompt ID = operation ID) and succeeds with `{session_id, instruction_id}`. The acting user of a child's turn is
   the acting user of the instruction it accepted (`credentials.acting.stamp`; before its first acceptance the one of
-  the `subagent.request`): it decides the child's reads, its operations' `triggered_by` and its personal connections.
+  the `subagent.request`; nobody for an instruction from a typed turn, `subagents.turns.passed_on`): it decides only
+  its operations' `triggered_by` - the child's reads and connections follow from its task (KONZEPT E-58, ADR-636).
 - **End.** `subagent.stop {session_id}` (same pre-check) stops the child; it also ends when its parent ended
   (stopped by the runner), when the task is closed, when `subagent_max_runtime_seconds` (> 0) is reached since its
   creation (`failed` `runtime_exceeded`), and when its VM moves to the newest golden or is replaced by hand while the

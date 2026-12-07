@@ -300,7 +300,14 @@ async def _continue(deliverer: Any, session_id: str, pause: pauses.Pause) -> boo
             continued = prompt_id(session_id, pause.paused_at)
             async with env.transaction() as conn:
                 actor = await acting.still_acting(env.context, conn, session_id, pause.actor_id)
-                await acting.continuation(conn, session_id=session_id, prompt_id=continued, actor_id=actor, cause=CAUSE)
+                await acting.continuation(
+                    conn,
+                    session_id=session_id,
+                    prompt_id=continued,
+                    actor_id=actor,
+                    cause=CAUSE,
+                    actor_typed=pause.actor_typed,
+                )
             try:
                 async with await env.client(row) as guest:
                     await speaker.register(
@@ -466,8 +473,7 @@ async def _renewed(deliverer: Any, session_id: str, refused: revocation.Refusal,
         target, _key = await label_of(env, current)
         prompt = prompt_id(f"{session_id}:renewed:{tries}", refused.paused_at)
         async with env.transaction() as conn:
-            actor = await acting.still_acting(env.context, conn, session_id, await acting.turn_actor(conn, session_id))
-            await acting.continuation(conn, session_id=session_id, prompt_id=prompt, actor_id=actor, cause=CAUSE)
+            actor = await acting.continue_turn(env.context, conn, session_id=session_id, prompt_id=prompt, cause=CAUSE)
         try:
             async with await env.client(row) as guest:
                 text = RENEWED if refused.model is None else MODEL_SERVED.format(model=refused.model)
