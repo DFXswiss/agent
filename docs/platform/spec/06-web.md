@@ -1895,15 +1895,16 @@ newest `CK` after a rotation.
 workgroups it is enabled for ("Enabled for", "Every workgroup (set by an older hub)" while the hub sends no
 enablement); admins choose them ("Choose workgroups", checkboxes of the organization's active workgroups,
 `PUT /v1/github-identities/{id}/workgroups`). A private organization shows instead that every GitHub action uses the
-own account of the person who gives the instruction, and offers no company account. The workgroup's default and the
+own account of the task owner (ADR-628), and offers no company account. The workgroup's default and the
 composer's "GitHub account" offer only company accounts enabled for the workgroup, none in a private organization,
-where a line says that commits, pushes, pull requests and comments always use the person's own account. The task
+where a line says that commits, pushes, pull requests and comments always use the task owner's own account. The task
 header names the account that acts – the chosen one or, for "Automatic", the enabled workgroup or organization default,
-else "the own GitHub account of the person who gives the instruction" – and, for a company account, that it commits
-and opens the pull requests (GitHub signs a GitHub App's commits, ADR-681) and names that person as co-author. Which
-accounts a workgroup offers and which account "Automatic" names the hub computes per workgroup (`choices` of
-`GET /v1/me/github-identities`, rule E-58); the browser only leaves out an own record it could not verify, a company
-account a revoked agent wrote and, while the verified log does not name a team organization, every company account.
+else "the own GitHub account of the task owner" – and, for a company account, that it commits and opens the pull
+requests (GitHub signs a GitHub App's commits, ADR-681) and names the person who gave the instruction as co-author.
+Which accounts a workgroup offers and which account "Automatic" names the hub computes per workgroup (`choices` of
+`GET /v1/me/github-identities`, rule E-58; a task of another owner takes `usable_others`, which holds no own account
+of the viewer, ADR-628); the browser only leaves out an own record it could not verify, a company account a revoked
+agent wrote and, while the verified log does not name a team organization, every company account.
 Each row of the pull-request list says which
 GitHub account opened it ("Opened by the GitHub account <login>", `opened_by` of `github.pull_status`). German and
 English.

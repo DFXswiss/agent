@@ -1873,6 +1873,27 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Passkey-Zustimmung in [E-49](#e-49) gilt weiter für jeden neuen Orchestrator eines Kontos mit Passkey.
 - **Umsetzung:** [ADR-432](adr/432-any-number-of-orchestrators.md).
 
+<a id="e-64"></a>
+
+### E-64 – GitHub nur mit einer Identität der Aufgabe oder ihres Eigentümers
+
+- **Datum:** 2026-12-04
+- **Regel:** Ein GitHub-Schritt einer Session nutzt nur eine GitHub-Identität ihrer Aufgabe oder des Eigentümers der
+  Aufgabe (sein eigenes Konto oder ein Firmenkonto, das er nutzen darf), nie das eigene Konto einer anderen Person,
+  auch nicht der Person, die die Anweisung gegeben hat. Fehlt die richtige Identität, bricht der Schritt mit einer
+  klaren Meldung ab (oder wartet, bis der Eigentümer GitHub verbindet). Die Wahl des eigenen Kontos einer anderen
+  Person wird abgelehnt, gezählt und alarmiert; dazu gibt es einen Test.
+- **Wortlaut:**
+  > Eine Sitzung benutzt nur die GitHub-Identität ihrer Aufgabe oder ihres Eigentümers, nie die einer anderen Person.
+  > Fehlt die richtige, bricht der Schritt mit klarer Meldung ab. Dazu Test und Alarm.
+- **Bezug:** **ersetzt den GitHub-Satz der Auslegung [A15](#a-15)** („GitHub-Aktionen laufen nur mit Identitäten,
+  die der Anweisende nutzen darf“) und damit für GitHub die persönliche Verbindung des Anweisenden aus
+  [ADR-070](adr/070-personal-connections-follow-the-instruction.md) und [ADR-078](adr/078-github-identities.md)
+  Abschnitt 2. Die Anweisung trägt weiter ihren verifizierten Menschen ([A15](#a-15), „ausgelöst durch“).
+- **Umsetzung:** gebaut – [ADR-628](adr/628-github-identity-of-the-task-owner.md): `credentials.acting.identity_user`
+  (der Eigentümer der Aufgabe), Hub-Prüfung H2a und die Wahl der Aufgaben-Identität gegen den Eigentümer, Zähler
+  `agent_runner_github_identity_foreign_total` und Alarm `agent-runner-github-identity-foreign`.
+
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
 **Dies sind Auslegungen, keine Entscheide des Auftraggebers.** Sie lösen Widersprüche zwischen Konzept und Regeln und
@@ -1943,8 +1964,8 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 <a id="a-15"></a>
 - **A15 – Gemeinsame Sessions:** Jede Anweisung trägt den verifizierten Menschen, der sie gegeben hat, und ihre
   Folgen gehören ihm: Jede Operation daraus nennt ihn im Audit („ausgelöst durch“), der Verbrauch wird weiter der
-  Organization belastet ([Idee 36](#k-idee-36), [Idee 37](#k-idee-37)). GitHub-Aktionen laufen nur mit
-  Identitäten, die der Anweisende nutzen darf ([§9 Punkt 3](#k-9-b3)).
+  Organization belastet ([Idee 36](#k-idee-36), [Idee 37](#k-idee-37)). Mit welcher GitHub-Identität ein Schritt
+  handelt, regelt seit dem 2026-12-04 [E-64](#e-64) ([§9 Punkt 3](#k-9-b3)).
 <a id="a-16"></a>
 - **A16 – Mittelbare Ausführung:** Workflow-Dateien im Ziel-Repository werden nicht gesperrt; ein Workflow läuft mit
   den Rechten, die der verbundene GitHub-Account dort hat ([E-08](#e-08), [E-11](#e-11), [§9 Punkt 5](#k-9-b5)).

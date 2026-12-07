@@ -160,9 +160,10 @@ def test_accounts_lists_own_and_company_identities(tool: Tool, hub: HubFake, acc
     def choice() -> Json:
         return next(item for item in tool.run("github", "accounts")[1]["choices"] if item["wg_id"] == wg)
 
-    assert choice() == {"wg_id": wg, "usable": own, "automatic": None}
+    assert choice() == {"wg_id": wg, "usable": own, "usable_others": [], "automatic": None}
     state_of(hub).enabled[shared] = [wg]
-    assert choice() == {"wg_id": wg, "usable": own, "automatic": None}  # the user's private org: never a company one
+    # the user's private org: never a company one; a task of another owner offers none of the user's own (ADR-628)
+    assert choice() == {"wg_id": wg, "usable": own, "usable_others": [], "automatic": None}
     text = json.dumps(listed)
     assert all(secret not in text for secret in ("gho_secret", "ghu_minted", "ghp_company", SEED))
     # a record gone between the list and its read is left out; any other failure of the read fails the command
@@ -250,6 +251,8 @@ def test_own_records_are_checked_like_the_primary_one(tool: Tool, hub: HubFake, 
         {**good, "choices": [{**pick, "usable": "x"}]},
         {**good, "choices": [{**pick, "usable": [5]}]},
         {**good, "choices": [{**pick, "automatic": 5}]},
+        {**good, "choices": [{**pick, "usable_others": "x"}]},
+        {**good, "choices": [{**pick, "usable_others": [5]}]},
         {**good, "choices": [{"wg_id": pick["wg_id"], "usable": []}]},
     ):
         hub.hooks[("GET", "/v1/me/github-identities")] = serve(answer_body)
@@ -257,6 +260,9 @@ def test_own_records_are_checked_like_the_primary_one(tool: Tool, hub: HubFake, 
     # a hub before ADR-113 sends no enablement
     hub.hooks[("GET", "/v1/me/github-identities")] = serve(good)
     assert tool.run("github", "accounts")[1]["enablement"] is None
+    # a hub before ADR-628 sends no `usable_others`: the choice is printed without it
+    hub.hooks[("GET", "/v1/me/github-identities")] = serve({**good, "choices": [pick]})
+    assert tool.run("github", "accounts")[1]["choices"] == [pick]
 
 
 # --- primary, remove ---

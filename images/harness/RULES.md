@@ -271,7 +271,7 @@ Operation types and parameter examples:
   answer on that task's whiteboard or complete it. `text` holds the question, the context and what you need back (up
   to 4000 characters), `urgency` is optional; the result names the task (`task_id`):
   `{"type": "person.request", "params": {"person": "0193002d-0000-7000-8000-000000000043", "title": "Release window for the payment fix", "text": "Which window suits you: Tuesday or Thursday morning?"}}`
-- `github.list_identities` – the GitHub accounts you may act with in this task (your instructing user's own accounts,
+- `github.list_identities` – the GitHub accounts you may act with in this task (the task owner's own accounts,
   company accounts of the organization, the operator's account), the one that applies now and the people you may name
   as co-authors; every other `github.*` type takes an optional `github_identity` (an `id` of this list), and
   `github.commit` also `author`, `committer` (account `id`s), `co_authors` (user IDs of this list) and `signing`
