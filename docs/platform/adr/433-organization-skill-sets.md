@@ -2,16 +2,16 @@
 
 Status: Accepted (2026-12-02)
 
-- [KONZEPT](../KONZEPT.md): [E-63](../KONZEPT.md#e-63), [§10 Punkt 1](../KONZEPT.md#k-10-b1), [§5 Punkt 2](../KONZEPT.md#k-5-b2), [§5 Punkt 4](../KONZEPT.md#k-5-b4), [§9 Punkt 3](../KONZEPT.md#k-9-b3), [E-32](../KONZEPT.md#e-32)
+- [KONZEPT](../KONZEPT.md): [E-65](../KONZEPT.md#e-65), [§10 Punkt 1](../KONZEPT.md#k-10-b1), [§5 Punkt 2](../KONZEPT.md#k-5-b2), [§5 Punkt 4](../KONZEPT.md#k-5-b4), [§9 Punkt 3](../KONZEPT.md#k-9-b3), [E-32](../KONZEPT.md#e-32)
 - Deviates from DESIGN.md: no
 - Summary: An org admin names a skill source (GitHub repository, branch or commit, manifest path) for the organization, optionally overridden per workgroup, as a sealed `settings.skills` event; at every start and resume of a session the runner pins the source to a commit with the task owner's own GitHub connection, reads only the listed skill directories, validates and keeps them per commit, and the guest installs them root-owned and read-only into the session's user-level skills directory and its harness (guest change `ADR-433-skills`); the SHA is recorded in a sealed session status and the audit `session.skills`; a source that cannot be used fails the session `skills_unavailable` and notifies the admins
 
-Implements rule [E-63](../KONZEPT.md#e-63) (all development on agent.dfx.swiss, the team's rules in every session) for
+Implements rule [E-65](../KONZEPT.md#e-65) (all development on agent.dfx.swiss, the team's rules in every session) for
 the rules and knowledge a team keeps as Claude Code skills, and extends the standardised harness of every session
 ([§10 Punkt 1](../KONZEPT.md#k-10-b1)).
 
 ## Context
-[E-63](../KONZEPT.md#e-63): every employee works on the platform only, so without this ADR every person would copy
+[E-65](../KONZEPT.md#e-65): every employee works on the platform only, so without this ADR every person would copy
 rules into prompts or lose them. Teams keep those rules as Claude Code skills (a directory per skill with `SKILL.md`) in
 an own repository - often a private one. A platform session gets a fresh home at every start, and the harness keeps
 `.claude/` and `CLAUDE.md` away from the session itself ([ADR-045](045-final-attack-gate-hardening.md)); personal rules
@@ -35,10 +35,10 @@ organization the team's skills, the same for everybody, pinned and visible.
      an older setting, and without it would start the organization's sessions without the skills. The runner keeps
      the newest verified event per target as received with the author's verified signing key
      (`runner.skill_settings`, filled by the inbox consumer `skills.settings`, which also takes the events this device
-     cannot open, `Consumer.unopened`; migration `0072_skill_settings`) and opens it only into memory. A stored event
+     cannot open, `Consumer.unopened`; migration `0076_skill_settings`) and opens it only into memory. A stored event
      that does not open on this device or a body outside the contract fails (`settings_unreadable`): it may have
      named a source; a body that opens to no object at all reaches the consumer through `unopened` as well, instead
-     of being refused by the inbox. Runner migration `0072_skill_settings` pulls the organization scopes once more
+     of being refused by the inbox. Runner migration `0076_skill_settings` pulls the organization scopes once more
      from their start, so a runner that comes after the hub keeps the settings an older runner skipped. A start
      counts "no stored setting" as "no source" only once no `settings.skills` of the organization is left for its
      daemon: the org scope was pulled to the end (`Inbox.drained`), or the hub holds no such event after the device's
@@ -156,7 +156,7 @@ organization the team's skills, the same for everybody, pinned and visible.
    workgroup VM to follow the newest golden, ADR-093, after which a person retries the task: a manual step of the
    roll-out, named in the error's next step and in the consequences below); the task's attention record is `blocked/
    skills_unavailable`, and the hub notifies every admin of the organization (`skills.failed`, `ref` =
-   `skills:<setting>:<error>`, once while unread; hub migration `0085_skill_sets`). A session never starts silently
+   `skills:<setting>:<error>`, once while unread; hub migration `0091_skill_sets`). A session never starts silently
    without the skills, and an older kept set is never used instead of the pinned commit.
 6. **Settings and tool.** The web page "Organization skills" of the category "Organization" (`/o/:org/skills`,
    ADR-642: its one place; the former `/settings#org-skills` leads there; admins write, members read) shows the
@@ -193,10 +193,10 @@ Reused:
 Added: the event kind `settings.skills`, `contracts/skills/manifest.json`, the guest field `harness.skills` and
 `src/agent_guest/skills.py` and the harness block of `src/agent_guest/harness.py` (guest change
 `ADR-433-skills`), the runner area `src/agent_runner/skills/` and migration
-`0072_skill_settings`, the session failure and attention reason `skills_unavailable`, the outbox audit action
+`0076_skill_settings`, the session failure and attention reason `skills_unavailable`, the outbox audit action
 `session.skills`, the notification kind `skills.failed` (`src/agent_hub/notifications/skills.py`, `outbox.py`, hub
-migration `0085_skill_sets`), `src/agent_platform/orgskills.py`, `web/src/core/org-skills/skills.ts` and
-`web/src/ui/settings/sections/org-skills/index.tsx`, the `RULES.md` section, [E-63](../KONZEPT.md#e-63).
+migration `0091_skill_sets`), `src/agent_platform/orgskills.py`, `web/src/core/org-skills/skills.ts` and
+`web/src/ui/settings/sections/org-skills/index.tsx`, the `RULES.md` section, [E-65](../KONZEPT.md#e-65).
 
 **Not used, with their different job:** `github.checkout` (`src/agent_runner/github/archives.py`) reads a whole
 repository into a session's workspace and skips links and protected names silently; a skill set must refuse them, read
@@ -225,7 +225,7 @@ end within its own deadline with a failure reason, so the skills load has its ow
   admins are notified, the owner sees `skills_unavailable` with `github_not_connected`.
 - Roll-out: hub first (failure reason, audit action, notification kind, the device pull of `settings.skills` of
   every epoch), then runners, then the goldens; a device whose runner follows later replays its organization scopes
-  once (migration `0072_skill_settings`), so no setting saved meanwhile is lost.
+  once (migration `0076_skill_settings`), so no setting saved meanwhile is lost.
 - After a rotation of the organization's key, a newly assigned device fails the organization's starts
   (`settings_unreadable`) until an admin saves the skill source again; the admins are notified by the first failure.
   The device pull's rule that a device gets no event of an epoch before its first held one (05-runner.md section
@@ -263,6 +263,6 @@ later needs no admin to save the source again (today it fails loudly until one d
   it is follow-up 7 above.
 - **A fetch by the guest or the session itself.** Rejected: the session would need a GitHub token in the VM and could
   change what it reads; the runner reads with the owner's connection outside the sandbox.
-- **A silent start without skills, or an older kept set, when the source is unreachable.** Rejected by E-63: the team's
+- **A silent start without skills, or an older kept set, when the source is unreachable.** Rejected by E-65: the team's
   rules must hold in every session, so a failure is loud and stops the start.
 - **A default source of the platform.** Rejected: the platform stays generic; nothing happens without an admin.

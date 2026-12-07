@@ -151,7 +151,7 @@ def test_without_a_source_nothing_is_added_or_recorded(monkeypatch: pytest.Monke
 
 def test_no_source_counts_only_once_the_org_scope_was_pulled(monkeypatch: pytest.MonkeyPatch) -> None:
     """Review 1 round 9 of #433: a device that has not pulled the org scope to the end (newly assigned, or replaying
-    it after migration 0072_skill_settings) may not have the setting yet - the start fails `settings_unreadable`
+    it after migration 0076_skill_settings) may not have the setting yet - the start fails `settings_unreadable`
     instead of starting without the skills; a setting the catch-up pull brought is used."""
     env, events = prepared(monkeypatch, None, caught_up=False)
     with pytest.raises(StartFailed):

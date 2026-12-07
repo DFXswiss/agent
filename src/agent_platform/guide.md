@@ -840,7 +840,7 @@ agent-platform org skills set --org <org_id> [--wg <wg_id>] --repo example-org/t
 agent-platform org skills clear --org <org_id> [--wg <wg_id>]    # admins; --wg removes only that workgroup's override
 ```
 
-Organization skills (ADR-433, rule E-63): an admin names a GitHub repository of the team's Claude Code skills, a branch
+Organization skills (ADR-433, rule E-65): an admin names a GitHub repository of the team's Claude Code skills, a branch
 or a full commit SHA and the path of its manifest `{"version": 1, "skills": ["<dir>", ...]}`; `--wg` sets an override
 for one workgroup. There is no default: without a setting no session gets skills. Every session of the organization -
 main session, subagent, a session started again - pins the source to a commit at its start, with the task owner's own

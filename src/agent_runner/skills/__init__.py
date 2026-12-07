@@ -1,1 +1,1 @@
-"""Organization skill sets (ADR-433, rule E-63): the admin-named source, pinned, validated and delivered per start."""
+"""Organization skill sets (ADR-433, rule E-65): the admin-named source, pinned, validated and delivered per start."""

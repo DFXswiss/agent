@@ -1,4 +1,4 @@
-"""Request amender of the skills area (`sessions.extensions`, ADR-433 sections 4 and 5, rule E-63): every session of an
+"""Request amender of the skills area (`sessions.extensions`, ADR-433 sections 4 and 5, rule E-65): every session of an
 organization with a skill source starts with the organization's skills, pinned to one commit.
 
 `amend` runs for every start - a main session, a subagent, a session started again or moved - and, being `on_resume`,
@@ -8,7 +8,7 @@ also for a session resumed on its own VM, so no start ever goes without the set:
    source). None counts as "no admin named a source" (the platform has no default; nothing is added and nothing
    recorded) only once no `settings.skills` of the organization is left for this daemon (`_caught_up`: the inbox's
    `drained`, else a probe of the hub for such an event after the device's cursor, `Inbox.pending`, and one pull,
-   bounded by `CATCH_UP_S`) - a device newly assigned, or one whose org scopes migration `0072_skill_settings`
+   bounded by `CATCH_UP_S`) - a device newly assigned, or one whose org scopes migration `0076_skill_settings`
    replays, may not have the setting yet, so such a start fails `settings_unreadable`; other kinds the org scope holds
    back never stop a start;
 2. the guest must take `harness.skills` (its golden has the change `SKILLS_GUEST`, `guest_features.current_guest`), else

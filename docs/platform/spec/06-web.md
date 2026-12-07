@@ -2072,7 +2072,7 @@ the record. A record that does not open or holds a body outside the contract is 
 saving new rules replaces it. Every new session of the user reads the rules; running sessions keep theirs. The list of
 stored credentials (§8.2) shows the record with its length.
 
-### 8.2b Organization skills (ADR-433, rule E-63)
+### 8.2b Organization skills (ADR-433, rule E-65)
 
 The page "Organization skills" of the category "Organization" (`/o/:org/skills`, ADR-642; settings section
 `settings/org-skills`, page `skills` of `settings/pages.ts`; the former `/settings#org-skills` leads there) of the
