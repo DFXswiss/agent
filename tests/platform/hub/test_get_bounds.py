@@ -59,6 +59,7 @@ BOUNDS: dict[str, str] = {
     "/v1/device/mailboxes": "capped:200",  # KOR-74, ADR-099 section 2
     "/v1/device/personal-rules/{owner}": ONE,  # ADR-478 section 3: the owner's record of one workgroup
     "/v1/device/logs": "paged",
+    "/v1/workgroups/{wg}/logs": "paged",  # ADR-723: the record of the log queries of a workgroup
     "/v1/device/platform-log": "paged",
     "/v1/device/pull": "paged",
     "/v1/device/requests/{id}": ONE,

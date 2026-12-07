@@ -60,6 +60,7 @@ OPERATION_TYPES = frozenset(
         "github.list_commits",
         "github.get_job_logs",
         "github.rerun",
+        "loki.query",
     }
 )
 SUBAGENT_REQUEST = "subagent.request"

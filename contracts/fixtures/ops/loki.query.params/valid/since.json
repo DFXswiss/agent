@@ -1,0 +1,6 @@
+{
+  "query": "{app=\"api\"}",
+  "since_minutes": 1440,
+  "limit": 1,
+  "direction": "backward"
+}

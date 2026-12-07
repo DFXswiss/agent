@@ -271,6 +271,12 @@
       "params": "ops/github.rerun.params.json",
       "result": "ops/github.rerun.result.json",
       "dedupe": true
+    },
+    {
+      "type": "loki.query",
+      "params": "ops/loki.query.params.json",
+      "result": "ops/loki.query.result.json",
+      "dedupe": false
     }
   ]
 }

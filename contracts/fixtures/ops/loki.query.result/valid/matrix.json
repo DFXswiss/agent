@@ -1,0 +1,17 @@
+{
+  "result_type": "matrix",
+  "entries": [],
+  "series": [
+    {
+      "labels": {
+        "app": "api"
+      },
+      "values": [
+        [1764583200, "3"],
+        [1764583260.5, "4"]
+      ]
+    }
+  ],
+  "rows_total": 2,
+  "truncated": true
+}

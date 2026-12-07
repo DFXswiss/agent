@@ -890,6 +890,18 @@ def wg_placement(
     return {"wg_id": wg, "placement": _shown_placement(answer), "vm_per_task": answer.get("vm_per_task") is True}
 
 
+def wg_logs(account: Account, wg: str, enabled: bool | None) -> dict[str, Any]:
+    """The workgroup's release for production logs (ADR-723 section 3): shown without options with the newest log
+    queries of its sessions (`GET /v1/workgroups/{wg}/logs`, the first page), switched on or off with `--on`/`--off`
+    (`PUT`, an admin of the organization)."""
+    if not is_uuid7(wg):
+        raise PlatformError("invalid_argument")
+    target = f"/v1/workgroups/{segment(wg)}/logs"
+    if enabled is not None:
+        return {"wg_id": wg, **account.call("PUT", target, {"enabled": enabled})}
+    return {"wg_id": wg, **account.call("GET", f"{target}?limit=50")}
+
+
 def _cred_wrap(account: Account, device: str, kem: str) -> bool:
     """Wrap the user's current `CK` for the newly assigned device (W2), `POST /v1/wraps`."""
     try:
