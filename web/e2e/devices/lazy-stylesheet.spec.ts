@@ -7,6 +7,7 @@ import { expect, test } from '../fixtures/test.ts';
 import { mainSession, walk } from '../helpers/director.ts';
 import { seedSamples } from '../helpers/monitoring.ts';
 import { freshUser, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
+import { openPage } from '../helpers/nav.ts';
 
 const STYLESHEET = /\/assets\/UPlotChart-[\w-]+\.css$/;
 
@@ -35,7 +36,7 @@ test('a lazily loaded stylesheet whose bytes were changed is refused and never a
       cpu_ratio: 1 + index / 4,
     })),
   );
-  await page.getByTestId('shell.nav.monitoring').click();
+  await openPage(page, 'monitoring');
   const item = page.locator(`[data-testid="monitoring.device"][data-device="${user.device}"]`);
   await item.getByTestId('monitoring.device.charts-toggle').click();
   await expect.poll(() => served.length).toBeGreaterThan(0);

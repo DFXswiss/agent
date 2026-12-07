@@ -208,11 +208,12 @@ def test_an_app_form_that_does_not_fit_is_none(fields: dict[str, Any]) -> None:
 
 
 def test_the_app_form_is_read_as_the_contract_states_it() -> None:
-    """Every valid case of the App form of `contracts/credentials/github.json` is an App and every invalid one is none
-    (the cases the contract test checks against the schema, `tests/platform/contracts/app_form.py`)."""
+    """Every valid case of the App form of `contracts/credentials/github.json` is an App and every invalid one - the
+    built cases and the generated mutations, each of which the schema refuses (`tests/platform/contracts/
+    test_github_app_form.py`) - is none (`tests/platform/contracts/app_form.py`)."""
     for name, case in app_form.VALID.items():
         assert app.app_of(case) is not None, name
-    for name, case in app_form.INVALID.items():
+    for name, case in app_form.every_invalid().items():
         assert app.app_of(case) is None, name
 
 
@@ -245,6 +246,9 @@ SCOPES = {
     "github.list_reviews": {**META, "pull_requests": "read"},
     "github.list_commits": {**META, "pull_requests": "read"},
     "github.get_checks": {**META, "checks": "read", "statuses": "read"},
+    # runs, jobs and job logs `actions`; the re-run `actions: write` and the task's pull requests (`GET /pulls/{n}`)
+    "github.get_job_logs": {**META, "actions": "read"},
+    "github.rerun": {**META, "actions": "write", "pull_requests": "read"},
     "github.checkout": {**META, "contents": "read"},
     "github.bundle": {**META, "contents": "read"},
     "github.list_repositories": META,
@@ -266,6 +270,9 @@ VARIANTS: list[tuple[str, dict[str, Any], frozenset[str]]] = [
     ("github.create_pull_request", {"body": "EN:\nA change."}, app.TEXT),
     ("github.update_pull_request", {"body": "EN:\nA change."}, app.TEXT),
     ("github.update_pull_request", {"title": "A change"}, frozenset()),
+    ("github.get_job_logs", {"run_id": 9001}, frozenset()),
+    ("github.get_job_logs", {"number": 1}, frozenset({"pull_requests"})),
+    ("github.get_job_logs", {"ref": "main"}, frozenset({"contents"})),
     ("github.comment", {"body": "Done."}, frozenset()),
     ("github.comment", {"body": "Done.", "a38_review": True}, app.REVIEW),
     ("github.comment", {"body": REVIEW}, app.REVIEW),  # the review marker alone makes it a review

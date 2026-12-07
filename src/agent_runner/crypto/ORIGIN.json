@@ -64,7 +64,7 @@
     {
       "adaptations": [],
       "copy": "src/agent_runner/crypto/dedupe.py",
-      "sha256": "1d8347b7caff1b89f7840904d3c273d036513e56331b3215757e6e07dbf703e4",
+      "sha256": "26f79367ea07f6cbb5e0b81e55689d1b99b5f92731abcdd2c8004fd90475f47f",
       "source": "src/agent_hub/crypto/dedupe.py"
     },
     {
@@ -160,7 +160,7 @@
     {
       "adaptations": [],
       "copy": "src/agent_runner/crypto/log/events.py",
-      "sha256": "9041e3ac80d57810d79844acb69649d0eb3899ea6583a9249ffbc47ce81d5b6e",
+      "sha256": "75aab4d7602d5e94c4a90c7f8450bf5f9d6f496cb74cf68dadd582cef2234a28",
       "source": "src/agent_hub/log/events.py"
     },
     {
@@ -258,7 +258,7 @@
         }
       ],
       "copy": "src/agent_runner/crypto/vectors.py",
-      "sha256": "be622e85fd747d313517aa69a0c97120a5c1ea52cb62892cb98022d63eb62686",
+      "sha256": "437ce6ffe314f322af9bc97d009e1f6480878227b26973e66eda45e0167d6bb7",
       "source": "src/agent_hub/crypto/vectors.py"
     },
     {
@@ -301,8 +301,8 @@
     },
     {
       "copy": "tests/platform/runner/crypto/log/test_events.py",
-      "copy_sha256": "b2b0ff0dffa67936de9c8d5580c0ff0d34d973f8118ffc258e15421ef5b58477",
-      "sha256": "8b09881f21d825fe0e550d972804dc3b55fb610587349317fc9201292f16fc8a",
+      "copy_sha256": "3bd9861cc1537b4c3b6381755a10f9e06977462436f93bbc33b62af2a04ca67b",
+      "sha256": "731b4e8868fca33b7bb10dcf13f03bdced083494051b11d0fb146abfed92129e",
       "source": "tests/platform/hub/log/test_events.py"
     },
     {
@@ -355,8 +355,8 @@
     },
     {
       "copy": "tests/platform/runner/crypto/test_formats.py",
-      "copy_sha256": "14aedc3aad4c81a6de1acefe1852bc2eb10eaf4abd4bafe142b01f72b0657d85",
-      "sha256": "f5edd1dff071e93d2f44448f2bcd3c465030de9829ea6fb7fedb8400b8e4ee42",
+      "copy_sha256": "a415f80c50c84faa4c8dc6f3af0ba8b1780828685f4cb83f587e431d01639720",
+      "sha256": "344ef6ba940973f0cf1a301ef6864020b074ba7454a8d908f82f52de5219df2d",
       "source": "tests/platform/hub/crypto/test_formats.py"
     },
     {

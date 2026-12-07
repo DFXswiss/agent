@@ -459,6 +459,25 @@ def ensure_golden(ctx: runnerctl.Context, kind: str = "platform") -> str:
     return "built" if document.get("ok") is True else "build_failed"
 
 
+def ensure_work_image(ctx: runnerctl.Context) -> str:
+    """The work image of the runner's own sources (HOT-60): `off` on a device without work VMs, `ready` when the
+    newest `ready` image carries the source tag of the installed `images/` (`workvm image list`), else build one as the
+    owner (`built` or `build_failed`). Before, only the golden was built here and the work VMs kept the image of the
+    day the device was set up."""
+    document = runnerctl.call(ctx, ["workvm", "image", "list"])
+    source = next(iter(runnerctl.facts(document, "workvm.image.source")), None)
+    if document.get("ok") is not True or source is None:
+        return "unknown"
+    if source.get("enabled") is not True:
+        return "off"
+    if source.get("state") == "current":
+        return "ready"
+    if source.get("state") == "unknown":
+        return "source_missing"
+    built = runnerctl.call(ctx, ["workvm", "image", "build"])
+    return "built" if built.get("ok") is True else "build_failed"
+
+
 def exclude_vms(ctx: runnerctl.Context) -> None:
     """Keep the runner's VM disks out of Time Machine (they hold task content in plaintext, ADR-074 section 8)."""
     for path in vm_dirs(ctx.owner):
@@ -545,6 +564,7 @@ def maintain(
     exclude_vms(ctx)
     watcher = ensure_watcher(system, sleep)
     golden_state = "not_enrolled"
+    work_image_state = "not_enrolled"
     outcome = update.Outcome("not_enrolled")
     try:
         if found is not None and found.enrolled and found.revoked == "no":
@@ -552,6 +572,10 @@ def maintain(
                 golden_state = ensure_golden(ctx, found.kind)
             except RunnerError as error:
                 golden_state = error.code
+            try:
+                work_image_state = ensure_work_image(ctx)
+            except RunnerError as error:
+                work_image_state = error.code
         if memory.pending is not None:
             outcome = update.resume(ctx, memory)
         elif found is not None and found.enrolled:
@@ -571,6 +595,7 @@ def maintain(
     return {
         "result": "maintained",
         "golden": golden_state,
+        "work_image": work_image_state,
         "host_tools": tools,
         "update": outcome.result,
         "workvm_watcher": watcher,

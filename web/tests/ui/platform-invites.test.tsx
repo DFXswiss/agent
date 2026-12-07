@@ -84,9 +84,11 @@ describe('platform invitations', () => {
         fail = false;
         throw new HubError('unavailable', 503);
       }
-      const body = raw as { invite_id: string; expires_at: string };
-      rows.unshift(row(body.invite_id, { expires_at: body.expires_at }));
-      return {};
+      // the hub sets the expiry from the hours by its own clock
+      const body = raw as { invite_id: string; hours: number };
+      const expires = formatTime(Date.now() + body.hours * 3600_000);
+      rows.unshift(row(body.invite_id, { expires_at: expires }));
+      return { expires_at: expires };
     });
     w.client.on('POST /v1/platform/invites/registered/revoke', () => {
       rows[rows.length - 1] = row('registered', { state: 'revoked', revoked_at: formatTime(Date.now()) });
@@ -112,13 +114,16 @@ describe('platform invitations', () => {
     await waitFor(() =>
       expect(screen.getByTestId('platform-invites.error')).toHaveAttribute('data-code', 'unavailable'),
     );
-    // the retry must be the identical request: the expiry is fixed after the first attempt
+    // the retry must be the identical request: the validity is fixed after the first attempt
     expect(screen.getByTestId('platform-invites.expiry')).toBeDisabled();
     fireEvent.click(screen.getByTestId('platform-invites.submit'));
     const code = (await screen.findByTestId('platform-invites.code')).textContent!;
-    const [first, second] = w.client.of('POST /v1/platform/invites').map((call) => call.body as Record<string, string>);
+    const [first, second] = w.client
+      .of('POST /v1/platform/invites')
+      .map((call) => call.body as Record<string, unknown>);
     expect(second).toEqual(first);
-    expect(Date.parse(second!.expires_at!) - Date.now()).toBeGreaterThan(167 * 3600_000);
+    expect(second).toMatchObject({ hours: 168 });
+    expect(second).not.toHaveProperty('expires_at');
     expect(JSON.stringify(w.client.calls)).not.toContain(code);
     expect(screen.getByTestId('platform-invites.link')).toHaveTextContent(`https://hub.example/invite#${code}`);
     expect(screen.getByTestId('platform-invites.warning')).toBeVisible();

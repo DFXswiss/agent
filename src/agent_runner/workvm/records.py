@@ -325,6 +325,12 @@ async def ready_image(db: Any) -> str | None:
     return str(rows[0]["name"]) if rows else None
 
 
+async def retired_images(db: Any) -> list[str]:
+    """The work images `image.retire_superseded` retired (their slot bases are deleted by the daemon, HOT-60)."""
+    rows = await _rows(db, "SELECT name FROM runner.workvm_image WHERE state = 'retired' ORDER BY name")
+    return [str(row["name"]) for row in rows]
+
+
 async def set_image(db: Any, name: str, state: str, at: datetime) -> None:
     async with db.connection() as conn:
         await conn.execute(

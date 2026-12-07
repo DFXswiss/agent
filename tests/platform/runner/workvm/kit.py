@@ -521,6 +521,8 @@ class World:
     """`Deps.boundary_holds` (None: not given, `boundary` decides for the running VMs too)."""
     free_mib: int = 1_000_000
     image: str | None = "wp-t-wimg-1"
+    image_tag: str | None = None
+    """`Deps.image_tag`: the runner's own source tag (None: the image is not compared, HOT-60)."""
     settings: Settings = field(
         default_factory=lambda: Settings(
             slots=2,
@@ -693,4 +695,5 @@ class World:
             scratch=self.tmp,
             exhausted=lambda org_id: org_id in world.exhausted,
             capture=world.capture,
+            image_tag=world.image_tag,
         )

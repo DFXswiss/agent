@@ -37,13 +37,16 @@ Developer settings → GitHub Apps → New GitHub App. The platform refuses an A
 | Issues | Read and write | write: opening and updating issues, comments on an issue; read: issues and their comments |
 | Checks | Read-only | the check runs of a commit: `github.get_checks`, the `brief` answer of `github.get_pull_request` and the gates of `github.merge` (green checks, agent CI) |
 | Commit statuses | Read-only | the combined status of a commit, for the same three; no task posts commit statuses |
+| Actions | Read and write | read: the runs, jobs and logs of failed jobs (`github.get_job_logs`); write: re-running a run of a task's own pull request (`github.rerun`) |
 | Workflows | Read and write | when the repositories have workflow files that change on the base or in tasks (see below) |
 
 The App needs these permissions; each token the runner mints holds only what its operation calls (for example a read
 of pull requests holds Pull requests read and Metadata, a commit Contents write, a listing of the App's repositories
 Metadata alone), narrowed to what the installation grants. An App without Checks and Commit statuses read cannot read
 the checks of a private repository, its brief pull request answers carry no checks, and `github.merge` fails where the
-workgroup requires green checks or agent CI gates the merge.
+workgroup requires green checks or agent CI gates the merge. An App without Actions read cannot read job logs
+(`github.get_job_logs`), one without Actions write cannot re-run (`github.rerun`); both answer `repo_not_accessible`
+with the access step of ADR-077.
 
 The runner asks for Workflows write for every move of a branch by the App that brings a change under
 `.github/workflows/`, compared between the branch's old and new tip: a push, a new branch, `github.merge`, the forced
@@ -93,7 +96,9 @@ and the slug.
 
 The agent tool is the only way to register it: the web's company accounts screen shows the command and this guide but
 connects nothing, and a person's token is never a company account - `github connect --org` without `--app-id` stores
-only the operator's account and refuses any other token (`github_app_refused`, reason `token_company`).
+only the operator's account and refuses any other token (`github_app_refused`, reason `token_company`). For an
+organization that is not the operator's the device refuses such a request before it asks GitHub anything: no sign-in
+code, no token, no signing key.
 
 The organization's devices must run a runner version that knows GitHub Apps: while one active device of the
 organization has not announced the feature `github.app`, the hub refuses the record (`peer_outdated`). Update that

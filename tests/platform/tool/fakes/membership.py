@@ -10,8 +10,8 @@
   `support_revoke`, the workgroup's wraps to recipients outside the log), the receipt time of every new epoch is kept
   (E6) and every event is stored in its own scope;
 - `POST /v1/orgs/{org}/invites/{id}/revoke` (`invite_revoke` with its invitation row, admin);
-- `GET /v1/orgs/{org}/devices` (`org:member`): the device members of the log with the presence of `Extra.online` and
-  the VMs of `Extra.vms`;
+- `GET /v1/orgs/{org}/devices` (`org:member`): the device members of the log with the presence of `Extra.online`,
+  the capacity of `Extra.capacities` with the hub's figures of it and the VMs of `Extra.vms`;
 - `GET /v1/me` names the devices holding a wrap of the user's current `CK` (`cred_holders`).
 """
 
@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, cast
 
+from agent_hub.scheduler.core import Capacity
 from agent_runner.crypto.log.batch import check_batch
 from agent_runner.crypto.log.events import check_event_hub
 from agent_runner.crypto.log.state import DEVICE, ORG, WG, OrgState
@@ -47,6 +48,8 @@ class Extra:
     """Further rows of `GET /v1/orgs/{org}/devices` (devices the log does not know)."""
     name_hints: dict[str, object] = field(default_factory=dict)
     """`name_hint` of a device row (the hardware name its runner proposed); none without an entry."""
+    capacities: dict[str, Json] = field(default_factory=dict)
+    """The capacity a device reports (`CAPACITY` without an entry); the row carries the hub's figures of it."""
     vms: dict[str, list[Json]] = field(default_factory=dict)
     """The VMs the hub reports per device (ADR-075)."""
     entries: dict[str, Json] = field(default_factory=dict)
@@ -158,8 +161,8 @@ def install(hub: HubFake) -> None:
                 "online": state.online.get(p.id, False),
                 "last_seen_at": None,
                 "agent_version": "1.0.0",
-                "capacity": CAPACITY,
-                "capacity_low": False,
+                # the hub's capacity figures of the reported capacity (`agent_hub.scheduler.core.Capacity.fields`)
+                **Capacity.of(state.capacities.get(p.id, CAPACITY)).fields(),
                 "assigned_wgs": org_state.device_wgs(p.id),
                 "assigned_org": org_state.org_assigned(p.id),
                 "vms": state.vms.get(p.id, []),

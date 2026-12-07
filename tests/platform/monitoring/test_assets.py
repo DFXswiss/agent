@@ -19,6 +19,7 @@ from agent_runner import threads
 from agent_runner.metrics import textfile
 from agent_runner.model.operator import STATES, Summary
 from agent_runner.quota.need import Need
+from agent_runner.selfcheck import check as selfcheck
 
 from .conftest import MONITORING, REPO
 
@@ -181,6 +182,8 @@ SPEC_RULES = {
     "agent-runner-guest-memory-high": "15m",  # HOT-55
     "agent-runner-guest-memory-growing": "30m",  # HOT-55: the lowest value of an hour against two hours earlier
     "agent-runner-threads-high": "5m",  # 2026-12-02: the thread leak of the runner daemon
+    "agent-runner-memory-high": "15m",  # 2026-12-04: a runner of 5.8 GiB stalled its event loop
+    "agent-runner-loop-stalls": "5m",  # 2026-12-04: 329 stalls within 25 minutes
     "agent-runner-github-quota-low": "0m",  # HOT-52
 }
 
@@ -362,6 +365,11 @@ def test_rule_expressions_follow_the_sketches_of_section_5() -> None:
     assert evaluator("agent-runner-vm-disk-low") == {"type": "gt", "params": [0]}
     assert expr("agent-runner-threads-high") == "max by (server) (agent_runner_process_threads)"
     assert evaluator("agent-runner-threads-high") == {"type": "gt", "params": [threads.ALERT_THREADS]}
+    assert expr("agent-runner-memory-high") == "max by (server) (agent_runner_process_memory_bytes)"
+    assert evaluator("agent-runner-memory-high") == {"type": "gt", "params": [2 * 1024**3]}
+    assert selfcheck.RESTART_MEMORY_BYTES == 2 * 2 * 1024**3  # the restart comes at twice the alert's threshold
+    assert expr("agent-runner-loop-stalls") == ("sum by (server) (increase(agent_runner_device_loop_stalls_total[5m]))")
+    assert evaluator("agent-runner-loop-stalls") == {"type": "gt", "params": [25]}
     assert expr("agent-runner-github-quota-low") == (
         "min by (server, account, resource) ((agent_runner_github_rate_remaining / agent_runner_github_rate_limit)"
         " and on (server, account, resource) (agent_runner_github_rate_reset_timestamp_seconds > time()))"

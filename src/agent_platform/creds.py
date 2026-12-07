@@ -37,8 +37,9 @@
   prints only `{status, identity_id, owner, org_id, version, login, source, signing?}`. Only the operator's account
   (`source` `operator`) is stored this way: a person's token - also the GitHub CLI login of `--from-gh --org` or a
   token of `--token - --org` - is no company account (ADR-681) and is refused (`github_app_refused`, `token_company`)
-  without storing anything. A continued company flow (`--request`) needs `--org` (and `--identity`) again; the body is
-  never printed.
+  without storing anything; a device refuses such a request for an organization that is not the operator's before
+  any call to GitHub (`flow_unavailable`, reported as the same refusal). A continued company flow (`--request`) needs
+  `--org` (and `--identity`) again; the body is never printed.
 - `github connect --org --app-id --private-key [--client-id] [--installation ...] [--identity]` (ADR-681): a GitHub App
   of a GitHub organization as the company account, read from GitHub with the App's JWT and stored by this tool without
   a device (`agent_platform.githubapp`); `--private-key`, `--client-id` and `--installation` only go with `--app-id`.
@@ -71,7 +72,17 @@ from agent_platform.credentials import (
     valid_kas,
     valid_mailbox,
 )
-from agent_platform.devicereq import choose_device, finish, resume, show_in_browser, submit, wait
+from agent_platform.devicereq import (
+    GITHUB_OAUTH_APP,
+    GITHUB_SIGN_IN,
+    REQUEST,
+    choose_device,
+    finish,
+    resume,
+    show_in_browser,
+    submit,
+    wait,
+)
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
 from agent_platform.resign import Resigner
@@ -341,6 +352,8 @@ def gh_token(environ: Mapping[str, str]) -> str:
 
 def _connected(account: Account, args: Any, prepared: dict[str, Any], found: dict[str, Any]) -> dict[str, Any]:
     """The result of a step; a company account's final answer is stored (never printed), any other `body` refused."""
+    if args.org is not None:
+        identities.company_failure(found)
     result = finish(prepared, found)
     if found["step"] != "done":
         return result
@@ -367,10 +380,14 @@ def github_connect(account: Account, args: Any, context: Context) -> dict[str, A
     if args.request is not None:
         prepared = resume(account, args.request, ("github.connect",))
         return _connected(account, args, prepared, wait(account, prepared, args.wait, frozenset({"done", "failed"})))
+    # the hub prefers a device that runs the way asked for (`can`), as the web's choice does (KOR-65)
+    purpose = REQUEST if args.token is not None or args.from_gh else GITHUB_SIGN_IN
+    if args.app == "oauth_app":
+        purpose = GITHUB_OAUTH_APP
     if args.org is not None:
-        target = identities.org_device(account, args.org, args.device)
+        target = identities.org_device(account, args.org, args.device, purpose)
     else:
-        target = choose_device(account, args.device)
+        target = choose_device(account, args.device, purpose)
     if args.token is not None or args.from_gh:
         token = gh_token(context.environ) if args.from_gh else token_input(context.read_stdin())
         prepared = submit(account, target, "github.connect", {"token": token, **options}, org=args.org)
