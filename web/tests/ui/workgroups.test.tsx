@@ -136,6 +136,22 @@ describe('workgroup screen', () => {
       ),
     );
     expect(within(row()).getByTestId('workgroups.item.placement')).not.toHaveTextContent('vm-');
+    // "Automatic" over a default that holds: the pick stands and clears the default
+    fireEvent.click(within(row()).getByTestId('workgroups.placement.open'));
+    act(() => release());
+    await waitFor(() => expect(screen.getByTestId('workgroups.placement.device')).toHaveValue(dev1.id));
+    fireEvent.change(screen.getByTestId('workgroups.placement.device'), { target: { value: 'auto' } });
+    expect(screen.getByTestId('workgroups.placement.device')).toHaveValue('auto');
+    fireEvent.click(screen.getByTestId('workgroups.placement.save'));
+    await waitFor(() => expect(screen.queryByTestId('workgroups.placement')).toBeNull());
+    expect(w.client.of(`PUT /v1/workgroups/${one}/placement`).at(-1)!.body).toMatchObject({
+      device_id: null,
+      vm_id: null,
+    });
+    act(() => release());
+    await waitFor(() =>
+      expect(within(row()).getByTestId('workgroups.item.placement')).toHaveTextContent('Default device: Automatic'),
+    );
   });
 
   it('marks a workgroup as a test workgroup with a VM of its own per task (ADR-112)', async () => {

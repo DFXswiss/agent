@@ -313,7 +313,8 @@ function PlacementDialog(props: {
   const [perTask, setPerTask] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState<string | null>(null);
-  const value = picked?.value ?? devices?.effective ?? null;
+  // a picked "Automatic" (null) stands: only without a pick the hub's effective default is preselected
+  const value = picked !== null ? picked.value : (devices?.effective ?? null);
   const vmPerTask = perTask ?? devices?.vmPerTask ?? false;
   const save = async () => {
     setBusy(true);
