@@ -525,7 +525,12 @@ def test_a_place_is_kept_for_a_session_that_asks_again_after_the_wait_its_answer
     world.settings = dataclasses.replace(world.settings, slots=1, queue_seconds=60)
     add_session(world, main_of(TASK), TASK, "working")  # the VM in the one slot is in use: it does not give way
 
+    places: list[dict[tuple[str, str], Any]] = []
+    kept_while_named: list[bool] = []
+
     async def named(org_id: str) -> str | None:
+        # review 1 of 4c4177b5: the name is read before the place is kept - no await between the keep and the raise
+        kept_while_named.extend(place.kept_until is not None for place in places[0].values())
         return "Example device" if org_id == ORG else None
 
     async def no_time(seconds: float) -> None:  # the waits from here on take no time of the world's clock
@@ -533,6 +538,7 @@ def test_a_place_is_kept_for_a_session_that_asks_again_after_the_wait_its_answer
 
     async def body(vms: WorkVms) -> list[Any]:
         vms.deps.device_name = named
+        places.append(vms.places)
         await vms.request(of(TASK), {})  # holds the one slot
         with pytest.raises(OperationFailed) as timed_out:
             await vms.request(of(TASK_B), {})
@@ -552,7 +558,9 @@ def test_a_place_is_kept_for_a_session_that_asks_again_after_the_wait_its_answer
 
     error, order, continued = world.run(body)
     assert error.retry_after == 60 + 61
-    assert error.message.startswith('The device "Example device" is busy: no work VM could start yet (waited 1 minute).')
+    expected = 'The device "Example device" is busy: no work VM could start yet (waited 1 minute).'
+    assert error.message.startswith(expected)
+    assert kept_while_named == [False]  # TASK_B's place, not yet kept while the name was read
     assert "The place is kept for 3 minutes: request again within that time and the request continues" in error.message
     assert order == [("task", TASK_B), ("task", TASK_C)]  # the place asked again goes first
     assert continued is True
@@ -575,7 +583,8 @@ def test_an_unreadable_device_name_leaves_the_answer_as_it_is(world: World) -> N
         return timed_out.value
 
     error = world.run(body)
-    assert (error.code, error.message.startswith("This device is busy: no work VM could start yet")) == ("timeout", True)
+    assert error.code == "timeout"
+    assert error.message.startswith("This device is busy: no work VM could start yet")
     assert "runner.workvm device_name_failed error=RuntimeError" in world.logs
 
 

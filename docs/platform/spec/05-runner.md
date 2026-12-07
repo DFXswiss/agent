@@ -1021,12 +1021,20 @@ counts only while its VM is needed, and **the free resources, not a fixed number
 - **New VMs** take the free slot with the fewest stopped VMs (then the lowest number), so the own slot of a stopped VM
   is mostly free when it is needed.
 - **Queue** (`WORKVM_QUEUE_SECONDS`, 13 §2): requests wait in the order of their place. The place belongs to the task
-  or session (`workvm.manager.Place`), not to the request: a request that timed out keeps it for another
-  `WORKVM_QUEUE_SECONDS`, and the next request of the task or session stands where the first one stood - in the queue
-  and in the device's admission (its age). Only the request after a time-out continues a place: a request that comes
-  while another one of the same task or session waits (parallel test runs, CI jobs) gets a place of its own, so no task
-  keeps its first age for ever. The place ends with the VM, another failure, or the end of the session or task. The `timeout` answer names the place and an estimate (the place times the mean interval of the work VMs
-  admitted in the last 30 minutes, `Admission.estimate_s`; none when none was admitted). A request goes when every
+  or session (`workvm.manager.Place`), not to the request: a request that timed out keeps it for the wait its answer
+  asks for before the next request (`retry_after`, `WORKVM_QUEUE_SECONDS` + 61 s) and another `WORKVM_QUEUE_SECONDS`
+  (31 minutes by default, `_kept_seconds`), and the next request of the task or session within that time stands where
+  the first one stood - in the queue and in the device's admission (its age). A kept place holds nobody back while no
+  request of it waits. Only the request after a time-out continues a place: a request that comes while another one of
+  the same task or session waits (parallel test runs, CI jobs) gets a place of its own, so no task keeps its first age
+  for ever. An implicit start that timed out while no call waited is answered to the next call; its place is kept for
+  the same time again from that answer on (once, only while it is still kept, `_renew_place`). An implicit start
+  cancelled for a larger one of its scope (ADR-390) hands its place on to that one (`_resized`). The place ends with
+  the VM, another failure, the end of the session or task, or when nobody took it up within the kept time; places live
+  in memory, so a runner restart forgets them with the queue. The `timeout` answer names the device (the label of its
+  `device.profile` in the request's organization, in printable ASCII, else "this device"), the place, how many wait,
+  an estimate (the place times the mean interval of the work VMs admitted in the last 30 minutes,
+  `Admission.estimate_s`; none when none was admitted) and how long the place is kept. A request goes when every
   request before it that has no VM yet is a stopped VM whose own slot another VM holds (it could not start now anyway).
   A request that got its VM no longer holds the ones behind it while it boots - its `starting` row already holds its
   slot, RAM and disk (HOT-42: before, work VMs started one after another, 5-6 minutes in the queue with 310 GiB free).

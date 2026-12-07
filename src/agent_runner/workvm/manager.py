@@ -362,10 +362,11 @@ class Place:
     came again went to the back each time - 34 waited, the oldest 26 minutes, so a task could never get its turn).
     A time-out keeps it (`kept_until`, `WorkVms._kept_seconds`) beyond the wait its answer asks for before the next
     request (`retry_after`) by another `WORKVM_QUEUE_SECONDS` (2026-12-07: a place kept only as long as that wait was
-    gone when the session asked again): the next request of the task or session goes where the first one stood. A request that comes while another one of the same task or session waits gets a place of its
-    own (`WorkVms._place`). The place ends when the request gets its VM or fails otherwise, when its session ends or
-    its task closes, or when nobody took it up within the kept time. An implicit start cancelled for a larger one hands
-    it on (`_resized`); a time-out of an implicit start answered later keeps it from that answer on (`_renew_place`)."""
+    gone when the session asked again): the next request of the task or session goes where the first one stood. A
+    request that comes while another one of the same task or session waits gets a place of its own (`WorkVms._place`).
+    The place ends when the request gets its VM or fails otherwise, when its session ends or its task closes, or when
+    nobody took it up within the kept time. An implicit start cancelled for a larger one hands it on (`_resized`); a
+    time-out of an implicit start answered later keeps it from that answer on (`_renew_place`)."""
 
     since: float
     """Since when it waits, on the admission's clock (the order of the queue and of the admission)."""
@@ -1395,8 +1396,11 @@ class WorkVms:
                         logged = self.deps.now()
                         self._log_wait(waiter, turn, (logged - began).total_seconds())
                     if self.deps.now() >= deadline:
+                        # the name first: no await between the keep and the raise, so no request of the key takes the
+                        # kept place up before this one's `except` looks at it
+                        where = await self._device(waiter.org_id)
+                        waited_s = (self.deps.now() - began).total_seconds()
                         self._keep_place(waiter, place)
-                        waited_s, where = (self.deps.now() - began).total_seconds(), await self._device(waiter.org_id)
                         # retryable for the caller, never retried inside the operation: a retry after more than 60 s
                         # ends the pipeline's retries at once (`operations.pipeline`), also for a short queue time
                         raise OperationFailed(
@@ -1466,8 +1470,8 @@ class WorkVms:
         """How the texts of a request of the organization `org_id` name this device: by the name that organization
         gave it (`Deps.device_name`), else as "this device" (also when the name cannot be read: the answer never fails
         for its name). The messages are printable ASCII (`output_workvm_starting.message`, the operation's message): a
-        label's accents are dropped (an accented letter keeps its base letter), another character outside ASCII is left out and a control
-        character becomes `?`; a label with nothing left is "this device"."""
+        label's accents are dropped (an accented letter keeps its base letter), another character outside ASCII is
+        left out and a control character becomes `?`; a label with nothing left is "this device"."""
         try:
             name = await self.deps.device_name(org_id)
         except Exception as error:
