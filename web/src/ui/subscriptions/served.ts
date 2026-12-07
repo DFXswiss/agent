@@ -2,10 +2,12 @@
 // "Consumption" and the session detail. Each subscription is named as the reader may read it - an own record as "My
 // subscriptions" names it (the records are opened once, only when an own record served a session), one of `shared` of
 // "My subscriptions" - a subscription of another owner the reader's sessions may use (ADR-703) - as there, "Shared
-// subscription" with its ID (only the list is read for it, no record opened), another person's as "Subscription of
-// <person>" - with its tokens (and the four counts), requests, its share of the session's tokens and
-// its first and last use (a record is named, never shown by its ID: E-19, ADR-073; the agent tool names the ID); the one in use now is marked; a session on no subscription says so with its
-// access (the names the notifications use); the tokens no subscription holds; an older hub's answer "not reported".
+// subscription" with its ID (only the list is read for it, no record opened; until the list says, another person's
+// further record is named by nobody), another person's as "Subscription of <person>" - with its tokens (and the four
+// counts), requests, its share of the session's tokens and its first and last use (any other record is named, never
+// shown by its ID: E-19, ADR-073; the agent tool names the ID); the one in use now is marked; a session on no
+// subscription says so with its access (the names the notifications use); the tokens no subscription holds; an older
+// hub's answer "not reported".
 import { useCallback, useEffect, useState } from 'react';
 import type { ServedBy, SessionSubscriptions } from '../../core/consumption/consumption';
 import { formatEventTime, formatNumber, localTimeZone } from '../../core/i18n';
@@ -24,6 +26,14 @@ type Locale = ReturnType<typeof useI18n>['locale'];
 
 /** The name of a subscription that served a session as the reader may read it (`useServedName`). */
 export type ServedName = (served: ServedBy) => string;
+
+/** The list of "My subscriptions" as `useServedName` read it. */
+interface Loaded {
+  readonly rows: ReadonlyMap<string, SubscriptionRow>;
+  /** Read with the own records opened (`loadSubscriptions`), not only `shared`. */
+  readonly full: boolean;
+  readonly failed: boolean;
+}
 
 /** The access kinds the notifications name (`notifications.access.*`). */
 const ACCESS_KINDS: readonly string[] = ['subscription', 'api_key', 'platform'];
@@ -82,33 +92,39 @@ export function useServedName(orgId: string, blocks: readonly (SessionSubscripti
   const own = items.some((item) => item.ownerId === me);
   // a further record of another person may be one of `shared` (ADR-703); another person's primary record never is
   const others = items.some((item) => item.ownerId !== me && !item.primary);
-  const [rows, setRows] = useState<ReadonlyMap<string, SubscriptionRow> | null>(null);
+  // the list as read: `full` with the own records opened, else `shared` of it only; `failed` when it could not be read
+  const [loaded, setLoaded] = useState<Loaded | null>(null);
   useEffect(() => {
-    if ((!own && !others) || rows !== null) return undefined;
+    // an own record that shows up after a read of `shared` only reads the whole list once more
+    if ((!own && !others) || (loaded !== null && (loaded.full || !own))) return undefined;
     let live = true;
     // with an own record the whole list (its records opened); else only `shared` of the list, no record opened
     const load = own
       ? loadSubscriptions(app.tasks)
       : app.tasks.client.request('GET', '/v1/me/subscriptions').then(sharedRows);
     load.then(
-      (found) => live && setRows(new Map(found.map((row) => [row.key, row]))),
-      () => live && setRows(new Map()),
+      (found) => live && setLoaded({ rows: new Map(found.map((row) => [row.key, row])), full: own, failed: false }),
+      () => live && setLoaded({ rows: new Map(), full: own, failed: true }),
     );
     return () => {
       live = false;
     };
-  }, [app, own, others, rows]);
+  }, [app, own, others, loaded]);
   // one namer while what it names by stays the same, so a list is not rebuilt on every render
   return useCallback<ServedName>(
     (served) => {
-      const row = rows?.get(served.subscriptionId);
-      // a subscription of `shared` is never named by its owner (ADR-703): the sentence with its ID, as on the page
-      if (served.ownerId !== me && row?.source === 'shared') return rowName(row);
-      if (served.ownerId !== me) return t('subusage.foreign', { name: personName(t, directory, served.ownerId) });
+      const row = loaded?.rows.get(served.subscriptionId);
+      if (served.ownerId !== me) {
+        // a subscription of `shared` is never named by its owner (ADR-703): the sentence with its ID, as on the page;
+        // a further record of another person is named by nobody until the list says whether it is one of them
+        if (row?.source === 'shared') return rowName(row);
+        if (!served.primary && (loaded === null || loaded.failed)) return t('subscriptions.unnamed');
+        return t('subusage.foreign', { name: personName(t, directory, served.ownerId) });
+      }
       return row === undefined ? t('subscriptions.unnamed') : rowName(row);
     },
     // `t` and `rowName` are new functions on every render and change only with the locale
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [me, directory, rows, locale],
+    [me, directory, loaded, locale],
   );
 }

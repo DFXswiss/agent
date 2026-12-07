@@ -41,7 +41,8 @@ reading without the measuring device, the hub's `state` and `fable_state` by the
 (`agent_hub.models.quotas.subscription_usage`), `mine`: per running window (`five_hour`, `week`, as above) the
 caller's requests, tokens, sessions, `token_share` and `estimated_percent` (the caller's row; zero without use,
 `estimated_percent` null without a measured window), and `tasks`: the caller's tasks with their sessions on it in the
-running week, the newest use first (at most `MAX_SESSIONS` sessions). Nothing about the owner (no owner ID, name,
+running week, the newest use first (at most `MAX_SESSIONS` sessions; `last_used_at` the end of the newest slot, as
+`last_at` of `by_session`). Nothing about the owner (no owner ID, name,
 address or device) and nothing of other people but the measured percentage of the whole subscription. Beside it
 `shared_truncated`: whether the bound of `usable_by` (`MAX_SHARED`) left some of them out (ADR-086 section 2).
 """
@@ -334,7 +335,8 @@ def _tasks(connection: Connection, shared: Shared, span: Span, caller: UUID) -> 
     tasks: dict[str, dict[str, Any]] = {}
     for task, org, session, last in connection.execute(TASKS, bounds).fetchall():
         # the rows come newest use first: the first row of a task is its newest use
-        first = {"task_id": str(task), "org_id": str(org), "sessions": [], "last_used_at": format_time(last)}
+        # the end of the newest slot, as `last_at` of `by_session` (ADR-103 section 5)
+        first = {"task_id": str(task), "org_id": str(org), "sessions": [], "last_used_at": format_time(last + SLOT)}
         tasks.setdefault(str(task), first)["sessions"].append(str(session))
     return list(tasks.values())
 

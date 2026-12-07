@@ -28,9 +28,11 @@ const served = {
   token_share: 1,
 };
 
-async function page(subscriptions: unknown): Promise<TaskWorld> {
+async function page(subscriptions: unknown, listed: () => unknown = () => ({ subscriptions: [] })): Promise<TaskWorld> {
   const t = await taskWorld();
   putTasks(t.store, [taskRow(t) as TaskRow]);
+  // the list says whether another person's further record is one of `shared` (ADR-703)
+  t.client.on('GET /v1/me/subscriptions', listed);
   t.client.on(`GET /v1/tasks/${TASK}`, () => ({ task: taskRow(t), sessions: [] }));
   t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null }));
   t.client.on(`GET /v1/sessions/${MAIN}`, () => ({
@@ -56,7 +58,17 @@ describe('the subscriptions of a session', () => {
     );
     expect(line).toHaveTextContent('requests: 2');
     expect(line).not.toHaveTextContent(SUB);
-    expect(line).toHaveTextContent('Subscription of');
+    await waitFor(() => expect(line).toHaveTextContent('Subscription of'));
+  });
+
+  it('names another person’s further record by nobody while the list cannot tell whether it is shared', async () => {
+    const t = await page({ access: 'subscription', current: null, served: [served], unattributed_tokens: 0 }, () => {
+      throw new Error('offline');
+    });
+    const line = await screen.findByTestId('session.subscriptions');
+    await waitFor(() => expect(t.client.of('GET /v1/me/subscriptions')).toHaveLength(1));
+    await waitFor(() => expect(line).toHaveTextContent('Subscriptions: subscription: 100 tokens'));
+    expect(line).not.toHaveTextContent('Subscription of');
   });
 
   it('says that a session on an API key runs on no subscription', async () => {

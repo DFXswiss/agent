@@ -3,7 +3,7 @@
 Status: Accepted (2026-11-25); §3 corrected 2026-11-26 (what is left, all windows per subscription); §3b added
 2026-12-01 (one count of the subscriptions); §3c added 2026-12-02 ("net free" over time); §3d added 2026-12-02
 (preview of the next 7 days); §3d changed 2026-12-04 (the chart's preview as long as the range, "now" in the middle);
-amended by ADR-703 (2026-12-07): §5 - the page also lists the subscriptions of other owners the user's sessions may use
+amended by ADR-703 (2026-12-03): §5 - the page also lists the subscriptions of other owners the user's sessions may use
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no

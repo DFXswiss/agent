@@ -1,6 +1,6 @@
 # ADR-103: Who used how much of my subscriptions – tokens per person and subscription, an estimated share of the quota
 
-Status: Accepted (2026-11-26); amended by ADR-703 (2026-12-07): §3 and §5 - a subscription of another owner the
+Status: Accepted (2026-11-26); amended by ADR-703 (2026-12-03): §3 and §5 - a subscription of another owner the
 caller's sessions may use is shown apart and named by its ID, never by its owner
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-04](../KONZEPT.md#e-04)

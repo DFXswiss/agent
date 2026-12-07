@@ -782,16 +782,21 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   verbleibende Kontingent aller seiner Modell-Abos auf einen Blick – je Anbieter eine aufklappbare Zeile mit Zeit bis
   zum Reset, Balken und Anteil, je Abo die Quelle und der Zeitpunkt der Messung, kein Abo doppelt – und auf einer
   eigenen Seite alle Abos mit ihren Fenstern und einer Tabelle. Gemessen wird zentral durch die Plattform; auf dem
-  Rechner des Nutzers läuft dafür nichts. Sichtbar ist das nur für den Inhaber. Die Zeile je Anbieter zeigt den
+  Rechner des Nutzers läuft dafür nichts. Seine eigenen Abos sieht nur ihr Inhaber. Die Zeile je Anbieter zeigt den
   Gesamtstand aller Konten, nicht das vollste Konto (2026-11-26). Dazu sieht ein Nutzer jedes Abo eines anderen
   Inhabers, das seine Sessions verwenden dürfen (Pool des Operators, Freigaben seiner Organisationen), getrennt von den
   eigenen und in seinem Gesamtstand mitgezählt: dessen gemessenen Stand, seinen eigenen Verbrauch und seine Tasks darauf,
-  nie den Inhaber und nichts vom Verbrauch anderer (2026-12-03, [ADR-703](adr/703-subscriptions-my-tasks-may-use.md)).
+  nie den Inhaber und nichts vom Verbrauch anderer (2026-12-03).
 - **Wortlaut:** „ich will das auf agent.dfx.swiss sehen können“ (zu einer Tabelle mit dem verbleibenden
   Wochenkontingent aller seiner Claude-Abos) · „nein, ich will es im agent dashboard“ · „wir haben im agent repo
   einmal ein schönes dashboard gebaut extra dafür, das will ich! und zwar zentral, und zwar für alle meine abos! ich
   will nichts local laufen lassen, soll alles zentral“ · „wie entsteht der balken oben mit den 99% ? ist das korrekt
-  berechnet?“ (2026-11-26 09:10, zur Zeile je Anbieter, die das vollste Konto zeigte)
+  berechnet?“ (2026-11-26 09:10, zur Zeile je Anbieter, die das vollste Konto zeigte) · „Scope: every subscription the
+  user's sessions MAY use (operator pool and org shares), not only those used in the current window. The headline "net
+  free" / "usable now x of y" counts them too. Own subscriptions stay visibly separate from foreign ones“ und „Per
+  foreign subscription show: a label or stable short ID (no owner email, never a token), remaining 5-hour and weekly
+  quota with reset times, which of the user's tasks/sessions use it, and the user's estimated share“ (2026-12-03, zu
+  den Abos fremder Inhaber, auf denen die Sessions des Nutzers laufen)
 - **Bezug:** ergänzt [§4 Punkt 4](#k-4-b4) und [§7](#k-7); die zentrale Anmeldung und Messung regelt [E-31](#e-31).
 - **Umsetzung:** gebaut – [ADR-091](adr/091-subscriptions-at-a-glance.md) (KOR-68: Karte auf der Startseite, Seite
   „Meine Abos“) auf den Messungen von [ADR-090](adr/090-every-subscription-logged-in-centrally.md) (KOR-69).
@@ -802,7 +807,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Regel von [ADR-081](adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md) §6 im Hub (auf alle Abos
   erweitert), „frei“ gemeinsam für Seite, Karte und die Einstellungsabschnitte (ein Fenster mit vergangenem Reset
   gilt als frei). Die Zeile je Anbieter zeigt als „frei“ das Mittel dessen, was jedes Abo in seinem bindenden Fenster
-  noch frei hat (ein Abo mit vollem 5-Stunden-Fenster oder voller Woche zählt 0 %, 2026-11-27).
+  noch frei hat (ein Abo mit vollem 5-Stunden-Fenster oder voller Woche zählt 0 %, 2026-11-27). Die Abos fremder
+  Inhaber (2026-12-03): offen in [ADR-703](adr/703-subscriptions-my-tasks-may-use.md) (`shared` von
+  `GET /v1/me/subscriptions`, Seite „Meine Abos“, `agent-platform subscriptions list`).
 
 <a id="e-31"></a>
 

@@ -152,6 +152,12 @@ def test_a_shared_subscription_with_its_reading_state_and_the_callers_use(meter:
         (older_task, [older]),
     ]
     assert row["tasks"][0]["last_used_at"] > row["tasks"][1]["last_used_at"]
+    # the last use is the end of the newest slot, as `last_at` of the usage overview's `by_session` says it
+    overview = writer.browser.get("/v1/me/subscriptions/usage", params={"period": "week"}).json()
+    [entry] = [item for item in overview["subscriptions"] if item["subscription_id"] == shared]
+    [mine] = entry["people"]
+    last_at = {use["session_id"]: use["last_at"] for use in mine["by_session"]}
+    assert [item["last_used_at"] for item in row["tasks"]] == [last_at[session], last_at[older]]
     assert {item["org_id"] for item in row["tasks"]} == {meter.desk.org}
     # the owner lists it as an own subscription with its device, nobody else learns about the owner
     assert "owner_id" not in row

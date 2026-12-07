@@ -3,7 +3,7 @@
 // only when an own record served a session), another person's as "Subscription of <person>" - with its tokens, its
 // share of the session's tokens, its first and last use and the one in use now; a session on no subscription says so
 // with its access; the tokens no subscription holds; an older hub's answer says "not reported".
-import { cleanup, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sessionSubscriptions, taskConsumption } from '../../src/core/consumption/consumption';
 import { setPhase } from '../../src/core/store/slices/session';
@@ -126,6 +126,28 @@ describe('the subscriptions of every session', () => {
     await waitFor(() => expect(t.client.of('GET /v1/me/subscriptions')).toHaveLength(1));
     expect(line(MAIN)).toHaveTextContent('Subscription of');
     expect(t.client.of(`GET /v1/subscriptions/${SUB}`)).toHaveLength(0);
+  });
+
+  it('opens the own records once an own record served, after a read of `shared` only', async () => {
+    let own = false;
+    const t = await world((w) =>
+      body(
+        {
+          access: 'subscription',
+          current: null,
+          served: [served(OTHER, STRANGER, 10, 0.5), ...(own ? [served(SUB, w.me.id, 10, 0.5)] : [])],
+          unattributed_tokens: 0,
+        },
+        undefined,
+      ),
+    );
+    await waitFor(() => expect(line(MAIN)).toHaveTextContent('Subscription of'));
+    expect(t.client.of(`GET /v1/subscriptions/${SUB}`)).toHaveLength(0);
+    own = true;
+    fireEvent.click(screen.getByTestId('consumption.reload'));
+    await waitFor(() => expect(line(MAIN)).toHaveTextContent('Team: 10 tokens'));
+    expect(t.client.of(`GET /v1/subscriptions/${SUB}`)).toHaveLength(1);
+    expect(t.client.of('GET /v1/me/subscriptions')).toHaveLength(2);
   });
 
   it('names a subscription of other owners the sessions may use by its ID, never by its owner (ADR-703)', async () => {
