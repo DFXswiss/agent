@@ -20,9 +20,11 @@ import { orgEntry } from '../store/slices/orgs';
 import { type TaskList, taskList, type TaskRow, type TasksState } from '../store/slices/tasks';
 import type { StoreState } from '../store/store';
 import { selectOwner, selectTitle } from './directory';
+import { stripped } from './fields';
 import { comesAfter, orderOf } from './filters';
 import { selectMeta } from './tickets';
 import { loadTasks, PAGE_SIZE } from './list';
+import { type ColumnFilter, matchesColumns, searchText } from './table';
 import type { TasksContext } from './pull';
 
 /** The workgroups of `org` whose tasks `user` can read (default first, then active, then archived; verified log). */
@@ -44,14 +46,19 @@ export interface OverviewQuery {
   readonly githubOrg?: string;
   /** Repository `owner/name` of the sealed `task.meta` (case-insensitive, whole name; empty or absent: any). */
   readonly githubRepo?: string;
+  /** Filters of sealed columns: labels, custom fields, the table's text filters (ADR-455; `table.ts`). */
+  readonly columns?: readonly ColumnFilter[];
 }
 
-/** Whether the browser-side filters of `query` are set (search, only mine, GitHub organisation or repository). */
-export const clientFiltered = (query: Pick<OverviewQuery, 'mine' | 'search' | 'githubOrg' | 'githubRepo'>): boolean =>
+/** Whether the browser-side filters of `query` are set (search, only mine, GitHub organisation or repository, columns). */
+export const clientFiltered = (
+  query: Pick<OverviewQuery, 'mine' | 'search' | 'githubOrg' | 'githubRepo' | 'columns'>,
+): boolean =>
   query.mine !== null ||
-  query.search.trim() !== '' ||
-  (query.githubOrg ?? '').trim() !== '' ||
-  (query.githubRepo ?? '').trim() !== '';
+  stripped(query.search) !== '' ||
+  stripped(query.githubOrg ?? '') !== '' ||
+  stripped(query.githubRepo ?? '') !== '' ||
+  (query.columns ?? []).length > 0;
 
 export interface Overview {
   /** `loading` while a list has not answered its first page yet. */
@@ -81,8 +88,7 @@ function mineOf(state: StoreState, row: TaskRow): string | null {
 const pending = (list: TaskList): boolean =>
   list.status === 'idle' || (list.status === 'loading' && list.ids.length === 0 && list.nextBefore === null);
 
-/** Normalized text for the title search. */
-export const searchText = (text: string): string => text.normalize('NFKC').toLocaleLowerCase().trim();
+export { searchText };
 
 /** The overview of `query` in `state` (pure; `selectOverview` memoizes it for React). */
 export function overview(state: StoreState, query: OverviewQuery): Overview {
@@ -109,8 +115,8 @@ export function overview(state: StoreState, query: OverviewQuery): Overview {
   const sorted = all.sort((a, b) => (after(a, b) ? 1 : -1));
   const merged = binding === null ? sorted : cut === null ? [] : sorted.filter((row) => !after(row, cut));
   const needle = searchText(query.search);
-  const org = (query.githubOrg ?? '').trim().toLowerCase();
-  const repo = (query.githubRepo ?? '').trim().toLowerCase();
+  const org = stripped(query.githubOrg ?? '').toLowerCase();
+  const repo = stripped(query.githubRepo ?? '').toLowerCase();
   const rows = merged.filter((row) => {
     if (query.mine !== null && mineOf(state, row) !== query.mine) return false;
     if (org !== '' || repo !== '') {
@@ -118,6 +124,7 @@ export function overview(state: StoreState, query: OverviewQuery): Overview {
       if (org !== '' && meta?.github_org.toLowerCase() !== org) return false;
       if (repo !== '' && meta?.github_repo.toLowerCase() !== repo) return false;
     }
+    if (!matchesColumns(state, row, query.columns ?? [])) return false;
     if (needle === '') return true;
     const title = selectTitle(row.wg_id, row.task_id, row.title_event_id)(state);
     return title.status === 'verified' && searchText(title.text).includes(needle);

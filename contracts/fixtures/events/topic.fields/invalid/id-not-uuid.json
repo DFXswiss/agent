@@ -1,0 +1,9 @@
+{
+  "fields": [
+    {
+      "id": "SEC-001",
+      "name": "ID",
+      "type": "text"
+    }
+  ]
+}

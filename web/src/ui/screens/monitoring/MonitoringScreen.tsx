@@ -11,6 +11,7 @@
 import '../../../core/i18n/lazy/vm-memory';
 import { Link } from 'react-router-dom';
 import { alarmed } from '../../../core/monitoring/memory';
+import { hostShort } from '../../../core/org/capacity';
 import { useI18n } from '../../i18n';
 import { unassignedCount } from './tree';
 import { useUnits } from './units';
@@ -21,7 +22,11 @@ export function MonitoringScreen() {
   const units = useUnits();
   const view = useMonitoringView('assigned');
   const { org, overview, tree } = view;
-  const low = overview?.devices.filter((item) => item.capacity_low).length ?? 0;
+  const lowDevices = overview?.devices.filter((item) => item.capacity_low) ?? [];
+  const low = lowDevices.length;
+  // red while a host itself is short; amber while every low device only has its RAM promised or queued for (the badge
+  // of each device names which, CAPACITY-STATE)
+  const red = lowDevices.some((item) => hostShort(item.capacity_reasons));
   // the VMs and work VMs whose memory inside raised an alarm, also while their device is closed (08-monitoring.md
   // section 1.1)
   const pressed = overview === null ? 0 : alarmed([...overview.vms, ...overview.workvms]).length;
@@ -44,7 +49,12 @@ export function MonitoringScreen() {
         )}
       </div>
       {low > 0 && (
-        <p className="rounded bg-red-50 p-3 text-red-900" role="status" data-testid="monitoring.capacity-warning">
+        <p
+          className={`rounded p-3 ${red ? 'bg-red-50 text-red-900' : 'bg-amber-50 text-amber-900'}`}
+          role="status"
+          data-testid="monitoring.capacity-warning"
+          data-tone={red ? 'red' : 'amber'}
+        >
           {t('monitoring.capacity-warning', { count: low })}
         </p>
       )}
