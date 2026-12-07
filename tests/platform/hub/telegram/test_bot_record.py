@@ -131,14 +131,18 @@ def test_another_unique_violation_is_not_a_bot_in_use(bot: Bot) -> None:
     record = bot.created()
     with bot.hub.pool.connection() as connection, connection.transaction(force_rollback=True):
         stray = uuid7()
+        # any other record of the owner (a non-primary record must be of a kind that allows several,
+        # `credential_primary_check`); only the mirror row it gets matters here
         connection.execute(
             "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-            " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, '{}', '\\x00', '\\x00', %s, %s, false)",
-            (stray, bot.user.id, KIND, bot.hub.clock(), bot.hub.clock()),
+            " created_at, is_primary) VALUES (%s, %s, 'github', 1, 1, '{}', '\\x00', '\\x00', %s, %s, false)",
+            (stray, bot.user.id, bot.hub.clock(), bot.hub.clock()),
         )
-        # a second row of the same owner breaks `owner_id UNIQUE`, not the bot's constraint
-        with pytest.raises(psycopg.errors.UniqueViolation):
+        # a second mirror row of the same owner with another bot breaks `owner_id UNIQUE`, not the bot's constraint
+        with pytest.raises(psycopg.errors.UniqueViolation) as raised:
             store.mirror(connection, uuid.UUID(stray), uuid.UUID(bot.user.id), 42)
+        assert raised.value.diag.constraint_name == "telegram_bot_use_owner_id_key"
+        assert raised.value.diag.constraint_name != store.BOT_CONSTRAINT
     assert [row[0] for row in bot.stored()] == [record["header"]["id"]]
 
 
