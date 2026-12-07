@@ -1,7 +1,7 @@
 // U-WEB-ui-testrun (ADR-080): the chat item `test.run` in every state, the log viewer behind "Open log" (pages,
 // jump to end, truncated note, download, failures, close), "Open full log" of a `workvm.run` with a log, the operation
-// card of `test.run` ("Tests: 3 failed – open log") and the test runs and stopped / implicitly starting VM of the
-// session's work VM panel.
+// card of `test.run` ("Tests: 3 failed – open log") and the stopped / implicitly starting VM of the session's work VM
+// panel (its runs and test runs are the chat items of the session only, ADR-642).
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CHUNK_BYTES } from '../../src/core/crypto/runlog';
@@ -13,11 +13,11 @@ import { type OperationRow, putOperations } from '../../src/core/store/slices/op
 import { chatItem as testItem } from '../../src/ui/chat-items/test.run';
 import { chatItem as runItem } from '../../src/ui/chat-items/workvm.run';
 import { chatItem as stateItem } from '../../src/ui/chat-items/workvm.state';
-import { OperationCard } from '../../src/ui/chat-items/operation/Card';
+import { CardBody, OperationCard, useOperationView } from '../../src/ui/chat-items/operation/Card';
 import { I18nProvider } from '../../src/ui/i18n';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { saveBlob } from '../../src/ui/logs/LogView';
-import { PANEL_TESTS, WorkvmPanel } from '../../src/ui/screens/session/WorkvmPanel';
+import { WorkvmPanel } from '../../src/ui/screens/session/WorkvmPanel';
 import { ascii, buildLog, logPath, logWorld, OBJECT, REF, type LogWorld } from '../core/logs/world';
 import { jobBody, jobSummary } from '../core/monitoring/fixtures';
 import { MAIN, mount, TASK, verified } from './chat-world';
@@ -376,7 +376,7 @@ describe('test run cancelled by a device failure (KOR-58)', () => {
 });
 
 describe('operation card of a test run', () => {
-  it('shows the summary with the log, the state without a summary, and no log without one', async () => {
+  it('shows on the Operations tab the summary with the log, the state without a summary, and no log without one; the conversation leaves the run to its own card', async () => {
     const w = await logWorld();
     const built = await buildLog(w, ascii(100));
     const { t } = w;
@@ -407,6 +407,11 @@ describe('operation card of a test run', () => {
     putEvents(t.store, t.wg, events);
     putOperations(t.store, [operation(w.t), operation(w.t, { operation_id: ids[1]! })]);
     t.client.on(`GET /v1/tasks/${TASK}/operations`, () => ({ operations: [], next_before: null }));
+    // the body as the tab "Operations" draws it (with the run's line)
+    function Tab({ id }: { readonly id: string }) {
+      const view = useOperationView(t.wg, TASK, id);
+      return <CardBody view={view} org={t.org} wg={t.wg} task={TASK} />;
+    }
     mount(
       t,
       [
@@ -414,15 +419,19 @@ describe('operation card of a test run', () => {
           path: '/s',
           element: (
             <>
+              <Tab id={ids[0]!} />
+              <Tab id={ids[1]!} />
               <OperationCard org={t.org} wg={t.wg} task={TASK} operation={ids[0]!} />
-              <OperationCard org={t.org} wg={t.wg} task={TASK} operation={ids[1]!} />
             </>
           ),
         },
       ],
       '/s',
     );
-    const [red, green] = screen.getAllByTestId('operation.card');
+    const [red, green, chat] = screen.getAllByTestId('operation.card');
+    // in the conversation the run's own card shows its summary and log (ADR-642 section 3), not its operation card
+    expect(within(chat!).getByTestId('operation.subject')).toHaveTextContent('unit: npm test');
+    expect(within(chat!).queryByTestId('operation.test-run')).toBeNull();
     expect(within(red!).getByTestId('operation.type')).toHaveTextContent('Run tests');
     expect(within(red!).getByTestId('operation.subject')).toHaveTextContent('unit: npm test');
     const line = within(red!).getByTestId('operation.test-run');
@@ -621,58 +630,12 @@ describe('memory timeline of a test run', () => {
   });
 });
 
-describe('work VM panel with test runs', () => {
+describe('work VM panel of a session with test runs (its state; the runs are the chat items, ADR-642)', () => {
   async function panel(w: LogWorld) {
     w.t.client.on(`GET /v1/tasks/${TASK}/operations`, () => ({ operations: [], next_before: null }));
     mount(w.t, [{ path: '/s', element: <WorkvmPanel wg={w.t.wg} task={TASK} session={MAIN} /> }], '/s');
     await waitFor(() => expect(w.t.client.of(`GET /v1/tasks/${TASK}/operations`)).toHaveLength(1));
   }
-
-  it('lists the newest test runs and the jobs with their logs', async () => {
-    const w = await logWorld();
-    const built = await buildLog(w, ascii(100));
-    await panel(w);
-    const runs = Array.from({ length: PANEL_TESTS + 2 }, (_, index) =>
-      verified(
-        w.t,
-        'test.run',
-        testRun({
-          run_id: `tr-${String(index).padStart(12, '0')}`,
-          started_at: new Date(START + index * 1000).toISOString(),
-          log: index === PANEL_TESTS + 1 ? built.source.log : null,
-        }),
-        { session: MAIN },
-      ),
-    );
-    act(() =>
-      putEvents(w.t.store, w.t.wg, [
-        ...runs,
-        verified(w.t, 'workvm.run', job({ log: built.source.log }), { session: MAIN }),
-        verified(w.t, 'workvm.run', job({ job_id: 'j-00000000000b' }), { session: MAIN }),
-      ]),
-    );
-    const tests = screen.getByTestId('workvm.panel.tests');
-    expect(within(tests).getByText(`Test runs (${PANEL_TESTS + 2})`)).toBeInTheDocument();
-    const items = within(tests).getAllByTestId('chat.test.run');
-    expect(items).toHaveLength(PANEL_TESTS);
-    expect(items[0]).toHaveAttribute('data-run', `tr-${String(PANEL_TESTS + 1).padStart(12, '0')}`);
-    expect(within(items[0]!).getByTestId('log.open')).toBeInTheDocument();
-    expect(within(items[1]!).queryByTestId('log.open')).toBeNull();
-    // the memory timeline is offered on the chat card only: the panel shows the same runs on the same page
-    expect(within(tests).queryByTestId('job.memory.open')).toBeNull();
-    const jobs = screen.getByTestId('workvm.panel.runs') as HTMLDetailsElement;
-    // the job list exists only while open (ADR-086 section 1)
-    act(() => {
-      jobs.open = true;
-      jobs.dispatchEvent(new Event('toggle'));
-    });
-    expect(within(jobs).getAllByTestId('log.open')).toHaveLength(1);
-    expect(within(jobs).queryByTestId('job.memory.open')).toBeNull();
-    fireEvent.click(within(items[0]!).getByTestId('log.open'));
-    await waitFor(() => expect(screen.getByTestId('log.viewer')).toHaveAttribute('data-status', 'failed'));
-    // the manifest names run REF, the event another run: refused
-    expect(screen.getByTestId('log.failed')).toHaveAttribute('data-code', 'header_invalid');
-  });
 
   it('shows a stopped VM and counts down from an implicit start', async () => {
     const w = await logWorld();

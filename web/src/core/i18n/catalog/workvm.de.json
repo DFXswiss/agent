@@ -35,7 +35,6 @@
   "panel.overdue": "Verzögert: startet seit {seconds} s.",
   "panel.none": "Diese Session hat keine Arbeits-VM. Sie fordert eine an, sobald sie etwas ausführen muss.",
   "panel.release": "Die Session gibt ihre Arbeits-VM zurück, wenn sie fertig ist; ungenutzt wird sie nach der Leerlaufzeit angehalten und startet bei Bedarf neu, mit dem Ende der Session wird sie abgebaut. Logs und Ergebnisse bleiben bei den Läufen.",
-  "panel.runs": "Läufe ({count})",
   "state.starting": "Arbeits-VM wird gestartet",
   "state.stopped": "Arbeits-VM angehalten ({reason})",
   "state.stopped.plain": "Arbeits-VM angehalten",

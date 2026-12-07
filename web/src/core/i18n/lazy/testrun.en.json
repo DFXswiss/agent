@@ -30,7 +30,6 @@
   "tail": "Last output",
   "tail.empty": "No output.",
   "log": "Open log",
-  "panel.runs": "Test runs ({count})",
   "memory.open": "Memory timeline",
   "memory.title": "Memory of the run",
   "memory.none": "No memory timeline for this run (yet: it arrives a few seconds after the end).",

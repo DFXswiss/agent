@@ -821,7 +821,6 @@ class Seeder:
                 "chat:test.run",
                 "chat:browser.state",
                 "chat:mac.state",
-                "list:session.workvm.runs",
                 "tab:ci",
                 "list:task.ci",
             )

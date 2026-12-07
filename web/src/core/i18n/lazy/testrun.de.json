@@ -30,7 +30,6 @@
   "tail": "Letzte Ausgabe",
   "tail.empty": "Keine Ausgabe.",
   "log": "Log öffnen",
-  "panel.runs": "Testläufe ({count})",
   "memory.open": "Speicherverlauf",
   "memory.title": "Speicher des Laufs",
   "memory.none": "Für diesen Lauf gibt es (noch) keinen Speicherverlauf: er kommt einige Sekunden nach dem Ende.",

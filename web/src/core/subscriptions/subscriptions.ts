@@ -942,10 +942,11 @@ export function ownerRequests(rows: readonly SubscriptionRow[]): SubscriptionRow
 export const LOGIN_PARAM = 'login';
 
 /** Where one click leads to log a subscription in (or to its check for humans): a further subscription's login on
- *  "My subscriptions" (started at once), the own subscription's in the settings, a token file's page. */
+ *  "My subscriptions" (started at once), the own subscription's in its credentials on the page "Model access"
+ *  (ADR-642), a token file's page. */
 export function loginPath(row: Pick<SubscriptionRow, 'key' | 'source' | 'primary'>): string {
   if (row.source === 'operator') return '/subscriptions';
-  if (row.primary) return '/settings#credentials';
+  if (row.primary) return '/subscriptions/access#settings-credentials';
   return `/subscriptions?${LOGIN_PARAM}=${encodeURIComponent(row.key)}`;
 }
 
