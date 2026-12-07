@@ -189,7 +189,7 @@
         }
       ],
       "copy": "src/agent_runner/crypto/log/vectors.py",
-      "sha256": "fe029e76318ea5e6393a9705449adeb6b95859a20bbe3ec23523f60d52a62066",
+      "sha256": "ce0f0c925053c6afa064af8724cd37db25593f501d9f8bc622d23aadd3c54f41",
       "source": "src/agent_hub/log/vectors.py"
     },
     {
