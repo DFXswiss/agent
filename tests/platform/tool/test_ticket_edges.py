@@ -961,12 +961,13 @@ def test_checks_the_parser_guards(monkeypatch: pytest.MonkeyPatch) -> None:
     assert _reason(error) == "mode_invalid"
     for given, reason in (
         ({"state": "later"}, "state_invalid"),
-        ({"title": "a\nb"}, "title_filter_invalid"),
+        ({"search": "a\nb"}, "search_invalid"),
         ({"search": "x" * 201}, "search_invalid"),
     ):
         with pytest.raises(PlatformError) as error:
             taskviews.checked_filters(None, ORG, given)  # type: ignore[arg-type]
         assert _reason(error) == reason
+    assert taskviews.checked_filters(None, ORG, {"title": "keys"}) == {}  # type: ignore[arg-type] # never written
     label = {"ref": L1, "author": "u1", "body": {"name": "a", "archived": False}}
     monkeypatch.setattr(labels, "_opened", lambda *_args: [label])
     with pytest.raises(PlatformError) as error:

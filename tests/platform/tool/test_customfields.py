@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from agent_platform import customfields as cf
-from agent_platform import labels, taskviews
+from agent_platform import labels, sessions
 from agent_platform.account import Account
 from agent_platform.errors import PlatformError
 from agent_platform.reader import Tail
@@ -128,14 +128,14 @@ def test_a_body_outside_the_contract_is_not_taken() -> None:
 
 
 def test_text_searches_compare_in_nfkc() -> None:
-    """A custom text filter and a view's title filter compare as every title search does (ADR-455 section 2): NFKC,
-    lower case, trimmed."""
+    """A custom text filter and the search of the dashboard (also a view's search, and an older view's title filter)
+    compare as every title search does (ADR-455 section 2): NFKC, lower case, trimmed."""
     assert cf.matches_rule({"text": "ﬁx"}, "Fix the keys")
     wide = "".join(unicodedata.lookup(f"FULLWIDTH LATIN CAPITAL LETTER {letter}") for letter in "SEC")
     assert cf.matches_rule({"text": f" {wide} "}, "sec-001")
     assert not cf.matches_rule({"text": "fix"}, 3)
-    assert taskviews.row_matches({"title": "ﬁx the KEYS"}, {"title": "Fix"})
-    assert not taskviews.row_matches({"title": "other"}, {"title": "fix"})
+    assert sessions.search_text("Fix") in sessions.search_text("ﬁx the KEYS")
+    assert sessions.search_text("fix") not in sessions.search_text("other")
 
 
 def test_checked_definitions() -> None:

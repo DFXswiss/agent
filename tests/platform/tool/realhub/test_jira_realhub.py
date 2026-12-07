@@ -530,9 +530,10 @@ def _rename_and_share(ada: Person, bob: Person, org: str, saved: dict[str, Any])
 
 
 def _titles_and_not_unique(ada: Person, org: str, topic: str) -> None:
-    """The title column's filter, column display names and "not unique" of a saved view."""
-    titled = ("--name", "Titled", "--title-filter", "sec-01", "--columns", "number,title")
-    run_ok(ada.tool, "task", "view", "save", "--org", org, *titled, "--column-title", "title=Titel")
+    """The search (the web's title column's filter as well), column display names and "not unique" of a saved view."""
+    titled = ("--name", "Titled", "--search", "sec-01", "--columns", "number,title")
+    saved = run_ok(ada.tool, "task", "view", "save", "--org", org, *titled, "--column-title", "title=Titel")
+    assert saved["filters"] == {"search": "sec-01"}  # never `title`, as the web
     applied = run_ok(ada.tool, "task", "view", "apply", "--org", org, "--view", "Titled")
     assert [row["title"] for row in applied["rows"]] == ["Task SEC-010"]
     assert applied["titles"] == {"number": "number", "title": "Titel"}
@@ -544,7 +545,7 @@ def _titles_and_not_unique(ada: Person, org: str, topic: str) -> None:
     for argv, reason in (
         (("--column-title", "nope=X"), "column_invalid"),
         (("--column-title", "title"), "column_title_invalid"),
-        (("--title-filter", "a\nb"), "title_filter_invalid"),
+        (("--search", "a\nb"), "search_invalid"),
     ):
         assert _error(ada, "task", "view", "save", "--org", org, "--name", "X", *argv) == ("invalid_argument", reason)
 

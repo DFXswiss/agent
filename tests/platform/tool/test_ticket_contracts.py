@@ -75,8 +75,8 @@ def test_saved_views_match_the_contract(contracts: Contracts, written: list[tupl
         "labels": ["security"],
         "fields": ["Severity=2..5", "Phase=Fix", "Active=empty"],
         "mine": True,
-        "search": "keys",
-        "title": " rotate ",
+        "search": " keys ",
+        "title": "rotate",  # never written: the one search is `search` (the web writes no `title` either)
         "not_unique": True,
     }
     columns = ",".join([*taskviews.COLUMNS, f"field:{F1}"])
@@ -118,7 +118,6 @@ def test_saved_views_match_the_contract(contracts: Contracts, written: list[tupl
         "fields": {F1: {"min": 2, "max": 5}, F2: {"options": [O1]}, F3: {"bool": "empty"}},
         "mine": True,
         "search": "keys",
-        "title": "rotate",
         "not_unique": True,
     }
     assert (saved["mode"], plain["mode"]) == ("table", "list")
@@ -176,7 +175,9 @@ def test_new_versions_of_a_view_keep_its_body(
     given; another member's view and a locked one are refused."""
     found = {L1: dict(STORED)}
     monkeypatch.setattr(taskviews, "views", lambda _a, _o: found)
-    kept = {key: STORED[key] for key in ("filters", "columns", "sort", "widths", "group_by", "collapsed", "titles")}
+    kept = {key: STORED[key] for key in ("columns", "sort", "widths", "group_by", "collapsed", "titles")}
+    # the stored `title` of an earlier version is written again as the search, never as `title` (the web alike)
+    kept["filters"] = {"topic": TOPIC, "search": "keys"}
     resorted = taskviews.ViewChange(sort="urgency:desc")
     sorted_only = taskviews.view_save(_account(), ORG, "Security", resorted, "Security")
     assert sorted_only == {
@@ -198,11 +199,11 @@ def test_new_versions_of_a_view_keep_its_body(
         titles=("title=Titel",),
     )
     replaced = taskviews.view_save(_account(), ORG, "Security 2", change, L1)
-    # each filter given replaces only that filter: the stored topic and title filters are kept (ADR-455 section 6)
+    # each filter given replaces only that filter: the stored topic filter and search are kept (ADR-455 section 6)
     assert (replaced["shared"], replaced["mode"], replaced["filters"], replaced["columns"]) == (
         True,
         "list",
-        {"topic": TOPIC, "title": "keys", "status": "todo"},
+        {"topic": TOPIC, "search": "keys", "status": "todo"},
         ["title"],
     )
     # `--clear-filters` drops the stored ones: only the filters given are written
@@ -212,6 +213,9 @@ def test_new_versions_of_a_view_keep_its_body(
         "mine": True,
         "fields": {F1: {"min": 1}, F2: {"text": "x"}},
     }
+    # a stored `title` beside a `search` is dropped: the web reads `title` only without a search
+    assert taskviews.merged_filters({"title": "keys", "search": "rotate"}, {}) == {"search": "rotate"}
+    assert taskviews.merged_filters({"title": "keys"}, {"search": "new"}) == {"search": "new"}
     assert (replaced["widths"], replaced["collapsed"], replaced["titles"]) == (
         {"title": 100},
         ["inProgress"],
@@ -222,7 +226,7 @@ def test_new_versions_of_a_view_keep_its_body(
     dropped = taskviews.ViewChange(cleared=frozenset(taskviews.OPTIONAL))
     bare = taskviews.view_save(_account(), ORG, "Security", dropped, L1)
     assert not set(taskviews.OPTIONAL) & set(bare)
-    assert (bare["columns"], bare["filters"]) == (STORED["columns"], STORED["filters"])
+    assert (bare["columns"], bare["filters"]) == (STORED["columns"], kept["filters"])
     renamed = taskviews.view_rename(_account(), ORG, "security", " Security list ")
     plain = {"name": "Security list", "shared": False, "mode": "table"}
     assert renamed == {"org_id": ORG, "view_id": L1, **plain, **kept}

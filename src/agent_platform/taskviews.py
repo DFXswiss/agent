@@ -40,7 +40,7 @@ from agent_platform.commands import Context, Tree
 from agent_platform.customfields import folded, invalid, new_kind_events, posted
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import open_item, seal, uuid_argument
-from agent_platform.sessions import OVERVIEW_HELP, TASK_STATES, Dashboard, search_text, task_overview
+from agent_platform.sessions import OVERVIEW_HELP, TASK_STATES, Dashboard, task_overview
 from agent_runner.crypto.encoding import parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7, uuid7
@@ -453,12 +453,12 @@ def checked_filters(
         found["fields"] = fields
     if given.get("mine"):
         found["mine"] = True
-    for key, reason in (("search", "search_invalid"), ("title", "title_filter_invalid")):
-        if given.get(key):
-            text = str(given[key]).strip()
-            if SEARCH_RE.fullmatch(text) is None:
-                raise invalid(reason)
-            found[key] = text
+    # the one search; `title` (the title column's filter of an earlier version) is only read, never written (the web)
+    if given.get("search"):
+        text = str(given["search"]).strip()
+        if SEARCH_RE.fullmatch(text) is None:
+            raise invalid("search_invalid")
+        found["search"] = text
     if given.get("not_unique"):
         found["not_unique"] = True
     found.update({kind: parse_range(kind, str(given[kind])) for kind in RANGES if given.get(kind)})
@@ -478,8 +478,10 @@ CLEAR_FLAGS = {
 
 
 def stored_body(view: Mapping[str, Any]) -> dict[str, Any]:
-    """The body of a stored view as written again (a new version keeps everything it does not change)."""
-    body = {key: view[key] for key in ("name", "shared", "mode", "filters", "columns", "sort")}
+    """The body of a stored view as written again (a new version keeps everything it does not change; an old `title`
+    filter as the search, `merged_filters`)."""
+    body = {key: view[key] for key in ("name", "shared", "mode", "columns", "sort")}
+    body["filters"] = merged_filters(view["filters"], {})
     return {**body, **{key: view[key] for key in OPTIONAL if view.get(key)}}
 
 
@@ -526,9 +528,14 @@ def _write(account: Account, org: str, ref: str, body: dict[str, Any]) -> dict[s
 
 def merged_filters(kept: Mapping[str, Any], given: Mapping[str, Any]) -> dict[str, Any]:
     """The filters of a new version (ADR-455 section 6: what is not given is kept): the stored ones with each given
-    filter replacing that filter; a custom field filter replaces only that field's filter."""
+    filter replacing that filter; a custom field filter replaces only that field's filter. A stored `title` (the title
+    column's filter of an earlier version) is never written again: it becomes the search when none is set, as the web
+    applies and saves such a view."""
     fields = {**(kept.get("fields") or {}), **(given.get("fields") or {})}
-    merged = {**kept, **given}
+    old = {key: value for key, value in kept.items() if key != "title"}
+    if kept.get("title") and not kept.get("search"):
+        old["search"] = kept["title"]
+    merged = {**old, **given}
     return {**merged, "fields": fields} if fields else merged
 
 
@@ -631,7 +638,9 @@ def dashboard(org: str, view: Mapping[str, Any]) -> tuple[Dashboard, list[str]]:
         org=None if filters.get("orgs") else org,
         state=filters.get("state"),
         mine=filters.get("mine") is True,
-        search=str(filters.get("search") or ""),
+        # the one search (the web's field above the list or its title column's header); a view of an earlier version
+        # may keep it as `title` (the title column's filter then), read as the search when no `search` is set
+        search=str(filters.get("search") or filters.get("title") or ""),
         filters=None if found == tickets.Filters() else found,
         order=HUB_ORDERS.get(view["sort"]["column"], "activity"),
         details=True,
@@ -679,15 +688,11 @@ def in_ranges(row: Mapping[str, Any], filters: Mapping[str, Any]) -> bool:
 
 def row_matches(row: Mapping[str, Any], filters: Mapping[str, Any]) -> bool:
     """The filters a view applies to the dashboard's rows here: organizations, workgroups, the ranges (number, created,
-    activity), the title column's filter (contained, any case), labels (every one) and custom fields (a row whose
-    values are locked passes no field filter); "not unique" is applied by `view_apply`."""
+    activity), labels (every one) and custom fields (a row whose values are locked passes no field filter); "not
+    unique" is applied by `view_apply`, an old `title` filter is the search of the dashboard (`dashboard`)."""
     if (filters.get("orgs") and row.get("org_id") not in filters["orgs"]) or not in_ranges(row, filters):
         return False
     if filters.get("workgroups") and row.get("wg_id") not in filters["workgroups"]:
-        return False
-    title = filters.get("title")
-    # contained in the title by the one rule of a text search (ADR-455 section 2): NFKC, lower case, trimmed
-    if isinstance(title, str) and search_text(title) not in search_text(str(row.get("title") or "")):
         return False
     if not set(filters.get("labels") or []) <= set(row.get("labels", [])):
         return False
@@ -855,7 +860,6 @@ def _filters(args: Any) -> dict[str, Any]:
         "fields": args.field_filter or [],
         "mine": args.mine,
         "search": args.search,
-        "title": args.title_filter,
         "not_unique": args.not_unique,
         "number": args.number_range,
         "created": args.created,
@@ -977,8 +981,7 @@ def register(tree: Tree) -> None:
         help="a custom field: min..max, from..to, option;option, yes|no|empty or a text; repeatable",
     )
     sub.add_argument("--mine", action="store_true", help="only tasks the user created")
-    sub.add_argument("--search", help="part of the title")
-    sub.add_argument("--title-filter", metavar="TEXT", help="the title column's filter: part of the title")
+    sub.add_argument("--search", help="part of the title (the web's search, also its title column's filter)")
     sub.add_argument(
         "--not-unique", action="store_true", help="only tasks whose unique field's value another task holds too"
     )

@@ -405,7 +405,8 @@ agent-platform task view save --org <org_id> --name "Security" --shared --topic 
 # --columns number,title,status,urgency,assignee,topic,github_org,github_repo,labels,workgroup,created,activity
 # or field:<field_id>; --mode list|table, --width <column>=<pixels>, the filters of task overview (--wg and --label
 # repeatable, --filter-org), --field-filter "Severity=3..7" (also from..to, option;option, yes|no|empty, a text),
-# --title-filter <text>, --not-unique, --number-range 10:250, --created 2026-01-01: and --activity :2026-11-30 (either
+# --search <text> (the one search: also the web's title column filter; an older view's title filter is read as the
+# search when it has none), --not-unique, --number-range 10:250, --created 2026-01-01: and --activity :2026-11-30 (either
 # side may be empty), --column-title <column>=<display name> (repeatable); --view <own view> changes
 # one and keeps everything not given (each filter given replaces only that filter; --clear-filters, --clear-widths,
 # --no-group-by, --clear-collapsed and --clear-titles drop what is stored);

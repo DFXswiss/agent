@@ -229,11 +229,13 @@ def test_rows_against_the_filters_of_a_view() -> None:
     assert taskviews.row_matches(row, {"fields": {F1: {"min": 1, "max": 3}, F2: {"options": [O1]}, C: "x"}})
     assert not taskviews.row_matches(row, {"fields": {F1: {"min": 4}}})
     assert not taskviews.row_matches({**row, "fields_locked": True}, {"fields": {F1: {"min": 1}}})
-    # the title column's filter: contained, any case; a row without a title passes no title filter
-    assert taskviews.row_matches({**row, "title": "Rotate the Keys"}, {"title": "the keys"})
-    assert not taskviews.row_matches({**row, "title": "Rotate"}, {"title": "keys"})
-    assert not taskviews.row_matches(row, {"title": "keys"})
-    assert taskviews.row_matches(row, {"title": 3})  # not a text: no filter
+    # an old view's title column's filter is no row filter here: it is the dashboard's search (`dashboard`), as the web
+    assert taskviews.row_matches({**row, "title": "Rotate"}, {"title": "keys"})
+    view = {"filters": {"title": "keys"}, "sort": {"column": "activity", "direction": "desc"}}
+    assert taskviews.dashboard(A, view)[0].search == "keys"
+    # both set (the web reads `title` only without a `search`): the search alone
+    both = {**view, "filters": {"title": "keys", "search": "rotate"}}
+    assert (taskviews.dashboard(A, both)[0].search, taskviews.dashboard(A, both)[1]) == ("rotate", [])
     # the ranges: task number, the day of creation and of the last activity (local days, both bounds included)
     day = taskviews.local_day("2026-06-15T12:00:00.000Z")
     assert day is not None
