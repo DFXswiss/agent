@@ -588,12 +588,15 @@ FRESH_HELP = "read every state through a device instead of the state the platfor
 
 
 def register(tree: Tree) -> None:
-    group = tree.group("pr", "pull requests linked to tasks (the index is sealed; the state is read by a device)")
+    group = tree.group(
+        "pr", "pull requests linked to tasks (the index is sealed; the state is the platform's or read by a device)"
+    )
     sub = tree.command(
         group,
         "list",
         _list,
-        "the pull requests linked to the tasks of a workgroup, a task or an org, with their fresh state",
+        "the pull requests linked to the tasks of a workgroup, a task or an org, with their state (the one the"
+        " platform keeps while it is current, else read through a device)",
         example="agent-platform pr list --wg <wg_id>",
         words="pullrequests pull requests liste konflikte zusammenführen status prs conflicts mergeable overview",
         then="agent-platform pr fix-conflicts <owner>/<name>#<n>",
@@ -610,7 +613,8 @@ def register(tree: Tree) -> None:
         group,
         "show",
         _show,
-        "a pull request: every task and session that worked on it with their roles, and its fresh state",
+        "a pull request: every task and session that worked on it with their roles, and its state (the one the"
+        " platform keeps while it is current, else read through a device)",
         example="agent-platform pr show https://github.com/<owner>/<name>/pull/<n>",
         words="pullrequest pull request ansehen aufgabe sitzung beteiligt wer konflikt prüfen pr view task session"
         " involved who subagent review conflict check",

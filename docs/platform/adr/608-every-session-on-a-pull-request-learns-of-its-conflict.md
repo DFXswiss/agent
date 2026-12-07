@@ -122,7 +122,7 @@ for the person of the session's last turn, else for the person sealed into a not
 session the hub started has no turn yet), also when the conflict changed since. A link the device could not read or
 open this round is reported `checking`. Every state goes to the hub (`POST /v1/device/pr-watch`) with the session
 told, if any. The hub keeps two times per link: `checked_at`, the newest report that read the pull request (shown,
-and what `pr list` ages a stored state by), and `polled_at`, the newest report at all (internal, the order of the
+and what the hub decides `current` by, `watch.CURRENT_S`, section 5), and `polled_at`, the newest report at all (internal, the order of the
 assignment). A link's first report creates its row (a first `checking` with both times of that report, so the link
 enters the order). `checking` changes nothing else at the hub but `polled_at`: a link that cannot be read keeps the time its
 state was read, so the hub stops calling it current after 15 minutes and `pr list` reads it fresh, and it goes behind the others, so such links never hold
