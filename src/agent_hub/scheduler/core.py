@@ -546,7 +546,8 @@ def order(candidates: Iterable[Candidate]) -> list[Candidate]:
 
 
 def _cpu_text(item: Candidate) -> str:
-    """The CPU of a device for the placement log: `<reported>+<starts in flight>/<bound>`, or `unreported`."""
+    """The CPU of a device for the placement log: `<reported>+<starts_pct>/<bound>` (`starts_pct`: the percentage
+    points its starts in flight add), or `unreported`."""
     load = item.cpu_load_pct()
     if load is None:
         return "unreported"

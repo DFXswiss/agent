@@ -4,7 +4,7 @@ Status: Accepted (2026-12-04). Amends ADR-471 §4 and ADR-075 §3 (the order of 
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [§3](../KONZEPT.md#k-3), [§7 b6](../KONZEPT.md#k-7-b6)
 - Deviates from DESIGN.md: no
-- Summary: The hub ranks a device whose CPU load, counted with the sessions it placed there that do not work yet, is over its admission's bound after every device that is not (the last resort and a device catching up still go last) and orders the rest by CPU headroom in steps of 20 points before the free RAM, so no device runs far over its bound while another has headroom, without an operator closing VMs; every placement logs why
+- Summary: The hub ranks a device whose CPU load, counted with the sessions it placed there that do not work yet, is over its admission's bound after every device that is not (the last resort and a device catching up still go last), then a device short of memory, and orders the rest by CPU headroom in steps of 20 points before the free RAM, so no device runs far over its bound while another has headroom, without an operator closing VMs; every placement logs why
 
 ## Context
 
@@ -101,8 +101,9 @@ has room; that window ends with the device's next pull after it connects.
 ### 2. The placement log
 
 Every placement writes `scheduler.placed session=<id> device=<id> level=<n> new_vm=yes|no
-cpu=<reported>+<starts>/<bound> starting=<n> memory_free_mib=<n> passed_over=<device>:<key>,...` (`Placement.detail`,
-`agent_hub.sessions.lifecycle.place`): for every other usable device the first key of section 1 it lost on
+cpu=<reported>+<starts_pct>/<bound> starting=<n> memory_free_mib=<n> passed_over=<device>:<key>,...`
+(`Placement.detail`, `agent_hub.sessions.lifecycle.place`): `<starts_pct>` is the percentage points the device's starts
+in flight add (`starting` is their number), and for every other usable device the first key of section 1 it lost on
 (`cpu_over`, `memory_short`, `cpu_step`, `ram_step`, `level`, ...). The text is not part of the decision. The line
 is written at INFO on the logger `agent_hub.scheduler`; uvicorn's logging configuration sets up only its own loggers,
 so the hub adds that logger at INFO on uvicorn's `default` handler (stderr) to the configuration it passes to uvicorn
