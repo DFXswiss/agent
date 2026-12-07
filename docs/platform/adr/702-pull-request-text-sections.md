@@ -24,7 +24,8 @@ Status: Accepted (2026-12-03)
 1. **Only pull request texts.** `github.create_pull_request` and `github.update_pull_request` (the texts the gate
    judges with `pull`) may show the sections; a comment keeps the team rule of ADR-382 unchanged.
 2. **Which sections.** Exactly two: `Production impact` and `Depends on`; `Depends on / conflicts with` is the same
-   section as `Depends on`. A section starts at a line that reads, without heading marks (also a closing `##`),
+   section as `Depends on`. A section starts at a line that is no list item (`- Depends on: #12.` with any bullet
+   is text of the section or summary it is in) and reads, without heading marks (also a closing `##`),
    emphasis and tags (`text_rules._text`), as its name in any case, optionally followed by `:` and text:
    `## Production impact`, `## Depends on ##`, `**Depends on**`, `_Depends on_`, `<h3>Depends on</h3>`, a setext
    heading, `Depends on:` and `Production impact: none - docs only` all start one; a sentence that merely begins with
@@ -35,10 +36,12 @@ Status: Accepted (2026-12-03)
    summary, as before ADR-702. A closed `<details>` inside a `<details open>` hides its content but does not end the
    section, whose open block stays visible. After the first section no other heading may be visible
    (`section_unknown`): a `#` heading, an HTML heading `<h1>` to `<h6>`, or a setext heading (a line of `=` or `-`
-   directly below a paragraph line; below a blank line, a list item, a `#` or HTML heading, a block quote or code such
-   a line is a thematic break or text and counts as a line). A line of `=` or `-` directly below a section's own
-   paragraph line (`**Depends on**`) is that heading's underline and counts nothing; below a section's own `#` or HTML
-   heading it counts as a line. Nor may an `EN:` / `DE:` label (`summary_labels`). A text whose only visible text is a
+   directly below a paragraph line). Below a blank line, a `#` or HTML heading, code, a list item or a block quote -
+   also below a line that continues the item or quote, wrapped or lazy, as CommonMark reads it - such a line is a
+   thematic break or text and counts as a line, and so does one indented by four spaces or a tab, which continues the
+   paragraph above. A line of `=` or `-` directly below a section's own paragraph heading (`**Depends on**`, also
+   continued over lines) is that heading's underline and counts nothing; below a section's own `#` or HTML heading it
+   counts as a line. Nor may an `EN:` / `DE:` label (`summary_labels`). A text whose only visible text is a
    section has
    no summary (`summary_missing`, as before); a section before a summary that follows later is `summary_missing` with
    the fix to move the summary above the sections.

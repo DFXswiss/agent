@@ -589,6 +589,10 @@ def test_a_pull_request_text_may_show_both_sections_after_its_summary_in_either_
     assert closing.text.startswith("The heading Notes is visible after a section")
     # a `#` that ends a line that is no heading is text
     assert pulled("One.\nDepends on #\n- A.\n", TEAM) == ["summary_too_long"]
+    # a list item never starts a section, whatever its bullet
+    for bullet in ("-", "*", "+", "1."):
+        assert pulled(f"One.\n{bullet} Production impact: none.\n", TEAM) == ["summary_too_long"], bullet
+    assert pulled(SUMMARY + "## Depends on\n* Production impact: none.\n") == []
     # a comment has no sections: the same text is summary text there, as before
     assert codes(SUMMARY + IMPACT + DEPENDS + DETAILS, REPO_RULE) == ["summary_too_long"]
     assert codes("One.\n## Depends on\n- A.\n") == ["summary_too_long"]
@@ -633,8 +637,9 @@ def test_every_other_visible_section_is_still_refused() -> None:
 def test_every_kind_of_heading_after_a_section_is_refused() -> None:
     one = "One.\n## Depends on\n- A.\n"
     # setext: an underline directly below a paragraph line makes it a heading
-    assert pulled(one + "Notes\n-----\nN.\n", TEAM) == ["section_unknown"]
-    (setext,) = summary(one + "Testing\n=====\n", TEAM, pull=True)
+    assert pulled(one + "\nNotes\n-----\nN.\n", TEAM) == ["section_unknown"]
+    assert pulled("One.\n## Depends on\nnothing.\n---\n", TEAM) == ["section_unknown"]
+    (setext,) = summary(one + "\nTesting\n=====\n", TEAM, pull=True)
     assert setext.text.startswith("The heading Testing is visible after a section")
     # HTML: <h1> to <h6>, named without its tags
     (html,) = summary(one + "<h2>Testing</h2>\n", TEAM, pull=True)
@@ -650,7 +655,17 @@ def test_every_kind_of_heading_after_a_section_is_refused() -> None:
     # below a blank line, a list item, a heading or another underline a line of dashes is a thematic break: a line
     assert pulled(one + "\n---\n", TEAM) == []
     assert pulled(one + "---\n", TEAM) == []  # below the list item `- A.`
-    assert pulled(one + "Text\n---\n---\n", TEAM) == ["section_unknown"]
+    assert pulled(one + "\nText\n---\n---\n", TEAM) == ["section_unknown"]
+    # a paragraph line that continues a list item or a block quote keeps it: a rule below is no heading
+    assert pulled(one + "Notes\n-----\n", TEAM) == []  # `Notes` continues the list item `- A.`
+    wrapped = "One.\n## Production impact\n- Running processes: none, the gate only\n  reads text.\n---\n"
+    assert pulled(wrapped, TEAM) == []
+    assert pulled("One.\n## Depends on\n> A quote\ncontinued.\n---\n", TEAM) == []
+    # indented by four spaces or a tab a line of dashes continues the paragraph above
+    assert pulled("One.\n## Depends on\nText.\n    ---\n", TEAM) == []
+    assert pulled("One.\n## Depends on\nText.\n\t---\n", TEAM) == []
+    # a section's own paragraph heading may continue over lines; the underline below still belongs to it
+    assert pulled("One.\nDepends on:\nnothing.\n---\n" + bullets(5), TEAM) == []
     assert pulled(one + "## Notes\n---\n", TEAM) == ["section_unknown"]
     assert pulled("One.\n## Depends on\n" + bullets(5) + "\n---\n---\n", TEAM) == ["section_too_long"]  # 5 + 2
     # the sections themselves may be written as setext or HTML headings
