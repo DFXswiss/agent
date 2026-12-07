@@ -160,7 +160,7 @@ async def _continue(deliverer: Any, session_id: str) -> None:
     attempts, failed_at, _continued = found
     continued = prompt_id(session_id, failed_at)
     async with env.transaction() as conn:
-        actor = await acting.turn_actor(conn, session_id)
+        actor = await acting.still_acting(env.context, conn, session_id, await acting.turn_actor(conn, session_id))
         await acting.continuation(conn, session_id=session_id, prompt_id=continued, actor_id=actor, cause=CAUSE)
     try:
         async with await env.client(row) as guest:

@@ -31,6 +31,8 @@ export interface PullLink {
   readonly pull: PullRef | null;
   /** Why the details are unavailable: `legacy` (no body) or the crypto code; null when opened. */
   readonly code: string | null;
+  /** Present and true when the session found the pull request open already instead of creating it (CI-02). */
+  readonly adopted?: true;
 }
 
 export type LinkListStatus = 'loading' | 'ready' | 'error';

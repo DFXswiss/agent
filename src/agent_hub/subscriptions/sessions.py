@@ -1,0 +1,96 @@
+"""Which Claude subscriptions served a session (ADR-103 section 5; 03-api.md sections 4.6, 4.8 and 4.11).
+
+`served(connection, sessions)` is the object `subscriptions` of a session in `GET /v1/sessions/{session}` and of every
+session row of `GET /v1/tasks/{task}/consumption`, from the rows of `hub.subscription_usage`
+(`agent_hub.subscriptions.outbox`):
+
+- `access`: the session's `model_access` (`subscription`, `api_key`, `platform`; null before its first start). Only
+  `subscription` is served by a subscription; any other access names the kind the session runs on instead.
+- `served`: every subscription record that served requests of the session, the latest use first (then most tokens,
+  then the ID): its `subscription_id`, `owner_id` and `primary`, `first_at` (the start of the first five-minute slot
+  with a request) and `last_at` (the end of the last one), so both are exact to five minutes, the requests and the four
+  token counts with their sum `tokens`, and `token_share`: those tokens over the session's tokens
+  (`hub.usage_counter`, input + output + cache read + cache write; 0 without any).
+- `current`: the subscription in use now - the record of the latest use while the session's access is `subscription`
+  and the session has not ended (`ended_at` null), else null (a session that moved to an API key or the platform, or
+  that ended, runs on no subscription now).
+- `unattributed_tokens`: the session's tokens no subscription row holds (requests of an access that is no subscription,
+  of a runner that did not name its subscription, or of a record that was removed since: its rows go with it).
+
+Metadata only: record IDs and figures, never a name, a token or a credential. The names are sealed in the records; the
+reader's client opens the ones it may read. The caller checked `task:read` on the session's workgroup.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.crypto.encoding import format_time
+from agent_hub.subscriptions.outbox import COUNTS, SLOT
+
+Connection = psycopg.Connection[Any]
+TOKENS = COUNTS[1:]
+SERVED_MAX = 1000
+"""The records listed per session, the latest use first (the contract's bound; a session is served by the few records
+that may serve it, so the cut is a guard, never expected; `unattributed_tokens` counts every record)."""
+SERVED = (
+    "SELECT u.session_id, u.credential_id, u.owner_id, c.is_primary, min(u.slot), max(u.slot), "
+    + ", ".join(f"sum(u.{name})" for name in COUNTS)
+    + " FROM hub.subscription_usage u JOIN hub.credential c ON c.id = u.credential_id"
+    " WHERE u.session_id = ANY(%s) GROUP BY u.session_id, u.credential_id, u.owner_id, c.is_primary"
+)
+
+
+def figures(values: tuple[Any, ...]) -> dict[str, int]:
+    """The requests and the four token counts of a row of sums, with their sum `tokens`."""
+    found = {name: int(value) for name, value in zip(COUNTS, values, strict=True)}
+    return {**found, "tokens": sum(found[name] for name in TOKENS)}
+
+
+Of = tuple[str | None, int, bool]
+"""What `served` needs of a session: its `model_access`, its tokens and whether it has ended."""
+
+
+def served(connection: Connection, sessions: Mapping[UUID, Of]) -> dict[UUID, dict[str, Any]]:
+    """Per session (`session ID -> (model_access, the session's tokens, ended)`) its object `subscriptions` (module
+    docstring)."""
+    found: dict[UUID, list[dict[str, Any]]] = {session: [] for session in sessions}
+    for row in connection.execute(SERVED, (list(sessions),)).fetchall():
+        session, record, owner, primary, first, last = row[:6]
+        found[session].append(
+            {
+                "subscription_id": str(record),
+                "owner_id": str(owner),
+                "primary": bool(primary),
+                "first_at": format_time(first),
+                "last_at": format_time(last + SLOT),
+                **figures(tuple(row[6:])),
+            }
+        )
+    answer: dict[UUID, dict[str, Any]] = {}
+    for session, (access, tokens, ended) in sessions.items():
+        entries = found[session]
+        for entry in entries:
+            entry["token_share"] = min(entry["tokens"] / tokens, 1.0) if tokens > 0 else 0.0
+        entries.sort(key=lambda entry: entry["subscription_id"])
+        # stable: equal uses keep the order of their IDs
+        entries.sort(key=lambda entry: (entry["last_at"], entry["tokens"]), reverse=True)
+        newest = entries[0] if entries and access == "subscription" and not ended else None
+        answer[session] = {
+            "access": access,
+            "current": None
+            if newest is None
+            else {key: newest[key] for key in ("subscription_id", "owner_id", "primary")},
+            "served": entries[:SERVED_MAX],
+            "unattributed_tokens": max(tokens - sum(entry["tokens"] for entry in entries), 0),
+        }
+    return answer
+
+
+def served_one(connection: Connection, session: UUID, of: Of) -> dict[str, Any]:
+    """The object `subscriptions` of one session (module docstring)."""
+    return served(connection, {session: of})[session]

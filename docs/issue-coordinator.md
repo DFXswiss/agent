@@ -434,6 +434,15 @@ One head follows this order:
 | 7 | second review comment (A38 model route) | `a38_second_comment` | none |
 | 8 | CI, readiness, Ready | `ci` … | none |
 
+This order still runs the complete suite (step 3) before the first review comment (step 5). Since ADR-655
+([Full suite after Review 1](a38.md#full-suite-after-review-1)) the full suite of a pull request runs only after the
+defect-free Review 1 comment of the same head, so step 3 belongs after step 5; the coordinator does not follow that
+order yet. Until it does, the A38 guard refuses the report that step 3 publishes before the first review comment of the
+head (`local CI run started before the defect-free Review 1 comment of this head`): an A38 task of the coordinator
+reaches Ready only with a report waiver of its target repository (for example the write waiver). Moving step 3 behind
+step 5 touches every phase transition of the coordinator (`coordinator_runtime.py`, `coordinator_a38.py`,
+`coordinator_github.py`, `coordinator_lanes.py`, `preconditions.py`) and is a change of its own.
+
 Steps 1 and 2 repeat with fresh implementer and reviewer lanes until approval.
 A rejection at step 3, 4, 6 or 8 returns to step 1 with the findings. Every
 round counts against the round limit. Every lane is a fresh process

@@ -2152,6 +2152,46 @@ def _record_review_comment(
             record["first_created_at"] = created
 
 
+def first_review_on_head_at(
+    comments: Sequence[Mapping[str, Any]],
+    *,
+    author_id: int,
+    guard_user_id: int,
+    committed_at: str,
+    head: str,
+    markdown_only: bool,
+    rules_bound: bool,
+) -> str:
+    """Creation time of the oldest valid first-run comment that names exactly ``head``.
+
+    This is the defect-free Review 1 comment of the head (a first run counts
+    only with ``defects`` 0). A comment that names an ancestor does not count
+    here, even when it still covers ``head`` for the review gate: a new head
+    needs a new Review 1 comment before its next full test run. Each comment
+    is judged alone by ``select_review_comment``, so a newer comment never
+    hides an older valid one. An empty string means there is none.
+    """
+    found: list[tuple[datetime, str]] = []
+    for comment in comments:
+        created = comment.get("created_at")
+        stamp = _utc(created) if isinstance(created, str) else None
+        if stamp is None:
+            continue
+        chosen, _reasons = select_review_comment(
+            [comment],
+            author_id=author_id,
+            guard_user_id=guard_user_id,
+            committed_at=committed_at,
+            head=head,
+            markdown_only=markdown_only,
+            rules_bound=rules_bound,
+            covered_at={head: committed_at},
+        )
+        if chosen is not None:
+            found.append((stamp, str(created)))
+    return min(found)[1] if found else ""
+
+
 def evaluate_review_gate(
     api: Any,
     *,
@@ -2179,13 +2219,16 @@ def evaluate_review_gate(
     request head does not count.
 
     ``record``, when given, receives ``first_head``, ``first_created_at``,
-    and ``second_head`` for the comments this gate selected. Missing values
-    stay empty strings. The return shape is unchanged.
+    and ``second_head`` for the comments this gate selected, and
+    ``first_on_head_at`` (``first_review_on_head_at``), the time the local
+    CI run must start after. Missing values stay empty strings. The return
+    shape is unchanged.
     """
     if record is not None:
         record["first_head"] = ""
         record["first_created_at"] = ""
         record["second_head"] = ""
+        record["first_on_head_at"] = ""
     try:
         guard_id, _login = api.resolve_own_user()
     except Exception as exc:
@@ -2228,6 +2271,16 @@ def evaluate_review_gate(
         reasons.extend(selected)
         if record is not None and first_comment is not None:
             _record_review_comment(record, "first", first_comment)
+        if record is not None:
+            record["first_on_head_at"] = first_review_on_head_at(
+                comments,
+                author_id=author_id,
+                guard_user_id=guard_id,
+                committed_at=committed_at,
+                head=head,
+                markdown_only=markdown_only,
+                rules_bound=rules_bound,
+            )
         # The completion comment stays the first run. Two reviews are
         # required. One review is enough only when this opener is listed in
         # one_review_authors on the trusted default branch. A missing file,
