@@ -19,7 +19,7 @@ from agent_runner.orgs import audit
 from agent_runner.sync.http import HubRefusal
 
 from .identity_kit import ORG_A, IdentityHub, choose, identity_body
-from .kit import ALICE, BOB, Env, github_body, kit_env, make_record, pid
+from .kit import ALICE, BOB, Env, github_body, kit_env, make_record, pid, world_with_users
 
 ORG_Z = pid("z/org")
 Body = Callable[[Env, IdentityHub], Awaitable[None]]
@@ -85,6 +85,42 @@ def test_a_company_record_needs_an_active_admin_as_author_and_opens_with_the_org
         assert refused.value.code == "header_invalid"
 
     run(store_dsn, body)
+
+
+def test_a_company_record_of_any_active_agent_of_an_admin_verifies_and_a_revoked_agents_does_not(
+    store_dsn: str,
+) -> None:
+    """ADR-432: alice has two agents at once (`bot`, `bot2`, added alongside); a record of either verifies. `bot3` was
+    revoked explicitly: its records are `author_revoked` (naming the organization), cached or fetched."""
+    world = world_with_users(private=False)
+    log = world.orgs[ORG_A].log
+    log.agent_add("alice", "bot", "alice", 1, alongside=True)
+    log.agent_add("alice", "bot2", "alice", 2, alongside=True)
+    log.agent_add("alice", "bot3", "alice", 3, alongside=True)
+    log.add("remove", "alice", subject=pid("bot3"))
+
+    async def body(env: Env, hub: IdentityHub) -> None:
+        await env.add_ck(owner=ORG_A)
+        for author in ("bot", "bot2"):
+            record_id = hub.add(identity_body(login=f"octo-{author}"), owner=ORG_A, kind="org", author=author)
+            found = await identities.fetch(env.context, record_id)
+            assert found is not None
+            async with identities.opened(env.context, found) as opened:
+                assert opened["login"] == f"octo-{author}"
+        revoked = hub.add(identity_body(), owner=ORG_A, kind="org", author="bot3")
+        with pytest.raises(identities.AuthorRevoked) as refused:
+            await identities.fetch(env.context, revoked)
+        assert (refused.value.code, refused.value.owner) == ("author_revoked", ORG_A)
+        # a record cached while its author was active does not open once the author is revoked
+        cached = identities.Identity(revoked, ORG_A, "org", False, 1, hub.served[revoked].record)
+        async with env.pool.connection() as conn:
+            await identities._store(conn, cached)
+        with pytest.raises(CredentialUnavailable) as unavailable:
+            async with identities.opened(env.context, cached):
+                pass
+        assert (unavailable.value.reason, unavailable.value.code) == ("invalid", "author_revoked")
+
+    run(store_dsn, body, world=world)
 
 
 @pytest.mark.parametrize(

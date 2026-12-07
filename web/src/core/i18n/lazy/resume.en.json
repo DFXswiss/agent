@@ -12,5 +12,9 @@
   "restored.golden_switch": "Continued on the new version of the workgroup VM – files carried over.",
   "interrupted": "Interrupted – the device has been unreachable since {time}. The task continues once the device is back or another suitable device can take it over.",
   "failover": "Continued after a device failure (from the last saved checkpoint)",
+  "moved": "Moved to {to} because {from} had no room",
+  "moved.cut": "Moved to {to} because {from} had no room – the turn that waited for a work VM is repeated there",
+  "moved.unnamed": "Moved to a device with room because the previous device had no room – the turn that waited for a work VM is repeated there",
+  "cut.here": "The turn that waited for a work VM was ended to move the task to a device with room – it is repeated on this device, the task did not move",
   "recovered": "The platform started this session again by itself after the previous one failed ({cause}) – automatic attempt {attempt}"
 }

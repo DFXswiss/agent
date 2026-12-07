@@ -272,6 +272,34 @@ def test_a_pull_request_needs_a_text_without_review_results(store_dsn: str) -> N
     with_github(store_dsn, github, body)
 
 
+SECTIONS = (
+    "## Production impact\n\n- Running processes: none.\n- Customers and partners: none.\n- Data changes: none.\n"
+    "- Deploy concerns: none.\n- Who has to act after the merge: nobody.\n\n"
+    "## Depends on / conflicts with\n\n- Companion PRs: none.\n- PRs touching the same files or functions: none.\n"
+    "- Merge order: any.\n\n<details>\n<summary>Details</summary>\n\nThe full text. More of it.\n\n</details>\n"
+)
+"""The two sections a pull request text may show after its summary (ADR-702), as the PR template words them."""
+
+
+def test_a_pull_request_text_may_show_production_impact_and_depends_on(store_dsn: str) -> None:
+    github = GitHub()
+    github.files["CONTRIBUTING.md@main"] = contents(AGENT_RULES)
+
+    async def body(env: Env) -> None:
+        await passes(env, "github.create_pull_request", pull(EN_DE_SUMMARY + "\n" + SECTIONS))
+        await passes(env, "github.create_pull_request", pull("EN:\n" + ONE_SENTENCE + "\n\n" + SECTIONS))
+        other = await refusal(
+            env, "github.create_pull_request", pull("EN:\n" + ONE_SENTENCE + "\n\n" + SECTIONS + "\n## Notes\nN.\n")
+        )
+        assert (other.code, other.pointers) == ("params_invalid", ["/params/body"])
+        assert str(other.message).startswith("comment_rules=section_unknown: The heading Notes is visible")
+        # a comment has no sections: the team rule binds it as before
+        failed = await refusal(env, "github.comment", comment(ONE_SENTENCE + "\n\n" + SECTIONS))
+        assert str(failed.message).startswith("comment_rules=summary_too_long:")
+
+    with_github(store_dsn, github, body)
+
+
 def test_refusals_of_the_kind_need_no_rule(store_dsn: str) -> None:
     github = GitHub()
 
