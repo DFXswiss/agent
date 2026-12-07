@@ -19,10 +19,18 @@ parent's and the child's device locally before:
   another device that has not ended or ended within `RECENT`, with its state and the instructions the child's device
   accepted (`accepted`) or refused (`refused`, with the code) whose operation the parent's device has not completed
   yet, at most `LIST_MAX` each.
-- **What keeps the task** (`busy`, called by the release decision of ADR-631 section 2): a child on another device that
+- **What keeps the task** (`busy`, for the release decision of ADR-631 section 2): a child on another device that
   is not `idle`, `suspended` or ended, an instruction routed to one that its device has neither accepted nor refused,
   or a job running in one of its work VMs, which its device reports with `jobs` of the child's `session_transition`
-  (`jobs`, `hub.child_jobs`; section 5: such a job runs on after the child's turn and a move would end it).
+  (`jobs`, `hub.child_jobs`; section 5: such a job runs on after the child's turn and a move would end it). Nothing
+  calls it in this branch yet: it answers the hook `remote_child_reported_busy` of `agent_hub.capacity.marks`
+  (ADR-631 step 3, #672) once both are in one branch - that hook returns `remote.busy(connection, task_id) is not
+  None` and is tested through `marks.busy` and `marks.cut_prompt`, which the release decision and the cut pre-filter
+  use. Until then the switch `AGENT_HUB_CAPACITY_MOVE` is off and nothing acts on it. One case stays open then:
+  `busy` counts a child on another device than its parent (`ELSEWHERE`), while #672 compares with the device of the
+  task's main session. A grandchild on device B whose parent is itself a child placed on B counts there by its state
+  (#672's `remote_child_busy`), but its jobs do not: its device reports `jobs` only for a child placed for a parent
+  on another device (`parent_elsewhere`, the contract's `jobs`), and `jobs` keeps only such a child.
 - **The end** (`agent_hub.sessions.transitions.record`): a session that ends lists every child of it on another device
   `stopping` (`stopping_children`); the parent's device ends only its local children.
 """
@@ -138,7 +146,9 @@ def busy(connection: Connection, task_id: UUID | str) -> str | None:
     accepted nor refused and whose operation is live (`accepted` or `executing`: one the parent's device already
     completed or that failed keeps nothing), or - also when it is idle or suspended - has a job running in one of its
     work VMs (`jobs`; ADR-631 section 5: a move would end it), None otherwise: the task may move as far as its remote
-    children go."""
+    children go. It answers `remote_child_reported_busy` of `agent_hub.capacity.marks` (ADR-631 step 3, #672) once
+    both are in one branch: that hook returns `remote.busy(connection, task_id) is not None`, tested through
+    `marks.busy` and `marks.cut_prompt` (module docstring, also for the jobs of a grandchild on its parent's device)."""
     row = connection.execute(
         "SELECT EXISTS (SELECT 1 FROM hub.session c JOIN hub.session p ON p.id = c.parent_session_id"
         f" WHERE c.task_id = %s AND {ELSEWHERE} AND (c.state <> ALL(%s) OR (c.state NOT IN ('stopped', 'failed')"
