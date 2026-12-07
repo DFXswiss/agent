@@ -11,6 +11,8 @@ import { openEvent } from '../../../src/core/crypto/event';
 import { epochKey, ORG } from '../../../src/core/log/state';
 import { type EventEntry, MAX_EVENTS, putEvents } from '../../../src/core/store/slices/events';
 import { setLog } from '../../../src/core/store/slices/orgs';
+import { setPage } from '../../../src/core/store/slices/pages';
+import { pagesKey } from '../../../src/core/tasks/paged-list';
 import { eventsTarget, NEWEST, PAGE_MAX } from '../../../src/core/net/pages';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { loadFieldDefs } from '../../../src/core/tasks/fields';
@@ -621,6 +623,7 @@ describe('loading, saving and deleting', () => {
   it('saves field filters at their bounds: 20 filters, 50 options and 200 characters', async () => {
     const t = await taskWorld({ member: true });
     t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.org, scope_seq: 2 }] }));
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));
     const ids = (count: number, from = 0) =>
       Array.from(
         { length: count },
@@ -665,6 +668,38 @@ describe('loading, saving and deleting', () => {
     expect(t.client.of('POST /v1/events')).toHaveLength(3);
   });
 
+  it('reads the views before a name check, and refuses a name while they are not read to the start', async () => {
+    const t = await taskWorld({ member: true });
+    const me = t.me.id;
+    t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.org, scope_seq: 70 }] }));
+    const list = pagesKey({ org: t.org, scope: t.org, query: { kinds: ['view.profile'] } });
+    let stops = false;
+    t.client.on(`GET /v1/scopes/${t.org}/events`, (_body, target) => {
+      if (target.includes('ref=')) return { events: [], next_before: null };
+      // a concurrent read takes the list over (or an eviction raises its boundary): this read stops early
+      if (stops) {
+        setPage(t.store, list, { before: 123 });
+        return { events: [], next_before: 100 };
+      }
+      putEvents(t.store, t.org, [entry(t, 1, V1, me, { ...WRITTEN, name: 'Zeta' })]);
+      return { events: [], next_before: null };
+    });
+    // nothing read yet: the save reads the views of the org first and finds the own view of that name
+    expect(await rejects(() => saveView(t.context, t.org, { ...BODY, name: 'zeta' }))).toBe('view_name_taken');
+    expect(readToStart(t.store.getState(), t.org, 'view.profile')).toBe(true);
+    // the list no longer counts as read to the start, and the next read stops early: no name is checked on part of it
+    stops = true;
+    setPage(t.store, list, { before: 5 });
+    expect(await rejects(() => saveView(t.context, t.org, { ...BODY, name: 'Other' }))).toBe('names_unchecked');
+    expect(await rejects(() => patchView(t.context, t.org, V1, { name: 'Other' }))).toBe('names_unchecked');
+    expect(await rejects(() => changeView(t.context, t.org, V1, (view) => view))).toBe('names_unchecked');
+    expect(readToStart(t.store.getState(), t.org, 'view.profile')).toBe(false);
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+    // sharing alone checks no name
+    await patchView(t.context, t.org, V1, { shared: true });
+    expect(t.client.of('POST /v1/events')).toHaveLength(1);
+  });
+
   it('reads every version of one view by its ref (loadView)', async () => {
     const t = await taskWorld();
     const ID = '0190f000-0000-7000-8000-0000000000d1';
@@ -681,6 +716,7 @@ describe('loading, saving and deleting', () => {
   it('saves exactly the fields of the view with the contract filters and an order, and deletes it', async () => {
     const t = await taskWorld({ member: true });
     t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.org, scope_seq: 2 }] }));
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));
     const key = t.world.held.get(t.me.id)!.get(epochKey(ORG, t.org, t.world.state.epoch(ORG, t.org)))!;
     const sent = async (index: number) => {
       const event = (t.client.of('POST /v1/events')[index]!.body as { events: { event: unknown }[] }).events[0]!
@@ -801,6 +837,8 @@ describe('loading, saving and deleting', () => {
       const event = (t.client.of('POST /v1/events')[index]!.body as { events: { event: unknown }[] }).events[0]!.event;
       return JSON.parse(fromUtf8(await openEvent(key, event, b64uDecode(t.me.identity.public().sig))));
     };
+    // the views of the org are read to the start (the name check needs no further read)
+    markReadToStart(t.store, t.org, 'view.profile');
     // the store holds only a newer event of another member; the first event of the view (mine) is on an older page
     putEvents(t.store, t.org, [entry(t, 9, V1, OTHER_USER, { ...WRITTEN, name: 'Taken' })]);
     const targets: string[] = [];

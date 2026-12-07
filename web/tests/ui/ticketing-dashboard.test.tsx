@@ -730,12 +730,17 @@ describe('the dashboard of ADR-455', () => {
     });
     mount(t);
     await waitFor(() => expect(titles()).toHaveLength(2));
-    t.client.on('POST /v1/events', () => {
-      throw new HubError('forbidden', 403);
-    });
     fireEvent.click(screen.getByTestId('views.save-as'));
     fireEvent.change(screen.getByTestId('views.name'), { target: { value: 'Mine' } });
     fireEvent.click(screen.getByTestId('views.shared'));
+    // a save reads the views of the org first: while they cannot be read, nothing is saved
+    fireEvent.click(screen.getByTestId('views.submit'));
+    await waitFor(() => expect(screen.getByTestId('views.error')).toHaveAttribute('data-code', 'unavailable'));
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));
+    t.client.on('POST /v1/events', () => {
+      throw new HubError('forbidden', 403);
+    });
     fireEvent.click(screen.getByTestId('views.submit'));
     await waitFor(() => expect(screen.getByTestId('views.error')).toHaveAttribute('data-code', 'forbidden'));
     expect(screen.getByTestId('views.form')).toBeInTheDocument();

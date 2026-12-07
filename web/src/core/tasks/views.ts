@@ -433,15 +433,15 @@ function textFilterProblem(filters: ViewFilters): boolean {
   );
 }
 
-/** Saves the dashboard as a new view (a new ID); returns it. A name of another own listed view is refused (`nameFree`). */
-export function saveView(context: TasksContext, org: string, view: ViewBody): Promise<string> {
-  return Promise.resolve()
-    .then(() => {
-      const body = namedBody(view);
-      nameFree(context.store.getState(), org, body.name, null);
-      return body;
-    })
-    .then((body) => writeOrgEvent(context, org, VIEW_KIND, body));
+/**
+ * Saves the dashboard as a new view (a new ID); returns it. The views of the org are read to the start first
+ * (`loadViews`); a name of another own listed view is refused (`nameFree`).
+ */
+export async function saveView(context: TasksContext, org: string, view: ViewBody): Promise<string> {
+  const named = namedBody(view);
+  await loadViews(context, org);
+  nameFree(context.store.getState(), org, named.name, null);
+  return writeOrgEvent(context, org, VIEW_KIND, named);
 }
 
 /**
@@ -489,13 +489,17 @@ function newestOwnBody(state: StoreState, org: string, id: string): Readonly<Rec
   return own.at(-1)!.body as Record<string, unknown>;
 }
 
-/** Changes the own view `id` (`writeOwnView`): `change` turns its newest version into the one written. */
-export function changeView(
+/**
+ * Changes the own view `id` (`writeOwnView`): `change` turns its newest version into the one written; the views of the
+ * org are read to the start first (`loadViews`) for the name check (`nameFree`).
+ */
+export async function changeView(
   context: TasksContext,
   org: string,
   id: string,
   change: (view: ViewBody) => ViewBody,
 ): Promise<void> {
+  await loadViews(context, org);
   return writeOwnView(context, org, id, (view, _raw, state) => {
     const body = namedBody(change(view));
     nameFree(state, org, body.name, id);
@@ -506,9 +510,12 @@ export function changeView(
 /**
  * Refuses `name` when another own listed view of the user (`selectViews`, written by the user's person; `except` is the
  * view being changed) has it already in the one rule of case (`folded`, ADR-455 section 2): `view_name_taken`, as the
- * agent tool refuses it – a person's views never share a name.
+ * agent tool refuses it – a person's views never share a name. While the views of the org are not read to the start
+ * (`loadViews` stopped early: an eviction, or a concurrent read took the list over) the name is never checked on part of
+ * them: `names_unchecked`.
  */
 function nameFree(state: StoreState, org: string, name: string, except: string | null): void {
+  if (!readToStart(state, org, VIEW_KIND)) throw new SendError('names_unchecked');
   const user = state.me.userId;
   const wanted = folded(name);
   const taken = selectViews(
@@ -520,14 +527,16 @@ function nameFree(state: StoreState, org: string, name: string, except: string |
 
 /**
  * Renames the own view `id` or shares it / makes it private (`writeOwnView`): the stored newest body (which fits the
- * contract whole) with only the name or the sharing changed.
+ * contract whole) with only the name or the sharing changed; a new name reads the views of the org to the start first
+ * (`loadViews`) for the name check (`nameFree`).
  */
-export function patchView(
+export async function patchView(
   context: TasksContext,
   org: string,
   id: string,
   patch: { readonly name?: string; readonly shared?: boolean },
 ): Promise<void> {
+  if (patch.name !== undefined) await loadViews(context, org);
   return writeOwnView(context, org, id, (_view, raw, state) => {
     const name = patch.name === undefined ? undefined : viewName(patch.name);
     if (name === null) throw new SendError('request_invalid');
