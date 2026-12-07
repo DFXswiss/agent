@@ -73,7 +73,8 @@ async def rows(env: Env) -> tuple[list[tuple[Any, ...]], list[tuple[Any, ...]]]:
 def test_the_step_keeps_the_last_answer_and_resolution_works_without_the_hub(store_dsn: str) -> None:
     async def body(env: Env, hub: IdentityHub) -> None:
         await env.add_ck(owner=ORG_A)
-        chosen = hub.add(identity_body(login="octo-org"), owner=ORG_A, kind="org")
+        # a token of an organization acts as the operator's account (ADR-681 section 7)
+        chosen = hub.add(identity_body(login="octo-org", source="operator"), owner=ORG_A, kind="org")
         fallback = pid("default")
         state = env.hub.active_state
 

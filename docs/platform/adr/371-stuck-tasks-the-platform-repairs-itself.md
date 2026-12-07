@@ -89,6 +89,12 @@ What existed (and is reused, not duplicated):
   (ADR-087 §3.4) and does not wait for a final checkpoint of a session whose VM may be gone (ADR-087 §3.5; the restore
   note then speaks of a device failure or restart, which is what a lost VM is to the session). Nothing to take (no
   instruction is unanswered): no attempt - a session without an instruction would only wait. The attempt acts for the author of the first prompt it takes (`triggered_by`).
+  Addendum 2026-12-04 (attempts that waited in `prompt_delivering` for an instruction that never came): an attempt
+  after a session that itself continued an earlier one (`failover_of` set) and delivered nothing keeps that session's
+  `failover_of` and `restore_object`, like the attempt after a capacity refusal - the device still holds the
+  instruction as accepted by the earlier session, and it hands that row only to a session whose `failovers` entry names
+  its holder (ADR-087 section 3.4). Before, the attempt got no `failover_of`, the row stayed with the earlier session
+  and nothing in the runner's log said why.
 - **Limit against loops**: `MAX_ATTEMPTS` = 3 automatic attempts in a row since the last session a person caused (a
   session whose first transition has no reason); the hub's other attempts in between neither count nor break the row.
   Attempt n waits `BACKOFF_SECONDS[n-1]` = 30 s, 120 s, 600 s (`not_before`); the task is meanwhile `scheduling` with
@@ -161,7 +167,7 @@ What existed (and is reused, not duplicated):
   turn's acting user became unknown, and every `github.*` operation of the turn was refused with
   `github_not_connected` (`acting.NO_ACTOR`).
 - Now the renewal sentence is recorded first with the person of the interrupted turn (`acting.turn_actor`, cause
-  `model`), carries the platform's sender line and is audited `session.continued`; the continued turn acts for that
+  `model`; only while that person still writes in the session's workgroup, `acting.still_acting`, else nobody), carries the platform's sender line and is audited `session.continued`; the continued turn acts for that
   person. A structural test keeps the class closed: a prompt reaches a guest only through `prompts.speaker.register`,
   and every module that hands over a prompt with a platform sender line records its person first.
 - The other continuation paths keep the person already: a runner restart keeps `runner.session.turn_actor` in the

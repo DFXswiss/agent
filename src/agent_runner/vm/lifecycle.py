@@ -88,7 +88,9 @@ Every placement is logged with the chosen VM, its size, the room measured there,
 reason (`full`, `disk`, `unmeasured`, `size`, `golden`, `cordoned`; `disk`: the guest's free disk is below
 `VM_DISK_FREE_MIN_MIB`, ADR-539 - a VM without room like a full one) and the reason of the choice:
 `runner.vm.placement wg_id= vm_id= reason=preferred|room|restart|replaced|new_vm|moved|refused cpus= memory_mib=
-fits= available_mib= need_mib= load_pct= disk_free_mib= passed_over= [from= via=] [stay=] [cordoned=] [code=]` -
+fits= available_mib= need_mib= load_pct= disk_free_mib= passed_over= [from= via=] [stay=] [cordoned=] [code=]
+[wg_wait_ms=]` - `wg_wait_ms` (from `WG_WAIT_NOTED_S` on) the time the placement waited for the workgroup's lock,
+behind the choices, clones and restarts of the workgroup's other sessions;
 `moved` names the full (or closed) preferred VM left (`from=`) and how the new one was found (`via=`), `stay=` why a
 session stayed on a preferred VM without room or closed, `cordoned=` that the chosen VM is closed for new sessions.
 Such a placement (`fits=no|unknown`) also writes the alert line `runner.alert vm_placed_full vm_id= wg_id= stay=
@@ -190,6 +192,9 @@ RECONCILE_WAIT_S = 60.0
 # A VM made for one task (ADR-112) is deleted at the earliest this long after its last use, so a resume that has made
 # it but not yet named it on the session row never loses it.
 DEDICATED_GRACE_S = 300.0
+WG_WAIT_NOTED_S = 1.0
+"""From this wait for the workgroup's lock on, the placement line names it (`wg_wait_ms`): a start whose step `vm`
+took minutes waited behind the clones and restarts of other sessions of its workgroup, not for its own clone."""
 
 Unreachable = Callable[[VmRow], Awaitable[None]]
 
@@ -215,6 +220,9 @@ class Placement:
     outdated: list[VmRow] = field(default_factory=list)
     """The preferred VMs a new subagent passed over as `golden` (ADR-075 addendum 9): first in the fallback of
     `capacity_exhausted`, before the other VMs of an older golden; never a closed VM."""
+    waited_s: float = 0.0
+    """How long the placement waited for the workgroup's lock: every choice of the workgroup - with the clone or restart
+    it ends in - runs under it, one after the other (logged as `wg_wait_ms` from `WG_WAIT_NOTED_S` on)."""
 
     def check(self, env: VmEnv, vm_id: str, result: str) -> None:
         """Count one room check (`room`, `full`, `disk`, `unmeasured`, `size`, `golden`, `cordoned`) and keep a VM
@@ -412,8 +420,10 @@ class VmManager:
         except TimeoutError:
             raise RunnerError("vm_start_failed", "reconcile") from None
         placement = Placement()
+        asked = self.env.clock()
         with requesting(task_id or dedicated):
             async with self.lock(wg_id):
+                placement.waited_s = self.env.clock() - asked
                 try:
                     if dedicated is None:
                         row = await self._choose(org_id, wg_id, prefer, placement, bond, avoid=frozenset(avoid))
@@ -815,6 +825,8 @@ class VmManager:
             fields["cordoned"] = placement.cordoned[row.id]  # a session tied to a closed VM, or the last resort
         if code is not None:
             fields["code"] = code
+        if placement.waited_s >= WG_WAIT_NOTED_S:
+            fields["wg_wait_ms"] = round(placement.waited_s * 1000)
         env.log("vm.placement", fields)
         if row is not None and placement.room is not None and not placement.room.fits:
             alert: dict[str, str | int] = {"vm_id": row.id, "wg_id": wg_id, "stay": str(placement.stay)}
