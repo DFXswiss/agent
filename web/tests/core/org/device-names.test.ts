@@ -185,7 +185,12 @@ describe('labelling devices without a label', () => {
 
   it('writes nothing when the profiles have more than PROFILE_PAGES pages', async () => {
     const { w, a } = await setup();
-    w.client.on(`GET /v1/scopes/${w.org}/events`, () => ({ events: [], next_before: 7, head: 9 }));
+    // always an older page (each one further back: a page that leads no further back is refused as `unavailable`)
+    w.client.on(`GET /v1/scopes/${w.org}/events`, (_body, target) => ({
+      events: [],
+      next_before: Math.min(Number(/before=(\d+)/.exec(target)![1]) - 1, 1000),
+      head: 9,
+    }));
     w.client.on(`GET /v1/orgs/${w.org}/devices`, () => ({ devices: [hubRow(a.dev1!.id, { name_hint: 'Mac mini' })] }));
     expect(await labelUnnamedDevices(w.context, w.org)).toEqual([]);
     expect(w.client.of(`GET /v1/scopes/${w.org}/events`)).toHaveLength(PROFILE_PAGES);

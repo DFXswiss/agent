@@ -118,6 +118,11 @@ describe('the overview of the open tasks (ADR-108)', () => {
     const params = new URLSearchParams();
     filterParams(key, params);
     expect(params.toString()).toBe('status=todo&situation=merge&order=urgency');
+    // one of the coarse overviews a view may keep (`view_filters.overview`, the agent tool's `--overview`) is the hub's
+    // `overview`
+    const coarse = new URLSearchParams();
+    filterParams(filterKey({ overview: 'no_agent' }), coarse);
+    expect(coarse.toString()).toBe('overview=no_agent');
   });
 });
 

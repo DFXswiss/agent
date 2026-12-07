@@ -53,7 +53,15 @@ def test_the_first_record_is_primary_and_the_endpoints_from_before_see_it(
     assert got.json() == {"owner_id": writer.id, "owner_kind": "user", "primary": True, "record": record, "app": None}
     assert writer.browser.get("/v1/me/credentials/github").json() == {"record": record}
     listed = writer.browser.get("/v1/me/github-identities").json()
-    assert listed == {"identities": [_meta(studio, record, primary=True)], "defaults": [], "enablement": []}
+    assert listed == {
+        "identities": [_meta(studio, record, primary=True)],
+        "defaults": [],
+        "enablement": [],
+        "choices": listed["choices"],
+    }
+    # the own record may be chosen in every workgroup the writer has access to (E-58)
+    assert {item["wg_id"] for item in listed["choices"]} >= {studio.scene.wg}
+    assert {tuple(item["usable"]) for item in listed["choices"]} == {(record["header"]["id"],)}
     [(actor_kind, actor_id, _device, target_kind, target_id, detail)] = studio.audit("credential.put")
     assert (actor_kind, str(actor_id), target_kind, target_id) == (
         "user",

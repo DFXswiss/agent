@@ -1,0 +1,50 @@
+{
+  "fields": [
+    {
+      "id": "0193f1a0-0000-7000-8000-000000000001",
+      "name": "Dringlichkeit",
+      "type": "integer",
+      "min": 1,
+      "max": 10
+    },
+    {
+      "id": "0193f1a0-0000-7000-8000-000000000002",
+      "name": "ID",
+      "type": "text",
+      "unique": true
+    },
+    {
+      "id": "0193f1a0-0000-7000-8000-000000000003",
+      "name": "Aktiv",
+      "type": "bool"
+    },
+    {
+      "id": "0193f1a0-0000-7000-8000-000000000004",
+      "name": "Phase",
+      "type": "single",
+      "options": [
+        {
+          "id": "0193f1a0-0000-7000-8000-000000000011",
+          "label": "Analyse"
+        },
+        {
+          "id": "0193f1a0-0000-7000-8000-000000000012",
+          "label": "Umsetzung",
+          "archived": true
+        }
+      ]
+    },
+    {
+      "id": "0193f1a0-0000-7000-8000-000000000005",
+      "name": "Fällig",
+      "type": "date",
+      "archived": true
+    },
+    {
+      "id": "0193f1a0-0000-7000-8000-000000000006",
+      "name": "Bereiche",
+      "type": "multi",
+      "options": []
+    }
+  ]
+}
