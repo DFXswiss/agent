@@ -392,9 +392,7 @@ describe('the course of "net free"', () => {
     fireEvent.click(within(section).getByTestId('subscriptions.history.range.1h'));
     // read with the lead step; without the preview the chart shows exactly the steps of the range
     await waitFor(() =>
-      expect(t.client.of(HISTORY).at(-1)!.target).toBe(
-        historyTarget(seriesWindow(leadRange(historyRange('1h')), T0)),
-      ),
+      expect(t.client.of(HISTORY).at(-1)!.target).toBe(historyTarget(seriesWindow(leadRange(historyRange('1h')), T0))),
     );
     await within(section).findByTestId('uplot');
     fireEvent.click(within(section).getByTestId('monitoring.chart.table-toggle'));
