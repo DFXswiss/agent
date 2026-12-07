@@ -5,7 +5,7 @@ import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PRESENCE_MAX_PAGES, readPresence, useDevicePresence } from '../../src/ui/screens/devices/presence';
 import { AppEnvProvider } from '../../src/ui/shell/context';
-import { FakeClient } from '../core/tasks/world';
+import { FakeClient, SMALL_FIGURES } from '../core/tasks/world';
 
 afterEach(() => vi.useRealTimers());
 
@@ -21,6 +21,7 @@ const device = (id: string, online: boolean) => ({
   agent_version: '1',
   capacity: { vm_memory_budget_mib: 1, vm_memory_used_mib: 0, vm_slots_total: 1, vm_slots_free: 1, pool_ready: 0 },
   capacity_low: false,
+  ...SMALL_FIGURES,
   assigned_wgs: [],
 });
 

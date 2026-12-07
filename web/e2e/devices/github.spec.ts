@@ -14,7 +14,7 @@ test('connects GitHub through the device flow and disconnects again', async ({ p
   const api = await PageUser.open(page, user.recoveryCode);
   await page.getByTestId('composer.chip.github').click();
   await expect(page.getByTestId('composer.github-hint')).toBeVisible();
-  await navigateInApp(page, '/settings');
+  await navigateInApp(page, '/settings/connections');
   await expect(page.getByTestId('github.disconnected')).toHaveText('No GitHub account is connected.');
   expect(((await api.request('GET', '/v1/me/devices')) as { devices: unknown[] }).devices).toHaveLength(0);
   await page.getByTestId('github.connect').click();
@@ -54,7 +54,7 @@ test('connects GitHub through the device flow and disconnects again', async ({ p
   await page.getByTestId('shell.nav.home').click();
   await page.getByTestId('composer.chip.github').click();
   await expect(page.getByTestId('composer.github-hint')).toHaveCount(0);
-  await page.goto('/settings');
+  await page.goto('/settings/connections');
   await page.getByTestId('login.submit').click();
   await expect(page.getByTestId('github.connected')).toHaveText('Connected as octo-cat');
   await page.getByTestId('github.disconnect').click();
@@ -69,7 +69,7 @@ test('connects GitHub through the device flow and disconnects again', async ({ p
 
 test('shows the failure the device reports and connects on a retry', async ({ page, baseURL }) => {
   const user = await freshUser(page, baseURL!);
-  await page.goto('/settings');
+  await page.goto('/settings/connections');
   await page.getByTestId('login.submit').click();
   await page.getByTestId('github.connect').click();
   await page.getByTestId('github.start').click();

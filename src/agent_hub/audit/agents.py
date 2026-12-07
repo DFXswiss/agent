@@ -5,7 +5,10 @@ acts as `main_agent`, a child session as `subagent`; `actor_id` is the session a
 reported the row. The closed rule of the rows written this way (operation steps, the start of a child, outbox `audit`
 items that name a session) lives with their writers; this module only names the kind, reads a session's actor and
 answers the `actors` map of an audit page: for every `main_agent`/`subagent` actor its task, the task's number, its
-`agent_path` and its parent session (`contracts/api/objects.json#/$defs/audit_agent`), read in one query.
+`agent_path`, its parent session, its `handle` and its main agent's `main_handle`
+(`contracts/api/objects.json#/$defs/audit_agent`), read in one query. The handles are computed here once (rule E-58):
+the main agent is `#<number>`, a subagent `#<number>.<agent_path>`; the web client and the agent tool show them as
+sent.
 """
 
 from __future__ import annotations
@@ -52,6 +55,25 @@ def session_actor(connection: Connection, session_id: UUID) -> SessionActor:
     return SessionActor(agent_kind(depth), session_id, triggered_by)
 
 
+def handles(number: int, path: str | None) -> tuple[str, str]:
+    """`(handle, main_handle)` of an agent (module docstring): `#<number>` or `#<number>.<path>`, and `#<number>`."""
+    main = f"#{number}"
+    return (main if path is None else f"{main}.{path}"), main
+
+
+def audit_agent(task: UUID, number: int, path: str | None, parent: UUID | None) -> dict[str, Any]:
+    """One entry of the `actors` map (`audit_agent`)."""
+    handle, main = handles(number, path)
+    return {
+        "task_id": str(task),
+        "number": number,
+        "agent_path": path,
+        "parent_session_id": None if parent is None else str(parent),
+        "handle": handle,
+        "main_handle": main,
+    }
+
+
 def actors(connection: Connection, rows: Iterable[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """The `actors` map of an audit page (module docstring): one entry per agent actor of `rows` (API rows)."""
     sessions = sorted({row["actor_id"] for row in rows if row["actor_kind"] in AGENT_KINDS})
@@ -62,12 +84,4 @@ def actors(connection: Connection, rows: Iterable[dict[str, Any]]) -> dict[str, 
         " JOIN hub.task t ON t.id = s.task_id WHERE s.id = ANY(%s::uuid[])",
         (sessions,),
     ).fetchall()
-    return {
-        str(session): {
-            "task_id": str(task),
-            "number": int(number),
-            "agent_path": path,
-            "parent_session_id": None if parent is None else str(parent),
-        }
-        for session, task, number, path, parent in found
-    }
+    return {str(session): audit_agent(task, int(number), path, parent) for session, task, number, path, parent in found}

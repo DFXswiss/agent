@@ -6,7 +6,6 @@ import {
   formatDuration,
   formatPercent,
   formatRate,
-  share,
 } from '../../../src/core/monitoring/units';
 
 describe('units', () => {
@@ -35,18 +34,5 @@ describe('units', () => {
     expect(formatDuration(7500)).toBe('2 h 5 min');
     expect(formatDuration(3 * 86_400 + 4 * 3600 + 59)).toBe('3 d 4 h');
     expect(formatDuration(86_400 + 60)).toBe('1 d');
-  });
-
-  it('computes shares only with a positive limit', () => {
-    expect(share(1, 4)).toBe(0.25);
-    expect(share(null, 4)).toBeNull();
-    expect(share(1, null)).toBeNull();
-    expect(share(1, 0)).toBeNull();
-  });
-
-  it('shows no share above 100 %: such values do not fit together', () => {
-    expect(share(4, 4)).toBe(1);
-    // the reported case: a VM of 8 GiB measured as RSS (16 GiB) once showed "203.4 %"
-    expect(share(16 * 2 ** 30, 8 * 2 ** 30)).toBeNull();
   });
 });

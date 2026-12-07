@@ -264,7 +264,7 @@ def locked_invitation_key(connection: psycopg.Connection[Any], invite_id: str, n
     ).fetchone()
     if invite is None:
         raise HubError("invite_unknown")
-    return _invitation_key(connection, *invite)
+    return invitation_key(connection, *invite)
 
 
 def store_account(
@@ -350,7 +350,7 @@ def _store_first(
             )
 
 
-def _invitation_key(
+def invitation_key(
     connection: psycopg.Connection[Any], stored: bytes | None, org_id: uuid.UUID | None, log_seq: int | None
 ) -> bytes:
     """`pk_inv` of an invitation: stored for platform invitations, else from its membership-log `invite` entry;

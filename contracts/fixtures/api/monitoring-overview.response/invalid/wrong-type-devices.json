@@ -19,7 +19,13 @@
         "reachable": true,
         "state": "running",
         "free_vm_slots": null,
-        "free_mem_bytes": null
+        "free_mem_bytes": null,
+        "net_rx_rate": null,
+        "net_tx_rate": null,
+        "mem_share": 0.125,
+        "disk_share": null,
+        "guest_mem_available_share": null,
+        "stale_at": "2026-11-21T12:01:00.000Z"
       }
     }
   ],
@@ -29,6 +35,7 @@
       "task_id": "01930003-0000-7000-8000-000000000003",
       "wg_id": "01930002-0000-7000-8000-000000000002",
       "state": "working",
+      "vm_id": null,
       "latest": null,
       "usage": {
         "requests": 3,
@@ -43,7 +50,13 @@
         "context_window_tokens": 128000,
         "last_provider": "DeepSeek",
         "updated_at": "2026-11-21T12:00:05.250Z"
-      }
+      },
+      "context_share": 0.01171875
     }
-  ]
+  ],
+  "summary": {
+    "capacity_low": 0,
+    "memory_alarms": 0,
+    "unassigned": 2
+  }
 }

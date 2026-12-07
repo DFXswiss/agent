@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, BinaryIO
@@ -101,26 +101,32 @@ def _ids(connection: Connection, query: str, org: UUID) -> list[UUID]:
     return sorted({row[0] for row in connection.execute(query, {"org": org}) if row[0] is not None})
 
 
-def select(connection: Connection, org: UUID) -> Selection:
+def hub_table(name: str) -> str:
+    """The hub table `name` (the relation `select` reads by default)."""
+    return f"hub.{name}"
+
+
+def select(connection: Connection, org: UUID, relation: Callable[[str], str] = hub_table) -> Selection:
     """The ID sets of the org: its workgroups; its users (members at any time and users
     registered through one of its invitations) and devices (members at any time, devices it owns, every platform
     device: the platform log certifies them hub-wide). Users are never selected for a platform role alone, so no
-    user's identity rows reach the export of an org they do not belong to (decision DR-01 1)."""
+    user's identity rows reach the export of an org they do not belong to (decision DR-01 1). `relation` names the
+    relation of a table: the hub's own, or for the restore the rows of one file (`agent_hub.backup.restore`)."""
     users = _ids(
         connection,
-        "SELECT principal_id FROM hub.org_member WHERE org_id = %(org)s AND kind = 'user'"
-        " UNION SELECT registered_user FROM hub.invite WHERE org_id = %(org)s",
+        f"SELECT principal_id FROM {relation('org_member')} WHERE org_id = %(org)s AND kind = 'user'"
+        f" UNION SELECT registered_user FROM {relation('invite')} WHERE org_id = %(org)s",
         org,
     )
     devices = _ids(
         connection,
-        "SELECT principal_id FROM hub.org_member WHERE org_id = %(org)s AND kind = 'device'"
-        " UNION SELECT id FROM hub.device WHERE kind = 'platform' OR owner_org = %(org)s",
+        f"SELECT principal_id FROM {relation('org_member')} WHERE org_id = %(org)s AND kind = 'device'"
+        f" UNION SELECT id FROM {relation('device')} WHERE kind = 'platform' OR owner_org = %(org)s",
         org,
     )
     return Selection(
         org=org,
-        wgs=_ids(connection, "SELECT id FROM hub.wg WHERE org_id = %(org)s", org),
+        wgs=_ids(connection, f"SELECT id FROM {relation('wg')} WHERE org_id = %(org)s", org),
         users=users,
         devices=devices,
     )
