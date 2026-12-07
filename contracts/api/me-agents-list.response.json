@@ -156,7 +156,7 @@
           },
           "main": {
             "type": "boolean",
-            "description": "the user's main orchestrator: the one agent in state confirmed or active (ADR-056 section 4); the hub's rule alone, clients show it (KONZEPT E-58)"
+            "description": "the user's main orchestrator: the one agent in state confirmed or active (ADR-056 section 4a); the hub's rule alone, clients show it (KONZEPT E-58)"
           }
         },
         "required": [
