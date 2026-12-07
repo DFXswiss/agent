@@ -1,13 +1,63 @@
-// Attention records for the tests of the situation view (KOR-39).
+// Attention records for the tests of the situation view (KOR-39). The fields the hub derives on every record
+// (contracts/changes/ATTENTION-STATE.md) are test data here, written out per category and reason as the hub sends them
+// (`contracts/fixtures/api/orgs-attention.response/valid/agent-states.json` proves the hub's values); a test that needs
+// another value overrides it.
 import type { AttentionRow } from '../../../src/core/store/slices/attention';
 
 export const at = (minute: number) => `2026-11-21T12:${String(minute).padStart(2, '0')}:00.000Z`;
 
+type Served = Pick<AttentionRow, 'agent_state' | 'since_kind' | 'overview' | 'situation' | 'next_action'>;
+
+const served = (
+  agent_state: Served['agent_state'],
+  since_kind: Served['since_kind'],
+  overview: Served['overview'],
+  situation: Served['situation'],
+  next_action: Served['next_action'] = null,
+): Served => ({ agent_state, since_kind, overview, situation, next_action });
+
+/** The hub's values of every other reason of a category. */
+const CATEGORY: Readonly<Record<string, Served>> = {
+  needs_decision: served('question', 'needs_decision', 'waiting', 'decision'),
+  blocked: served('failed', 'blocked', 'no_agent', 'stuck'),
+  working: served('working', 'working', 'working', 'working'),
+  done: served('result', 'done', 'no_agent', 'result'),
+};
+/** The hub's values of the records that differ from their category's. */
+const PAIRS: Readonly<Record<string, Served>> = {
+  'needs_decision/question': served('question', 'needs_decision', 'waiting', 'answer', 'answer'),
+  'needs_decision/approval': served('question', 'needs_decision', 'waiting', 'answer', 'approve'),
+  'needs_decision/connection_missing': served('question', 'needs_decision', 'waiting', 'decision', 'connect'),
+  'needs_decision/device_missing': served('question', 'needs_decision', 'waiting', 'decision', 'assign'),
+  'needs_decision/credit_empty': served('question', 'needs_decision', 'waiting', 'decision', 'continue'),
+  'needs_decision/quota_choice': served('question', 'needs_decision', 'waiting', 'decision', 'consent'),
+  'needs_decision/assigned': served('assigned', 'needs_decision', 'waiting', 'person'),
+  'needs_decision/merge': served('merge', 'needs_decision', 'waiting', 'merge'),
+  'blocked/model_access_missing': served('failed', 'blocked', 'no_agent', 'stuck', 'model'),
+  'blocked/session_failed': served('failed', 'blocked', 'no_agent', 'stuck', 'retry'),
+  'blocked/guest_error': served('failed', 'blocked', 'no_agent', 'stuck', 'retry'),
+  'blocked/device_unreachable': served('failed', 'blocked', 'no_agent', 'stuck', 'retry'),
+  'blocked/no_capacity': served('failed', 'blocked', 'no_agent', 'stuck', 'retry'),
+  'blocked/vm_set_aside': served('failed', 'blocked', 'no_agent', 'stuck', 'retry'),
+  'blocked/quota_wait': served('paused', 'paused', 'no_agent', 'paused'),
+  'working/queued': served('starting', 'starting', 'working', 'working'),
+  'working/starting': served('starting', 'starting', 'working', 'working'),
+  'working/quota_wait': served('paused', 'paused', 'working', 'working'),
+  'done/closed': served('closed', 'done', null, null),
+  'done/unstarted': served('none', 'none', 'no_agent', 'todo'),
+};
+
+/** The values the hub sends for a record of `category` and `reason`. */
+export const servedOf = (category: string, reason: string): Served =>
+  PAIRS[`${category}/${reason}`] ?? CATEGORY[category] ?? served('none', 'none', null, null);
+
 export function record(task: string, overrides: Partial<AttentionRow> = {}): AttentionRow {
+  const category = overrides.category ?? 'needs_decision';
+  const reason = overrides.reason ?? 'question';
   return {
     task_id: task,
-    category: 'needs_decision',
-    reason: 'question',
+    category,
+    reason,
     ref_kind: 'operation',
     ref_id: '0190f000-0000-7000-8000-0000000000b1',
     since: at(0),
@@ -15,6 +65,8 @@ export function record(task: string, overrides: Partial<AttentionRow> = {}): Att
     subagents_total: 0,
     subagents_active: 0,
     updated_at: at(0),
+    ...servedOf(category, reason),
+    waits_for: null,
     ...overrides,
   };
 }

@@ -216,7 +216,7 @@ function TaskView({ row }: { readonly row: TaskRow }) {
           <span className="flex flex-wrap items-center gap-2">
             {/* the one state of the task in the words of the start page (06-web.md section 4.0) */}
             <span className="text-sm text-gray-600" data-testid="task.state" data-state={row.state}>
-              <AgentStateLine attention={record} task={row} now={now} testId="task.agent" />
+              <AgentStateLine attention={record} now={now} testId="task.agent" />
             </span>
             <AnalysisBadge row={row} testId="task.analysis" />
           </span>

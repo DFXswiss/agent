@@ -22,7 +22,8 @@ only (it names the key file of the GitHub App, never the key itself).
 - `spool` is the directory where the controller puts the head archive of a pull request for the runner (group
   readable by the runner's account, nothing else); `task_url` is the optional link of a commit status, `{task_id}` is
   replaced by the task of the pull request; the plain task link `/o/<org id>/t/{task_id}` (the organization written
-  in) opens the task's tab "Details" (ADR-105).
+  in) opens the task's tab "Details" (ADR-105). The page of one head's checks is that link with `?tab=ci&run=<run>`
+  (`CiConfig.page`, ADR-691; `&` instead of `?` when the link has a query already).
 - `app.client_id` and `installation_id` are written by `agent-ci setup` (`setup.update_config`); until then they
   may be absent and the controller does not start (`ready`).
 - `org_id`, `wg_id`, `task_id` and `session_id` name the **fixed task of the repository** in the repository's
@@ -143,6 +144,13 @@ class CiConfig:
 
     def link(self, task_id: str) -> str | None:
         return None if self.task_url is None else self.task_url.replace("{task_id}", task_id)
+
+    def page(self, task_id: str, run: str) -> str | None:
+        """The page of one head's checks on the task (ADR-691): the task's link with the tab "CI" and the run."""
+        link = self.link(task_id)
+        if link is None:
+            return None
+        return f"{link}{'&' if '?' in link else '?'}tab=ci&run={run}"
 
 
 def _text(data: Mapping[str, Any], key: str, pointer: str, pattern: re.Pattern[str] | None = None) -> str:
