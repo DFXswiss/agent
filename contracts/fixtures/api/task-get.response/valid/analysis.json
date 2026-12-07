@@ -24,7 +24,9 @@
         "subagent.request"
       ],
       "reads": "all"
-    }
+    },
+    "pr_links": 0,
+    "pr_open": 0
   },
   "sessions": [
     {

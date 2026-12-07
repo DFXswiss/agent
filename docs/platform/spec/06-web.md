@@ -1183,8 +1183,9 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
 
 - **Links.** A pull request belongs to a task through a link: the device registers one after
   `github.create_pull_request`, a person links one by its address. `GET /v1/workgroups/{wg}/pr-links` (`?task=` for
-  one task; newest first, 100 per page, "Load more") lists `{epoch, tag, sealed, task_id, session_id, linked_by}`;
-  the browser opens `sealed` with the workgroup key of the row's epoch, bound to the row's workgroup, epoch, tag,
+  one task; newest first, 100 per page, "Load more") lists `{epoch, tag, sealed, task_id, session_id, linked_by,
+  outcome, outcome_at}`; a row without `outcome` and `outcome_at` (the form before contracts/changes/PR-LINKS.md) is
+  refused; the browser opens `sealed` with the workgroup key of the row's epoch, bound to the row's workgroup, epoch, tag,
   task and origin (`device:<session_id>` / `user:<linked_by>`), and recomputes the tag (04-crypto.md §4.11a). A
   row without a body (older runner), without the epoch's key or whose body does not open is shown as "Pull request
   (details unavailable)" with its task (`core/pulls/links.ts`).
@@ -1195,7 +1196,10 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   (`mergeable: null` – never "No conflict"; read once more after 10 s by itself, then "Check again") or "No
   conflict"; the link to GitHub (https only) and the task. `github_not_connected` offers "Connect GitHub" in the row
   (§8.1, E-05); other failures show their reason and "Check again". A pull request whose head is in another
-  repository (a fork) says that "Fix conflicts" is not available.
+  repository (a fork) says that "Fix conflicts" is not available. A link the hub knows as merged or closed (its
+  `outcome`, reported by the device that registered it; [KONZEPT E-58](../KONZEPT.md#e-58)) is shown as "Merged" /
+  "Closed" with the address on GitHub and is never read by itself (`core/pulls/view.ts` `displayOf`, `ended`);
+  "Check again" still reads it.
 - **Fix conflicts** (users with `task:write`, only for a conflict in the same repository) posts the fixed platform
   instruction v1 (`core/pulls/instruction.ts`, equal to `agent_platform/pulls.py`) as an ordinary prompt to the
   linked task (`POST /v1/tasks/{task}/prompts`), so the task's own conversation resumes (ADR-072). After the send it
@@ -1222,15 +1226,18 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
 - **Where.** The workgroup view `/o/:org/pulls` (default workgroup) and `/o/:org/w/:wg/pulls` with a workgroup bar,
   navigation entry "Pull requests" (phones: under "More"); the task tab "Pull requests"; in the situation view
   (§4.0) an entry whose task has links shows a compact line per pull request with "Fix conflicts" (states read only
-  for the entries on screen). "Paste a pull-request address" (`https://github.com/<owner>/<repo>/pull/<n>` or
+  for the entries on screen). Whether a task has links, and how many, the hub says on the task row (`pr_links`,
+  `pr_open`): the entry loads only its task's own links (`?task=`, again when the number changes) and never reads the
+  links of the whole workgroup to filter them (`ui/screens/home/PullLine.tsx`). "Paste a pull-request address" (`https://github.com/<owner>/<repo>/pull/<n>` or
   `<owner>/<repo>#<n>`, writers) looks the pull request up under every epoch the browser holds first: a linked one
   is shown with its task and nothing changes; else `POST /v1/workgroups/{wg}/pr-links` under the current epoch. A
   person's link can be removed ("Unlink"); a device's link stays.
 - **Volume** (ADR-086 §1): the rows of the view and of the tab are windowed lists (lists `pulls` and `task.pulls`,
   50 rows added per move, at most 200 rendered; only rendered rows read their state) over the hub's cursor pages
-  ("Load more"). A situation-view entry names at most 3 links of its task and counts the rest with a link to the
-  task's tab; the task choice of "Paste a pull-request address" offers the first page of the workgroup's tasks (50).
-- Test IDs: `pulls.screen`, `pulls.level`, `pulls.item` (`data-pull`, `data-state`, `data-conflict`), `pulls.state`,
+  ("Load more"). A situation-view entry names at most 3 links of its task and counts the rest of the hub's `pr_links`
+  with a link to the task's tab; the task choice of "Paste a pull-request address" offers the first page of the workgroup's tasks (50).
+- Test IDs: `pulls.screen`, `pulls.level`, `pulls.item` (`data-pull`, `data-state`, `data-conflict`), `pulls.state`
+  (`data-at`: the hub's time of an outcome),
   `pulls.conflict`, `pulls.github`, `pulls.task`, `pulls.fix`, `pulls.fix.sent`, `pulls.recheck`, `pulls.fixed`,
   `pulls.fork`, `pulls.connect`, `pulls.unlink`, `pulls.unavailable`, `pulls.more`, `pulls.link.input`,
   `pulls.link.task`, `pulls.link.submit`, `pulls.link.created`, `pulls.link.exists`, `pulls.link.invalid`,

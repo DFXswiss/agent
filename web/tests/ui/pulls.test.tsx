@@ -29,7 +29,7 @@ import { AppEnvProvider } from '../../src/ui/shell/context';
 import { tab } from '../../src/ui/task-tabs/pulls';
 import { PullsTab } from '../../src/ui/task-tabs/pulls/PullsTab';
 import { idOf } from '../core/log/world';
-import { sealedRow, wgKey } from '../core/pulls/rows';
+import { ENDED_AT, sealedRow, wgKey } from '../core/pulls/rows';
 import { taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
 import { names } from './org-world';
@@ -326,6 +326,29 @@ describe('row variants', () => {
     expect(within(item(refs[4]!)).queryByTestId('pulls.recheck')).toBeNull();
   });
 
+  it('shows a link the hub knows as merged or closed without a device read, and reads it on "Check again"', async () => {
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    const items = [
+      await sealedRow(t, { task: TASK, ref: A, outcome: 'merged' }),
+      await sealedRow(t, { task: TASK, ref: B, outcome: 'closed' }),
+    ];
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items, next_cursor: null }));
+    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    await waitFor(() => expect(screen.getAllByTestId('pulls.item')).toHaveLength(2));
+    const merged = item(A);
+    expect(merged).toHaveAttribute('data-state', 'merged');
+    expect(within(merged).getByTestId('pulls.state')).toHaveAttribute('data-at', ENDED_AT);
+    expect(within(merged).getByTestId('pulls.state')).toHaveTextContent('Merged');
+    expect(within(merged).getByTestId('pulls.github')).toHaveAttribute('href', 'https://github.com/Org/App/pull/7');
+    expect(item(B)).toHaveAttribute('data-state', 'closed');
+    expect(t.client.of('GET /v1/me/devices')).toHaveLength(0);
+    fireEvent.click(within(merged).getByTestId('pulls.recheck'));
+    await waitFor(() => expect(item(A)).toHaveAttribute('data-state', 'failed'));
+    expect(within(item(A)).getByTestId('pulls.state')).not.toHaveAttribute('data-at');
+    expect(t.client.of('GET /v1/me/devices').length).toBeGreaterThan(0);
+  });
+
   it('shows the migration check: not mergeable with what to rename, the numbers, the overlaps (HOT-54)', async () => {
     const refs = [1, 2, 3].map((number) => ({ repo: 'o/r', number }));
     const blocked = {
@@ -546,7 +569,14 @@ describe('paste a pull-request address', () => {
     expect(await screen.findByTestId('pulls.link.invalid')).toBeInTheDocument();
     t.client.on(`POST /v1/workgroups/${t.wg}/pr-links`, (body) => ({
       created: true,
-      link: { ...(body as object), session_id: null, linked_by: t.me.id, created_at: '2026-11-24T12:00:00.000Z' },
+      link: {
+        ...(body as object),
+        session_id: null,
+        linked_by: t.me.id,
+        created_at: '2026-11-24T12:00:00.000Z',
+        outcome: null,
+        outcome_at: null,
+      },
     }));
     statuses(t, [[A, ready(A)]]);
     fireEvent.change(screen.getByTestId('pulls.link.input'), {
@@ -647,12 +677,13 @@ describe('situation view line', () => {
 
   it('names the linked pull requests of the entry and fixes a conflict from there', async () => {
     const t = await taskWorld();
-    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    base(t, [taskRow(t, { task_id: TASK, pr_links: 3, pr_open: 3 }) as TaskRow]);
     const links = await Promise.all([
       sealedRow(t, { task: TASK, ref: A }),
       sealedRow(t, { task: TASK, ref: B }),
       sealedRow(t, { task: OTHER, ref: { repo: 'o/x', number: 1 } }),
     ]);
+    // a hub that slips another task's link into the task's list: it is left out
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({
       items: [...links, { ...links[0]!, tag: 'old', sealed: null }],
       next_cursor: null,
@@ -663,6 +694,9 @@ describe('situation view line', () => {
     ]);
     line(t, true);
     await waitFor(() => expect(screen.getAllByTestId('attention.pull')).toHaveLength(3));
+    expect(t.client.of(`GET /v1/workgroups/${t.wg}/pr-links`).map((call) => call.target)).toEqual([
+      `/v1/workgroups/${t.wg}/pr-links?task=${TASK}&limit=100`,
+    ]);
     const [a, b, old] = screen.getAllByTestId('attention.pull');
     expect(within(a!).getByTestId('attention.pull.state')).toHaveTextContent('Open · Conflict');
     expect(within(b!).getByTestId('attention.pull.state')).toHaveTextContent('State not readable');
@@ -679,9 +713,9 @@ describe('situation view line', () => {
     expect(await prompts(t)).toEqual([fixConflictsInstruction(A), fixConflictsInstruction(A)]);
   });
 
-  it('names at most LINE_MAX links and counts the rest with a link to the task tab', async () => {
+  it('names at most LINE_MAX links and counts the rest of the hub’s number with a link to the task tab', async () => {
     const t = await taskWorld();
-    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    base(t, [taskRow(t, { task_id: TASK, pr_links: 5, pr_open: 5 }) as TaskRow]);
     const refs = [1, 2, 3, 4, 5].map((number): PullRef => ({ repo: 'Org/App', number }));
     const links = await Promise.all(refs.map((ref) => sealedRow(t, { task: TASK, ref })));
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: links, next_cursor: null }));
@@ -697,20 +731,47 @@ describe('situation view line', () => {
     expect(more).toHaveAttribute('href', `/o/${t.org}/t/${TASK}?tab=pulls`);
   });
 
-  it('shows nothing for a task without links and no button to a reader', async () => {
+  it('reads nothing for a task the hub names without links and shows no button to a reader', async () => {
     const t = await taskWorld();
-    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    base(t, [taskRow(t, { task_id: TASK, pr_links: 0, pr_open: 0 }) as TaskRow]);
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [], next_cursor: null }));
+    line(t, true);
+    expect(screen.queryByTestId('attention.pulls')).toBeNull();
+    cleanup();
+    // a row of an older hub without the counts names no links either
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    line(t, true);
+    expect(screen.queryByTestId('attention.pulls')).toBeNull();
+    await act(async () => {});
+    expect(t.client.of(`GET /v1/workgroups/${t.wg}/pr-links`)).toHaveLength(0);
+    // the hub names links, but the list is still empty (a link removed meanwhile): nothing to show
+    cleanup();
+    base(t, [taskRow(t, { task_id: TASK, pr_links: 1, pr_open: 1 }) as TaskRow]);
     line(t, true);
     await waitFor(() => expect(t.client.of(`GET /v1/workgroups/${t.wg}/pr-links`)).toHaveLength(1));
     expect(screen.queryByTestId('attention.pulls')).toBeNull();
+    cleanup();
     const u = await taskWorld();
-    base(u, [taskRow(u, { task_id: TASK }) as TaskRow]);
+    base(u, [taskRow(u, { task_id: TASK, pr_links: 1, pr_open: 1 }) as TaskRow]);
     const link = await sealedRow(u, { task: TASK, ref: A });
     u.client.on(`GET /v1/workgroups/${u.wg}/pr-links`, () => ({ items: [link], next_cursor: null }));
     statuses(u, [[A, ready(A)]]);
     line(u, false);
     expect(await screen.findByTestId('attention.pull')).toHaveAttribute('data-conflict', 'conflict');
+    expect(screen.queryByTestId('attention.fix-conflicts')).toBeNull();
+  });
+
+  it('shows a link the hub knows as merged without a device read', async () => {
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK, pr_links: 1, pr_open: 0 }) as TaskRow]);
+    const link = await sealedRow(t, { task: TASK, ref: A, outcome: 'merged' });
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [link], next_cursor: null }));
+    line(t, true);
+    const entry = await screen.findByTestId('attention.pull');
+    expect(entry).toHaveAttribute('data-state', 'merged');
+    expect(entry).toHaveAttribute('data-at', ENDED_AT);
+    expect(entry).toHaveTextContent('Merged');
+    expect(t.client.of('GET /v1/me/devices')).toHaveLength(0);
     expect(screen.queryByTestId('attention.fix-conflicts')).toBeNull();
   });
 });

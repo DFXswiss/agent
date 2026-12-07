@@ -1,6 +1,9 @@
 // What a pull-request row shows and offers (KOR-48, ADR-084 sections 2 and 3), from the link and the status a device
 // read (`status.ts`):
 //
+// - a link the hub knows as merged or closed (its `outcome`, contracts/changes/PR-LINKS.md) shows that state with the
+//   hub's time and the pull request's address as long as no device read was asked for it (`ended`; "Check again"
+//   still reads it): the browser never asks a device about a pull request whose end the hub already knows;
 // - the state: `open`, `draft`, `merged` or `closed` (a merged pull request is closed at GitHub; it shows "merged");
 // - for an open or draft pull request the conflict state: `conflict` (GitHub's `mergeable: false` – alone; a draft
 //   reports `mergeable_state: "draft"` even with a conflict, so `mergeable_state` is never used), `checking`
@@ -20,11 +23,19 @@
 //   IDs as a hint; null for a closed or merged one and without a check.
 import { httpsUrl } from '../operations/view';
 import { FIRST_MIGRATION_ID, type MigrationCheck, type PullCode } from './checks';
+import type { PullOutcome } from '../store/slices/pulls';
 import type { PullStatus } from './state';
 import { type PullRef, pullUrl } from './address';
 
+/** The outcome the hub serves on a link (`PullLink.outcome`, `outcomeAt`). */
+export interface Ended {
+  readonly outcome: PullOutcome;
+  readonly at: string;
+}
+
 export type PullDisplay =
   | { readonly kind: 'unchecked' }
+  | { readonly kind: 'ended'; readonly state: PullOutcome; readonly at: string; readonly url: string }
   | { readonly kind: 'checking' }
   | { readonly kind: 'failed'; readonly code: string }
   | { readonly kind: 'missing'; readonly code: PullCode }
@@ -40,8 +51,10 @@ export type PullDisplay =
       readonly migrations: MigrationCheck | null;
     };
 
-/** The display of a pull request from its status (module comment). */
-export function displayOf(ref: PullRef, status: PullStatus | null): PullDisplay {
+/** The display of a pull request from its status, or from the hub's outcome while nothing was read (module comment). */
+export function displayOf(ref: PullRef, status: PullStatus | null, ended: Ended | null = null): PullDisplay {
+  if (status === null && ended !== null)
+    return { kind: 'ended', state: ended.outcome, at: ended.at, url: pullUrl(ref) };
   if (status === null) return { kind: 'unchecked' };
   if (status.status === 'checking') return { kind: 'checking' };
   if (status.status === 'failed') return { kind: 'failed', code: status.code };
@@ -68,6 +81,16 @@ export function displayOf(ref: PullRef, status: PullStatus | null): PullDisplay 
     migrations: live ? (read.migrations ?? null) : null,
   };
 }
+
+/** The state a row names: the pull request's state when it is known (read or from the hub), else the display's kind. */
+export const stateOf = (display: PullDisplay): string =>
+  display.kind === 'found' || display.kind === 'ended' ? display.state : display.kind;
+
+/** The outcome of a link as `displayOf` takes it, null while the hub knows none (`outcomeAt` is set with it). */
+export const endedOf = (link: {
+  readonly outcome: PullOutcome | null;
+  readonly outcomeAt: string | null;
+}): Ended | null => (link.outcome === null ? null : { outcome: link.outcome, at: link.outcomeAt! });
 
 /** A migration number or ID as the files spell it: four digits for a number, fourteen for an ID (ADR-504). */
 export const migrationNumber = (version: number): string =>

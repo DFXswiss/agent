@@ -464,8 +464,8 @@ the task's agent exactly as the web shows it - the hub derives it (`agent_state`
 `question` for a person, waiting for the `merge`, waiting for the `assigned` person, `starting`, `failed`, `paused`,
 `closed`, `none` started; null while the hub has sent no attention record) -, the record's next step (`next_action`:
 `answer`, `approve`, `connect`, `assign`, `model`, `continue`, `consent`, `automatic`, `retry`, or null), the step of a
-task waiting for a place to run (`waiting_action`: `assign` a device or let the platform choose, `automatic`) and the
-task's `last_change`. The entries of `status --attention` and `task list --org --state` carry the same fields of each
+task waiting for a place to run (`waiting_action`: `assign` a device or let the platform choose, `automatic`), the
+number of its linked pull requests and of those still open (`pr_links`, `pr_open`) and the task's `last_change`. The entries of `status --attention` and `task list --org --state` carry the same fields of each
 record with its `since_kind`, `overview`, `situation` and the person it `waits_for`.
 
 Sessions run lint, formatting and tests of private repositories as test runs (operation `test.run`, each in a fresh
@@ -523,8 +523,10 @@ agent-platform pr fix-conflicts https://github.com/<owner>/<name>/pull/<n> # the
 The platform keeps no readable list of pull requests: each link is encrypted with the workgroup's key, and the tool
 opens it on this computer. `details: unavailable` is a link an older runner registered (its task is known, the pull
 request is not), `locked` one under a key your user does not hold. The state (`pull`) comes fresh from an execution
-device that reads GitHub with your user's connection. `merge_state` is `conflict`, `clean`, `checking` (GitHub is
-still computing it: ask again in a few seconds), `closed` or `merged`; `status_error` names a failed read
+device that reads GitHub with your user's connection, except for a link the platform already knows as merged or
+closed: its `outcome` (with `outcome_at`, GitHub's time of it) is then the `merge_state`, and no device is asked
+(`pr fix-conflicts` refuses such a pull request with that `reason`). `merge_state` is `conflict`, `clean`, `checking`
+(GitHub is still computing it: ask again in a few seconds), `closed` or `merged`; `status_error` names a failed read
 (`github_not_connected`: connect GitHub first, `no_device`, `timeout`). `pr link` never moves a pull request that is
 linked already: it reports the task it belongs to (`created: false`).
 

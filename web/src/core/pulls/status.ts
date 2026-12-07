@@ -6,7 +6,9 @@
 //   first), and the queue batches every waiting pull request of a workgroup into it (at most `PULLS_MAX`). The request
 //   names the task when every pull request of the batch belongs to the same one (the device then reads with that
 //   task's GitHub identity, ADR-078). A pull request that has a status is not read again unless `force` ("Check
-//   again").
+//   again"). A row never queues a pull request whose link the hub knows as merged or closed (`outcome`,
+//   contracts/changes/PR-LINKS.md; `ui/pulls/hooks.ts` `usePull`): it is shown with that outcome, and only "Check
+//   again" reads it.
 // - The device: the task's device when the task's main session names one the verified logs let the user address,
 //   else a device assigned to the workgroup (online ones first); none is `device_not_assigned`.
 // - The answer: `done` gives each pull request its `pull_state` (one the answer leaves out is `unavailable`); `failed`

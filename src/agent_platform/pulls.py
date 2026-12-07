@@ -13,7 +13,10 @@ the row's epoch: a row whose key the user does not hold is `locked`, one without
 runner) has its details `unavailable`, and one that does not open, names another pull request than its tag or does not
 fit the row shape is left out and counted (`unverified`). An opened link says whether its session `adopted` the pull
 request (found it open already, CI-02) instead of creating it (`crypto.context.open_pr_link_body`; null while locked
-or unavailable).
+or unavailable). Every link carries what the hub knows became of its pull request (`outcome`: `merged` or `closed`,
+with GitHub's time `outcome_at`; both null while it is open or nothing was reported, and from an older hub without
+the fields): the tool prints them as the hub serves them (contracts/changes/PR-LINKS.md, rule E-58 of the concept,
+`KONZEPT.md#e-58`). A row whose outcome is of another form is left out and counted like one that does not open.
 
 - `pr list --wg|--task|--org` pages through `GET /v1/workgroups/{wg}/pr-links` (newest first, `cursor`), for `--org`
   in every workgroup of the org the user can read, and adds each task's verified title.
@@ -33,11 +36,13 @@ or unavailable).
   serves the workgroup (the task's device first, then online ones), at most `PULLS_MAX` pull requests per request.
   A pull request whose `mergeable` GitHub has not computed yet (`checking`) is asked once more after `RECHECK_S`
   seconds. `pr list` and `pr show` report a failed read as `status_error` (a failure code of the device request, or
-  `no_device`) instead of failing; `--no-status` skips the read.
+  `no_device`) instead of failing; `--no-status` skips the read. A link the hub knows as merged or closed (`outcome`)
+  is never read: its `merge_state` is that outcome and its `pull` null.
 - `pr fix-conflicts` sends the fixed platform instruction (`instruction`, version `INSTRUCTION_VERSION`; the same
   text as `web/src/core/pulls/instruction.ts`) as an ordinary prompt to the linked task (`tasks.task_prompt`), so the
   task's own session resolves the conflicts with a merge commit. It needs a conflict (`pullstate.fixable`;
-  `pr_no_conflict` with the `reason` otherwise) unless `--anyway`, and a linked task (`pr_not_linked`) unless
+  `pr_no_conflict` with the `reason` otherwise; for a link the hub knows as merged or closed that outcome, without a
+  read) unless `--anyway`, and a linked task (`pr_not_linked`) unless
   `--task` names one; a pull request linked to several tasks needs `--task`.
 """
 
@@ -94,6 +99,8 @@ SHORT = re.compile(rf"({OWNER})/({NAME})#{NUMBER}")
 """The two forms of `web/src/core/pulls/address.ts`."""
 TAG = re.compile(r"[A-Za-z0-9_-]{43}")
 NUMBER_MAX = 2**31 - 1
+OUTCOMES = (None, "merged", "closed")
+"""The `outcome` of a link row (`pr_link_outcome` of contracts/api/objects.json, or none)."""
 
 Pull = tuple[str, int]
 """`(repo, number)` with the repository as given or as GitHub spells it."""
@@ -139,6 +146,7 @@ def open_row(
 ) -> dict[str, Any] | None:
     """The link item of a hub row of workgroup `wg` (module docstring), None when it does not verify."""
     task, origin, sealed = row.get("task_id"), _origin(row), row.get("sealed")
+    outcome, outcome_at = row.get("outcome"), row.get("outcome_at")
     if (
         not isinstance(epoch, int)
         or isinstance(epoch, bool)
@@ -149,6 +157,9 @@ def open_row(
         or not is_uuid7(task)
         or origin is None
         or not (sealed is None or isinstance(sealed, str))
+        or outcome not in OUTCOMES
+        or (outcome is None) != (outcome_at is None)
+        or not (outcome_at is None or isinstance(outcome_at, str))
     ):
         return None
     item: dict[str, Any] = {
@@ -161,6 +172,8 @@ def open_row(
         "linked_by": row.get("linked_by"),
         "origin": "device" if origin.startswith("device:") else "person",
         "created_at": row.get("created_at"),
+        "outcome": outcome,
+        "outcome_at": outcome_at,
         "repo": None,
         "number": None,
         "adopted": None,
@@ -321,10 +334,11 @@ def _status_error(error: PlatformError) -> str:
 def _with_states(
     account: Account, place: tuple[str, str, str | None], items: list[dict[str, Any]], seconds: int, first: str | None
 ) -> None:
-    """Add `pull`, `merge_state` and `status_error` to the items that name a pull request."""
-    named = [item for item in items if item["repo"] is not None]
+    """Add `pull`, `merge_state` and `status_error` to the items: one the hub knows as merged or closed takes that
+    `outcome` as its `merge_state` and is not read; the others that name a pull request are read through a device."""
     for item in items:
-        item.update(pull=None, merge_state=None, status_error=None)
+        item.update(pull=None, merge_state=item.get("outcome"), status_error=None)
+    named = [item for item in items if item["repo"] is not None and item["merge_state"] is None]
     if not named:
         return
     try:
@@ -378,8 +392,9 @@ def pr_list(
 
 
 def pr_show(account: Account, ref: str, wg: str | None, status: bool, seconds: int) -> dict[str, Any]:
-    """A pull request: its links (task, session, who linked it), every task and session involved in it with their
-    roles (ADR-650, `involvement.read`) and its fresh state."""
+    """A pull request: its links (task, session, who linked it, the hub's outcome), every task and session involved in
+    it with their roles (ADR-650, `involvement.read`) and its state - the outcome of its link, else fresh from a
+    device."""
     repo, number = parse_ref(ref)
     found = involvement.read(account, _places(account, wg), (repo, number), ref, open_row)
     links = found["links"]
@@ -390,7 +405,12 @@ def pr_show(account: Account, ref: str, wg: str | None, status: bool, seconds: i
         "involved": {key: found[key] for key in ("tasks", "entries", "platform", "note", "truncated")},
         "unverified": found["unverified"],
     }
-    shown: dict[str, Any] = {"repo": links[0]["repo"] if links else repo, "number": number}
+    # a pull request the hub knows as merged or closed (the outcome of its link) is not read through a device
+    shown: dict[str, Any] = {
+        "repo": links[0]["repo"] if links else repo,
+        "number": number,
+        "outcome": links[0]["outcome"] if links else None,
+    }
     if not status:
         return result
     tasks_found = found["tasks"]
@@ -493,6 +513,9 @@ def fix_conflicts(
     task_wg = str(row["wg_id"])
     pull: dict[str, Any] | None = None
     if not anyway:
+        ended = mine[0]["outcome"] if mine else None
+        if ended is not None:  # the hub knows it merged or closed: nothing to fix, no device read
+            raise PlatformError("pr_no_conflict", reason=ended)
         place = (find_org(account, task_wg), task_wg, chosen)
         pull = read_states(account, place, [(shown, number)], seconds, first)[key_of(shown, number)]
         if not fixable(pull):
