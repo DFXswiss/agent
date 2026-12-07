@@ -162,8 +162,13 @@ def test_the_state_is_kept_and_shown_with_the_link(checkpoints: Checkpoints) -> 
     shown = links(checkpoints)[0]["watch"]
     assert (shown["conflict_since"], shown["told_at"]) == (since, None)
     assert report(checkpoints, item("clean")) == (200, {"items": [answer()]})
-    shown = links(checkpoints)[0]["watch"]
+    [row] = links(checkpoints)
+    shown = row["watch"]
     assert (shown["state"], shown["conflict_since"], shown["told_at"]) == ("clean", None, None)
+    # the link of ADR-650's involvement answer, which `pr show` reads, carries the same state
+    path = f"/v1/workgroups/{checkpoints.outbox.desk.wg}/pr-involvement/{row['epoch']}/{TAG}"
+    status, body = error(checkpoints.scene.reader.browser.get(path))
+    assert (status, body["link"]["watch"]) == (200, shown)
 
 
 def test_a_notice_for_a_live_session_waits_for_it_once_per_conflict(checkpoints: Checkpoints) -> None:

@@ -565,13 +565,22 @@ def test_link_and_unlink(tool: Tool, hub: HubFake, account: User) -> None:
     hub.hooks[("GET", single)] = lambda body, request: (404, {"error": "not_found"})
     raced = tool.run("pr", "link", "octo/repo#5", "--task", other)[1]
     assert (raced["created"], raced["link"]["task_id"]) == (False, task)
-    # a row that does not verify is no link
+    # the lookup of `pr unlink`: a row that does not verify is no link, another refusal fails the command
     hub.hooks[("GET", single)] = lambda body, request: (200, {"task_id": task, "sealed": None})
-    assert tool.run("pr", "show", "octo/repo#5", "--no-status")[1]["links"] == []
-    # a lookup the hub refuses otherwise fails the command
+    assert tool.run("pr", "unlink", "octo/repo#5")[1]["error"] == "pr_not_linked"
     hub.hooks[("GET", single)] = lambda body, request: (403, {"error": "forbidden"})
-    assert tool.run("pr", "show", "octo/repo#5", "--no-status")[1]["hub_error"] == "forbidden"
+    assert tool.run("pr", "unlink", "octo/repo#5")[1]["hub_error"] == "forbidden"
     del hub.hooks[("GET", single)]
+    # a row that does not verify is no link (`pr show` reads the link with the involvement, ADR-650)
+    involved = f"/v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}"
+    broken = {"link": {"task_id": task, "sealed": None}, "involved": [], "tasks": []}
+    hub.hooks[("GET", involved)] = lambda body, request: (200, broken)
+    shown = tool.run("pr", "show", "octo/repo#5", "--no-status")[1]
+    assert (shown["links"], shown["unverified"]) == ([], 1)
+    # a lookup the hub refuses otherwise fails the command
+    hub.hooks[("GET", involved)] = lambda body, request: (403, {"error": "forbidden"})
+    assert tool.run("pr", "show", "octo/repo#5", "--no-status")[1]["hub_error"] == "forbidden"
+    del hub.hooks[("GET", involved)]
     # answers that do not name the pull request just linked
     path = f"/v1/workgroups/{wg}/pr-links"
     stored = {k: v for k, v in index(hub).rows[0].items() if k != "wg"}

@@ -174,6 +174,8 @@ only" and "every line must be complete JSON"; the runner accepts archives with a
    `tests/platform/hub/operations/test_register.py` also allows `hub.pr_link_watch` and `hub.pr_link_notice`, which
    name a link only by its opaque tag and epoch, and checks that they hold no repository, path, number, URL or title
    column.
+   (Since ADR-650 `hub.pr_involvement` is another such table, allowed for the same reason: the same opaque tag with
+   a task, session, role and time.)
 10. Review 1 decision 6: a chunk refused for a quota writes the hub audit row `session.context_refused {reason,
     scope, limit, used, requested}` (actor the device, result `denied`) in a transaction of its own after the refused
     one was rolled back; every refusal is one row (a runner keeps its local copy and does not retry a `413`).

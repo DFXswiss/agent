@@ -65,7 +65,8 @@ is removed (`tests/platform/images/test_harness_rules.py`), and no sentence of t
   not `NNNN_<name>.sql`, a rename held back): no merge; the notice `findings` (runner migration `0061_keeper_findings`
   adds the outcome) tells the session to make the change in a commit of its own, and the same finding on a later base
   tip is not told again (its note is stored with the row once the notice reached the session, column `findings`, so
-  also not after a restart of the daemon; a round without findings forgets it, so a finding that comes back is told).
+  also not after a restart of the daemon; a round whose note differs from it - no findings, other ones, or findings the branch fixed before a late notice -
+  forgets it, so a finding that comes back is told).
   Catching up with the base fixes no finding: a `findings` notice that could not be handed over is told late unless
   the branch fixed its findings meanwhile. Each notice says that the new head needs the checks the repository's rules require for a new head,
   to run them now, and never to wait for the target branch or merge it again without a conflict.

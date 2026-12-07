@@ -160,6 +160,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "pr_link": ("entity", "one per pull request of a task"),
         "pr_link_watch": ("entity", "at most one per pull-request link (cascade)"),
         "pr_link_notice": ("entity", "at most one per pull-request link (cascade)"),
+        "pr_involvement": (
+            "entity",
+            "one per succeeded operation that touched a pull request, or per request of a person",
+        ),
         "attachment_object": ("entity", "one per attachment of a prompt, within AGENT_HUB_ATTACHMENT_ORG_BYTES"),
         "attachment_chunk": ("entity", "the chunks of attachment_object (cascade)"),
         "prompt_withdrawal": ("entity", "one per withdrawn prompt"),

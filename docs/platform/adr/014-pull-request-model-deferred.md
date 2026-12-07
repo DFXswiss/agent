@@ -35,6 +35,10 @@ per link (`hub.pr_link_notice`), so every session on a conflicting pull request 
 device read for a recent settled state. Both tables name a link only by its opaque tag and epoch; the hub still holds
 no plaintext pull-request data (no repository, number, branch, path, title or URL), and a stale or `checking` state is
 still read fresh through a device. The detailed model of §11 Punkt 7 stays deferred.
+## Addendum (ADR-650, 2026-12-04)
+[ADR-650](650-from-a-pull-request-to-every-involved-task-and-session.md) adds `hub.pr_involvement`: per operation that
+touched a pull request the same opaque tag and sealed body as a link, with the acting task and session, the role and
+the time. It holds no plaintext pull-request data and no states either.
 
 ## Alternatives considered
 Plaintext PR table at the hub (violates §5); encrypted PR index events now (scope creep against the explicit deferral).

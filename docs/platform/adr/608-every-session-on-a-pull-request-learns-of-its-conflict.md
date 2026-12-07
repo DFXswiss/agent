@@ -158,7 +158,9 @@ is told by the watch.
 
 ### 5. Visibility
 
-`GET /v1/workgroups/{wg}/pr-links` carries `watch {state, checked_at, conflict_since, told_at}` per link
+`GET /v1/workgroups/{wg}/pr-links` carries `watch {state, checked_at, conflict_since, told_at}` per link, and so do
+the single link read and the `link` of ADR-650's `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}`, which `pr
+show` reads
 (`conflict_since`: since when the link has been in a conflict without a break, also across newer conflict keys).
 `agent-platform pr list`/`pr show` use it (`state_source: platform`) and read through a device only links without a
 recent settled state (a kept `checking` is always read fresh) or with `--fresh`, in batches whose failure names only their own links (cause 5); `pr show` reads a
@@ -204,7 +206,7 @@ whose device takes the watch over at its next read. It is visible: the link's `w
 
 ## Consequences
 
-- Two hub tables (`pr_link_watch`, `pr_link_notice`, migration `0080_pr_watch`), two device routes, the read audit
+- Two hub tables (`pr_link_watch`, `pr_link_notice`, migration `0082_pr_watch`), two device routes, the read audit
   `read.device.pr_watch`, the audit `pr.conflict {epoch, event}` on the task (`detected` for a new conflict, `told`
   when a session was told, `started` when a session was started for a notice; a report that only confirms a known
   state audits nothing), the runner module `github.watch` and the runner-only crypto module `crypto.prnotice`.

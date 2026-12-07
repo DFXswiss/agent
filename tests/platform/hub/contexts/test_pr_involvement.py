@@ -1,0 +1,365 @@
+"""U-HUB-contexts (ADR-650): from a pull request to every task and session involved in it - the device's rows of
+succeeded operations (also of subagents), the person who asked a task, the read with the tasks' session trees, an
+unlinked pull request, the refusals, the rights (also of the user's agent, ADR-056), the bounds and the audit rows."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from agent_hub.contexts import involvement
+from agent_hub.crypto import context
+from agent_hub.crypto.encoding import format_time
+from agent_hub.operations import limits
+from tests.platform.hub.agents.support import agent_client
+from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints, error
+from tests.platform.hub.device.support import Fleet
+from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.tasks.support import audit_rows
+
+REPO = "Example-Org/Example-Repo"
+TAG = context.pr_link_tag(context.pr_link_key(WK), REPO, 544)
+OTHER = context.pr_link_tag(context.pr_link_key(WK), REPO, 614)
+BODY_KEY = context.pr_link_body_key(WK)
+EMPTY: dict[str, Any] = {"link": None, "involved": [], "truncated": False, "tasks": [], "tasks_truncated": False}
+"""The answer for a pull request nothing names (a `404` means a hub without the route)."""
+
+
+@pytest.fixture(autouse=True)
+def fresh_budget() -> Iterator[None]:
+    limits.configure()
+    yield
+    limits.configure()
+
+
+@pytest.fixture
+def ops(checkpoints: Checkpoints, fleet: Fleet) -> Ops:
+    return Ops(checkpoints.outbox, fleet)
+
+
+def sealed(task: str, origin: str, *, tag: str = TAG, wg: str) -> str:
+    return context.seal_pr_link(
+        BODY_KEY,
+        wg_id=wg,
+        epoch=1,
+        tag=tag,
+        task_id=task,
+        origin=origin,
+        repo=REPO,
+        number=544 if tag == TAG else 614,
+    )
+
+
+def subagent(ops: Ops, task: str, parent: str, model: str = "claude-opus-5-5") -> str:
+    """A subagent session under `parent` on the scene's device, as the tasks area stores it."""
+    session = new_id()
+    scene = ops.scene
+    ops.desk.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth, state,"
+        " model_id, created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, 1, 'working', %s, %s)",
+        session,
+        task,
+        scene.org,
+        scene.wg,
+        scene.writer.id,
+        ops.device.id,
+        parent,
+        model,
+        ops.hub.clock(),
+    )
+    scene.sessions[session] = (task, scene.wg)
+    return session
+
+
+def done(ops: Ops, session: str, op_type: str) -> str:
+    """A succeeded operation of the session, registered and finished through the device API."""
+    operation, _answer = ops.decide(session, op_type)
+    ops.finish(operation)
+    return operation
+
+
+def involve(ops: Ops, session: str, operation: str, role: str, *, tag: str = TAG, **changes: Any) -> tuple[int, Any]:
+    task, wg = ops.scene.sessions[session]
+    body = {
+        "session_id": session,
+        "operation_id": operation,
+        "epoch": 1,
+        "tag": tag,
+        "role": role,
+        "sealed": sealed(task, f"device:{session}", tag=tag, wg=wg),
+        **changes,
+    }
+    return error(ops.fleet.client(ops.device).post("/v1/device/pr-involvement", json=body))
+
+
+def path(ops: Ops, tag: str = TAG, epoch: int = 1) -> str:
+    return f"/v1/workgroups/{ops.scene.wg}/pr-involvement/{epoch}/{tag}"
+
+
+def test_a_pull_request_leads_to_every_task_and_session(checkpoints: Checkpoints, ops: Ops) -> None:
+    hub, scene, desk = ops.hub, ops.scene, ops.desk
+    assert error(scene.reader.browser.get(path(ops))) == (200, EMPTY)
+    # task A opens the pull request; its review subagents review it
+    first, main = ops.session()
+    created = done(ops, main, "github.create_pull_request")
+    link_body = sealed(first, f"device:{main}", wg=scene.wg)
+    linked = checkpoints.client().post(
+        "/v1/device/pr-links", json={"session_id": main, "epoch": 1, "tag": TAG, "sealed": link_body}
+    )
+    assert error(linked) == (200, {"replayed": False})
+    assert involve(ops, main, created, "created") == (200, {"replayed": False})
+    hub.clock.advance(5)
+    review_1 = subagent(ops, first, main)
+    verdict = done(ops, review_1, "review.verdict")
+    assert involve(ops, review_1, verdict, "reviewed") == (200, {"replayed": False})
+    hub.clock.advance(5)
+    review_2 = subagent(ops, first, main, "claude-fable-5-2")
+    a38 = done(ops, review_2, "github.comment")
+    assert involve(ops, review_2, a38, "reviewed") == (200, {"replayed": False})
+    # task B continues it: reads it, resolves its conflicts, pushes and comments
+    hub.clock.advance(5)
+    second, other = ops.session()
+    steps = [
+        ("github.get_pull_request", "read"),
+        ("github.merge_base", "resolved_conflicts"),
+        ("github.push", "pushed"),
+        ("github.comment", "commented"),
+    ]
+    later: list[tuple[str, str]] = []
+    for op_type, role in steps:
+        hub.clock.advance(1)
+        operation = done(ops, other, op_type)
+        assert involve(ops, other, operation, role) == (200, {"replayed": False})
+        later.append((operation, role))
+    # the same registration again changes nothing
+    assert involve(ops, other, later[-1][0], "commented") == (200, {"replayed": True})
+    status, found = error(scene.reader.browser.get(path(ops)))
+    assert status == 200
+    assert found["link"] == {
+        "task_id": first,
+        "session_id": main,
+        "linked_by": None,
+        "sealed": link_body,
+        "created_at": found["link"]["created_at"],
+        "watch": None,  # no report of the conflict watch yet (ADR-608)
+    }
+    roles = [(row["task_id"], row["session_id"], row["role"]) for row in found["involved"]]
+    assert roles == [
+        (first, main, "created"),
+        (first, review_1, "reviewed"),
+        (first, review_2, "reviewed"),
+        *[(second, other, role) for _operation, role in later],
+    ]
+    assert [row["id"] for row in found["involved"]] == [created, verdict, a38, *[op for op, _role in later]]
+    assert all(row["user_id"] is None for row in found["involved"])
+    times = [row["at"] for row in found["involved"]]
+    assert times == sorted(times)
+    assert (found["truncated"], found["tasks_truncated"]) == (False, False)
+    tasks = {task["task_id"]: task for task in found["tasks"]}
+    assert [task["task_id"] for task in found["tasks"]] == [first, second]
+    trees = [(s["session_id"], s["parent_session_id"], s["depth"]) for s in tasks[first]["sessions"]]
+    assert trees == [(main, None, 0), (review_1, main, 1), (review_2, main, 1)]
+    assert tasks[first]["sessions"][2]["model_id"] == "claude-fable-5-2"
+    assert [s["session_id"] for s in tasks[second]["sessions"]] == [other]
+    assert tasks[second]["sessions_truncated"] is False
+    # the audit names the device, the role and the epoch; the hub never sees the pull request
+    rows = audit_rows(desk, "pr.involved")
+    assert [(row[0], row[2], row[3]["role"]) for row in rows] == [
+        ("device", TAG, role) for role in ("created", "reviewed", "reviewed", *[role for _op, role in later])
+    ]
+    # members read it, also through their agent; a stranger does not
+    for client in (scene.writer.browser, agent_client(hub, UUID(scene.reader.id))):
+        assert error(client.get(path(ops))) == (200, found)
+    for client in (scene.stranger.browser, agent_client(hub, UUID(scene.stranger.id))):
+        assert client.get(path(ops)).status_code in (403, 404)
+
+
+def test_an_unlinked_pull_request_shows_who_worked_on_it(ops: Ops) -> None:
+    task, session = ops.session()
+    operation = done(ops, session, "github.comment")
+    assert involve(ops, session, operation, "commented", tag=OTHER) == (200, {"replayed": False})
+    status, found = error(ops.scene.reader.browser.get(path(ops, OTHER)))
+    assert (status, found["link"], [row["role"] for row in found["involved"]]) == (200, None, ["commented"])
+    assert [t["task_id"] for t in found["tasks"]] == [task]
+    # a pull request no platform session touched names nothing
+    nothing = context.pr_link_tag(context.pr_link_key(WK), REPO, 999)
+    assert error(ops.scene.reader.browser.get(path(ops, nothing))) == (200, EMPTY)
+
+
+@pytest.mark.parametrize(("epoch", "tag"), [("0", TAG), ("2147483648", TAG), ("x", TAG), ("1", "short")])
+def test_a_malformed_path_names_nothing(ops: Ops, epoch: str, tag: str) -> None:
+    found = ops.scene.reader.browser.get(
+        f"/v1/workgroups/{ops.scene.wg}/pr-involvement/{epoch}/{tag}", extensions=NOT_CONTRACT
+    )
+    assert error(found) == (404, {"error": "not_found"})
+
+
+def test_refused_device_rows(checkpoints: Checkpoints, ops: Ops) -> None:
+    scene, desk = ops.scene, ops.desk
+    _task, session = ops.session()
+    comment = done(ops, session, "github.comment")
+    pointer = {"error": "request_invalid", "detail": {"pointers": []}}
+
+    def at(where: str) -> tuple[int, Any]:
+        return 400, {**pointer, "detail": {"pointers": [where]}}
+
+    # an operation the hub does not know (yet): the runner retries
+    assert involve(ops, session, new_id(), "commented") == (404, {"error": "not_found"})
+    # an unknown session, one of another device or outside the device's workgroups
+    body = {"session_id": new_id(), "operation_id": comment, "epoch": 1, "tag": TAG, "role": "commented"}
+    body["sealed"] = sealed(_task, f"device:{session}", wg=scene.wg)
+    assert error(checkpoints.client().post("/v1/device/pr-involvement", json=body)) == (404, {"error": "not_found"})
+    other = checkpoints.client(scene.other_device).post(
+        "/v1/device/pr-involvement", json={**body, "session_id": session}
+    )
+    assert error(other) == (403, {"error": "forbidden"})
+    assert involve(ops, session, comment, "commented", epoch=2) == at("/epoch")
+    # the operation of another session, one that did not succeed, a role its type does not allow
+    _other_task, second = ops.session()
+    assert involve(ops, second, comment, "commented") == at("/operation_id")
+    # an operation whose end has not reached the hub yet is retried; one that failed is refused
+    pending, _ = ops.decide(session, "github.push")
+    assert involve(ops, session, pending, "pushed") == (404, {"error": "not_found"})
+    ops.finish(pending, "failed")
+    assert involve(ops, session, pending, "pushed") == at("/operation_id")
+    assert involve(ops, session, comment, "pushed") == at("/role")
+    checkout = done(ops, session, "github.checkout")
+    assert involve(ops, session, checkout, "read") == at("/role")
+    # only a github.create_pull_request may say it took an open pull request over (CI-02)
+    assert involve(ops, session, comment, "adopted") == at("/role")
+    adoption = done(ops, session, "github.create_pull_request")
+    assert involve(ops, session, adoption, "adopted", tag=OTHER) == (200, {"replayed": False})
+    # a person's role is never a device's
+    refused = ops.fleet.client(ops.device).post(
+        "/v1/device/pr-involvement",
+        json={**body, "session_id": session, "role": "asked"},
+        extensions=NOT_CONTRACT,
+    )
+    assert error(refused)[0] == 400
+    # once stored, the operation names this pull request in this role only
+    assert involve(ops, session, comment, "commented") == (200, {"replayed": False})
+    assert involve(ops, session, comment, "reviewed") == (409, {"error": "id_conflict"})
+    assert involve(ops, session, comment, "commented", tag=OTHER) == (409, {"error": "id_conflict"})
+    assert desk.rows("SELECT count(*) FROM hub.pr_involvement") == [(2,)]
+
+
+def ask(ops: Ops, task: str, client: Any = None, **changes: Any) -> tuple[int, Any]:
+    scene = ops.scene
+    body = {
+        "id": changes.pop("id", None) or new_id(),
+        "epoch": 1,
+        "tag": TAG,
+        "sealed": sealed(task, f"user:{scene.writer.id}", wg=scene.wg),
+        "task_id": task,
+        "role": "asked",
+        **changes,
+    }
+    return error((client or scene.writer.browser).post(f"/v1/workgroups/{scene.wg}/pr-involvement", json=body))
+
+
+def test_a_person_asks_a_task_to_work_on_a_pull_request(ops: Ops) -> None:
+    hub, scene, desk = ops.hub, ops.scene, ops.desk
+    task, _session = ops.session()
+    row_id = new_id()
+    at = format_time(hub.clock())
+    body = sealed(task, f"user:{scene.writer.id}", wg=scene.wg)
+    row = {
+        "id": row_id,
+        "task_id": task,
+        "session_id": None,
+        "user_id": scene.writer.id,
+        "role": "asked",
+        "sealed": body,
+        "at": at,
+    }
+    assert ask(ops, task, id=row_id, sealed=body) == (201, {"created": True, "involvement": row})
+    hub.clock.advance(5)
+    # a retry seals the body anew; the stored row stays
+    assert ask(ops, task, id=row_id) == (200, {"created": False, "involvement": row})
+    assert ask(ops, task, id=row_id, tag=OTHER) == (409, {"error": "id_conflict"})
+    other_task, _ = ops.session()
+    assert ask(ops, other_task, id=row_id) == (409, {"error": "id_conflict"})
+    # the user's agent asks like its user (ADR-056)
+    assert ask(ops, task, agent_client(hub, UUID(scene.writer.id)), id=new_id())[0] == 201
+    status, found = error(scene.reader.browser.get(path(ops)))
+    assert (status, found["link"], [r["role"] for r in found["involved"]]) == (200, None, ["asked", "asked"])
+    assert [(r[0], r[2], r[3]) for r in audit_rows(desk, "pr.involved")] == [
+        ("user", TAG, {"epoch": 1, "role": "asked"}),
+        ("user", TAG, {"epoch": 1, "role": "asked"}),
+    ]
+
+
+def test_refused_person_rows(ops: Ops) -> None:
+    scene, desk = ops.scene, ops.desk
+    task, _session = ops.session()
+    assert ask(ops, task, scene.reader.browser) == (403, {"error": "forbidden"})
+    assert ask(ops, task, scene.stranger.browser) == (403, {"error": "forbidden"})
+    invalid_task = (400, {"error": "request_invalid", "detail": {"pointers": ["/task_id"]}})
+    assert ask(ops, new_id()) == invalid_task
+    outside, _ = scene.start_session(wg=scene.draft.default_wg)
+    assert ask(ops, outside) == invalid_task
+    assert ask(ops, task, epoch=2) == (400, {"error": "epoch_stale"})
+    refused = scene.writer.browser.post(
+        f"/v1/workgroups/{scene.wg}/pr-involvement",
+        json={"id": new_id(), "epoch": 1, "tag": TAG, "sealed": "AAAA", "task_id": task, "role": "asked"},
+        extensions=NOT_CONTRACT,
+    )
+    assert error(refused) == (400, {"error": "request_invalid", "detail": {"pointers": ["/sealed"]}})
+    # another person's ID is never taken over
+    row_id = new_id()
+    assert ask(ops, task, id=row_id)[0] == 201
+    desk.execute("UPDATE hub.pr_involvement SET user_id = %s WHERE id = %s", scene.reader.id, row_id)
+    assert ask(ops, task, id=row_id) == (409, {"error": "id_conflict"})
+    # the ID of an operation is its device's: a person never takes it first
+    operation, _answer = ops.decide(_session, "github.comment")
+    assert ask(ops, task, id=operation) == (400, {"error": "request_invalid", "detail": {"pointers": ["/id"]}})
+
+
+def test_the_read_is_bounded(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    task, session = ops.session()
+    second, other = ops.session()
+    subagent(ops, task, session)
+    for owner in (session, other):
+        ops.hub.clock.advance(1)
+        operation = done(ops, owner, "github.comment")
+        assert involve(ops, owner, operation, "commented") == (200, {"replayed": False})
+    monkeypatch.setattr(involvement, "INVOLVED_MAX", 1)
+    monkeypatch.setattr(involvement, "TASKS_MAX", 1)
+    monkeypatch.setattr(involvement, "SESSIONS_MAX", 1)
+    status, found = error(ops.scene.reader.browser.get(path(ops)))
+    assert status == 200
+    assert [row["task_id"] for row in found["involved"]] == [task]
+    assert (found["truncated"], found["tasks_truncated"]) == (True, False)
+    assert [(t["task_id"], len(t["sessions"]), t["sessions_truncated"]) for t in found["tasks"]] == [(task, 1, True)]
+    monkeypatch.setattr(involvement, "INVOLVED_MAX", 10)
+    status, found = error(ops.scene.reader.browser.get(path(ops)))
+    assert ([t["task_id"] for t in found["tasks"]], found["tasks_truncated"]) == ([task], True)
+    del second
+
+
+def test_rows_go_with_their_task_and_keep_one_origin(ops: Ops) -> None:
+    import psycopg  # noqa: PLC0415
+
+    task, session = ops.session()
+    operation = done(ops, session, "github.push")
+    assert involve(ops, session, operation, "pushed") == (200, {"replayed": False})
+    insert = (
+        "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, user_id, role, sealed, at,"
+        " created_at) VALUES (%s, %s, 1, %s, %s, %s, %s, %s, %s, now(), now())"
+    )
+    scene, body = ops.scene, "S" * 378 + "Q"
+    for session_id, user_id, role in (
+        (None, None, "pushed"),
+        (session, scene.writer.id, "pushed"),
+        (session, None, "asked"),
+        (None, scene.writer.id, "pushed"),
+        (session, None, "linked"),
+    ):
+        with pytest.raises(psycopg.errors.CheckViolation):
+            ops.desk.execute(insert, new_id(), scene.wg, TAG, task, session_id, user_id, role, body)
+    ops.desk.execute("DELETE FROM hub.task WHERE id = %s", task)
+    assert ops.desk.rows("SELECT count(*) FROM hub.pr_involvement") == [(0,)]
