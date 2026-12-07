@@ -8,12 +8,12 @@ import {
   loadTaskChargesPage,
   orgBilling,
   people,
-  priceRows,
+  customerPrices,
   sessionCharges,
 } from '../../../src/core/billing/billing';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { credWorld } from '../credentials/world';
-import { BILLING, PEOPLE, totals } from './world';
+import { BILLING, PEOPLE, SHOWN, totals } from './world';
 
 describe('org billing', () => {
   it('parses the answer and drops malformed rows', () => {
@@ -29,7 +29,14 @@ describe('org billing', () => {
       ['start', null],
     ]);
     expect(found?.days).toEqual([
-      { day: '2026-11-21', tokensMicroUsd: 445_200, runtimeMicroUsd: 3000, tokens: 1_100_000, runtimeMs: 30_000 },
+      {
+        day: '2026-11-21',
+        tokensMicroUsd: 445_200,
+        runtimeMicroUsd: 3000,
+        totalMicroUsd: 448_200,
+        tokens: 1_100_000,
+        runtimeMs: 30_000,
+      },
     ]);
     expect(found?.workgroups.map((row) => row.wgId)).toEqual(['wg-1']);
     expect(found?.people).toBeNull();
@@ -38,8 +45,22 @@ describe('org billing', () => {
   it('reads the consumption per person when the hub sends it (ADR-083)', () => {
     const found = orgBilling({ ...BILLING, people: PEOPLE });
     expect(found?.people).toEqual([
-      { userId: 'u-1', tokensMicroUsd: 445_200, runtimeMicroUsd: 3000, tokens: 1_100_000, runtimeMs: 30_000 },
-      { userId: null, tokensMicroUsd: 445_200, runtimeMicroUsd: 3000, tokens: 1_100_000, runtimeMs: 30_000 },
+      {
+        userId: 'u-1',
+        tokensMicroUsd: 445_200,
+        runtimeMicroUsd: 3000,
+        totalMicroUsd: 448_200,
+        tokens: 1_100_000,
+        runtimeMs: 30_000,
+      },
+      {
+        userId: null,
+        tokensMicroUsd: 445_200,
+        runtimeMicroUsd: 3000,
+        totalMicroUsd: 448_200,
+        tokens: 1_100_000,
+        runtimeMs: 30_000,
+      },
     ]);
     expect(people(undefined)).toBeNull();
     expect(people([])).toEqual([]);
@@ -61,24 +82,51 @@ describe('org billing', () => {
     }
   });
 
-  it('reads prices only from a well-formed document', () => {
-    expect(priceRows(null)).toEqual({ tokenPrices: [], hourly: [] });
-    expect(priceRows({ tokens: {}, runtime: 1 })).toEqual({ tokenPrices: [], hourly: [] });
-    expect(priceRows({ tokens: { models: { m: { input: 1, output: 2 } } }, runtime: {} })).toEqual({
+  it("shows the hub's customer prices, without rows of another form", () => {
+    expect(customerPrices(null)).toEqual({ tokenPrices: [], hourly: [] });
+    expect(customerPrices({ tokens: {}, hourly: 1 })).toEqual({ tokenPrices: [], hourly: [] });
+    expect(
+      customerPrices({
+        tokens: [{ model: 'm', input_usd_per_million: 1, output_usd_per_million: 'x' }],
+        hourly: [{ size: 's', usd_per_hour: 'x' }],
+      }),
+    ).toEqual({ tokenPrices: [], hourly: [] });
+    // the document of the list is not read: only the hub computes the customer prices
+    expect(orgBilling({ ...BILLING, price_list: { ...BILLING.price_list, customer: undefined } })).toMatchObject({
+      version: 1,
       tokenPrices: [],
       hourly: [],
     });
-    expect(priceRows({ tokens: { factors: { platform: 1 }, models: 3 }, runtime: { per_hour: { s: 'x' } } })).toEqual({
-      tokenPrices: [],
-      hourly: [],
-    });
+  });
+
+  it('shows the figures of the shared fixture unchanged (the hub test produces them, the tool prints them)', () => {
+    const found = orgBilling(SHOWN);
+    expect(found?.tokenPrices).toEqual(
+      SHOWN.price_list.customer.tokens.map((row) => ({
+        label: row.model,
+        input: row.input_usd_per_million,
+        output: row.output_usd_per_million,
+      })),
+    );
+    expect(found?.hourly).toEqual(
+      SHOWN.price_list.customer.hourly.map((row) => ({ size: row.size, usd: row.usd_per_hour })),
+    );
+    expect(found?.days.map((row) => row.totalMicroUsd)).toEqual(SHOWN.days.map((row) => row.total_micro_usd));
+    expect(found?.people?.map((row) => row.totalMicroUsd)).toEqual(SHOWN.people.map((row) => row.total_micro_usd));
   });
 });
 
 describe('task charges', () => {
   it('parses sessions and refuses malformed answers', () => {
     expect([{ session_id: 's1', ...totals }, { ...totals }, { session_id: 's2' }].map(sessionCharges)).toEqual([
-      { sessionId: 's1', tokensMicroUsd: 445_200, runtimeMicroUsd: 3000, tokens: 1_100_000, runtimeMs: 30_000 },
+      {
+        sessionId: 's1',
+        tokensMicroUsd: 445_200,
+        runtimeMicroUsd: 3000,
+        totalMicroUsd: 448_200,
+        tokens: 1_100_000,
+        runtimeMs: 30_000,
+      },
       null,
       null,
     ]);

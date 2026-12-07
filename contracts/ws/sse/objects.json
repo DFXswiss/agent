@@ -77,6 +77,10 @@
               "type": "null"
             }
           ]
+        },
+        "task_usage": {
+          "description": "the task totals of the chat's usage strip after a `usage` outbox item (computed by the hub once per item) and in the frame of a newly created main session (whose context share is not known yet); absent in frames of other state changes",
+          "$ref": "../../api/objects.json#/$defs/task_usage"
         }
       },
       "required": [

@@ -118,7 +118,7 @@ def _revoke(account: Account, org: str, invite: str) -> None:
 
 
 def close_settled_invites(account: Account, org: str, subject: str) -> list[str]:
-    """Revokes the open user invitations the hub names `subject` as registered with, once it is a member."""
+    """Revokes the user invitations the hub lists as `settled` by `subject` (its registered account, a member now)."""
     log = account.org_log(org)
     settled = [
         str(row["invite_id"])
