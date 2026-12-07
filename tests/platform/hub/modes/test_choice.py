@@ -43,7 +43,7 @@ def _rows(*, record: bool = True, author: uuid.UUID = AGENT, session: bool = Tru
             "SELECT session_id FROM hub.agent": (SESSION if session else None,),
             "SELECT task_id FROM hub.session": (ORIGIN,),
             "SELECT chosen_by FROM hub.task_mode": (CHOOSER,) if record else None,
-            "SELECT author_id FROM hub.event": (author,),
+            "SELECT e.author_id FROM hub.event": (author,),
         }
     )
 

@@ -26,10 +26,11 @@ Per event, in order (the first failing check gives the code, 03-api.md section 1
    binding of its run to the author device and task (`ci_run_binding`, ADR-691; `author_not_writer`). A person
    of the support roster of the verified platform log (ADR-096) may author the support kinds of a workgroup released
    with `write`; its event is stored with author kind `user` and audited as `support.write`;
-7. a task-bound kind (`TASK_KINDS`: `prompt`, `task.meta`, `task.agent_name`) names a task of the event's workgroup:
-   the stored task's workgroup, or for a task the caller creates in the same transaction (`created_tasks`) the
-   workgroup it creates it in, is the header's `scope_id`, and no stored event of another scope names a task that is
-   not stored yet (`400 header_invalid` otherwise); such a creation holds `TASK_CREATE_LOCK` of the task ID.
+7. a task-bound kind (`TASK_KINDS`: `prompt`, `task.meta`, `task.fields`, `task.agent_name`) names a task of the
+   event's workgroup: the stored task's workgroup, or for a task the caller creates in the same transaction
+   (`created_tasks`) the workgroup it creates it in, is the header's `scope_id`, and no stored event of another scope
+   names a task that is not stored yet (`400 header_invalid` otherwise); such a creation holds `TASK_CREATE_LOCK` of
+   the task ID.
 
 Then storage: the org rows of the call are held `FOR SHARE` in sorted order, the `scope_head` rows of its scopes
 are created if missing and locked in sorted order (no deadlock between two calls that touch the same scopes), E9 is
@@ -91,8 +92,8 @@ SESSION_KINDS = frozenset(rule.kind for rule in KIND_RULES if rule.right == DEVI
 TASK_KINDS = frozenset(
     rule.kind for rule in KIND_RULES if rule.header.get("task") == "set" and rule.header.get("session") == "empty"
 )
-"""The task-bound kinds of a workgroup without a session (`prompt`, `task.meta`, `task.agent_name`): their `task` names
-a task of the event's workgroup (module docstring, check 7)."""
+"""The task-bound kinds of a workgroup without a session (`prompt`, `task.meta`, `task.fields`, `task.agent_name`):
+their `task` names a task of the event's workgroup (module docstring, check 7)."""
 TASK_CREATE_LOCK = 742180202
 """The first key of the two-key advisory lock of check 7 for a task the call creates (the second is a hash of the task
 ID): two creations of one ID - a task and a refused `person.request` - see each other's committed rows."""
