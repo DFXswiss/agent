@@ -50,6 +50,7 @@ from agent_runner.cfpages import access, client, files
 from agent_runner.credentials import released
 from agent_runner.errors import RunnerError
 from agent_runner.operations.extensions import CheckFailed, OperationContext, OperationFailed
+from agent_runner.workvm import sync
 from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import NOT_ENABLED, SYNC_LIMIT, WorkVms
 from agent_runner.workvm.service import workvms_for
@@ -225,7 +226,7 @@ async def _pack(ctx: OperationContext, workvms: WorkVms, scratch: Path, name: st
     except WorkVmError as error:
         if error.code == "workvm_not_running":
             raise OperationFailed("workvm_unavailable", message=NO_VM) from None
-        if error.name == "too_large":
+        if error.code == sync.TOO_LARGE:
             mib = SYNC_LIMIT // (1024 * 1024)
             raise OperationFailed("params_invalid", message=TOO_LARGE.format(path=path, mib=mib)) from None
         raise OperationFailed("not_found", message=NO_DIR.format(path=path)) from None

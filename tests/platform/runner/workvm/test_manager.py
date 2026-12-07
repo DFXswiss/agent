@@ -851,12 +851,12 @@ def test_pack_into_writes_the_pack_of_a_directory_for_an_operation(world: World,
                 errors.append((error.code, error.name))
         return errors
 
-    # a pack cut off at `SYNC_LIMIT` is named `too_large`, also when the helper then failed for the cut
+    # a pack cut off at `SYNC_LIMIT` is `workvm_sync_too_large` (as in `sync`), also when the helper failed for the cut
     assert world.run(body) == [
         ("workvm_not_running", None),
         ("workvm_sync_failed", None),
-        ("workvm_sync_failed", "too_large"),
-        ("workvm_sync_failed", "too_large"),
+        ("workvm_sync_too_large", "size_exceeded"),
+        ("workvm_sync_too_large", "size_exceeded"),
     ]
 
 

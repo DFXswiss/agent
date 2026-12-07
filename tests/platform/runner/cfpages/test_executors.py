@@ -585,7 +585,7 @@ def test_the_work_vm_and_its_files(store_dsn: str, monkeypatch: pytest.MonkeyPat
         nothing = await _fails(env, op_env, {**PARAMS, "dir": "deploy/missing"})
         assert (nothing.code, nothing.message) == ("not_found", executors.NO_DIR.format(path="deploy/missing"))
         # a pack cut off at the work VM's sync limit: the directory exists, its build output is too large
-        workvms.error, workvms.error_name = "workvm_sync_failed", "too_large"
+        workvms.error, workvms.error_name = "workvm_sync_too_large", "size_exceeded"
         large = await _fails(env, op_env)
         assert (large.code, large.message) == (
             "params_invalid",
