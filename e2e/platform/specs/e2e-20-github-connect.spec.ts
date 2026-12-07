@@ -122,18 +122,22 @@ test('@E2E-20 @R-9.1 @R-9.6 @R-P.5 @needs-vm GitHub connects through the device 
   expect(routes.slice(1, -1).every((route) => route === 'POST /login/oauth/access_token')).toBe(true);
   expect(routes.slice(-2)).toEqual(['POST /login/oauth/access_token', 'GET /user']);
 
-  // The credential: CK-encrypted at the hub (written by the device), cached verified on the device.
+  // The credential: CK-encrypted at the hub, written by the device, then released to Ada's workgroups by Ada in the
+  // settings (`connectGitHub` releases it, ADR-636: version 2, written as the user); cached verified on the device.
   const credentials = await orchestrator.hubQuery<CredentialRow>(
     `SELECT kind, version, epoch, octet_length(ct) AS ct_bytes FROM hub.credential WHERE owner_id = '${uuid(user)}'`,
   );
-  expect(credentials.map((row) => [row.kind, row.version, row.epoch])).toEqual([['github', 1, 1]]);
+  expect(credentials.map((row) => [row.kind, row.version, row.epoch])).toEqual([['github', 2, 1]]);
   expect(credentials[0]!.ct_bytes).toBeGreaterThan(0);
   expect(await hubTablesContaining(orchestrator, [LOGIN])).toEqual([]);
-  const [put] = await orchestrator.hubQuery<{ actor_kind: string; actor_id: string }>(
+  const puts = await orchestrator.hubQuery<{ actor_kind: string; actor_id: string }>(
     `SELECT actor_kind, actor_id FROM hub.audit WHERE action = 'credential.put' AND detail->>'kind' = 'github'
         AND target_id IN (SELECT id::text FROM hub.credential WHERE owner_id = '${uuid(user)}') ORDER BY seq`,
   );
-  expect(put).toEqual({ actor_kind: 'device', actor_id: device });
+  expect(puts).toEqual([
+    { actor_kind: 'device', actor_id: device },
+    { actor_kind: 'user', actor_id: user },
+  ]);
   const cached = () =>
     runnerStore<{ kind: string }>(
       orchestrator,

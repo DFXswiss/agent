@@ -48,7 +48,8 @@ registration runs in one transaction:
    refused `params_invalid` before by H4a when its `person_request` is missing or names nobody it may reach) and answers
    its ID (`request_task_id`). An accepted `subagent.request` creates the child session
    (`agent_hub.operations.children`; its `github_identity` is the registration's, else the parent session's, its
-   `triggered_by` the registration's, ADR-083 section 2, its `agent_profile` the snapshot of `child_profile`, ADR-094
+   `triggered_by` the registration's while it names an active member of the org, else nobody - `steps.on_behalf_of`,
+   ADR-083 section 2, ADR-636 -, its `agent_profile` the snapshot of `child_profile`, ADR-094
    section 1, named `analysis` on an analysis task, ADR-097 section 2) and answers its ID, and when the registration
    named a
    `child_profile` the child's effective profile (`child_profile`). A `subagent.request` naming
@@ -81,7 +82,7 @@ from agent_hub.events.store import StoredEvent, append_events
 from agent_hub.github import identities
 from agent_hub.operations import children, dedupe, limits
 from agent_hub.operations.children import Parent
-from agent_hub.operations.steps import OperationRef, add_transition, audit_step
+from agent_hub.operations.steps import OperationRef, add_transition, audit_step, on_behalf_of
 from agent_hub.operations.types import MAIN_ONLY, OPERATION_TYPES, PERSON_REQUEST, SUBAGENT_REQUEST, window
 from agent_hub.orgs import rights
 from agent_hub.outbox.base import moment
@@ -352,15 +353,6 @@ def _profile_allowed(connection: Connection, request: RegistrationRequest, task:
     return child is not None and profile_model.within(child, profile)
 
 
-def _person(connection: Connection, task: TaskRow, triggered_by: UUID | None) -> UUID | None:
-    """`on_behalf_of` of the registration's audit row: its `triggered_by` while that names an active member of the
-    task's org; otherwise nobody (ADR-095 section 4). Since ADR-636 that is no refusal: the person of the turn is named
-    for the audit only."""
-    if triggered_by is None or not identities.is_member(connection, task.org_id, triggered_by):
-        return None
-    return triggered_by
-
-
 def _refusal(
     connection: Connection,
     request: RegistrationRequest,
@@ -519,10 +511,11 @@ def register(
         error_code=error_code,
         duplicate_of=duplicate_of,
         local_check=request.local_check,
-        on_behalf_of=_person(connection, task, ref.triggered_by),
+        on_behalf_of=on_behalf_of(connection, task.org_id, ref.triggered_by),
     )
     outcome = Outcome({})
     child = None
+    person = on_behalf_of(connection, task.org_id, ref.triggered_by)
     if state == "accepted" and request.type == SUBAGENT_REQUEST:
         child = children.create_child(
             connection,
@@ -532,7 +525,7 @@ def register(
             now,
             effects=outcome.effects,
             github_identity=request.github_identity,
-            triggered_by=None if request.triggered_by is None else UUID(request.triggered_by),
+            triggered_by=person,
             agent_profile=None
             if request.child_profile is None
             else profiles.for_task(  # H2b resolved the name before it accepted
