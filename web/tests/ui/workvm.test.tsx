@@ -1,6 +1,7 @@
 // U-WEB-ui-workvm: the work VM runtime of the session header (`WorkvmRuntime`, sums over the session's and the task's
 // work VMs, ticking while one is created) and every branch of the chat items `workvm.run` and `workvm.state`, rendered
-// on their own, and the session's work VM panel (`WorkvmPanel`: none, starting with countdown, running, deleted, runs).
+// on their own, and the session's work VM panel (`WorkvmPanel`: none, starting with countdown, running, deleted; its
+// runs are the chat items since ADR-642).
 // The chat timeline with these items is covered by `chat.test.tsx`.
 import { act, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';

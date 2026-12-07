@@ -181,7 +181,8 @@ also opens that page of the chosen one.
   situation view shows who works on the entry now (handle, state, who triggered it, purpose) for the decision at
   hand; the tab "Sessions" is the task's list where a session is chosen and opened, with its tokens and cost.
 - An operation in the conversation and on the tab "Operations" (`CardBody`): the conversation shows each operation at
-  its time as an event of the session, the tab is the task's register of operations with its filters and drawer.
+  its time as an event of the session, the tab is the task's register of operations with its pages ("Load more") and
+  its detail drawer (transitions, parameters, result).
   Removing either would take a function from the conversation or the register. (The run line of a `test.run`
   operation is in the register only, row 9 of section 3.)
 - The operator's subscriptions (token files, KOR-50) in "Model access and quotas" and on the overview: the section

@@ -150,7 +150,7 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
     modules: ['src/ui/chat-items/operation/Card.tsx', 'src/ui/task-tabs/operations/OperationsTab.tsx'],
     reason:
       "an operation as an event of the conversation at its time, and in the task's register of operations with its " +
-      'filters and drawer',
+      'pages ("Load more") and its detail drawer',
   },
   // a row of "The organization's subscriptions" in "Model access and quotas"
   Subscription: {

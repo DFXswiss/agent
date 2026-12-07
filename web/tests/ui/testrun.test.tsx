@@ -438,7 +438,7 @@ describe('operation card of a test run', () => {
   });
 });
 
-describe('work VM panel with test runs', () => {
+describe('work VM panel of a session with test runs (its state; the runs are the chat items, ADR-642)', () => {
   async function panel(w: LogWorld) {
     w.t.client.on(`GET /v1/tasks/${TASK}/operations`, () => ({ operations: [], next_before: null }));
     mount(w.t, [{ path: '/s', element: <WorkvmPanel wg={w.t.wg} task={TASK} session={MAIN} /> }], '/s');
