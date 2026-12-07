@@ -35,6 +35,7 @@ AUDIT_ACTIONS = frozenset(
         "read.me.github_identities",
         "read.me.subscriptions",
         "read.me.subscriptions.usage",
+        "read.me.subscriptions.usage.hours",
         "read.me.subscriptions.history",
         "read.subscription",
         "read.device.subscription",

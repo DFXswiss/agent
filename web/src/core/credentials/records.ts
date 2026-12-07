@@ -8,7 +8,13 @@
 //   epoch first, with the hub's `created_at` of the wrap (the start of the epoch, used by the rotation job). An epoch
 //   only a former agent of the user wrapped (ADR-082 section 9.5) is taken for opening existing records alone
 //   (`opening`: listing them and the rotation that re-encrypts them under a new epoch the user creates), never for new
-//   records nor as the current epoch. Wraps that do not verify or open, or of a stranger, are skipped.
+//   records nor as the current epoch, and only when it is not above the newest own epoch: a former agent never
+//   introduces an epoch (`beyond`, ADR-082 section 9.15). Wraps that do not verify or open, or of a stranger, are
+//   skipped.
+// - `sealingKey`/`currentKey`: the newest of those own epochs, which new and re-sealed records go under; one only an
+//   agent of the user wrapped above the user's own newest epoch only while the log of every org of the user is
+//   verified and not blocked (`logsIncomplete`: a missing or blocked log may hold that agent's revocation), else
+//   `epoch_stale` and nothing is sealed (ADR-082 section 9.15).
 // - `sealRecord`: the record of a body (`crypto/credential.ts`): header `{v, alg, id, owner, kind, version, epoch,
 //   author, ts}` + fresh salt and nonce, encrypted under `CK_epoch`, signed by the author.
 // - `openRecord`: owner = the user, kind as asked, author the user, a device the verified logs entitle to the user's
@@ -20,6 +26,7 @@
 // - `deleteCredential`: `DELETE /v1/me/credentials/{kind}`; `404` counts as done.
 // - `loadCredentials`: the list (`GET /v1/me/credentials`) with every record opened and summarized, into the
 //   `credentials` slice.
+import { meOrgs } from '../account/session';
 import { uuid7 } from '../encoding/ids';
 import { bodyJson, parseJson } from '../encoding/json';
 import { formatTime, parseTime } from '../encoding/time';
@@ -37,6 +44,8 @@ import { isRecord } from '../registry';
 import { EMAIL_RE } from '../requests/bodies';
 import { type RequestsContext, RequestError } from '../requests/client';
 import { type CredentialEntry, setCredentials } from '../store/slices/credentials';
+import { logsIncomplete } from '../store/slices/orgs';
+import type { Store } from '../store/store';
 import { isTelegramBotBody } from './telegram-body';
 
 export type CredentialKind =
@@ -300,11 +309,17 @@ const createdAt = (value: unknown): number | null => {
 export interface OwnKeys {
   /** Self-wraps by the user or its active agent, newest epoch first: the epochs the browser builds on. */
   readonly keys: OwnKey[];
-  /** `keys` and the epochs only a former agent of the user wrapped: for opening existing records, never for new ones
-   *  and never as the start of the current epoch (ADR-082 section 9.5). */
+  /** `keys` and the epochs only a former agent of the user wrapped that are not above the newest of `keys`: for opening
+   *  existing records, never for new ones and never as the start of the current epoch (ADR-082 sections 9.5, 9.15). */
   readonly opening: OwnKey[];
+  /** The epochs only a former agent of the user wrapped above the newest of `keys`, newest first: they open nothing,
+   *  and the rotation deletes a record under one of them (ADR-082 section 9.15). */
+  readonly beyond: readonly number[];
   /** The newest epoch of any self-wrap the hub lists (also one this browser does not take; 0 without one). */
   readonly listed: number;
+  /** The newest epoch of `keys` the user itself wrapped (0 without one): an epoch above it only an active agent wrapped,
+   *  and whether that agent is active is a verdict only over the logs of every org of the user (ADR-082 section 9.15). */
+  readonly userEpoch: number;
 }
 
 /** The user's `CK` self-wraps that verify and open, by their wrapper (module comment). */
@@ -317,6 +332,7 @@ export async function listOwnKeys(context: RequestsContext, userId: string, iden
     .sort((a, b) => (b.epoch as number) - (a.epoch as number));
   const found = new Map<number, OwnKey>();
   const former = new Map<number, OwnKey>();
+  let userEpoch = 0;
   for (const wrap of own) {
     const epoch = wrap.epoch as number;
     if (found.has(epoch)) continue;
@@ -331,15 +347,18 @@ export async function listOwnKeys(context: RequestsContext, userId: string, iden
         createdAt: createdAt(wrap.created_at),
       };
       (trusted === null ? former : found).set(epoch, key);
+      if (wrap.wrapped_by === userId) userEpoch = Math.max(userEpoch, epoch);
     } catch {
       // a wrap that does not verify or open is skipped (another one of the epoch may)
     }
   }
   const keys = [...found.values()];
-  const opening = [...keys, ...[...former.values()].filter((key) => !found.has(key.epoch))].sort(
-    (a, b) => b.epoch - a.epoch,
-  );
-  return { keys, opening, listed: (own[0]?.epoch as number | undefined) ?? 0 };
+  // a former agent never introduces an epoch: one above the newest own epoch opens nothing (ADR-082 section 9.15)
+  const bound = keys[0]?.epoch ?? 0;
+  const formerOnly = [...former.values()].filter((key) => !found.has(key.epoch));
+  const opening = [...keys, ...formerOnly.filter((key) => key.epoch <= bound)].sort((a, b) => b.epoch - a.epoch);
+  const beyond = formerOnly.filter((key) => key.epoch > bound).map((key) => key.epoch);
+  return { keys, opening, beyond, listed: (own[0]?.epoch as number | undefined) ?? 0, userEpoch };
 }
 
 /** The user's own `CK`s the browser builds on, newest epoch first (`listOwnKeys`). */
@@ -347,9 +366,21 @@ export async function ownKeys(context: RequestsContext, userId: string, identity
   return (await listOwnKeys(context, userId, identity)).keys;
 }
 
-/** The newest own `CK`, or `epoch_stale` when none opens. */
+/** The own `CK` records are sealed under (module comment), or `epoch_stale`. */
+export function sealingKey(store: Store, owned: Pick<OwnKeys, 'keys' | 'userEpoch'>): OwnKey {
+  const latest = owned.keys[0] ?? refuse('epoch_stale');
+  if (latest.epoch > owned.userEpoch) {
+    // only an agent of the user wrapped it: whether that agent is still active is a verdict only over every log
+    const { me, orgs } = store.getState();
+    const ids = meOrgs(me.profile).map((item) => item.org_id);
+    if (logsIncomplete(orgs, ids)) refuse('epoch_stale');
+  }
+  return latest;
+}
+
+/** The own `CK` records are sealed under (`sealingKey`), or `epoch_stale` when none opens. */
 export async function currentKey(context: RequestsContext, userId: string, identity: Identity): Promise<OwnKey> {
-  return (await ownKeys(context, userId, identity))[0] ?? refuse('epoch_stale');
+  return sealingKey(context.store, await listOwnKeys(context, userId, identity));
 }
 
 // --- records ---

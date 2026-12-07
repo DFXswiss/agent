@@ -87,6 +87,8 @@ class FakeHub:
             "linked_by": None if session is not None else PERSON,
             "sealed": body if sealed else None,
             "created_at": AT,
+            "outcome": None,
+            "outcome_at": None,
             **row,
         }
         return target
@@ -210,6 +212,18 @@ def test_an_adopted_mark_vetoes_only_its_own_session(world: World) -> None:
             f"runner.ci pull_link_adopted wg_id={WG} epoch=2",
             f"runner.ci pull_found source=hub task_id={PR_TASK} session_id={PR_SESSION}",
         ]
+
+    _run(world, body, (ORG, WG))
+
+
+def test_a_link_with_an_outcome_still_names_its_creator(world: World) -> None:
+    """PR-LINKS: the hub's row carries what became of the pull request (`outcome`, `outcome_at`); the CI area reads
+    only the task, the session and the sealed body, so a merged pull request still names the session that created
+    it."""
+
+    async def body(pulls: HubPulls, hub: FakeHub, logs: list[str]) -> None:
+        hub.link(NEW_KEY, WG, 2, outcome="merged", outcome_at=AT)
+        assert await pulls.find(REPO, 7) == Owner(ORG, WG, PR_TASK, PR_SESSION)
 
     _run(world, body, (ORG, WG))
 

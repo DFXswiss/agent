@@ -96,7 +96,14 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "subscription_use": ("latest", "the current use per subscription"),
         "subscription_account": ("latest", "one row per subscription account"),
         "subscription_need": ("latest", "one row per subscription record while it needs something (SUB-NEED)"),
-        "hosted_orchestrator": ("latest", "one row per user: the task of the user's hosted orchestrator (ADR-320)"),
+        "hosted_orchestrator": (
+            "latest",
+            "one row per user: the task of the user's newest hosted orchestrator, for the previous hub code (ADR-320)",
+        ),
+        "hosted_orchestrator_task": (
+            "entity",
+            "one row per task of a hosted orchestrator (ADR-432 section 7), removed with its task (cascade)",
+        ),
         "usage_counter": ("latest", "one row per session: its usage totals"),
         "usage_model_counter": ("latest", "one row per session and model: its usage totals (ADR-477)"),
         "metric_total": ("latest", "one row per session and work VM: its folded CPU and memory totals (ADR-477)"),

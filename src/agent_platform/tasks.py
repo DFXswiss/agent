@@ -64,7 +64,8 @@ it (`agent_state` of the `attention` record of `GET /v1/tasks/{task}`: `working`
 `assigned`, `starting`, `failed`, `paused`, `closed`, `none`; null without a record), the record's next step
 (`next_action`), the step of a task waiting for a place to run (`waiting_action` of the row) and its `last_change` (the
 later of the last activity and the last state change). The tool computes none of them (contracts/changes/
-ATTENTION-STATE.md).
+ATTENTION-STATE.md). It also names the number of the task's linked pull requests and of those without an outcome as
+the row carries them (`pr_links`, `pr_open`; null from an older hub; contracts/changes/PR-LINKS.md).
 
 KOR-77 (ADR-107, E-41): the rows carry the ticket fields (`status`, `urgency`, `assignee_id`, `topic_id` and the
 topic's name; `task show` also the sealed `description`, `github_org`, `github_repo`), and `task list` filters by them
@@ -537,6 +538,8 @@ def task_show(account: Account, task: str, limit: int | None = None, before: int
         "last_change": last_change(row),
         "waiting": waiting_reason(row),
         "waiting_action": row.get("waiting_action"),
+        "pr_links": row.get("pr_links"),
+        "pr_open": row.get("pr_open"),
         "next": task_next(row),
         **mode_view(account, org, row),
         "title": titles[-1] if titles else None,

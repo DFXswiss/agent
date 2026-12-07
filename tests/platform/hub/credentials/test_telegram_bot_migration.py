@@ -1,4 +1,4 @@
-"""Migration `0088_telegram_bot` (ADR-706) on real PostgreSQL: it applies on the schema before it with data and on a
+"""Migration `0089_telegram_bot` (ADR-706) on real PostgreSQL: it applies on the schema before it with data and on a
 fresh database; the change notices know the kind `telegram_bot`, the device requests the kind `telegram.link`; a user
 holds one `telegram_bot` record (the primary index `credential_owner_primary`), and `hub.telegram_bot_use` holds one
 bot per user and one user per bot - a second user with the same `bot_id` is refused by the database - with the
@@ -20,7 +20,7 @@ from agent_hub.db.migrate import load_migrations, run_migrate
 from tests.platform.hub.conftest import HubDatabase
 
 MIGRATIONS = Path(migrate.__file__).with_name("migrations")
-STEM = "0088_telegram_bot"
+STEM = "0089_telegram_bot"
 ALICE = "0190f0f0-0000-7000-8000-0000000000a1"
 BOB = "0190f0f0-0000-7000-8000-0000000000b1"
 DEVICE = "0190f0f0-0000-7000-8000-0000000000d1"

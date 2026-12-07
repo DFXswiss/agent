@@ -1,50 +1,37 @@
-// The menu of a community message (14-community.md section 6): the author's own "Delete", a moderator's "Remove" and
-// "Mute author" (not for moderators, who cannot be muted), each confirmed in the sheet before it runs. Failures are
-// shown through the error catalog; a mute ends with a notice on the screen.
+// The menu of a community message (14-community.md section 6): exactly the actions the hub named for the reader on
+// this message (`actions`: the author's own "Delete", a moderator's "Remove" and "Mute author"), each confirmed in the
+// sheet before it runs; no menu without actions. Failures are shown through the error catalog; a mute ends with a
+// notice on the screen.
 import { useState } from 'react';
 import { type Community, codeOf } from '../../../core/community/engine';
-import type { CommunityMessage } from '../../../core/store/slices/community';
+import type { CommunityMessage, MessageAction } from '../../../core/store/slices/community';
 import { useI18n } from '../../i18n';
 import { Sheet } from '../../responsive/Sheet';
-
-type Action = 'delete' | 'remove' | 'mute';
-
-/** The actions the viewer has on a message. */
-export function actionsOf(message: CommunityMessage, own: boolean, moderator: boolean): Action[] {
-  if (message.removed) return [];
-  if (own) return ['delete'];
-  if (!moderator) return [];
-  return message.moderator ? ['remove'] : ['remove', 'mute'];
-}
 
 export function MessageActions({
   message,
   name,
-  own,
-  moderator,
   engine,
   onNotice,
 }: {
   readonly message: CommunityMessage;
   readonly name: string;
-  readonly own: boolean;
-  readonly moderator: boolean;
   readonly engine: Community;
   readonly onNotice: (text: string) => void;
 }) {
   const { t, error } = useI18n();
   const [open, setOpen] = useState(false);
-  const [chosen, setChosen] = useState<Action | null>(null);
+  const [chosen, setChosen] = useState<MessageAction | null>(null);
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState<string | null>(null);
-  const actions = actionsOf(message, own, moderator);
+  const { actions } = message;
   if (actions.length === 0) return null;
   const close = () => {
     setOpen(false);
     setChosen(null);
     setCode(null);
   };
-  const run = async (action: Action) => {
+  const run = async (action: MessageAction) => {
     setBusy(true);
     setCode(null);
     try {

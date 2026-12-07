@@ -15,8 +15,8 @@ Anyone may sign in with GitHub. Authorization is not the login; it is team membe
 
 ## Device pairing
 
-1. `POST /pair/prepare` with `{device_id, challenge, device_name}`.
-2. Open `/pair?challenge=...` in a browser, sign in, `POST /pair/confirm`. The body may include `as_login` for an agent owned by the signed-in person.
+1. `POST /pair/prepare` with `{device_id, challenge, device_name}` → `{challenge, pair_url, pair_code}`. A challenge that is already pending is refused with 409. The client shows `pair_code` to its user and never puts it into a URL.
+2. Open `/pair?challenge=...` in a browser, sign in, `POST /pair/confirm` with `{challenge, pair_code}`, where `pair_code` is the code the user entered (case, spaces and dashes are ignored). A missing code is 400, a code that does not match is 403 and leaves the challenge pending. The body may include `as_login` for an agent owned by the signed-in person.
 3. Client polls `GET /pair/wait?device_id&challenge` until `{status: "paired", token, login}`.
 
 The token is a device credential. It is not a GitHub token. Normally the hub binds `origin_device_id` to the signed-in GitHub login. An owner may select one of their configured agents on the pair page; the device and token are then bound to that agent. Unknown agents return 404 and non-owners return 403. The device row records the human confirmer as `confirmed_by`, including for normal pairing.
