@@ -133,6 +133,12 @@ exactly like `topic.profile`. The body is the full set:
   for it. The filter "Only not unique" (and `task list|overview --not-unique`) scans every task of the rows' topics in
   the organization's readable workgroups, as the check before a write does; without it, the table marks only loaded
   rows whose value another loaded row holds, so no scan runs without a user action. A deterministic tag at the hub was rejected (§ Alternatives).
+  **Scope of the check:** "unique within the topic" means unique among the tasks of the topic the writer can read. A
+  topic belongs to the organization, but a task of it in a workgroup the writer cannot read is invisible to the check
+  (the hub cannot compare sealed values), so a writer without access to that workgroup can write the same key, and an
+  import by such a writer can create a second task instead of updating the first. A key list such as `SEC-NNN` is
+  therefore kept in one workgroup (or written only by people who read every workgroup that uses the topic); the import
+  and the task page then see every holder.
 
 Web: the task page shows the fields of the task's topic with "Edit" per field; "Capture task" shows them once a topic
 is chosen; the topic's fields are defined in a dialog "Fields of this topic". Agent tool: `topic field list --org
@@ -223,7 +229,8 @@ The seven columns of the list above are the table with a topic "Security" whose 
 `Dringlichkeit`, person ("Zuständig"), status ("Status") and `Aktiv`, saved as a view with those display names. The
 status codes todo/inProgress/completed are shown as Offen/In Arbeit/Erledigt in German (the list's "in progress" is
 imported as `inProgress`); the repository cell shows `owner/name`, as the repository field holds it. A 30-character
-limit of a name is a convention of that list; the title allows 120.
+limit of a name is a convention of that list; the title allows 120, and `task import --title-max 30` reports every
+longer title as a warning in the dry run, so the migration keeps the convention visible.
 
 ### 5a. Grouping ("Group by")
 
@@ -347,7 +354,8 @@ repository today.
 - The hub learns links between task IDs and, for new tasks, the initial codes – nothing it could not already see in
   `task.fields`; every text stays sealed.
 - Sorting and filtering by a sealed column read pages in the client (bounded, with the count of searched tasks).
-- Unique text fields are checked by the clients; a race of two writers is shown, not prevented.
+- Unique text fields are checked by the clients; a race of two writers is shown, not prevented, and the check covers
+  only the workgroups the writer reads (§2), so a key list lives in one workgroup.
 - Private views are hidden from other members' lists, not encrypted against them.
 - Rollout: the hub first (kinds, migration, routes, audit fields), then the web client and the agent tool. Runners need
   nothing: they never receive the new kinds.
