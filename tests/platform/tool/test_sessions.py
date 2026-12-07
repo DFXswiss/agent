@@ -5,9 +5,12 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
+
+import pytest
 
 from agent_platform import sessions
+from agent_platform.errors import PlatformError
 from agent_runner.crypto.ids import uuid7
 
 from .conftest import Tool
@@ -182,6 +185,55 @@ def test_task_overview(tool: Tool, hub: HubFake, account: User) -> None:
     assert private_org(hub, account) == org
 
 
+def test_task_overview_counts_over_organizations_are_the_hubs(tool: Tool, hub: HubFake, account: User) -> None:
+    """HOME-TOTALS: without `--org` the tool lists every organization of the user, and the hub counts every membership
+    (`GET /v1/me/tasks/counts` without a filter, also beyond 100 organizations); the tool adds nothing up; one
+    organization keeps its own route; without an organization nothing is listed and nothing counted."""
+    org, wg, _device = assign_device(tool, hub, account)
+    new_task(tool, wg)
+    second = str(tool.run("org", "create", "--name", "Acme")[1]["org_id"])
+    counted = tool.run("task", "overview")[1]
+    assert sorted(counted["organizations"]) == sorted([org, second])
+    assert counted["counts"]["total"] == 1
+    assert counted["counts"]["by_overview"] == {"working": 0, "waiting": 0, "no_agent": 0}
+    asked = [request for request in hub.requests if request.path.endswith("/tasks/counts")]
+    assert (asked[-1].path, asked[-1].lists) == ("/v1/me/tasks/counts", {})
+    # more than 100 organizations: still one request without a list of organizations
+    more = [
+        hub.create_org(account, private=False, name=f"org-{index}", display_name=f"Org {index}") for index in range(101)
+    ]
+    hidden = uuid7()
+    row = hub.tasks[next(iter(hub.tasks))]["task"]
+    hub.tasks[hidden] = {"task": {**row, "task_id": hidden, "wg_id": hub.orgs[more[-1]].log.state.default_wg}}
+    many = tool.run("task", "overview")[1]
+    assert (len(many["organizations"]), many["counts"]["total"]) == (103, 2)
+    asked = [request for request in hub.requests if request.path.endswith("/tasks/counts")]
+    assert (asked[-1].path, asked[-1].lists) == ("/v1/me/tasks/counts", {})
+    hub.hooks[("GET", "/v1/me/tasks/counts")] = lambda body, request: (
+        200,
+        {**hub.r_me_task_counts(request, body)[1], "by_overview": {"working": 1}, "total": 7},
+    )
+    assert tool.run("task", "overview", "--status", "todo")[1]["counts"]["total"] == 7
+    assert tool.run("task", "overview")[1]["counts"]["by_overview"] == {"working": 1, "waiting": 0, "no_agent": 0}
+    hub.hooks[("GET", "/v1/me/tasks/counts")] = lambda body, request: (200, {"total": 1})
+    assert tool.run("task", "overview")[1]["reason"] == "response_invalid"
+    del hub.hooks[("GET", "/v1/me/tasks/counts")]
+    assert tool.run("task", "overview", "--org", org)[1]["counts"]["total"] == 1
+    assert [request.path for request in hub.requests if request.path.endswith("/tasks/counts")][-1] == (
+        f"/v1/orgs/{org}/tasks/counts"
+    )
+    # without an organization nothing is listed and nothing counted, and the hub is not asked
+    before = len([request for request in hub.requests if request.path.endswith("/tasks/counts")])
+    hub.hooks[("GET", "/v1/me")] = lambda body, request: (200, {**hub.r_me(request, body)[1], "orgs": []})
+    alone = tool.run("task", "overview")[1]
+    assert (alone["organizations"], alone["tasks"], alone["counts"]["total"]) == ([], [], 0)
+    assert alone["counts"]["by_status"] == {"todo": 0, "inProgress": 0, "completed": 0}
+    assert len([request for request in hub.requests if request.path.endswith("/tasks/counts")]) == before
+    for query in (sessions.Dashboard(state="asleep"), sessions.Dashboard(order="loudest")):
+        with pytest.raises(PlatformError, match="invalid_argument"):
+            sessions.task_overview(cast(Any, None), query)
+
+
 def test_search_text() -> None:
     assert sessions.search_text("  ÄBC ") == "äbc"
 
@@ -193,3 +245,72 @@ def test_read_only_members_cannot_close_or_control(tool: Tool, hub: HubFake, acc
     assert other.run("task", "close", "--task", task)[1]["hub_error"] == "forbidden"
     assert other.run("session", "stop", "--session", session)[1]["hub_error"] == "forbidden"
     assert other.run("session", "show", "--session", session)[1]["session"]["state"] == "working"
+
+
+class _Counted:
+    """An account whose hub answers every counts request and records its target; `orgs` are the user's."""
+
+    def __init__(self, orgs: list[str]) -> None:
+        self.orgs = orgs
+        self.asked: list[str] = []
+
+    def me(self) -> dict[str, Any]:
+        return {"orgs": [{"org_id": org} for org in self.orgs]}
+
+    def call(self, method: str, path: str, body: object = None) -> dict[str, Any]:
+        self.asked.append(path)
+        return {"by_status": {}, "by_urgency": {}, "total": 3}
+
+
+def _total(found: dict[str, Any] | None) -> int:
+    assert found is not None
+    return int(found["total"])
+
+
+def test_the_counts_name_what_is_listed_as_the_web_client_does() -> None:
+    """Rule E-58: several listed organizations leave out the user's others (`exclude_org`), chosen workgroups are named
+    (`wg`; one of one organization by its route), more than 100 organizations left out name the listed workgroups
+    instead (also a single one, across), counters no request can name are pending (None) as the web client's, and no
+    listed workgroup counts none without a request."""
+    query = sessions.Dashboard()
+    two = [("a", ["w1"]), ("b", ["w2"])]
+    hub = _Counted(["a", "b", "c"])
+    assert _total(sessions._counts(cast(Any, hub), two, query)) == 3
+    assert _total(sessions._counts(cast(Any, hub), two, query, ["w1", "w2"])) == 3
+    assert _total(sessions._counts(cast(Any, hub), [("a", ["w1", "w3"])], query, ["w1"])) == 3
+    assert _total(sessions._counts(cast(Any, hub), [("a", ["w1"])], sessions.Dashboard(state="idle"))) == 3
+    assert hub.asked == [
+        "/v1/me/tasks/counts?exclude_org=c",
+        "/v1/me/tasks/counts?wg=w1&wg=w2",
+        "/v1/orgs/a/tasks/counts?wg=w1",
+        "/v1/orgs/a/tasks/counts?state=idle",
+    ]
+    crowded = _Counted(["a", "b", *(f"x{index}" for index in range(sessions.EXCLUDED_MAX + 1))])
+    sessions._counts(cast(Any, crowded), two, query)
+    sessions._counts(cast(Any, crowded), [("a", []), ("b", ["wb"])], query)
+    assert crowded.asked == ["/v1/me/tasks/counts?wg=w1&wg=w2", "/v1/me/tasks/counts?wg=wb"]
+    wide = [("a", [f"w{index}" for index in range(sessions.WG_MAX)]), ("b", ["z"])]
+    assert sessions._counts(cast(Any, crowded), wide, query) is None
+    assert sessions._counts(cast(Any, crowded), [("a", []), ("b", [])], query) is None
+    assert sessions._counts(cast(Any, hub), [("a", []), ("b", [])], query) == sessions._counts(
+        cast(Any, hub), [], query
+    )
+    assert _total(sessions._counts(cast(Any, hub), [], query)) == 0
+    assert len(crowded.asked) == 2
+
+
+def test_the_counts_of_a_saved_view_are_its_organizations_and_workgroups(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`task view apply` counts what the web client counts for the view: its listed organizations (all when none of
+    them is listed) and of them its workgroups (all when none of them is there)."""
+    places = [("a", ["w1", "w2"]), ("b", ["w3"]), ("c", ["w4"])]
+    monkeypatch.setattr(sessions, "_places", lambda _account, _query: places)
+    hub = _Counted(["a", "b", "c"])
+    for orgs, wgs in ((["a", "b"], []), (["b"], []), (["a", "b"], ["w1", "w3"]), ([], ["w2"]), (["z"], ["nope"])):
+        sessions.view_counts(cast(Any, hub), sessions.Dashboard(), orgs, wgs)
+    assert hub.asked == [
+        "/v1/me/tasks/counts?exclude_org=c",
+        "/v1/orgs/b/tasks/counts",
+        "/v1/me/tasks/counts?wg=w1&wg=w3",
+        "/v1/orgs/a/tasks/counts?wg=w2",
+        "/v1/me/tasks/counts",
+    ]

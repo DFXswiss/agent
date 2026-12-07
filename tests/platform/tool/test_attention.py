@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 from pathlib import Path
 from typing import Any
@@ -16,9 +17,10 @@ from agent_runner.crypto.encoding import body_json
 from agent_runner.crypto.event import new_header, seal_event
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.state import WG
+from tests.platform.contracts.harness import CONTRACTS
 
 from .conftest import Tool
-from .hubfake import HubFake, User, now_ms_text
+from .hubfake import HubFake, Request, User, now_ms_text
 from .test_tasks import default_wg
 
 QUESTION = "Which database should the service use?\n- PostgreSQL\n- SQLite"
@@ -273,11 +275,12 @@ def test_status_overview_counts_every_open_task_once_and_lists_exactly_them(
     code, document = tool.run("status", "--overview")
     assert code == 0, document
     assert document["overview"] == {"working": 2, "waiting": 2, "no_agent": 3}
+    # the tiles and every open task as the hub counted them (HOME-TOTALS)
+    situations = {**dict.fromkeys(attention.SITUATIONS, 0), "answer": 2, "stuck": 1, "result": 2, "working": 2}
+    assert (document["situations"], document["open_total"]) == (situations, 7)
     (org,) = document["orgs"]
     assert (org["org_id"], org["working"], org["waiting"], org["no_agent"]) == (world.org, 2, 2, 3)
-    # the situations of the same tasks (HOT-53): the two asking ones wait for an answer, the failed one is stuck
-    situations = {"answer": 2, "person": 0, "merge": 0, "decision": 0, "stuck": 1, "paused": 0, "result": 2}
-    assert document["situations"] == org["situations"] == {**situations, "todo": 0, "working": 2}
+    assert (org["situations"], org["open_total"]) == (situations, 7)
     assert tool.run("status", "--overview", "--org", world.org)[1] == document
     # the same numbers and name as the situation view of the same org
     (situation,) = tool.run("status", "--attention")[1]["attention"]
@@ -308,23 +311,55 @@ def test_status_overview_is_the_same_through_mcp(world: World, hub: HubFake, too
     assert "status" in [hit["command"] for hit in found["results"]]
 
 
+def _answer(answer: dict[str, Any], body: Any, request: Request) -> tuple[int, Any]:
+    return 200, answer
+
+
+def test_status_overview_prints_the_shared_fixture(world: World, hub: HubFake, tool: Tool) -> None:
+    """The committed answer behind the web client's Vitest test and the hub's test (HOME-TOTALS): the tool prints the
+    hub's sums and each org's numbers as they are, one value for the same data everywhere."""
+    second = str(tool.run("org", "create", "--name", "Acme")[1]["org_id"])
+    shared = json.loads((CONTRACTS / "fixtures/api/me-attention-summary.response/valid/two-orgs.json").read_text())
+    ids = [second, world.org]
+    for entry, found in zip(shared["orgs"], ids, strict=True):
+        entry["org_id"] = found
+    hub.hooks[("GET", "/v1/me/attention/summary")] = lambda body, request: (200, shared)
+    document = tool.run("status", "--overview")[1]
+    total = shared["total"]
+    assert document["overview"] == {"working": 1, "waiting": 2, "no_agent": 2}
+    assert document["situations"] == {name: total[f"open_{name}"] for name in attention.SITUATIONS}
+    assert document["open_total"] == total["open_total"] == 5
+    assert [(org["org_id"], org["open_total"], org["situations"]["stuck"]) for org in document["orgs"]] == [
+        (second, 3, 0),
+        (world.org, 2, 1),
+    ]
+
+
 def test_status_overview_of_an_older_hub_and_bad_arguments(world: World, hub: HubFake, tool: Tool) -> None:
     _overview_world(world, hub)
     summary = ("GET", f"/v1/orgs/{world.org}/attention/summary")
     older = {"needs_decision": 2, "needs_decision_mine": 2, "blocked": 1, "working": 2, "done_since": 3}
     hub.hooks[summary] = lambda body, request: (200, older)
-    assert tool.run("status", "--overview")[1]["reason"] == "response_invalid"
     (org,) = tool.run("status", "--attention")[1]["attention"]
     assert org["overview"] is None
-    hub.hooks[summary] = lambda body, request: (200, {**older, "open_working": 1, "open_waiting": "2"})
     assert tool.run("status", "--overview", "--org", world.org)[1]["reason"] == "response_invalid"
-    # a hub with the overview but before the situations: the numbers without them
-    overview_only = {**older, "open_working": 1, "open_waiting": 2, "open_no_agent": 0}
-    hub.hooks[summary] = lambda body, request: (200, overview_only)
-    document = tool.run("status", "--overview")[1]
-    assert (document["overview"], "situations" in document) == ({"working": 1, "waiting": 2, "no_agent": 0}, False)
-    assert "situations" not in document["orgs"][0]
+    current = hub.r_attention_summary(Request("GET", "", {}, world.account.id, None, b""), None, world.org)[1]
+    no_total = {key: value for key, value in current.items() if key != "open_total"}
+    hub.hooks[summary] = lambda body, request: (200, no_total)
+    assert tool.run("status", "--overview", "--org", world.org)[1]["reason"] == "response_invalid"
     del hub.hooks[summary]
+    across = ("GET", "/v1/me/attention/summary")
+    entry = {"org_id": world.org, "summary": current}
+    for answer in (
+        {"total": older, "orgs": [entry]},  # a hub of before HOME-TOTALS has no open_total
+        {"total": current, "orgs": None},
+        {"total": current, "orgs": ["x"]},
+        {"total": current, "orgs": [{**entry, "org_id": "x"}]},
+        {"total": current, "orgs": [{**entry, "summary": older}]},
+    ):
+        hub.hooks[across] = functools.partial(_answer, answer)
+        assert tool.run("status", "--overview")[1]["reason"] == "response_invalid", answer
+    del hub.hooks[across]
     assert tool.run("status", "--overview", "--org", uuid7())[1]["error"] == "no_org"
     assert tool.run("status", "--overview", "--org", "x")[1]["error"] == "invalid_argument"
     assert tool.run("status", "--overview", "--attention")[1]["error"] == "invalid_argument"

@@ -107,6 +107,7 @@ def test_a_member_never_sees_a_workgroup_it_cannot_read(situation: Situation) ->
         "open_paused": 0,
         "open_result": 0,
         "open_todo": 0,
+        "open_total": 1,
     }
     assert _get(scene.writer, situation.desk.org, "/summary").json()["needs_decision"] == 1
     assert _get(scene.writer, situation.desk.org, "/summary").json()["open_waiting"] == 1
@@ -164,6 +165,7 @@ def test_the_overview_counts_every_open_task_once_and_lists_it(situation: Situat
     assert summary["open_working"] == summary["working"]
     assert summary["open_waiting"] == summary["needs_decision"]
     assert summary["open_no_agent"] == summary["blocked"] + 1
+    assert summary["open_total"] == 8  # every open task once: the sum of the situations (HOME-TOTALS)
     assert _all(situation, scene.reader, overview="working", limit="1") == [running[1], running[0], running[2]]
     assert _all(situation, scene.reader, overview="waiting", limit="2") == [waiting[1], waiting[0], waiting[2]]
     assert _all(situation, scene.reader, overview="no_agent", limit="1") == failed + idle

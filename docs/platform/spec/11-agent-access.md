@@ -39,7 +39,7 @@ set from `confirmed` on), `claim_misses integer`, `source text null` (the anonym
 row, IPv6 by /64; cleared at the confirmation), `created_at`, `expires_at` (created + 600 s; the claim deadline),
 `confirmed_at`, `claimed_at`, `last_used_at`, `revoked_at`, `replaces uuid null` (the agent this one revoked at its
 confirmation; written only before ADR-432). Revocation clears `bundle_ct`. Any number of rows per user may be
-`confirmed` or `active`: migration `0085_agents_alongside.sql` drops the unique index `agent_one_per_user` and makes the
+`confirmed` or `active`: migration `0087_agents_alongside.sql` drops the unique index `agent_one_per_user` and makes the
 index `agent_user_gen` on `(user_id, gen)` unique (ADR-432).
 `hub.ceremony.pairing_id uuid null` and `hub.browser_session.pairing_id uuid null` (the login ceremony that confirms
 a pairing, §5). `hub.audit.agent_id uuid null` (§7). Unclaimed rows (`open`, `confirmed`) are deleted one hour after
@@ -446,7 +446,8 @@ Notification (hub, `agents/notify.py`): every account-changing action of an agen
 replaced, identity-bundle slot replaced, agent revoked, role or access changed or member removed, credential
 written or deleted, admin or platform invitation created, device request sent – and every finished recovery creates
 a notification `agent.account_change` (`org_id` null, `ref` = `<action>:<acting agent>:<target>`) for the user, and so
-does the confirmation of a remote pairing by a browser session (`agent_paired_remote::<new agent>`, ADR-067); the
+does the confirmation of a remote pairing by a browser session (`agent_paired_remote::<new agent>`, ADR-067) and a
+further passkey added by a browser session (`passkey_added::<passkey>`, `04-crypto.md` §5.6); the
 list returns these rows only to clients that ask with `?account=1` (old web clients never see the new kind). Account
 audit: `GET /v1/me/audit` lists the user's account-level audit rows (agent pairing, claim, revocation, passkeys,
 recovery) with `agent_id`; the settings show it as "Security activity".
@@ -724,7 +725,7 @@ working (the rows are ordinary active agents), only the move and the self-replac
 hub verifies the audit chain with rows of the new action `agent.register` unchanged (verification recomputes hashes and
 checks no action list); only its audit filter does not offer the action.
 
-Migration `0085_agents_alongside.sql` (ADR-432) drops the unique index `agent_one_per_user` and makes the index
+Migration `0087_agents_alongside.sql` (ADR-432) drops the unique index `agent_one_per_user` and makes the index
 `agent_user_gen` on `(user_id, gen)` unique (the log rules and the certificates name an agent by its generation); no row
 is rewritten, so existing agents, logs and records stay valid. Rollout: hub and web of one release, then the runners
 (they announce `log.agents_alongside`) and the agent tools: an agent tool of an earlier release refuses a log that holds
