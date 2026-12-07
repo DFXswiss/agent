@@ -466,7 +466,7 @@ def test_a_malformed_answer_re_runs_nothing(change: Callable[[GitHub], None], me
     [
         {"state": "open", "head": {"sha": "not-a-sha", "repo": {"full_name": REPO}}},
         {"state": "open", "head": {"sha": HEAD, "repo": {"full_name": None}}},
-        {"state": "open", "head": {"sha": HEAD, "repo": None}},
+        {"state": "open", "head": {"sha": HEAD, "repo": "o/r"}},
         {"state": "open", "head": None},
     ],
 )
@@ -475,6 +475,14 @@ def test_an_unreadable_pull_request_head_re_runs_nothing(pull: dict[str, Any]) -
     github.set(f"/repos/{REPO}/pulls/{NUMBER}", 200, pull)
     with pytest.raises(hold.HoldError):
         hold.release_pull(github.api(), hold.CONFIG, repo=REPO, number=NUMBER)
+
+
+def test_a_pull_request_whose_fork_was_deleted_is_no_error() -> None:
+    """GitHub keeps such a pull request open with `head.repo` null; none of its runs can be matched or re-run."""
+    github = released([run(2, TEST)])
+    github.set(f"/repos/{REPO}/pulls/{NUMBER}", 200, {"state": "open", "head": {"sha": HEAD, "repo": None}})
+    assert hold.release_pull(github.api(), hold.CONFIG, repo=REPO, number=NUMBER) == []
+    assert github.posts == []
 
 
 def sweep_github(runs_failed: list[dict[str, Any]], runs_cancelled: list[dict[str, Any]]) -> GitHub:
@@ -922,10 +930,23 @@ def test_the_guard_lifecycle_refuses_a_held_head_and_accepts_the_released_one() 
     released head produce (`play`)."""
     lifecycle = json.loads((ROOT / ".github/pr-guard.json").read_text(encoding="utf-8"))["lifecycle"]
 
-    def state(review_1: str) -> list[str]:
+    def state(review_1: str, *, release_run: str | None = None) -> list[str]:
         github = GitHub()
         runs: list[dict[str, Any]] = []
         checks: list[dict[str, Any]] = []
+        if release_run is not None:
+            # a run of the release workflow on the default branch's tip, which is the head of the release pull request
+            runs.append(run(9, hold.CONFIG.release_workflow, conclusion=release_run) | {"check_suite_id": 900})
+            checks.append(
+                {
+                    "id": 999,
+                    "name": "release",
+                    "status": "completed",
+                    "conclusion": release_run,
+                    "check_suite": {"id": 900},
+                    "app": {"id": 15368},
+                }
+            )
         for index, path in enumerate(hold.CONFIG.workflows, start=1):
             results = play(path, event_name="pull_request", review_1=review_1)
             conclusion = "failure" if "failure" in results.values() else "success"
@@ -973,3 +994,8 @@ def test_the_guard_lifecycle_refuses_a_held_head_and_accepts_the_released_one() 
     for name in ("review 1", "static", "web", "combine"):
         assert f"CI check not green: {name} (failure)" in held
     assert state("success") == []
+    # the release workflow is ignored by the lifecycle like the guard itself: a failed or cancelled release run on the
+    # head of the release pull request never holds it
+    assert state("success", release_run="failure") == []
+    assert state("success", release_run="cancelled") == []
+    assert hold.CONFIG.release_workflow in lifecycle["ignored_workflows"]

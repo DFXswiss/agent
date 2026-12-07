@@ -70,7 +70,8 @@ Otherwise it fails with `waiting for the defect-free Review 1 comment of this he
 
 A completed GitHub job cannot be "pending" without a deployment environment (a repository setting) or a runner that
 waits; a held run therefore **fails**, the strictest state: the job `review 1` fails, the matrix jobs behind it are
-skipped, and every other job runs and fails at its first step, before it checks out or installs anything, so no check
+skipped, and every other job runs and fails at its first step (only `timing` starts its PostgreSQL service before its
+steps; no job checks out the pull request or installs anything before it fails), so no check
 that carries a job's own name is ever skipped:
 
 | Workflow | Deciding job | Held head | Other jobs |
@@ -130,6 +131,15 @@ repository's hourly token quota with the guard.
   (the release workflow's state, the pull request, its comments), the full guard check only when a comment of the
   author names this head with 0 defects.
 - The checks of a held head are red, not yellow (section 3).
+- A held push still takes runners, each for seconds instead of minutes: `test` 3 jobs (`review 1`, `timing` with its
+  PostgreSQL service, `pytest`), `platform-static` 1, `platform-web` 1, `platform-runner` 3 (`review 1`,
+  `guest-linux`, `combine`), and one `release` job when a held run completes; a released or unheld head starts the
+  about 20 jobs of section 8 of spec 07 as before.
+- Runs of `platform-review-hold.yml` carry the default branch's tip as their head, which is the head of the release
+  pull request; `.github/pr-guard.json` therefore lists the workflow in `lifecycle.ignored_workflows`, like the guard
+  itself, so a failed or cancelled release run never holds that pull request.
+- Two open pull requests with the same head share their runs; the release re-runs the newest run of that head, so the
+  other pull request may need a push.
 - A gate that fails for a read error after Review 1 also uses up an attempt; after the third attempt only a push or a
   person re-running the run helps. GitHub re-runs no run older than 30 days, so a held run whose Review 1 comes later
   needs a push.

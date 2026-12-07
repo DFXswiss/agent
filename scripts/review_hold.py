@@ -235,6 +235,8 @@ def release_pull(api: Any, config: HoldConfig, *, repo: str, number: int, dry_ru
     if pull.get("state") != "open":
         return []
     head = _object(pull.get("head"), "pull request head")
+    if head.get("repo") is None:
+        return []  # the fork of the head was deleted: no run of it can be re-run
     sha = head.get("sha")
     head_repo = _object(head.get("repo"), "pull request head repository").get("full_name")
     if not isinstance(sha, str) or _SHA_RE.fullmatch(sha) is None or not isinstance(head_repo, str):
