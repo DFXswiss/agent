@@ -1014,10 +1014,12 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   again, `created:false`). It starts only in its own slot (its disk is in that slot's Lima home; the host filter opens
   only that slot's port for it): it waits in the queue until that slot is free and its RAM fits; a ready pool entry in
   that slot gives the slot back. Before the queue it waits for the volume of the slot homes as a new start does (a
-  `workvm.request` up to 90 s, a tool call not; then `workvm_unavailable` with the volume's sentence and the VM stays
-  stopped), and no pool entry gives its slot back while the volume is away (13 §6.1). A VM that does not start is
-  deleted (`failed`) and the call obtains a new one - one whose instance Lima did not find only when a fresh look
-  finds the volume in place and its slot listed again lacks it, else it stays stopped (`deletion_held step=resume`); a
+  `workvm.request` up to 90 s, a tool call not) and the VM stays stopped: a `workvm.request` is answered
+  `workvm_unavailable` with the volume's sentence, a tool call the tool error `unavailable` with "The stopped work VM
+  could not start yet: " and that sentence; no pool entry gives its slot back while the volume is away (13 §6.1). A VM
+  that does not start is deleted (`failed`) and the call obtains a new one - one whose instance Lima did not find only
+  when a fresh look finds the volume in place and its slot listed again lacks it, else it stays stopped
+  (`deletion_held step=resume`, answered as above); a
   call whose stopped VM still waits when the queue time ends answers `unavailable` ("The stopped work VM could not
   start yet: …") and the VM stays stopped. A stopped VM is deleted after `WORKVM_KEEP_STOPPED_SECONDS` (`idle`), with
   its session or task (above), when the disk quota needs its space for a waiting request (the oldest first, `idle`),
