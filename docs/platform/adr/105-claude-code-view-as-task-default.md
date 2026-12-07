@@ -234,8 +234,8 @@ Given the link `/o/<org>/t/<task>` of a task, the owner landed on "Claude Code" 
 link zum task dann will ich den task, nicht claude code". Offered to hand out links with `?tab=details` instead: "nein,
 ich will dass es der default der plattform so macht".
 
-Decision (changes decision 1 as far as it sets the default, and [KONZEPT E-43](../KONZEPT.md#e-43) / [§6 Punkt
-6](../KONZEPT.md#k-6-b6), recorded there with the same words and date):
+Decision (changes decision 1 as far as it sets the default; recorded in [KONZEPT E-43](../KONZEPT.md#e-43) with the
+same words and date, which changes [§6 Punkt 6](../KONZEPT.md#k-6-b6) while part A keeps the client's wording):
 
 - **The task is the tab "Details".** Its specification calls it "the task itself as a ticket" ([06-web.md](../spec/06-web.md)
   section 5.2b), and the task lists already link it; no other view of the code or the [KONZEPT](../KONZEPT.md#e-43) is the task. It is the
