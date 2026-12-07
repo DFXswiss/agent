@@ -61,7 +61,10 @@ Decisions taken where `03-api.md` sections 4.7, 8.3, 9 and 12, `02-data-model.md
 
 ## Child sessions (`operations/children.py`)
 
-14. Created in the registration's transaction after the decision: same task, parent's device **and VM**, depth +1,
+14. Created in the registration's transaction after the decision: same task, parent's device **and VM** (later: the VM
+    by the rules of every session, ADR-075 addendum 9; and, ADR-631 section 7, behind the hub's
+    `AGENT_HUB_CAPACITY_MOVE`, another device with room when the parent's device is short of room, 05-runner.md §13),
+    depth +1,
     owner = task owner, state `requested`, `model_access`/`model_id` NULL (the runner reports them). Audit
     `session.requested` with the device as actor, hint `session.start`, `session` and `task` frames. The existing
     `sessions` section of `GET /v1/device/state` lists the child (it lists every session of the device), so no own

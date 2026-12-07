@@ -132,7 +132,9 @@ zero, so no fixed boundary splits the devices; two devices less than one VM apar
 neighbouring steps, never more than one apart. A platform device that joined an organization by itself is no candidate there while the organization has no
 platform access (section 1). Work, browser and test VMs of a session run on the session's device
 (13-work-vm.md), so they follow the same choice. The waiting reasons, refusals (level 4) and the device a person
-chose are unchanged.
+chose are unchanged. (Addendum 2026-12-05, ADR-631, behind the hub's `AGENT_HUB_CAPACITY_MOVE`: a test run or a CI
+check of a device short of room may run on a device with room; ADR-631 §8, 13-work-vm.md §12.2a, 16-ci-runners.md
+§18.1.)
 
 ### 5. Visible
 
