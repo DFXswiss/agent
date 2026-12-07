@@ -314,6 +314,17 @@ def test_a_session_a_person_stopped_is_not_started_again(checkpoints: Checkpoint
     assert desk.rows("SELECT conflict_key FROM hub.pr_link_notice") == [(NEWER,)]
 
 
+def test_a_full_page_of_sealed_notices_is_taken(checkpoints: Checkpoints) -> None:
+    """Defect 1 of review 1 round 6: a sealed notice is always 21883 characters, so a page of 100 items with notices is
+    about 2.2 MB - more than the default body limit of 1 MiB; the route takes the event batch limit."""
+    checkpoints_wg[0] = str(checkpoints.outbox.desk.wg)
+    sealed_text = "N" * 21883
+    items = [item(tag=f"{index:042d}A", notice=sealed_text) for index in range(100)]
+    status, body = report(checkpoints, *items)
+    assert status == 200, body
+    assert [entry["found"] for entry in body["items"]] == [False] * 100  # none of them is a link of the device
+
+
 def test_reports_the_hub_does_not_take_and_repeats(checkpoints: Checkpoints) -> None:
     """A workgroup the device does not serve is not found; a told conflict told again changes nothing and audits
     nothing; a workgroup without links lists none."""

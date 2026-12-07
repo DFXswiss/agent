@@ -251,7 +251,15 @@ def test_a_conflict_no_live_session_can_take_goes_sealed_to_the_hub(
         ]
         assert await watch.run_once(deliverer) == 1
         [(to, prompt, told, line)] = files.prompts
-        assert (to, prompt, told, line) == (started, watch.relayed_id(started, tag, conflict), text, keeper.LINE)
+        async with r.ok.env.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT base_sha, created_at FROM runner.branch_keeper WHERE session_id = %s", (started,)
+            )
+            found = await cur.fetchone()
+        assert found is not None
+        base_sha, created = found
+        own = keeper.prompt_id(keeper.Candidate(started, REPO, 1, ""), base_sha, created)  # the row's one prompt ID
+        assert (to, prompt, told, line) == (started, own, text, keeper.LINE)
         assert (hub.reports[-1]["told_session_id"], hub.reports[-1]["notice"]) == (None, None)  # handed, not taken
         await watch.run_once(deliverer)
         assert len(files.prompts) == 1  # the hub still relays it until it is told: never handed twice
@@ -480,6 +488,12 @@ def test_a_relayed_notice_is_handed_over_once_and_never_stale(
         await taken(r)
         await watch.run_once(deliverer)
         assert hub.reports[-1]["told_session_id"] == sid
+        # a new head with the same conflicting files: the session still counts as told (defect 3 of review 1 round 6)
+        advance(github, "feature", {"docs/b.md": "b\n"})
+        await watch.run_once(deliverer)
+        assert hub.reports[-1]["conflict_key"] != current
+        assert hub.reports[-1]["told_session_id"] == sid
+        assert [prompt[2] for prompt in files.prompts][1:] == ["Relayed."]
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 

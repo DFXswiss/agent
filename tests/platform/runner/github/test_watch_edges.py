@@ -38,6 +38,16 @@ KEY = "B" * 42 + "Q"
 TAG = "T" * 42 + "E"
 
 
+async def conflict_row(r: R10, sid: str, base_sha: str) -> None:
+    """The keeper row of a conflict of pull request #1 on `base_sha` (what the round writes before a relayed notice)."""
+    async with r.ok.env.pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO runner.branch_keeper (session_id, repo, number, base_sha, head_sha, outcome, conflicts)"
+            " VALUES (%s, %s, 1, %s, %s, 'conflict', '[]')",
+            (sid, REPO.lower(), base_sha, "d" * 40),
+        )
+
+
 def sealed_notice(link: watch.Link, *, conflict: str = KEY, text: str = "Fix it.", **changes: Any) -> dict[str, Any]:
     sealed = prnotice.seal_notice(
         link.key,
@@ -77,7 +87,7 @@ def test_a_notice_waits_while_the_session_cannot_take_it(
 
     async def body(r: R10) -> None:
         sid, deliverer = await checked_out(r)
-        prompt = watch.relayed_id(sid, TAG, KEY)
+        prompt = uuid7()
         await state(r, sid, "requested")
         assert await watch._hand(deliverer, sid, prompt, "Fix it.", None) is False  # not up yet
         await state(r, sid, "idle")
@@ -102,6 +112,9 @@ def test_a_notice_waits_while_the_session_cannot_take_it(
         await assign(r, hub, sid)
         [link] = (await watch.assignment(deliverer) or ([], []))[0]
         current = watch.Found(watch.CONFLICT, conflict_key=KEY, base_sha="c" * 40)
+        # the notice carries the prompt ID of the conflict's keeper row: none without that row
+        assert await watch.relayed(deliverer, link, sealed_notice(link), current) is False
+        await conflict_row(r, sid, current.base_sha)
         for notice, found in (
             (sealed_notice(link), watch.Found(watch.CLEAN)),
             (sealed_notice(link), watch.Found(watch.CONFLICT, conflict_key=KEY, told=True)),
@@ -160,9 +173,7 @@ def test_the_person_acted_for_is_checked_again(
         monkeypatch.setattr(acting, "still_acting", nobody)
         with pytest.raises(keeper.Skip, match="actor_gone"):
             await watch._link_round(deliverer, link)
-        assert await watch._hand(
-            deliverer, sid, watch.relayed_id(sid, TAG, KEY), "x", "01930005-0000-7000-8000-00000000000a"
-        )
+        assert await watch._hand(deliverer, sid, uuid7(), "x", "01930005-0000-7000-8000-00000000000a")
         assert acted == [None]  # the notice arrives, its turn acts for nobody
         async with r.ok.env.pool.connection() as conn:
             session = await records.get(conn, sid)
@@ -269,6 +280,41 @@ def test_a_notice_its_agent_never_took_goes_to_the_hub_when_the_session_ends(
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
+def test_a_notice_the_guest_withdrew_is_handed_again(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Defect 2 of review 1 round 6: a notice held for a working session that the guest withdrew (a pause suspended
+    the session) is never taken; once the session is idle or suspended and the notice stayed untaken for `REHAND_S`,
+    the conflict is untold again and handed once more - before that it waits."""
+    github = start_github(world=world())
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+    advance(github, "main", {APP: "x = 3\n"})
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await state(r, sid, "working")
+        await assign(r, hub, sid, state_name="working")
+        await watch.run_once(deliverer)
+        assert len(files.prompts) == 1
+        await state(r, sid, "idle")  # the turn ended without the notice: the guest withdrew it
+        await watch.run_once(deliverer)
+        await keeper.run_once(deliverer)
+        assert len(files.prompts) == 1  # within `REHAND_S` it may still come
+        async with r.ok.env.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE runner.branch_keeper SET notified_at = now() - make_interval(secs => %s)",
+                (watch.REHAND_S + 1,),
+            )
+        await watch.run_once(deliverer)
+        assert [row[2] for row in await rows(r)] == [False]  # untold again
+        await keeper.run_once(deliverer)  # an idle session with an acting person: the keeper hands it
+        assert [prompt[2] for prompt in files.prompts] == [files.prompts[0][2]] * 2
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
 def test_an_idle_session_on_a_protected_head_branch_is_told_by_the_watch(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -307,7 +353,7 @@ def test_a_prompt_of_a_person_comes_first_also_when_it_arrives_during_the_resume
 
     async def body(r: R10) -> None:
         sid, deliverer = await checked_out(r)
-        prompt = watch.relayed_id(sid, TAG, KEY)
+        prompt = uuid7()
         await state(r, sid, "suspended")
 
         async def resume_while_a_person_writes(session: Any) -> str:
@@ -383,6 +429,7 @@ def test_a_relayed_notice_acts_for_the_person_of_the_sessions_last_turn(
             link.key, wg_id=WG, epoch=1, tag=link.tag, task_id=TASK, actor=other, conflict=KEY, text="Fix it."
         )
         found = watch.Found(watch.CONFLICT, conflict_key=KEY, base_sha="c" * 40)
+        await conflict_row(r, sid, found.base_sha)
         assert await watch.relayed(deliverer, link, notice, found) is True
         assert acted == [person]
 
@@ -743,6 +790,18 @@ def test_a_report_without_a_hub_or_refused_by_it_is_dropped_and_logged(monkeypat
     monkeypatch.setattr(watch, "runtime", lambda _c: SimpleNamespace(client=refusing))
     assert asyncio.run(watch.report(deliverer, [item])) == []
     assert lines == ["runner.github watch report_failed error=HubRefusal"]
+    # a refused page never holds back the next ones (defect 1 of review 1 round 6)
+    pages: list[int] = []
+
+    async def first_refused(_method: str, _path: str, body: Any) -> Any:
+        pages.append(len(body["items"]))
+        if len(pages) == 1:
+            raise HubRefusal(413, "size_exceeded")
+        return {"items": [{"found": True}] * len(body["items"])}
+
+    monkeypatch.setattr(watch, "runtime", lambda _c: SimpleNamespace(client=SimpleNamespace(request=first_refused)))
+    answers = asyncio.run(watch.report(deliverer, [item] * (watch.PAGE + 3)))
+    assert (pages, len(answers)) == ([watch.PAGE, 3], 3)
 
 
 def test_notices_that_are_not_of_the_sealed_form_are_refused() -> None:

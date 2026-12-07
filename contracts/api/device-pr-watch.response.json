@@ -34,8 +34,7 @@
             "$ref": "../common.json#/$defs/uuid"
           },
           "session_state": {
-            "type": "string",
-            "pattern": "^[a-z_]{1,32}$"
+            "$ref": "../common.json#/$defs/session_state"
           },
           "state": {
             "anyOf": [

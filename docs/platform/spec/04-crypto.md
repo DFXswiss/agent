@@ -458,7 +458,10 @@ and relays a conflict notice to the device of a task's next session (`agent_runn
 
 A reader opens it with the row's workgroup, epoch, tag and task and compares the key with the row's `conflict_key`.
 Refused: another length or malformed b64u (`header_invalid`), a body that does not open (`decrypt_failed`), a padding
-or plaintext that is not exactly that body JSON (`header_invalid`). The hub can move a notice to no other link or
+or plaintext that is not exactly that body JSON (`header_invalid`). The format is runner-only, like the storage key
+of section 3: only devices derive both keys, the hub keeps them opaque and the web never reads them, so it has no
+reference in `agent_hub/crypto` and no shared vectors; its vectors are
+`tests/platform/runner/crypto/data/prnotice.json` (decisions/CRY-03.md). The hub can move a notice to no other link or
 task and cannot choose the person a session acts for.
 
 ### 4.12 Log of a test run or work VM job **(new, KOR-43)**

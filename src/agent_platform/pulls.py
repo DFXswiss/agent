@@ -22,11 +22,16 @@ fit the row shape is left out and counted (`unverified`).
   epoch (refused while its rotation is owed, `rotation_pending`) with `origin = user:<the user>`.
 - `pr unlink` deletes every link a person made (`DELETE .../{epoch}/{tag}`); a link the device registered is a fact of
   the task and stays (`kept`).
+- The state of a link is first the one the platform keeps (`watch`, ADR-608: what the device of the task's newest
+  main session last read), used while it is a settled state read at most `STORED_MAX_S` ago (`state_source:
+  platform`); a kept `checking`, an older or missing state, and every state with `--fresh` are read fresh through a
+  device (`state_source: device`). `pr show` reads a kept conflict fresh, because "Fix conflicts" needs the pull
+  request.
 - The fresh state comes from a device (`github.pull_status`, `pullstate`): one request at a time to a device that
   serves the workgroup (the task's device first, then online ones), at most `PULLS_MAX` pull requests per request.
   A pull request whose `mergeable` GitHub has not computed yet (`checking`) is asked once more after `RECHECK_S`
   seconds. `pr list` and `pr show` report a failed read as `status_error` (a failure code of the device request, or
-  `no_device`) instead of failing; `--no-status` skips the read.
+  `no_device`) instead of failing - a failed batch names only its own links; `--no-status` skips the read.
 - `pr fix-conflicts` sends the fixed platform instruction (`instruction`, version `INSTRUCTION_VERSION`; the same
   text as `web/src/core/pulls/instruction.ts`) as an ordinary prompt to the linked task (`tasks.task_prompt`), so the
   task's own session resolves the conflicts with a merge commit. It needs a conflict (`pullstate.fixable`;

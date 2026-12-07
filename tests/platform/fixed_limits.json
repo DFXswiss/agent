@@ -894,6 +894,9 @@
    "max_bytes": "size",
    "max_entries": "answer"
   },
+  "src/agent_runner/github/watch.py": {
+   "LOCAL_MAX": "page"
+  },
   "src/agent_runner/guestlink/client.py": {
    "DEFAULT_JOURNAL_LIMIT": "page",
    "JOURNAL_WAIT_MAX_S": "time"

@@ -281,7 +281,8 @@ async def get_pr_watch(context: Context, principal: ActiveDevice) -> dict[str, A
     return await _device_work(context, principal, watch.assigned, read=True)
 
 
-@router.post("/v1/device/pr-watch", auth="device", right="device:wg")
+# 100 items with a sealed notice of 21883 characters each are about 2.2 MB: the batch limit, not the default 1 MiB
+@router.post("/v1/device/pr-watch", auth="device", right="device:wg", max_body=EVENT_BATCH_BYTES)
 async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRequest) -> dict[str, Any]:
     now, effects, online = context.clock(), Effects(), context.config.device_online_seconds
     items = [

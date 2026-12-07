@@ -355,8 +355,10 @@ account's GitHub App may not write for lack of `workflows` names the path `.gith
 `0061_keeper_findings`, the migration note of a `findings` row whose notice reached the session (`findings`); since
 ADR-608 the central conflict watch (`github.watch`) writes `conflict` rows too, also for pull requests the device did
 not open (the links the hub assigns, and those the task continues with `github.merge_base`), and renews a `conflict`
-row of the same tip - or a told row of another outcome, `findings` kept - when a new head conflicts with other files
-(new head, paths and `created_at`, `notified_at` cleared); and the cause
+row of the same tip - or a told row of another outcome, or an untold one for a session the keeper does not tell,
+`findings` kept - when a new head conflicts with other files (new head, paths and `created_at`, `merge_sha` and
+`notified_at` cleared), and clears `notified_at` of a conflict row whose notice the session's agent will not take any
+more (the session ended, or the notice was withdrawn); and the cause
 `branch` of `platform_prompt` (also the answer of `github.moved_target`, ADR-497); ADR-497 (migration
 `0059_moved_target`): `moved_target` - per main session the last turn end checked for a moved target branch as its
 reason (the ID of its last assistant message), whether that check is final, the answers in a row, the pull requests

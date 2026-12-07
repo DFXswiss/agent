@@ -60,8 +60,10 @@ differently on the same tip was never told.
    (`_acting`). Every hand-over re-checks the person it acts for (`acting.still_acting` in `_hand`, as the keeper's
    `notify`): a person who no longer writes in the workgroup is acted for by nobody, the notice still arrives.
    A notice counts as told only once the session's agent took it (`_accepted`: its platform prompt is accepted); until
-   then it is handed over and never handed again. A session that ends before its agent took it loses the guest's hold
-   with it: the conflict is untold again and goes sealed to the hub like any other of an ended session.
+   then it is handed over and not handed again (one prompt ID per row, `keeper.prompt_id`, also for a relayed notice).
+   A notice the agent will not take any more (`_lost`) makes the conflict untold again: a session that ended (the
+   guest's hold went with it) gets it sealed for the hub like any conflict of an ended session, and an idle or
+   suspended one gets it handed again once it stayed untaken for `REHAND_S` (the guest withdrew it).
 5. **Report**: `POST /v1/device/pr-watch` with every link's state, its key and - when the session's agent took the
    row's notice and its head is the current one - the session told (`told_session_id`). A link the round could not
    read or this device could not open is reported `checking`: the hub keeps its stored state and its time and renews
@@ -96,7 +98,6 @@ from agent_runner.credentials import acting
 from agent_runner.crypto import context as crypto
 from agent_runner.crypto import prnotice
 from agent_runner.crypto.errors import CryptoError
-from agent_runner.crypto.ids import uuid7
 from agent_runner.errors import RunnerError
 from agent_runner.github import keeper, merge_base, ops, pulls, quota, snapshot
 from agent_runner.github.client import GitHubClient, GitHubError
@@ -441,18 +442,18 @@ ROW = (
 
 async def _row(
     env: SessionEnv, item: keeper.Candidate, base_sha: str
-) -> tuple[str, str, list[str], datetime, bool] | None:
+) -> tuple[str, str, list[str], datetime, datetime | None] | None:
     async with env.transaction() as conn:
         cur = await conn.execute(ROW, (*item.key(), base_sha))
         found = await cur.fetchone()
     if found is None:
         return None
-    return str(found[0]), str(found[1]), list(found[2]), found[3], found[4] is not None
+    return str(found[0]), str(found[1]), list(found[2]), found[3], found[4]  # the last: when it was told, or None
 
 
 async def _conflict_row(
     env: SessionEnv, client: GitHubClient, item: keeper.Candidate, base_sha: str, head_sha: str, *, keeper_tells: bool
-) -> tuple[str, str, list[str], datetime, bool] | None:
+) -> tuple[str, str, list[str], datetime, datetime | None] | None:
     """Step 3: the keeper row of the conflict on this base tip, written or renewed when the conflict is new; None when
     there is nothing to tell (a merge of the keeper in progress, or the merge finds no conflict yet). `keeper_tells`:
     the keeper's round hands this session its notices (an idle or suspended session of an assigned link)."""
@@ -463,7 +464,7 @@ async def _conflict_row(
         # this tip and head were acted on: a conflict row is the current one; any other outcome is the keeper's merge
         # finding no conflict, which GitHub has not caught up with yet
         return row if row[0] == keeper.CONFLICT else None
-    if keeper_tells and row is not None and row[0] != keeper.CONFLICT and not row[4]:
+    if keeper_tells and row is not None and row[0] != keeper.CONFLICT and row[4] is None:
         # a notice of the keeper on this tip (a merge note, findings, behind) was not handed over yet and the keeper's
         # round will hand it: it goes first, the watch renews the row only once it was told. A session the keeper does
         # not tell (working, ended, or a pull request it only continues) would never get it: the conflict replaces it,
@@ -487,7 +488,8 @@ async def _conflict_row(
             )
         else:
             await conn.execute(
-                # a told row of this tip: the new conflict replaces it; `findings` stays (`keeper.findings_told`)
+                # a told row of this tip, or an untold one of another outcome for a session the keeper does not tell:
+                # the new conflict replaces it (`merge_sha` cleared); `findings` stays (`keeper.findings_told`)
                 "UPDATE runner.branch_keeper SET head_sha = %s, outcome = %s, merge_sha = NULL, conflicts = %s,"
                 f" created_at = now(), notified_at = NULL WHERE {keeper.ROW_WHERE}",
                 (head_sha, keeper.CONFLICT, json.dumps(paths), *item.key(), base_sha),
@@ -542,28 +544,30 @@ async def _acting(env: SessionEnv, session_id: str, relay_actor: str | None) -> 
 
 
 ACCEPTED = (
-    "SELECT EXISTS (SELECT 1 FROM runner.platform_prompt WHERE session_id = %s AND prompt_id = ANY(%s)"
+    "SELECT EXISTS (SELECT 1 FROM runner.platform_prompt WHERE session_id = %s AND prompt_id = %s"
     " AND accepted_at IS NOT NULL)"
 )
+REHAND_S = 600
+"""How long a notice handed to an idle or suspended session may stay untaken before it is handed again (step 4): the
+guest withdraws a held prompt it could not deliver (a pause that suspended the session, a start that took too long) and
+never brings it back itself; an idle session takes a notice within seconds."""
 
 
-async def _accepted(
-    env: SessionEnv,
-    session_id: str,
-    item: keeper.Candidate,
-    *,
-    base_sha: str,
-    created: datetime,
-    tag: str,
-    found: Found,
-) -> bool:
-    """The session's agent took the notice of this row (`acting.prompt_accepted` marks the platform prompt): the
-    round's own (`keeper.prompt_id`, also the keeper's) or the one the hub relayed (`relayed_id`)."""
-    ids = [keeper.prompt_id(item, base_sha, created), relayed_id(session_id, tag, found.conflict_key or "")]
+async def _accepted(env: SessionEnv, session_id: str, prompt_id: str) -> bool:
+    """The session's agent took the notice of a row (`acting.prompt_accepted` marks its platform prompt): one prompt ID
+    per row, `keeper.prompt_id`, for the keeper's, the round's own and the relayed notice alike."""
     async with env.transaction() as conn:
-        cur = await conn.execute(ACCEPTED, (session_id, ids))
+        cur = await conn.execute(ACCEPTED, (session_id, prompt_id))
         row = await cur.fetchone()
     return bool(row and row[0])
+
+
+def _lost(session: LocalSession, notified_at: datetime) -> bool:
+    """A notice handed to the session that its agent will not take any more: the session ended (the guest's hold went
+    with it), or it is idle or suspended and the notice is older than `REHAND_S` (the guest withdrew it)."""
+    if session.state in ENDED:
+        return True
+    return session.state in keeper.ACTIVE and (datetime.now(UTC) - notified_at).total_seconds() > REHAND_S
 
 
 async def _deliver(
@@ -600,7 +604,7 @@ async def _deliver(
         found.conflict_key = None
         return
     _outcome, row_head, paths, created, notified = row
-    if not notified and link.told_key == found.conflict_key:
+    if notified is None and link.told_key == found.conflict_key:
         # a session of the task took this conflict already (its successor holds its context): the keeper must not
         # tell it again either
         async with env.transaction() as conn:
@@ -609,21 +613,24 @@ async def _deliver(
                 (*item.key(), base_sha),
             )
         return
-    if notified:
-        taken = await _accepted(env, session.id, item, base_sha=base_sha, created=created, tag=link.tag, found=found)
-        told = row_head == head["sha"] and taken
-        if told or session.state not in ENDED or link.told_key == found.conflict_key:
+    if notified is not None:
+        taken = await _accepted(env, session.id, keeper.prompt_id(item, base_sha, created))
+        if taken or not _lost(session, notified) or link.told_key == found.conflict_key:
             # told once the session's agent took the notice; until then it was only handed over (the guest holds it
             # for the next step of a turn, #498) and is not handed again
-            found.told, found.handed = told, not told
+            found.told = taken and row_head == head["sha"]
+            found.handed = not found.told
             return
-        # the session ended before its agent took the notice: the guest's hold went with it, so the conflict is untold
-        # again and goes sealed to the hub below, which starts the next session for it
+        # the agent will not take the notice any more (`_lost`): the conflict is untold again - handed once more to a
+        # live session (also by the keeper, whose memory of the candidate is dropped so its next round reads it), sealed
+        # below for the hub when the session ended, which starts the next session for it
         async with env.transaction() as conn:
             await conn.execute(
                 f"UPDATE runner.branch_keeper SET notified_at = NULL WHERE {keeper.ROW_WHERE}",
                 (*item.key(), base_sha),
             )
+        keeper.seen(env.context).pop(item.key(), None)
+        keeper.quiet_heads(env.context).pop(item.key(), None)
     if relay == found.conflict_key or not tells:
         # the notice the hub relays for this conflict is handed over (step 6), never a second one; an idle or suspended
         # session of an assigned link with an acting person is told by the keeper's round that follows (step 4)
@@ -741,7 +748,8 @@ def _item(link: Link, found: Found, session_id: str) -> dict[str, Any]:
 
 
 async def report(deliverer: Any, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Step 5: the items in pages of `PAGE`; the hub's answers (none for a page the hub did not take)."""
+    """Step 5: the items in pages of `PAGE`; the hub's answers (none for a page the hub did not take - the other pages
+    still go, so one refused page never holds back the links of the others)."""
     env: SessionEnv = deliverer.env
     sync = runtime(env.context)
     answers: list[dict[str, Any]] = []
@@ -752,16 +760,10 @@ async def report(deliverer: Any, items: list[dict[str, Any]]) -> list[dict[str, 
             answer = await sync.client.request("POST", TARGET, {"items": items[start : start + PAGE]})
         except (HubRefusal, HubTransportError) as failed:
             _line(env, f"report_failed error={type(failed).__name__}")
-            return answers
+            continue
         found = answer.get("items") if isinstance(answer, dict) else None
         answers += [item for item in (found if isinstance(found, list) else []) if isinstance(item, dict)]
     return answers
-
-
-def relayed_id(session_id: str, tag: str, conflict: str) -> str:
-    """The stable prompt ID of a relayed notice for one session and conflict."""
-    seed = hashlib.sha256(f"watch:{session_id}:{tag}:{conflict}".encode()).digest()
-    return uuid7(int.from_bytes(seed[:5], "big") & ((1 << 40) - 1), seed[10:20])
 
 
 def _opened(env: SessionEnv, link: Link, notice: dict[str, Any], found: Found) -> tuple[str | None, str, str] | None:
@@ -790,11 +792,17 @@ async def relayed(deliverer: Any, link: Link, notice: dict[str, Any], found: Fou
     opened = _opened(env, link, notice, found)
     if opened is None:
         return False
-    sealed_actor, conflict, text = opened
+    sealed_actor, _conflict, text = opened
     # the person of the session's last turn first, as every notice of the round (`_acting`): a person who wrote in the
     # task since the notice was sealed drives the session
     _actor_now, acts = await _acting(env, link.session_id, sealed_actor)
-    if not await _hand(deliverer, link.session_id, relayed_id(link.session_id, link.tag, conflict), text, acts):
+    # the prompt ID of the keeper row of this conflict, as the round's own notice: whether the agent took it stays
+    # readable when the head moves with the same files (`_accepted`)
+    item = keeper.Candidate(link.session_id, link.repo, link.number, found.fork)
+    row = await _row(env, item, found.base_sha)
+    if row is None or not await _hand(
+        deliverer, link.session_id, keeper.prompt_id(item, found.base_sha, row[3]), text, acts
+    ):
         return False
     async with env.transaction() as conn:
         await conn.execute(

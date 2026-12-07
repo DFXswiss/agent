@@ -79,9 +79,13 @@ head are the same conflict and are not told again). It is told:
 Every hand-over re-checks the person it acts for (`acting.still_acting`, as the keeper's notice); a person who no
 longer writes in the workgroup is acted for by nobody, and the notice still arrives. A notice counts as told - in the
 report and so in the hub's `told_key` and `told_at` - only once the session's agent took it (its platform prompt is
-accepted); until then it is handed over and never handed again. A session that ends before its agent took it (the
+accepted); until then it is handed over and not handed again. A session that ends before its agent took it (the
 guest's hold of a working session goes with it) leaves the conflict untold: it is sealed for the hub like any conflict
-of an ended session. A row of another outcome whose
+of an ended session. A notice still untaken ten minutes after it was handed to a session that is idle or suspended
+(the guest withdrew it, for example when a pause suspended the session) is handed again. Every notice of a row - the
+round's own, the keeper's and a relayed one - carries the row's prompt ID, so whether the agent took it stays
+readable when the head moves with the same files. The device reports in pages of 100 items (about 2.2 MB with sealed
+notices; the route takes the event batch limit of 4 MiB), and one refused page never holds back the others. A row of another outcome whose
 keeper notice was not handed over yet (a merge note, findings) is not overwritten while the keeper's round will hand it
 (an idle or suspended session): it goes first; a session the keeper never tells gets the conflict instead, and
 `github.merge_base` rebuilds what that notice was about. A merge that needs more file contents than the keeper reads
@@ -172,7 +176,9 @@ whose device takes the watch over at its next read. It is visible: the link's `w
 ## Consequences
 
 - Two hub tables (`pr_link_watch`, `pr_link_notice`, migration `0080_pr_watch`), two device routes, the read audit
-  `read.device.pr_watch`, the runner module `github.watch` and the crypto module `crypto.prnotice`.
+  `read.device.pr_watch`, the audit `pr.conflict {epoch, event}` on the task (`detected` for a new conflict, `told`
+  when a session was told, `started` when a session was started for a notice; a report that only confirms a known
+  state audits nothing), the runner module `github.watch` and the runner-only crypto module `crypto.prnotice`.
 - A failed task with a conflicting pull request gets a session started by the platform; that session's turn is the
   platform's (`platform_prompt`) and acts for the person of the last turn of its predecessor.
 - The GitHub cost is one conditional pull-request read and one ref read per assigned link and tick (both `304` while
