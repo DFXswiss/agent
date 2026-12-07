@@ -182,6 +182,15 @@ NO_VOLUME = (
     " a loop."
 )
 """The message when the volume of the slot homes stays away (`VOLUME_WAIT`): the real reason instead of `NOT_READY`."""
+NOT_RESUMED = (
+    "The instance of the stopped work VM was not found, but the runner could not confirm that it is gone, so the VM"
+    " could not be started yet and is kept stopped with its disk. Tell the user that this work VM is unavailable"
+    " right now, and request it again in a few minutes at the earliest; do not request it again in a loop."
+)
+"""The message when the start of a stopped VM found no instance and the hold is not the volume's (`NOT_THE_VOLUME`):
+the volume may be in place, so `NO_VOLUME` would name the wrong reason."""
+NOT_THE_VOLUME = frozenset({"instance_present", "relist_failed", "not_relisted"})
+"""The causes of `WorkVms.instance_held` that do not say the volume is away: answered with `NOT_RESUMED`."""
 UNAVAILABLE = {"boundary": NO_BOUNDARY, "volume": NO_VOLUME}
 """The message of `workvm_unavailable` per reason of `_availability` (else `NOT_READY`)."""
 VOLUME_WAIT = 90.0
@@ -840,11 +849,13 @@ class WorkVms:
         `reconcile.credit_pass`, and the browser's `Browsers.idle_pass`, `Browsers.sweep` and `Browsers.credit_pass`.
         The one exception is `guard_pass`: a boundary that no longer holds tears every VM down at once (spec 13
         section 6.4). Not passes, and not held: the teardowns of one VM that its own event decides (a release, a pause
-        or the end of its session, the end of its task, test run, login or CI job, a failed start or resize, a start
-        that makes room); the instance a deletion leaves on the volume meanwhile is deleted by the sweep as an orphan
-        once it is back. A start waits for the volume (`_ready_image`), and so does the resume of a stopped VM
-        (`_resume`, `_volume_back`): it gives no pool entry's slot back while the volume is away, and a start that
-        finds no instance deletes the VM only when it is gone (`_start_stopped`, `instance_gone`).
+        or the end of its session, the end of its task, test run, login or CI job, the failed start of a new VM, a
+        resize, a start that makes room); the instance a deletion leaves on the volume meanwhile is deleted by the
+        sweep as an orphan once it is back. A start waits for the volume (`_ready_image`) and gives no pool entry's
+        slot back while it is away (`_obtain`), and so does the resume of a stopped VM (`_resume`, `_volume_back`).
+        The failed start of a stopped VM is held as well, unlike that of a new VM: a start that finds no instance
+        deletes the VM only when it is gone (`instance_gone`), any other failed start only with the volume in place
+        (`_start_stopped`, `_resume_held`).
 
         This hold reads the cached answer (`Deps.volume_ok`): the round's `volume_pass` looked first in the round,
         before every other pass, and every deletion a pass decides because an instance or a job list is absent waits
@@ -928,11 +939,17 @@ class WorkVms:
         look (fail closed: a pass that did not name the slot in `evidence.slots` before its look), and the cause of
         `volume_left_since` when the volume went again during the second listings. Left: an unmount and a mount back
         by something else both between the beginning of the second listings and the fresh look after them."""
+        return await self.instance_held(step, vm, evidence) is None
+
+    async def instance_held(self, step: str, vm: WorkVm, evidence: Evidence) -> str | None:
+        """Why the deletion of `vm` is held (`instance_gone`, which logs it), None when its instance is gone: `volume`
+        when `volume_gone` holds it (that logs its own cause), else the logged cause - one of `NOT_THE_VOLUME`, or
+        that of `volume_left_since`."""
         subject = f"workvm_id={vm.id}"
         if not evidence.looked:
             evidence.slots.add(vm.slot)
         if await self.volume_gone(step, subject, evidence):
-            return False
+            return "volume"
         relisted = evidence.relisted or {}
         if evidence.relist_held is not None:
             cause = evidence.relist_held
@@ -943,9 +960,9 @@ class WorkVms:
         elif vm.lima_name in names:
             cause = "instance_present"
         else:
-            return True
+            return None
         self.deps.log(f"runner.workvm deletion_held step={step} {subject} cause={cause}")
-        return False
+        return cause
 
     async def _relist(self, evidence: Evidence) -> None:
         """The second listing of every slot of `evidence.slots`, each in a thread, outside any VM lock, right after the
@@ -1242,7 +1259,8 @@ class WorkVms:
         async def attempt() -> WorkVm | None:
             """A ready pool entry (`running`, standard size only), else a free slot with RAM and disk: the row
             `build(slot)` (`starting`). A ready pool entry gives its slot, RAM and disk back to a request that does not
-            fit otherwise, the oldest stopped VM its disk."""
+            fit otherwise - not while the volume of the slot homes is away: its deletion would count as done
+            (`volume_away`) -, the oldest stopped VM its disk."""
             while True:
                 pooled = await from_pool()
                 if pooled is not None:
@@ -1261,7 +1279,8 @@ class WorkVms:
                         # only a VM whose row exists; an implicit start names the earlier time of its call
                         self.requested.setdefault(inserted.id, requested)
                         return inserted
-                if await self._drop_one_pooled(free_mib=free, need_mib=memory_mib, disk_short=not disk):
+                away = await self.volume_away()  # no pool entry goes then: its deletion would count as done
+                if not away and await self._drop_one_pooled(free_mib=free, need_mib=memory_mib, disk_short=not disk):
                     continue
                 if not disk and await self._drop_one_stopped():
                     continue
@@ -2375,7 +2394,10 @@ class WorkVms:
         entry in that slot gives it back). The VM that is not stopped any more when its turn comes is returned as it
         is (None: deleted meanwhile); a VM that does not start is deleted (`failed`) and None returned (the caller gets
         a new VM) - unless it failed for a transient reason of a busy device: then it stays stopped with its disk and
-        `upstream_error` is raised (`_start_stopped`, HOT-42). Raises `timeout` when the slot did not become free
+        `upstream_error` is raised (`_start_stopped`, HOT-42) -, and unless its start found no instance that is not
+        confirmed gone, or failed otherwise while the volume of the slot homes is away: then it stays stopped with its
+        disk too and `workvm_unavailable` is raised (`_start_stopped`, `_resume_held`: with `NO_VOLUME` when the
+        volume is the cause, else `NOT_RESUMED`). Raises `timeout` when the slot did not become free
         within `WORKVM_QUEUE_SECONDS`; the VM stays stopped with its disk. Before the queue it waits for the volume of
         the slot homes as a new start does (`_volume_back`; `wait` False inside a tool call): `workvm_unavailable`
         with `NO_VOLUME` while it stays away, the VM stopped with its disk. The resume is a start in flight of the VM
@@ -2442,10 +2464,14 @@ class WorkVms:
         (retryable, with the reason), at most `RESUME_KEEPS` times in a row (HOT-42). A start that found no instance
         deletes it only when it is gone (`instance_gone`: a fresh look finds the volume in place and its slot listed
         again lacks it); else - the volume went after `_resume` checked it, or a look failed - the VM is stopped again
-        with its disk and `workvm_unavailable` with `NO_VOLUME` raised. Any other failure deletes it. The look and the
-        second listing of `instance_gone` come after the VM's lock is left, as in the passes (`_relist`); the row stays
-        `starting` and the resume a start in flight (`_resuming`) meanwhile, and it goes back to `stopped` only from
-        `starting` (one conditional update)."""
+        with its disk and `workvm_unavailable` raised: with `NO_VOLUME` when the volume is the cause, with
+        `NOT_RESUMED` when the second listing failed or still names the instance (`NOT_THE_VOLUME`). Any other failure
+        deletes it only with the volume in place (`_resume_held`); else the VM is stopped again with its disk as well
+        and `workvm_unavailable` with `NO_VOLUME` raised. The looks and the second listing come after the VM's lock is
+        left, as in the passes (`_relist`); the row stays `starting` and the resume a start in flight (`_resuming`)
+        meanwhile, and it goes back to `stopped` only from `starting` (one conditional update, `_stopped_again`) -
+        also when the caller is cancelled or fails during them, so the slot pass finds no row left `starting` to
+        delete."""
         evidence = self.evidence()
         missing = False
         async with self._lock(vm.id):
@@ -2467,12 +2493,42 @@ class WorkVms:
                 await self._emit_state(running, "created")
                 self.deps.log(f"runner.workvm resumed workvm_id={vm.id} slot={vm.slot}")
                 return running
-        if missing and not await self.instance_gone("resume", vm, evidence):
-            await records.update(self.deps.db, vm.id, expect=("starting",), state="stopped")
-            raise OperationFailed("workvm_unavailable", message=NO_VOLUME)
+        try:
+            cause = await self._resume_held(vm, evidence, missing=missing)
+        except BaseException:  # a cancelled caller (the look can hang): the row never stays `starting`
+            await asyncio.shield(asyncio.create_task(self._stopped_again(vm, stop=not missing)))
+            raise
+        if cause is not None:
+            await self._stopped_again(vm, stop=not missing)
+            raise OperationFailed("workvm_unavailable", message=NOT_RESUMED if cause in NOT_THE_VOLUME else NO_VOLUME)
         self.resume_failures.pop(vm.id, None)
         await self.delete(vm, reason="failed")
         return None
+
+    async def _resume_held(self, vm: WorkVm, evidence: Evidence, *, missing: bool) -> str | None:
+        """Why a stopped VM whose start failed is kept (`_start_stopped`; logged `deletion_held step=resume
+        workvm_id=<id> cause=<cause>`), None when it may be deleted. A start that found no instance (`missing`):
+        `instance_held`. Any other failure: `volume` while the volume of the slot homes is away - the cached answer
+        says so (`volume_away`, cause `volume_away`), or the fresh look of `volume_gone` on `evidence`, taken before
+        the start, does: without the volume a start fails in ways Lima does not name, and the deletion would count as
+        done while the disk stays out of sight."""
+        if missing:
+            return await self.instance_held("resume", vm, evidence)
+        subject = f"workvm_id={vm.id}"
+        if await self.volume_away():
+            self.deps.log(f"runner.workvm deletion_held step=resume {subject} cause=volume_away")
+            return "volume"
+        return "volume" if await self.volume_gone("resume", subject, evidence) else None
+
+    async def _stopped_again(self, vm: WorkVm, *, stop: bool) -> None:
+        """The VM whose start failed and that is kept goes back to `stopped`, only from `starting` (one conditional
+        update). With `stop` its instance may run (the start failed after Lima found it): `limactl stop` first, under
+        the VM's lock, as `_keep_stopped` does."""
+        async with self._lock(vm.id):
+            if stop:
+                with contextlib.suppress(LimaError):
+                    await asyncio.to_thread(self.deps.lima_for(vm.slot).stop, vm.lima_name)
+            await records.update(self.deps.db, vm.id, expect=("starting",), state="stopped")
 
     async def _keep_stopped(self, vm: WorkVm, error: RunnerError) -> bool:
         """Whether a failed start of a stopped VM keeps it (`_start_stopped`): the VM is stopped again (`limactl stop`,
