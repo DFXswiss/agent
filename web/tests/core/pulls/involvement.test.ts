@@ -171,15 +171,19 @@ describe('readInvolvement', () => {
     expect(found.unverified).toBe(8);
     // the device's link stands for its creation
     expect(found.tasks).toMatchObject([{ taskId: TASK, roles: ['created'], unplaced: [{ sessionId: SESSION }] }]);
-    // a link whose body did not open is read under its own epoch and tag, without a key under none
-    const opaque = { ...link, pull: null };
+    // a link whose body did not open is read under its own epoch and tag, without a key under none; it is never shown
+    // as an entry (it could be an adoption), and counted once: here by the answer of its tag, which carries no link
+    const opaque = { ...link, pull: null, code: 'decrypt_failed' };
     t.client.on(route(t, link.tag), () => ({ involved: [good], tasks: [] }));
-    expect((await readInvolvement(t.context, t.org, t.wg, { link: opaque })).tasks[0]!.roles).toEqual([
+    const read = await readInvolvement(t.context, t.org, t.wg, { link: opaque });
+    expect([read.tasks.map((task) => task.roles), read.unverified]).toEqual([[['commented']], 0]);
+    const unread = await readInvolvement(t.context, t.org, t.wg, { link: { ...opaque, epoch: 9 } });
+    expect([unread.tasks, unread.unverified]).toEqual([[], 1]);
+    // a link an older runner registered without a body stands as it is
+    const legacy = { ...opaque, code: 'legacy' };
+    expect((await readInvolvement(t.context, t.org, t.wg, { link: legacy })).tasks[0]!.roles).toEqual([
       'created',
       'commented',
-    ]);
-    expect((await readInvolvement(t.context, t.org, t.wg, { link: { ...opaque, epoch: 9 } })).tasks[0]!.roles).toEqual([
-      'created',
     ]);
     // an older hub answers 404: the link alone; another failure and a malformed answer are thrown
     t.client.on(route(t, link.tag), () => {

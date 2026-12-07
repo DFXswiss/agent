@@ -233,8 +233,14 @@ export async function readInvolvement(
   let unverified = 0;
   let truncated = false;
   let answered = 0;
-  if ('link' in target) links.set(`${target.link.epoch}/${target.link.tag}`, target.link);
   const read = await places(context, org, wg, target);
+  if ('link' in target) {
+    // the row's own link stands only when it verified (opened, or `legacy` like a link in an answer); one that did not
+    // is counted - by the answer of its own tag when that is read, else here - and never shown
+    const own = target.link;
+    if (own.pull !== null || own.code === 'legacy') links.set(`${own.epoch}/${own.tag}`, own);
+    else if (read.length === 0) unverified += 1;
+  }
   for (const place of read) {
     const answer = await answerOf(context, wg, place.epoch, place.tag);
     if (answer === null) continue;
