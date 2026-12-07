@@ -78,6 +78,7 @@ class FakeDevice:
         self.plist = base / "plist"
         """The installed LaunchDaemon (`bootstrap` loads it)."""
         self.home = home
+        (home / ru.BROWSERS).mkdir(parents=True, exist_ok=True)  # the login browser of a device not stripped yet
         self.calls: list[list[str]] = []
         self.lines: list[str] = []
         self.now = 1000.0
@@ -1041,6 +1042,13 @@ def test_unreadable_records_never_count_as_absent(device: FakeDevice, monkeypatc
     assert main(device, "switch", "--commit", NEW) == 1  # the drain of the running release is not known
     assert device.lines[-1] == "release.red phase=switch reason=runner_operations_unreadable exit=1"
     assert not any(call[:2] == ["launchctl", "bootout"] for call in device.calls)
+    # the same for the release it switches to: read before anything changes, never after the new daemon runs
+    locked.clear()
+    locked.add(str(device.base / "releases" / NEW / ru.DRAIN_MODULE))
+    assert main(device, "switch", "--commit", NEW) == 1
+    assert device.lines[-1] == "release.red phase=switch reason=runner_operations_unreadable exit=1"
+    assert not any(call[:2] == ["launchctl", "bootout"] for call in device.calls)
+    assert current(device) == OLD
     locked.add(str(device.base / ru.SWITCH_PENDING))
     assert main(device, "plan", "--commit", NEW) == 3  # an unreadable switch record is an unfinished switch
     assert device.lines[-1] == "release.red phase=plan reason=switch_unfinished exit=3"
@@ -1326,8 +1334,9 @@ def test_a_step_after_a_green_switch_never_says_nothing_changed(
     assert current(device) == OTHER
 
 
-def test_the_work_vm_template_alone_switches_only_a_device_with_work_vms(device: FakeDevice) -> None:
-    template = json.dumps({"change": True, "base": OLD, "paths": [ru.WORKVM_TEMPLATE]})
+def test_the_work_image_sources_alone_switch_only_a_device_with_work_vms(device: FakeDevice) -> None:
+    sources = [*ru.WORKVM_SOURCES, "images/workvm/provision.sh"]  # what the work VM service alone reads
+    template = json.dumps({"change": True, "base": OLD, "paths": sources})
     keep = json.dumps({"change": False, "base": OLD, "paths": []})
     device.plan_rc = 0
     device.plan_text = (
@@ -1336,10 +1345,39 @@ def test_the_work_vm_template_alone_switches_only_a_device_with_work_vms(device:
     )
     assert main(device, "plan", "--commit", NEW) == 0
     assert f"release.plan commit={NEW[:12]} runner=switch golden=keep workvm=build host=keep" in stripped(device)
-    with_workvms(device, "")  # no work VMs: no work image, and the template changes nothing the daemon reads
+    with_workvms(device, "")  # no work VMs: no work image, and the sources change nothing the daemon reads
     device.lines.clear()
     assert main(device, "plan", "--commit", NEW) == 0
     assert f"release.plan commit={NEW[:12]} runner=keep golden=keep host=keep" in stripped(device)
+    # together with another runner file it is a runner change there as well
+    mixed = json.dumps({"change": True, "base": OLD, "paths": [*sources, "images/workvmx"]})
+    device.plan_text = device.plan_text.replace(template, mixed, 1)
+    device.lines.clear()
+    assert main(device, "plan", "--commit", NEW) == 0
+    assert f"release.plan commit={NEW[:12]} runner=switch golden=keep host=keep" in stripped(device)
+
+
+def test_a_stripped_device_gets_neither_the_login_extra_nor_its_browser(
+    device: FakeDevice, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule E-62: a device without its login browser was stripped (ADR-538); a release installs the runner without
+    the `login` extra and no Chromium there. A browser directory that cannot be read is red, never absent."""
+    (device.home / ru.BROWSERS).rmdir()
+    assert main(device, "all", "--commit", NEW) == 0
+    assert device.plans[0][device.plans[0].index("--extras") + 1] == "platform"
+    pip = next(call for call in device.calls if "pip" in call)
+    assert pip[-1] == f"{device.base / 'releases' / NEW}[platform]"
+    assert not any("playwright" in call for call in device.calls)
+    original = Path.stat
+
+    def stat(self: Path, *args: Any, **kwargs: Any) -> Any:
+        if self.name == ru.BROWSERS:
+            raise PermissionError(str(self))
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", stat)
+    assert main(device, "plan", "--commit", OTHER) == 1
+    assert device.lines[-1] == "release.red phase=plan reason=browsers_unreadable exit=1"
 
 
 def test_images_or_cleanup_on_their_own_after_a_switch_never_say_nothing_changed(
