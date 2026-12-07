@@ -55,8 +55,17 @@ describe('the subscriptions of a session', () => {
       '(in use now): 100 tokens (100%; input 70, output 10, cache read 15, cache write 5)',
     );
     expect(line).toHaveTextContent('requests: 2');
+    // another owner's further subscription: by its ID, never by its owner (ADR-703)
+    expect(line).toHaveTextContent(`Shared subscription (ID: ${SUB}) (in use now)`);
+    expect(line).not.toHaveTextContent('Subscription of');
+  });
+
+  it('names another person’s own subscription by them', async () => {
+    const own = { ...served, primary: true };
+    await page({ access: 'subscription', current: null, served: [own], unattributed_tokens: 0 });
+    const line = await screen.findByTestId('session.subscriptions');
+    await waitFor(() => expect(line).toHaveTextContent('Subscription of'));
     expect(line).not.toHaveTextContent(SUB);
-    expect(line).toHaveTextContent('Subscription of');
   });
 
   it('says that a session on an API key runs on no subscription', async () => {

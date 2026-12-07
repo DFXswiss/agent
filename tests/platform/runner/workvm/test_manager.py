@@ -179,7 +179,8 @@ def test_requests_that_cannot_be_served(world: World, change: dict[str, Any], co
 
 def test_a_failing_boundary_tells_the_session_the_real_reason(world: World) -> None:
     """HOT-57 point 3: without the boundary the sentence names it, says that an update brings it back within minutes
-    and that the operator is alerted otherwise; a missing image or volume keeps the general sentence."""
+    and that the operator is alerted otherwise; a missing image keeps the general sentence (the volume has its own,
+    `test_task_vm_release`)."""
     world.image = None
     with pytest.raises(OperationFailed) as caught:
         world.run(request)
@@ -293,6 +294,28 @@ def test_a_vm_of_a_slot_beyond_the_count_that_was_not_retired_stays_counted(worl
     assert ("delete", 1) in world.calls
 
 
+def test_a_vm_beyond_the_count_whose_step_fails_stays_left_over(world: World) -> None:
+    """HOT-59: the leftover of a slot beyond the daemon's count whose step fails (here its deletion) stays in `left`,
+    the step is logged as failed, and the reconciliation is not done; the VM of the slot it has is taken up."""
+
+    async def body(vms: WorkVms) -> tuple[list[int], bool]:
+        await request(vms)
+        await request(vms, {}, session(CHILD, task_id=TASK_B))  # slot 1
+        fewer = WorkVms(replace(vms.deps, settings=replace(vms.deps.settings, slots=1)))
+
+        async def broken(vm: Any, **kwargs: Any) -> bool:
+            raise RuntimeError("down")
+
+        fewer.delete = broken  # type: ignore[method-assign]
+        await fewer.reconcile()
+        return [vm.slot for vm in fewer.left or ()], fewer.reconciled
+
+    left, reconciled = world.run(body)
+    assert (left, reconciled) == ([1], False)
+    assert any(line.startswith("runner.workvm step_failed step=reconcile workvm_id=") for line in world.logs)
+    assert sorted((row["slot"], row["state"]) for row in rows(world)) == [(0, "running"), (1, "running")]
+
+
 def test_a_vm_of_a_slot_beyond_the_count_whose_step_failed_stays_left_over(world: World) -> None:
     """HOT-59/HOT-60 review: the take-up of a VM beyond the daemon's slot count fails - it stays the leftover and the
     reconciliation is not done, so the next round tries it again."""
@@ -302,7 +325,7 @@ def test_a_vm_of_a_slot_beyond_the_count_whose_step_failed_stays_left_over(world
         await request(vms, {}, session(CHILD, task_id=TASK_B))  # slot 1
         fewer = WorkVms(replace(vms.deps, settings=replace(vms.deps.settings, slots=1)))
 
-        async def broken(_vm: Any, _statuses: Any) -> None:
+        async def broken(_vm: Any, _statuses: Any, _held: Any, _evidence: Any) -> None:
             raise RuntimeError("once")
 
         fewer._take_up = broken  # type: ignore[method-assign,assignment]
@@ -2306,7 +2329,7 @@ def test_a_deletion_cut_off_after_it_began_keeps_its_reason(world: World) -> Non
     """Confirmation review of HOT-59: the reason was written only after Lima answered, so a deletion the stop cut off
     became `restart`."""
 
-    async def cut_off(_vm: Any, *, reason: str) -> bool:
+    async def cut_off(_vm: Any, *, reason: str, by: str | None = None) -> bool:
         raise RuntimeError("the stop cancelled it")
 
     async def body(vms: WorkVms) -> None:
@@ -2480,7 +2503,7 @@ def test_a_leftover_whose_step_failed_is_tried_again_until_it_is_settled(world: 
         fresh = WorkVms(vms.deps)
         plain = fresh._take_up
 
-        async def broken(_vm: Any, _statuses: Any) -> None:
+        async def broken(_vm: Any, _statuses: Any, _held: Any, _evidence: Any) -> None:
             raise RuntimeError("once")
 
         fresh._take_up = broken  # type: ignore[method-assign,assignment]
