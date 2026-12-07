@@ -19,8 +19,6 @@ playwright-report/
 .mypy_cache/
 .ruff_cache/
 .wp/
-native/opaque/target/
-.opaque-wheel/
 
 # From the former agent-core repository (INF-06)
 contracts/node_modules/
@@ -28,3 +26,7 @@ src/agent_hub/static/*
 !src/agent_hub/static/.keep
 !web/build/
 !web/tests/build/
+
+# The OPAQUE binding (native/opaque): its cargo build and the wheel cache of platform-runner.yml
+native/opaque/target/
+.opaque-wheel/
