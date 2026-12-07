@@ -7,12 +7,13 @@ import { expect, type Page } from '@playwright/test';
 import { test } from '../fixtures/test.ts';
 import { layoutProblems } from '../helpers/layout-checks.ts';
 import { freshUser } from '../helpers/tasks.ts';
+import { openPage } from '../helpers/nav.ts';
 
 /** Opens the dashboard from the menu: the bottom bar on a phone, else the main navigation. */
 async function openTasks(page: Page): Promise<void> {
   const bottom = page.getByTestId('shell.bottom.tasks');
   if (await bottom.isVisible()) await bottom.click();
-  else await page.getByTestId('shell.nav.tasks').click();
+  else await openPage(page, 'tasks');
   await expect(page.getByTestId('tasks.overview')).toBeVisible();
 }
 

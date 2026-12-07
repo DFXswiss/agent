@@ -5,7 +5,8 @@
 // subscription equivalent). For each, the hub's counters hold the tokens of every answered request, the cost with
 // its basis and the context of the latest request, and the task view's usage strip shows them. After the
 // subscription session the runner polls the owner's quota at the usage double (subscription credential and the
-// oauth beta only); the settings show the quota bars to the owner. No credential value leaks (M2c scan). T1 only.
+// oauth beta only); the overview "My subscriptions" shows the windows to the owner (ADR-642). No credential value
+// leaks (M2c scan). T1 only.
 import { readFileSync } from 'node:fs';
 import { expect, test } from '../fixtures/test.ts';
 import {
@@ -21,12 +22,12 @@ import {
   listPriceMicroUsd,
   loadModelScenario,
   mainUsage,
-  openSettings,
   randomText,
   storeApiKey,
   testApiKey,
   usageScenario,
 } from '../fixtures/model.ts';
+import { navTo } from '../fixtures/nav.ts';
 import {
   expectAnswerInChat,
   home,
@@ -144,22 +145,21 @@ test('@E2E-16 @R-6.4 @R-6.5 @R-14.4 @R-P.5 @needs-vm counters, cost basis and co
     { window: 'five_hour', used_percent: 37.5 },
     { window: 'seven_day', used_percent: 12 },
   ]);
-  await openSettings(page);
-  await expect
-    .poll(
-      async () => {
-        await page.getByTestId('quotas.reload').click();
-        return page
-          .getByTestId('quotas.bar.five_hour.used')
-          .textContent({ timeout: 2_000 })
-          .catch(() => null);
-      },
-      { timeout: 60_000 },
-    )
-    .toBe('37.5%');
-  await expect(page.getByTestId('quotas.bar.seven_day.used')).toHaveText('12%');
-  await expect(page.getByTestId('quotas.bar.five_hour.reset')).toContainText('Resets');
-  await expect(page.getByTestId('quotas.unavailable')).toHaveCount(0);
+  // the own subscription is a row of the overview "My subscriptions", its windows on the third level (ADR-642; the
+  // section "My own subscription" of the settings is gone)
+  await navTo(page, 'subscriptions');
+  const category = page.getByTestId('subscriptions.section');
+  await category.getByTestId('subscriptions.section.toggle').click();
+  const account = category.getByTestId('subscriptions.account');
+  await expect(account).toHaveCount(1, { timeout: 60_000 });
+  await account.getByTestId('subscriptions.account.toggle').click();
+  const windows = account.getByTestId('subscriptions.account.window');
+  await expect(windows).toHaveCount(2, { timeout: 60_000 });
+  await expect(windows.nth(0)).toHaveAttribute('data-window', 'five_hour');
+  await expect(windows.nth(0).getByTestId('subscriptions.account.window.free')).toHaveText('62.5% free');
+  await expect(windows.nth(0).getByTestId('subscriptions.account.reset')).toContainText('resets');
+  await expect(windows.nth(1)).toHaveAttribute('data-window', 'seven_day');
+  await expect(windows.nth(1).getByTestId('subscriptions.account.window.free')).toHaveText('88% free');
   // Later specs connect further subscriptions on this device: from now on the double answers any subscription token
   // (with the oauth beta) instead of only this owner's.
   await anySubscriptionQuota(orchestrator, USAGE_DOCUMENT);
