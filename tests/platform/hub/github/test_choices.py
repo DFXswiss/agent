@@ -1,4 +1,4 @@
-"""U-HUB-github (ADR-078 section 3, ADR-113, E-57): `GET /v1/me/github-identities` serves per workgroup the records a
+"""U-HUB-github (ADR-078 section 3, ADR-113, E-58): `GET /v1/me/github-identities` serves per workgroup the records a
 task there may choose and the one "Automatic" acts with (`choices`), so neither the web client nor the agent tool
 computes them. The answer of the scene below is the committed fixture
 `contracts/fixtures/api/github-identities-list.response/valid/choices.json` (with fixed names for the IDs), which the

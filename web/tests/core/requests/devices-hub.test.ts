@@ -1,4 +1,4 @@
-// The hub's answer of `GET /v1/me/devices` (E-57) as the test doubles give it and as the browser reads it: the double
+// The hub's answer of `GET /v1/me/devices` (E-58) as the test doubles give it and as the browser reads it: the double
 // answers what the hub's own test produced (the shared fixture), and `devicesFor` reads that answer.
 import { describe, expect, it } from 'vitest';
 import purpose from '../../../../contracts/fixtures/api/me-devices.response/valid/purpose.json';

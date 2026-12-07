@@ -60,7 +60,7 @@ describe('listIdentities and fetchIdentity', () => {
       ],
       defaults: [{ scope: 'org', scopeId: t.org, identityId: COMPANY, setBy: t.me.id, setAt: TS }],
       enablement: null,
-      // what the hub computes for the workgroup (E-57)
+      // what the hub computes for the workgroup (E-58)
       choices: [{ wgId: t.wg, usable: [COMPANY], automatic: COMPANY }],
     });
     // a company record that holds a GitHub App (ADR-681); a hub before it sends no `app`
@@ -94,7 +94,7 @@ describe('listIdentities and fetchIdentity', () => {
       { identities: [null], defaults: [] },
       { identities: [], defaults: [], enablement: null, choices: [] },
       { identities: [], defaults: [], enablement: [{ identity_id: 'x' }], choices: [] },
-      // the form before E-57: no choices; malformed choices
+      // the form before E-58: no choices; malformed choices
       { identities: [], defaults: [] },
       { identities: [], defaults: [], choices: null },
       { identities: [], defaults: [], choices: [null] },
@@ -451,7 +451,7 @@ describe('views', () => {
     { wgId: 'wg-2', usable: ['u1'], automatic: null },
   ];
 
-  it('offers what the hub lists for the workgroup, in its order, as far as the browser verified it (E-57)', () => {
+  it('offers what the hub lists for the workgroup, in its order, as far as the browser verified it (E-58)', () => {
     const all = [...identities, revoked];
     // an unverifiable own record, a company account a revoked agent wrote and an unknown ID are dropped
     expect(usableIdentities(all, choices, team).map((item) => item.id)).toEqual(['u1', 'c2', 'c1']);

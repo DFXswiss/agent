@@ -31,7 +31,7 @@ GitHub connect, workgroup settings, operation cards and the Operations tab, suba
 6. **Connect.** If `GET /v1/me/devices` is empty, `ensureDevice` of the first-task flow (WEB-04, `core/tasks/send.ts`)
    runs for the default workgroup of the active org (admin and platform access as there; its errors are shown with
    "Try again"). Online devices of the default workgroup come first and the first online device is preselected;
-   offline devices are listed disabled. (Since 2026-12-04, rule E-57, the hub computes this order and the preselected
+   offline devices are listed disabled. (Since 2026-12-04, rule E-58, the hub computes this order and the preselected
    device, `GET /v1/me/devices?purpose=…`; ADR-035's change note.) After `done` the section reloads the record; RUN-09 stores the record before it
    answers `done` (05-runner.md §11.4), so no retry loop is needed.
 7. **Disconnect.** Confirmation dialog, `DELETE /v1/me/credentials/github` (`404` counts as done, HUB-13), then the

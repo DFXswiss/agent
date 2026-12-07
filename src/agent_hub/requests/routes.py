@@ -11,7 +11,7 @@
 `GET /v1/me/devices` lists one item per device and org with the workgroups that make the device eligible, its
 presence, the features it announced on its last live-channel connection (`agent_hub.device.features`) and the
 purposes it can serve (`can`); with the query `purpose` (and `org`, `wg`, `task`) the hub orders the rows for that
-purpose and names the `preferred` device (`agent_hub.requests.purposes`, E-57: no client chooses a device itself). A
+purpose and names the `preferred` device (`agent_hub.requests.purposes`, E-58: no client chooses a device itself). A
 malformed query is `400 request_invalid`, `org`, `wg` or `task` without `purpose` and `pull_status` without `wg`
 too; a task the caller cannot read is `404 not_found`. The rules of requests live in `agent_hub.requests.store`.
 After the commit a new request sends the hint `request {request_id}` to its device (after `reconcile {}` when it

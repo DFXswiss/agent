@@ -24,7 +24,7 @@ fit the row shape is left out and counted (`unverified`).
   the task and stays (`kept`).
 - The fresh state comes from a device (`github.pull_status`, `pullstate`): one request at a time to the device the hub
   prefers for it (`GET /v1/me/devices?purpose=pull_status`: the task's device first, then the workgroup's devices,
-  online first; E-57), at most `PULLS_MAX` pull requests per request.
+  online first; E-58), at most `PULLS_MAX` pull requests per request.
   A pull request whose `mergeable` GitHub has not computed yet (`checking`) is asked once more after `RECHECK_S`
   seconds. `pr list` and `pr show` report a failed read as `status_error` (a failure code of the device request, or
   `no_device`) instead of failing; `--no-status` skips the read.

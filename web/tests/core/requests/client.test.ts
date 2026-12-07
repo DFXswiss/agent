@@ -339,7 +339,7 @@ describe('eligibleDevices', () => {
       devices: [{ ...item, features: ['github.ways'], can: [], in_wg: true }],
     }));
     expect(await eligibleDevices(t.context)).toEqual([{ ...item, features: ['github.ways'], can: [], in_wg: true }]);
-    const { can: _can, ...before } = item; // the form before E-57: no `can`
+    const { can: _can, ...before } = item; // the form before E-58: no `can`
     for (const bad of [
       null,
       { devices: null },
@@ -352,7 +352,7 @@ describe('eligibleDevices', () => {
       t.client.on('GET /v1/me/devices', () => bad);
       await expect(eligibleDevices(t.context)).rejects.toMatchObject({ code: 'unavailable' });
     }
-    // straight from a hub before E-57 (no double that adds `can`): refused
+    // straight from a hub before E-58 (no double that adds `can`): refused
     const older = { ...t.context, client: { request: async () => ({ devices: [before] }) } };
     await expect(eligibleDevices(older)).rejects.toMatchObject({ code: 'unavailable' });
   });

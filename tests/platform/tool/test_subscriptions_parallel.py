@@ -160,7 +160,7 @@ HOME = "01930002-0000-7000-8000-000000000002"
 
 
 def test_the_login_goes_to_the_device_the_hub_prefers(monkeypatch: pytest.MonkeyPatch) -> None:
-    """E-57: the device of the shared fixture the hub's test produces - its `preferred` device and its `can`."""
+    """E-58: the device of the shared fixture the hub's test produces - its `preferred` device and its `can`."""
     answer: Json = json.loads(PURPOSE.read_text())
     asked: list[str] = []
 

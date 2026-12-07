@@ -59,7 +59,7 @@ def test_the_first_record_is_primary_and_the_endpoints_from_before_see_it(
         "enablement": [],
         "choices": listed["choices"],
     }
-    # the own record may be chosen in every workgroup the writer has access to (E-57)
+    # the own record may be chosen in every workgroup the writer has access to (E-58)
     assert {item["wg_id"] for item in listed["choices"]} >= {studio.scene.wg}
     assert {tuple(item["usable"]) for item in listed["choices"]} == {(record["header"]["id"],)}
     [(actor_kind, actor_id, _device, target_kind, target_id, detail)] = studio.audit("credential.put")

@@ -48,7 +48,7 @@ Design: [ADR-090](../adr/090-every-subscription-logged-in-centrally.md); rules [
     promises the mirror in the list.
 13. **The web dialogs** (second merge): a settings section of their own ("Claude subscriptions") and the two entry
     points of KOR-68's page; no device choice (the first online device that announced `subscriptions`; since
-    2026-12-04 the device the hub prefers for `subscription_login`, rule E-57), the relay of
+    2026-12-04 the device the hub prefers for `subscription_login`, rule E-58), the relay of
     the credentials section reused. Findings of the review of the dialogs, fixed: one login per attempt (a re-render
     started a second one), the mailbox option, removing a record that does not open, left organizations and the pool
     stay switchable, a hub answer without the primary mark is refused like the primary record. Kept: the dialog inside

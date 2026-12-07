@@ -308,7 +308,7 @@ describe('connectDevices', () => {
       ],
     }));
     const found = await connectDevices(t.context);
-    // the hub's order (E-57), one choice per device, a device the verified logs do not know left out
+    // the hub's order (E-58), one choice per device, a device the verified logs do not know left out
     expect(found.devices).toEqual([
       { device: t.device.id, kind: 'org', online: true, defaultWg: true, can: ['github_sign_in'] },
       { device: other.id, kind: 'org', online: false, defaultWg: true, can: ['github_sign_in'] },

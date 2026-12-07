@@ -445,7 +445,7 @@ def test_the_device_of_the_task_first(tool: Tool, hub: HubFake, account: User) -
 
 
 def test_the_hub_chooses_the_device(monkeypatch: pytest.MonkeyPatch) -> None:
-    """E-57: the hub's `preferred` device of `pull_status` (its order: `agent_hub.requests.purposes`), used only when
+    """E-58: the hub's `preferred` device of `pull_status` (its order: `agent_hub.requests.purposes`), used only when
     the verified logs confirm its keys."""
     wg, task, keys = uuid7(), uuid7(), (b"k" * 32, b"s" * 32)
     a, b = sorted(uuid7() for _ in range(2))

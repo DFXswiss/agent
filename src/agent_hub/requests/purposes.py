@@ -1,4 +1,4 @@
-"""Which device serves which purpose of a device request (03-api.md section 4.1; rule E-57: computed once, here, and
+"""Which device serves which purpose of a device request (03-api.md section 4.1; rule E-58: computed once, here, and
 shown by the web client and the agent tool alike).
 
 `can` - every row of `GET /v1/me/devices` names the purposes its device can serve by the features it announced on its

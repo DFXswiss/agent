@@ -1,6 +1,6 @@
 // The default GitHub identity of a workgroup (ADR-078 section 3, ADR-113, `PUT /v1/github-defaults/wg/{wg}`): only
 // company accounts of the workgroup's organization that an admin enabled for this workgroup (as the hub lists them for
-// the workgroup, `choices`, E-57), chosen by its admins and
+// the workgroup, `choices`, E-58), chosen by its admins and
 // the writers of the workgroup; "none" lets the organization's default apply where it is enabled, else each person's
 // own account. Readers see the current choice. A `409 peer_outdated` names the devices to update. In a private
 // organization there is no choice: a line says that every GitHub action uses the person's own account. A company
@@ -37,7 +37,7 @@ export function GithubDefault({
   const text = useIdentityText(orgName);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<unknown>(null);
-  // the company accounts the hub lets the workgroup use (`choices`, E-57) - those a default may name
+  // the company accounts the hub lets the workgroup use (`choices`, E-58) - those a default may name
   const listed = usableIn(state.choices, wg);
   const accounts = state.identities.filter(
     (item): item is CompanyIdentity => item.status === 'company' && listed.includes(item.id),

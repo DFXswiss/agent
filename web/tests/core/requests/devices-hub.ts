@@ -1,4 +1,4 @@
-// The hub's answer of `GET /v1/me/devices` in the test doubles (03-api.md section 4.1, E-57): every row names what its
+// The hub's answer of `GET /v1/me/devices` in the test doubles (03-api.md section 4.1, E-58): every row names what its
 // device `can`, and with the query `purpose` the rows come in the hub's order with its `preferred` device – the rule of
 // `agent_hub.requests.purposes`, which `devices-hub.test.ts` holds against the answer the hub's own test produces
 // (`contracts/fixtures/api/me-devices.response/valid/purpose.json`). A row that names `can` and an answer that names

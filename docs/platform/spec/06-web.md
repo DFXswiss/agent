@@ -1182,7 +1182,7 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   row without a body (older runner), without the epoch's key or whose body does not open is shown as "Pull request
   (details unavailable)" with its task (`core/pulls/links.ts`).
 - **State.** Repository, number and state are read by a device: device request `github.pull_status` to the device the
-  hub prefers (`GET /v1/me/devices?purpose=pull_status&wg=…&task=…`, rule E-57: the task's device, else a device of
+  hub prefers (`GET /v1/me/devices?purpose=pull_status&wg=…&task=…`, rule E-58: the task's device, else a device of
   the workgroup, online ones first; one whose keys the verified logs do not confirm is not used), with every pull
   request of the view batched into one request
   (≤ 50, one request at a time; the task is named when the batch has one, `core/pulls/status.ts`). Rows show open /
@@ -1470,7 +1470,7 @@ Anyone else gets the neutral "not available" page (§12.6); the hub refuses them
 - **Connect:** if `GET /v1/me/devices` is empty (fresh private org), first run the device auto-assign batch of §4
   (`03-api.md` §4.6.1 step 1) for the default workgroup; then the device the hub prefers for the way is preselected
   (`GET /v1/me/devices?purpose=github_sign_in|github_oauth_app|request&wg=<default workgroup>`, `preferred`: online,
-  of the default workgroup first; rule E-57: the browser chooses no device itself and only drops a device whose keys
+  of the default workgroup first; rule E-58: the browser chooses no device itself and only drops a device whose keys
   the verified logs do not confirm, also from the preselection)
   → device request `github.connect` (`POST /v1/device-requests`) → response 1 shows `user_code` large with copy
   and the verification link (opens in a new tab) and a countdown until code expiry → response 2 shows success with
@@ -1524,7 +1524,7 @@ header names the account that acts – the chosen one or, for "Automatic", the e
 else "the own GitHub account of the person who gives the instruction" – and, for a company account, that it commits
 and opens the pull requests (GitHub signs a GitHub App's commits, ADR-681) and names that person as co-author. Which
 accounts a workgroup offers and which account "Automatic" names the hub computes per workgroup (`choices` of
-`GET /v1/me/github-identities`, rule E-57); the browser only leaves out an own record it could not verify, a company
+`GET /v1/me/github-identities`, rule E-58); the browser only leaves out an own record it could not verify, a company
 account a revoked agent wrote and, while the verified log does not name a team organization, every company account.
 Each row of the pull-request list says which
 GitHub account opened it ("Opened by the GitHub account <login>", `opened_by` of `github.pull_status`). German and
@@ -1582,7 +1582,7 @@ enabling it for workgroups, the default and "Remove" stay as for every company a
 with status, address and note; "Add a subscription" (name, note, optionally "sign in through my mailbox" with an
 address) and "Log in now"/"Log in again" start `claude.login` with the subscription's ID on the device the hub prefers
 for it (`GET /v1/me/devices?purpose=subscription_login`: online, able to run the login by its announced
-`subscriptions`, rule E-57) – no device choice – and continue as the relay of the credentials section (link in a new
+`subscriptions`, rule E-58) – no device choice – and continue as the relay of the credentials section (link in a new
 tab, paste the code); "Name and note", "Use" (only measure, for sessions of the user's organizations, "The shared
 pool of DFX" for the role `operator`; an organization or the pool already chosen stays visible to be switched off), "Log out"
 (with the place to revoke the token at the provider) and "Remove" (with a confirmation; also for a record that does

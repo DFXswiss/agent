@@ -1,5 +1,5 @@
 // The GitHub identity of a task (ADR-078 section 3, ADR-113): which account acts for it – its chosen identity, or for
-// "Automatic" the account that applies as the hub names it (`choices`, E-57: the workgroup's or organization's company
+// "Automatic" the account that applies as the hub names it (`choices`, E-58: the workgroup's or organization's company
 // account when it is enabled for the workgroup, else "the own account of the person who gives the instruction"); "another account" when the browser
 // cannot name it. A company account comes with the line that it commits and opens the pull requests and names the
 // person who gave the instruction as co-author (when that person has an own GitHub account); a private organization with the line that every GitHub action uses

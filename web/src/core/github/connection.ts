@@ -15,7 +15,7 @@
 //   the UI says so and links the settings page.
 // - `connectDevices`: the devices a device request of a purpose may go to (`github.connect`, a login, a check), in the
 //   order the hub chooses for the purpose (`GET /v1/me/devices?purpose=…&wg=<default workgroup>`, 03-api.md section
-//   4.1, E-57: the devices that serve the purpose, online ones, those of the default workgroup first), the hub's
+//   4.1, E-58: the devices that serve the purpose, online ones, those of the default workgroup first), the hub's
 //   preferred device preselected. If the list is empty (a fresh private org), the device auto-assignment of the first
 //   task (`ensureDevice`, 03-api.md section 4.6.1 step 1) runs for the default workgroup of the active org first. The
 //   browser keeps only its own check: devices the verified logs do not confirm are left out, and so is the

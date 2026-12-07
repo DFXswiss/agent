@@ -4,7 +4,7 @@
 //
 // - `eligibleDevices`: `GET /v1/me/devices` – the devices the hub offers (assigned to a workgroup in which the user is
 //   a member), with presence and what each can serve (`can`); `devicesFor` the same for a purpose in the hub's order
-//   with the device it prefers (E-57: the hub chooses, the browser checks the device's keys below).
+//   with the device it prefers (E-58: the hub chooses, the browser checks the device's keys below).
 // - `deviceKeys`: the device's X25519 and Ed25519 keys come from the **verified** membership logs (for platform devices
 //   the keys of their platform certification, kept in the log state), never from the hub: the device must be an
 //   active device assigned to a workgroup the user can access (the `cred` readers of the user, 04-crypto.md §5.2a) and
@@ -74,7 +74,7 @@ export interface EligibleDevice {
   readonly last_seen_at: string | null;
   /** What the device announced on its live channel (KOR-65: the GitHub ways it runs); absent from older hubs. */
   readonly features?: readonly string[];
-  /** The purposes the device can serve, as the hub computes them from its features (E-57). */
+  /** The purposes the device can serve, as the hub computes them from its features (E-58). */
   readonly can: readonly Capability[];
   /** With a workgroup in the query: the device is assigned to it for the user. */
   readonly in_wg?: boolean;
@@ -124,7 +124,7 @@ export interface DevicesFor {
 
 /**
  * `GET /v1/me/devices?purpose=…[&org=][&wg=][&task=]`: the hub orders the devices for the purpose and names the one
- * it prefers (03-api.md section 4.1, E-57: the browser chooses no device itself); a malformed answer is `unavailable`.
+ * it prefers (03-api.md section 4.1, E-58: the browser chooses no device itself); a malformed answer is `unavailable`.
  */
 export async function devicesFor(
   context: RequestsContext,

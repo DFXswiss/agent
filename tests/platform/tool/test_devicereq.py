@@ -229,7 +229,7 @@ def test_device_choice(tool: Tool, hub: HubFake, account: User) -> None:
     tool.run("device", "assign", "--wg", wg)
     relay(hub).offline.add(min(device, second))
     online = max(device, second)
-    # the hub's preferred device (E-57: online first), the purpose `github_sign_in` for the device flow
+    # the hub's preferred device (E-58: online first), the purpose `github_sign_in` for the device flow
     assert tool.run("github", "connect", "--wait", "0")[1]["device_id"] == online
     assert [request.query.get("purpose") for request in hub.requests if request.path == "/v1/me/devices"][-1] == (
         "github_sign_in"

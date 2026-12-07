@@ -12,7 +12,7 @@
 //   Most room first, unknown last.
 // - `subscriptionDevices`: the devices that may run the login of a further subscription – those of `connectDevices`
 //   (a fresh organization gets a device first) the hub says can serve it (`can`), in its order, its preferred one
-//   preselected (E-57).
+//   preselected (E-58).
 // - `startSubscriptionLogin`: `claude.login` with `subscription_id` (a new UUIDv7 for `newSubscriptionId`), `name`,
 //   `note` and, automatic only, `email`; the rest of the flow is the relay of `login.ts` (`sendCode`, `loginProgress`).
 // - `changeSubscription`: an own further subscription opened, changed and sealed again under the newest own `CK`

@@ -7,7 +7,7 @@
 //   names the task when every pull request of the batch belongs to the same one (the device then reads with that
 //   task's GitHub identity, ADR-078). A pull request that has a status is not read again unless `force` ("Check
 //   again").
-// - The device: the one the hub prefers for the purpose `pull_status` (`GET /v1/me/devices?purpose=pull_status`, E-57:
+// - The device: the one the hub prefers for the purpose `pull_status` (`GET /v1/me/devices?purpose=pull_status`, E-58:
 //   the device of the task's main session, else a device assigned to the workgroup, online ones first), used only
 //   when the verified logs let the user address it; none is `device_not_assigned`.
 // - The answer: `done` gives each pull request its `pull_state` (one the answer leaves out is `unavailable`); `failed`

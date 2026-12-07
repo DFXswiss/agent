@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/me-devices.request.json",
   "title": "GET /v1/me/devices request",
-  "description": "query parameters: purpose - the hub orders the devices for this purpose and names the preferred one (03-api.md section 4.1, E-57); org - only the devices of this organization; wg - the workgroup the devices are preferred in (required for pull_status); task - the task whose main session's device comes first; org, wg and task only together with purpose",
+  "description": "query parameters: purpose - the hub orders the devices for this purpose and names the preferred one (03-api.md section 4.1, E-58); org - only the devices of this organization; wg - the workgroup the devices are preferred in (required for pull_status); task - the task whose main session's device comes first; org, wg and task only together with purpose",
   "type": "object",
   "properties": {
     "purpose": {

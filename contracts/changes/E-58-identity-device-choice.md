@@ -1,6 +1,6 @@
-# E-57 (usable GitHub accounts and the device of a purpose) – contract changes
+# E-58 (usable GitHub accounts and the device of a purpose) – contract changes
 
-Rule E-57 of the owner (a business figure, state or rule is computed once, by the hub, and served on a route); change
+Rule E-58 of the owner (a business figure, state or rule is computed once, by the hub, and served on a route); change
 notes in ADR-078 and ADR-035.
 
 ## API (`api/github-identities-list.response.json`, `api/me-devices.request.json`, `api/me-devices.response.json`,

@@ -4,7 +4,7 @@
 // expires, then the GitHub login or the error. Responses are pulled on `device_response` frames and on a timer
 // (`core/requests/watch.ts`); nothing confidential is shown (the token never reaches the browser UI).
 //
-// For the sign-in only devices that run one are offered (`DeviceChoice.can`, which the hub computes, KOR-65, E-57), the
+// For the sign-in only devices that run one are offered (`DeviceChoice.can`, which the hub computes, KOR-65, E-58), the
 // hub's preferred device for that way preselected; when none does, the flow says so instead of a choice that would
 // fail (the token way still works).
 //

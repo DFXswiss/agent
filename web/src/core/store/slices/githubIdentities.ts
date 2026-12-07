@@ -4,7 +4,7 @@
 // them, KM-35; a GitHub App with its ID and slug, ADR-681) – with the defaults of the organizations and workgroups
 // (`unknown` until loaded), the workgroups each company record is enabled for (ADR-113; null from a hub that does
 // not send them) and per workgroup the records a task may choose and the one "Automatic" acts with as the hub
-// computed them (`choices`, E-57). Read by the GitHub settings, the company accounts screen, the workgroup settings,
+// computed them (`choices`, E-58). Read by the GitHub settings, the company accounts screen, the workgroup settings,
 // the task's identity choice and the Operations tab.
 import type { GithubChoice, GithubDefault, GithubEnablement, GithubIdentity } from '../../github/identities';
 import type { Slice, Store } from '../store';

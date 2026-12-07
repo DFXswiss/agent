@@ -244,7 +244,7 @@ def list_for(connection: Connection, user: UUID) -> dict[str, Any]:
     (sorted by scope and scope ID; a default naming a company record in a private organization is left out, it never
     acts there, ADR-113), the enablement of those company records for the workgroups the user reads - every
     workgroup of an organization the user administers (sorted by record and workgroup) - and per workgroup the user
-    has access to the records a task there may choose and the one "Automatic" acts with (`_choices`, E-57: the web
+    has access to the records a task there may choose and the one "Automatic" acts with (`_choices`, E-58: the web
     client and the agent tool show these and compute neither)."""
     orgs = [row[0] for row in connection.execute(_MEMBER_ORGS, (user,))]
     admin_orgs = [org for org in orgs if rights.can(connection, user, rights.ORG_ADMIN, org_id=org)]

@@ -89,7 +89,7 @@ export class IdentityHub {
   readonly workgroups: string[];
 
   /**
-   * The choice of a workgroup of the world's organization as `agent_hub.github.identities` computes it (E-57; its test produces
+   * The choice of a workgroup of the world's organization as `agent_hub.github.identities` computes it (E-58; its test produces
    * `contracts/fixtures/api/github-identities-list.response/valid/choices.json`): the own records, then the company
    * records of the organization enabled for the workgroup – none in a private organization – and "Automatic": the
    * workgroup's default, else the organization's, each only while enabled. While a test sets no `enablement`, every

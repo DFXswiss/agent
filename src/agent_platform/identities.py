@@ -25,7 +25,7 @@ open).
 - `github enable --identity (--wg ... | --none)`: `PUT /v1/github-identities/{id}/workgroups`, the complete list of
   the workgroups a company account is enabled for (ADR-113; admins of its organization). `github accounts` prints the
   enablement (null from a hub before ADR-113) and, per workgroup, the records a task there may choose and the one
-  "Automatic" acts with (`choices`, as the hub computed them, E-57; the tool computes neither).
+  "Automatic" acts with (`choices`, as the hub computed them, E-58; the tool computes neither).
 - `task github-identity --task (--identity | --none)`: `PUT /v1/tasks/{task}/github-identity`. A `409 peer_outdated`
   of a choice or default names the devices to update (`devices`, `agent_platform.hub`).
 - Company accounts (`github connect --org`, `store_company`): a company account is a GitHub App (`github connect --org
@@ -203,7 +203,7 @@ class Listed:
     """None from a hub before ADR-113."""
     choices: list[dict[str, Any]]
     """Per workgroup the records a task may choose and the one "Automatic" acts with, as the hub computed them
-    (E-57)."""
+    (E-58)."""
 
 
 def _listed(account: Account) -> Listed:

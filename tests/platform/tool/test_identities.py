@@ -154,7 +154,7 @@ def test_accounts_lists_own_and_company_identities(tool: Tool, hub: HubFake, acc
         "updated_at": found[shared]["updated_at"],
     }
     assert [(item["scope"], item["scope_id"]) for item in listed["defaults"]] == [("org", org), ("wg", wg)]
-    # E-57: what a task of the workgroup may choose and "Automatic" as the hub computes them, printed as they are
+    # E-58: what a task of the workgroup may choose and "Automatic" as the hub computes them, printed as they are
     own = [entry["id"] for entry in listed["identities"] if entry["owner_kind"] == USER]
 
     def choice() -> Json:
@@ -175,7 +175,7 @@ def test_accounts_lists_own_and_company_identities(tool: Tool, hub: HubFake, acc
 
 
 def test_accounts_print_the_choices_of_the_hub(tool: Tool, hub: HubFake, account: User) -> None:
-    """E-57: the shared fixture the hub's test produces - the tool prints the hub's `choices` as they are."""
+    """E-58: the shared fixture the hub's test produces - the tool prints the hub's `choices` as they are."""
     assign_device(tool, hub, account)
     answer = json.loads(CHOICES.read_text())
     hub.hooks[("GET", "/v1/me/github-identities")] = serve(answer)
@@ -243,7 +243,7 @@ def test_own_records_are_checked_like_the_primary_one(tool: Tool, hub: HubFake, 
         {**good, "enablement": "x"},
         {**good, "enablement": [{"identity_id": identity}]},
         {**good, "enablement": [5]},
-        {"identities": [], "defaults": []},  # the form before E-57: no choices
+        {"identities": [], "defaults": []},  # the form before E-58: no choices
         {**good, "choices": "x"},
         {**good, "choices": [5]},
         {**good, "choices": [{**pick, "wg_id": 5}]},
@@ -757,7 +757,7 @@ def test_operations_name_their_identity(tool: Tool, hub: HubFake, account: User)
 def test_company_account_from_the_github_cli_login_and_app_choice(
     tool: Tool, hub: HubFake, account: User, tmp_path: Path
 ) -> None:
-    org, _wg, _device = assign_device(tool, hub, account)
+    org, _wg, device = assign_device(tool, hub, account)
     gh = fake_gh(tmp_path, 'test "$*" = "auth token --hostname github.com" && printf "ghp_company\\n"')
     # the GitHub CLI login of a person is no company account (ADR-681): the device's answer is not stored
     cli_body = {**COMPANY, "source": "token"}

@@ -1,4 +1,4 @@
-"""U-HUB-requests (03-api.md section 4.1, E-57): which device serves which purpose. Every row of `GET /v1/me/devices`
+"""U-HUB-requests (03-api.md section 4.1, E-58): which device serves which purpose. Every row of `GET /v1/me/devices`
 names what its device `can`; with `purpose` the hub orders the rows for it and names the `preferred` device, one rule
 for the web client and the agent tool (`agent_hub.requests.purposes`). The answer of the scene of
 `test_the_hub_prefers_a_device_for_a_login` is the committed fixture

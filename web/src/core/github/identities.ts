@@ -27,7 +27,7 @@
 // - `setEnablement`: `PUT /v1/github-identities/{id}/workgroups`, the workgroups a company account is enabled for
 //   (ADR-113; admins of its organization).
 // - `usableIdentities` / `automaticIdentity` / `identityName`: the identities a task may choose and the one
-//   "Automatic" acts with, as the hub computes them per workgroup (`choices`, E-57; the browser only drops what it
+//   "Automatic" acts with, as the hub computes them per workgroup (`choices`, E-58; the browser only drops what it
 //   could not verify itself) and the name of an identity for the Operations tab.
 import { parseJson } from '../encoding/json';
 import { formatTime, parseTime } from '../encoding/time';
@@ -106,7 +106,7 @@ export interface GithubEnablement {
   readonly wgId: string;
 }
 
-/** What a task of one workgroup may choose, as the hub computes it (`github_choice`, ADR-113, E-57). */
+/** What a task of one workgroup may choose, as the hub computes it (`github_choice`, ADR-113, E-58). */
 export interface GithubChoice {
   readonly wgId: string;
   /** The own records, then the company records enabled for the workgroup (none in a private organization). */
@@ -489,7 +489,7 @@ export const usableIn = (choices: readonly GithubChoice[], wg: string): readonly
 
 /**
  * The identities a task may choose, in the hub's order (`choices` of `GET /v1/me/github-identities`, ADR-078 section 3,
- * ADR-113, E-57: the hub decides which accounts a workgroup may use). The browser keeps only its own checks against
+ * ADR-113, E-58: the hub decides which accounts a workgroup may use). The browser keeps only its own checks against
  * what it verified itself (zero trust): an own account only when its record verified, a company account only when the
  * verified log names a team organization and no revoked agent wrote its newest version.
  */
@@ -509,7 +509,7 @@ export function usableIdentities(
 
 /**
  * The company record "Automatic" acts with in a task, as the hub computes it (`choices`, ADR-078 section 3, ADR-113,
- * E-57); null – the person's own account – without one, and while the verified log does not name a team organization.
+ * E-58); null – the person's own account – without one, and while the verified log does not name a team organization.
  */
 export function automaticIdentity(choices: readonly GithubChoice[], scope: TaskScope): string | null {
   return scope.private ? null : (choiceOf(choices, scope.wg)?.automatic ?? null);
