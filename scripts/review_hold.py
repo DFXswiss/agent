@@ -355,7 +355,7 @@ def _dispatch_numbers(api: Any, config: HoldConfig, payload: Mapping[str, Any], 
     if inputs.get("all_open") in (True, "true"):
         return sweep_numbers(api, config, repo)
     pr = str(inputs.get("pr") or "")
-    return [int(pr)] if pr.isdigit() and int(pr) > 0 else []
+    return [int(pr)] if pr.isascii() and pr.isdigit() and int(pr) > 0 else []
 
 
 def _schedule_numbers(api: Any, config: HoldConfig, payload: Mapping[str, Any], repo: str) -> list[int]:

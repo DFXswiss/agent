@@ -595,6 +595,7 @@ def test_the_sweep_releases_at_most_sweep_pulls_and_reads_at_most_sweep_checks()
         ("workflow_dispatch", {"inputs": {"pr": "7"}}, [7]),
         ("workflow_dispatch", {"inputs": {"pr": "0"}}, []),
         ("workflow_dispatch", {"inputs": {"pr": "x"}}, []),
+        ("workflow_dispatch", {"inputs": {"pr": "²"}}, []),  # a digit int() cannot read
         ("workflow_dispatch", {"inputs": {"pr": "", "all_open": "true"}}, [7]),
         ("workflow_dispatch", {"inputs": {"all_open": True}}, [7]),
         ("workflow_dispatch", {}, []),
