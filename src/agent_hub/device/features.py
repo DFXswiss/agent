@@ -56,6 +56,9 @@ only while every active device assigned to a workgroup of the org has announced 
 `prompt.withdraw` (KOR-46, ADR-083 section 3): the runner withdraws a pending prompt listed in `prompt_queue.withdrawn`
 of `GET /v1/device/state` and reports `session.prompt_withdrawn`. The hub refuses to request a withdrawal from a device
 that has not announced it (`409 peer_outdated`).
+
+`ci.checks` (ADR-631 section 8): the device has a CI area that runs checks (`ci/area.json` with a spool). The hub hands
+a CI check of a device short of room only to such a device (`agent_hub.handover.target`).
 """
 
 from __future__ import annotations
@@ -90,6 +93,8 @@ GITHUB_APP = "github.app"
 PROMPT_WITHDRAW = "prompt.withdraw"
 AGENT_PROFILES = "agent.profiles"
 PLATFORM_ANALYSIS = "platform.analysis"
+CI_CHECKS = "ci.checks"
+"""The runner has a CI area that runs checks: the hub hands CI checks only to such a device (ADR-631 section 8)."""
 MAX_FEATURES = 24
 """Room for every token a runner announces (17 with every GitHub way since ADR-113) and some more."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")

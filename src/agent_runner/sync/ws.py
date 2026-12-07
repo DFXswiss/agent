@@ -103,6 +103,15 @@ a pasted image only for such a device and passes every key on unchanged otherwis
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"
+CI_CHECKS = "ci.checks"
+
+
+def _ci_area(home: Any) -> bool:
+    """The device runs CI checks: its `ci/area.json` fits and names a spool (`agent_runner.ci.tasks.settings`)."""
+    from agent_runner.ci.tasks import settings  # noqa: PLC0415 - the CI area imports the session service
+
+    found = settings(home)
+    return found is not None and found.spool is not None
 
 
 def features(context: Any) -> tuple[str, ...]:
@@ -110,7 +119,8 @@ def features(context: Any) -> tuple[str, ...]:
     App or the GitHub App) has its client ID; `github.oauth_app` - the OAuth App's (its token reaches every
     repository of the account; the web sends the step "connect" of a held operation only to such a device);
     `github.operator` - the operator's GitHub account is configured (users approved for it connect without a device
-    flow, ADR-053)."""
+    flow, ADR-053); `ci.checks` - the device has a CI area that runs checks (ADR-631 section 8: the hub hands CI checks
+    of a device short of room only to such a device, `agent_hub.handover.target`)."""
     config = getattr(context, "config", None)
     found = list(FEATURES)
     oauth = getattr(config, "github_oauth_client_id", None)
@@ -120,6 +130,9 @@ def features(context: Any) -> tuple[str, ...]:
         found.append(OAUTH_APP)
     if getattr(config, "operator_github_token_file", None) is not None:
         found.append(OPERATOR_GITHUB)
+    home = getattr(config, "home", None)
+    if home is not None and _ci_area(home):
+        found.append(CI_CHECKS)
     return tuple(found)
 
 

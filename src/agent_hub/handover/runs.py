@@ -95,12 +95,21 @@ def plan(
     memory_mib: int,
     now: datetime,
     kinds: frozenset[str] = frozenset({target.WORK}),
+    feature: str | None = None,
 ) -> target.Plan | None:
-    """Step 2 of the module docstring: before the audit lock; None while the gate is off or the device not short."""
+    """Step 2 of the module docstring: before the audit lock; None while the gate is off or the device not short
+    (`feature`: only candidates that announced it, `target.plan`)."""
     if not chosen.enabled:
         return None
     return target.plan(
-        connection, task, device, need_mib=memory_mib, now=now, online_seconds=chosen.online_seconds, kinds=kinds
+        connection,
+        task,
+        device,
+        need_mib=memory_mib,
+        now=now,
+        online_seconds=chosen.online_seconds,
+        kinds=kinds,
+        feature=feature,
     )
 
 

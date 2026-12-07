@@ -10,7 +10,11 @@
   task of such a device; each candidate is tested, in scheduler order), its capacity warning is off and its free RAM
   (`Capacity.host_free_mib`, which already subtracts the work VMs waiting in its queue) covers `need_mib` plus what is
   **booked** on it (`booked_mib`): every test run handed to it that has not started (`hub.operation.handed_to`, state
-  `accepted`) and every CI check handed to it that has not started (`hub.ci_handover`, state `booked`).
+  `accepted`) and every CI check handed to it that has not started (`hub.ci_handover`, state `booked`) - and one that
+  started (`executing`, `running`) until a capacity sample of the device came at least `SAMPLE` after its start
+  (`hub.device_presence.last_heartbeat_at`): before, its VM is in no sample the hub has.
+- A CI check is handed only to a device that announced a CI area (feature `ci.checks` of `hub.device.features`,
+  `agent_hub.device.features.CI_CHECKS`): a device without one would bounce it at once.
 
 `plan` computes the candidates with room before any booking and needs no lock; `pick` re-reads the bookings and takes
 the first candidate that still has room. The caller of `pick` holds the global audit lock (`AUDIT_LOCK`) and writes the
@@ -32,6 +36,7 @@ import psycopg
 
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.device.access import DeviceView
+from agent_hub.device.features import CI_CHECKS
 from agent_hub.monitoring.vm_queue import queues
 from agent_hub.placement import service as placement
 from agent_hub.scheduler import load
@@ -47,6 +52,9 @@ CI_KINDS = frozenset({WORK, "ci"})
 HINT_MIB = 32768
 """The RAM of the largest CI size (`xlarge`, `agent_runner.workvm.manager.SIZES`): a device with room for the hint
 `handover_room` takes a check of every size."""
+SAMPLE = timedelta(seconds=15)
+"""The heartbeat interval of a runner, which carries its capacity sample (03-api.md section 6.2): a handed run or
+check that started stays booked until a sample came this long after its start (module docstring)."""
 
 
 @dataclass(frozen=True)
@@ -82,14 +90,26 @@ def _source(connection: Connection, device_id: UUID | str) -> load.Source:
     return load.Source(str(device_id), row[0], None if row[1] is None else str(row[1]))
 
 
-def _with_room(found: load.Inputs, need_mib: int) -> list[tuple[UUID, Capacity]]:
+def _with_room(
+    connection: Connection, found: load.Inputs, need_mib: int, feature: str | None
+) -> list[tuple[UUID, Capacity]]:
     """The usable candidates in scheduler order whose warning is off and whose free RAM covers `need_mib` (before the
-    bookings, which `pick` reads)."""
-    return [
+    bookings, which `pick` reads); with `feature` only those that announced it (module docstring)."""
+    rooms = [
         (UUID(item.device_id), item.capacity)
         for item, _fit in ranked(found.candidates)
         if not item.capacity.low and item.capacity.host_free_mib >= need_mib
     ]
+    if feature is None or not rooms:
+        return rooms
+    able = {
+        row[0]
+        for row in connection.execute(
+            "SELECT id FROM hub.device WHERE id = ANY(%s::uuid[]) AND %s = ANY(features)",
+            ([device for device, _capacity in rooms], feature),
+        )
+    }
+    return [room for room in rooms if room[0] in able]
 
 
 def _hint_inputs(
@@ -117,7 +137,8 @@ def _hint_inputs(
 def room_hint(connection: Connection, view: DeviceView, now: datetime, online_seconds: int) -> bool:
     """`handover_room` of the device state, from the inputs of `checks.hand`: the device is short for a CI check
     (`CI_KINDS`), and for one of the workgroups it is assigned to (`view`, in order) a candidate of `_hint_inputs`
-    still has room for the largest CI size (`HINT_MIB`) with the bookings read now (`pick`).
+    that announced a CI area (`CI_CHECKS`) still has room for the largest CI size (`HINT_MIB`) with the bookings read
+    now (`pick`).
 
     It differs from the decision of `checks.hand` only where a single task decides: a task placed on a device other
     than its workgroup's default, and a device assigned through the organization that holds the owner's credential
@@ -127,18 +148,24 @@ def room_hint(connection: Connection, view: DeviceView, now: datetime, online_se
         return False
     source = _source(connection, device_id)
     for _org_id, wg_id in view.assigned():
-        found = _with_room(_hint_inputs(connection, wg_id, source, now, online_seconds), HINT_MIB)
+        inputs = _hint_inputs(connection, wg_id, source, now, online_seconds)
+        found = _with_room(connection, inputs, HINT_MIB, CI_CHECKS)
         if pick(connection, Plan(HINT_MIB, tuple(found))) is not None:
             return True
     return False
 
 
 def booked_mib(connection: Connection, device_id: UUID | str) -> int:
-    """The RAM of the runs and checks handed to the device that have not started (module docstring)."""
+    """The RAM of the runs and checks handed to the device that are in no capacity sample of it yet: not started, or
+    started less than `SAMPLE` before its last heartbeat (module docstring; none started without a heartbeat row)."""
     row = connection.execute(
-        "SELECT (SELECT COALESCE(SUM(handed_mib), 0) FROM hub.operation WHERE handed_to = %s AND state = 'accepted')"
-        " + (SELECT COALESCE(SUM(memory_mib), 0) FROM hub.ci_handover WHERE target_id = %s AND state = 'booked')",
-        (device_id, device_id),
+        "WITH sampled AS (SELECT MAX(last_heartbeat_at) - %(sample)s AS at FROM hub.device_presence"
+        " WHERE device_id = %(device)s)"
+        " SELECT (SELECT COALESCE(SUM(handed_mib), 0) FROM hub.operation WHERE handed_to = %(device)s"
+        " AND (state = 'accepted' OR (state = 'executing' AND started_at > (SELECT at FROM sampled))))"
+        " + (SELECT COALESCE(SUM(memory_mib), 0) FROM hub.ci_handover WHERE target_id = %(device)s"
+        " AND (state = 'booked' OR (state = 'running' AND started_at > (SELECT at FROM sampled))))",
+        {"device": device_id, "sample": SAMPLE},
     ).fetchone()
     return int(cast(tuple[int], row)[0])
 
@@ -152,8 +179,10 @@ def plan(
     now: datetime,
     online_seconds: int,
     kinds: frozenset[str] = frozenset({WORK}),
+    feature: str | None = None,
 ) -> Plan | None:
-    """The candidates with room for the run before any booking (no lock); None when the source is not short."""
+    """The candidates with room for the run before any booking (no lock); None when the source is not short. With
+    `feature` only candidates that announced it (`CI_CHECKS` for a CI check)."""
     if not short(connection, source, now, kinds=kinds):
         return None
     found = load.elsewhere(
@@ -165,7 +194,7 @@ def plan(
         owner=task.owner_id,
         online_seconds=online_seconds,
     )
-    return Plan(need_mib, tuple(_with_room(found, need_mib)))
+    return Plan(need_mib, tuple(_with_room(connection, found, need_mib, feature)))
 
 
 def pick(connection: Connection, chosen: Plan | None) -> UUID | None:

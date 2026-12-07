@@ -15,16 +15,18 @@ head itself) and hands the check over here:
 - **`hand`** (`POST /v1/device/ci-handovers`, `device:session`): the owner's session runs on the calling device in a
   workgroup it is assigned to (`404 not_found` / `403 forbidden`), the object is a complete `workspace` object of that
   session by that device (`400 request_invalid` at `/object_id`). While the hub runs with `AGENT_HUB_CAPACITY_MOVE=1`
-  and the device is short, the check is booked on the first device with room (`agent_hub.handover.target`: the room is
-  computed before the global audit lock, the bookings read again under it) and the answer names it (`target`);
+  and the device is short, the check is booked on the first device with room that announced a CI area (feature
+  `ci.checks`; `agent_hub.handover.target`: the room is computed before the global audit lock, the bookings read again
+  under it) and the answer names it (`target`);
   otherwise the object is deleted and the answer is `target: null` - the check waits for the device's own VM as
   today. The same `handover_id` again answers the same (`409 id_conflict` for other content).
 - **The target** finds the check in `ci_handovers` of its device state (`listing`) while it is `booked` or `running`,
   reads the object (`agent_hub.handover.runs.readable`), runs the check like a local one, stores the log for the
   owner's task and reports (`report`, `POST /v1/device/ci-handovers/{handover}/report`): `running` once its VM is
-  there (the booking ends), `ended` with the result, or `gone` for a check it lost in a restart. Allowed steps:
-  `booked` -> `running`/`ended`/`gone`, `running` -> `ended`/`gone`; the current state again changes nothing; every
-  other step is `409 id_conflict`. A final step deletes the object.
+  there (the booking ends once a capacity sample of the target came `target.SAMPLE` after it), `ended` with the
+  result, or `gone` for a check it lost in a restart. Allowed steps: `booked` -> `running`/`ended`/`gone`, `running`
+  -> `ended`/`gone`; the current state again changes nothing; every other step is `409 id_conflict`. A final step
+  deletes the object.
 - **The source** reads the state and the result from `ci_handovers_out` of its device state (`listing_out`) for the
   controller's `result` - not from a read endpoint, since the controller polls every few seconds and an audited read
   per poll would flood the audit - and forwards the controller's `cancel` (`superseded`, `closed`, `stopped`; `cancel`,
@@ -55,6 +57,7 @@ from agent_hub.auth.fields import Strict, Uuid7
 from agent_hub.contexts.store import own_session
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.access import DeviceView
+from agent_hub.device.features import CI_CHECKS
 from agent_hub.errors import HubError
 from agent_hub.handover import runs, target
 from agent_hub.sessions.taskstate import TaskRow
@@ -204,7 +207,16 @@ def room(
     """`room` of the module docstring: `{room}` - `hand` would book a device now (the same plan and the bookings read
     now, without the lock). It writes nothing and appends no audit row of its own (`unchanged`)."""
     task = _session(connection, view, device, request.session_id)
-    found = runs.plan(connection, gate, task, device, memory_mib=request.memory_mib, now=now, kinds=target.CI_KINDS)
+    found = runs.plan(
+        connection,
+        gate,
+        task,
+        device,
+        memory_mib=request.memory_mib,
+        now=now,
+        kinds=target.CI_KINDS,
+        feature=CI_CHECKS,
+    )
     unchanged()
     return {"room": target.pick(connection, found) is not None}
 
@@ -214,7 +226,16 @@ def hand(
 ) -> dict[str, Any]:
     """`hand` of the module docstring: `{target, replayed}`."""
     task = _session(connection, view, device, request.session_id)
-    found = runs.plan(connection, gate, task, device, memory_mib=request.memory_mib, now=now, kinds=target.CI_KINDS)
+    found = runs.plan(
+        connection,
+        gate,
+        task,
+        device,
+        memory_mib=request.memory_mib,
+        now=now,
+        kinds=target.CI_KINDS,
+        feature=CI_CHECKS,
+    )
     connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
     stored = connection.execute(
         "SELECT session_id, source_id, object_id, memory_mib, target_id FROM hub.ci_handover WHERE id = %s",

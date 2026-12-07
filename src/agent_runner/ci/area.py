@@ -54,10 +54,15 @@ hub's pull links, spec 16 section 18.6 - decided from the records, so also after
 controller kept its heads) is never handed - the hub hands only checks of the calling device's own sessions (`403`,
 which refuses a check the same way): `check` refuses it with `handover_deferred` but sets no back-off, so it stays
 queued at the controller (never in this device's VM queue, which ends after `WORKVM_QUEUE_SECONDS`), the other checks
-of its size are handed as usual, and it starts here once the admission would start its VM. A handed check that is
-`gone` without `started_at` never ran there and runs here. The device with room runs a handed check with `take` like
-a local one and reports `running` and `ended`; `cancel_handed` ends it on a forwarded cancel. The controller sets the
-commit status as today.
+of its size are handed as usual, and it starts here once the admission would start its VM. The hub hands checks only
+to devices that announce a CI area (feature `ci.checks`, `agent_runner.sync.ws.features`). A handed check that is
+`gone` without `started_at` never ran there (a target without a CI area after all, or the hub expired its booking):
+it is taken back and waits here like a check the admission would not start - `result` answers `queued`, and a later
+`result` or `check` of it starts it once `can_start` holds, never before (it was handed because this device is short;
+its VM queue would end it `error` after `WORKVM_QUEUE_SECONDS`); a cancel ends it `cancelled` at once. The device with
+room runs a handed check with `take` like a local one and reports `running` and `ended`; `cancel_handed` ends it on a
+forwarded cancel. A cancel of a handed check is forwarded (`CiHandover.cancel` repeats a failed one) and the check is
+pruned `KEEP_S` after it. The controller sets the commit status as today.
 
 Every step is a log line with IDs only (`runner.ci ...`); refusals and failures never carry the request's content.
 """
@@ -373,6 +378,7 @@ class Area:
         self._prune()
         joined = next((found for found in self.checks.values() if found.key == key), None)
         if joined is not None:  # a restarted controller asks again for a check that runs or ran
+            await self._resume(joined)
             return {"check_id": joined.check_id}
         path = self.spool / archive
         if not path.is_file():
@@ -430,14 +436,25 @@ class Area:
         self._deferred.pop(found.spec.size, None)
         return handed
 
+    async def _resume(self, found: Check) -> None:
+        """Start a check taken back from a handover once the admission would start its VM (module docstring)."""
+        waiting = found.handover_id is None and found.task is None and found.state == "queued"
+        if waiting and await self.workvms.can_start(found.spec.size, kind=CI):
+            self._start(found)
+            self.log(f"runner.ci check_started check_id={found.check_id} task_id={found.owner.task_id}")
+
     async def result(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
         found = self._check_of(body)
-        if found.handover_id is None:
-            return found.answer()
-        if self.handover.never_ran(found.handover_id):  # no device took it (none with a CI area): it runs here
+        if found.handover_id is not None and self.handover.never_ran(found.handover_id):
+            # no device ran it (a target without a CI area, or a booking the hub expired): it waits here, queued at
+            # the controller until `can_start` holds - never in this device's VM queue (module docstring)
             self.log(f"runner.ci check_taken_back check_id={found.check_id} handover_id={found.handover_id}")
             found.handover_id = None
-            self._start(found)
+            if found.cancel is not None:
+                found.end("cancelled", reason=found.cancel)
+                found.ended_at = found.ended_at or self.clock()
+        if found.handover_id is None:
+            await self._resume(found)
             return found.answer()
         answer = self.handover.answer(found.handover_id)
         if answer is None:  # the target lost it in a restart, or the hub forgot it: as a check lost here
@@ -452,11 +469,16 @@ class Area:
         if reason not in CANCEL_REASONS:
             raise LinkRefused("request_invalid")
         if found.handover_id is not None:
-            await self.handover.cancel(found.handover_id, str(reason))
+            found.cancel = found.cancel or str(reason)
+            await self.handover.cancel(found.handover_id, str(reason))  # repeated by `CiHandover` until it is taken
+            found.ended_at = found.ended_at or self.clock()  # pruned after `keep_s` like an ended local check
             return {}
         if found.state not in FINAL:
             found.cancel = found.cancel or str(reason)
-            if found.workvm_id is None and found.task is not None:
+            if found.task is None:  # taken back from a handover, waiting for `can_start`: nothing ran
+                found.end("cancelled", reason=found.cancel)
+                found.ended_at = self.clock()
+            elif found.workvm_id is None:
                 found.task.cancel()  # still waiting for its VM: nothing ran
         return {}
 

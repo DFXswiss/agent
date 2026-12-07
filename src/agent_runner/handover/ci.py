@@ -8,11 +8,14 @@ then packs the controller's head archive with the check (`objects.pack`: `spec.j
 sealed object of the owner's session (`objects.upload`) and asks the hub for a device with room (`POST
 /v1/device/ci-handovers`). With a `target` the check is handed: the area answers the controller's `result` from
 `answer` - the state and result the hub lists in `ci_handovers_out` of the device state, kept by `reconcile` - and
-forwards its `cancel` (`cancel`, `POST /v1/device/ci-handovers/{handover}/cancel`). Without one, or when anything
-fails before the hub booked a device, the check stays queued (the hub deleted the object). `gone` (the target lost
-the check in a restart) and a handover the hub forgot answer `not_found`, as a check this runner lost in a restart
-does: the controller marks the status `error` (decision D-14 stays open). The controller sets the commit status
-itself, as for every check.
+forwards its `cancel` (`cancel`, `POST /v1/device/ci-handovers/{handover}/cancel`; a forward that fails is kept in
+`cancels` and sent again on every `reconcile` until the hub took it or lists the check ended, gone or not at all).
+Without a target, or when anything fails before the hub booked a device, the check stays queued (the hub deleted the
+object). A check `gone` with `started_at` (the target lost it in a restart after it started) and a handover the hub
+forgot answer `None` (`not_found`), as a check this runner lost in a restart does: the controller marks the status
+`error` (decision D-14 stays open). One `gone` without `started_at` never ran there (`never_ran`): the area takes it
+back and keeps it queued at the controller until its own admission would start its VM
+(`agent_runner.ci.area.Area.result`). The controller sets the commit status itself, as for every check.
 
 **Target** (`reconcile`, every reconcile of the device state): each check of `ci_handovers` this runner does not run yet
 is fetched (`objects.fetch`), unpacked into the scratch directory and run by the area like a local check (`Area.take`),
@@ -63,7 +66,8 @@ def enabled(desired: Mapping[str, Any] | None) -> bool:
 
 class Forbidden(Exception):
     """The hub refused the room request with `403`: the owner's session is not one of the calling device's sessions
-    (spec 16 section 18.6). The check runs here and the area records no back-off for its size."""
+    (spec 16 section 18.6). The area refuses the check `handover_deferred` without a back-off for its size: it stays
+    queued at the controller (never in this device's VM queue) and starts here once the admission would start its VM."""
 
 
 Report = Callable[[str, Mapping[str, Any]], Awaitable[None]]
@@ -80,6 +84,8 @@ class CiHandover:
     """Handed checks the hub has not listed yet (kept until it does)."""
     room_epoch: int = 0
     """How often the hint `handover_room` came on (`room`)."""
+    cancels: dict[str, str] = field(default_factory=dict)
+    """Forwarded cancels the hub has not taken yet: handover ID -> reason (sent again by `reconcile`)."""
     _hint: bool = False
 
     def line(self, text: str) -> None:
@@ -174,11 +180,25 @@ class CiHandover:
         return hint
 
     async def cancel(self, handover: str, reason: str) -> None:
-        """Forward the controller's cancel; a failure is logged (the target ends the check with its time limit)."""
+        """Forward the controller's cancel; a failure keeps it in `cancels`, and `reconcile` sends it again until the
+        hub took it (the hub keeps the first reason, so a repeat changes nothing there)."""
         try:
             await self.env.hub.request("POST", f"/v1/device/ci-handovers/{handover}/cancel", {"reason": reason})
         except Exception as error:
+            self.cancels.setdefault(handover, reason)
             self.line(f"cancel_failed handover_id={handover} error={type(error).__name__}")
+            return
+        self.cancels.pop(handover, None)
+
+    async def _resend_cancels(self) -> None:
+        """The cancels a failed forward left (`cancels`): dropped once the hub lists the check ended or gone, or no
+        longer lists it; else sent again."""
+        for handover, reason in list(self.cancels.items()):
+            found = self.outgoing.get(handover)
+            if found is None or found.get("state") in ("ended", "gone"):
+                self.cancels.pop(handover, None)
+                continue
+            await self.cancel(handover, reason)
 
     # -- target -------------------------------------------------------------------------------------------------
 
@@ -200,6 +220,7 @@ class CiHandover:
             self.outgoing.pop(forgotten, None)
         self.fresh -= set(listed)
         self.outgoing.update(listed)
+        await self._resend_cancels()
         for item in _items(desired.get("ci_handovers")):
             handover = item.get("handover_id")
             if not isinstance(handover, str):

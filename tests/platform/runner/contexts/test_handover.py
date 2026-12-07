@@ -390,6 +390,39 @@ def test_ci_handover_from_the_short_device_to_the_one_with_room(rig: Rig, tmp_pa
     run(rig, body)
 
 
+def test_a_failed_cancel_is_sent_again_until_the_hub_took_it(rig: Rig) -> None:
+    """A forwarded cancel that did not reach the hub stays pending and goes again with every reconcile while the hub
+    lists the check open (or has not listed it yet); one the hub lists ended, gone or not at all is dropped unsent."""
+
+    async def body(env: Any) -> None:
+        ck, _owner = await setup(env)
+        handover = CiHandover(ck.contexts, lambda: MOVE)
+        handed = "01930074-0000-7000-8000-000000000074"
+        cancel = f"/v1/device/ci-handovers/{handed}/cancel"
+        handover.outgoing[handed] = {"handover_id": handed, "target_id": TARGET, "state": "booked", "result": None}
+        handover.fresh.add(handed)
+        ck.hub.errors.append(transport_error())
+        await handover.cancel(handed, "superseded")
+        assert handover.cancels == {handed: "superseded"}
+        ck.hub.errors.append(transport_error())
+        await handover.reconcile({}, Area())  # not listed yet (fresh): sent again, failed again
+        assert handover.cancels == {handed: "superseded"}
+        out = {"handover_id": handed, "target_id": TARGET, "state": "running", "result": None}
+        ck.hub.answers[cancel] = [{}]
+        await handover.reconcile({"ci_handovers_out": [out]}, Area())  # listed running: sent, taken
+        assert handover.cancels == {}
+        assert ck.hub.targets.count(("POST", cancel)) == 3
+        await handover.reconcile({"ci_handovers_out": [out]}, Area())  # nothing pending: nothing sent
+        handover.cancels[handed] = "closed"
+        await handover.reconcile({"ci_handovers_out": [{**out, "state": "ended"}]}, Area())  # ended: dropped
+        handover.cancels[handed] = "closed"
+        await handover.reconcile({"ci_handovers_out": []}, Area())  # forgotten: dropped
+        assert handover.cancels == {}
+        assert ck.hub.targets.count(("POST", cancel)) == 3
+
+    run(rig, body)
+
+
 def test_a_check_the_hub_would_not_take_uploads_nothing(rig: Rig, tmp_path: Path) -> None:
     async def body(env: Any) -> None:
         ck, owner = await setup(env)

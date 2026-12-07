@@ -1,10 +1,11 @@
 """Reconcile step `handover` (order 57, after the sessions step that keeps the desired state for the session
 environment; ADR-631 section 8): the test runs of `handed_runs`, each recorded once for the operation pipeline
 (`agent_runner.handover.runs.take`), and the CI checks of the device state (`ci_handovers`, `ci_handovers_out`)
-through the CI area of this daemon (`agent_runner.handover.ci`). A device without a CI area (no CI controller
-configured) cannot run a handed check: it reports each one `gone` at once, before it started (no `started_at`), so
-its source takes the check back and runs it itself (`agent_runner.ci.area.Area.result`, `CiHandover.never_ran`)
-instead of waiting for the hub to give up on it.
+through the CI area of this daemon (`agent_runner.handover.ci`). The hub hands checks only to a device that announces
+a CI area (feature `ci.checks`, `agent_runner.sync.ws.features`); one whose area did not start after all (no work
+VMs) cannot run a handed check: it reports each one `gone` at once, before it started (no `started_at`), so its source
+takes the check back instead of waiting an hour for the hub to give up on it. The source keeps it queued at its
+controller until its own admission would start the VM (`agent_runner.ci.area.Area.result`, `CiHandover.never_ran`).
 """
 
 from __future__ import annotations

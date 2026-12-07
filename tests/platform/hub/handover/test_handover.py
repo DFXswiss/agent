@@ -20,6 +20,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.config import ConfigError, load_config
 from agent_hub.crypto.encoding import format_time
+from agent_hub.device.features import CI_CHECKS
 from agent_hub.failover import sweep
 from agent_hub.handover import checks, jobs, runs, target
 from agent_hub.sessions.effects import Effects
@@ -196,6 +197,7 @@ def scene(world: World, fleet: Fleet) -> Iterator[Scene]:
     desk = Desk(org_device_scene(world))
     desk.online(desk.scene.device, SHORT)
     desk.online(desk.scene.other_device, ROOM)
+    desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", [CI_CHECKS], desk.scene.other_device.id)
     found = Scene(desk, fleet)
     found.queue(found.short)
     original = desk.hub.app.state.hub
@@ -326,9 +328,23 @@ def test_handed_run_is_listed_booked_and_replayed(scene: Scene) -> None:
     with scene.desk.hub.pool.connection() as connection:
         assert target.booked_mib(connection, scene.room.id) == 8192
     assert scene.step(operation, "executing", scene.room) == [(scene.outbox.position(scene.room), "ok", None)]
-    assert "handed_runs" not in scene.state(scene.room)  # booked only until it starts
+    assert "handed_runs" not in scene.state(scene.room)  # listed only until it starts
     with scene.desk.hub.pool.connection() as connection:
-        assert target.booked_mib(connection, scene.room.id) == 0
+        assert target.booked_mib(connection, scene.room.id) == 8192  # its VM is in no capacity sample of B yet
+    _sampled(scene, scene.room, target.SAMPLE - timedelta(seconds=1))
+    with scene.desk.hub.pool.connection() as connection:
+        assert target.booked_mib(connection, scene.room.id) == 8192  # a sample too soon after the start
+    _sampled(scene, scene.room, target.SAMPLE)
+    with scene.desk.hub.pool.connection() as connection:
+        assert target.booked_mib(connection, scene.room.id) == 0  # the sample counts its VM
+    scene.desk.offline(scene.room)
+    with scene.desk.hub.pool.connection() as connection:
+        assert target.booked_mib(connection, scene.room.id) == 0  # no heartbeat row: no candidate anyway
+
+
+def _sampled(scene: Scene, device: Actor, after: timedelta) -> None:
+    """A heartbeat of `device` with its capacity sample `after` the hub's now (the time of the reported start)."""
+    scene.desk.online(device, ROOM, seen=scene.now() + after)
 
 
 def test_the_next_device_takes_the_run_when_the_best_is_booked(scene: Scene) -> None:
@@ -442,6 +458,9 @@ def test_ci_check_is_handed_reported_and_cancelled(scene: Scene) -> None:
     assert scene.report(handover, {"state": "running"}).status_code == 200
     assert scene.report(handover, {"state": "running"}).status_code == 200  # again: no change
     with scene.desk.hub.pool.connection() as connection:
+        assert target.booked_mib(connection, scene.room.id) == 8192  # its VM is in no capacity sample of B yet
+    _sampled(scene, scene.room, target.SAMPLE)
+    with scene.desk.hub.pool.connection() as connection:
         assert target.booked_mib(connection, scene.room.id) == 0
     assert scene.objects.logged(task, session, device=scene.room)  # the check's log for the owner's task
     assert scene.cancel(handover).status_code == 200
@@ -461,6 +480,22 @@ def test_ci_check_is_handed_reported_and_cancelled(scene: Scene) -> None:
     assert scene.cancel(handover).status_code == 200  # an ended check keeps its result
     assert scene.report(handover, {"state": "running"}).status_code == 409
     assert scene.report(handover, {"state": "gone"}).status_code == 409
+
+
+def test_a_ci_check_goes_only_to_a_device_that_announced_a_ci_area(scene: Scene) -> None:
+    """A device without `ci.checks` would bounce a handed check at once (the runner reports it `gone`): the hint, the
+    room request and the handover leave it out, while a test run is still handed to it."""
+    scene.desk.execute("UPDATE hub.device SET features = '{}' WHERE id = %s", scene.room.id)
+    task, session = scene.session()
+    assert "handover_room" not in scene.state(scene.short)
+    body = {"session_id": session, "memory_mib": 8192}
+    assert scene.fleet.client(scene.short).post("/v1/device/ci-handovers/room", json=body).json() == {"room": False}
+    sealed = scene.copy(task, session)
+    assert scene.check(session, sealed)[1] == {"target": None, "replayed": False}
+    assert not scene.exists(sealed.object_id)
+    assert scene.run(session, scene.copy(task, session))[1]["handed_to"] == scene.room.id  # a test run needs no area
+    scene.desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", [CI_CHECKS], scene.room.id)
+    assert scene.check(session, scene.copy(task, session))[1]["target"] == scene.room.id
 
 
 def test_ci_handover_refusals(scene: Scene) -> None:

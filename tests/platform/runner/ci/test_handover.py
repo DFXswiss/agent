@@ -125,27 +125,96 @@ def test_a_check_that_would_not_start_is_handed_and_answered_from_the_hub(world:
     _run(world, body, spool=spool, handover=handover)
 
 
-def test_a_check_no_device_took_runs_here_after_all(world: World, spool: Path) -> None:
-    """A handed check that went from `booked` to `gone` never ran (its target has no CI area): it runs here."""
+def _no_vm_asked(area: Area) -> list[str]:
+    """Records every VM the area asks for (`WorkVms.obtain`): a check that waits for a VM here."""
+    asked: list[str] = []
+    obtain = area.workvms.obtain
+
+    async def recording(*args: Any, **options: Any) -> Any:
+        asked.append(str(options.get("size")))
+        return await obtain(*args, **options)
+
+    area.workvms.obtain = recording  # type: ignore[method-assign]
+    return asked
+
+
+@pytest.mark.parametrize("started_by", ["result", "check"])
+def test_a_check_no_device_ran_waits_queued_here_until_a_vm_would_start(
+    world: World, spool: Path, started_by: str
+) -> None:
+    """A handed check that went from `booked` to `gone` without a start never ran there (a target whose CI area did
+    not start, or a booking the hub expired after an hour): it is taken back, but this device is short, so it stays
+    queued at the controller while `can_start` is false - no VM is asked for here, nothing waits in this device's VM
+    queue (which would end it `error`) and it is never handed again - and starts from a later `result` or `check` (a
+    restarted controller asking again) once `can_start` holds."""
     world.scripts[PASSING] = (TAIL, "exited", 0)
     handover = Handover()
 
     async def body(area: Area) -> str:
         await _full(area)
+        asked = _no_vm_asked(area)
         check_id = (await area.handle("check", request()))["check_id"]
         handover.answers[HANDOVER] = {"state": "passed"}  # ended there: the hub's answer counts
         assert (await area.handle("result", {"check_id": check_id}))["state"] == "passed"
         assert area.checks[check_id].ended_at is not None  # pruned like a local check
         second = (await area.handle("check", request("lint")))["check_id"]
         handover.never.add(HANDOVER)
-        assert (await area.handle("result", {"check_id": second}))["state"] in ("queued", "running")
-        task = area.checks[second].task
+        found = area.checks[second]
+        for _ in range(3):  # the controller polls on while this device is short
+            assert (await area.handle("result", {"check_id": second}))["state"] == "queued"
+            assert (await area.handle("check", request("lint")))["check_id"] == second  # joined, still queued
+            await asyncio.sleep(0)
+        assert (found.handover_id, found.task, found.ended_at) == (None, None, None)
+        assert asked == []  # nothing waits for a VM here
+        assert len(handover.handed) == 2  # and it is not handed again
+        await _room_here(area)
+        if started_by == "result":
+            assert (await area.handle("result", {"check_id": second}))["state"] in ("queued", "running")
+        else:
+            assert (await area.handle("check", request("lint")))["check_id"] == second
+        task = found.task
         assert task is not None
         await task
+        assert asked == ["standard"]
         return str((await area.handle("result", {"check_id": second}))["state"])
 
     assert _run(world, body, spool=spool, handover=handover) == "passed"
-    assert any(line.startswith("runner.ci check_taken_back") for line in world.logs)
+    assert sum(line.startswith("runner.ci check_taken_back") for line in world.logs) == 1
+    assert any(line.startswith("runner.ci check_started") for line in world.logs)
+
+
+def test_a_check_taken_back_or_cancelled_while_handed_ends_cancelled_without_a_vm(world: World, spool: Path) -> None:
+    """A cancel ends a taken-back check that waits here at once (nothing ran); a check cancelled while it was handed
+    and then taken back ends `cancelled` too, never started here. The cancel of a handed check is forwarded and the
+    check pruned `keep_s` after it."""
+    handover = Handover()
+    now = [1000.0]
+
+    async def body(area: Area) -> None:
+        await _full(area)
+        asked = _no_vm_asked(area)
+        waiting = (await area.handle("check", request()))["check_id"]
+        handover.never.add(HANDOVER)
+        assert (await area.handle("result", {"check_id": waiting}))["state"] == "queued"
+        assert await area.handle("cancel", {"check_id": waiting, "reason": "superseded"}) == {}
+        answer = await area.handle("result", {"check_id": waiting})
+        assert (answer["state"], answer["reason"]) == ("cancelled", "superseded")
+        handover.never.clear()
+        handed = (await area.handle("check", request("lint")))["check_id"]
+        assert await area.handle("cancel", {"check_id": handed, "reason": "closed"}) == {}
+        assert handover.cancelled == [(HANDOVER, "closed")]
+        assert area.checks[handed].ended_at == now[0]  # pruned like an ended check
+        handover.never.add(HANDOVER)  # the target never took it: taken back, but cancelled already
+        await _room_here(area)
+        answer = await area.handle("result", {"check_id": handed})
+        assert (answer["state"], answer["reason"]) == ("cancelled", "closed")
+        assert area.checks[handed].task is None
+        assert asked == []
+        now[0] += area.keep_s
+        area._prune()
+        assert area.checks == {}
+
+    _run(world, body, spool=spool, handover=handover, clock=lambda: now[0])
 
 
 def test_a_refused_handover_defers_the_check_and_a_hub_without_handovers_keeps_it_here(
@@ -422,6 +491,26 @@ def test_a_403_of_the_room_request_keeps_the_check_queued_at_the_controller_with
     assert any(line.startswith("runner.ci check_kept") and "reason=forbidden" in line for line in world.logs)
     assert not any(line.startswith("runner.ci check_deferred") for line in world.logs)
     assert any(line.startswith("runner.ci check_started") for line in world.logs)
+
+
+def test_only_a_device_with_a_ci_area_announces_ci_checks(tmp_path: Path) -> None:
+    """The hub hands CI checks only to devices that announce `ci.checks` on the live channel: a device whose
+    `ci/area.json` fits and names a spool (the area runs no checks without one)."""
+    from types import SimpleNamespace  # noqa: PLC0415
+
+    from agent_runner.sync.ws import CI_CHECKS, features  # noqa: PLC0415
+
+    def announced() -> bool:
+        return CI_CHECKS in features(SimpleNamespace(config=SimpleNamespace(home=tmp_path)))
+
+    assert not announced()  # no area file
+    area = tmp_path / "ci" / "area.json"
+    area.parent.mkdir()
+    area.write_text('{"socket": "/run/agent-ci/ci.sock", "gid": 601}', encoding="utf-8")
+    assert not announced()  # no spool: no checks
+    area.write_text('{"socket": "/run/agent-ci/ci.sock", "gid": 601, "spool": "/var/spool/ci"}', encoding="utf-8")
+    assert announced()
+    assert CI_CHECKS not in features(SimpleNamespace(config=SimpleNamespace()))  # no home
 
 
 class AreaLink:
