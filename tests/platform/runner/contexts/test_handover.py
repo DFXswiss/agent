@@ -326,9 +326,11 @@ def test_the_target_reports_again_what_the_hub_missed_and_the_source_forgets_old
         assert old not in handover.outgoing
         assert handover.never_ran(new)
         assert not handover.never_ran(old)
+        assert (handover.started(new), handover.started(old)) == (None, None)  # not started there; not listed
         started = {**gone, "started_at": "2026-11-21T12:00:00.000Z"}
         await handover.reconcile({"ci_handovers_out": [started]}, area)
         assert not handover.never_ran(new)  # the hub recorded its start there: lost, never taken back (D-14)
+        assert handover.started(new) == "2026-11-21T12:00:00.000Z"  # the start the source's `ci.check` names
         assert not handover.room()  # no hint listed
 
     run(rig, body)

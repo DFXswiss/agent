@@ -1517,7 +1517,10 @@ is on agent.dfx.swiss. Each head the controller accepts is a run with an ID of i
 every acceptance). Each change of a check's state as the page shows it (`held` while step 5 holds it for Review 1,
 `queued`, `running`, the final state, `superseded`) goes to the runner's CI area (op `report`), which writes it as the
 encrypted event `ci.check` of the head's task and session with `ref` = the run, adding what it knows itself (start,
-end, duration, exit code, test counts and the log). The web shows the runs on the task's tab **CI**; one run alone is
+end, duration, exit code, test counts and the log; for a check handed to another device, ADR-631 §8, the source's area
+takes them from `ci_handovers_out`: the start is the hub time the target reported it `running`, the rest the target's
+result once it ended, which names no job, so the event names no `job_id` and the page offers no log for it). The web
+shows the runs on the task's tab **CI**; one run alone is
 `<task_url>?tab=ci&run=<run>` (`CiConfig.page`), the address meant as the target of the head's aggregated status. The
 log of an ended check is the encrypted log of step 5, stored under the job ID of the check's command (its `ref`
 `j-<12 hex>`, `04-crypto.md` §4.12; before ADR-691 it named the check ID, which the log format refuses, so no CI log

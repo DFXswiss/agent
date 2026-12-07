@@ -82,8 +82,11 @@ check the admission would not start - `result` answers `queued`, and a later `re
 `can_start` holds, never before (it was handed because this device is short; its VM queue would end it `error` after
 `WORKVM_QUEUE_SECONDS`); a cancel ends it `cancelled` at once. The device with room runs a handed check with `take`
 like a local one and reports `running` and `ended`; `cancel_handed` ends it on a forwarded cancel. A cancel of a
-handed check is forwarded (`CiHandover.cancel` repeats a failed one) and the check is pruned `KEEP_S` after it. The
-controller sets the commit status as today.
+handed check is forwarded (`CiHandover.cancel` repeats a failed one) and the check is pruned `KEEP_S` after it. A
+**report** of a handed check takes its facts from the hub's listing (`_facts`): `started_at` is the hub time the target
+reported it `running` (`CiHandover.started`), and once it ended the duration, exit code, counts and log are the
+target's result; that result names no job, so the event names no `job_id`. The controller sets the commit status as
+today.
 
 Every step is a log line with IDs only (`runner.ci ...`); refusals and failures never carry the request's content.
 """
@@ -880,20 +883,46 @@ class Area:
             "check": name,
             "state": state,
             "reason": None if reason is None else (reason if reason in REPORT_REASONS else "other"),
-            "check_id": None if found is None else found.check_id,
-            "job_id": found.job_id if found is not None and found.log is not None and final else None,
             "queued_at": queued_at,
-            "started_at": None if found is None else found.started,
             "ended_at": ended,
-            # an open check has no duration yet (a report is not repeated while it runs)
-            "duration_ms": found.duration_ms if found is not None and found.started is not None and final else None,
-            "exit_code": found.exit_code if found is not None and final else None,
-            "summary": found.summary if found is not None and final else None,
-            "log": found.log if found is not None and final else None,
+            **self._facts(found, final),
         }
         await self.emit(owner, run, event)
         self.log(f"runner.ci reported run={run} state={state} check_id={event['check_id']}")
         return {}
+
+    def _facts(self, found: Check | None, final: bool) -> dict[str, Any]:
+        """The facts of a reported check (`report`): the area's own record of it, or for a check handed to another
+        device (ADR-631 section 8) the hub's listing - `started_at` the hub time the target reported it `running`,
+        and once ended the target's result. That result names no job, so the event names no `job_id` for it. An open
+        check has no duration yet (a report is not repeated while it runs)."""
+        if found is None:
+            return dict.fromkeys(("check_id", "job_id", "started_at", "duration_ms", "exit_code", "summary", "log"))
+        if found.handover_id is None:
+            started, job_id = found.started, found.job_id if found.log is not None else None
+            result: Mapping[str, Any] = {
+                "duration_ms": found.duration_ms,
+                "exit_code": found.exit_code,
+                "summary": found.summary,
+                "log": found.log,
+            }
+        else:
+            started, job_id = self.handover.started(found.handover_id), None
+            answer = self.handover.answer(found.handover_id)
+            result = answer if answer is not None and answer.get("state") in FINAL else {}
+        if not final:
+            return {"check_id": found.check_id, "started_at": started} | dict.fromkeys(
+                ("job_id", "duration_ms", "exit_code", "summary", "log")
+            )
+        return {
+            "check_id": found.check_id,
+            "job_id": job_id,
+            "started_at": started,
+            "duration_ms": result.get("duration_ms") if started is not None else None,
+            "exit_code": result.get("exit_code"),
+            "summary": result.get("summary"),
+            "log": result.get("log"),
+        }
 
     async def close(self) -> None:
         """Stop the checks (daemon shutdown): each deletes its VM; the rest goes with the work VM reconciliation."""

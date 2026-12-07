@@ -14,7 +14,7 @@ from typing import Any, cast
 
 import pytest
 
-from agent_runner.ci.area import DEFER_S, Area, owner_of
+from agent_runner.ci.area import DEFER_S, TIME, Area, owner_of
 from agent_runner.ci.controller import Controller
 from agent_runner.ci.link import LinkRefused
 from agent_runner.handover import objects
@@ -22,10 +22,11 @@ from agent_runner.handover.ci import KEPT_S, UNASKED_S, CiHandover, Forbidden
 from agent_runner.handover.objects import Owner as HandedOwner
 from agent_runner.store.migrate import migrate
 from agent_runner.sync.http import HubRefusal, HubTransportError
+from tests.platform.contracts.harness import Contracts
 
 from ..workvm.kit import World
 from .kit import ORG, PR_SESSION, PR_TASK, REPO, SHA, WG, config
-from .test_area import ARCHIVE, OWNER, PASSING, TAIL, check, head_archive, request
+from .test_area import ARCHIVE, LOG, OWNER, PASSING, TAIL, check, head_archive, report, request
 
 HANDOVER = "01930060-0000-7000-8000-000000000060"
 
@@ -39,6 +40,7 @@ class Handover:
         self.answers: dict[str, Mapping[str, Any] | None] = {}
         self.cancelled: list[tuple[str, str]] = []
         self.never: set[str] = set()
+        self.started_at: dict[str, str] = {}
         self.taking = True
         self.hint = True
         self.room_epoch = 1
@@ -66,6 +68,9 @@ class Handover:
 
     def never_ran(self, handover: str) -> bool:
         return handover in self.never
+
+    def started(self, handover: str) -> str | None:
+        return self.started_at.get(handover)
 
     async def cancel(self, handover: str, reason: str) -> None:
         self.cancelled.append((handover, reason))
@@ -198,6 +203,65 @@ def test_a_check_asked_again_while_it_is_handed_joins_it_and_a_deferred_one_free
         assert area._keys == {}
 
     _run(world, body, spool=spool, handover=handover)
+
+
+def test_a_report_of_a_handed_check_takes_the_hub_s_start_and_the_target_s_result(world: World, spool: Path) -> None:
+    """The source reports a handed check from the hub's listing (`Area._facts`): `started_at` is the hub time the
+    target reported it `running`, and once it ended the duration, exit code, counts and log are the target's result.
+    That result names no job, so the event names no `job_id`; a final report without the target's result (the hub
+    lists it open still, or no longer at all) has none of its facts, and one the target never started no duration."""
+    handover = Handover()
+    events: list[dict[str, Any]] = []
+    started = "2026-12-06T12:00:05.000Z"
+    result = {
+        "state": "passed",
+        "exit_code": 0,
+        "duration_ms": 4200,
+        "ready_ms": 900,
+        "summary": {"passed": 3, "failed": 0, "skipped": None, "errors": None},
+        "log": dict(LOG),
+        "reason": None,
+        "workvm_id": "wvm-0000abcd",
+    }
+
+    async def emit(_owner: Any, _run: str, body: Mapping[str, Any]) -> None:
+        events.append(dict(body))
+
+    async def body(area: Area) -> str:
+        await _full(area)
+        check_id = str((await area.handle("check", request()))["check_id"])
+        handover.answers[HANDOVER] = {"state": "queued"}  # booked there, not started
+        await area.handle("report", report("queued", check_id=check_id))
+        handover.started_at[HANDOVER], handover.answers[HANDOVER] = started, {"state": "running"}
+        await area.handle("report", report("running", check_id=check_id))
+        handover.answers[HANDOVER] = result  # ended there
+        assert (await area.handle("result", {"check_id": check_id}))["state"] == "passed"
+        await area.handle("report", report("passed", check_id=check_id))
+        handover.answers[HANDOVER] = {"state": "running"}  # the hub lists it open still
+        await area.handle("report", report("cancelled", reason="closed", check_id=check_id))
+        handover.answers.pop(HANDOVER)  # the hub no longer lists it
+        await area.handle("report", report("cancelled", reason="closed", check_id=check_id))
+        handover.started_at.clear()  # the target never started it, yet the hub has its result
+        handover.answers[HANDOVER] = result
+        await area.handle("report", report("passed", check_id=check_id))
+        return check_id
+
+    check_id = _run(world, body, spool=spool, handover=handover, emit=emit)
+    queued, running, passed, open_still, unlisted, never_started = events
+    assert all(event["check_id"] == check_id for event in events)
+    assert all(event["job_id"] is None for event in events)  # the target's result names no job
+    facts = ("started_at", "duration_ms", "exit_code", "summary", "log")
+    assert tuple(queued[key] for key in facts) == (None,) * 5
+    assert tuple(running[key] for key in facts) == (started, None, None, None, None)
+    assert running["ended_at"] is None
+    assert tuple(passed[key] for key in facts) == (started, 4200, 0, result["summary"], LOG)
+    assert TIME.fullmatch(passed["ended_at"])
+    assert tuple(open_still[key] for key in facts) == (started, None, None, None, None)
+    assert tuple(unlisted[key] for key in facts) == (started, None, None, None, None)
+    assert tuple(never_started[key] for key in facts) == (None, None, 0, result["summary"], LOG)
+    contracts = Contracts.load()
+    for event in events:
+        contracts.validate("events/ci.check.json", event)
 
 
 def _no_vm_asked(area: Area) -> list[str]:

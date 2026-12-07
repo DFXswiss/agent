@@ -284,6 +284,14 @@ class CiHandover:
         found = self.outgoing.get(handover)
         return found is not None and found["state"] == "gone" and found.get("started_at") is None
 
+    def started(self, handover: str) -> str | None:
+        """The hub time the target reported the handed check `running` (`started_at` of `ci_handovers_out`), for the
+        event `ci.check` of the source (`agent_runner.ci.area.Area.report`); None while it has not started there or
+        the hub no longer lists it."""
+        found = self.outgoing.get(handover)
+        started = None if found is None else found.get("started_at")
+        return started if isinstance(started, str) else None
+
     def room(self) -> bool:
         """The hub lists `handover_room`: another device would take a check now (the hint of the capacity probe).
         Each time the hint comes back after it was off, `room_epoch` counts up: a new hint ends the area's back-off
