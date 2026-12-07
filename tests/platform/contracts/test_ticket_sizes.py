@@ -1,13 +1,13 @@
 """The largest ticket bodies the contract allows stay below the ciphertext limit (docs/platform/decisions/TICKETS.md
-decision 2): `topic.fields` and `task.fields` are built at every bound of `events/objects.json` (and the clients'
-total of options of a topic), with every character the worst case for the body JSON - `\\u0001`, 6 bytes - and sealed
-size (body JSON + AEAD tag) compared with `max_ct_bytes` of `events/kinds.json`."""
+decision 2): `topic.fields`, `task.fields` and `view.profile` are built at every bound of `events/objects.json` (and
+the clients' total of options of a topic), with every character the worst case for the body JSON - `\\u0001`, 6
+bytes - and the sealed size (body JSON + AEAD tag) compared with `max_ct_bytes` of `events/kinds.json`."""
 
 from __future__ import annotations
 
 from typing import Any
 
-from agent_platform import customfields
+from agent_platform import customfields, viewcheck
 from agent_runner.crypto.encoding import body_json
 from tests.platform.contracts.harness import CONTRACTS, Contracts, load_json
 
@@ -101,3 +101,87 @@ def test_one_more_is_refused(contracts: Contracts) -> None:
     task = largest_task_fields()
     task["values"][_uuid(0)] = WORST * (customfields.TEXT_MAX + 1)
     assert contracts.errors("events/task.fields.json", task)
+
+
+def _strings(name: str, key: str) -> int:
+    return int(OBJECTS[name]["properties"][key]["pattern"].rsplit(",", 1)[1].split("}")[0])
+
+
+def largest_view_profile() -> dict[str, Any]:
+    body = OBJECTS["body_view_profile"]["properties"]
+    filters = OBJECTS["view_filters"]["properties"]
+    field_filter = OBJECTS["view_field_filter"]["properties"]
+    columns = [f"field:{_uuid(40_000 + index)}" for index in range(body["columns"]["maxItems"])]
+    titles = [f"field:{_uuid(41_000 + index)}" for index in range(body["titles"]["maxProperties"])]
+    widths = [f"field:{_uuid(42_000 + index)}" for index in range(body["widths"]["maxProperties"])]
+    number = {"min": 2**53 - 1, "max": 2**53 - 1}
+    days = {"from": "2026-12-31", "to": "2026-12-31"}
+    one_filter = {
+        "min": INTEGER,
+        "max": INTEGER,
+        "from": "2026-12-31",
+        "to": "2026-12-31",
+        "options": [_uuid(43_000 + item) for item in range(field_filter["options"]["maxItems"])],
+        "bool": "empty",
+        "text": WORST * int(field_filter["text"]["pattern"].rsplit(",", 1)[1].split("}")[0]),
+    }
+    return {
+        "name": WORST * _strings("body_view_profile", "name"),
+        "shared": False,
+        "mode": "table",
+        "filters": {
+            "number": number,
+            "created": days,
+            "activity": days,
+            "orgs": [_uuid(44_000 + item) for item in range(filters["orgs"]["maxItems"])],
+            "workgroups": [_uuid(45_000 + item) for item in range(filters["workgroups"]["maxItems"])],
+            "state": "scheduling",
+            "overview": "no_agent",
+            "status": "inProgress",
+            "urgency": "normal",
+            "assignee": _uuid(46_000),
+            "topic": _uuid(46_001),
+            "github_org": "a" * 39,
+            "github_repo": "a" * 39 + "/" + "a" * 100,
+            "labels": [_uuid(47_000 + item) for item in range(filters["labels"]["maxItems"])],
+            "fields": {_uuid(48_000 + index): one_filter for index in range(filters["fields"]["maxProperties"])},
+            "mine": False,
+            "search": WORST * _strings("view_filters", "search"),
+            "title": WORST * _strings("view_filters", "title"),
+            "not_unique": True,
+        },
+        "columns": columns,
+        "sort": {"column": columns[0], "direction": "desc"},
+        "widths": dict.fromkeys(widths, 2000),
+        "deleted": False,
+        "titles": dict.fromkeys(titles, WORST * 60),
+        "group_by": f"field:{_uuid(49_000)}",
+        "collapsed": [_uuid(50_000 + item) for item in range(body["collapsed"]["maxItems"])],
+    }
+
+
+def test_the_view_bounds_are_the_clients_bounds() -> None:
+    assert OBJECTS["view_filters"]["properties"]["fields"]["maxProperties"] == viewcheck.FIELDS_MAX
+    assert OBJECTS["view_field_filter"]["properties"]["options"]["maxItems"] == viewcheck.OPTIONS_MAX
+    assert OBJECTS["view_field_filter"]["properties"]["text"]["pattern"].endswith("{1,200}$")
+    assert viewcheck.FILTER_TEXT_RE.fullmatch("x" * 200) is not None
+    assert viewcheck.FILTER_TEXT_RE.fullmatch("x" * 201) is None
+
+
+def test_the_largest_view_profile_stays_below_the_limit(contracts: Contracts) -> None:
+    body = largest_view_profile()
+    contracts.validate("events/view.profile.json", body)
+    assert viewcheck.body_problem(body) is None
+    assert _sealed(body) <= _limit("view.profile") * MARGIN, _sealed(body)
+
+
+def test_one_more_view_filter_is_refused(contracts: Contracts) -> None:
+    view = largest_view_profile()
+    view["filters"]["fields"][_uuid(99_999)] = {"bool": "yes"}
+    assert contracts.errors("events/view.profile.json", view)
+    assert viewcheck.body_problem(view) == "filters.fields"
+    view = largest_view_profile()
+    first = next(iter(view["filters"]["fields"]))
+    view["filters"]["fields"][first] = {"text": WORST * 201}
+    assert contracts.errors("events/view.profile.json", view)
+    assert viewcheck.body_problem(view) == "filters.fields"

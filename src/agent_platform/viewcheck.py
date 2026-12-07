@@ -33,8 +33,11 @@ GROUP_KEYS = (*tickets.STATUSES, *tickets.URGENCIES, "none")
 NUMBER_MAX = 2**53 - 1
 ID_LISTS = {"orgs": 100, "workgroups": 100, "labels": 20}
 """The ID lists of `view_filters` and their `maxItems`."""
-FIELDS_MAX = 50
+FIELDS_MAX = 20
+"""`view_filters.fields`: at most this many field filters, so the largest view stays below `max_ct_bytes`."""
 OPTIONS_MAX = customfields.OPTIONS_MAX
+FILTER_TEXT_RE = LINE_200
+"""`view_field_filter.text`: 1-200 characters on one line, as the title search."""
 COLUMNS_MAX = 100
 COLLAPSED_MAX = 200
 WIDTH_MIN, WIDTH_MAX = 20, 2000
@@ -75,7 +78,8 @@ def _line(pattern: re.Pattern[str]) -> Callable[[object], bool]:
 
 def field_filter_fits(rule: object) -> bool:
     """`view_field_filter`: at least one of min/max (integers), from/to (dates), options (1-50 IDs, the options a
-    field has at most), bool (yes/no/empty), text (1-500 characters on one line, as a value), and nothing else."""
+    field has at most), bool (yes/no/empty), text (1-200 characters on one line, as the title search), and nothing
+    else."""
     checks: dict[str, Callable[[object], bool]] = {
         "min": _integer,
         "max": _integer,
@@ -83,7 +87,7 @@ def field_filter_fits(rule: object) -> bool:
         "to": _date,
         "options": lambda value: _ids(value, OPTIONS_MAX) and bool(value),
         "bool": lambda value: value in ("yes", "no", "empty"),
-        "text": _line(customfields.TEXT_RE),
+        "text": _line(FILTER_TEXT_RE),
     }
     return isinstance(rule, dict) and bool(rule) and all(key in checks and checks[key](rule[key]) for key in rule)
 

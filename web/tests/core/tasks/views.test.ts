@@ -502,6 +502,19 @@ describe('loading, saving and deleting', () => {
     expect(calls[0]!.target).toContain('kinds=view.profile');
   });
 
+  it('saves field filters at their bounds: 20 filters, 50 options and 200 characters', async () => {
+    const t = await taskWorld({ member: true });
+    t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.org, scope_seq: 2 }] }));
+    const ids = (count: number, from = 0) =>
+      Array.from(
+        { length: count },
+        (_, index) => `0190f000-0000-7000-8000-${(from + index).toString(16).padStart(12, '0')}`,
+      );
+    const fields = [options(V1, ...ids(50, 0x100)), ...ids(19).map((id) => text(id, 'x'.repeat(200)))];
+    await saveView(t.context, t.org, { ...BODY, filters: { ...BODY.filters, fields } });
+    expect(t.client.of('POST /v1/events')).toHaveLength(1);
+  });
+
   it('reads every version of one view by its ref (loadView)', async () => {
     const t = await taskWorld();
     const ID = '0190f000-0000-7000-8000-0000000000d1';
@@ -536,8 +549,8 @@ describe('loading, saving and deleting', () => {
     for (const view of [
       { ...BODY, filters: { ...filters, labels: ids(21) } },
       { ...BODY, filters: { ...filters, fields: [options(V1, ...ids(51))] } },
-      { ...BODY, filters: { ...filters, fields: [text(V1, 'x'.repeat(501))] } },
-      { ...BODY, filters: { ...filters, fields: ids(51).map((id) => text(id, 'x')) } },
+      { ...BODY, filters: { ...filters, fields: [text(V1, 'x'.repeat(201))] } },
+      { ...BODY, filters: { ...filters, fields: ids(21).map((id) => text(id, 'x')) } },
       { ...BODY, columns: ids(101).map((id) => `field:${id}`) },
     ]) {
       expect(await rejects(() => saveView(t.context, t.org, view as ViewBody))).toBe('request_invalid');

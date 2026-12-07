@@ -840,7 +840,7 @@
     },
     "view_field_filter": {
       "type": "object",
-      "description": "a filter on one custom field (ADR-455 section 5): min/max for an integer field, from/to for a date field, options (any of them) for a choice field, bool (yes, no or empty) for a yes/no field, text (contained, case-insensitive) for a text field",
+      "description": "a filter on one custom field (ADR-455 section 5): min/max for an integer field, from/to for a date field, options (any of them) for a choice field, bool (yes, no or empty) for a yes/no field, text (contained, case-insensitive, 1-200 characters like the title search) for a text field",
       "properties": {
         "min": {
           "$ref": "#/$defs/ticket_integer"
@@ -872,7 +872,7 @@
         },
         "text": {
           "type": "string",
-          "pattern": "^[^\r\n]{1,500}$"
+          "pattern": "^[^\r\n]{1,200}$"
         }
       },
       "minProperties": 1,
@@ -1013,14 +1013,14 @@
         },
         "fields": {
           "type": "object",
-          "description": "field ID -> filter on that custom field",
+          "description": "field ID -> filter on that custom field, at most 20 (the bounds keep the largest view below max_ct_bytes, docs/platform/decisions/TICKETS.md decision 2)",
           "propertyNames": {
             "$ref": "../common.json#/$defs/uuid"
           },
           "additionalProperties": {
             "$ref": "#/$defs/view_field_filter"
           },
-          "maxProperties": 50
+          "maxProperties": 20
         },
         "mine": {
           "type": "boolean",

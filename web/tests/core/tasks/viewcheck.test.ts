@@ -159,3 +159,17 @@ describe('limits beyond U+FFFF', () => {
     expect(filterProblem({ search: smile.repeat(201) })).toBe('filters.search');
   });
 });
+
+describe('field filters at their bounds', () => {
+  const uuid = (index: number) => `0190f000-0000-7000-8000-${index.toString(16).padStart(12, '0')}`;
+  const options = (count: number) => Array.from({ length: count }, (_, index) => uuid(0x100 + index));
+  const fields = (count: number, rule: Record<string, unknown>) =>
+    Object.fromEntries(Array.from({ length: count }, (_, index) => [uuid(index), rule]));
+
+  it('takes 20 field filters of 50 options and 200 characters, and refuses one more of each', () => {
+    expect(filterProblem({ fields: fields(20, { options: options(50), text: 'x'.repeat(200) }) })).toBeNull();
+    expect(filterProblem({ fields: fields(21, { bool: 'yes' }) })).toBe('filters.fields');
+    expect(filterProblem({ fields: fields(1, { options: options(51) }) })).toBe('filters.fields');
+    expect(filterProblem({ fields: fields(1, { text: 'x'.repeat(201) }) })).toBe('filters.fields');
+  });
+});

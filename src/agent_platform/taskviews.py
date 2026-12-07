@@ -505,7 +505,7 @@ def fresh_own_view(account: Account, org: str, view: str) -> tuple[str, dict[str
 
 
 def _write(account: Account, org: str, ref: str, body: dict[str, Any]) -> dict[str, Any]:
-    """Posts a version of the view; a body the contract refuses (a bound such as more than 20 labels or 50 field
+    """Posts a version of the view; a body the contract refuses (a bound such as more than 20 labels or 20 field
     filters) is `view_invalid` with the key it names, and nothing is posted."""
     problem = viewcheck.body_problem(body)
     if problem is not None:

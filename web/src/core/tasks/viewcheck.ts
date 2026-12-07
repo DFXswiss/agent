@@ -44,11 +44,12 @@ const GROUPS = ['topic', 'labels', 'status', 'urgency', 'assignee'];
 const GROUP_KEYS: readonly string[] = [...STATUSES, ...URGENCIES, 'none'];
 const NUMBER_MAX = Number.MAX_SAFE_INTEGER;
 const ID_LISTS = { orgs: 100, workgroups: 100, labels: 20 } as const;
-const FIELDS_MAX = 50;
+/** `view_filters.fields`: at most this many field filters, so the largest view stays below `max_ct_bytes`. */
+const FIELDS_MAX = 20;
 /** The options a field has at most (`view_field_filter.options`, as `ticket_field_choice.options`). */
 const OPTIONS_MAX = 50;
-/** A filter text is at most as long as a value (`view_field_filter.text`, as `ticket_field_value`). */
-const TEXT_MAX = 500;
+/** A field filter's text: 1-200 characters on one line, as the title search (`view_field_filter.text`). */
+const TEXT_MAX = 200;
 const COLUMNS_MAX = 100;
 const COLLAPSED_MAX = 200;
 const WIDTH_MIN = 20;
