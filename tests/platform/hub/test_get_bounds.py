@@ -100,8 +100,9 @@ BOUNDS: dict[str, str] = {
     ),
     "/v1/me/invitees": "capped:1000",
     "/v1/me/quotas": "structural: one row per quota window",
-    # the own subscriptions (at most 200, agent_hub.credentials.records.MAX_SUBSCRIPTIONS) and `shared` (at most 100,
-    # agent_hub.subscriptions.shared.MAX_SHARED; ADR-703)
+    # `capped` counts its largest list (module docstring): the own subscriptions, at most 200
+    # (agent_hub.credentials.records.MAX_SUBSCRIPTIONS); beside them `shared`, at most 100
+    # (agent_hub.subscriptions.shared.MAX_SHARED; ADR-703), each with at most 100 sessions under `tasks` (MAX_SESSIONS)
     "/v1/me/subscriptions": "capped:200",
     "/v1/me/subscriptions/usage": (
         "structural: one entry per own subscription (at most 200) and per other person's subscription the caller used,"
