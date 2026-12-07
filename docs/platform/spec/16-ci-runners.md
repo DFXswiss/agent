@@ -1389,8 +1389,8 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    request (`github.create_pull_request` succeeded and opened it, not `existing`, as in §17.3: the runner's own
    `runner.operation`, else the link the creating device registered at the hub, read and opened with the workgroup
    key, §18.6). Every other
-   pull request is not checked, gets no status and is audited once per head (`ci.job` `refused` under the
-   repository's fixed task, reason `pull_request_not_from_agent` or `repository_not_served`). Before that the
+   pull request is not checked, gets no status and is audited once per head and start of the controller (`ci.job`
+   `refused` under the repository's fixed task, reason `pull_request_not_from_agent` or `repository_not_served`). Before that the
    repository's **release rules** apply (§18.2): a pull request from the repository's own branch with exactly a rule's
    head and base branch is served whoever opened it and attributed to the fixed task (`ci.job` `accepted` with basis
    `repository_task` and reason `release_rule`).
