@@ -1,7 +1,7 @@
 // ADR-455 sections 2 and 3 (custom fields and the values of a task): the definitions reader and checks, the newest
 // `topic.fields` per topic, the values reader and the newest `task.fields` per task, the fit of a value, the form
 // input, the set helpers, the write of a full set, the bounded read of listed rows and the uniqueness check.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
 import { fromUtf8 } from '../../../src/core/encoding/bytes';
 import { openEvent } from '../../../src/core/crypto/event';
@@ -1211,6 +1211,35 @@ describe('findHolders', () => {
       { tasks: ['t2'], complete: true },
     ]);
     // the first page was asked for once only (the running load), the second once by the first check
+    expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`)).toHaveLength(2);
+  });
+
+  it('waits between two pages for a further page that another check reads meanwhile', async () => {
+    const t = await taskWorld();
+    const pending: (() => void)[] = [];
+    t.client
+      .on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) => {
+        const answer = target.includes('before=')
+          ? page([row(t, { task_id: 't2', topic_id: TOPIC })], null)
+          : page([row(t, { task_id: 't1', topic_id: TOPIC })], 'c1');
+        return new Promise((resolve) => pending.push(() => resolve(answer)));
+      })
+      .on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null }));
+    putEvents(t.store, t.wg, [
+      entry(t, t.wg, 1, { kind: 'task.fields', task: 't2' }, { values: { [id('ref')]: 'X' }, labels: [] }),
+    ]);
+    // the first check reads the first page itself; the second waits for it, then reads the next page while the first
+    // check is still between its own read and the next page: the first waits for that page instead of reading it again
+    const query = { wgs: [t.wg], topic: TOPIC, field: id('ref'), value: 'x', task: null };
+    const found = [findHolders(t.context, query), findHolders(t.context, query)];
+    for (let answered = 0; answered < 2; answered += 1) {
+      await vi.waitFor(() => expect(pending.length).toBeGreaterThan(0));
+      pending.shift()!();
+    }
+    expect(await Promise.all(found)).toEqual([
+      { tasks: ['t2'], complete: true },
+      { tasks: ['t2'], complete: true },
+    ]);
     expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`)).toHaveLength(2);
   });
 
