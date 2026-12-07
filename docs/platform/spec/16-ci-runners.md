@@ -1389,8 +1389,9 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    request (`github.create_pull_request` succeeded and opened it, not `existing`, as in §17.3: the runner's own
    `runner.operation`, else the link the creating device registered at the hub, read and opened with the workgroup
    key, §18.6). Every other
-   pull request is not checked, gets no status and is audited once per head and start of the controller (`ci.job`
-   `refused` under the repository's fixed task, reason `pull_request_not_from_agent` or `repository_not_served`). Before that the
+   pull request is not checked, gets no status and is audited each time its head is attributed (once per head, and
+   again after a restart of the controller or after the pull request was closed and reopened; `ci.job` `refused`
+   under the repository's fixed task, reason `pull_request_not_from_agent` or `repository_not_served`). Before that the
    repository's **release rules** apply (§18.2): a pull request from the repository's own branch with exactly a rule's
    head and base branch is served whoever opened it and attributed to the fixed task (`ci.job` `accepted` with basis
    `repository_task` and reason `release_rule`).
@@ -1521,7 +1522,10 @@ refused is attributed anew - a second `refused` row at its first poll (the wait 
 the pull request's creation and does not start anew), or an `accepted` row for the same head when a link or a release
 rule attributes it by then - each under a new target that nothing at the hub ties to the earlier one (the rows share
 the task; only the `ci.audit` and `ci.audit_failed` lines of the device's log tie both targets to the pull request
-number). Roll-out of this form: first `agent-ci` on every device that runs it, updated with
+number). Without a restart the rows of one head repeat under the same targets: a pull request that is closed and
+reopened is attributed anew (`accepted` and `ended`, or `refused`, again), and a base that changes `.agent/ci.json`
+ends the head's open checks (`ended`) and accepts it again (`accepted`, then `ended` per check). Roll-out of this
+form: first `agent-ci` on every device that runs it, updated with
 `install --source <release commit> --start` (a restart keeps its program environment and with it the old controller),
 before the hub and at the latest together with that device's runner; then the hub; then the runners (the hub before
 the runners, as for every contract change, §18.6). An older runner and an older hub take the opaque form (their

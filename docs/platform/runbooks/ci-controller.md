@@ -320,14 +320,17 @@ no live log. Who may read the task reads the page; nobody else.
 - The runner's log shows `runner.ci pull_found source=hub task_id=<task> session_id=<session>` for a pull request of
   another device, `runner.ci check_started`, `runner.ci vm_ready` and `runner.ci check_ended`.
 - The audit of the workgroup on agent.dfx.swiss shows `ci.job` rows under the pull request's task with the opaque
-  target `ci:<24 hex>`: per start of the controller `accepted`, then one `ended` per check (`ci:<24 hex>:<8 hex>`);
+  target `ci:<24 hex>`: `accepted`, then one `ended` per check (`ci:<24 hex>:<8 hex>`);
   the controller's log line `ci.audit number=<n> target=<target> stage=<stage>` ties a target to its pull request
   number, and so does `ci.audit_failed number=<n> target=<target> stage=<stage> error=<error>` of a call that failed
   (the runner may still have taken that row when the connection broke after it; both lines name no repository; next
   to them stand the lines `ci.head_accepted`, `ci.head_refused` and `ci.check_ended` of the same number); a pull
-  request no session created gives one `refused` row per head and start of the controller under the fixed task
-  (`pull_request_not_from_agent`), unless a release rule serves it (an `accepted` row under the fixed task with reason
-  `release_rule`). A lookup of another device's pull request leaves a read row `read.device.pr_link` of this device.
+  request no session created gives one `refused` row under the fixed task (`pull_request_not_from_agent`), unless a
+  release rule serves it (an `accepted` row under the fixed task with reason `release_rule`). These rows come once per
+  head; they come again under the same targets when the pull request is closed and reopened or, for an accepted head,
+  when the base changes `.agent/ci.json`, and under new targets after a restart of the controller ("After a restart of
+  the controller" above). A lookup of another device's pull request leaves a read row `read.device.pr_link` of this
+  device.
 - On GitHub the head commit carries, by the repository's setting `statuses` (§9), the aggregate `agent/ci` of all its
   checks and/or one status `agent/<name>` per check (`agent/ci` also carries the `error` of a definition that does not
   fit), each linked to the head's page `<task_url>?tab=ci&run=<run>` (the definition error to the task, §6 "The link of

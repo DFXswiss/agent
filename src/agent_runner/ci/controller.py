@@ -9,8 +9,9 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    (`superseded`; their statuses become `error` "superseded by a newer head").
 2. **A new head** is attributed (`attribution.attribute`, the runner's records of this device, else the hub's link of
    a pull request another device's session created; spec 16 section 18.6): a pull request that no session of the
-   platform created is refused - audited once per head and start of the controller (`ci.job` `refused` under the
-   repository's fixed task, result `denied`), counted, and nothing runs, no status is written. First, though, a
+   platform created is refused - audited each time its head is attributed (`ci.job` `refused` under the repository's
+   fixed task, result `denied`; once per head, and again after a restart of the controller or after the pull request
+   was closed and reopened), counted, and nothing runs, no status is written. First, though, a
    release rule of the repository (`releases`, `attribution.release_attribution`; extension of D-12 of 2026-12-06):
    a pull request from the repository's own branch (equal repository IDs, no fork) with exactly a rule's head and
    base branch is served whoever opened it, attributed to the fixed task (audited `accepted` with basis
@@ -434,8 +435,8 @@ class Controller:
     wall: Callable[[], float] = time.time
     heads: dict[tuple[str, int], Head] = field(default_factory=dict)
     refused: dict[tuple[str, int], str] = field(default_factory=dict)
-    """Heads not checked: `(repository key, number)` -> head SHA (audited once per head; kept in memory, so a restart
-    audits an open one again)."""
+    """Heads not checked: `(repository key, number)` -> head SHA (audited once per head; a restart or a closed and
+    reopened pull request starts anew and is audited again)."""
     unattributed: set[tuple[str, int]] = field(default_factory=set)
     """Pull requests without an owner yet that are asked again until `LINK_WAIT_S` (logged once)."""
     missing: set[tuple[str, str, str]] = field(default_factory=set)
