@@ -22,7 +22,9 @@ A hook that fails or answers within one second of Claude Code's 15 s hook timeou
 `hook_unavailable` (ADR-064 section 2, `agent_guest/hooks.py:_hook_failed`). During a restart:
 
 - `agent-guest-control` is unreachable for a few seconds (stop with its capture threads, `RestartSec=1s`, start-up
-  hooks). A `PreToolUse` in that gap is denied, a `UserPromptSubmit` is blocked, an MCP call fails; a hook that waited
+  hooks). A call over `api.sock` that comes in that gap waits for the restarted process (at most 10 s and never
+  longer than its own limit, `apisock.RECONNECT_SECONDS`), so a short gap fails no hook and no MCP call; a gap longer
+  than a decision hook's 8 s still denies the `PreToolUse` and blocks the `UserPromptSubmit`, and a hook that waited
   on the stopping process can be answered late, and the restarted process then ends the session.
 - `agent-guest-api` is unreachable for a second or two; a hook in flight gets no answer at all.
 

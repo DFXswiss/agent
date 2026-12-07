@@ -19,8 +19,11 @@ _VM_ID = re.compile(r"^vm-[0-9a-f]{8}$")
 SCRIPT = """import json, sys
 from pathlib import Path
 import psycopg
-port = (Path(sys.argv[1]).expanduser() / "pg" / "port").read_text(encoding="utf-8").strip()
-with psycopg.connect(f"host=127.0.0.1 port={port} user=agent dbname=agent_runner") as conn:
+pg = Path(sys.argv[1]).expanduser() / "pg"
+port = (pg / "port").read_text(encoding="utf-8").strip()
+with psycopg.connect(
+    host="127.0.0.1", port=port, user="agent", dbname="agent_runner", passfile=str(pg / "pgpass")
+) as conn:
     rows = conn.execute(
         "UPDATE runner.vm SET golden_version = %s WHERE id = %s AND state <> 'deleted' AND wg_id IS NOT NULL"
         " RETURNING id", (sys.argv[3], sys.argv[2])).fetchall()

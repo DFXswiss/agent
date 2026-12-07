@@ -54,11 +54,12 @@ Every request:
    Claude Code has its answer (it would consume what it cannot deliver; a text that was ready too late is counted and
    lost).
    Reported to the control process (``session.hook_failed``), which ends the session with ``hook_unavailable``: the
-   fault switch ``500``; a failing decision of ``UserPromptSubmit``, or of ``Stop``/``StopFailure`` after its
-   attempts (a ``PreToolUse`` gets its ``deny``, the tool never runs); a failing addon of ``Stop``/``StopFailure``
-   after its attempts (it ends the turn); an answer that still left ``HOOK_TIMEOUT_SECONDS`` or longer after the
-   request (this process itself was held up and Claude Code went on without it; reported as soon as the session is
-   known). The other events only journal ``guest.error``.
+   fault switch ``500``; a failing decision of ``UserPromptSubmit`` - except a refusal and a check that never reached
+   the control process (``apisock.NOT_SENT``: it accepted nothing, Claude Code has its ``block``) -, or of
+   ``Stop``/``StopFailure`` after its attempts (a ``PreToolUse`` gets its ``deny``, the tool never runs); a failing
+   addon of ``Stop``/``StopFailure`` after its attempts (it ends the turn); an answer that still left
+   ``HOOK_TIMEOUT_SECONDS`` or longer after the request (this process itself was held up and Claude Code went on
+   without it; reported as soon as the session is known). The other events only journal ``guest.error``.
 
 If the control process cannot be reached or an op fails, PreToolUse and UserPromptSubmit still fail closed (deny
 ``input_invalid`` / block, nothing journaled); ``Stop``/``StopFailure`` answer ``{}``; every other event answers
@@ -82,7 +83,7 @@ from functools import partial
 from typing import Any, Literal, cast
 
 from agent_guest import capacity, peer, registry
-from agent_guest.apisock import SENT, ApiClient, ApiSockError, AuthLimited
+from agent_guest.apisock import NOT_SENT, SENT, ApiClient, ApiSockError, AuthLimited
 from agent_guest.config import GuestConfig
 from agent_guest.fault import fault_mode, guard_suppressed
 from agent_guest.policy import (
@@ -399,21 +400,34 @@ TURN_RETRY_SECONDS = (1.0, 2.0, 4.0, 8.0, 16.0)
 always `{}` and has left, so the call is tried again instead of ending the session - over about half a minute plus
 the calls' own time, long enough for a control process busy with large file transfers."""
 SLEEP: Callable[[float], None] = time.sleep
+TURN_RETRY_BUDGET_SECONDS = sum(TURN_RETRY_SECONDS)
+"""No further wait of `_again` after an attempt that found the control process away (`apisock.NOT_SENT`) once its
+attempts and waits took this long: each such attempt may itself wait up to `apisock.RECONNECT_SECONDS` before anything
+is sent, so the waits would otherwise stack to about 90 s of a hook worker; with the bound a turn's end gives up within
+about a minute. Attempts that fail at once keep every wait of `TURN_RETRY_SECONDS`, and so does a control process that
+is there but slow (`apisock.SENT`, the busy control process of HOT-51 stage 2: up to about two minutes)."""
 
 
 def _again[T](event: str, call: Callable[[], T], *, repeatable: bool = False) -> T:
     """`call`, for a turn's end (`TURN_EVENTS`) again after each wait of `TURN_RETRY_SECONDS` while the control
-    process cannot be reached (`ApiSockError` `unavailable`); other events once. A call that was sent but not answered
-    in time (`apisock.SENT`) is repeated only when it is `repeatable` (idempotent: the session lookup, the turn's end
-    `session.turn_ended`); else a repeat could write its record twice."""
+    process cannot be reached (`ApiSockError` `unavailable`), no further wait after an attempt that found it away
+    (`NOT_SENT`) once attempts and waits took `TURN_RETRY_BUDGET_SECONDS` (then one last attempt); other events once.
+    A call that was sent but not answered in time (`apisock.SENT`) is repeated only when it is `repeatable`
+    (idempotent: the session lookup, the turn's end `session.turn_ended`); else a repeat could write its record twice.
+    This repeats after a failed call, after Claude Code already has the turn's `{}`; the wait of `ApiClient.call`
+    (`apisock.RECONNECT_SECONDS`) comes before the send, within each attempt."""
     if event not in TURN_EVENTS:
         return call()
+    started = MONOTONIC()
     for wait in TURN_RETRY_SECONDS:
         try:
             return call()
         except ApiSockError as error:
             if error.code != "unavailable" or (SENT in error.detail and not repeatable):
                 raise
+            away = NOT_SENT in error.detail
+        if away and MONOTONIC() - started >= TURN_RETRY_BUDGET_SECONDS:
+            break
         SLEEP(wait)
     return call()
 
@@ -751,7 +765,16 @@ def _answer(
             traceback.print_exc(file=sys.stderr)
         _failure(context, session_id)
         refused = box is not None and box.refused
-        if event != "PreToolUse" and not refused:
+        # a check that never reached the control process (it stayed away longer than `apisock.RECONNECT_SECONDS`)
+        # accepted nothing either: its state is known. An `unavailable` the control process answered itself may come
+        # after the acceptance was committed: its state is unknown, the session ends.
+        unsent = (
+            event == "UserPromptSubmit"
+            and isinstance(error, ApiSockError)
+            and error.code == "unavailable"
+            and NOT_SENT in error.detail
+        )
+        if event != "PreToolUse" and not refused and not unsent:
             # a tool call gets its `deny` (it never runs); a prompt or a turn's end whose state is unknown ends. A
             # refusal that failed accepted nothing: the prompt stays unused, Claude Code has its `block` - counted only
             _hook_failed(context, session_id, event)

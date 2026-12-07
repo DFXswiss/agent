@@ -66,7 +66,7 @@ export function PeopleUsage({
         <li key={row.userId ?? ''} data-testid={`${testId}.item`} data-user={row.userId ?? ''}>
           {t('billing.usage.row', {
             label: label(row.userId),
-            total: formatUsd(row.tokensMicroUsd + row.runtimeMicroUsd, locale),
+            total: formatUsd(row.totalMicroUsd, locale),
             tokens: formatUsd(row.tokensMicroUsd, locale),
             runtime: formatUsd(row.runtimeMicroUsd, locale),
           })}
