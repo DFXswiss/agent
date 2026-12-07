@@ -61,6 +61,8 @@ MAX_ATTEMPTS = 3
 """A run is re-run by the release while its attempt is below this; a gate that keeps failing stays failed."""
 LIST_RUNS = 100
 """One page of workflow runs: the runs of one head, or the newest failed and cancelled ones for the sweep."""
+SWEEP_PULLS = 20
+"""The sweep checks at most this many pull requests, those with the newest held runs, each about ten reads."""
 _REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 _HELD_CONCLUSIONS = ("cancelled", "failure")
@@ -257,14 +259,26 @@ def release_pull(api: Any, config: HoldConfig, *, repo: str, number: int, dry_ru
             writes.append(f"dry-run:rerun:{run_id}")
             continue
         status, _data, _headers = api.request("POST", f"/repos/{repo}/actions/runs/{run_id}/rerun")
-        if status != 201:
+        if status == 201:
+            writes.append(f"rerun:{run_id}")
+        elif _restarted(api, repo, run_id, attempt):
+            writes.append(f"rerun:{run_id}:already")
+        else:
             raise HoldError(f"re-run of workflow run {run_id} answered HTTP {status}")
-        writes.append(f"rerun:{run_id}")
     return writes
 
 
+def _restarted(api: Any, repo: str, run_id: int, attempt: int) -> bool:
+    """Whether another release already started the run again: a comment and a run's completion can release the same
+    head at once, and GitHub refuses the second re-run of a run that is no longer completed."""
+    run = _object(api.get_json(f"/repos/{repo}/actions/runs/{run_id}"), "workflow run")
+    newer = run.get("run_attempt")
+    return run.get("status") != "completed" or (type(newer) is int and newer > attempt)
+
+
 def sweep_numbers(api: Any, config: HoldConfig, repo: str) -> list[int]:
-    """Open pull requests whose current head has a failed or cancelled run of a held workflow among the newest."""
+    """Open pull requests whose current head has a failed or cancelled run of a held workflow among the newest; at most
+    `SWEEP_PULLS`, the newest first, because every read shares the repository's hourly token quota with the guard."""
     heads: dict[str, int] = {}
     for item in api.paginate(f"/repos/{repo}/pulls?state=open"):
         pull = _object(item, "pull request")
@@ -272,13 +286,22 @@ def sweep_numbers(api: Any, config: HoldConfig, repo: str) -> list[int]:
         number = pull.get("number")
         if isinstance(sha, str) and type(number) is int:
             heads[sha] = number
-    numbers = {
-        heads[str(run.get("head_sha"))]
-        for conclusion in _HELD_CONCLUSIONS
-        for run in _runs(api, repo, f"event=pull_request&status={conclusion}")
-        if run.get("path") in config.workflows and run.get("head_sha") in heads
-    }
-    return sorted(numbers)
+    found = sorted(
+        (
+            run
+            for conclusion in _HELD_CONCLUSIONS
+            for run in _runs(api, repo, f"event=pull_request&status={conclusion}")
+            if run.get("path") in config.workflows and run.get("head_sha") in heads
+        ),
+        key=_run_key,
+        reverse=True,
+    )
+    numbers: list[int] = []
+    for run in found:
+        number = heads[str(run.get("head_sha"))]
+        if number not in numbers:
+            numbers.append(number)
+    return sorted(numbers[:SWEEP_PULLS])
 
 
 def _comment_numbers(api: Any, config: HoldConfig, payload: Mapping[str, Any], repo: str) -> list[int]:
@@ -403,7 +426,7 @@ def main(
                 print(f"{STEP}: {reason} ({event.head[:12]})")
                 return 0
             print(f"::error title={STEP}::{HELD}")
-            _summary(environ, f"{HELD} (`{event.head}`); the guard workflow starts this run again once it exists.")
+            _summary(environ, f"{HELD} (`{event.head}`); platform-review-hold starts this run again once it exists.")
             return 1
         payload = json.loads(Path(environ.get("GITHUB_EVENT_PATH", "")).read_text(encoding="utf-8"))
         result = release(

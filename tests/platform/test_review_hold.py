@@ -350,6 +350,7 @@ def released(runs: list[dict[str, Any]], **kwargs: Any) -> GitHub:
 
 def held_jobs(github: GitHub, run_id: int, step: str | None = "failure") -> None:
     github.set(f"/repos/{REPO}/actions/runs/{run_id}/jobs?filter=latest&per_page=100", 200, jobs(step))
+    github.set(f"/repos/{REPO}/actions/runs/{run_id}", 200, run(run_id, TEST))
 
 
 def test_the_release_re_runs_the_held_runs_of_the_reviewed_head() -> None:
@@ -395,6 +396,19 @@ def test_the_release_re_runs_nothing_without_the_comment_or_for_a_closed_pull_re
     assert hold.release_pull(closed.api(), hold.CONFIG, repo=REPO, number=NUMBER) == []
     assert github.posts == closed.posts == []
     assert not any("/actions/" in call for call in github.calls + closed.calls)
+
+
+@pytest.mark.parametrize(
+    "now",
+    [run(2, TEST, status="queued", conclusion=""), run(2, TEST, attempt=2)],
+)
+def test_a_run_another_release_already_started_is_not_an_error(now: dict[str, Any]) -> None:
+    """A comment and a run's completion can release the same head at once; GitHub refuses the second re-run."""
+    github = released([run(2, TEST)])
+    held_jobs(github, 2)
+    github.set(f"/repos/{REPO}/actions/runs/2/rerun", 403, {"message": "This workflow is already running"})
+    github.set(f"/repos/{REPO}/actions/runs/2", 200, now)
+    assert hold.release_pull(github.api(), hold.CONFIG, repo=REPO, number=NUMBER) == ["rerun:2:already"]
 
 
 def test_a_fork_pull_request_is_released_through_a_re_run_of_its_own_run() -> None:
@@ -488,10 +502,30 @@ def test_the_sweep_names_open_pull_requests_with_a_failed_or_cancelled_held_run_
             run(2, ".github/workflows/other.yml", sha=OLD),
             run(3, STATIC, sha=BASE),
             run(4, WEB, sha="c" * 40),
+            run(6, STATIC),  # a second held run of the same head names its pull request once
         ],
         [run(5, RUNNER, sha=OLD, conclusion="cancelled")],
     )
     assert hold.sweep_numbers(github.api(), hold.CONFIG, REPO) == [7, 8]
+
+
+def test_the_sweep_checks_only_the_pull_requests_with_the_newest_held_runs() -> None:
+    github = GitHub()
+    count = hold.SWEEP_PULLS + 5
+    shas = [f"{index:040x}" for index in range(1, count + 1)]
+    github.set(
+        f"/repos/{REPO}/pulls?state=open&per_page=100",
+        200,
+        [{"number": 100 + index, "head": {"sha": sha}} for index, sha in enumerate(shas)],
+    )
+    failed = [run(index, TEST, sha=sha, at=f"2026-12-07T{index:02d}:00:00Z") for index, sha in enumerate(shas)]
+    github.set(
+        f"/repos/{REPO}/actions/runs?event=pull_request&status=failure&per_page=100", 200, {"workflow_runs": failed}
+    )
+    github.set(
+        f"/repos/{REPO}/actions/runs?event=pull_request&status=cancelled&per_page=100", 200, {"workflow_runs": []}
+    )
+    assert hold.sweep_numbers(github.api(), hold.CONFIG, REPO) == [100 + index for index in range(5, count)]
 
 
 def guard_lookup(github: GitHub) -> None:
