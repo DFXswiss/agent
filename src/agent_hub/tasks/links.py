@@ -130,7 +130,9 @@ def create(
         source, target = (task, other) if direction == OUT else (other, task)
         # both task rows locked first: the stored link and the count of links are read after a concurrent create of
         # the same ID or another link of these tasks has committed
-        _lock_tasks(connection, (task_id, to_task_id))
+        # a task deleted after it was read is gone from the locked rows: `not_found`, never the insert's foreign key
+        if len(_lock_tasks(connection, (task_id, to_task_id))) < 2:
+            raise HubError("not_found")
         stored = _stored(connection, link_id)
         if stored is not None:
             if (stored[2], stored[3], stored[4]) != (source.id, target.id, kind):
@@ -155,10 +157,14 @@ def create(
         return {"link": link_json(inserted, task_id)}
 
 
-def _lock_tasks(connection: Connection, tasks: tuple[UUID, UUID]) -> None:
+def _lock_tasks(connection: Connection, tasks: tuple[UUID, UUID]) -> set[UUID]:
     """Locks both task rows until the commit, in the order of their IDs: concurrent links of the same task are decided
-    one after the other (the stored link and the bound of `_check_room` read after the one before committed)."""
-    connection.execute("SELECT id FROM hub.task WHERE id = ANY(%s) ORDER BY id FOR UPDATE", (sorted(tasks),))
+    one after the other (the stored link and the bound of `_check_room` read after the one before committed). Returns
+    the IDs of the rows locked: a task deleted meanwhile is absent."""
+    rows = connection.execute(
+        "SELECT id FROM hub.task WHERE id = ANY(%s) ORDER BY id FOR UPDATE", (sorted(tasks),)
+    ).fetchall()
+    return {row[0] for row in rows}
 
 
 def _pair_taken(connection: Connection, source: UUID, target: UUID, kind: str) -> bool:

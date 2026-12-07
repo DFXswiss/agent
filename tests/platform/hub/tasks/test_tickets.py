@@ -296,6 +296,25 @@ def test_a_link_never_crosses_organizations(desk: Desk, monkeypatch: pytest.Monk
     assert made["link"]["to_task_id"] == second
 
 
+def test_a_task_deleted_before_the_lock_is_unknown(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A task deleted after `create` read it and before it locked both rows: `404 not_found`, never the insert's
+    foreign key violation (a `500`), and nothing is stored."""
+    context: HubContext = desk.hub.app.state.hub
+    writer = UUID(desk.scene.writer.id)
+    first, second = _capture(desk), _capture(desk)
+    lock = links._lock_tasks
+
+    def deleted_first(connection: psycopg.Connection, tasks: tuple[UUID, UUID]) -> set[UUID]:
+        assert desk.rows("DELETE FROM hub.task WHERE id = %s RETURNING id::text", second) == [(second,)]
+        return lock(connection, tasks)
+
+    monkeypatch.setattr(links, "_lock_tasks", deleted_first)
+    with pytest.raises(HubError) as error:
+        links.create(context, writer, UUID(first), link_id=UUID(new_id()), to_task_id=UUID(second), kind="relates")
+    assert error.value.code == "not_found"
+    assert desk.rows("SELECT count(*) FROM hub.task_link WHERE from_task_id = %s", first) == [(0,)]
+
+
 def test_the_checks_and_the_cascade_of_the_link_table(desk: Desk) -> None:
     """Migration `0080_task_links`: a kind of the closed list, never a task to itself, and a link goes with either of
     its tasks."""
