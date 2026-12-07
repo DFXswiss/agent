@@ -635,16 +635,32 @@ async def _marked(
     merge_commit.refuse_marked(bad)
 
 
-def trailers(message: str, co_authors: Sequence[Mapping[str, str]]) -> None:
+COAUTHOR_NAMES_AI = (
+    "vendor_names={codes}: the co-author trailer of {logins} would name AI. The platform builds that trailer from the"
+    " GitHub login of a person who instructed the task, and it writes no name of a vendor or model of AI to GitHub,"
+    " also not as part of a login (ADR-657; the rule has no exception list). Next step: commit without that person in"
+    " co_authors; in a commit of a company account the platform names the acting person by itself, so commit with"
+    " another identity (github_identity) there. The owner decides about such a login."
+)
+
+
+def trailers(message: str, co_authors: Sequence[Mapping[str, str]], *, listed: bool = True) -> None:
     """ADR-657: the message as it will be written, with the co-author trailers the platform adds, names no vendor or
-    model of AI - judged before anything is uploaded; a refusal names the co-author field, which the session can
-    change, not a line of its own message."""
+    model of AI - judged before anything is uploaded. The message alone was judged already (`text_gate.vendor_free`),
+    so a finding here is a trailer: a person's GitHub login that reads as such a name. The refusal names those logins
+    and the cause, and points at what the session can change: `co_authors` when it `listed` them, else the identity
+    of a company account's commit, whose acting person the platform names by itself."""
     if not co_authors:
         return
     found = vendor_names.findings(full_message(message, co_authors))
     if found:
+        logins = [item["name"] for item in co_authors if vendor_names.findings(full_message("", [item]))]
+        codes = sorted({item.code for item in found}, key=vendor_names.CODES.index)
+        text = COAUTHOR_NAMES_AI.format(codes=",".join(codes), logins=", ".join(logins))
         raise CheckFailed(
-            "params_invalid", pointers=["/params/co_authors"], message=vendor_names.refusal("co_authors", found)
+            "params_invalid",
+            pointers=["/params/co_authors" if listed else "/params/github_identity"],
+            message=text[: vendor_names.LIMIT],
         )
 
 
@@ -666,7 +682,7 @@ async def _check(request: PrecheckRequest, progress: merge_base.Progress) -> Pre
     context, op_id = request.context, request.operation.id
     attribution = await commit_identity(request)
     progress.phase("identity")
-    trailers(str(request.params["message"]), attribution["co_authors"])
+    trailers(str(request.params["message"]), attribution["co_authors"], listed="co_authors" in request.params)
     prep = await _prepared(request, repo, branch)
     async with access.client(request) as github:
         _, routed = await access.writable(github, repo)
