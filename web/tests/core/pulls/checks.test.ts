@@ -69,6 +69,7 @@ describe('github.pull_status', () => {
 
   it('accepts the states of found and missing pull requests', () => {
     expect(isPullState(found)).toBe(true);
+    expect(isPullState({ ...found, head_sha: 'a'.repeat(64) })).toBe(true); // the head of a SHA-256 repository
     expect(isPullState({ ...found, mergeable: false, head_repo: null, state: 'closed', merged: true })).toBe(true);
     expect(isPullState({ ...found, head_ref: 'zweig/ä', updated_at: '2026-11-24T12:00:00.123Z' })).toBe(true);
     // who opened it (ADR-113): a GitHub login, null, or absent from a device of before
@@ -102,6 +103,11 @@ describe('github.pull_status', () => {
       { ...found, url: 'http://127.0.0.1:8080/Org/Repo/pull/1' },
       { ...found, updated_at: '2026-11-24' },
       { ...found, head_sha: 'abc' },
+      { ...found, head_sha: 'a'.repeat(41) },
+      { ...found, head_sha: 'a'.repeat(63) },
+      { ...found, head_sha: 'a'.repeat(65) },
+      { ...found, head_sha: 'A'.repeat(40) },
+      { ...found, head_sha: 'A'.repeat(64) },
       { ...found, head_repo: 'fork' },
       { ...found, base_ref: '' },
       { ...found, url: 'http://github.com/x' },

@@ -1,0 +1,90 @@
+{
+  "tasks": [
+    {
+      "task_id": "01930011-0000-7000-8000-000000000011",
+      "org_id": "01930001-0000-7000-8000-000000000001",
+      "wg_id": "01930002-0000-7000-8000-000000000002",
+      "owner_id": "0193000a-0000-7000-8000-00000000000a",
+      "state": "working",
+      "state_reason": null,
+      "created_at": "2026-11-21T12:00:00.000Z",
+      "state_at": "2026-11-21T12:00:00.000Z",
+      "last_activity_at": "2026-11-21T12:00:00.000Z",
+      "closed_at": null,
+      "main_session_id": "01930031-0000-7000-8000-000000000031",
+      "title_event_id": null,
+      "attention": {
+        "task_id": "01930011-0000-7000-8000-000000000011",
+        "category": "working",
+        "reason": "working",
+        "ref_kind": null,
+        "ref_id": null,
+        "since": "2026-11-21T12:00:00.000Z",
+        "seq": 1,
+        "subagents_total": 0,
+        "subagents_active": 0,
+        "updated_at": "2026-11-21T12:00:00.000Z",
+        "agent_state": "working",
+        "since_kind": "working",
+        "overview": "working",
+        "situation": "working",
+        "next_action": null,
+        "waits_for": "0193000a-0000-7000-8000-00000000000a"
+      }
+    },
+    {
+      "task_id": "01930012-0000-7000-8000-000000000012",
+      "org_id": "01930001-0000-7000-8000-000000000001",
+      "wg_id": "01930002-0000-7000-8000-000000000002",
+      "owner_id": "0193000a-0000-7000-8000-00000000000a",
+      "state": "scheduling",
+      "state_reason": "no_device",
+      "created_at": "2026-11-21T12:00:00.000Z",
+      "state_at": "2026-11-21T12:00:00.000Z",
+      "last_activity_at": "2026-11-21T12:00:00.000Z",
+      "closed_at": null,
+      "main_session_id": "01930032-0000-7000-8000-000000000032",
+      "title_event_id": null,
+      "waiting_action": "assign",
+      "attention": {
+        "task_id": "01930012-0000-7000-8000-000000000012",
+        "category": "needs_decision",
+        "reason": "device_missing",
+        "ref_kind": null,
+        "ref_id": null,
+        "since": "2026-11-21T12:00:00.000Z",
+        "seq": 1,
+        "subagents_total": 0,
+        "subagents_active": 0,
+        "updated_at": "2026-11-21T12:00:00.000Z",
+        "agent_state": "question",
+        "since_kind": "needs_decision",
+        "overview": "waiting",
+        "situation": "decision",
+        "next_action": "assign",
+        "waits_for": "0193000a-0000-7000-8000-00000000000a"
+      }
+    },
+    {
+      "task_id": "01930019-0000-7000-8000-000000000019",
+      "org_id": "01930001-0000-7000-8000-000000000001",
+      "wg_id": "01930002-0000-7000-8000-000000000002",
+      "owner_id": "0193000a-0000-7000-8000-00000000000a",
+      "state": "scheduling",
+      "state_reason": "device_failed",
+      "created_at": "2026-11-21T12:00:00.000Z",
+      "state_at": "2026-11-21T12:00:00.000Z",
+      "last_activity_at": "2026-11-21T12:00:00.000Z",
+      "closed_at": null,
+      "main_session_id": "01930039-0000-7000-8000-000000000039",
+      "title_event_id": null,
+      "placement": {
+        "device_id": "01930070-0000-7000-8000-000000000070",
+        "vm_id": null
+      },
+      "waiting_action": "automatic",
+      "attention": null
+    }
+  ],
+  "next_before": null
+}

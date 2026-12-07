@@ -14,15 +14,18 @@
   `overview` (`working`, `waiting`, `no_agent`) keeps the open tasks of one overview of the start page: their
   attention record (`agent_hub.attention.derive.OVERVIEW`, the one rule of the three numbers) belongs to it;
   `situation` (HOT-53: `answer`, `person`, `merge`, `decision`, `stuck`, `paused`, `result`, `todo`, `working`) the
-  open tasks of one situation (`agent_hub.attention.derive.SITUATIONS`, the start page's tiles).
+  open tasks of one situation (`agent_hub.attention.derive.SITUATIONS`, the start page's tiles). Every row carries
+  its `attention` (the `attention_row` with the state word, the overview, the situation and the next step; null while
+  the backfill has not derived one), so a list never guesses a row's state from its filter.
 - `count_tasks(wgs)`: the counters of the task dashboard per status, per urgency, per overview and per situation
   (ADR-108 section 1).
 - `get_task(task)`: the task row, its sessions as a tree order (depth, creation), each with its usage and its newest
   100 transitions, the newest 100 task transitions and the task's attention record (`attention_row`, null while the
   backfill has not derived one; the state of its agent on the web client's tab "Details").
 - `get_session(session)`: the session row, its newest 1000 transitions, usage, VM, the IDs of its first 1000
-  children (oldest first) and `undelivered_control`, a stop or interrupt the hub accepted that has not taken effect in
-  time, with its reason (`agent_hub.sessions.controls.undelivered`; null without one).
+  children (oldest first), `undelivered_control`, a stop or interrupt the hub accepted that has not taken effect in
+  time, with its reason (`agent_hub.sessions.controls.undelivered`; null without one), and `subscriptions`, the Claude
+  subscriptions that served it (`agent_hub.subscriptions.sessions`, ADR-103 section 5).
 
 Rows hold metadata only; the title and every content stay in events.
 """
@@ -40,12 +43,14 @@ import psycopg
 from agent_hub.attention.derive import CLOSED, DONE, OVERVIEW, SITUATIONS, overview_of, situation_of
 from agent_hub.attention.read import situation_clause
 from agent_hub.attention.store import row_json as attention_row_json
+from agent_hub.attention.store import with_attention
 from agent_hub.consumption import read as consumption
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.device.tasks import EPOCH, decode_cursor, encode_cursor
 from agent_hub.errors import HubError
 from agent_hub.sessions import controls, rows
+from agent_hub.subscriptions import sessions as served
 
 Connection = psycopg.Connection[Any]
 LIST_DEFAULT = 50
@@ -186,7 +191,7 @@ def list_tasks(
     found = rows.task_rows(connection, " AND ".join(clauses), params, column)
     page = found[:limit]
     return {
-        "tasks": [rows.task_row_json(row) for row in page],
+        "tasks": with_attention(connection, [rows.task_row_json(row) for row in page]),
         "next_before": encode_cursor(page[-1][at_index], page[-1][0]) if len(found) > limit else None,
     }
 
@@ -204,7 +209,7 @@ def _by_urgency(
     page = found[:limit]
     last = page[-1] if len(found) > limit else None
     return {
-        "tasks": [rows.task_row_json(row) for row in page],
+        "tasks": with_attention(connection, [rows.task_row_json(row) for row in page]),
         "next_before": None
         if last is None
         else encode_rank_cursor(URGENCY_RANKS[last[_URGENCY_INDEX]], last[_ACTIVITY_INDEX], last[0]),
@@ -255,7 +260,9 @@ def _by_figure(
     ]
     last = page[-1] if len(found) > limit else None
     return {
-        "tasks": [{**rows.task_row_json(row), "consumption": values} for row, values in page],
+        "tasks": with_attention(
+            connection, [{**rows.task_row_json(row), "consumption": values} for row, values in page]
+        ),
         "next_before": None if last is None else encode_figure_cursor(_order_value(last[1][order]), last[0][0]),
     }
 
@@ -344,11 +351,16 @@ def get_session(connection: Connection, session_id: UUID, now: datetime, window:
         "SELECT id FROM hub.session WHERE parent_session_id = %s ORDER BY created_at, id LIMIT %s",
         (session_id, CHILDREN_MAX),
     ).fetchall()
+    usage = rows.usage_json(connection, session_id)
+    tokens = 0 if usage is None else sum(usage[name] for name in served.TOKENS)
     return {
         "session": session,
         "transitions": rows.session_transitions(connection, session_id, SESSION_TRANSITIONS),
-        "usage": rows.usage_json(connection, session_id),
+        "usage": usage,
         "vm": rows.vm_json(connection, session["vm_id"]),
         "children": [str(row[0]) for row in children],
         "undelivered_control": controls.undelivered(connection, session, now, window),
+        "subscriptions": served.served_one(
+            connection, session_id, (session.get("model_access"), tokens, session.get("ended_at") is not None)
+        ),
     }

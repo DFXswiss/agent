@@ -351,6 +351,19 @@ def test_a_short_a_long_and_a_foreign_blob_are_refused(tmp_path: Path, monkeypat
         list(store.pieces(sha, len(data)))  # another content than the SHA names
 
 
+def test_a_blob_of_a_sha256_repository_is_checked_against_its_sha256_id(tmp_path: Path) -> None:
+    store = blobs(tmp_path)
+    data = b"hello\n"
+    long = gitobj.blob_sha(data, gitobj.SHA256)
+    store.put(long, io.BytesIO(data), len(data))
+    assert (store.size(long), b"".join(store.pieces(long, len(data)))) == (len(data), data)
+    assert store.verify(long)
+    with pytest.raises(ValueError, match="blob content"):
+        store.put(gitobj.blob_sha(b"x", gitobj.SHA256), io.BytesIO(b"y"), 1)
+    with pytest.raises(ValueError, match="blob sha"):
+        store.path("c" * 63)
+
+
 def test_blobs_are_encrypted_checked_and_evicted(tmp_path: Path) -> None:
     store = blobs(tmp_path, limit=10 * 1024)
     data = os.urandom(2 * gitpart.PIECE + 5)
