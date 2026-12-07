@@ -7,6 +7,7 @@ local one and reports it. Real PostgreSQL, fake Lima and job helper (`tests/plat
 from __future__ import annotations
 
 import asyncio
+import gzip
 from collections.abc import Mapping
 from pathlib import Path
 from types import SimpleNamespace
@@ -128,7 +129,8 @@ def test_a_check_that_would_not_start_is_handed_and_answered_from_the_hub(world:
         [(owner, spec, archive, memory)] = handover.handed
         assert (owner.org_id, owner.wg_id, owner.task_id, owner.session_id) == (ORG, WG, PR_TASK, PR_SESSION)
         assert spec == check()
-        assert archive == head_archive()
+        # the same files: the gzip header carries the second it was written (`head_archive` builds a new one)
+        assert gzip.decompress(archive) == gzip.decompress(head_archive())
         assert memory == 8192
         with pytest.raises(LinkRefused, match="not_found"):  # gone, or the hub forgot it
             await area.handle("result", {"check_id": check_id})
