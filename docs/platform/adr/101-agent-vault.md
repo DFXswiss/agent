@@ -2,6 +2,7 @@
 
 Status: Proposed (2026-11-26, DOC-11; concept only – **not commissioned**: nothing is built until the owner decides,
 [E-38](../KONZEPT.md#e-38))
+Target of [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): where this concept puts a secret in place or runs a tool "on the execution device" (decision 2, the consequences), the central executor opens the item and uses it, never a runner device of the platform (§4); a secret a VM needs is sealed to that VM's guest, and the runner only carries it.
 
 - [KONZEPT](../KONZEPT.md): [E-38](../KONZEPT.md#e-38), [E-37](../KONZEPT.md#e-37), [E-33](../KONZEPT.md#e-33), [E-32](../KONZEPT.md#e-32)
 - Deviates from DESIGN.md: no

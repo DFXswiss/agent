@@ -9,7 +9,9 @@ running. Both restarts are designed for and tested:
   `tests/platform/guest_linux/test_units_linux.py::test_a_real_restart_of_the_control_unit_keeps_the_running_session`).
 - `agent-guest-api`: it loses the sessions' model credentials, which live only in its memory; the next model request
   of a session reports `guest.error credential_missing`, waits up to 22 s and the runner provisions the credential
-  again (KOR-09, golden scenario `kor-09-api-restart`).
+  again (KOR-09, golden scenario `kor-09-api-restart`). That the runner provisions a credential is the legacy path of
+  rule [E-62](../KONZEPT.md#e-62) until [ADR-538](../adr/538-a-runner-is-only-hardware.md) P3: from then the runner
+  provisions the relay grant again, which it carries sealed and cannot open, and no provider credential reaches the VM.
 
 When to use it: a VM whose services have grown (alert `agent-runner-guest-memory-high` or
 `agent-runner-guest-memory-growing`, metric `agent_runner_vm_guest_service_memory_bytes`). From guest 0.26.0
