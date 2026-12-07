@@ -25,7 +25,10 @@ duration of one use (`opened`) and is never written, logged or put into an answe
   device) can be replaced by a new connection. With `delays` (KOR-18; the request flows pass `RESPOND_DELAYS`) a read
   or write that failed with `hub_unreachable` is sent again after each delay: the write with the **same** record bytes,
   which the hub answers with the stored version when the lost attempt had arrived, so a lost answer never stores a
-  second version. Answers that do not verify and refusals are not repeated.
+  second version. Answers that do not verify and refusals are not repeated. With `slot` the caller reads the current
+  record itself on every attempt and builds the body from it (`slot() -> (version, record ID, body)`): the write is
+  pinned to the version that body was built from, so a field it carries over (the GitHub release `use`, ADR-636)
+  never overwrites a version another device wrote meanwhile - that version conflicts and is read again.
 
 The cache never goes back to an older version (the upsert keeps a newer row).
 
@@ -70,6 +73,7 @@ ATTRIBUTE = "credential_listeners"
 
 Listener = Callable[[str, str], Awaitable[None]]
 Sleep = Callable[[float], Awaitable[None]]
+Slot = Callable[[], Awaitable[tuple[int, str, Mapping[str, object]]]]
 
 
 class CredentialUnavailable(Exception):
@@ -399,20 +403,26 @@ async def put(
     *,
     delays: Sequence[float] = (),
     sleep: Sleep | None = None,
+    slot: Slot | None = None,
 ) -> int:
     """Write the owner's credential as this device (answering request `request_id`); the stored version. `delays` and
-    `sleep` repeat a read or write lost in transport (module docstring)."""
+    `sleep` repeat a read or write lost in transport; `slot` reads the current record and builds the body on every
+    attempt instead of `body` (module docstring)."""
     sync, identity = _sync(context), context.identity
     epoch = await newest_epoch(context, owner)
     if epoch is None:
         raise CredentialUnavailable("key_missing")
     key = await _key(context, owner, epoch)
-    plaintext = body_json(dict(body))
     target = _target(owner, kind)
     for _attempt in range(PUT_ATTEMPTS):
-        version, record_id = await _transient(
-            context, lambda: current_slot(context, owner, kind), delays, sleep, "read"
-        )
+        if slot is None:
+            version, record_id = await _transient(
+                context, lambda: current_slot(context, owner, kind), delays, sleep, "read"
+            )
+            plaintext = body_json(dict(body))
+        else:
+            version, record_id, built = await _transient(context, slot, delays, sleep, "read")
+            plaintext = body_json(dict(built))
         header = credential_format.new_header(
             id=record_id,
             owner=owner,

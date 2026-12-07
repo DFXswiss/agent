@@ -21,7 +21,9 @@ takes nothing over, and a version that does not verify or open on this device ca
 workgroups (`use`, ADR-636) lives on the primary record only (it covers every own record, `credentials.acting`): a
 write of the primary record carries it over for the same account, and `release_wg` (a connection made for an operation
 that waits for it) is added to it, so it acts in that task's workgroup at once (`_release`, at most `MAX_RELEASE`
-workgroups, the bound of `contracts/credentials/github.json`). A further record never stores a `use`.
+workgroups, the bound of `contracts/credentials/github.json`). The primary record is read again for that on every
+write attempt and the write is pinned to the version read (`_put_primary`), so a release the owner changed on another
+device meanwhile is kept, never overwritten. A further record never stores a `use`.
 
 An identity record is sealed like `cache.put` seals the primary one: under the newest `CK` epoch of `U` this device
 holds (`key_missing` without one), author this device, version = current + 1; `409 version_conflict` reads the
@@ -186,9 +188,41 @@ async def _cache(flow: Flow, identity_id: str) -> None:
         flow.service.line(f"github_connect cache_failed identity_id={identity_id} error={type(exc).__name__}")
 
 
-async def _put_primary(flow: Flow, body: Mapping[str, object]) -> str:
-    """The legacy write of the user's primary record; its record ID."""
-    await cache.put(flow.context, flow.user, KIND, body, flow.id, delays=RESPOND_DELAYS, sleep=flow.sleep)
+async def _primary_slot(flow: Flow) -> tuple[int, str, dict[str, Any] | None]:
+    """`(version, record ID, carried fields)` of the user's primary record as the hub holds it now: the fields of
+    `_primary_body`, None when it does not verify or open on this device (its version and ID still count, as in
+    `cache.current_slot`); `(0, new ID, None)` without one."""
+    try:
+        record = await cache.fetch(flow.context, flow.user, KIND)
+    except RecordRefused:
+        version, record_id = await cache.current_slot(flow.context, flow.user, KIND)
+        return version, record_id, None
+    if record is None:
+        return 0, uuid7(), None
+    header = record["header"]
+    previous: dict[str, Any] | None
+    try:
+        async with cache.opened(flow.context, flow.user, KIND) as opened:
+            previous = {key: opened[key] for key in ("user_id", "signing_key", "use") if key in opened}
+    except CredentialUnavailable:
+        previous = None
+    return cast(int, header["version"]), str(header["id"]), previous
+
+
+async def _put_primary(flow: Flow, body: Mapping[str, object], release_wg: str | None) -> str:
+    """The legacy write of the user's primary record; its record ID. Every attempt reads the primary record again,
+    carries its signing key and release into a copy of `body` (`_carry`, `_release`) and writes that copy pinned to the
+    version it was read from (`cache.put` with `slot`): a release a device changed meanwhile - also one withdrawn - is
+    read again and kept, never overwritten (ADR-636)."""
+
+    async def slot() -> tuple[int, str, Mapping[str, object]]:
+        version, record_id, previous = await _primary_slot(flow)
+        built = dict(body)
+        _carry(built, previous, primary=True)
+        _release(built, release_wg)
+        return version, record_id, built
+
+    await cache.put(flow.context, flow.user, KIND, body, flow.id, delays=RESPOND_DELAYS, sleep=flow.sleep, slot=slot)
     async with session(flow.context.pool) as conn:
         found = await cache.cached(conn, flow.user, KIND)
     assert found is not None  # `put` caches what it stored
@@ -237,9 +271,7 @@ async def store(
     primary_version, primary_id = await _again(flow, lambda: cache.current_slot(flow.context, flow.user, KIND), "read")
     if identity_id is not None:
         if primary_version > 0 and identity_id == primary_id:
-            _carry(body, await _primary_body(flow), primary=True)
-            _release(body, release_wg)
-            return await _put_primary(flow, body)
+            return await _put_primary(flow, body, release_wg)
         found = await identity_record(flow, identity_id)
         if found is None:
             raise CredentialUnavailable("missing")
@@ -247,14 +279,10 @@ async def store(
         await put_identity(flow, identity_id, body, found[0])
         return identity_id
     if primary_version == 0:
-        _carry(body, None, primary=True)
-        _release(body, release_wg)
-        return await _put_primary(flow, body)
+        return await _put_primary(flow, body, release_wg)
     previous = await _primary_body(flow)
     if replace_primary or _account(previous) in (None, body["user_id"]):
-        _carry(body, previous, primary=True)
-        _release(body, release_wg)
-        return await _put_primary(flow, body)
+        return await _put_primary(flow, body, release_wg)
     created = uuid7()
     _carry(body, None, primary=False)
     await put_identity(flow, created, body, 0)

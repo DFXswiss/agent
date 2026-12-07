@@ -676,6 +676,71 @@ def test_a_reconnect_of_the_same_account_keeps_its_release(store_dsn: str, gh: G
 WG_WAITING = "01930001-0000-7000-8000-0000000000cc"
 
 
+def _release_changed_before_the_write(env: Env, released: tuple[str, ...] | None) -> None:
+    """The owner's other device writes the next version of the primary record with the release `released` (None:
+    withdrawn) just before the runner's first write reaches the hub."""
+    original = env.hub.put
+    pending = [True]
+
+    def put(owner: str, kind: str, sent: Any) -> tuple[int, dict[str, Any]]:
+        if pending and (owner, kind) == (ALICE, "github"):
+            pending.clear()
+            header = primary(env)["header"]
+            env.hub.records[(ALICE, "github")] = make_record(
+                kit.github_body(token=OCTO, released=released),
+                version=int(header["version"]) + 1,
+                record_id=str(header["id"]),
+            )
+        return original(owner, kind, sent)
+
+    env.hub.put = put  # type: ignore[method-assign,assignment]
+
+
+@pytest.mark.parametrize(
+    ("released", "release_wg", "expected"),
+    [
+        (None, None, None),
+        ((WG_WAITING,), None, {"wgs": [WG_WAITING]}),
+        (None, WG_WAITING, {"wgs": [WG_WAITING]}),
+        ((kit.RELEASED_WG, WG_WAITING), None, {"wgs": [kit.RELEASED_WG, WG_WAITING]}),
+    ],
+)
+def test_a_release_changed_during_a_reconnect_is_kept(
+    store_dsn: str, gh: GitHub, released: tuple[str, ...] | None, release_wg: str | None, expected: Json | None
+) -> None:
+    """ADR-636 (Review 2 of #636): a reconnect reads the release, and the owner withdraws or changes it on another
+    device before the runner's write arrives. The write is pinned to the version it read, so it conflicts, reads the
+    new version and carries that release (plus `release_wg`): a withdrawn release stays withdrawn, never the old one."""
+
+    async def body(env: Env) -> None:
+        env.hub.records[(ALICE, "github")] = make_record(kit.github_body(token=OCTO))
+        await cache.fetch(env.context, ALICE, "github")
+        _release_changed_before_the_write(env, released)
+        request: Json = {"token": OCTO_REPO} if release_wg is None else {"token": OCTO_REPO, "release_wg": release_wg}
+        (answer,) = await connect(env, request)
+        assert answer["step"] == "done"
+        assert primary(env)["header"]["version"] == 3
+        stored = await primary_body(env)
+        assert (stored["token"], stored.get("use")) == (OCTO_REPO, expected)
+
+    run(store_dsn, gh, body)
+
+
+def test_a_primary_record_that_does_not_verify_at_the_write_carries_nothing(store_dsn: str, gh: GitHub) -> None:
+    """The pinned read of the primary record (`_primary_slot`): a record that does not verify on this device is
+    replaced with its version and ID, carrying nothing, as `cache.current_slot` does."""
+
+    async def body(env: Env) -> None:
+        env.hub.records[(ALICE, "github")] = make_record(kit.github_body(token=OCTO), author="bob")
+        record_id = primary(env)["header"]["id"]
+        (answer,) = await connect(env, {"token": OCTO_REPO, "identity_id": record_id})
+        assert answer == done("octo-user", record_id)
+        assert primary(env)["header"]["version"] == 2
+        assert "use" not in await primary_body(env)
+
+    run(store_dsn, gh, body)
+
+
 def test_a_connection_made_for_a_waiting_operation_is_released_to_its_workgroup(store_dsn: str, gh: GitHub) -> None:
     """ADR-636 (`release_wg`): the waiting card's connect stores the connection released to the task's workgroup, so
     the held operation goes on with it - added to the primary record's release, which a reconnect carries over, sorted,
