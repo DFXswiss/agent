@@ -178,8 +178,9 @@ when nothing but Lima's `_config` is in it); what stays is a leftover.
 **Amendment (HOT-60).** Step 3 also ensures the work image of the installed `images/` (`install.root.ensure_work_image`,
 recorded as `work_image` in the run's result): `off` on a device without work VMs, `ready` when the newest `ready`
 work image carries the source tag of the installed sources (`workvm image list`), `source_missing` when that tag cannot
-be read, `unknown` when the runner does not answer; otherwise `agent-runner workvm image build` as the owner (`built`
-or `build_failed`, tried again in the next run). Before, only the golden was built here and the work VMs kept the
+be read, `unknown` when `workvm image list` fails or names no source, the error code (for example
+`runner_command_failed`) when its answer cannot be read; otherwise `agent-runner workvm image build` as the owner
+(`built` or `build_failed`, tried again in the next run). Before, only the golden was built here and the work VMs kept the
 image of the day the device was set up.
 
 ### 7. The download area of the hub
