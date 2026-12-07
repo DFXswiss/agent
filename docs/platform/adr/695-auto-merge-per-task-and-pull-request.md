@@ -131,10 +131,19 @@ content-free notice.
 2. Hub: records and routes, the switches in the web, the status line on the pull request link.
 3. Runner: the driver, the conditions, the audit, the metric `agent_auto_merge_total{result}`.
 4. Documents, each saying that a person merges only release branches and protected paths while auto-merge is on:
-   `docs/pull-request-lifecycle.md`, `CONTRIBUTING.md` (the rule "A human merges" and its review steps),
-   `AGENTS.md` (the merge rule), a row of the table in `docs/platform/PLATFORM-DESIGN.md` §5 for the DESIGN.md
-   sections this ADR replaces (see "Deviation from DESIGN.md"; DESIGN.md itself stays unchanged), the row `a38` of
-   ADR-098 ("merge stays human" unless auto-merge is on), the session rules and the guide.
+   - `docs/pull-request-lifecycle.md` ("Completion still requires human merge");
+   - `docs/a38.md` (the sentences that keep "human merge" required, in the review gates, the evidence reuse and the
+     enforce and observe modes), `docs/a38-guard.md` (step 8 "A human merges", auto-ready that "never bypasses …
+     human merge", and the enforce and observe modes) and `docs/local-ci-v1.md` ("… review gates, and human merge");
+   - `CONTRIBUTING.md` (the rule "A human merges" and its review steps) and `AGENTS.md` (the merge rule);
+   - `docs/central-operation.md` §15 ("Merging by a program. A human merges.", the explanation of DESIGN.md §25.18)
+     and a row of the table in `docs/platform/PLATFORM-DESIGN.md` §5 for the DESIGN.md sections this ADR replaces
+     (see "Deviation from DESIGN.md"; DESIGN.md itself stays unchanged);
+   - the row `a38` of ADR-098 ("merge stays human" unless auto-merge is on), the session rules and the guide.
+
+   The legacy client stays as it is: its skills (`src/agent_cli/skills/`) and the issue coordinator
+   (`docs/issue-coordinator.md`) never merge and wait for a merge by a person. Auto-merge is set only on the platform's
+   records of a task or a pull request link (§1), so it never applies to their pull requests.
 5. The release pull request body (§6).
 6. First `DFXswiss/agent` with `develop`, then every other repository by its own `.github/pr-guard.json`.
 
