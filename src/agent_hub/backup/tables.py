@@ -219,6 +219,8 @@ RULES: tuple[TableRule, ...] = (
     # failed starts from a checkpoint (`agent_hub.contexts.start_failures`): no foreign key, by their task
     TableRule("context_start_failure", TASK_ROWS),
     TableRule("pr_link", WG_ROWS),
+    # who took part in a pull request (ADR-650): rows of a workgroup, by their task
+    TableRule("pr_involvement", WG_ROWS),
     # attachments of prompts (ADR-109): the chunks reference their object
     TableRule("attachment_object", ORG_ROWS),
     TableRule("attachment_chunk", "object_id IN (SELECT id FROM hub.attachment_object WHERE org_id = %(org)s)"),

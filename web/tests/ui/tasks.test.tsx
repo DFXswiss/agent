@@ -364,9 +364,12 @@ describe('countdown panel', () => {
     }
     // no device: admins assign one (a refusal is shown), everyone else learns who can
     document.body.innerHTML = '';
-    const t = await panel((world) => {
-      world.client.on(`GET /v1/workgroups/${world.wg}/device-candidates`, () => ({ candidates: [] }));
-    }, waiting('no_device'));
+    const t = await panel(
+      (world) => {
+        world.client.on(`GET /v1/workgroups/${world.wg}/device-candidates`, () => ({ candidates: [] }));
+      },
+      waiting('no_device', { waiting_action: 'assign' }),
+    );
     expect(screen.getByTestId('countdown.reason')).toHaveTextContent('No execution device is assigned');
     fireEvent.click(screen.getByTestId('countdown.assign-device'));
     await waitFor(() =>
@@ -374,10 +377,16 @@ describe('countdown panel', () => {
     );
     expect(t.client.of(`GET /v1/workgroups/${t.wg}/device-candidates`)).toHaveLength(1);
     document.body.innerHTML = '';
-    await panel((world) => world.store.update('me', (me) => ({ ...me, userId: 'reader' })), waiting('no_device'));
+    await panel(
+      (world) => world.store.update('me', (me) => ({ ...me, userId: 'reader' })),
+      waiting('no_device', { waiting_action: 'assign' }),
+    );
     expect(screen.getByTestId('countdown.ask-admin')).toHaveTextContent('An admin of the organization can assign one.');
     document.body.innerHTML = '';
-    await panel((world) => world.store.update('me', (me) => ({ ...me, userId: null })), waiting('no_device'));
+    await panel(
+      (world) => world.store.update('me', (me) => ({ ...me, userId: null })),
+      waiting('no_device', { waiting_action: 'assign' }),
+    );
     expect(screen.queryByTestId('countdown.ask-admin')).toBeNull();
   });
 
@@ -392,7 +401,13 @@ describe('countdown panel', () => {
           if (calls === 1) throw new HubError('unavailable', 503);
           return { task: { ...task, placement: null } };
         }),
-      { state: 'scheduling', state_reason: 'placement_offline', main_session_id: null, placement },
+      {
+        state: 'scheduling',
+        state_reason: 'placement_offline',
+        main_session_id: null,
+        placement,
+        waiting_action: 'automatic',
+      },
     );
     expect(screen.getByTestId('countdown.reason')).toHaveTextContent(
       'The chosen device Device without a name is offline',
@@ -408,7 +423,12 @@ describe('countdown panel', () => {
       vm_id: null,
     });
     document.body.innerHTML = '';
-    await panel(() => undefined, { state: 'scheduling', state_reason: 'placement_full', main_session_id: null });
+    await panel(() => undefined, {
+      state: 'scheduling',
+      state_reason: 'placement_full',
+      main_session_id: null,
+      waiting_action: 'automatic',
+    });
     expect(screen.getByTestId('countdown.reason')).toHaveTextContent('The chosen device device is full');
     document.body.innerHTML = '';
     await panel((world) => world.store.update('me', (me) => ({ ...me, userId: 'reader' })), {
@@ -416,6 +436,7 @@ describe('countdown panel', () => {
       state_reason: 'placement_full',
       main_session_id: null,
       placement,
+      waiting_action: 'automatic',
     });
     expect(screen.queryByTestId('countdown.choose-automatic')).toBeNull();
   });
@@ -569,7 +590,7 @@ describe('start as terminal lines (task tab "Claude Code", KONZEPT E-43)', () =>
   it('names the waiting reason with the step the user can take, a generic text without one', async () => {
     await start(
       (world) => world.client.on(`GET /v1/workgroups/${world.wg}/device-candidates`, () => ({ candidates: [] })),
-      { state: 'scheduling', state_reason: 'no_device', main_session_id: null },
+      { state: 'scheduling', state_reason: 'no_device', main_session_id: null, waiting_action: 'assign' },
     );
     expect(screen.getByTestId('terminal.start')).toHaveAttribute('data-phase', 'waiting');
     expect(screen.getByTestId('countdown.reason')).toHaveTextContent('No execution device is assigned');
@@ -714,8 +735,8 @@ describe('task list and home', () => {
     fireEvent.click(screen.getByTestId('tasks.more'));
     await waitFor(() => expect(screen.getAllByTestId('tasks.row')).toHaveLength(3));
     const last = screen.getAllByTestId('tasks.row')[2]!;
-    // a state this release does not know: the one word of the start page for it, never a raw key
-    expect(last.querySelector('[data-testid="tasks.row.state"]')).toHaveTextContent('No agent started');
+    // a row without the hub's attention record shows no state word: the client never guesses one
+    expect(last.querySelector('[data-testid="tasks.row.state"]')).toBeNull();
     expect(last.querySelector('[data-testid="tasks.row.owner"]')).toHaveTextContent('Member');
     expect(screen.queryByTestId('tasks.more')).toBeNull();
     act(() =>
@@ -955,10 +976,17 @@ describe('task page', () => {
   it('tells that the main session is interrupted by a device failure, then continued elsewhere (KOR-58)', async () => {
     const t = await taskWorld();
     const placement = { device_id: '0190f000-0000-7000-8000-0000000000d1', vm_id: null };
-    const row = taskRow(t, { state: 'scheduling', state_reason: 'device_failed', placement }) as TaskRow;
+    const row = taskRow(t, {
+      state: 'scheduling',
+      state_reason: 'device_failed',
+      placement,
+      waiting_action: 'automatic',
+    }) as TaskRow;
     putTasks(t.store, [row]);
     const put = `PUT /v1/tasks/${row.task_id}/placement`;
-    t.client.on(put, () => ({ task: { ...row, placement: null } }));
+    // the hub's answer: the task chooses automatically, so it offers no step any more
+    const { waiting_action: _step, ...released } = row;
+    t.client.on(put, () => ({ task: { ...released, placement: null } }));
     // an older hub sends neither field: nothing is shown
     putSession(t.store, sessionRow(t, { state: 'working' }) as never, [], 0);
     mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${row.task_id}?tab=chat`);

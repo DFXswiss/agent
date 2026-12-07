@@ -165,8 +165,8 @@
     "action": "No action needed."
   },
   "device_short": {
-    "title": "Moved to a device with room",
-    "body": "The device this ran on had no room, while another device had. The task continues there from its last saved checkpoint.",
+    "title": "Ended for a move to a device with room",
+    "body": "This session ended because its device had no room and the task is to move to a device with room. The task continues from its last saved checkpoint.",
     "action": "Nothing to do – the task continues by itself."
   },
   "device_shutdown": {

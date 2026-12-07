@@ -7,7 +7,8 @@
 //   list: rows of other tasks are left out.
 // - `openLink`: a row as the browser shows it. The sealed body is opened with the workgroup key of the row's epoch,
 //   bound to the row's workgroup, epoch, tag, task and origin (`device:<session_id>` or `user:<linked_by>`) and its
-//   tag recomputed (`openPrLink`): a hub can move a link to no other task, workgroup, origin or pull request. A row
+//   tag recomputed (`openPrLinkBody`, which also says whether the session adopted the pull request, CI-02): a hub can
+//   move a link to no other task, workgroup, origin or pull request. A row
 //   without a body (an older runner: `legacy`), without the epoch's key or whose body does not open keeps its
 //   metadata and shows "details unavailable" with its task.
 // - `findLinks`: the links of a pasted pull request under every epoch of the workgroup the browser holds (the tag of
@@ -18,7 +19,7 @@
 //   linked meanwhile, `200 {created:false, link}`.
 // - `unlinkPull`: `DELETE /v1/workgroups/{wg}/pr-links/{epoch}/{tag}` of a person's link (`404` counts as done; the
 //   hub keeps a device's link, `409 id_conflict`).
-import { openPrLink, prLinkBodyKey, prLinkKey, prLinkTag, sealPrLink } from '../crypto/context';
+import { openPrLinkBody, prLinkBodyKey, prLinkKey, prLinkTag, sealPrLink } from '../crypto/context';
 import type { Secret } from '../crypto/secret';
 import { isUuid7 } from '../encoding/ids';
 import { epochKey, WG } from '../log/state';
@@ -115,8 +116,13 @@ export async function openLink(
       taskId: row.task_id,
       origin: originOf({ session_id: sessionId, linked_by: linkedBy }),
     };
-    const pull = await openPrLink(await prLinkBodyKey(key), await prLinkKey(key), binding, sealed);
-    return { ...base, pull: { repo: pull.repo, number: pull.number }, code: null };
+    const pull = await openPrLinkBody(await prLinkBodyKey(key), await prLinkKey(key), binding, sealed);
+    return {
+      ...base,
+      pull: { repo: pull.repo, number: pull.number },
+      code: null,
+      ...(pull.adopted ? { adopted: true as const } : {}),
+    };
   } catch (error) {
     return { ...base, pull: null, code: requestErrorCode(error) };
   }
@@ -260,7 +266,7 @@ export type LinkOutcome =
   | { readonly status: 'exists'; readonly links: readonly PullLink[] };
 
 /** The current epoch of `wg` and its key (the log job is asked once when the key is not in memory yet). */
-async function currentKey(context: TasksContext, org: string, wg: string): Promise<[number, Secret]> {
+export async function currentKey(context: TasksContext, org: string, wg: string): Promise<[number, Secret]> {
   const lookup = (): [number, Secret] | null => {
     const epoch = orgEntry(context.store.getState().orgs, org).log!.state.epoch(WG, wg);
     const key = keyOf(context.store, org, wg, epoch);

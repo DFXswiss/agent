@@ -337,11 +337,15 @@ describe('fixConflicts', () => {
     const row = taskRow(t, { task_id: TASK }) as TaskRow;
     t.client.on(`GET /v1/tasks/${TASK}`, () => ({ task: row, sessions: [] }));
     t.client.on(`POST /v1/tasks/${TASK}/prompts`, () => ({ session_id: 's1', scope_seq: 3 }));
-    expect(await fixConflicts(t.context, TASK, REF)).toBe('s1');
+    t.client.on(`POST /v1/workgroups/${t.wg}/pr-involvement`, () => ({ created: true, involvement: {} }));
+    const place = { org: t.org, wg: t.wg };
+    expect(await fixConflicts(t.context, TASK, REF, place)).toBe('s1');
     expect(t.client.of(`GET /v1/tasks/${TASK}`)).toHaveLength(1);
     putTasks(t.store, [row]);
-    await fixConflicts(t.context, TASK, REF);
+    await fixConflicts(t.context, TASK, REF, place);
     expect(t.client.of(`GET /v1/tasks/${TASK}`)).toHaveLength(1);
+    // each request is recorded as the task's `asked` involvement (ADR-650)
+    expect(t.client.of(`POST /v1/workgroups/${t.wg}/pr-involvement`)).toHaveLength(2);
     const key = t.world.held.get(t.me.id)!.get(epochKey(WG, t.wg, 1))!;
     const sig = b64uDecode(t.me.identity.public().sig);
     for (const call of t.client.of(`POST /v1/tasks/${TASK}/prompts`)) {

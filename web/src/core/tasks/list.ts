@@ -1,11 +1,14 @@
 // The task list of a workgroup (06-web.md section 5.1, 03-api.md section 4.6): `GET /v1/workgroups/{wg}/tasks`
 // newest first by latest activity (`order=activity`, KOR-32) with optional hub filters (state and the ticket fields of
 // ADR-107, `filters.ts`; `filter` is the list's key), page by page (`before` = the previous page's `next_before`, infinite
-// scroll). Rows enter the `tasks` slice; later changes arrive as `task` frames and move rows between the loaded lists.
+// scroll). Rows enter the `tasks` slice, the attention record each row carries (the hub's state word of the row,
+// contracts/changes/ATTENTION-STATE.md) the `attention` slice; later changes arrive as `task` and `attention` frames
+// and move rows between the loaded lists.
 // Titles are encrypted: `titles` pulls the `task.meta` events of tasks whose title is not in the store yet (newest
 // pages per workgroup, bounded per call).
 import { eventsBefore, NEWEST, PAGE_MAX } from '../net/pages';
 import { setPage } from '../store/slices/pages';
+import { isAttentionRow, putAttentionRows } from '../store/slices/attention';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import {
@@ -27,6 +30,9 @@ import { sendErrorCode } from './send';
 
 /** Rows per page (the hub's default list size, 03-api.md section 1). */
 export const PAGE_SIZE = 50;
+
+/** A row of the list as the hub sends it: the task row with its attention record (null while the hub has none). */
+type ListedRow = TaskRow & { readonly attention?: unknown };
 
 const NO_ROWS: readonly TaskRow[] = [];
 const rowsCache = new WeakMap<TaskList, { readonly tasks: TasksState['tasks']; readonly rows: readonly TaskRow[] }>();
@@ -82,8 +88,21 @@ export async function loadTasks(
       body.tasks.every(isTaskRow) &&
       (body.next_before === null || typeof body.next_before === 'string');
     if (!valid) throw new HubError('unavailable', 200);
-    const rows = body.tasks as TaskRow[];
     if (store.generation !== generation) return [];
+    // each row brings its attention record (the hub's state word of the row): it enters the `attention` slice, where
+    // live frames keep it current; the task row is kept without it
+    const listed = body.tasks as ListedRow[];
+    const rows = listed.map(({ attention: _attention, ...row }): TaskRow => row);
+    const records = listed.flatMap(({ attention, task_id, org_id }) =>
+      isAttentionRow(attention) && attention.task_id === task_id ? [{ org: org_id, row: attention }] : [],
+    );
+    for (const org of new Set(records.map((record) => record.org))) {
+      putAttentionRows(
+        store,
+        org,
+        records.filter((record) => record.org === org).map((record) => record.row),
+      );
+    }
     listPage(store, { wg, state: filter, rows, nextBefore: body.next_before as string | null, first: !more, refresh });
     return rows;
   } catch (error) {

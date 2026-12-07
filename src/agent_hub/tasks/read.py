@@ -14,7 +14,9 @@
   `overview` (`working`, `waiting`, `no_agent`) keeps the open tasks of one overview of the start page: their
   attention record (`agent_hub.attention.derive.OVERVIEW`, the one rule of the three numbers) belongs to it;
   `situation` (HOT-53: `answer`, `person`, `merge`, `decision`, `stuck`, `paused`, `result`, `todo`, `working`) the
-  open tasks of one situation (`agent_hub.attention.derive.SITUATIONS`, the start page's tiles).
+  open tasks of one situation (`agent_hub.attention.derive.SITUATIONS`, the start page's tiles). Every row carries
+  its `attention` (the `attention_row` with the state word, the overview, the situation and the next step; null while
+  the backfill has not derived one), so a list never guesses a row's state from its filter.
 - `count_tasks(wgs)`: the counters of the task dashboard per status, per urgency, per overview and per situation
   (ADR-108 section 1).
 - `get_task(task)`: the task row, its sessions as a tree order (depth, creation), each with its usage and its newest
@@ -41,6 +43,7 @@ import psycopg
 from agent_hub.attention.derive import CLOSED, DONE, OVERVIEW, SITUATIONS, overview_of, situation_of
 from agent_hub.attention.read import situation_clause
 from agent_hub.attention.store import row_json as attention_row_json
+from agent_hub.attention.store import with_attention
 from agent_hub.consumption import read as consumption
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical
 from agent_hub.crypto.errors import CryptoError
@@ -188,7 +191,7 @@ def list_tasks(
     found = rows.task_rows(connection, " AND ".join(clauses), params, column)
     page = found[:limit]
     return {
-        "tasks": [rows.task_row_json(row) for row in page],
+        "tasks": with_attention(connection, [rows.task_row_json(row) for row in page]),
         "next_before": encode_cursor(page[-1][at_index], page[-1][0]) if len(found) > limit else None,
     }
 
@@ -206,7 +209,7 @@ def _by_urgency(
     page = found[:limit]
     last = page[-1] if len(found) > limit else None
     return {
-        "tasks": [rows.task_row_json(row) for row in page],
+        "tasks": with_attention(connection, [rows.task_row_json(row) for row in page]),
         "next_before": None
         if last is None
         else encode_rank_cursor(URGENCY_RANKS[last[_URGENCY_INDEX]], last[_ACTIVITY_INDEX], last[0]),
@@ -257,7 +260,9 @@ def _by_figure(
     ]
     last = page[-1] if len(found) > limit else None
     return {
-        "tasks": [{**rows.task_row_json(row), "consumption": values} for row, values in page],
+        "tasks": with_attention(
+            connection, [{**rows.task_row_json(row), "consumption": values} for row, values in page]
+        ),
         "next_before": None if last is None else encode_figure_cursor(_order_value(last[1][order]), last[0][0]),
     }
 

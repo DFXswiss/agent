@@ -408,6 +408,8 @@ TABLES = {
         "close_reason",
     ],
     "context_pr_link": ["operation_id", "state", "attempts", "next_at", "updated_at", "epoch", "tag"],
+    # who took part in a pull request: the registration of each operation (ADR-650, migration 0071_pr_involvement)
+    "context_pr_involvement": ["operation_id", "state", "attempts", "waits", "next_at", "updated_at"],
     # the last audited list of OPERATOR_GITHUB_USERS, keyed hashes only (KOR-47, migration 0022)
     "operator_github_user": ["user_hmac"],
     # the preparation of a merge commit and the workspace digests (KOR-48, migration 0027_merge_prep)
@@ -451,7 +453,7 @@ TABLES = {
         "accepted_at",
         "ended_at",
     ],
-    # 0073_remote_children (ADR-631 section 7): children on another device than their parent
+    # 0074_remote_children (ADR-631 section 7): children on another device than their parent
     "remote_child": [
         "session_id",
         "parent_id",

@@ -171,6 +171,13 @@ describe('a chart with a preview', () => {
       foreseen: ['M15.0 16.0 H60.0 V0.0 H120.0 V0.0', 'M15.0 25.6 H60.0 V12.8 H120.0 V6.4'],
       dots: [{ x: 60, y: 0, position: 0 }],
     });
+    // with the preview's axis (-2 to 6 s, now in its middle): now at 60 of 120, whatever the first and last point
+    expect(sparkAhead(data, { ...preview, span: [-2, 6] }, 100)).toEqual({
+      now: 60,
+      measured: ['M45.0 19.2 L60.0 16.0', 'M60.0 25.6'],
+      foreseen: ['M60.0 16.0 H105.0 V0.0 H165.0 V0.0', 'M60.0 25.6 H105.0 V12.8 H165.0 V6.4'],
+      dots: [{ x: 105, y: 0, position: 0 }],
+    });
     const dot = view.container.querySelector('svg circle')!;
     expect([dot.getAttribute('cx'), dot.getAttribute('cy'), dot.getAttribute('fill')]).toEqual(['60', '0', colorOf(0)]);
     const paths = [...view.container.querySelectorAll('svg path')];
@@ -213,6 +220,22 @@ describe('data table', () => {
     expect(rows).toHaveLength(TABLE_ROWS + 3);
     expect(rows.at(-1)).toHaveAttribute('data-kind', 'measured');
     expect(screen.queryByTestId('monitoring.chart.table.cut')).toBeNull();
+  });
+
+  it('shows the step that holds the left end of a centred axis on top of the longest range', () => {
+    // 361 measured steps (90 days and the step before them), then now and two foreseen points
+    const x = Array.from({ length: TABLE_ROWS + 4 }, (_, index) => index);
+    const data = { x, series: [{ metric: 'free', values: x.map(() => 50) }] };
+    const from = TABLE_ROWS + 1;
+    const centred = { ...preview, from, span: [from - TABLE_ROWS, from + TABLE_ROWS] as const };
+    const view = render(wrap(<DataTable {...props} data={data} preview={centred} timeLabel="Time" />));
+    expect(screen.getAllByTestId('monitoring.chart.table.row')).toHaveLength(TABLE_ROWS + 4);
+    expect(screen.queryByTestId('monitoring.chart.table.cut')).toBeNull();
+    view.unmount();
+    // without a centred axis the bound stays the longest range: the oldest step is cut
+    render(wrap(<DataTable {...props} data={data} preview={{ ...preview, from }} timeLabel="Time" />));
+    expect(screen.getAllByTestId('monitoring.chart.table.row')).toHaveLength(TABLE_ROWS + 3);
+    expect(screen.getByTestId('monitoring.chart.table.cut')).toBeVisible();
   });
 
   it('renders at most the buckets of the longest range', () => {
