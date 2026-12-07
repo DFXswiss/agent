@@ -1,0 +1,16 @@
+{
+  "name": "Nach Phase",
+  "shared": false,
+  "mode": "list",
+  "filters": {},
+  "columns": [],
+  "sort": {
+    "column": "activity",
+    "direction": "desc"
+  },
+  "group_by": "field:0193f1a0-0000-7000-8000-000000000004",
+  "collapsed": [
+    "0193f1a0-0000-7000-8000-000000000011",
+    "low"
+  ]
+}
