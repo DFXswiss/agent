@@ -27,6 +27,7 @@ HUB_ERROR_CODES = frozenset(
         "community_muted",
         "community_no_key",
         "community_not_member",
+        "conflict",
         "counter_regressed",
         "credential_invalid",
         "decrypt_failed",

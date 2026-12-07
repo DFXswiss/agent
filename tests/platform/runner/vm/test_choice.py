@@ -259,6 +259,13 @@ def test_the_capacity_report(harness: Harness) -> None:
         # the inputs of the capacity warning (DEVICE-CPU): the room as far as the memory goes, an idle CPU and the
         # default bound of the test admission (every core)
         "memory_free_mib": 4 * 8400 - 8400 - 4096 - 208,
+        # its inputs on their own (CAPACITY-STATE): measured free (the promise without a measurement), the promise of
+        # the VM and the work VM with their host shares, its bound, and no queue
+        "memory_measured_free_mib": 4 * 8400 - 8400 - 4096 - 208,
+        "memory_promised_mib": 8400 + 4096 + 208,
+        "memory_promise_max_mib": 2 * 4 * 8400,
+        "memory_queued_mib": 0,
+        "vms_queued": 0,
         "cpu_load_pct": 0,
         "cpu_load_max_pct": 100,
     }
@@ -283,30 +290,38 @@ def test_a_busy_cpu_is_reported_with_the_memory_that_is_free(harness: Harness) -
     assert report["memory_free_mib"] == report["vm_memory_budget_mib"] > 0
 
 
-def test_a_device_with_waiting_work_vms_reports_their_ram_as_taken(harness: Harness) -> None:
-    """Owner, 2026-12-03 (a full device makes the start go elsewhere): the work VMs waiting in this device's queue will
-    take their RAM, so the heartbeat's `memory_free_mib` - the hub's order of the devices - leaves it out, never below
-    0; the hold of a refused session is not counted (its next attempt is placed by the hub anyway)."""
+def test_a_device_with_waiting_work_vms_reports_their_ram_beside_the_free_ram(harness: Harness) -> None:
+    """Owner, 2026-12-03 (a full device makes the start go elsewhere) and 2026-12-04 (the M6 showed "Kapazität knapp:
+    Arbeitsspeicher" with 12 GB free and a free VM slot): the work VMs waiting in this device's queue will take their
+    RAM, so the heartbeat reports them on their own (`memory_queued_mib`, `vms_queued`) for the hub's order of the
+    devices and its reason `queued`; `memory_free_mib` stays the room `vm_slots_free` is derived from, so the two never
+    contradict each other. The hold of a refused session is not counted (its next attempt is placed by the hub)."""
     harness.add_golden()
+    keys = ("memory_free_mib", "vm_slots_free", "memory_queued_mib", "vms_queued")
 
-    async def body(manager: VmManager) -> list[int]:
+    async def body(manager: VmManager) -> list[tuple[int, ...]]:
         admission = manager.env.admission
 
-        async def free() -> int:
-            return int(cast(int, (await manager.report())["memory_free_mib"]))
+        async def report() -> tuple[int, ...]:
+            found = await manager.report()
+            return tuple(int(cast(int, found[key])) for key in keys)
 
-        found = [await free()]
+        found = [await report()]
         await admission.refused("session", 8192)
-        found.append(await free())
+        found.append(await report())
         async with admission.waits("work", 2 * 8400):
-            found.append(await free())
+            found.append(await report())
             async with admission.waits("work", 1_000_000):
-                found.append(await free())
+                found.append(await report())
         return found
 
     free, with_hold, queued, overfull = harness.run(rows_only(body), reconcile=False)
-    assert free > 2 * 8400
-    assert (with_hold, queued, overfull) == (free, free - 2 * 8400, 0)
+    assert free[0] > 2 * 8400
+    assert free[1] == free[0] // 8400 > 0
+    assert free[2:] == (0, 0)
+    assert with_hold == free
+    assert queued == (*free[:2], 2 * 8400, 1)
+    assert overfull == (*free[:2], 2 * 8400 + 1_000_000, 2)
 
 
 def test_a_device_without_a_ready_golden_reports_no_room(harness: Harness) -> None:

@@ -216,6 +216,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "not_watched",
                         "orchestrator_unavailable",
                         "subscription_duplicate_account",
+                        "conflict",
                     ],
                 }
             ],
@@ -542,6 +543,9 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device.profile",
                         "member.name",
                         "topic.profile",
+                        "topic.fields",
+                        "label.profile",
+                        "view.profile",
                         "whiteboard.entry",
                         "whiteboard.edit",
                         "whiteboard.delete",
@@ -550,6 +554,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "rules.workgroup",
                         "support.info",
                         "task.meta",
+                        "task.fields",
                         "task.agent_name",
                         "prompt",
                         "session.input",
@@ -1474,6 +1479,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "not_watched",
                         "orchestrator_unavailable",
                         "subscription_duplicate_account",
+                        "conflict",
                     ],
                 }
             ],
@@ -1890,6 +1896,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.market_prices": {"properties": {}, "required": []},
     "read.task.contexts": {"properties": {}, "required": []},
     "read.task": {"properties": {}, "required": []},
+    "read.task.links": {"properties": {}, "required": []},
     "read.task.log.chunk": {"properties": {}, "required": []},
     "read.task.log": {"properties": {}, "required": []},
     "read.task.operations": {"properties": {}, "required": []},
@@ -2354,6 +2361,9 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device.profile",
                         "member.name",
                         "topic.profile",
+                        "topic.fields",
+                        "label.profile",
+                        "view.profile",
                         "whiteboard.entry",
                         "whiteboard.edit",
                         "whiteboard.delete",
@@ -2362,6 +2372,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "rules.workgroup",
                         "support.info",
                         "task.meta",
+                        "task.fields",
                         "task.agent_name",
                         "prompt",
                         "session.input",
@@ -2425,6 +2436,16 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "origin": [{"type": "string", "enum": ["browser", "device"]}],
             "analysis": [{"type": "string", "enum": ["org", "wg"]}],
             "captured": [{"type": "boolean", "enum": [True]}],
+            "imported": [{"type": "boolean", "enum": [True]}],
+            "urgency": [{"type": "string", "enum": ["low", "normal", "high", "urgent"]}],
+            "assignee_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+            "topic_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
             "orchestrator": [{"type": "boolean", "enum": [True]}],
         },
         "required": ["origin"],
@@ -2452,6 +2473,19 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ]
         },
         "required": ["identity_id"],
+    },
+    "task.link": {
+        "properties": {
+            "link_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "kind": [{"type": "string", "enum": ["relates", "blocks", "duplicates"]}],
+            "other_task_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "direction": [{"type": "string", "enum": ["out", "in"]}],
+        },
+        "required": ["link_id", "kind", "other_task_id", "direction"],
     },
     "task.mode_driver": {
         "properties": {
@@ -2503,6 +2537,19 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "vm_id": [{"type": "string", "pattern": "^vm-[0-9a-f]{8}$"}, {"type": "null"}],
         },
         "required": ["device_id", "vm_id"],
+    },
+    "task.unlink": {
+        "properties": {
+            "link_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "kind": [{"type": "string", "enum": ["relates", "blocks", "duplicates"]}],
+            "other_task_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "direction": [{"type": "string", "enum": ["out", "in"]}],
+        },
+        "required": ["link_id", "kind", "other_task_id", "direction"],
     },
     "terminal.close": {
         "properties": {

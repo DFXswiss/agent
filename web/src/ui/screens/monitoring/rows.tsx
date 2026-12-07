@@ -12,6 +12,7 @@ import { share } from '../../../core/monitoring/units';
 import { useI18n } from '../../i18n';
 import { NoName } from '../../names/names';
 import type { RowAttributes, RowProps } from '../../lists/WindowedList';
+import { CapacityBadge } from '../devices/CapacityBadge';
 import { deviceName } from '../devices/parts';
 import { EntityCharts } from './EntityCharts';
 import { CpuStateBadge, CpuValues } from './cpu';
@@ -279,9 +280,12 @@ function DeviceView({ row }: { readonly row: DeviceRow }) {
           </span>
         )}
         {device.capacity_low && (
-          <span className="rounded bg-red-100 px-2 text-sm text-red-900" data-testid="monitoring.device.capacity-low">
-            {t('monitoring.capacity-low')}
-          </span>
+          <CapacityBadge
+            capacity={device.capacity}
+            reasons={device.capacity_reasons}
+            plain="monitoring.capacity-low"
+            testId="monitoring.device.capacity-low"
+          />
         )}
       </Header>
       <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
