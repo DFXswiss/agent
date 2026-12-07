@@ -262,10 +262,11 @@ describe('writing the filters', () => {
       fields: { ['3f524cdc-07a1-71d7-8c62-20bdb049fe8d']: { text: 'Ref' } },
       mine: true,
       search: 'invoice',
-      title: 'keys',
       not_unique: true,
     });
-    // a malformed organisation, repository, search or title stays out of the body; saving a view refuses it before
+    // `title` is never written (an earlier view's is only read): not even a well-formed one
+    expect('title' in filtersBody({ ...all, search: '', title: 'keys' })).toBe(false);
+    // a malformed organisation, repository or search stays out of the body; saving a view refuses it before
     // (`request_invalid`, 'saves exactly the fields of the view …'), so nothing is ever saved emptied
     const bad = filtersBody({
       ...all,
@@ -275,8 +276,6 @@ describe('writing the filters', () => {
       title: 'two\nlines',
     });
     expect(['github_org', 'github_repo', 'search', 'title'].filter((name) => name in bad)).toEqual([]);
-    expect('title' in filtersBody({ ...all, title: 'x'.repeat(SEARCH_MAX + 1) })).toBe(false);
-    expect('title' in filtersBody({ ...all, title: '  ' })).toBe(false);
     expect('not_unique' in filtersBody({ ...all, notUnique: false })).toBe(false);
     expect('search' in filtersBody({ ...all, search: 'x'.repeat(SEARCH_MAX + 1) })).toBe(false);
     expect(filtersBody({ ...all, search: 'x'.repeat(SEARCH_MAX) }).search).toHaveLength(SEARCH_MAX);
@@ -285,8 +284,6 @@ describe('writing the filters', () => {
     const smile = '\u{1F600}';
     expect(filtersBody({ ...all, search: smile.repeat(SEARCH_MAX) }).search).toBe(smile.repeat(SEARCH_MAX));
     expect('search' in filtersBody({ ...all, search: smile.repeat(SEARCH_MAX + 1) })).toBe(false);
-    expect(filtersBody({ ...all, title: smile.repeat(SEARCH_MAX) }).title).toBe(smile.repeat(SEARCH_MAX));
-    expect('title' in filtersBody({ ...all, title: smile.repeat(SEARCH_MAX + 1) })).toBe(false);
     // a range without a well-formed bound, a range of another column or another kind of filter stays out
     const ranges = (...filters: ColumnFilter[]) => filtersBody({ ...NO_VIEW_FILTERS, ranges: filters });
     expect(ranges({ column: 'number', kind: 'range', min: '', max: '7' })).toEqual({ number: { max: 7 } });
@@ -750,7 +747,6 @@ describe('loading, saving and deleting', () => {
       // a malformed text filter is refused, never dropped on save
       { ...BODY, filters: { ...filters, fields: [text(V1, 'two\nlines')] } },
       { ...BODY, filters: { ...filters, search: 'x'.repeat(201) } },
-      { ...BODY, filters: { ...filters, title: 'a\nb' } },
       { ...BODY, filters: { ...filters, github_org: 'not an org' } },
       { ...BODY, filters: { ...filters, github_repo: 'no-slash' } },
     ]) {

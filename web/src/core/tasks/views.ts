@@ -11,8 +11,9 @@
 //   save it as their own. Private means "not listed for others": the body is sealed under the org key.
 // - The filters are the contract's `view_filters`: only the set ones are written; a custom field's filter is
 //   `fields[<field id>]` (`min`/`max`, `from`/`to`, `options`, `bool` or `text`); the table's filter of the title
-//   column is `title`, its ranges of the number, creation and last activity are `number` (`min`/`max`), `created` and
-//   `activity` (`from`/`to`, days), "Only not unique" is `not_unique: true`. The table's filter of the workgroup column
+//   column is the search (`search`): `title` is never written - an earlier view's `title` is only read, as the search
+//   when the view has none and ignored beside one (the screen maps it); the table's ranges of the number, creation and
+//   last activity are `number` (`min`/`max`), `created` and `activity` (`from`/`to`, days), "Only not unique" is `not_unique: true`. The table's filter of the workgroup column
 //   is kept as the view's `workgroups` (the screen maps it).
 import { isUuid7 } from '../encoding/ids';
 import type { OrgState } from '../log/state';
@@ -58,7 +59,7 @@ export interface ViewFilters {
   readonly ranges: readonly ColumnFilter[];
   readonly mine: boolean;
   readonly search: string;
-  /** The table's filter of the title column (contained, any case; "" = none). */
+  /** An earlier view's `title` filter, only read (the search when there is none); never written ("" = none). */
   readonly title: string;
   /** Only the tasks whose unique text another task holds as well ("not unique"). */
   readonly notUnique: boolean;
@@ -226,7 +227,6 @@ export function filtersBody(filters: ViewFilters): Record<string, unknown> {
     }),
   );
   const search = stripped(filters.search);
-  const title = stripped(filters.title);
   const ranges = Object.fromEntries(
     filters.ranges.flatMap((filter): [string, unknown][] => {
       const body = RANGE_COLUMNS.has(filter.column) ? rangeBody(filter) : null;
@@ -248,7 +248,6 @@ export function filtersBody(filters: ViewFilters): Record<string, unknown> {
     ...(Object.keys(fields).length > 0 && { fields }),
     ...(filters.mine && { mine: true }),
     ...(search !== '' && codePoints(search) <= SEARCH_MAX && !/[\r\n]/.test(search) && { search }),
-    ...(title !== '' && codePoints(title) <= SEARCH_MAX && !/[\r\n]/.test(title) && { title }),
     ...(filters.notUnique && { not_unique: true }),
   };
 }
@@ -414,8 +413,8 @@ function namedBody(view: ViewBody) {
 
 /**
  * Whether a set text filter does not fit the contract (`filtersBody` would drop it): a field's text over more than one
- * line, a search or title over `SEARCH_MAX` code points or more than one line, a GitHub organization or repository not
- * of its form. Such a filter is refused (`request_invalid`), never saved emptied.
+ * line, a search over `SEARCH_MAX` code points or more than one line, a GitHub organization or repository not of its
+ * form. Such a filter is refused (`request_invalid`), never saved emptied. `title` is never written, so never checked.
  */
 function textFilterProblem(filters: ViewFilters): boolean {
   const badText = (value: string) => {
@@ -427,7 +426,6 @@ function textFilterProblem(filters: ViewFilters): boolean {
       (filter) => filter.kind === 'text' && stripped(filter.text) !== '' && /[\r\n]/.test(filter.text),
     ) ||
     badText(filters.search) ||
-    badText(filters.title) ||
     (filters.github_org !== '' && !GITHUB_ORG_RE.test(filters.github_org)) ||
     (filters.github_repo !== '' && !GITHUB_REPO_RE.test(filters.github_repo))
   );
