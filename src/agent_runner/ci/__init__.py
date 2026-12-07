@@ -13,7 +13,8 @@ Two processes on a pool device (decision D-3 (b)):
   device's one admission (kind `ci`), keeps the output as an encrypted log and writes the audit rows; the VM's runtime
   is billed by the existing meter to the session and task of the pull request (`workvm/billing_vms.py`).
 
-A head is checked only when its pull request was created by a session of agent.dfx.swiss (decision D-12), or when a
-release rule of its repository names it (extension of D-12 of 2026-12-06, `attribution.release_attribution`: checked
-whoever opened it, under the repository's fixed task, without the Review 1 hold); everything else is not checked.
+A head is checked only when its pull request was created by a session of agent.dfx.swiss (decision D-12; a request
+that only found the pull request already open does not count), or when a release rule of its repository names it
+(extension of D-12 of 2026-12-06, `attribution.release_attribution`: checked whoever opened it, under the repository's
+fixed task, without the Review 1 hold); everything else is not checked.
 """

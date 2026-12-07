@@ -8,6 +8,7 @@ with ``LinuxSystem`` and real tmux/systemd.
 from __future__ import annotations
 
 import copy
+import os
 import subprocess
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -61,12 +62,15 @@ class FakeSystem:
     used: set[int] = field(default_factory=set)
     users: dict[str, int] = field(default_factory=dict)
     chowned: list[tuple[str, int]] = field(default_factory=list)
+    chowned_at: list[tuple[tuple[int, int], str, int]] = field(default_factory=list)
+    """Names handed over below an open directory: (device and inode of that directory, name, uid)."""
     stopped: list[str] = field(default_factory=list)
     removed: list[str] = field(default_factory=list)
     fail_add: bool = False
     fail_remove: bool = False
     oom: set[str] = field(default_factory=set)
     oom_checked: list[tuple[str, float | None]] = field(default_factory=list)
+    vm_short: set[str] = field(default_factory=set)
 
     def used_ids(self) -> set[int]:
         return set(self.used) | set(self.users.values())
@@ -86,8 +90,12 @@ class FakeSystem:
         self.users.pop(name, None)
         return True
 
-    def chown(self, path: str, uid: int) -> None:
-        self.chowned.append((path, uid))
+    def chown(self, path: str, uid: int, dir_fd: int | None = None) -> None:
+        if dir_fd is None:
+            self.chowned.append((path, uid))
+            return
+        info = os.fstat(dir_fd)
+        self.chowned_at.append(((info.st_dev, info.st_ino), path, uid))
 
     def stop_unit(self, name: str) -> None:
         self.stopped.append(name)
@@ -95,6 +103,9 @@ class FakeSystem:
     def oom_killed(self, name: str, since: float | None = None) -> bool:
         self.oom_checked.append((name, since))
         return name in self.oom
+
+    def vm_out_of_memory(self, name: str, since: float | None = None) -> bool:
+        return name in self.vm_short
 
 
 @dataclass

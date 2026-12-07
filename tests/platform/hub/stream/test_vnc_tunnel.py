@@ -1,7 +1,8 @@
 """U-HUB-vnc (routes): `GET /v1/vnc/{request}` and `GET /v1/device/vnc/{request}` on a real uvicorn server with
 `websockets` clients (ADR-106 section 3): the owner's own identity and the addressed device are paired and their
-records relayed unchanged; another user, a request the user's agent sent, another device, another kind, a follow-up,
-a closed or unknown request are refused before anything is relayed; the audit rows carry no content."""
+records relayed unchanged; another user, an agent of the user with its own identity, a request the user's agent sent,
+another device, another kind, a follow-up, a closed or unknown request are refused before anything is relayed; the
+audit rows carry no content."""
 
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ from websockets.sync.client import ClientConnection
 from websockets.sync.client import connect as ws_connect
 
 from agent_hub.crypto.ids import uuid7
+from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.conftest import HubHarness, SigningKey, contracts_registry
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.orgs.support import Actor, World
@@ -132,3 +134,32 @@ def test_only_the_owners_own_identity_and_the_addressed_device_join(hub: HubHarn
     _refused(live, _user_key(writer), f"/v1/vnc/{request_id}")  # closed
     _refused(live, _device_key(desk, device), f"/v1/device/vnc/{request_id}")
     assert _audit(hub, request_id) == []
+
+
+def test_only_a_key_acting_with_the_users_own_identity_holds_the_client_end(
+    hub: HubHarness, live: LiveHub, desk: Desk
+) -> None:
+    """E-39, ADR-106 section 1: the agent tool that signs with the user's identity holds the client end like the
+    person; once the agent has its own identity it is refused there before anything is relayed, and the person's
+    session still pairs with the device."""
+    writer, device = desk.scene.writer, desk.scene.device
+    agent = stored_agent(hub, uuid.UUID(writer.id), state="active")  # holds the user's identity (sealed to it)
+    first = _open(desk, writer)
+    device_end = _connect(live, _device_key(desk, device), f"/v1/device/vnc/{first}")
+    client_end = _connect(live, agent.signing_key(), f"/v1/vnc/{first}")
+    assert device_end.recv(timeout=10) == PAIRED
+    assert client_end.recv(timeout=10) == PAIRED
+
+    with hub.pool.connection() as connection:
+        # the same agent converted to its own identity (ADR-082)
+        connection.execute(
+            "UPDATE hub.agent SET own_identity = true, gen = 1, cert = %s, user_ct = %s, bundle_ct = NULL"
+            " WHERE id = %s",
+            (bytes(64), bytes(64), agent.agent_id),
+        )
+    second = _open(desk, writer)
+    _refused(live, agent.signing_key(), f"/v1/vnc/{second}")
+    device_end = _connect(live, _device_key(desk, device), f"/v1/device/vnc/{second}")
+    client_end = _connect(live, _user_key(writer), f"/v1/vnc/{second}")
+    assert device_end.recv(timeout=10) == PAIRED
+    assert client_end.recv(timeout=10) == PAIRED

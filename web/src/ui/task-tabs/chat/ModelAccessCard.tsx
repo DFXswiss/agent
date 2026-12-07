@@ -1,6 +1,6 @@
 // The card that starts the missing model access (rule E-05, ADR-079 section 4): when the task's main session failed
 // with `model_access_unavailable`, its owner sees in the chat a card that leads to the connection of the Claude
-// subscription (settings, 06-web.md section 8.2). The hub continues the task by itself once a model credential is
+// subscription (the page "Model access" of the category "AI subscriptions", 06-web.md section 8.2, ADR-642). The hub continues the task by itself once a model credential is
 // stored; nobody repeats the instruction. Others see that the owner has been asked.
 //
 // The tab "Claude Code" (`look="claude"`) draws it as Claude Code draws a notice that needs attention: `●` and the
@@ -41,7 +41,7 @@ export function ModelAccessCard({
             <Link
               className={LINE_BUTTON}
               style={{ color: CLAUDE.permission }}
-              to="/settings"
+              to="/subscriptions/access"
               data-testid="chat.model-access.connect"
             >
               {t('task.chat.model-access.connect')}
@@ -60,7 +60,7 @@ export function ModelAccessCard({
       {owner && (
         <Link
           className="mt-2 inline-flex min-h-11 items-center underline"
-          to="/settings"
+          to="/subscriptions/access"
           data-testid="chat.model-access.connect"
         >
           {t('task.chat.model-access.connect')}

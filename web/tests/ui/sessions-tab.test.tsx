@@ -18,7 +18,7 @@ import {
   selectTaskSessions,
   WINDOW,
 } from '../../src/ui/task-tabs/sessions/SessionsTab';
-import { sessionRow, taskRow, taskWorld } from '../core/tasks/world';
+import { sessionRow, SMALL_FIGURES, taskRow, taskWorld } from '../core/tasks/world';
 import { MAIN, mount, TASK } from './chat-world';
 
 const OTHER_TASK = '0190f000-0000-7000-8000-000000000002';
@@ -139,6 +139,7 @@ const hubDevice = (online: boolean) => ({
   agent_version: '1',
   capacity: { vm_memory_budget_mib: 1, vm_memory_used_mib: 0, vm_slots_total: 1, vm_slots_free: 1, pool_ready: 0 },
   capacity_low: false,
+  ...SMALL_FIGURES,
   assigned_wgs: [],
 });
 

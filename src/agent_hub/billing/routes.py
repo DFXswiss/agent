@@ -19,6 +19,11 @@ max 200) newest first by the UUIDv7 ID of the task or session (its creation orde
 so a page is stable) and `next_before`. The cursor is the opaque paging cursor with the ID as key and time 0. The
 total is always that of the whole workgroup (30 days) or task.
 
+Every consumption row (a day, a workgroup, a person, a task, a session) names `total_micro_usd`, its token plus its
+runtime charges. The price list in force comes with `customer` (`prices.customer_prices`): the prices the
+organization pays - per model USD per million input and output tokens times the factor of the platform access, and
+USD per VM hour of each size without `default` - beside the operator's document `body`.
+
 Amounts are micro-USD. Unknown, malformed and foreign IDs answer `404 not_found` alike; the reads are read-logged by
 the pipeline (`read.org.billing`, `read.workgroup.charges`, `read.task.charges`). Nothing here changes credit: there
 is no payment method and no top-up in the interface (the operator sets credit, `agent_hub.billing.cli`).
@@ -64,10 +69,12 @@ _CHARGE_SUMS = (
 
 
 def sums(row: tuple[Any, ...]) -> dict[str, int]:
+    """A consumption row: the token and runtime charges, their total, the tokens and the runtime."""
     tokens_usd, runtime_usd, tokens, runtime_ms = (int(value) for value in row)
     return {
         "tokens_micro_usd": tokens_usd,
         "runtime_micro_usd": runtime_usd,
+        "total_micro_usd": tokens_usd + runtime_usd,
         "tokens": tokens,
         "runtime_ms": runtime_ms,
     }
@@ -81,9 +88,7 @@ def person(user: UUID | None) -> str | None:
 def people(rows: list[tuple[Any, ...]]) -> list[dict[str, Any]]:
     """`charge_person` entries of `(user, *sums)` rows, largest amount first (then by user)."""
     found = [{"user_id": person(row[0]), **sums(row[1:])} for row in rows]
-    return sorted(
-        found, key=lambda item: (-(item["tokens_micro_usd"] + item["runtime_micro_usd"]), item["user_id"] or "")
-    )
+    return sorted(found, key=lambda item: (-item["total_micro_usd"], item["user_id"] or ""))
 
 
 def since(now: datetime) -> datetime:
@@ -126,6 +131,7 @@ def org_billing(connection: Any, org: UUID, now: datetime) -> dict[str, Any]:
             "version": version.version,
             "valid_from": format_time(version.valid_from),
             "body": version.prices.document,
+            "customer": prices.customer_prices(version.prices),
         },
         "credits": [
             {

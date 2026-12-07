@@ -2440,9 +2440,10 @@ def test_formal_dismissal_recovery_requires_new_reply_then_ready(
     dismissed_once = {"done": False}
 
     def dismissing_readiness(
-        argv, *, timeout, cwd=None, stdin_text=None, env=None, clear_ambient_github=False
+        argv, *, timeout, cwd=None, stdin_text=None, env=None, clear_ambient_github=False, inherit_environment=True
     ):
         assert cwd and timeout > 0
+        assert inherit_environment is False
         env = env or {}
         assert env.get("AGENT_COORDINATOR_HEAD") == fake.head
         if argv[0] == "/operator/checks":

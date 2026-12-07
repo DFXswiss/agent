@@ -8,6 +8,7 @@ import asyncio
 import io
 import tarfile
 from collections.abc import Awaitable, Callable, Mapping
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +16,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_runner.admission import CI
-from agent_runner.ci.area import NOT_READY, TIME, UNPACK_SCRIPT, Area, bearer, owner_of
+from agent_runner.ci.area import NOT_READY, TIME, UNPACK_SCRIPT, Area, Owner, bearer, owner_of
 from agent_runner.ci.link import LinkRefused
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.store.migrate import migrate
@@ -26,7 +27,7 @@ from agent_runner.workvm.manager import CallFailed, WorkVms
 from tests.platform.contracts.harness import Contracts
 
 from ..workvm.kit import START, World, review_body
-from .kit import ORG, PR_OWNER, PR_SESSION, PR_TASK, REPO, SHA, WG
+from .kit import ORG, OTHER_OWNER, PR_OWNER, PR_SESSION, PR_TASK, REPO, SHA, WG
 
 OWNER = {"org_id": ORG, "wg_id": WG, "task_id": PR_TASK, "session_id": PR_SESSION}
 ARCHIVE = "0123456789abcdef01234567.tar.gz"
@@ -102,24 +103,37 @@ async def _ended(area: Area, check_id: str) -> dict[str, Any]:
 
 
 async def _pull_operation(
-    area: Area, repo: str, number: Any, *, state: str = "succeeded", n: int = 1, existing: bool = False
+    area: Area,
+    repo: str,
+    number: Any,
+    *,
+    state: str = "succeeded",
+    n: int = 1,
+    owner: Owner = PR_OWNER,
+    existing: bool = False,
+    minute: int = 0,
 ) -> None:
+    """A `github.create_pull_request` row as the pipeline stores it; `existing`: the executor found the pull request
+    already open (`github/pulls.py`) and opened nothing; `minute`: when the row was created and last updated."""
+    result: dict[str, Any] = {"number": number, "url": "https://github.test/pr", "id": 1, "draft": True}
+    if existing:
+        result["existing"] = True
     async with area.db.connection() as conn:
         await conn.execute(
-            "INSERT INTO runner.operation (id, session_id, task_id, wg_id, org_id, type, state, params, result)"
-            " VALUES (%s, %s, %s, %s, %s, 'github.create_pull_request', %s, %s, %s)",
+            "INSERT INTO runner.operation"
+            " (id, session_id, task_id, wg_id, org_id, type, state, params, result, created_at, updated_at)"
+            " VALUES (%s, %s, %s, %s, %s, 'github.create_pull_request', %s, %s, %s, %s, %s)",
             (
                 f"0193000c-0000-7000-8000-{n:012d}",
-                PR_SESSION,
-                PR_TASK,
-                WG,
-                ORG,
+                owner.session_id,
+                owner.task_id,
+                owner.wg_id,
+                owner.org_id,
                 state,
                 Jsonb({"repo": repo, "head": "feature", "base": "develop", "title": "t"}),
-                Jsonb(
-                    {"number": number, "url": "https://github.test/pr", "id": 1, "draft": True}
-                    | ({"existing": True} if existing else {})
-                ),
+                Jsonb(result),
+                START + timedelta(minutes=minute),
+                START + timedelta(minutes=minute),
             ),
         )
 
@@ -159,6 +173,23 @@ def test_the_controller_names_the_app_whose_statuses_count(world: World) -> None
             with pytest.raises(LinkRefused, match="request_invalid"):
                 await area.handle("app", bad)
         assert area.app_login == "example-agent-ci[bot]"
+
+    _run(world, body)
+
+
+def test_a_request_that_found_the_pull_request_open_neither_counts_nor_takes_it_over(world: World) -> None:
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
+        # pull request 7 was opened on GitHub; a session's request only found it open
+        await _pull_operation(area, REPO, 7, owner=OTHER_OWNER, existing=True)
+        # pull request 11 was opened by a session; a later request of another task found it open
+        await _pull_operation(area, REPO, 11, n=3)
+        await _pull_operation(area, REPO, 11, n=2, owner=OTHER_OWNER, existing=True, minute=1)
+        # pull request 12 of a repository name used again: two results without `existing`; the newer one counts
+        await _pull_operation(area, REPO, 12, n=4)
+        await _pull_operation(area, REPO, 12, n=5, owner=OTHER_OWNER, minute=1)
+        assert (await area.handle("pull", {"repo": REPO, "number": 7}))["owner"] is None
+        assert (await area.handle("pull", {"repo": REPO, "number": 11}))["owner"] == OWNER
+        assert (await area.handle("pull", {"repo": REPO, "number": 12}))["owner"] == OTHER_OWNER.body()
 
     _run(world, body)
 
