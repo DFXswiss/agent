@@ -484,6 +484,11 @@ describe('fields of this topic', () => {
     });
     expect(screen.getByTestId('fields.save')).toBeEnabled();
     expect(within(field('2925be74-42cf-7111-8e3a-b94aa95c3d3d')).getByTestId('fields.field.min')).toHaveValue(1);
+    // a text that is no integer of the one form (`1e3` is a number to the browser) is refused: the bound stays
+    fireEvent.change(within(field('2925be74-42cf-7111-8e3a-b94aa95c3d3d')).getByTestId('fields.field.min'), {
+      target: { value: '1e3' },
+    });
+    expect(within(field('2925be74-42cf-7111-8e3a-b94aa95c3d3d')).getByTestId('fields.field.min')).toHaveValue(1);
     fireEvent.change(within(field('2925be74-42cf-7111-8e3a-b94aa95c3d3d')).getByTestId('fields.field.min'), {
       target: { value: '' },
     });
