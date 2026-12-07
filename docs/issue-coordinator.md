@@ -425,8 +425,12 @@ for worker in workers.values():
   `check_argv` gets the `AGENT_CONFLICTS_*` variables
   ([conflict-mandate.md](conflict-mandate.md)), and the A38 suite's `policy`,
   `run` and `verify` steps get none. The store DSN, model
-  and provider keys and every other variable stay with the coordinator; a
-  check that needs a secret reads it itself. A delegated check starts the
+  and provider keys and every other variable are not passed to the check; a
+  check that needs a secret reads it itself. The allow-list limits what the
+  check receives and is not isolation: the check runs as the coordinator's
+  user, and isolating it (container, sandbox, separate user) is the
+  operator's responsibility, as for the conflict remedy's `check_argv`
+  ([conflict-mandate.md](conflict-mandate.md)). A delegated check starts the
   trusted operator command with the coordinator's environment and passes the
   context variables in the argv after `--`, as `check_execution` above
   describes.
