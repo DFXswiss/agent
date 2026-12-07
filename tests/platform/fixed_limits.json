@@ -21,6 +21,10 @@
    "MAX_SERIES": "answer",
    "MAX_VALUES": "answer"
   },
+  "src/agent_hub/loki/client.py": {
+   "MAX_BODY_BYTES": "size",
+   "MAX_MESSAGE_BYTES": "size"
+  },
   "src/agent_hub/loki/params.py": {
    "DEFAULT_LIMIT": "page",
    "MAX_AGE": "external",

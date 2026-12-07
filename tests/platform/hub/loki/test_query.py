@@ -329,10 +329,56 @@ def test_a_store_that_does_not_answer(
     assert logs.queries()[0][5] == outcome
 
 
+def test_a_body_that_does_not_decode(logs: Logs, store: LogStore) -> None:
+    _task, session, operation = ready(logs)
+    store.body, store.headers = b"no gzip stream", {"content-encoding": "gzip"}
+    assert logs.answer(operation, session) == failed("upstream_error", routes.BROKEN)
+    assert logs.queries() == [(operation, 1, QUERY, 50, "backward", "upstream_error", 0, True)]
+    [_started, (result, *_rest, detail)] = logs.audits()
+    assert (result, detail["outcome"], detail["entries"]) == ("failed", "upstream_error", 0)
+
+
+def test_an_unexpected_failure_still_finishes_the_attempt(
+    logs: Logs, store: LogStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _task, session, operation = ready(logs)
+
+    def broken(*_args: Any) -> None:
+        raise RuntimeError("a defect of the hub")
+
+    monkeypatch.setattr(routes.answer, "shape", broken)
+    assert logs.ask(operation, session).status_code == 503
+    assert len(store.requests) == 1
+    assert logs.queries() == [(operation, 1, QUERY, 50, "backward", "upstream_error", 0, True)]
+    [(started, *_one), (ended, *_two, detail)] = logs.audits()
+    assert (started, ended, detail["outcome"], detail["entries"]) == ("ok", "failed", "upstream_error", 0)
+
+
 def test_a_message_without_secrets(logs: Logs) -> None:
     login = logs.ops.hub.app.state.hub.config.loki
     assert routes.plain(None, login) == ""
     assert routes.plain(f"{USER}:{PASSWORD}\n" + "x" * 700, login) == "[hidden]:[hidden] " + "x" * 582
+    # the bound of the message may cut a secret in two: its start is dropped as well
+    assert routes.plain("refused " + PASSWORD[:7], login) == "refused"
+    assert routes.plain("refused " + USER[:-1], login) == "refused"
+    assert routes.plain("refused " + PASSWORD, login) == "refused [hidden]"
+
+
+def test_a_message_is_bounded_before_it_is_scrubbed() -> None:
+    bound = client.MAX_MESSAGE_BYTES
+    assert client._message(b"x" * (bound + 1000)) == "x" * bound
+    assert client._message(json.dumps({"message": "y" * (bound + 1)}).encode()) == "y" * bound
+    assert client._message(json.dumps({"error": "short"}).encode()) == "short"
+    assert client._message(b"[1]") is None
+    # a cut multi-byte character becomes one replacement character
+    assert client._message(b"x" * (bound - 1) + "ä".encode()) == "x" * (bound - 1) + "�"
+
+
+def test_a_cut_secret_does_not_reach_the_session(logs: Logs, store: LogStore) -> None:
+    _task, session, operation = ready(logs)
+    store.status, store.body = 400, b"x" * (client.MAX_MESSAGE_BYTES - 5) + PASSWORD.encode()
+    message = logs.answer(operation, session)["message"]
+    assert PASSWORD[:5] not in message and message.endswith("x.")
 
 
 def test_a_store_that_takes_too_long_ends_at_the_deadline(

@@ -81,7 +81,7 @@ admits `agent-hub` to `GET /loki/api/v1/query_range` only (its own configuration
 - **Bounds** (the hub, over `hub.log_query` under one transaction lock): at most 4 queries of the whole hub at the
   store at once (retryable), 2 of one task owner at once, 20 of one task owner and 20 of one task per minute
   (`limit_exceeded`). An attempt that did not finish within 120 s no longer counts as open (a hub restart under it).
-  These sit well inside the store's own limits (query timeout 1 min, 5000 entries, no length limit on dfx2605).
+  These sit well inside the store's own limits (query timeout 1 min, 5000 entries, no length limit on the log store).
 - **Record** (`hub.log_query`, one row per attempt, migration `0088_production_logs`): task, session, task owner, the
   person of the turn, device, workgroup, the LogQL text, time range, limit, direction, outcome and the number of
   entries; never a line, a label value or any other part of the result. The workgroup's readers see it newest first
@@ -111,7 +111,7 @@ admits `agent-hub` to `GET /loki/api/v1/query_range` only (its own configuration
 - The bundled contracts change (LOKI-01): an older guest refuses the type locally (`unknown_type`), an older hub
   refuses the registration (`unknown_type`).
 - Go-live needs the operator: the login `agent-hub` at the log store, the three settings and the hub's way out to the
-  store (DFXServer/server, DFXServer/dfxstuff), then the release of a workgroup.
+  store (in the operator's infrastructure repositories), then the release of a workgroup.
 - Not part of this decision: any other path of the log store (labels, series, tail), a release to single persons.
 
 ## Alternatives considered

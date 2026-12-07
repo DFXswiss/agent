@@ -4483,7 +4483,7 @@
     },
     "params_loki_query": {
       "type": "object",
-      "description": "loki.query (ADR-734 section 4): one read-only LogQL query of the production logs (GET /loki/api/v1/query_range of the log store) with the Loki login its owner released to the session's workgroup. The time range is either since_minutes (default 60) or start and end (end not in the future, after start, at most 24 h after it, start at most 30 days ago); the runner checks these rules (params_invalid with pointers).",
+      "description": "loki.query (ADR-734 section 4): one read-only LogQL query of the production logs (GET /loki/api/v1/query_range of the log store) that the hub runs with its own login at the log store, for a workgroup an admin of the organization released for production logs. The time range is either since_minutes (default 60) or start and end (end at most 60 s in the future, after start, at most 24 h after it, start at most 30 days ago); the runner checks these rules (params_invalid with pointers) and the hub checks them again before it asks the log store.",
       "properties": {
         "query": {
           "type": "string",

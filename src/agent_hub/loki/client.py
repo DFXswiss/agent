@@ -13,7 +13,8 @@ steps:
   not as a broken request of the device). Redirects are not followed (the login must not travel to another host);
   the URL is `https` (`config._loki`). A store that cannot be reached raises `httpx.TransportError`.
 - `read` (in a worker thread, CPU only): a non-2xx answer is `Refused(status, message)` with the store's message as it
-  sent it (the log store answers its errors as plain text; a JSON body's `message` or `error` is taken); a 2xx body
+  sent it, bounded to `MAX_MESSAGE_BYTES` (the log store answers its errors as plain text; a JSON body's `message` or
+  `error` is taken); a 2xx body
   that is no JSON object with a `resultType` text and a `result` list is `Refused(status, None)`.
 
 Nothing of the request or the answer is logged or kept beyond the request that relays it.
@@ -34,6 +35,8 @@ from agent_hub.config import LokiLogin
 QUERY_RANGE = "loki/api/v1/query_range"
 TIMEOUT_SECONDS = 20.0
 MAX_BODY_BYTES = 16 * 1024 * 1024
+MAX_MESSAGE_BYTES = 4096
+"""The part of a refusal's body read as its message (`_message`); the hub shows at most `routes.MAX_MESSAGE` of it."""
 transport: httpx.AsyncBaseTransport | None = None
 """Tests replace the transport (None: the network)."""
 
@@ -90,11 +93,14 @@ def _json(body: bytes) -> Any:
 
 
 def _message(body: bytes) -> str | None:
+    """The store's message of a refusal, bounded before anything scrubs it: at most `MAX_MESSAGE_BYTES` of a plain
+    text body are decoded, a JSON message is cut to as many characters."""
     found = _json(body)
     if found is None:
-        return body.decode("utf-8", "replace")
+        return body[:MAX_MESSAGE_BYTES].decode("utf-8", "replace")
     texts = [found.get(key) for key in ("message", "error")] if isinstance(found, dict) else []
-    return next((item for item in texts if isinstance(item, str)), None)
+    text = next((item for item in texts if isinstance(item, str)), None)
+    return None if text is None else text[:MAX_MESSAGE_BYTES]
 
 
 def read(status: int, body: bytes) -> Answer:

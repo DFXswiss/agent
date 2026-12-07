@@ -4,7 +4,8 @@
   `loki.query` operation of a session on the device. The hub admits it (`service.admit`, its own transaction), sends
   the one request to the log store with its own login (`client.fetch`, outside any transaction: one total deadline, the
   answer read as a capped stream), parses and shapes the answer in a worker thread (`client.read`, `answer.shape`,
-  `run`) and records the outcome (`service.finish`). The answer is `{outcome: "ok", result}` or `{outcome:
+  `run`) and records the outcome (`service.finish`, always once admitted: an unexpected failure is recorded as
+  `upstream_error` before the request fails). The answer is `{outcome: "ok", result}` or `{outcome:
   "failed", code, message, retryable}`: the result exists only in this request's memory - nothing stores, caches or
   logs it (the hub's request log names no body).
 - `GET /v1/workgroups/{wg}/logs` (`wg:read`) and `PUT /v1/workgroups/{wg}/logs` (`org:admin`): the release and the
@@ -13,9 +14,9 @@
 The store's refusals reach the session in plain words (E-05): `400` -> `params_invalid` with the store's message (a
 LogQL parse error); `401` and `403` -> `upstream_error` naming the operator's remedy; `429` and `5xx` ->
 `upstream_error`, retryable; no answer in time -> `timeout`, retryable; an answer larger than `client.MAX_BODY_BYTES`
--> `upstream_error` asking for a narrower query; anything else (a redirect, a body that is no query result) ->
-`upstream_error`. A message passes only as printable ASCII, bounded, with the hub's user and password
-replaced by `[hidden]`.
+-> `upstream_error` asking for a narrower query; anything else (a redirect, a body that is no query result or does
+not decode) -> `upstream_error`. A message passes only as printable ASCII, bounded (`client.MAX_MESSAGE_BYTES` before
+scrubbing, `MAX_MESSAGE` after), with the hub's user and password replaced by `[hidden]`.
 """
 
 from __future__ import annotations
@@ -68,11 +69,18 @@ class ReleaseRequest(BaseModel):
     enabled: bool
 
 
+def _without_start(text: str, secret: str) -> str:
+    """`text` without a trailing start of `secret`: the bound of `client._message` may have cut the secret in two."""
+    size = next((size for size in range(len(secret) - 1, 0, -1) if text.endswith(secret[:size])), 0)
+    return text[: len(text) - size]
+
+
 def plain(text: str | None, login: LokiLogin) -> str:
-    """A message of the store for the session: no secret of the login, printable ASCII, bounded."""
+    """A message of the store for the session: no secret of the login (nor the start of one at its cut end),
+    printable ASCII, bounded."""
     found = text or ""
     for secret in (login.password, login.user):
-        found = found.replace(secret, HIDDEN)
+        found = _without_start(found.replace(secret, HIDDEN), secret)
     found = "".join(char if " " <= char <= "~" else " " for char in found).strip()
     return found[:MAX_MESSAGE]
 
@@ -114,7 +122,8 @@ async def run(login: LokiLogin, admission: Admission) -> tuple[str, int, dict[st
         outcome, found = "upstream_error", failed("upstream_error", BUSY, retryable=True)
     except client.TooLarge:
         outcome, found = "upstream_error", failed("upstream_error", TOO_LARGE)
-    except answer.Broken:
+    except (answer.Broken, httpx.HTTPError):
+        # any other failure of the exchange, for example a body that does not decode (`httpx.DecodingError`)
         outcome, found = "upstream_error", failed("upstream_error", BROKEN)
     else:
         return "ok", int(result["rows_total"]), {"outcome": "ok", "result": result}
@@ -142,8 +151,12 @@ async def post_query(context: Context, principal: ActiveDevice, body: QueryReque
     admitted = await asyncio.to_thread(_admit, context, device_id(principal), request)
     if isinstance(admitted, dict):
         return admitted
-    outcome, entries, found = await run(cast(LokiLogin, context.config.loki), admitted)
-    await asyncio.to_thread(_finish, context, admitted, outcome, entries)
+    # an admitted attempt is always finished: also a failure in `run` closes its row and writes the second audit row
+    outcome, entries = "upstream_error", 0
+    try:
+        outcome, entries, found = await run(cast(LokiLogin, context.config.loki), admitted)
+    finally:
+        await asyncio.to_thread(_finish, context, admitted, outcome, entries)
     return found
 
 
