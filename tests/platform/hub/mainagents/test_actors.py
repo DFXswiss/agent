@@ -62,10 +62,11 @@ def test_the_steps_of_an_operation_are_its_sessions_agent(ops: Ops) -> None:
     denied = ops.request(main, "github.comment", local_check="rejected", error_code="params_invalid")
     assert ops.register(denied).json() == {"state": "rejected", "error_code": "params_invalid"}
     assert _actors(ops, "target_id = %s", denied["operation_id"])[0][1:3] == ("main_agent", main)
-    # H2a refuses a `triggered_by` outside the org: the agent acted on behalf of nobody (the detail keeps the report)
+    # a `triggered_by` outside the org decides nothing since ADR-636 (access follows the task, H2a no longer refuses
+    # it): the operation is accepted, the agent acts on behalf of nobody, and the detail keeps the report
     stranger = ops.scene.stranger.id
     forged = _register(ops, main, triggered_by=stranger)
-    assert _actors(ops, "target_id = %s", forged) == [("operation.denied", "main_agent", main, None, device, main)]
+    assert _actors(ops, "target_id = %s", forged) == [("operation.accepted", "main_agent", main, None, device, main)]
     assert ops.audit(forged)[0][4]["triggered_by"] == stranger
     # the start of a child: the requesting agent on behalf of the child's person; the task's refresh stays the device's
     child = _register(ops, main, SUBAGENT, triggered_by=reader.id)

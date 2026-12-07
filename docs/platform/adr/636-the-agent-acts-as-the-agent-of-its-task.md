@@ -41,7 +41,7 @@ Decision for [E-58](../KONZEPT.md#e-58). (Numbered after its pull request, `adr/
    record, written by the device that made the connection, is opened, its release changed and sealed again as the
    owner; a version a device wrote meanwhile is never overwritten (`github_changed`). The settings section "GitHub" of
    the web does the same with checkboxes of the owner's workgroups (`web/src/core/github/release.ts`, the release
-   control the mailboxes use, `ui/settings/sections/release/ReleaseChoice.tsx`). A connection made right where an
+   control the mailboxes use, `ui/settings/ReleaseChoice.tsx`). A connection made right where an
    operation waits for it - the waiting card of a task (which says so before anything is connected), `agent-platform
    github connect --release-wg` (the card's next step in the agent tool) - is stored released to that workgroup at once
    (`github.connect` `release_wg`, `connect_store._release`), so the held operation goes on without a race against a
@@ -133,6 +133,8 @@ Decision for [E-58](../KONZEPT.md#e-58). (Numbered after its pull request, `adr/
 - **Decision records** HOT-14, KOR-45 (decisions 3-6), KOR-46 (decisions 9 and 10), KOR-47 (decision 11), KOR-53
   (decisions 6 and 9), FIX-02 (sections 4, 5 and 7) and FIX-03 (the next step of a refusal) carry a later-change note:
   reads, identities and the signing key follow the task; the person of the turn is kept for the audit only.
+- **ADR-371 section 3**: a continuation keeps the person of the interrupted turn for the audit only; it acts with the
+  task's access, also without a person.
 - **ADR-110 section 2**: `credentials release-dfx-debug` and `credentials release-github` are one implementation
   (`agent_platform.creds.release_record`), so the debug sign-in's release is pinned to the version read as well.
 

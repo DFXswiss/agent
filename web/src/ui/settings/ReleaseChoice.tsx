@@ -5,15 +5,15 @@
 // released nowhere. Each caller brings its own texts (the mailbox texts load lazily with the mailbox screens, the
 // GitHub texts with the settings section) and its test-ID prefix.
 import { useMemo, useState } from 'react';
-import { meOrgs } from '../../../../core/account/session';
-import { releasableWorkgroups } from '../../../../core/credentials/mailboxes';
-import { requestErrorCode } from '../../../../core/requests/client';
-import { orgEntry } from '../../../../core/store/slices/orgs';
-import { useStore } from '../../../hooks/useStore';
-import { useDirectory } from '../../../screens/tasks/hooks';
-import { useAppEnv } from '../../../shell/context';
-import { PRIMARY } from '../credentials/DevicePicker';
-import { useReason } from '../github/reason';
+import { meOrgs } from '../../core/account/session';
+import { releasableWorkgroups } from '../../core/credentials/mailboxes';
+import { requestErrorCode } from '../../core/requests/client';
+import { orgEntry } from '../../core/store/slices/orgs';
+import { useStore } from '../hooks/useStore';
+import { useDirectory } from '../screens/tasks/hooks';
+import { useAppEnv } from '../shell/context';
+import { PRIMARY } from './sections/credentials/DevicePicker';
+import { useReason } from './sections/github/reason';
 
 /** The workgroups the user can release to, by workgroup ID → organization. */
 export function useReleasable(): ReadonlyMap<string, string> {

@@ -402,6 +402,33 @@ def test_one_scan_for_keyed_writers_per_pre_check(monkeypatch: pytest.MonkeyPatc
         identity.SCANS.reset(token)
 
 
+def test_the_task_owners_primary_record_signs_only_with_a_key_of_its_account(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`identity.own_signs`: the primary record signs with its own key, or through a keyed record that signs for its
+    account (`signs_for`); a primary record without a key whose account no keyed record signs for does not sign, so a
+    write prefers another identity (`_preferred`)."""
+    other = identity.Keyed(Identity("w", ORG_A, "org", False, 1, {}), identity.TASK_ORG, 103, "octo-bot")
+    signer: list[identity.Keyed] = []
+
+    async def keyed(*_args: Any, listed: bool = False) -> list[identity.Keyed]:
+        return [other, *signer]
+
+    async def signs_for(_context: Any, _operation: Any, item: identity.Keyed, account: object) -> bool:
+        return item.account == account
+
+    monkeypatch.setattr(identity, "keyed", keyed)
+    monkeypatch.setattr(identity, "signs_for", signs_for)
+    nothing: Any = None
+
+    def signs(own: identity.Resolved) -> bool:
+        return asyncio.run(identity.own_signs(nothing, nothing, nothing, nothing, own))
+
+    own = identity.Resolved("p", ALICE, "user", True, identity.OWN, ALICE, 1, account=101)
+    assert signs(identity.Resolved("p", ALICE, "user", True, identity.OWN, ALICE, 1, account=101, keyed=True))
+    assert not signs(own)  # only a record of account 103 holds a key
+    signer.append(identity.Keyed(Identity("s", ALICE, "user", False, 1, {}), identity.OWN, 101, "octo-user"))
+    assert signs(own)
+
+
 def test_the_commit_pre_check_logs_its_phases_as_a_merge_base_does() -> None:
     """`merge_base.Progress` in a pre-check (no session environment): the commit's phase lines name the operation;
     without a log stream the phases are still noted."""

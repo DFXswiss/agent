@@ -790,6 +790,9 @@
    "MAX_FILE": "size",
    "MAX_TOTAL": "answer"
   },
+  "src/agent_runner/github/connect_store.py": {
+   "MAX_RELEASE": "answer"
+  },
   "src/agent_runner/github/device_flow.py": {
    "MAX_EXPIRES": "integer",
    "MAX_INTERVAL": "time",
@@ -2031,6 +2034,7 @@
    "/properties/use/properties/wgs/maxItems": "answer"
   },
   "contracts/credentials/github.json": {
+   "/$defs/token_form/properties/use/properties/wgs/maxItems": "answer",
    "/properties/scopes/maxItems": "answer"
   },
   "contracts/credentials/mailbox.json": {

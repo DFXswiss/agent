@@ -117,7 +117,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'native <option>s of the devices of the account (one element each, no layout per row)',
   },
-  'src/ui/settings/sections/release/ReleaseChoice.tsx': {
+  'src/ui/settings/ReleaseChoice.tsx': {
     count: 1,
     reason:
       "workgroups of the user's organizations with explicit access and the released ones (at most 50; mailbox and GitHub release, ADR-099, ADR-636)",

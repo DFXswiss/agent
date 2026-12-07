@@ -476,6 +476,8 @@ persons. `tests/platform/test_without_person.py` keeps the table complete and ev
 | next:claude_login_expired | `claude sync`, `credentials set-api-key` | outside |
 | next:waiting.CONNECT | `github connect --from-gh`, `github connect --token` (an existing token; the device page needs a person at GitHub) | outside |
 | next:github_not_connected | `github connect --from-gh` (the GitHub CLI login of this computer), `github connect --token` (any existing token) | built |
+| next:github_missing | `github connect --from-gh` (the GitHub CLI login of this computer), `github connect --token` (any existing token), then `credentials release-github --wg` (ADR-636) | built |
+| next:github_changed | `credentials release-github --wg` again (it reads the new version; ADR-636) | built |
 | next:github_login_missing | `github connect --token` (any existing token; the GitHub CLI's own login at GitHub happens on this computer) | outside |
 | next:claude_missing | `claude connect`, `credentials set-api-key` | outside |
 | next:claude_expired | `claude sync`, `credentials set-api-key` | outside |

@@ -9,8 +9,9 @@ reconcile step `model_fallback` (`model.fallback`):
 - `switch`: the session's access is used up and another kind of access is allowed: paused and resumed at once; without
   `until` the owner's own record of the session's access was removed (`model.gateways`, ADR-081 section 4 point 9).
 
-`interrupted` = a turn was running (the session gets the continuation sentence), `actor_id` = the acting user of that
-turn (HOT-28: the continuation acts for that person, `credentials.acting`), `suspended` = the guest suspended it,
+`interrupted` = a turn was running (the session gets the continuation sentence), `actor_id` and `actor_typed` = the
+person of that turn and whether it was typed (HOT-28; since ADR-636 the continuation is attributed to that person for
+the audit only, its access follows the task, `credentials.acting`), `suspended` = the guest suspended it,
 `resumed_at` = the pause ended (an ended pause is never continued again; a new pause of the same session replaces it).
 `held(context, session_id)`: the session's prompts wait (`billing.pause.deferred`). The set `holding(context)` is
 computed by each (serialized) run of the step and replaced as a whole; a wait recorded by a start or resume meanwhile
