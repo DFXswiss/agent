@@ -200,13 +200,14 @@ describe('waiting card', () => {
   it('asks only the addressee the runner named (for_user), never another reader of the task', async () => {
     const t = await page({ member: true, owner: 'me' });
     // a card addressed to Ada (an older runner's addressee; ADR-628 runners always name the task owner): only Ada is
-    // asked, I only see whom it waits for, and an addressee whose name is unknown reads as the task owner
+    // asked, I only see whom it waits for, and an addressee whose name is unknown and who is not the task owner (I
+    // am) reads as another person, never as the task owner
     put(t, entry(t, 'session.status', waiting({ for_user: t.ada.id })));
     const card = await screen.findByTestId('waiting.card');
     expect(card).toHaveAttribute('data-owner', 'false');
     expect(within(card).queryByTestId('github.ways')).toBeNull();
     expect(within(card).getByTestId('waiting.other')).toHaveTextContent(
-      'Waiting for the task owner to connect GitHub.',
+      'Waiting for another person to connect GitHub.',
     );
     // my own connection does not end it: the card is not addressed to me
     connected(t, ago(0));

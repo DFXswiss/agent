@@ -80,9 +80,15 @@ export function useWaiting(card: Card, task: TaskRow) {
   const status = waitStatus(card, { now, connectedAt, rows });
   const access = card.reason === 'github_access';
   const kind = access ? 'access' : 'connection';
+  // a nameless addressee reads as the task owner only when it is the owner; an older runner's card may name another
+  // person (ADR-628 runners always name the owner)
   const ownerName =
     knownPersonName(t, directory, addressee) ??
-    t(card.forUser === null ? 'github.waiting.owner.unknown' : 'github.waiting.person.unknown');
+    t(
+      card.forUser === null || card.forUser === owner
+        ? 'github.waiting.owner.unknown'
+        : 'github.waiting.person.unknown',
+    );
   const stale = github.status === 'unverifiable' || connectedAt !== null;
   return { status, access, kind, isOwner, ownerName, stale, now };
 }

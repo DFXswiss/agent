@@ -260,6 +260,9 @@ def test_own_records_are_checked_like_the_primary_one(tool: Tool, hub: HubFake, 
     # a hub before ADR-113 sends no enablement
     hub.hooks[("GET", "/v1/me/github-identities")] = serve(good)
     assert tool.run("github", "accounts")[1]["enablement"] is None
+    # a hub before ADR-628 sends no `usable_others`: the choice is printed without it
+    hub.hooks[("GET", "/v1/me/github-identities")] = serve({**good, "choices": [pick]})
+    assert tool.run("github", "accounts")[1]["choices"] == [pick]
 
 
 # --- primary, remove ---
