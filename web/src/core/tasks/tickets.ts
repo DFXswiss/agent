@@ -33,7 +33,7 @@ import { isTaskRow, putTasks, type TaskRow } from '../store/slices/tasks';
 import type { StoreState } from '../store/store';
 import { TITLE_KIND } from './directory';
 import { rowStatus } from './filters';
-import { writeOrgEvent } from './org-events';
+import { settled, writeOrgEvent } from './org-events';
 import type { TasksContext } from './pull';
 import { pullOnce } from './pull';
 import { ensureDevice, loadTask, prepareFollowUp, SendError, sealWg, sendFollowUp } from './send';
@@ -317,14 +317,23 @@ export const selectMetaLocked =
 /**
  * The current sealed fields of `task`, read from the hub before an edit: its own `task.meta` (filter `task=`), newest
  * first, until every field is named (a device's title carries the title only) or the start is reached. `meta_locked`
- * when the newest one cannot be opened; any failure to read is passed on – nothing is written over unknown fields.
+ * when the newest one cannot be opened or did not verify; any failure to read is passed on – nothing is written over
+ * unknown fields.
  */
 export async function readMeta(context: TasksContext, task: TaskRow): Promise<TicketMeta> {
   const query = { kinds: [TITLE_KIND], task: task.task_id };
+  let found = false;
   for (let before: number | null = NEWEST; before !== null;) {
     // a page that leads no further back is `unavailable` (`eventsBefore`): the loop always ends
     const read = await eventsBefore(context.client, task.wg_id, query, before, PAGE_MAX);
     await context.ingest(task.org_id, task.wg_id, read.events);
+    // the newest task.meta read must have verified (or be locked): one that did not leaves its fields unknown, and an
+    // edit built on an older one would write over them (as `readTaskFields`)
+    const newest = read.events.at(-1);
+    if (!found && newest !== undefined && !settled(context.store.getState(), task.wg_id, newest.scope_seq)) {
+      throw new SendError('meta_locked');
+    }
+    found ||= newest !== undefined;
     before = metaComplete(ownMeta(context.store.getState(), task)) ? null : read.nextBefore;
   }
   const state = context.store.getState();

@@ -392,6 +392,35 @@ describe('edit', () => {
     expect(selectMetaLocked(row(t, { wg_id: 'unknown' }))(t.store.getState())).toBe(false);
   });
 
+  it('refuses to build on a newest task.meta that did not verify (meta_locked)', async () => {
+    const t = await taskWorld();
+    const task = row(t);
+    t.client
+      .on(`GET /v1/scopes/${t.wg}/events`, () => ({
+        events: [{ scope_seq: 8, received_at: null, event: { header: { id: 'x' } } }],
+        next_before: 3,
+      }))
+      .on('POST /v1/events', () => ({ results: [{ id: 'm', scope_id: t.wg, scope_seq: 12 }] }));
+    // an older verified task.meta names every field, the newest one read from the hub failed its verification
+    putEvents(t.store, t.wg, [
+      entry(
+        t,
+        t.wg,
+        2,
+        { kind: 'task.meta', task: TASK },
+        { title: 'Old', description: 'D', github_org: '', github_repo: '' },
+      ),
+      entry(t, t.wg, 8, { kind: 'task.meta', task: TASK }, null, 'unverifiable'),
+    ]);
+    expect(selectMetaLocked(task)(t.store.getState())).toBe(false);
+    expect(await rejects(readMeta(t.context, task))).toBe('meta_locked');
+    expect(await rejects(editMeta(t.context, task, () => ({ ...INPUT, title: 'Renamed' })))).toBe('meta_locked');
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+    // once it verified, the edit reads it
+    putEvents(t.store, t.wg, [entry(t, t.wg, 8, { kind: 'task.meta', task: TASK }, { title: 'New' })]);
+    expect((await readMeta(t.context, task)).title).toBe('New');
+  });
+
   it('keeps the current value of each field the form left as it showed it', () => {
     const shown = { title: 'T', description: '', github_org: '', github_repo: '' };
     const current = { title: 'T', description: 'Read later', github_org: 'acme', github_repo: 'acme/web' };
