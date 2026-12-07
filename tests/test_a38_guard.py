@@ -4575,6 +4575,49 @@ class A38PrGuardConfigScopeTests(unittest.TestCase):
             result.comment_body,
         )
 
+    def test_draft_guard_docs_posts_no_status_until_a_maintainer_approves(self) -> None:
+        fake = FakeAPI()
+        fake.pull = fake._pull(HEAD, BASE, draft=True)
+        _install_guard_workflow(fake, changed=True)
+        fake.pull_files = [
+            {"filename": GUARD_WORKFLOW_PATH, "status": "modified"},
+            {"filename": "docs/ci-runners.md", "status": "modified"},
+        ]
+        blocked = reconcile_pull(fake.api(), REPO, 1, dry_run=False, publish=True)
+        self.assertTrue(blocked.draft)
+        self.assertFalse(blocked.ok)
+        self.assertEqual(blocked.status, "fail")
+        self.assertEqual(
+            blocked.reasons,
+            [
+                f"{GUARD_WORKFLOW_PATH} bytes changed vs base; "
+                "a maintainer must approve the current head"
+            ],
+        )
+        self.assertIn("status:skipped:draft", blocked.writes)
+        self.assertTrue(
+            any(w.startswith("comment:approval:create:") for w in blocked.writes),
+            msg=blocked.writes,
+        )
+        self.assertEqual(fake.statuses, [])
+        _add_maintainer_approval(fake)
+        result = reconcile_pull(fake.api(), REPO, 1, dry_run=False, publish=True)
+        self.assertTrue(result.ok, msg=result.reasons)
+        self.assertTrue(
+            any(w.startswith("comment:approval:delete:") for w in result.writes),
+            msg=result.writes,
+        )
+        self.assertEqual(
+            [(s["context"], s["state"], s["description"]) for s in fake.statuses],
+            [
+                (
+                    status_context_enforce("develop"),
+                    "success",
+                    "pass: guard-docs change set; A38 report not required",
+                )
+            ],
+        )
+
     def test_other_workflow_bytes_changed_with_markdown_still_fails(self) -> None:
         fake = FakeAPI()
         fake.pull_files = [
