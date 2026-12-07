@@ -285,7 +285,7 @@ describe('loadIdentities', () => {
       [COMPANY, 'company', false],
       [SECOND, 'company', false],
     ]);
-    const listed = [{ wgId: t.wg, usable: [COMPANY, SECOND], automatic: null }];
+    const listed = [{ wgId: t.wg, usable: [COMPANY, SECOND], usableOthers: [COMPANY, SECOND], automatic: null }];
     const scope = { wg: t.wg, private: false };
     expect(usableIdentities(loaded, listed, scope).map((item) => item.id)).toEqual([COMPANY, SECOND]);
   });
