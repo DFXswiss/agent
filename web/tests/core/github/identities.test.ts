@@ -77,6 +77,14 @@ describe('listIdentities and fetchIdentity', () => {
       enablement: [{ identity_id: COMPANY, wg_id: t.wg }],
     }));
     expect((await listIdentities(t.context)).enablement).toEqual([{ identityId: COMPANY, wgId: t.wg }]);
+    // a hub before ADR-628 sends no `usable_others`: a task of another owner is offered nothing
+    t.client.on('GET /v1/me/github-identities', () => ({
+      ...hub.list(),
+      choices: [{ wg_id: t.wg, usable: [COMPANY], automatic: null }],
+    }));
+    expect((await listIdentities(t.context)).choices).toEqual([
+      { wgId: t.wg, usable: [COMPANY], usableOthers: [], automatic: null },
+    ]);
   });
 
   it('refuses a malformed list', async () => {
