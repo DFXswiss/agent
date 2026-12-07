@@ -167,6 +167,36 @@ def test_load_mailbox_refuses_a_directory(tmp_path: Path) -> None:
         load_mailbox(tmp_path, EMAIL)
 
 
+def test_load_mailbox_reports_a_file_it_cannot_stat(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = write_mailbox(tmp_path, mailbox_data())
+    real_stat = Path.stat
+
+    def refuse(self: Path, **kwargs: Any) -> os.stat_result:
+        if self == path:
+            raise PermissionError(13, "Permission denied")
+        return real_stat(self, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", refuse)
+    with pytest.raises(StoreError, match="cannot read .*: Permission denied") as info:
+        load_mailbox(tmp_path, EMAIL)
+    assert PASSWORD not in str(info.value)
+
+
+def test_load_mailbox_reports_a_file_it_cannot_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = write_mailbox(tmp_path, mailbox_data())
+    real_read_text = Path.read_text
+
+    def refuse(self: Path, *args: Any, **kwargs: Any) -> str:
+        if self == path:
+            raise OSError(5, "Input/output error")
+        return real_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", refuse)
+    with pytest.raises(StoreError, match="cannot read ") as info:
+        load_mailbox(tmp_path, EMAIL)
+    assert PASSWORD not in str(info.value)
+
+
 @pytest.mark.parametrize(
     "data",
     [
