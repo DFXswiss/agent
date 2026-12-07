@@ -1,0 +1,28 @@
+{
+  "name": "Recent tickets",
+  "shared": false,
+  "mode": "table",
+  "filters": {
+    "number": {
+      "min": 10,
+      "max": 250
+    },
+    "created": {
+      "from": "2026-01-01"
+    },
+    "activity": {
+      "from": "2026-11-01",
+      "to": "2026-11-30"
+    }
+  },
+  "columns": [
+    "number",
+    "title",
+    "created",
+    "activity"
+  ],
+  "sort": {
+    "column": "number",
+    "direction": "desc"
+  }
+}

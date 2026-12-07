@@ -151,7 +151,7 @@ CLASSIC_REFUSED = GitHubError(
 )
 FINE_URL = (
     "https://github.com/settings/personal-access-tokens/new?name=agent+third-org&target_name=third-org"
-    "&expires_in=90&contents=write&pull_requests=write&issues=write&workflows=write&metadata=read"
+    "&expires_in=90&contents=write&pull_requests=write&issues=write&workflows=write&actions=write&metadata=read"
 )
 CLASSIC_URL = "https://github.com/settings/tokens/new?scopes=repo%2Cworkflow&description=agent+third-org"
 INTEGRATION = GitHubError("forbidden", status=403, message="Resource not accessible by integration")

@@ -275,6 +275,18 @@
       "action": "Lade die Seite neu und versuche es noch einmal."
     }
   },
+  "conflict": {
+    "en": {
+      "title": "Already there",
+      "body": "An equal entry already exists.",
+      "action": "Reload the page to see it."
+    },
+    "de": {
+      "title": "Schon vorhanden",
+      "body": "Ein gleicher Eintrag besteht schon.",
+      "action": "Lade die Seite neu, um ihn zu sehen."
+    }
+  },
   "conflict_markers": {
     "en": {
       "title": "Markers left",
