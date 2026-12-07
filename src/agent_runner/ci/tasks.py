@@ -1,18 +1,23 @@
 """Daemon task `ci` (spec 16 section 18.1): the CI area's socket for the CI controller, and the merge gate per
 repository (section 18.5).
 
-The area is switched on per device by the file `<HOME>/ci/area.json` (`agent-ci install` of the operator writes it):
+The area is switched on per device by the file `<HOME>/ci/area.json` (`agent-ci install` of the operator writes
+`socket`, `gid` and `spool`, spec 16 section 18.7):
 
 ```json
-{"socket": "/var/run/agent-ci/ci.sock", "gid": 600, "spool": "/var/agent-ci/spool",
+{"socket": "/var/agent-ci/run/ci.sock", "gid": 601, "spool": "/var/agent-ci/spool",
  "merge_gate": ["example-org/example-repo"]}
 ```
 
 - `socket`, `gid`: the socket the controller reaches and the group of the controller's account;
 - `spool`: the directory of the controller's head archives (optional; without it the area runs no checks);
 - `merge_gate`: the repositories whose `github.merge` needs green checks (`gated`, optional, default none). The gate
-  is switched on per repository by the operator only once the checks carry it (stage R3); until then one review is
-  enough and green checks are not required (rule of the owner).
+  is switched on per repository by the operator by hand (install never writes it) only once the checks carry it
+  (stage R3); until then one review is enough and green checks are not required (rule of the owner).
+
+On an enrolled device the area also reads the hub's pull-request links of its workgroups (`pulls_for`, `ci.links`), so
+pull requests other devices' sessions created are attributed too (spec 16 section 18.6), and writes the controller's
+reports as events `ci.check` of the owner's session through the device's outbox (`emit`, ADR-691).
 
 Without the file, on a device without work VMs or before enrollment the task ends at once; a file that does not fit is
 a log line and the task ends too. The socket lives while the daemon runs; at shutdown the server closes and the area
@@ -24,13 +29,16 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from agent_runner.ci.area import Area
+from agent_runner.ci.area import REPORT_KIND, Area, Owner, bearer
 from agent_runner.ci.link import serve
+from agent_runner.ci.links import HubPulls
 from agent_runner.ci.repos import repo_name
 from agent_runner.registry import TaskSpec
+from agent_runner.sessions.events import session_event
 from agent_runner.workvm.service import Capturer, browsers_of, workvms_for
 
 AREA_FILE = Path("ci") / "area.json"
@@ -90,6 +98,17 @@ def _line(context: Any, text: str) -> None:
     context.log.flush()
 
 
+def pulls_for(context: Any, env: Any) -> HubPulls | None:
+    """The hub's pull-request links of the device's workgroups (`ci.links`, spec 16 section 18.6); None while the
+    device is not enrolled (then only this device's records count)."""
+    from agent_runner.contexts.env import contexts_for  # noqa: PLC0415 - the context area imports the session service
+
+    contexts = contexts_for(context)
+    if contexts is None:
+        return None
+    return HubPulls(contexts.hub, env.db, env.storage_key, env.book, lambda text: _line(context, text))
+
+
 async def run_ci(context: Any) -> None:
     found = settings(context.config.home)
     if found is None:
@@ -109,6 +128,19 @@ async def run_ci(context: Any) -> None:
         async with env.transaction() as conn:
             await env.outbox.enqueue(conn, "audit", dict(item))
 
+    async def emit(owner: Owner, run: str, body: Mapping[str, Any]) -> None:
+        """An event `ci.check` of the owner's session, `ref` the run (ADR-691), through the device's outbox."""
+        async with env.transaction() as conn:
+            await session_event(
+                conn,
+                env.outbox,
+                bearer(owner, datetime.fromtimestamp(env.wall(), UTC)),
+                kind=REPORT_KIND,
+                body=body,
+                ts=env.at(),
+                ref=run,
+            )
+
     def failed(op: str, error: BaseException) -> None:
         _line(context, f"runner.ci request_failed op={op} error={type(error).__name__}")
 
@@ -120,6 +152,8 @@ async def run_ci(context: Any) -> None:
         capture=Capturer(context, workvms.deps.shell_for),
         browsers=browsers_of(context, workvms),
         env=env,
+        pulls=pulls_for(context, env),
+        emit=emit,
     )
     server = await serve(found.socket, area.handle, gid=found.gid, failed=failed)
     _line(context, "runner.ci listening")

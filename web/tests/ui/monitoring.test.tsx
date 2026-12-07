@@ -646,22 +646,26 @@ describe('monitoring tree volume', () => {
       usage: null,
     })),
   });
+  // More entries than the window holds after its three moves (it slides past TREE_MAX_ROWS), and no more: the
+  // unassigned list builds a row for every session before it windows them, under coverage about 3 ms each, and 600
+  // took the windowed test past its 5 s limit on CI.
+  const LARGE = TREE_MAX_ROWS + TREE_SIZE;
 
   it('counts many unassigned entries on the monitoring page without rendering them', async () => {
-    await setup({ body: () => many(600) });
-    expect(await screen.findByTestId('monitoring.unassigned.link')).toHaveTextContent('Not assigned (600)');
+    await setup({ body: () => many(LARGE) });
+    expect(await screen.findByTestId('monitoring.unassigned.link')).toHaveTextContent(`Not assigned (${LARGE})`);
     expect(screen.getByTestId('monitoring.empty')).toBeInTheDocument();
     expect(screen.queryByTestId('monitoring.session')).toBeNull();
   });
 
   it('renders only the window of a large tree', async () => {
-    await setup({ body: () => many(600), path: unassignedPath });
+    await setup({ body: () => many(LARGE), path: unassignedPath });
     const list = await screen.findByTestId('monitoring.unassigned.list');
     const first = () => screen.queryAllByTestId('monitoring.session')[0]?.dataset.session;
-    expect(list).toHaveAttribute('data-total', '600');
+    expect(list).toHaveAttribute('data-total', String(LARGE));
     expect(list.children).toHaveLength(TREE_SIZE);
     expect(first()).toBe('01930000-0000-7000-8000-000000000000');
-    expect(screen.getByTestId('monitoring.tree.more')).toHaveTextContent('500 more rows – show');
+    expect(screen.getByTestId('monitoring.tree.more')).toHaveTextContent(`${LARGE - TREE_SIZE} more rows – show`);
     for (let move = 0; move < 3; move += 1) fireEvent.click(screen.getByTestId('monitoring.tree.more'));
     expect(list.children).toHaveLength(TREE_MAX_ROWS);
     expect(first()).toBe('01930000-0000-7000-8000-000000000050');
@@ -676,7 +680,7 @@ describe('monitoring tree volume', () => {
     }
     expect(scroll).toHaveBeenCalled();
     expect(first()).toBe('01930000-0000-7000-8000-000000000000');
-    expect(screen.getByTestId('monitoring.tree.status')).toHaveTextContent('Showing entries 1–100 of 600');
+    expect(screen.getByTestId('monitoring.tree.status')).toHaveTextContent(`Showing entries 1–100 of ${LARGE}`);
   });
 
   it('says when the hub cut the sessions', async () => {
