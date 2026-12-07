@@ -270,7 +270,7 @@ export function OverviewScreen() {
   const listOrder = mode === 'table' ? ((hubOrder(table.sort) as Order | null) ?? 'activity') : order;
   const key = hubKey(filter, tickets, listOrder);
   // the list applies every browser filter as well – the labels and every filter of the table (custom fields, the
-  // ranges of number, creation and last activity, the workgroup), as a view keeps them (ADR-455 section 6); the list
+  // ranges of number, creation and last activity), as a view keeps them (ADR-455 section 6); the list
   // shows them with a button to clear each (`ActiveFilters`)
   const listFilters = useMemo(
     () => [...labelFilters(labels), ...table.filters.filter((item) => !HUB_COLUMNS.has(item.column))],
