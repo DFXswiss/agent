@@ -134,6 +134,33 @@ describe('monitoring screen', () => {
     expect(screen.queryByText('Device without a name')).toBeNull();
   });
 
+  it('names what the hub found short in the badge (CAPACITY-STATE), the queue with its number', async () => {
+    await setup({
+      body: (w) => {
+        const body = overview(w, Date.now());
+        const [first, second] = body.devices;
+        return {
+          ...body,
+          devices: [
+            { ...first, capacity: { ...first!.capacity, vms_queued: 2 }, capacity_reasons: ['queued'] },
+            { ...second, capacity_low: true, capacity_reasons: ['promised'] },
+          ],
+        };
+      },
+    });
+    await screen.findAllByTestId('monitoring.device');
+    const queued = within(device(DEV)).getByTestId('monitoring.device.capacity-low');
+    expect(queued).toHaveTextContent(/^VMs waiting for memory: 2$/);
+    expect(queued).toHaveAttribute('data-tone', 'amber');
+    const promised = within(device(DEV2)).getByTestId('monitoring.device.capacity-low');
+    expect(promised).toHaveTextContent(/^All VM places promised$/);
+    expect(promised).toHaveAttribute('data-reasons', 'promised');
+    // no host is short: the banner is amber and states no cause of its own, the badges name it
+    const banner = screen.getByTestId('monitoring.capacity-warning');
+    expect(banner).toHaveTextContent('Capacity low on 2 device(s): the badge of each device names what is short.');
+    expect(banner).toHaveAttribute('data-tone', 'amber');
+  });
+
   it('shows the tree with units, freshness, names and the capacity warning', async () => {
     // the clock stands still: the age shown must not depend on how long the setup takes on a loaded device
     vi.useFakeTimers({ shouldAdvanceTime: false, toFake: ['Date'] });
@@ -141,6 +168,8 @@ describe('monitoring screen', () => {
     expect(t.watchMonitoring).toHaveBeenCalledWith(t.w.org);
     await screen.findAllByTestId('monitoring.device');
     expect(screen.getByTestId('monitoring.capacity-warning')).toHaveTextContent('Capacity low on 1 device(s)');
+    // a hub that names no reasons: red, as before
+    expect(screen.getByTestId('monitoring.capacity-warning')).toHaveAttribute('data-tone', 'red');
     expect(screen.queryByTestId('monitoring.memory-warning')).toBeNull(); // no VM reports the memory inside
     const first = within(device(DEV));
     expect(first.getByTestId('monitoring.device.name')).toHaveTextContent('Device without a name');
@@ -617,22 +646,26 @@ describe('monitoring tree volume', () => {
       usage: null,
     })),
   });
+  // More entries than the window holds after its three moves (it slides past TREE_MAX_ROWS), and no more: the
+  // unassigned list builds a row for every session before it windows them, under coverage about 3 ms each, and 600
+  // took the windowed test past its 5 s limit on CI.
+  const LARGE = TREE_MAX_ROWS + TREE_SIZE;
 
   it('counts many unassigned entries on the monitoring page without rendering them', async () => {
-    await setup({ body: () => many(600) });
-    expect(await screen.findByTestId('monitoring.unassigned.link')).toHaveTextContent('Not assigned (600)');
+    await setup({ body: () => many(LARGE) });
+    expect(await screen.findByTestId('monitoring.unassigned.link')).toHaveTextContent(`Not assigned (${LARGE})`);
     expect(screen.getByTestId('monitoring.empty')).toBeInTheDocument();
     expect(screen.queryByTestId('monitoring.session')).toBeNull();
   });
 
   it('renders only the window of a large tree', async () => {
-    await setup({ body: () => many(600), path: unassignedPath });
+    await setup({ body: () => many(LARGE), path: unassignedPath });
     const list = await screen.findByTestId('monitoring.unassigned.list');
     const first = () => screen.queryAllByTestId('monitoring.session')[0]?.dataset.session;
-    expect(list).toHaveAttribute('data-total', '600');
+    expect(list).toHaveAttribute('data-total', String(LARGE));
     expect(list.children).toHaveLength(TREE_SIZE);
     expect(first()).toBe('01930000-0000-7000-8000-000000000000');
-    expect(screen.getByTestId('monitoring.tree.more')).toHaveTextContent('500 more rows – show');
+    expect(screen.getByTestId('monitoring.tree.more')).toHaveTextContent(`${LARGE - TREE_SIZE} more rows – show`);
     for (let move = 0; move < 3; move += 1) fireEvent.click(screen.getByTestId('monitoring.tree.more'));
     expect(list.children).toHaveLength(TREE_MAX_ROWS);
     expect(first()).toBe('01930000-0000-7000-8000-000000000050');
@@ -647,7 +680,7 @@ describe('monitoring tree volume', () => {
     }
     expect(scroll).toHaveBeenCalled();
     expect(first()).toBe('01930000-0000-7000-8000-000000000000');
-    expect(screen.getByTestId('monitoring.tree.status')).toHaveTextContent('Showing entries 1–100 of 600');
+    expect(screen.getByTestId('monitoring.tree.status')).toHaveTextContent(`Showing entries 1–100 of ${LARGE}`);
   });
 
   it('says when the hub cut the sessions', async () => {

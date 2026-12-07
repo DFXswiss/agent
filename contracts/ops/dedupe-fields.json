@@ -185,6 +185,27 @@
         }
       ],
       "window_seconds": 86400
+    },
+    "github.rerun": {
+      "fields": [
+        {
+          "name": "repo",
+          "source": "params.repo, lowercased"
+        },
+        {
+          "name": "run_id",
+          "source": "params.run_id"
+        },
+        {
+          "name": "run_attempt",
+          "source": "the run's attempt read at check time (a re-run of a later attempt is new)"
+        },
+        {
+          "name": "jobs",
+          "source": "\"failed\" for params.failed_only true or left out, \"all\" for false"
+        }
+      ],
+      "window_seconds": 86400
     }
   }
 }
