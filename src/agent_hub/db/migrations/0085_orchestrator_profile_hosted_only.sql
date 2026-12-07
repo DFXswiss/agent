@@ -1,4 +1,4 @@
--- 0084_orchestrator_profile_hosted_only: the built-in profile `orchestrator` belongs exactly to the tasks created as a
+-- 0085_orchestrator_profile_hosted_only: the built-in profile `orchestrator` belongs exactly to the tasks created as a
 -- hosted orchestrator (ADR-320 section 3; 03-api.md section 4.13).
 --
 -- From this hub on, only the creation of a hosted orchestrator gives a task that snapshot, and the snapshot alone
