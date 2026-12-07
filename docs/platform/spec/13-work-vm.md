@@ -285,7 +285,8 @@ transcript (input and result) and in the terminal (Claude Code's own rendering).
   start, so the smoke test sees what a clone's boot leaves) → smoke (`docker run --rm hello-world` skipped offline,
   `python3 --version`, `node --version`, every virtio disk in `write through` (`image.WRITE_THROUGH_CHECK`),
   `workvm-job selftest`, `workvm-job version` = the runner's `HELPER_VERSION` and `workvm-job list` = `[]`,
-  `images/no-auto-updates-check.sh`) → stop → rename `<prefix>wimg-<yyyymmdd>-<source tag>`; record
+  `images/no-auto-updates-check.sh`, installed by the provisioning as `/usr/local/sbin/no-auto-updates-check`: the
+  reboot empties `/tmp` with the bundle) → stop → rename `<prefix>wimg-<yyyymmdd>-<source tag>`; record
   `runner.workvm_image` `ready`. Clones are APFS clones.
 
 ## 5. Jobs inside the VM (`workvm-job`)

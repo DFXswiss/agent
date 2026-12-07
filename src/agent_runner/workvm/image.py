@@ -9,8 +9,9 @@ into a stopped Lima instance in the runner's own Lima home:
    `GUEST_BUNDLE_DIR`; `provision`: `sudo bash <bundle>/images/workvm/provision.sh`.
 4. `reboot`: stop and start the build VM; `smoke`: `python3 --version`, `node --version`, every virtio disk in
    write-through mode as the boot left it (`WRITE_THROUGH_CHECK`, HOT-61), `workvm-job selftest` and `version`
-   (= `jobs.HELPER_VERSION`) and no job left from the build, no automatic package updates (`NO_AUTO_UPDATES_CHECK`,
-   HOT-60), the platform browser; `seal`: bundle removed, `sync`.
+   (= `jobs.HELPER_VERSION`) and no job left from the build, no automatic package updates (`NO_AUTO_UPDATES_CHECK`
+   as installed into the image, `INSTALLED_UPDATES_CHECK`, HOT-60), the platform browser; `seal`: bundle removed,
+   `sync`.
 5. `stop`, the empty mode-000 `sock/` directory Lima leaves behind removed (it makes `limactl clone` fail),
    `rename` to the final name.
 6. `export` (slot accounts only, `export_dir` set): the instance's writable disk (`shell.disk_path`: `disk` with
@@ -67,6 +68,9 @@ PROVISION = "images/workvm/provision.sh"
 PROVISION_TIMEOUT_S = 3600.0
 SMOKE_TIMEOUT_S = 300.0
 NO_AUTO_UPDATES_CHECK = "images/no-auto-updates-check.sh"
+INSTALLED_UPDATES_CHECK = "/usr/local/sbin/no-auto-updates-check"
+"""Where `images/workvm/provision.sh` installs `NO_AUTO_UPDATES_CHECK` (HOT-60): the smoke step runs after the step
+`reboot`, and the boot empties `/tmp` with the bundle in `GUEST_BUNDLE_DIR` (Ubuntu's `tmp.conf`)."""
 WRITE_THROUGH_CHECK = "ls /sys/block/vd*/queue/write_cache && ! grep -l back /sys/block/vd*/queue/write_cache"
 """HOT-61: the udev rule of the image puts every virtio disk into write-through mode (no flush requests to the host).
 The check runs after the build VM was stopped and started again (step `reboot`), so it sees the mode the rule set at
@@ -77,7 +81,7 @@ SMOKE_SCRIPT = (
     f"python3 --version && node --version && {WRITE_THROUGH_CHECK} && /usr/local/sbin/workvm-job selftest"
     f' && [ "$(/usr/local/sbin/workvm-job version)" = {jobs.HELPER_VERSION} ]'
     ' && [ "$(/usr/local/sbin/workvm-job list)" = "[]" ]'
-    f" && bash {GUEST_BUNDLE_DIR}/{NO_AUTO_UPDATES_CHECK}"
+    f" && {INSTALLED_UPDATES_CHECK}"
     " && /usr/local/bin/workvm-browser selftest"
     " && { systemctl stop workvm-browser.service || true; }"
     " && rm -rf /var/lib/workvm-browser /run/workvm-browser.sock"

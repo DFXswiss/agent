@@ -117,7 +117,11 @@ def test_both_provisionings_turn_off_what_the_check_checks() -> None:
 
 
 def test_both_builds_run_the_check_on_the_built_image() -> None:
-    assert f"bash {image.GUEST_BUNDLE_DIR}/{image.NO_AUTO_UPDATES_CHECK}" in image.SMOKE_SCRIPT
+    # the work image installs the check (its smoke step runs after a reboot that empties /tmp with the bundle)
+    work = WORK.read_text(encoding="utf-8")
+    installed = f'install -m 0755 "$IMAGES/no-auto-updates-check.sh" {image.INSTALLED_UPDATES_CHECK}'
+    assert installed in work
+    assert work.index(installed) < work.index(f"\n{image.INSTALLED_UPDATES_CHECK}\n")  # and runs it at its end
+    assert image.INSTALLED_UPDATES_CHECK in image.SMOKE_SCRIPT.split(" && ")
     assert image.NO_AUTO_UPDATES_CHECK == golden.NO_AUTO_UPDATES_CHECK == "images/no-auto-updates-check.sh"
-    assert 'bash "$IMAGES/no-auto-updates-check.sh"' in WORK.read_text(encoding="utf-8")
     assert (IMAGES / golden.NO_AUTO_UPDATES_CHECK.removeprefix("images/")).is_file()

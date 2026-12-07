@@ -74,7 +74,9 @@ export DEBIAN_FRONTEND=noninteractive
 # The base image updates itself in the background (apt-daily, unattended-upgrades): in a work VM that installs
 # packages and restarts services in the middle of a test run. Stopped (a run in progress is waited for), masked so no
 # package the session installs turns them on again, and the package removed; images/no-auto-updates-check.sh checks
-# the built image at the smoke step.
+# the built image at the smoke step. Installed into the image: the smoke step runs after a reboot of the build VM,
+# which empties /tmp and with it the bundle.
+install -m 0755 "$IMAGES/no-auto-updates-check.sh" /usr/local/sbin/no-auto-updates-check
 systemctl stop apt-daily.timer apt-daily-upgrade.timer apt-daily.service apt-daily-upgrade.service \
   unattended-upgrades.service 2>/dev/null || true
 systemctl mask apt-daily.timer apt-daily-upgrade.timer apt-daily.service apt-daily-upgrade.service \
@@ -148,7 +150,7 @@ log "clean up"
 apt-get clean
 rm -rf "$CACHE"
 /usr/local/sbin/workvm-job selftest
-bash "$IMAGES/no-auto-updates-check.sh"
+/usr/local/sbin/no-auto-updates-check
 # The platform browser (13-work-vm.md section 13.3): start the daemon once, then leave no profile in the image.
 /usr/local/bin/workvm-browser selftest
 # The screen of a check for humans (ADR-106): the VNC server and the virtual display are installed.

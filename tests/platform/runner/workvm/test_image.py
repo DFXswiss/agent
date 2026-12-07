@@ -468,13 +468,21 @@ def test_the_smoke_test_checks_the_write_through_disks_after_a_reboot(rig: Rig) 
         assert character not in image.WRITE_THROUGH_CHECK
 
 
+def test_the_smoke_test_uses_nothing_of_the_bundle_the_reboot_removed() -> None:
+    """Review 1 of HOT-60: the smoke step ran the update check from the bundle below /tmp, which the step `reboot`
+    empties (Ubuntu's tmp.conf), so every build failed there. The smoke step runs only what the image itself holds."""
+    assert image.GUEST_BUNDLE_DIR.startswith("/tmp/")
+    assert "/tmp/" not in image.SMOKE_SCRIPT
+    assert image.INSTALLED_UPDATES_CHECK in image.SMOKE_SCRIPT.split(" && ")
+
+
 def test_the_smoke_test_checks_the_job_helper_and_the_platform_browser() -> None:
     steps = image.SMOKE_SCRIPT.split(" && ")
     assert steps[-7:] == [
         "/usr/local/sbin/workvm-job selftest",
         f'[ "$(/usr/local/sbin/workvm-job version)" = {jobs.HELPER_VERSION} ]',  # HOT-60: the runner's helper
         '[ "$(/usr/local/sbin/workvm-job list)" = "[]" ]',  # HOT-60: no job of the build is left in the image
-        f"bash {image.GUEST_BUNDLE_DIR}/images/no-auto-updates-check.sh",  # HOT-60: no automatic package updates
+        "/usr/local/sbin/no-auto-updates-check",  # HOT-60: no automatic package updates, installed into the image
         "/usr/local/bin/workvm-browser selftest",
         "{ systemctl stop workvm-browser.service || true; }",
         "rm -rf /var/lib/workvm-browser /run/workvm-browser.sock",

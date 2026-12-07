@@ -57,7 +57,8 @@ every other end must say why.
    updates (HOT-60)"`, before the packages) and one line that runs the check after the job helper's self-test, so it
    merges with other changes of that file (HOT-61). `images/no-auto-updates-check.sh` checks the **built** image at the
    smoke step of both builds
-   (work image `SMOKE_SCRIPT`, golden step `updates`); a unit that is not masked or absent, an installed package or
+   (work image `SMOKE_SCRIPT`, from `/usr/local/sbin/no-auto-updates-check` where the provisioning installs it, since
+   the work image's reboot before the smoke step empties `/tmp` with the bundle; golden step `updates`); a unit that is not masked or absent, an installed package or
    `APT::Periodic` asking for updates fails the build.
 3. **A job ends by itself, by `workvm_kill`, by its time limit - or says why.**
    - Its unit refuses a manual stop and so a restart (`RefuseManualStop=yes`); `workvm_kill` signals the process
@@ -245,6 +246,10 @@ every other end must say why.
    Second PR review with Claude Fable 5.2 of `570101b` (1 defect, fixed): the supervisor set SIGHUP to `SIG_IGN`,
    which the command inherited through exec, so `workvm_kill` with `HUP` left the job running (reproduced under
    systemd; develop: `killed` 129). Now a handler that does nothing; a test runs the supervisor as a real process.
+   First PR review with Claude Opus 5.5 of `eed8c99` (2 defects, fixed): the work image's smoke step ran the update
+   check from the bundle below `/tmp`, which the step `reboot` before it empties (Ubuntu's `tmp.conf`), so every work
+   image build would have failed there; the provisioning now installs the check into the image and the smoke step
+   runs it from `/usr/local/sbin`. Four helper line numbers of the PR text were off by the new handler.
 15. **Open, outside this change.** The work image needs no step by hand: the root maintenance builds it after the
    merge (4.), and 2.–4. reach the VMs with it. The golden image is rebuilt as usual for the guest message and its
    masked units. A restart of the runner still leaves
