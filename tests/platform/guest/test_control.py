@@ -401,6 +401,31 @@ def test_append_op_refusals(api_client: ApiClient, session: Session, args: dict[
     assert error.value.code == code
 
 
+def test_append_op_takes_only_usage_for_a_session_that_ended(
+    api_client: ApiClient, context: ControlContext, session: Session
+) -> None:
+    """The model gateway may read an answer to its end after its session stopped (GST-04 decision 13): its ``usage``
+    record is still taken, every other record of the API process is refused."""
+    context.state.save_session(make_session(state="stopped"))
+    with pytest.raises(ApiSockError) as error:
+        api_client.append("session.hook", HOOK, SESSION_ID)
+    assert error.value.code == "not_found"
+    counts = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "thinking_tokens")
+    usage = {
+        "request_id": "req_1",
+        "model": "vendor/model-1",
+        **dict.fromkeys(counts, 1),
+        "context_window_tokens": 1000,
+        "request_bytes": 10,
+        "response_bytes": 0,
+        "status": 200,
+        "cost_usd": 0.002,
+    }
+    seq = api_client.append("usage", usage, SESSION_ID)
+    last = context.journal.read(0, 100)[0][-1]
+    assert (last["seq"], last["kind"], last["session_id"]) == (seq, "usage", SESSION_ID)
+
+
 def test_append_op_details_and_vm_level(api_client: ApiClient, session: Session) -> None:
     with pytest.raises(ApiSockError) as error:
         api_client.append("session.hook", {"event": "PreToolUse", "decision": "nope"}, SESSION_ID)
