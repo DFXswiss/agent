@@ -1422,10 +1422,10 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    stores the log for the owner's task (`agent_runner.handover.ci`). The controller's `result` and `cancel` go through
    this runner and the hub to the target; after a restart of either runner the check is gone and `result` answers
    `not_found` (D-14 open); the controller sets the commit status as before. Without a device with room
-   (`target: null`) the check waits here as before. The area then obtains a fresh work VM of
-   scope `ci` whose row names the pull request's task and creating session (D-13), unpacks the head archive into
-   `/workspace` (`sudo -n /bin/sh -c 'tar -xz --strip-components=1 …'`), runs the command as a job of the VM's job
-   helper (`bash -lc` as root in `/workspace/<cwd>`) and follows it like a test run
+   (`target: null`) the check waits here as before. The area then obtains a fresh work VM of scope `ci` whose row
+   names the pull request's task and creating session (D-13), unpacks the head archive into `/workspace`
+   (`sudo -n /bin/sh -c 'tar -xz --strip-components=1 …'`), runs the command as a job of the VM's job helper
+   (`bash -lc` as root in `/workspace/<cwd>`) and follows it like a test run
    ([ADR-080](../adr/080-test-runs-as-operations.md)): time limit on the host clock (`timed_out`), credit of the
    organization (`cancelled`, `credit_exhausted`), cancellation by the controller (`superseded`, `closed`), a VM that
    stops answering (`error`, `vm_lost`). Always: the output is kept as an encrypted log of the task (`Capturer`, like a

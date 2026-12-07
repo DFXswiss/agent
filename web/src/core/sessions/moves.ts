@@ -17,7 +17,7 @@ export const MOVE_ACTION = 'task.moved';
 export const MOVE_REASONS: readonly string[] = ['device_short'];
 
 export interface TaskMove {
-  /** The next main session the move placed on `toDevice`. */
+  /** The released session: the main session the move took off `fromDevice` (the row's session). */
   readonly sessionId: string | null;
   readonly fromDevice: string;
   readonly toDevice: string;
