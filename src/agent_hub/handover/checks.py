@@ -24,7 +24,8 @@ head itself) and hands the check over here:
   reads the object (`agent_hub.handover.runs.readable`), runs the check like a local one, stores the log for the
   owner's task and reports (`report`, `POST /v1/device/ci-handovers/{handover}/report`): `running` once its VM is
   there (the booking ends once a capacity sample of the target came `target.SAMPLE` after it), `ended` with the
-  result, or `gone` for a check it lost in a restart. Allowed steps: `booked` -> `running`/`ended`/`gone`, `running`
+  result, or `gone` for a check it lost in a restart or one whose copy it cannot read now (`restore_failed`,
+  `context_unavailable`). Allowed steps: `booked` -> `running`/`ended`/`gone`, `running`
   -> `ended`/`gone`; the current state again changes nothing; every other step is `409 id_conflict`. A final step
   deletes the object.
 - **The source** reads the state and the result from `ci_handovers_out` of its device state (`listing_out`) for the

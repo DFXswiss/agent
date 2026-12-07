@@ -10,12 +10,21 @@ sealed object of the owner's session (`objects.upload`) and asks the hub for a d
 `answer` - the state and result the hub lists in `ci_handovers_out` of the device state, kept by `reconcile` - and
 forwards its `cancel` (`cancel`, `POST /v1/device/ci-handovers/{handover}/cancel`; a forward that fails is kept in
 `cancels` and sent again on every `reconcile` until the hub took it or lists the check ended, gone or not at all).
-Without a target, or when anything fails before the hub booked a device, the check stays queued (the hub deleted the
-object). A check `gone` with `started_at` (the target lost it in a restart after it started) and a handover the hub
-forgot answer `None` (`not_found`), as a check this runner lost in a restart does: the controller marks the status
-`error` (decision D-14 stays open). One `gone` without `started_at` never ran there (`never_ran`): the area takes it
-back and keeps it queued at the controller until its own admission would start its VM
-(`agent_runner.ci.area.Area.result`). The controller sets the commit status itself, as for every check.
+Without a target, or when the hub refused the handover (a `4xx` refusal rolls the booking back), the check stays
+queued (the hub deleted the object). A handover whose answer was lost (a timeout, a transport error, a `5xx`: the hub
+may have booked it all the same) is kept per check key (`pending`), and the area backs off no size for it
+(`unanswered`): the next `hand` of the key sends the same body again (the same handover ID and object ID, no new room
+request or upload), and the hub answers a repeated `handover_id` as the first one (`agent_hub.handover.checks`), so a
+booking it made is handed once and never booked a second time. When the source gives up on a key with a kept handover
+(the check starts here after all: `give_up`, or the hub refuses the repeat), it records the handover as handed away
+(`outgoing`, `fresh`) and forwards a cancel (`superseded`), sent again like every cancel until the hub took it; a
+`404` answers that the hub never booked it, and the record goes. A check `gone` with `started_at` (the target lost it
+in a restart after it started) and a handover the hub forgot answer `None` (`not_found`), as a check this runner lost
+in a restart does: the controller marks the status `error` (decision D-14 stays open). One `gone` without `started_at`
+never ran there (`never_ran`: no CI area there, a booking the hub expired, or a copy the target cannot read now -
+`restore_failed`, `context_unavailable`): the area takes it back and keeps it queued at the controller until its own
+admission would start its VM (`agent_runner.ci.area.Area.result`). The controller sets the commit status itself, as
+for every check.
 
 **Target** (`reconcile`, every reconcile of the device state): each check of `ci_handovers` this runner does not run yet
 is fetched (`objects.fetch`), unpacked into the scratch directory and run by the area like a local check (`Area.take`),
@@ -46,6 +55,10 @@ from agent_runner.sync.http import HubRefusal
 
 HEAD = "head.tar.gz"
 FORBIDDEN = 403
+NOT_FOUND = 404
+SERVER_ERROR = 500
+GIVEN_UP = "superseded"
+"""The reason of the cancel `give_up` forwards: the check runs on this device instead."""
 ci_final = frozenset({"passed", "failed", "timed_out", "cancelled", "error"})
 PAYLOAD = "payload.tar"
 UNREADABLE = frozenset({"restore_failed", "context_unavailable"})
@@ -91,6 +104,8 @@ class CiHandover:
     """How often the hint `handover_room` came on (`room`)."""
     cancels: dict[str, str] = field(default_factory=dict)
     """Forwarded cancels the hub has not taken yet: handover ID -> reason (sent again by `reconcile`)."""
+    pending: dict[str, dict[str, Any]] = field(default_factory=dict)
+    """Check key -> the body of a handover whose answer was lost: sent again by the next `hand` of the key."""
     _hint: bool = False
 
     def line(self, text: str) -> None:
@@ -102,10 +117,42 @@ class CiHandover:
         """The hub takes handed checks: the controller may start a check whose VM would not start here now."""
         return enabled(self.desired())
 
-    async def hand(self, owner: Owner, spec: Mapping[str, Any], archive: Path, memory_mib: int) -> str | None:
-        """Hand the check over (module docstring); the handover ID, None when it stays here, `Forbidden` (raised by
-        `has_room`) when the hub never hands a check of the owner's session from this device."""
-        if not enabled(self.desired()) or not await self.has_room(owner, memory_mib):
+    async def hand(
+        self, owner: Owner, spec: Mapping[str, Any], archive: Path, memory_mib: int, *, key: str
+    ) -> str | None:
+        """Hand the check of `key` over (module docstring); the handover ID, None when it stays here, `Forbidden`
+        (raised by `has_room`) when the hub never hands a check of the owner's session from this device. A handover of
+        the key whose answer was lost is sent again as it was (`pending`)."""
+        if not enabled(self.desired()):
+            return None  # nothing packed, uploaded, booked or deleted
+        repeat = self.pending.pop(key, None)
+        body = repeat if repeat is not None else await self._fresh_body(owner, spec, archive, memory_mib)
+        if body is None:
+            return None
+        handover = str(body["handover_id"])
+        try:
+            answer = await self.env.hub.request("POST", "/v1/device/ci-handovers", body)
+        except Exception as error:
+            self.line(f"hand_failed handover_id={handover} error={type(error).__name__}")
+            if not isinstance(error, HubRefusal) or error.status >= SERVER_ERROR:
+                self.pending[key] = body  # the hub may have booked it: the next `hand` of the key sends it again
+            elif repeat is not None:  # the first send may have booked it: cancelled, never run unseen
+                await self._abandon(handover)
+            return None  # a first send the hub refused booked nothing: the check waits for this device
+        chosen = answer.get("target")
+        if not isinstance(chosen, str):
+            self.line(f"kept handover_id={handover}")
+            return None
+        self.outgoing[handover] = {"handover_id": handover, "target_id": chosen, "state": "booked", "result": None}
+        self.fresh.add(handover)
+        self.line(f"handed handover_id={handover} target_id={chosen}" + (" replayed=yes" if repeat else ""))
+        return handover
+
+    async def _fresh_body(
+        self, owner: Owner, spec: Mapping[str, Any], archive: Path, memory_mib: int
+    ) -> dict[str, Any] | None:
+        """Ask for room, pack and upload the check: the body of a new handover, None when it stays here."""
+        if not await self.has_room(owner, memory_mib):
             return None  # nothing packed, uploaded, booked or deleted
         payload = self.env.scratch / f"handover-{uuid7()}.tar"
         try:
@@ -117,26 +164,28 @@ class CiHandover:
             payload.unlink(missing_ok=True)
         if object_id is None:
             return None
-        handover = uuid7()
-        body = {
-            "handover_id": handover,
-            "session_id": owner.session_id,
-            "object_id": object_id,
-            "memory_mib": memory_mib,
-        }
-        try:
-            answer = await self.env.hub.request("POST", "/v1/device/ci-handovers", body)
-        except Exception as error:  # the hub refused or was not reached: the check waits for this device
-            self.line(f"hand_failed handover_id={handover} error={type(error).__name__}")
-            return None
-        chosen = answer.get("target")
-        if not isinstance(chosen, str):
-            self.line(f"kept handover_id={handover}")
-            return None
-        self.outgoing[handover] = {"handover_id": handover, "target_id": chosen, "state": "booked", "result": None}
+        session = owner.session_id
+        return {"handover_id": uuid7(), "session_id": session, "object_id": object_id, "memory_mib": memory_mib}
+
+    def unanswered(self, key: str) -> bool:
+        """A handover of the check's key lost its answer: the area backs off no size, the next `check` repeats it."""
+        return key in self.pending
+
+    async def give_up(self, key: str) -> None:
+        """The check of `key` runs on this device after all: a handover of it whose answer was lost is cancelled at the
+        hub (module docstring); nothing for a key without one."""
+        body = self.pending.pop(key, None)
+        if body is not None:
+            await self._abandon(str(body["handover_id"]))
+
+    async def _abandon(self, handover: str) -> None:
+        """Record a handover the hub may have booked as handed away and forward its cancel (`cancels` repeats it)."""
+        self.outgoing.setdefault(
+            handover, {"handover_id": handover, "target_id": None, "state": "booked", "result": None}
+        )
         self.fresh.add(handover)
-        self.line(f"handed handover_id={handover} target_id={chosen}")
-        return handover
+        self.line(f"given_up handover_id={handover}")
+        await self.cancel(handover, GIVEN_UP)
 
     async def has_room(self, owner: Owner, memory_mib: int) -> bool:
         """Ask the hub before the upload (`POST /v1/device/ci-handovers/room`): the same plan as the handover for the
@@ -168,8 +217,8 @@ class CiHandover:
 
     def never_ran(self, handover: str) -> bool:
         """The hub lists the handed check `gone` without `started_at`: the target never started it (it has no CI
-        area, or lost it before its VM), so the check may run here after all. One that started is never repeated
-        silently (D-14)."""
+        area, lost it before its VM, or one whose copy it cannot read now: `restore_failed`, `context_unavailable`),
+        so the check may run here after all. One that started is never repeated silently (D-14)."""
         found = self.outgoing.get(handover)
         return found is not None and found["state"] == "gone" and found.get("started_at") is None
 
@@ -186,13 +235,19 @@ class CiHandover:
 
     async def cancel(self, handover: str, reason: str) -> None:
         """Forward the controller's cancel; a failure keeps it in `cancels`, and `reconcile` sends it again until the
-        hub took it (the hub keeps the first reason, so a repeat changes nothing there)."""
+        hub took it (the hub keeps the first reason, so a repeat changes nothing there). A `404` says the hub knows no
+        such handover (one `give_up` cancelled that it never booked, or one it forgot): nothing to repeat, and a record
+        it never listed goes."""
         try:
             await self.env.hub.request("POST", f"/v1/device/ci-handovers/{handover}/cancel", {"reason": reason})
         except Exception as error:
-            self.cancels.setdefault(handover, reason)
             self.line(f"cancel_failed handover_id={handover} error={type(error).__name__}")
-            return
+            if not isinstance(error, HubRefusal) or error.status != NOT_FOUND:
+                self.cancels.setdefault(handover, reason)
+                return
+            if handover in self.fresh:
+                self.fresh.discard(handover)
+                self.outgoing.pop(handover, None)
         self.cancels.pop(handover, None)
 
     async def _resend_cancels(self) -> None:

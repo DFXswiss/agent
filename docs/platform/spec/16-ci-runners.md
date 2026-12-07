@@ -1434,11 +1434,15 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    reconcile of the device state until the hub took it or lists the check ended); the source reads the state, the
    result and `started_at` from `ci_handovers_out` of its device state. After a restart of this runner, or of the
    target once the check started there (`started_at` set), the check is gone and `result` answers `not_found` (D-14
-   open). A check `gone` before it started there (a target whose CI area did not start after all, or a booking the hub
-   expired after an hour) is taken back: it stays queued at the controller (`result` answers `queued`) and starts on
+   open). A check `gone` before it started there (a target whose CI area did not start after all, a booking the hub
+   expired after an hour, or one whose copy it cannot read now: `restore_failed`, `context_unavailable`) is taken
+   back: it stays queued at the controller (`result` answers `queued`) and starts on
    the source from a later `result` or `check` once a CI VM of its size would start there (`can_start`) - never
    before, since the source is short and its VM queue would end it `error`; a cancel ends it `cancelled` at once. The
-   controller sets the commit status as before. Without a device with room (`target: null`) the check stays queued in
+   controller sets the commit status as before. A handover whose answer was lost (a timeout, a transport error, a
+   `5xx`) is sent again with the same handover ID and object ID by the next `check` of its key, which the hub answers
+   as the first one, so a booking it made is never booked twice; when the check starts on the source instead, that
+   handover is cancelled at the hub. Without a device with room (`target: null`) the check stays queued in
    the controller (`handover_deferred`); so does a check whose owner is a session of another device (not in the
    runner's `runner.session`; the hub's pull links, §18.6) or that the room request refuses with `403`: it is never
    handed and backs off no size, also after a restart of the runner, and it starts here once a CI VM of its size would

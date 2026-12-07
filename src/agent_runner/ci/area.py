@@ -48,21 +48,24 @@ the controller's head archive through the hub to a device with room (the owner r
 `result` then answers from the hub's listing (`not_found` once the target lost a started check in a restart), and
 `cancel` is forwarded. When the hub takes no handover (`target: null`, or the handover failed), `check` refuses with
 `handover_deferred` and the hub has dropped the copy: the controller keeps the check queued, and `capacity` answers
-`fits: False` for that size for `DEFER_S` seconds or until the hint comes on again. A check whose owner's session is
-not in this runner's own records (`runner.session`: a session of another device, which `pull` resolved through the
-hub's pull links, spec 16 section 18.6 - decided from the records, so also after a restart of the runner while the
-controller kept its heads) is never handed - the hub hands only checks of the calling device's own sessions (`403`,
-which refuses a check the same way): `check` refuses it with `handover_deferred` but sets no back-off, so it stays
-queued at the controller (never in this device's VM queue, which ends after `WORKVM_QUEUE_SECONDS`), the other checks
-of its size are handed as usual, and it starts here once the admission would start its VM. The hub hands checks only
-to devices that announce a CI area (feature `ci.checks`, `agent_runner.sync.ws.features`). A handed check that is
-`gone` without `started_at` never ran there (a target without a CI area after all, or the hub expired its booking):
-it is taken back and waits here like a check the admission would not start - `result` answers `queued`, and a later
-`result` or `check` of it starts it once `can_start` holds, never before (it was handed because this device is short;
-its VM queue would end it `error` after `WORKVM_QUEUE_SECONDS`); a cancel ends it `cancelled` at once. The device with
-room runs a handed check with `take` like a local one and reports `running` and `ended`; `cancel_handed` ends it on a
-forwarded cancel. A cancel of a handed check is forwarded (`CiHandover.cancel` repeats a failed one) and the check is
-pruned `KEEP_S` after it. The controller sets the commit status as today.
+`fits: False` for that size for `DEFER_S` seconds or until the hint comes on again - except after a handover whose
+answer was lost (`CiHandover.unanswered`): the next `check` of the key sends it again with the same handover ID, and a
+check of such a key that starts here cancels it (`CiHandover.give_up`), so it never runs twice. A check whose owner's
+session is not in this runner's own records (`runner.session`: a session of another device, which `pull` resolved
+through the hub's pull links, spec 16 section 18.6 - decided from the records, so also after a restart of the runner
+while the controller kept its heads) is never handed - the hub hands only checks of the calling device's own sessions
+(`403`, which refuses a check the same way): `check` refuses it with `handover_deferred` but sets no back-off, so it
+stays queued at the controller (never in this device's VM queue, which ends after `WORKVM_QUEUE_SECONDS`), the other
+checks of its size are handed as usual, and it starts here once the admission would start its VM. The hub hands checks
+only to devices that announce a CI area (feature `ci.checks`, `agent_runner.sync.ws.features`). A handed check that is
+`gone` without `started_at` never ran there (a target without a CI area after all, the hub expired its booking, or
+one whose copy it cannot read now: `restore_failed`, `context_unavailable`): it is taken back and waits here like a
+check the admission would not start - `result` answers `queued`, and a later `result` or `check` of it starts it once
+`can_start` holds, never before (it was handed because this device is short; its VM queue would end it `error` after
+`WORKVM_QUEUE_SECONDS`); a cancel ends it `cancelled` at once. The device with room runs a handed check with `take`
+like a local one and reports `running` and `ended`; `cancel_handed` ends it on a forwarded cancel. A cancel of a
+handed check is forwarded (`CiHandover.cancel` repeats a failed one) and the check is pruned `KEEP_S` after it. The
+controller sets the commit status as today.
 
 Every step is a log line with IDs only (`runner.ci ...`); refusals and failures never carry the request's content.
 """
@@ -420,10 +423,13 @@ class Area:
     async def _hand(self, found: Check) -> str | None:
         """ADR-631 section 8: a check whose VM the admission would not start now is handed to a device with room when
         the hub has one (`agent_runner.handover.ci`); None: it runs here."""
-        if self.handover is None or await self.workvms.can_start(found.spec.size, kind=CI):
+        if self.handover is None:
             return None
-        if not self.handover.available():
-            return None  # the hub takes no handed checks: it waits for this device's VM as before ADR-631
+        if await self.workvms.can_start(found.spec.size, kind=CI) or not self.handover.available():
+            # it runs here (without handed checks it waits for this device's VM as before ADR-631): a handover of
+            # its key whose answer was lost is cancelled at the hub, so the check never runs twice
+            await self.handover.give_up(found.key)
+            return None
         owner = found.owner
         async with self.db.connection() as conn:
             local = bool(await known_ids(conn, [owner.session_id]))
@@ -443,13 +449,15 @@ class Area:
                     asdict(found.spec),
                     found.archive,
                     SIZES[found.spec.size][1],
+                    key=found.key,
                 ),
             )
         except Forbidden:  # the hub says so after all (403 of `room`): queued at the controller as above, no back-off
             self.log(f"runner.ci check_kept check_id={found.check_id} reason=forbidden")
             raise LinkRefused(DEFERRED) from None
         if handed is None:  # the hub has no device with room (or the handover failed): queued at the controller
-            self._deferred[found.spec.size] = (self.clock(), self.handover.room_epoch)
+            if not self.handover.unanswered(found.key):  # a lost answer is repeated by the next `check`, no back-off
+                self._deferred[found.spec.size] = (self.clock(), self.handover.room_epoch)
             self.log(f"runner.ci check_deferred check_id={found.check_id}")
             raise LinkRefused(DEFERRED)
         self._deferred.pop(found.spec.size, None)

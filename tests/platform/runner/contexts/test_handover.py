@@ -35,6 +35,8 @@ TARGET = "01930015-0000-7000-8000-000000000015"
 SPEC = {"name": "unit", "command": "pytest -q", "cwd": ".", "size": "standard", "timeout_seconds": 600}
 MOVE = {"capacity_move": {"api": 1}}
 TRANSFER_FAILED = {**ci.WAITING, "state": "error", "reason": "transfer_failed"}
+KEY = "o/r#7@0123456789abcdef0123456789abcdef01234567/unit"
+HAND = "/v1/device/ci-handovers"
 
 
 class Runs:
@@ -338,7 +340,7 @@ def test_ci_handover_from_the_short_device_to_the_one_with_room(rig: Rig, tmp_pa
         desired: dict[str, Any] = {}
         handover = CiHandover(ck.contexts, lambda: desired)
         archive = head(tmp_path / "in.tar.gz")
-        assert await handover.hand(owner, SPEC, archive, 8192) is None  # the hub sends no capacity_move
+        assert await handover.hand(owner, SPEC, archive, 8192, key=KEY) is None  # the hub sends no capacity_move
         assert not handover.available()
         desired.update(MOVE)
         assert handover.available()
@@ -346,9 +348,9 @@ def test_ci_handover_from_the_short_device_to_the_one_with_room(rig: Rig, tmp_pa
         assert handover.room()
         ck.hub.answers["/v1/device/ci-handovers/room"] = [{"room": True}, {"room": True}]
         ck.hub.answers["/v1/device/ci-handovers"] = [{"target": None, "replayed": False}]
-        assert await handover.hand(owner, SPEC, archive, 8192) is None  # no device with room: it stays here
+        assert await handover.hand(owner, SPEC, archive, 8192, key=KEY) is None  # no device with room: it stays here
         ck.hub.answers["/v1/device/ci-handovers"] = [{"target": TARGET, "replayed": False}]
-        handed = await handover.hand(owner, SPEC, archive, 8192)
+        handed = await handover.hand(owner, SPEC, archive, 8192, key=KEY)
         assert handed is not None
         assert state(handover, handed) == "queued"
         object_id = list(ck.store.committed)[-1]
@@ -387,6 +389,110 @@ def test_ci_handover_from_the_short_device_to_the_one_with_room(rig: Rig, tmp_pa
         ck.hub.answers[cancel] = [{}]
         await handover.cancel(handed, "closed")
         assert ("POST", cancel) in ck.hub.targets
+
+    run(rig, body)
+
+
+class LostAnswers:
+    """A `CiHandover` whose `POST /v1/device/ci-handovers` answers come from `outcomes` (an exception is raised: the
+    hub may have booked it all the same); `sent` records each body. A forwarded cancel is taken unless the next of
+    `ck.hub.errors` says otherwise."""
+
+    def __init__(self, ck: CKit, owner: Owner, archive: Path) -> None:
+        self.ck, self.owner, self.archive = ck, owner, archive
+        self.desired: dict[str, Any] = dict(MOVE)
+        self.handover = CiHandover(ck.contexts, lambda: self.desired)
+        self.sent: list[Any] = []
+        self.outcomes: list[BaseException | dict[str, object]] = []
+        self.original = ck.hub.request
+        ck.hub.request = self.request  # type: ignore[method-assign]
+        ck.hub.answers["/v1/device/ci-handovers/room"] = [{"room": True}] * 4
+
+    async def request(self, method: str, target: str, body: object | None = None) -> dict[str, object]:
+        if target != HAND:
+            if target.endswith("/cancel"):
+                self.ck.hub.answers.setdefault(target, [{}])
+            return await self.original(method, target, body)
+        self.sent.append(body)
+        found = self.outcomes.pop(0)
+        if isinstance(found, BaseException):
+            raise found
+        return found
+
+    async def hand(self) -> str | None:
+        return await self.handover.hand(self.owner, SPEC, self.archive, 8192, key=KEY)
+
+
+def test_a_handover_whose_answer_was_lost_is_sent_again_as_it_was(rig: Rig, tmp_path: Path) -> None:
+    """L-1: the hub may have booked a handover whose answer was lost (a timeout, a transport error, a `5xx`): the next
+    `hand` of the check's key sends the same body again - no room request, no upload - and the hub answers it as the
+    first one. A `4xx` refusal of a first send booked nothing: nothing is kept or cancelled."""
+
+    async def body(env: Any) -> None:
+        ck, owner = await setup(env)
+        lossy = LostAnswers(ck, owner, head(tmp_path / "in.tar.gz"))
+        handover, sent = lossy.handover, lossy.sent
+        room = ("POST", "/v1/device/ci-handovers/room")
+        uploaded = len(ck.store.committed)
+        lossy.outcomes.extend([transport_error(), HubRefusal(503, "unavailable"), {"target": TARGET, "replayed": True}])
+        assert await lossy.hand() is None  # booked, the answer timed out
+        assert handover.unanswered(KEY)
+        assert await lossy.hand() is None  # a 5xx: maybe booked as well
+        assert handover.unanswered(KEY)
+        handed = await lossy.hand()
+        assert sent[0] == sent[1] == sent[2]  # the same handover ID and object ID each time
+        assert handed is not None
+        assert handed == sent[0]["handover_id"]
+        assert (len(ck.store.committed), ck.hub.targets.count(room)) == (uploaded + 1, 1)
+        assert not handover.unanswered(KEY)
+        assert state(handover, handed) == "queued"
+        assert any(line.endswith(f"handed handover_id={handed} target_id={TARGET} replayed=yes") for line in ck.lines)
+        lossy.outcomes.append(HubRefusal(400, "request_invalid"))
+        assert await lossy.hand() is None  # a refused first send booked nothing: nothing kept, nothing cancelled
+        assert not handover.unanswered(KEY)
+        assert handover.cancels == {}
+        assert not any("/cancel" in target for _method, target in ck.hub.targets)
+
+    run(rig, body)
+
+
+def test_a_lost_handover_the_source_gives_up_is_cancelled(rig: Rig, tmp_path: Path) -> None:
+    """L-1: a `4xx` refusal of a repeat may leave the booking of the first send, so that handover is recorded as handed
+    away and cancelled, as is a kept handover of a check that runs here after all (`give_up`); while the hub takes no
+    handed checks a kept handover waits unsent. A `404` to the cancel says the hub never booked it: a record the hub
+    never listed goes, one it listed stays."""
+
+    async def body(env: Any) -> None:
+        ck, owner = await setup(env)
+        lossy = LostAnswers(ck, owner, head(tmp_path / "in.tar.gz"))
+        handover, sent, hand = lossy.handover, lossy.sent, lossy.hand
+        lossy.outcomes.extend([transport_error(), HubRefusal(404, "not_found")])
+        assert await hand() is None
+        assert await hand() is None  # the repeat refused: the first send may have booked it
+        lost = str(sent[-1]["handover_id"])
+        assert sent[-1] == sent[-2]
+        cancel = ("POST", f"/v1/device/ci-handovers/{lost}/cancel")
+        assert ck.hub.targets.count(cancel) == 1
+        assert (lost in handover.fresh, handover.outgoing[lost]["state"], handover.cancels) == (True, "booked", {})
+        assert not handover.unanswered(KEY)
+        lossy.outcomes.append(transport_error())
+        assert await hand() is None
+        kept = str(sent[-1]["handover_id"])
+        lossy.desired.clear()  # the hub takes no handed checks now: the kept handover waits, nothing is sent
+        assert await hand() is None
+        assert handover.unanswered(KEY)
+        ck.hub.errors.append(HubRefusal(404, "not_found"))
+        await handover.give_up(KEY)  # the check runs here: cancelled, and the hub never booked it
+        assert ("POST", f"/v1/device/ci-handovers/{kept}/cancel") in ck.hub.targets
+        assert (kept in handover.fresh, kept in handover.outgoing, handover.cancels) == (False, False, {})
+        before = len(ck.hub.targets)
+        await handover.give_up(KEY)  # nothing kept: nothing sent
+        assert len(ck.hub.targets) == before
+        handover.fresh.discard(lost)  # listed by the hub once: a 404 to its cancel keeps the record
+        ck.hub.errors.append(HubRefusal(404, "not_found"))
+        await handover.cancel(lost, "closed")
+        assert (lost in handover.outgoing, handover.cancels) == (True, {})
+        assert sum("given_up handover_id=" in line for line in ck.lines) == 2
 
     run(rig, body)
 
@@ -439,8 +545,8 @@ def test_a_check_the_hub_would_not_take_uploads_nothing(rig: Rig, tmp_path: Path
 
         ck.hub.request = recording  # type: ignore[method-assign]
         ck.hub.answers["/v1/device/ci-handovers/room"] = [{"room": False}, {"odd": True}]
-        assert await handover.hand(owner, SPEC, archive, 8192) is None  # the hub would take none
-        assert await handover.hand(owner, SPEC, archive, 4096) is None  # an answer without `room` is no room
+        assert await handover.hand(owner, SPEC, archive, 8192, key=KEY) is None  # the hub would take none
+        assert await handover.hand(owner, SPEC, archive, 4096, key=KEY) is None  # an answer without `room` is no room
         assert len(ck.store.committed) == uploaded  # nothing packed or uploaded
         room = "/v1/device/ci-handovers/room"
         assert asked == [
@@ -462,9 +568,9 @@ def test_a_403_of_the_room_request_is_forbidden_and_uploads_nothing(rig: Rig, tm
         uploaded = len(ck.store.committed)
         ck.hub.errors.append(HubRefusal(403, "forbidden"))
         with pytest.raises(ci.Forbidden):
-            await handover.hand(owner, SPEC, archive, 8192)
+            await handover.hand(owner, SPEC, archive, 8192, key=KEY)
         ck.hub.errors.append(HubRefusal(409, "conflict"))
-        assert await handover.hand(owner, SPEC, archive, 8192) is None
+        assert await handover.hand(owner, SPEC, archive, 8192, key=KEY) is None
         assert len(ck.store.committed) == uploaded  # nothing packed or uploaded
         assert any(line.endswith(f"room_forbidden session_id={owner.session_id}") for line in ck.lines)
         assert any(f"room_failed session_id={owner.session_id} error=HubRefusal" in line for line in ck.lines)
@@ -502,14 +608,14 @@ def test_ci_handover_failures_keep_the_check_or_end_it(rig: Rig, tmp_path: Path)
         archive = head(tmp_path / "in.tar.gz")
         uploaded = len(ck.store.committed)
         ck.hub.errors.append(transport_error())
-        assert await handover.hand(owner, SPEC, archive, 8192) is None  # the room request failed: nothing uploaded
+        assert await handover.hand(owner, SPEC, archive, 8192, key=KEY) is None  # the room request failed: no upload
         assert len(ck.store.committed) == uploaded
         ck.hub.answers["/v1/device/ci-handovers/room"] = [{"room": True}] * 3
         ck.store.refuse["put"] = (503, "unavailable")
-        assert await handover.hand(owner, SPEC, archive, 8192) is None  # the upload failed
+        assert await handover.hand(owner, SPEC, archive, 8192, key=KEY) is None  # the upload failed
         del ck.store.refuse["put"]
         stranger = Owner(ORG, "01930098-0000-7000-8000-000000000098", TASK, owner.session_id)
-        assert await handover.hand(stranger, SPEC, archive, 8192) is None  # no key
+        assert await handover.hand(stranger, SPEC, archive, 8192, key=KEY) is None  # no key
         original = ck.hub.request
 
         async def refusing(method: str, target: str, body: object | None = None) -> dict[str, object]:
@@ -518,7 +624,7 @@ def test_ci_handover_failures_keep_the_check_or_end_it(rig: Rig, tmp_path: Path)
             return await original(method, target, body)
 
         ck.hub.request = refusing  # type: ignore[method-assign]
-        assert await handover.hand(owner, SPEC, archive, 8192) is None  # the hub was not reached
+        assert await handover.hand(owner, SPEC, archive, 8192, key=KEY) is None  # the hub was not reached
         ck.hub.request = original  # type: ignore[method-assign]
         ck.hub.errors.append(transport_error())
         await handover.cancel("01930061-0000-7000-8000-000000000061", "closed")  # logged, not raised

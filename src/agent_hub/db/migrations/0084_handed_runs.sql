@@ -9,7 +9,7 @@
 -- 15 s after `started_at` (ADR-631 section 1 and addendum point 6).
 --
 -- `hub.ci_handover`: a CI check a short device handed to a device with room. `state` `booked` (listed to the target,
--- counted on it), `running` (still counted until a heartbeat or connect of the target came 15 s after `started_at`), `ended` (the target reported the result) or `gone` (the target lost it in a restart);
+-- counted on it), `running` (still counted until a heartbeat or connect of the target came 15 s after `started_at`), `ended` (the target reported the result) or `gone` (the target lost it in a restart, or cannot read its copy now: `restore_failed`, `context_unavailable`);
 -- `cancel` is the controller's reason once the source asked to cancel it; `outcome` the result the target reported (the
 -- metadata of a CI result: state, exit code, times, counts, log object and work VM; no output); `started_at` the time
 -- the target reported `running` (a check that ran is never taken back by its source, D-14).
