@@ -20,7 +20,7 @@ from agent_guest.schema import SchemaSet
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.github import moved_target
 from agent_runner.github import operator as operator_github
-from agent_runner.metrics import counters, memory, outbox, textfile, vmdisk
+from agent_runner.metrics import counters, loopwatch, memory, outbox, textfile, vmdisk
 from agent_runner.metrics.device import DeviceValues
 from agent_runner.metrics.session import SessionEntry
 from agent_runner.metrics.snapshot import DeviceEntry, Snapshot, VmEntry
@@ -90,6 +90,7 @@ def snapshot(**overrides: Any) -> Snapshot:
                   "agent_runner_operator_github_connects_total": 0,
                   "agent_runner_operator_github_connect_failures_total": 0,
                   "agent_runner_device_reads_slow_total": 0,
+                  "agent_runner_device_loop_stalls_total": 0,
                   "agent_runner_device_target_moved_idle_total": 0,
                   "agent_runner_workvm_starts_total": 3, "agent_runner_workvm_cold_starts_total": 1,
                   "agent_runner_device_start_timeouts_total": 0,
@@ -143,8 +144,9 @@ def test_rendered_textfile_matches_the_promtool_checked_sample() -> None:
     (board report RUN-15; the two gauges of the outbox scope queues were added by KOR-10 in the same form, checked by
     reading; the work VM start counters were added with their sample and passed `promtool check metrics` 3.11.0
     again, and so did the gauge `agent_runner_vm_cordoned` with the room check result `cordoned`, and the three gauges
-    of the free disk inside a VM with the room check result `disk`, ADR-539, with promtool 3.11.0); the renderer must
-    keep producing exactly it."""
+    of the free disk inside a VM with the room check result `disk`, ADR-539, with promtool 3.11.0, and the counter of
+    the event loop's stalls with the reason `memory` of the daemon's check of itself, 2026-12-04, with promtool
+    3.11.0); the renderer must keep producing exactly it."""
     text = textfile.render(textfile.metrics_of(snapshot()))
     assert text == (FIXTURES / "agent_runner.prom").read_text(encoding="utf-8")
 
@@ -176,6 +178,18 @@ def test_the_threads_of_the_daemon_are_exported_when_measured() -> None:
     assert "\n# TYPE agent_runner_process_threads gauge\nagent_runner_process_threads 16365\n" in text
 
 
+def test_the_memory_of_the_daemon_is_exported_when_measured() -> None:
+    """2026-12-04: the alert `agent-runner-memory-high` watches this gauge; without a reading it is left out, never
+    reported as 0."""
+    found = snapshot()
+    assert found.device.memory_bytes is None
+    assert "agent_runner_process_memory_bytes" not in textfile.render(textfile.metrics_of(found))
+    found = replace(found, device=replace(found.device, memory_bytes=6227702579))
+    text = textfile.render(textfile.metrics_of(found))
+    gauge = "\n# TYPE agent_runner_process_memory_bytes gauge\nagent_runner_process_memory_bytes 6227702579\n"
+    assert gauge in text
+
+
 def test_every_metric_has_help_and_type_and_labels_are_ids() -> None:
     text = textfile.render(textfile.metrics_of(snapshot(), spend={"day": 1.25}))
     names = {line.split()[2] for line in text.splitlines() if line.startswith("# HELP")}
@@ -197,7 +211,8 @@ def test_every_metric_has_help_and_type_and_labels_are_ids() -> None:
         "agent_runner_workvm_start_failures_total", "agent_runner_device_start_timeouts_total",
         "agent_runner_workvm_start_queue_seconds_total", "agent_runner_workvm_start_clone_seconds_total",
         "agent_runner_workvm_start_boot_seconds_total", "agent_runner_workvm_start_ready_seconds_total",
-        "agent_runner_workvm_step_failures_total", "agent_runner_device_self_check_failures_total",
+        "agent_runner_workvm_step_failures_total", "agent_runner_device_loop_stalls_total",
+        "agent_runner_device_self_check_failures_total",
         "agent_runner_device_self_restarts_total",
         "agent_runner_device_model_spend_usd", "agent_runner_vm_probe_ok", "agent_runner_vm_state",
         "agent_runner_vm_cpu_ratio", "agent_runner_vm_memory_bytes", "agent_runner_vm_memory_limit_bytes",
@@ -579,6 +594,7 @@ def test_device_counters_read_their_sources() -> None:
         "agent_runner_device_reads_slow_total": 0,
         "agent_runner_device_target_moved_idle_total": 0,
         **NO_STARTS,
+        "agent_runner_device_loop_stalls_total": 0,
         **self_check_values({}, None),
     }
     audit.counters(context)[audit.VERIFY_FAILURES] += 3
@@ -604,6 +620,7 @@ def test_device_counters_read_their_sources() -> None:
         start_counts.count(context)
     # HOT-44: the items the hub rejected, as the pusher of the sync runtime counts them
     vars(context)[SYNC_RUNTIME] = SimpleNamespace(pusher=SimpleNamespace(rejected=17))
+    vars(context)[loopwatch.ATTRIBUTE] = 6  # the `loop_stalled` alerts of `loop-watch` (2026-12-04)
     assert counters.device_values(context, 0) == {
         "agent_runner_device_verify_failures_total": 3,
         "agent_runner_device_metrics_dropped_total": 0,
@@ -623,6 +640,7 @@ def test_device_counters_read_their_sources() -> None:
         "agent_runner_workvm_start_boot_seconds_total": 30.0,
         "agent_runner_workvm_start_ready_seconds_total": 4.0,
         "agent_runner_workvm_step_failures_total": 7,
+        "agent_runner_device_loop_stalls_total": 6,
         **self_check_values({"threads": 4, "processes": 1}, {"threads": 2}),
     }
     assert {counter.name for counter in counters.SESSION_COUNTERS} >= {"agent_runner_session_model_tokens_total"}

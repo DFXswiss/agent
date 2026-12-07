@@ -247,7 +247,7 @@ describe('invitations', () => {
         wraps: [],
         events: [],
       });
-      w.hub.invites.get(id)!.state = 'revoked';
+      Object.assign(w.hub.invites.get(id)!, { state: 'revoked', status: 'revoked' });
       return { seq: result.head.seq };
     });
     fireEvent.click(screen.getByTestId('members.invites.revoke'));
@@ -259,6 +259,8 @@ describe('invitations', () => {
     const { bob } = w.others;
     // bob has a name, cy none: the accepted invitations name the member or "the invited person"
     names(w, { [bob.id]: 'Bob' });
+    // the hub lists the setup's admissions as accepted by the member who joined (its status)
+    w.hub.listAccepted(w.me.id);
     mount(w, at('/x'), `/o/${w.org}/members`);
     const accepted = await screen.findAllByTestId('members.invites.accepted');
     expect(accepted.map((item) => item.textContent)).toEqual([

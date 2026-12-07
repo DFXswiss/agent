@@ -1,9 +1,9 @@
-// U-WEB-monitoring-slices: the `monitoring` slice (overview, live samples, series, session links) and the `audit`
-// slice (pages with the time filter, verification) against a scripted signed client.
+// U-WEB-monitoring-slices: the `monitoring` slice (overview, live samples, series by range, the VM of a session from
+// `session` frames) and the `audit` slice (pages with the time filter, verification) against a scripted signed client.
 import { describe, expect, it } from 'vitest';
 import { NO_FILTERS } from '../../../src/core/monitoring/audit';
 import { jobEntry, loadJob } from '../../../src/core/monitoring/job';
-import { CHARTS, seriesKey, seriesWindow, rangeOf } from '../../../src/core/monitoring/series';
+import { CHARTS, seriesKey } from '../../../src/core/monitoring/series';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { createStore } from '../../../src/core/store';
 import { setActiveOrg } from '../../../src/core/store/slices/session';
@@ -20,7 +20,7 @@ import {
 import {
   dropSeries,
   frames,
-  linkSessions,
+  loadChart,
   loadOverview,
   loadSeries,
   orgMonitoring,
@@ -28,6 +28,10 @@ import {
 } from '../../../src/core/store/slices/monitoring';
 import { FakeClient } from '../tasks/world';
 import { auditRow, DEV, iso, jobBody, ORG, overviewBody, S1, S2, sample, T0, TASK } from './fixtures';
+
+/** The window the hub answers with a series (`from`, `to`, `step`, `rollup`). */
+const WINDOW = { from: iso(T0 - 900_000), to: iso(T0), step: 15, rollup: false };
+const HUB_WINDOW = { from: T0 - 900_000, to: T0, step: 15, rollup: false };
 
 function setup() {
   const store = createStore();
@@ -162,21 +166,27 @@ describe('monitoring slice', () => {
 
   it('loads a series once and again after a failure, and prunes others', async () => {
     const t = setup();
-    const request = {
-      kind: 'device' as const,
-      id: DEV,
-      metric: 'cpu_ratio' as const,
-      window: seriesWindow(rangeOf('15m'), T0),
-    };
+    const request = { kind: 'device' as const, id: DEV, metric: 'cpu_ratio' as const, range: '15m' };
     const key = seriesKey(request);
     t.client.on('GET /v1/monitoring/series', () => {
       throw new HubError('request_invalid', 400);
     });
     await loadSeries(t.context, request);
-    expect(t.store.getState().monitoring.series[key]).toEqual({ status: 'error', code: 'request_invalid', points: [] });
-    t.client.on('GET /v1/monitoring/series', () => ({ points: [[iso(T0), 0.5]] }));
+    expect(t.store.getState().monitoring.series[key]).toEqual({
+      status: 'error',
+      code: 'request_invalid',
+      points: [],
+      window: null,
+    });
+    expect(t.client.calls[0]!.target).toContain('range=15m');
+    t.client.on('GET /v1/monitoring/series', () => ({ points: [[iso(T0), 0.5]], ...WINDOW }));
     await loadSeries(t.context, request);
-    expect(t.store.getState().monitoring.series[key]).toEqual({ status: 'ready', code: null, points: [[T0, 0.5]] });
+    expect(t.store.getState().monitoring.series[key]).toEqual({
+      status: 'ready',
+      code: null,
+      points: [[T0, 0.5]],
+      window: HUB_WINDOW,
+    });
     await loadSeries(t.context, request);
     expect(t.client.of('GET /v1/monitoring/series')).toHaveLength(2);
     const before = t.store.getState().monitoring;
@@ -188,13 +198,8 @@ describe('monitoring slice', () => {
 
   it('does not store the answer of a series dropped while it loaded', async () => {
     const t = setup();
-    const request = {
-      kind: 'device' as const,
-      id: DEV,
-      metric: 'cpu_ratio' as const,
-      window: seriesWindow(rangeOf('6h'), T0),
-    };
-    for (const answer of [Promise.resolve({ points: [] }), Promise.reject(new HubError('not_found', 404))]) {
+    const request = { kind: 'device' as const, id: DEV, metric: 'cpu_ratio' as const, range: '6h' };
+    for (const answer of [Promise.resolve({ points: [], ...WINDOW }), Promise.reject(new HubError('not_found', 404))]) {
       const gate = deferred<unknown>();
       t.client.on('GET /v1/monitoring/series', () => gate.promise);
       const loading = loadSeries(t.context, request);
@@ -207,19 +212,15 @@ describe('monitoring slice', () => {
 
   it('does not load a series twice at once and drops late answers', async () => {
     const t = setup();
-    const request = {
-      kind: 'vm' as const,
-      id: 'vm-1',
-      metric: 'net_rx_bytes' as const,
-      window: seriesWindow(rangeOf('1h'), T0),
-    };
+    const request = { kind: 'vm' as const, id: 'vm-1', metric: 'net_rx_rate' as const, range: '1h' };
     const gate = deferred<unknown>();
     t.client.on('GET /v1/monitoring/series', () => gate.promise);
     const first = loadSeries(t.context, request);
-    await loadSeries(t.context, request);
+    // a second load of the key waits for the read in flight
+    expect(loadSeries(t.context, request)).toBe(first);
     expect(t.client.calls).toHaveLength(1);
     t.store.reset();
-    gate.resolve({ points: [] });
+    gate.resolve({ points: [], ...WINDOW });
     await first;
     expect(t.store.getState().monitoring.series).toEqual({});
     const failing = deferred<unknown>();
@@ -291,77 +292,117 @@ describe('monitoring slice', () => {
   it('selects a chart: loading, failed, or the aligned data, stable while the series stay', async () => {
     const t = setup();
     const memory = CHARTS.find((chart) => chart.id === 'memory')!;
-    const window = seriesWindow(rangeOf('15m'), T0);
-    const requests = memory.metrics.map((metric) => ({ kind: 'vm' as const, id: 'vm-1', metric, window }));
+    const requests = memory.metrics.map((metric) => ({ kind: 'vm' as const, id: 'vm-1', metric, range: '15m' }));
     const select = selectChart(memory, requests);
-    expect(select(t.store.getState())).toEqual({ status: 'loading', code: null, data: null });
+    expect(select(t.store.getState())).toEqual({ status: 'loading', code: null, data: null, window: null });
     t.client.on('GET /v1/monitoring/series', (_body, target) => {
       if (target.includes('mem_limit_bytes')) throw new HubError('not_found', 404);
-      return { points: [[iso(T0), 5]] };
+      return { points: [[iso(T0), 5]], ...WINDOW };
     });
     await loadSeries(t.context, requests[0]!);
     expect(select(t.store.getState()).status).toBe('loading');
     await loadSeries(t.context, requests[1]!);
-    expect(select(t.store.getState())).toEqual({ status: 'error', code: 'not_found', data: null });
-    t.client.on('GET /v1/monitoring/series', () => ({ points: [[iso(T0), 8]] }));
+    expect(select(t.store.getState())).toEqual({ status: 'error', code: 'not_found', data: null, window: null });
+    t.client.on('GET /v1/monitoring/series', () => ({ points: [[iso(T0), 8]], ...WINDOW }));
     await loadSeries(t.context, requests[1]!);
     const ready = select(t.store.getState());
     expect(ready.status).toBe('ready');
+    expect(ready.window).toEqual(HUB_WINDOW);
     expect(ready.data!.series.map((item) => item.values)).toEqual([[5], [8]]);
-    t.store.update('monitoring', (state) => ({ ...state, links: { x: null } }));
+    t.store.update('monitoring', (state) => ({ ...state, orgs: { ...state.orgs } }));
     expect(select(t.store.getState())).toBe(ready);
   });
 
-  it('links sessions to the VM of their rows once', async () => {
+  it('reads the further metric of a chart with the window the hub answered for the first (same buckets)', async () => {
     const t = setup();
-    t.client.on(`GET /v1/sessions/${S1}`, () => ({ session: { session_id: S1, vm_id: 'vm-00000001' } }));
-    t.client.on(`GET /v1/sessions/${S2}`, () => ({ session: { session_id: S2, vm_id: null } }));
-    t.client.on('GET /v1/sessions/bad', () => null);
-    t.client.on('GET /v1/sessions/hidden', () => {
-      throw new HubError('forbidden', 403);
+    const network = CHARTS.find((chart) => chart.id === 'network')!;
+    const requests = network.metrics.map((metric) => ({ kind: 'device' as const, id: DEV, metric, range: '15m' }));
+    // the first read lands in one window; a later read by range would already answer the next one
+    let next = { ...WINDOW };
+    t.client.on('GET /v1/monitoring/series', (_body, target) => {
+      const query = new URL(target, 'https://hub.example').searchParams;
+      const window = query.has('range')
+        ? next
+        : { from: query.get('from')!, to: query.get('to')!, step: Number(query.get('step')), rollup: false };
+      next = { ...WINDOW, from: iso(T0), to: iso(T0 + 900_000) };
+      const at = Date.parse(window.from);
+      return { points: [[iso(at), query.get('metric') === 'net_rx_rate' ? 1000 : 2000]], ...window };
     });
-    t.client.on('GET /v1/sessions/flaky', () => {
-      throw new HubError('unavailable', 503);
+    await loadChart(t.context, requests);
+    const targets = t.client.of('GET /v1/monitoring/series').map((call) => call.target);
+    expect(targets).toHaveLength(2);
+    expect(targets[0]).toContain('metric=net_rx_rate&range=15m');
+    expect(Object.fromEntries(new URL(targets[1]!, 'https://hub.example').searchParams)).toEqual({
+      entity_kind: 'device',
+      entity_id: DEV,
+      metric: 'net_tx_rate',
+      from: WINDOW.from,
+      to: WINDOW.to,
+      step: '15',
     });
-    await linkSessions(t.context, [S1, S2, 'gone', 'bad', 'hidden', 'flaky', S1]);
-    expect(t.store.getState().monitoring.links).toEqual({
-      [S1]: 'vm-00000001',
-      [S2]: null,
-      gone: null,
-      bad: null,
-      hidden: null,
+    const chart = selectChart(network, requests)(t.store.getState());
+    expect(chart.window).toEqual(HUB_WINDOW);
+    expect(chart.data).toEqual({
+      x: [(T0 - 900_000) / 1000],
+      series: [
+        { metric: 'net_rx_rate', values: [1000] },
+        { metric: 'net_tx_rate', values: [2000] },
+      ],
     });
-    expect(t.client.calls).toHaveLength(6);
-    // a failure that may pass is read again; overlapping calls read a row once
-    const gate = deferred<unknown>();
-    t.client.on('GET /v1/sessions/flaky', () => gate.promise);
-    const first = linkSessions(t.context, ['flaky']);
-    await linkSessions(t.context, ['flaky']);
-    gate.resolve({ session: { vm_id: 'vm-00000002' } });
-    await first;
-    expect(t.store.getState().monitoring.links.flaky).toBe('vm-00000002');
-    expect(t.client.of('GET /v1/sessions/flaky')).toHaveLength(2);
-    const late = deferred<unknown>();
-    t.client.on('GET /v1/sessions/late', () => late.promise);
-    const pending = linkSessions(t.context, ['late']);
-    t.store.reset();
-    late.resolve({ session: { vm_id: 'vm-2' } });
-    await pending;
-    expect(t.store.getState().monitoring.links).toEqual({});
+    // loaded already: no read again; no requests: nothing
+    await loadChart(t.context, requests);
+    await loadChart(t.context, []);
+    expect(t.client.of('GET /v1/monitoring/series')).toHaveLength(2);
   });
 
-  it('updates the link from session frames', () => {
+  it('reads no further metric of a chart whose first series failed or was dropped', async () => {
     const t = setup();
-    frames.session(t.store, null);
-    frames.session(t.store, { session: { vm_id: 'vm-1' } });
-    expect(t.store.getState().monitoring.links).toEqual({});
+    const memory = CHARTS.find((chart) => chart.id === 'memory')!;
+    const requests = memory.metrics.map((metric) => ({ kind: 'vm' as const, id: 'vm-1', metric, range: '24h' }));
+    t.client.on('GET /v1/monitoring/series', () => {
+      throw new HubError('not_found', 404);
+    });
+    await loadChart(t.context, requests);
+    expect(t.client.calls).toHaveLength(1);
+    expect(selectChart(memory, requests)(t.store.getState())).toMatchObject({ status: 'error', code: 'not_found' });
+    // dropped while the first loaded, and opened again: only the new read goes on to the second metric
+    dropSeries(t.store, requests.map(seriesKey));
+    const gates = [deferred<unknown>(), deferred<unknown>()];
+    const answers = [...gates.map((gate) => () => gate.promise), () => ({ points: [], ...WINDOW })];
+    t.client.on('GET /v1/monitoring/series', () => answers.shift()!());
+    const closed = loadChart(t.context, requests);
+    dropSeries(t.store, requests.map(seriesKey));
+    const opened = loadChart(t.context, requests);
+    gates[0]!.resolve({ points: [], ...WINDOW });
+    await closed;
+    gates[1]!.resolve({ points: [], ...WINDOW });
+    await opened;
+    expect(t.client.calls.map((call) => call.target.includes('range=24h'))).toEqual([true, true, true, false]);
+    expect(selectChart(memory, requests)(t.store.getState()).status).toBe('ready');
+  });
+
+  it('follows the VM of a listed session from session frames', async () => {
+    const t = setup();
+    t.client.on('GET /v1/monitoring/overview', () => overviewBody());
+    // no active org, or a malformed frame: nothing changes
+    const empty = t.store.getState().monitoring;
     frames.session(t.store, { session: { session_id: S1, vm_id: 'vm-1' } });
-    expect(t.store.getState().monitoring.links).toEqual({ [S1]: 'vm-1' });
+    setActiveOrg(t.store, ORG);
+    frames.session(t.store, { session: { session_id: S1, vm_id: 'vm-1' } }); // the overview is not loaded yet
+    expect(t.store.getState().monitoring).toBe(empty);
+    await loadOverview(t.context, ORG);
     const before = t.store.getState().monitoring;
-    frames.session(t.store, { session: { session_id: S1, vm_id: 'vm-1' } });
+    frames.session(t.store, null);
+    frames.session(t.store, { session: 'x' });
+    frames.session(t.store, { session: { vm_id: 'vm-1' } });
+    frames.session(t.store, { session: { session_id: S1, vm_id: 'vm-00000001' } }); // unchanged
+    frames.session(t.store, { session: { session_id: 'unlisted', vm_id: 'vm-1' } });
     expect(t.store.getState().monitoring).toBe(before);
-    frames.session(t.store, { session: { session_id: S1 } });
-    expect(t.store.getState().monitoring.links).toEqual({ [S1]: null });
+    const sessions = () => orgMonitoring(t.store.getState().monitoring, ORG).overview!.sessions;
+    frames.session(t.store, { session: { session_id: S1, vm_id: 'vm-00000002' } });
+    expect(sessions().map((item) => item.vm_id)).toEqual(['vm-00000002', 'vm-00000002']);
+    frames.session(t.store, { session: { session_id: S2 } });
+    expect(sessions()[1]!.vm_id).toBeNull();
   });
 });
 

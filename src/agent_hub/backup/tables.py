@@ -157,6 +157,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("metric_rollup", DEVICE_ROWS),
     TableRule("metric_rollup_cursor", ALL_ROWS, seeded=True),
     TableRule("job_memory", SESSION_ROWS),  # the memory timelines of the org's sessions' jobs (JOB-TIMELINE)
+    # since when a step delivers only a prompt received before it (migration 0083_prompt_steps_by_time): hub-wide
+    TableRule("prompt_steps_by_time", ALL_ROWS, seeded=True),
     TableRule("usage_counter", SESSION_ROWS),
     # the consumption of the org's tasks (ADR-477): per session and model, and the folded CPU and memory per session
     # and work VM - kept after the rollups, so a restore keeps it too

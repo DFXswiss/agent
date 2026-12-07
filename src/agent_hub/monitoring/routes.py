@@ -1,7 +1,7 @@
 """Routes of the monitoring area (03-api.md section 4.11): `GET /v1/monitoring/overview?org=` (`org:member`),
-`GET /v1/monitoring/series` (the rights of the overview for the entity) and `GET /v1/monitoring/job?id=` (the memory
-timeline of a job or test run, the rights of its session's workgroup; JOB-TIMELINE). Semantics in
-`agent_hub.monitoring.read`.
+`GET /v1/monitoring/series` (the rights of the overview for the entity; `range=` or `from`/`to`/`step`, the derived
+rate metrics, and the window of the answer) and `GET /v1/monitoring/job?id=` (the memory timeline of a job or test run,
+the rights of its session's workgroup; JOB-TIMELINE). Semantics in `agent_hub.monitoring.read`.
 
 Reads never reveal foreign objects: an unknown, malformed or invisible org, entity or job is `404 not_found`; a
 malformed query parameter of the series or the job is `400 request_invalid` with its pointer. The read log
@@ -38,11 +38,11 @@ def _job(context: HubContext, user: UUID, params: dict[str, str | None]) -> dict
 
 def _series(context: HubContext, user: UUID, params: dict[str, str | None]) -> dict[str, Any]:
     now = context.clock()
-    query = read.parse_series(params, now)
+    query = read.parse_series(params, now, rates=True)
     with context.pool.connection() as connection:
         if not read.entity_visible(connection, user, query.entity_kind, query.entity_id):
             raise HubError("not_found")
-        return read.series(connection, query, now)
+        return {**read.series(connection, query, now), **read.window_json(query, now)}
 
 
 @router.get("/v1/monitoring/overview", auth="browser", right="org:member", read_resource="monitoring.overview")
@@ -69,6 +69,7 @@ async def get_series(
     start: str | None = Query(default=None, alias="from"),
     end: str | None = Query(default=None, alias="to"),
     step: str | None = None,
+    range_id: str | None = Query(default=None, alias="range"),
 ) -> dict[str, Any]:
     params = {
         "entity_kind": entity_kind,
@@ -77,6 +78,7 @@ async def get_series(
         "from": start,
         "to": end,
         "step": step,
+        "range": range_id,
     }
     user = cast(UUID, principal.principal_id)
     return await asyncio.to_thread(_series, context, user, params)

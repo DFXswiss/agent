@@ -27,6 +27,13 @@ export function sample(ts: number, extra: Partial<MetricSample> = {}): MetricSam
     state: 'ready',
     free_vm_slots: 6,
     free_mem_bytes: 48 * 1024 ** 3,
+    net_rx_rate: null,
+    net_tx_rate: null,
+    // the hub's figures of these values (`agent_hub.monitoring.read.sample_json`): 2 of 8 GiB, 10 of 100 GiB, 60 s on
+    mem_share: 0.25,
+    disk_share: 0.1,
+    guest_mem_available_share: null,
+    stale_at: iso(ts + 60_000),
     ...extra,
   };
 }
@@ -38,6 +45,17 @@ export const CAPACITY = {
   vm_slots_free: 6,
   pool_ready: 1,
 };
+
+/** The hub's figures of `CAPACITY` (`agent_hub.scheduler.core.Capacity.fields`): nothing short. */
+export const FIGURES = {
+  capacity_reasons: [],
+  memory_use: { used_mib: 16_384, budget_mib: 65_536, share: 0.25, short: false, low_below_mib: 6553.6 },
+  cpu_use: null,
+  session_limit: null,
+} as const;
+
+/** The hub's `summary` of an overview without warnings. */
+export const SUMMARY = { capacity_low: 0, memory_alarms: 0, unassigned: 0 };
 
 export function usage(extra: Partial<Usage> = {}): Usage {
   return {
@@ -57,20 +75,49 @@ export function usage(extra: Partial<Usage> = {}): Usage {
   };
 }
 
-/** A hub overview body: device DEV with VMs vm-00000001 (WG) and vm-00000002 (WG2), sessions S1 (WG), S2 (WG2). */
+/** A hub overview body: device DEV with VMs vm-00000001 (WG) and vm-00000002 (WG2), sessions S1 on the first, S2 on
+ *  the second. */
 export function overviewBody(extra: Record<string, unknown> = {}) {
   return {
     devices: [
-      { device_id: DEV, online: true, capacity: CAPACITY, capacity_low: false, latest: sample(T0), stale: false },
+      {
+        device_id: DEV,
+        online: true,
+        capacity: CAPACITY,
+        capacity_low: false,
+        ...FIGURES,
+        latest: sample(T0),
+        stale: false,
+      },
     ],
     vms: [
       { vm_id: 'vm-00000001', device_id: DEV, wg_id: WG, state: 'running', latest: sample(T0), stale: false },
       { vm_id: 'vm-00000002', device_id: DEV, wg_id: WG2, state: 'running', latest: null, stale: true },
     ],
     sessions: [
-      { session_id: S1, task_id: TASK, wg_id: WG, state: 'working', latest: sample(T0), usage: usage(), stale: false },
-      { session_id: S2, task_id: TASK, wg_id: WG2, state: 'idle', latest: null, usage: null },
+      {
+        session_id: S1,
+        task_id: TASK,
+        wg_id: WG,
+        state: 'working',
+        vm_id: 'vm-00000001',
+        latest: sample(T0),
+        usage: usage(),
+        context_share: 0.25,
+        stale: false,
+      },
+      {
+        session_id: S2,
+        task_id: TASK,
+        wg_id: WG2,
+        state: 'idle',
+        vm_id: 'vm-00000002',
+        latest: null,
+        usage: null,
+        context_share: null,
+      },
     ],
+    summary: SUMMARY,
     ...extra,
   };
 }

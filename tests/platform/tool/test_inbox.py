@@ -4,18 +4,22 @@ of the answers."""
 from __future__ import annotations
 
 import json
+from operator import itemgetter
 from pathlib import Path
 from typing import Any
 
-import pytest
-
 from agent_platform import inbox
+from agent_runner.crypto.encoding import parse_time
 from agent_runner.crypto.ids import uuid7
 
 from .conftest import Tool
 from .fakes.account_views import add_notification, add_rows, views
 from .hubfake import HubFake, User, now_ms_text
 from .seeding import private_org, reader
+
+FIXTURES = Path(__file__).parents[3] / "contracts/fixtures/api"
+OVERVIEW = FIXTURES / "monitoring-overview.response/valid/figures.json"
+RANGE = FIXTURES / "monitoring-series.response/valid/range.json"
 
 
 def test_notifications(tool: Tool, hub: HubFake, account: User) -> None:
@@ -152,17 +156,21 @@ def test_quotas(tool: Tool, hub: HubFake, account: User) -> None:
     )
 
 
-def test_monitoring(tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_monitoring(tool: Tool, hub: HubFake, account: User) -> None:
     org = private_org(hub, account)
     workvm = {"workvm_id": "wvm-0a1b2c3d", "device_id": "d", "session_id": "s", "task_id": "t", "wg_id": "w"}
-    views(hub).overview[org] = {"devices": [{"device_id": "d"}, "x"], "vms": [], "sessions": [], "workvms": [workvm]}
+    summary = {"capacity_low": 1, "memory_alarms": 2, "unassigned": 3}
+    lists = {"devices": [{"device_id": "d"}, "x"], "vms": [], "sessions": [], "workvms": [workvm]}
+    views(hub).overview[org] = {**lists, "summary": summary}
     code, shown = tool.run("monitoring", "--org", org)
     assert code == 0, shown
-    assert (shown["devices"], shown["workvms"]) == ([{"device_id": "d"}], [workvm])
-    # a hub of before KOR-29 sends no work VMs; a list that is no list is refused
-    views(hub).overview[org] = {"devices": [], "vms": [], "sessions": []}
+    assert (shown["devices"], shown["workvms"], shown["summary"]) == ([{"device_id": "d"}], [workvm], summary)
+    # a hub of before KOR-29 sends no work VMs; a list that is no list, or an answer without the summary, is refused
+    views(hub).overview[org] = {"devices": [], "vms": [], "sessions": [], "summary": summary}
     assert tool.run("monitoring", "--org", org)[1]["workvms"] == []
-    views(hub).overview[org] = {"devices": [], "vms": [], "sessions": [], "workvms": "x"}
+    views(hub).overview[org] = {"devices": [], "vms": [], "sessions": [], "workvms": "x", "summary": summary}
+    assert tool.run("monitoring", "--org", org)[1]["reason"] == "response_invalid"
+    views(hub).overview[org] = lists
     assert tool.run("monitoring", "--org", org)[1]["reason"] == "response_invalid"
     del views(hub).overview[org]
     assert tool.run("monitoring", "--org", org)[1]["workvms"] == []
@@ -175,14 +183,24 @@ def test_monitoring(tool: Tool, hub: HubFake, account: User, monkeypatch: pytest
         ["t", "v"],
     ]
     assert inbox.now_ms() > 1_700_000_000_000
-    monkeypatch.setattr(inbox, "now_ms", lambda: 1_000_000_000)
     session = uuid7()
     series = tool.run(
         "monitoring", "--org", org, "--entity-kind", "session", "--entity-id", session, "--metric", "cpu_ratio"
     )[1]
     assert series["points"] == [["2026-11-24T08:00:00.000Z", 0.5], ["2026-11-24T08:00:15.000Z", None]]
-    asked = views(hub).series_queries[-1]
-    assert (asked["from"], asked["to"], asked["step"]) == ("1970-01-12T12:46:45.000Z", "1970-01-12T13:46:45.000Z", "15")
+    # the tool asks for the range and prints the window the hub answered
+    assert views(hub).series_queries[-1] == {
+        "entity_kind": "session",
+        "entity_id": session,
+        "metric": "cpu_ratio",
+        "range": "1h",
+    }
+    assert (series["step"], series["rollup"]) == (15, False)
+    assert (parse_time(series["to"]) - parse_time(series["from"])).total_seconds() == 3600
+    week = ("--entity-kind", "session", "--entity-id", session, "--metric", "net_rx_rate", "--range", "7d")
+    assert itemgetter("step", "rollup")(tool.run("monitoring", "--org", org, *week)[1]) == (1800, True)
+    unknown = ("--entity-kind", "session", "--entity-id", session, "--metric", "cpu_ratio", "--range", "2h")
+    assert tool.run("monitoring", "--org", org, *unknown)[1]["hub_error"] == "request_invalid"
     vm = tool.run(
         "monitoring", "--org", org, "--entity-kind", "vm", "--entity-id", "vm-0a1b2c3d", "--metric", "net_rx_bytes"
     )
@@ -205,6 +223,42 @@ def test_monitoring(tool: Tool, hub: HubFake, account: User, monkeypatch: pytest
     hub.hooks[("GET", "/v1/monitoring/series")] = lambda body, request: (200, {"points": None})
     ninety = ("--entity-kind", "device", "--entity-id", uuid7(), "--metric", "cpu_ratio", "--range", "90d")
     assert tool.run("monitoring", "--org", org, *ninety)[1]["reason"] == "response_invalid"
+    window = {"points": [], "from": "2026-11-24T08:00:00.000Z", "to": "2026-11-24T09:00:00.000Z", "step": 15}
+    for broken in ({**window, "rollup": "no"}, {**window, "rollup": False, "step": "15"}, {**window, "from": "x"}):
+        hub.hooks[("GET", "/v1/monitoring/series")] = answering(broken)
+        assert tool.run("monitoring", "--org", org, *ninety)[1]["reason"] == "response_invalid", broken
+
+
+def answering(answer: dict[str, Any]) -> Any:
+    """A hook of the hub double that answers `answer`."""
+    return lambda body, request: (200, answer)
+
+
+def test_monitoring_prints_the_figures_of_the_shared_fixtures(tool: Tool, hub: HubFake, account: User) -> None:
+    """M6 (`contracts/fixtures/api/monitoring-overview.response/valid/figures.json` and
+    `monitoring-series.response/valid/range.json`, which the hub tests produce and the web client renders): the tool
+    prints the hub's figures as they came - capacity reasons and use, network rates, the VM of each session, the
+    summary, the window of a range and the rates of a counter - and computes none of them."""
+    org = private_org(hub, account)
+    fixture = json.loads(OVERVIEW.read_text())
+    views(hub).overview[org] = fixture
+    shown = tool.run("monitoring", "--org", org)[1]
+    assert shown["summary"] == fixture["summary"] == {"capacity_low": 1, "memory_alarms": 1, "unassigned": 2}
+    assert shown["devices"] == fixture["devices"]
+    assert shown["devices"][0]["capacity_reasons"] == ["cpu"]
+    assert (shown["devices"][0]["latest"]["net_rx_rate"], shown["devices"][0]["latest"]["net_tx_rate"]) == (1000, 2000)
+    assert [item["vm_id"] for item in shown["sessions"]] == ["vm-0a000071", None]
+    # the hub's shares, its moment of staleness and the share of the context window, printed as they came
+    latest = shown["devices"][0]["latest"]
+    assert (latest["mem_share"], latest["disk_share"], latest["stale_at"]) == (0.25, 0.25, "2026-12-04T12:01:00.000Z")
+    assert shown["vms"][0]["latest"]["guest_mem_available_share"] == 0.125
+    assert [item["context_share"] for item in shown["sessions"]] == [0.0703125, None]
+    answer = json.loads(RANGE.read_text())
+    hub.hooks[("GET", "/v1/monitoring/series")] = lambda body, request: (200, answer)
+    argv = ("--entity-kind", "device", "--entity-id", uuid7(), "--metric", "net_rx_rate")
+    series = tool.run("monitoring", "--org", org, *argv)[1]
+    assert {key: series[key] for key in ("from", "to", "step", "rollup", "points")} == answer
+    assert [value for _, value in series["points"]] == [None, 1000, None, 500, None]
 
 
 def audit_row(org: str | None, actor: str, **extra: Any) -> dict[str, Any]:

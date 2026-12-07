@@ -1187,15 +1187,18 @@ and with "Reload" (a failed re-read keeps the figures shown; a first read that f
   memory are never shown in money (the equivalent prices the reservation). Test runs and work VM jobs (ADR-477
   section 6, `core/consumption/machines.ts`, from the sealed `test.run`, `workvm.run` and `workvm.state` events the
   tab pulls with the others): their number by result (lost named "lost"), the summed waiting time for a VM apart from
-  the summed run time (a running test run or job grows), and the reserved capacity in core-hours and GiB-hours, named
-  a reservation, not use, with "not measured" for the use inside test VMs and unmeasured work VMs; "loading" or "could
-  not be read" until the events are known, never 0. The tab reads at most ten pages of these events
-  (`consumption.machines-cut`): when older ones remain, a line says that these figures miss them. While it is open the
-  tab shows its task and these events as a paged list (section 2.3), so live test runs and jobs reach it and the event
-  store keeps them before everything else; when the store drops some all the same, a line says so
-  (`consumption.machines-evicted`, "Reload" reads them again). Each opening, "Reload" and a resync read anew. A count
-  whose noun changes with the number names it first ("requests: 4", "test VMs: 1", "error: 2"), so any number reads
-  right.
+  the summed run time (a running test run or job grows), and "Reserved capacity" (`consumption.reserved`): a note
+  without numbers that the reserved vCPUs and memory of the USD equivalent - the one place their vCPU-hours and
+  GiB-hours stand, the hub's `vcpu` and `memory` quantities, never computed by the web - are a reservation, not use,
+  with "not measured" for the use inside test VMs and unmeasured work VMs; "loading" or "could not be read" until the
+  events are known, never 0. A test run's size shows the cores and memory of the hub's `sizes` (the size's name alone when they do not
+  name it; "dedicated Mac" only for a job of a Mac). The tab
+  reads at most ten pages of these events (`consumption.machines-cut`): when older ones remain, a line says that
+  the figures of the test runs, the jobs and the work VM and Mac runtime miss them. While it is open the tab shows its task and these events as a paged list (section 2.3), so
+  live test runs and jobs reach it and the event store keeps them before everything else; when the store drops some
+  all the same, a line says so (`consumption.machines-evicted`, "Reload" reads them again). Each opening, "Reload"
+  and a resync read anew. A count whose noun changes with the number names it first ("requests: 4", "test VMs: 1",
+  "error: 2"), so any number reads right.
 - **Per model** (`consumption.models`): tokens, requests and comparison value of each model; "Model not reported" for
   what no model was reported for.
 - **Per session, work VM, test run and job** (`consumption.breakdown`, windowed list `task.consumption`, one order
@@ -1313,8 +1316,16 @@ one the hub refuses (`not_found`, `forbidden`) reads "a task you cannot read".
   not be withdrawn: it had already reached the AI".
 - **Triggered by**: operation cards and the operation drawer, and session rows of the Sessions tab, name the person
   whose instruction they follow from (`triggered_by`), when the hub reports one.
-- Usage strip (per task): tokens, cost with basis label ("provider", "list price", "subscription equivalent"),
-  context-window percentage of the main session.
+- Usage strip (per task): tokens (input, output, cache), cost with basis label ("provider", "list price",
+  "subscription equivalent"), context-window percentage of the main session - every figure the hub's task totals
+  (`task_usage`, 03-api.md §4.6: the same figures as the summary of `GET /v1/tasks/{task}/consumption`, §4.11, from one
+  hub function), computed by the hub once per change: `usage` of the task answer the chat reads (when it opens and
+  after a reconnect) and `task_usage` of the `session` frame after each usage item and of the frame that creates a new
+  main session (the context share then becomes unknown until that session's first request). The strip reads nothing itself and
+  never the consumption answer; the newer totals win when an answer and a frame cross. The web sums nothing. Until the
+  totals are known the strip says the usage is being read, or that it could not be read when the chat's read failed
+  or brought none; totals once shown stay after a failed re-read. With totals that name no basis (no counter yet) it
+  says there is no usage yet.
 
 ### 5.3 Sessions tab
 
@@ -1582,8 +1593,12 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
     sealed in the package, rule E-28). Result screen shows link `<origin>/invite#<code>` and the code, with copy buttons
     and a warning to transmit confidentially; the code is not shown again. The invitations list shows each user
     invitation's state – "Not opened yet", "Link opened – not joined yet", "Account created – not joined yet" (with
-    revoke), and "Accepted – <name> is a member" until it expires; acceptance comes from the verified log, opened and
-    registered from the hub's list (`03-api.md` §4.2, KOR-36).
+    revoke), and "Accepted – <name> is a member" until it expires; the state is the hub's `status` with `accepted_by`
+    (`03-api.md` §4.2, KOR-36), the browser computes none of its own. Its one own check is zero trust against the
+    verified log: a row is shown only when the log knows the invitation with that kind, "accepted" only with the log's
+    `accept` (and the member that accept admitted, where the log names it), an open state only while the log has
+    neither revoked nor accepted it, "settled" only when `accepted_by` is an active user member of the log; any other
+    row is left out.
   - **Add an existing account (ADR-060):** the account code the person sees in its settings (or one of the accounts
     registered through the admin's own platform invitations), role, workgroups, one button. The identity is checked
     against the platform log before the button is enabled (`core/org/admit.ts`); the person does nothing and finds the
@@ -1641,8 +1656,8 @@ Without a switch by hand the VM stays on its version; a switch continues the ses
   bars of one style, one under the other – memory ("229 of 488 GiB memory in use") and, when the runner reports its
   load, CPU ("CPU load 60 of 36 cores · limit 34": the 1-minute load and the bound up to which the device starts new
   VMs, in cores) – the CPU bar red while the CPU is over its bound, the memory bar red while the hub names the really
-  free memory (or an older runner's VM slots) short (`capacity_reasons`, CAPACITY-STATE; a hub that names no reasons:
-  `capacity_low`) – and under the memory bar the memory promised to the VMs and the VMs waiting in the device's queue
+  free memory (or an older runner's VM slots) short (`capacity_reasons`, CAPACITY-STATE; the figures and both verdicts
+  are the hub's `memory_use` and `cpu_use`) – and under the memory bar the memory promised to the VMs and the VMs waiting in the device's queue
   ("16.4 of at most 56 GiB promised to VMs · Queue: 2 VM(s) with 16 GiB"; the queue only while VMs wait), so measured use
   and promise stand apart, the **capacity-low badge** when `capacity_low` (`03-api.md` §4.6.2) with what the hub found
   short (one "Capacity low: …" for the host - "CPU", "memory", "CPU and memory", "VM places" -, then "All VM places
@@ -1654,7 +1669,7 @@ Without a switch by hand the VM stays on its version; a switch continues the ses
   warning stays and says that the warning has ended); the monitoring and fleet pages name the same reasons in their
   badge, the queue there with its number ("VMs waiting for memory: 2", the card has it in its queue line), and the details CPUs (only while there is no CPU bar, which names the cores; §12.3b), memory, free disk, running
   VMs, active sessions, the limits "sessions per VM" and "VMs" and, per VM, its workgroup and sessions ("vm-… ·
-  Research · 3 of 16 sessions") (ADR-075); for a platform device the line "Organizations served: 12" and, when it joined this
+  Research · 3 of 16 sessions", the limit the hub's `session_limit`) (ADR-075); for a platform device the line "Organizations served: 12" and, when it joined this
   organization by itself, "Joined by itself, without an assignment by an admin" (`serves` of the hub's list, ADR-471;
   its sessions and VMs are not repeated, the details above name them). The rows come from the verified log, the presence from the hub's list (pages of
   200, newest enrolment first, §7.1): while older pages exist the list ends with the last device the loaded pages
@@ -1698,7 +1713,7 @@ Without a switch by hand the VM stays on its version; a switch continues the ses
 ### 7.4 Platform invitations (`/platform/invites`, `platform:inviter`)
 
 Shown to users with the role `inviter` and, while the root-signed switch `open_platform_invites` is on, to every user
-(both read from the verified platform log, ADR-079); a user without the role sees only its own invitations. Create (code generated client-side, `POST /v1/platform/invites` with `invite_id` and expiry), show link/code once,
+(both read from the verified platform log, ADR-079); a user without the role sees only its own invitations. Create (code generated client-side, `POST /v1/platform/invites` with `invite_id` and the validity in hours; the hub sets the expiry by its own clock), show link/code once,
 list open/used/revoked/expired (windowed, newest first, paged with "Load more", §7.1), revoke.
 
 ### 7.5 Org switcher
@@ -1718,9 +1733,11 @@ Anyone else gets the neutral "not available" page (§12.6); the hub refuses them
 - Every device of the platform, platform and org devices of every org, newest enrolment first: name (the decrypted
   label where the admin reads the device's org, else the runner's hardware name, else the ID), kind, state other than
   active, online/offline, reachable, capacity-low badge, version, uptime, last seen, CPU as cores used of the CPUs
-  present, memory and disk as used of present, network (rate between two reads, else totals), the owning org of an
-  org device or the orgs a platform device serves.
-- Per device its VMs in groups, each a disclosure open while it has VMs: agent VMs, reserve / pool, work VMs, CI VMs
+  present (with the hub's `cpu_share`), memory and disk as used of present, network (the hub's rate of the newest
+  sample, else totals), the owning org of an org device or the orgs a platform device serves. Above the list the
+  hub's `summary`: devices, online, VMs of the whole platform, counted before any cap.
+- Per device its VMs in the groups the hub gives them (`group`, with the hub's `group_counts`), each a disclosure open
+  while it has VMs: agent VMs, reserve / pool, work VMs, CI VMs
   (empty until a runner reports them), stopped, set aside (`runner.vm_broken`). Per VM: ID, state, size (vCPU / RAM /
   disk), actual CPU and memory (the host footprint against the configured RAM), uptime, org, workgroup, occupying
   sessions or, for a work VM, its session ID.
@@ -1729,10 +1746,11 @@ Anyone else gets the neutral "not available" page (§12.6); the hub refuses them
   the reserve, the memory
   pressure (PSI `some` / `full` over 60 s), the processes ended for lack of memory and whether swap is set up; the host
   footprint only as an extra, labelled "Host (VM process)". A VM without these values says "Memory in the VM not
-  measured". Above the list a warning counts the VMs whose sample is not stale and has an alarm (below the reserve,
-  memory pressure, a process ended).
-- Shares only between values that fit together: a percentage is shown when the used value does not exceed the present
-  one (`08-monitoring.md` §1); a VM's footprint a little above its RAM shows both values without a percentage.
+  measured". Above the list a warning gives the hub's count of the VMs whose sample is not stale and has an alarm
+  (below the reserve, memory pressure, a process ended; `summary.memory_alarms`).
+- Every share is the hub's (`cpu_share`, a VM's `memory_share`, a sample's `mem_share`/`disk_share`/
+  `guest_mem_available_share`), given only between values that fit together (`08-monitoring.md` §1): a VM's footprint
+  a little above its RAM shows both values without a percentage. The client computes none of them.
 - Names are end-to-end encrypted and the hub sends none. The client shows a name only where the admin decrypts it
   itself: for every org of the admin (`GET /v1/me`) it verifies the log and pulls the org scope's `org.profile`,
   `wg.profile`, `member.profile`, `member.name` and `device.profile` events once. An org the admin is not a member of
@@ -1743,7 +1761,8 @@ Anyone else gets the neutral "not available" page (§12.6); the hub refuses them
   org the hub did not describe shows as a team with its ID), and "… and more" under a device's orgs for
   `org_ids_truncated`.
 - Live like the monitoring: the overview is read again every 15 s while the page is visible (and when it becomes
-  visible); values older than 60 s are greyed with their age, counted every second in their own cells.
+  visible); a value is greyed once the client clock is past the hub's `stale_at` of its sample (60 s after it), with its
+  age counted every second in its own cell.
 
 ## 8. Integrations and settings
 
@@ -1959,8 +1978,13 @@ stored credentials (§8.2) shows the record with its length.
   tasks, workspace size, state, usage: tokens, cost, context %), below a session its work VMs (KOR-29: CPU, memory,
   disk, network, runtime, charts). A workgroup VM and a work VM show the memory inside them like §7.6 (light with
   reasons, available memory and share, reserve, pressure, OOM kills, swap; `08-monitoring.md` §1.1); their host
-  memory is then labelled "Host (VM process)". Above the tree a warning counts the VMs and work VMs of the overview
-  with a memory alarm in a sample that is not stale, also while their device is closed. Their charts add "Memory in
+  memory is then labelled "Host (VM process)". Above the tree a warning gives the hub's count of the VMs and work VMs
+  with a memory alarm in a sample that is not stale, also while their device is closed (`summary.memory_alarms` of the
+  overview, refreshed with every read of it), and one the hub's count of the devices with low capacity
+  (`summary.capacity_low`). The network shows the hub's rates of the newest sample (`net_rx_rate`/`net_tx_rate`),
+  else the totals; memory and disk the hub's shares of the sample (`mem_share`, `disk_share`), the context % the hub's
+  `context_share` of the session; the cost is the hub's `cost_micro_usd` shown in USD (presentation only). A value is
+  greyed with its age once the client clock is past the hub's `stale_at` of its sample. Their charts add "Memory in
   the VM" (`guest_mem_available_bytes` against `guest_mem_total_bytes` over the chosen range, raw or rollups;
   `08-monitoring.md` §1.1): the row shows the newest value inside, the chart its course, the "Memory" chart stays the
   host's footprint.
@@ -1973,11 +1997,12 @@ stored credentials (§8.2) shows the record with its length.
   vCPUs and of its job limit); a workgroup VM's busy time is its "CPU" chart, so it has no second one. The stall counter
   (`cpu_psi_some_total_usec`) is stored and selectable but has no chart of its own: the CPU pressure is charted once.
 - Unassigned entries (`/o/:org/monitoring/unassigned`): VMs whose device the overview does not list and sessions
-  without a known VM (mostly paused sessions without a VM and sessions being continued) are not shown on the
-  monitoring page. They have a subpage of their own, headed "Sessions and VMs without a running VM or without a listed
-  device", with the same rows, charts and live values (the same overview and `metrics` frames) and a link back. The
-  monitoring page reaches it through one quiet link with their number, "Not assigned (N)", absent while N = 0. View
-  type of the UI health report: `monitoring.unassigned`.
+  without a listed VM (their row's `vm_id`: mostly paused sessions without a VM and sessions being continued) are not
+  shown on the monitoring page. They have a subpage of their own, headed "Sessions and VMs without a running VM or
+  without a listed device", with the same rows, charts and live values (the same overview and `metrics` frames) and a
+  link back. The monitoring page reaches it through one quiet link with the hub's number of them (`summary.unassigned`,
+  counted before the session cap), "Not assigned (N)", absent while N = 0. View type of the UI health report:
+  `monitoring.unassigned`.
 - Volume (ADR-086 §1): the tree is flattened into rows (device, its VMs and their sessions while opened, each
   session's work VM rows right after it; on the subpage the unassigned VMs and sessions the same way) and shown as the
   windowed list `monitoring.tree`: 100 rows at first, 50 per move, at most 200 rendered; rows are memoized on their
@@ -1986,8 +2011,11 @@ stored credentials (§8.2) shows the record with its length.
   Task titles come from one selector for the whole list. When the hub cut the overview (at most 2 000 sessions,
   `truncated`, ADR-086 §2) the screen says "Showing the 2,000 most recently active of N sessions"; when it cut the
   devices at 10 000 (`devices_truncated`) it says "Showing the first N devices; the hub has more".
-- Charts (uPlot) via `GET /v1/monitoring/series`: ranges 1 h, 6 h, 24 h (raw), 7 d, 30 d, 90 d (rollups); legend and
-  tooltips; values with units; accessible data table toggle. The data table shows at most the bucket count of the
+- Charts (uPlot) via `GET /v1/monitoring/series?range=`: ranges 15 min, 1 h, 6 h, 24 h, 7 d, 30 d, 90 d; the hub
+  answers each range's window and whether it read raw samples or rollups, which the line under the range switch names
+  once the first chart is loaded; a chart with two metrics reads the second with the window (`from`, `to`, `step`)
+  the hub answered for the first, so both have the same buckets; the network chart shows the hub's rate metrics;
+  legend and tooltips; values with units; accessible data table toggle. The data table shows at most the bucket count of the
   longest range (360 rows, newest first) and says how many points it shows when a series has more.
 
 ### 9.2 Audit
