@@ -3934,6 +3934,273 @@
       "additionalProperties": false,
       "description": "a subscription of the caller with its newest reading (null before the first one), the state the hub derives from it and the state for using Fable only (both null without a reading; fable_state absent from an older hub)"
     },
+    "shared_subscription_reading": {
+      "type": "object",
+      "properties": {
+        "fetched_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "unreadable": {
+          "type": "boolean"
+        },
+        "windows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "window": {
+                "type": "string",
+                "pattern": "^(five_hour|seven_day|weekly:[A-Za-z0-9._-]{1,64})$"
+              },
+              "used_percent": {
+                "type": "number",
+                "minimum": 0
+              },
+              "resets_at": {
+                "anyOf": [
+                  {
+                    "$ref": "../common.json#/$defs/time"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "severity": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[a-z_]{1,32}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "window",
+              "used_percent",
+              "resets_at",
+              "severity"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 16
+        }
+      },
+      "required": [
+        "fetched_at",
+        "unreadable",
+        "windows"
+      ],
+      "additionalProperties": false,
+      "description": "ADR-703: the newest reading of another owner's subscription as subscription_reading, without the measuring device"
+    },
+    "shared_subscription_window_use": {
+      "type": "object",
+      "properties": {
+        "since": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "until": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "measured": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "used_percent": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "resets_at": {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                "fetched_at": {
+                  "$ref": "../common.json#/$defs/time"
+                }
+              },
+              "required": [
+                "used_percent",
+                "resets_at",
+                "fetched_at"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "requests": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sessions": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "token_share": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "estimated_percent": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "since",
+        "until",
+        "measured",
+        "requests",
+        "tokens",
+        "sessions",
+        "token_share",
+        "estimated_percent"
+      ],
+      "additionalProperties": false,
+      "description": "ADR-703, ADR-103: the caller's own use of another owner's subscription in its running window (since: the window's start by the reading's resets_at, else the last 5 hours or 7 days; measured: the window's used_percent of the whole subscription, null without one) - requests, tokens, distinct sessions, the share of all tokens on it and the estimated share of the quota (token_share x used_percent, null without measured); zero without use"
+    },
+    "shared_subscription_row": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "via": {
+          "type": "object",
+          "properties": {
+            "pool": {
+              "type": "boolean"
+            },
+            "orgs": {
+              "type": "array",
+              "items": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "minItems": 0,
+              "maxItems": 50
+            }
+          },
+          "required": [
+            "pool",
+            "orgs"
+          ],
+          "additionalProperties": false
+        },
+        "reading": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/shared_subscription_reading"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/subscription_state"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fable_state": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/subscription_fable_state"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mine": {
+          "type": "object",
+          "properties": {
+            "five_hour": {
+              "$ref": "#/$defs/shared_subscription_window_use"
+            },
+            "week": {
+              "$ref": "#/$defs/shared_subscription_window_use"
+            }
+          },
+          "required": [
+            "five_hour",
+            "week"
+          ],
+          "additionalProperties": false
+        },
+        "tasks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "task_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "org_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "sessions": {
+                "type": "array",
+                "items": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "minItems": 1,
+                "maxItems": 100
+              },
+              "last_used_at": {
+                "$ref": "../common.json#/$defs/time"
+              }
+            },
+            "required": [
+              "task_id",
+              "org_id",
+              "sessions",
+              "last_used_at"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 100
+        },
+        "tasks_truncated": {
+          "type": "boolean",
+          "description": "true when the bound of 100 sessions (MAX_SESSIONS) left some of the caller's sessions out of tasks (ADR-086 section 2); absent from an older hub"
+        }
+      },
+      "required": [
+        "id",
+        "via",
+        "reading",
+        "state",
+        "fable_state",
+        "mine",
+        "tasks"
+      ],
+      "additionalProperties": false,
+      "description": "ADR-703: a subscription of another owner the caller's sessions may use (its use names an organization of the caller, or the operator's pool for a granted organization): via - the pool and the caller's organizations its use names; its newest reading and the hub's states (null without a reading); mine - the caller's own use per running window; tasks - the caller's tasks (with their organization) whose workgroup the caller reads, with their sessions on it in the running week, the newest use first (tasks_truncated when the bound cut them). No owner, no name, no address, no device, no other person's use."
+    },
     "subscription_need": {
       "type": "object",
       "description": "SUB-NEED (05-runner.md section 10.6a): cause - why the subscription is or soon will be not measurable (token_expiring: a token the platform cannot renew ends soon; token_expired; token_refused: the provider refuses a token that has not ended; renewal_failed); blocker - what stops the platform, so a person must act (mailbox_missing, human_check, login_failed, manual: the subscription's own way of logging in needs its owner), null while the platform logs it in again by itself; since - since when it needs something",

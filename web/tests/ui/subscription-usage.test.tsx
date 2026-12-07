@@ -136,6 +136,20 @@ describe('who used how much', () => {
     expect(within(theirs!).getByTestId('subusage.estimated')).toHaveTextContent('—');
   });
 
+  it('names another owner’s further subscription by its ID, never by its owner, also one the list does not hold (ADR-703)', async () => {
+    const t = await world();
+    // the list holds no `shared` (cut by its bound, or no longer shared): the heading still names no owner
+    t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [] }));
+    const foreign = entry(t, { subscription_id: OTHER, owner_id: OWNER, own: false, total: null });
+    t.client.on(USAGE, () => ({ period: 'five_hour', subscriptions: [foreign] }));
+    open(t);
+    await waitFor(() => expect(blocks()).toHaveLength(1));
+    expect(within(blocks()[0]!).getByRole('heading', { level: 2 })).toHaveTextContent(
+      `Shared subscriptionID: ${OTHER}`,
+    );
+    expect(blocks()[0]).not.toHaveTextContent('Subscription of');
+  });
+
   it('switches to the week and to a chosen span, and refuses an invalid span', async () => {
     const t = await world();
     t.client.on(USAGE, (_body, target) => {
