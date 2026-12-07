@@ -24,14 +24,14 @@ included: pull request #690 had six commits and got six full runs, each supersed
 
 1. **(a) The guard's mechanism releases the suites of the reviewed head** - chosen. The suites stay on
    `pull_request`, the only trigger that runs pull request code without a write token or secrets, also for a fork.
-   Their first step `review 1` holds them; a release re-runs a held run once the comment exists, started by the same
-   kinds of events the guard workflow reacts to (a comment, the completion of a suite, a schedule; section 4 narrows
-   them to review comments and held runs), deciding with the guard's own function and the guard's own pull request
-   lookups. A re-run keeps the event, the head, the read-only
-   token and the privileges of the actor who started the run. The release is not a step of `a38-guard.yml` itself:
-   that workflow is disabled in this repository's Actions settings (as is `platform-runner`), so a release inside it
-   would never run and every held run would stay held. It is the small workflow `platform-review-hold.yml` with the
-   same triggers, and the gate holds only while that workflow is active (section 2).
+   Their first step `review 1` holds them; a release re-runs a held run once the comment exists, started like the
+   guard workflow by a comment and a schedule and deciding with the guard's own function. A re-run keeps the event, the
+   head, the read-only token and the privileges of the actor who started the run. The release is not a step of
+   `a38-guard.yml` itself: that workflow is disabled in this repository's Actions settings (as is `platform-runner`),
+   so a release inside it would never run and every held run would stay held. It is the small workflow
+   `platform-review-hold.yml`, and the gate holds only while that workflow is active (section 2). Unlike the guard it
+   does not react to the completion of every suite (`workflow_run`): each of its runs, also a skipped one, leaves a
+   check run on the default branch's tip, the head of the release pull request (section 6).
 2. **(b) This repository adopts the platform CI (`.agent/ci.json`) and drops the Actions suites** - rejected. ADR-552:
    the tests of a public repository run on GitHub's runners, never in work VMs of the platform. It would also move
    every required check of the guard's lifecycle (`test` / `pytest`) to statuses of another app at once.
@@ -93,34 +93,33 @@ released and a push run, and feeds the held state to the guard's real `ci_state`
 
 The job `release` of `platform-review-hold.yml`: it runs from the default branch, checks out only the default branch
 (sparse, no credentials kept) and holds a token that may re-run workflows (`actions: write`; contents, issues and pull
-requests read). It starts on a comment on a pull request that carries the review marker `A38-REVIEW:v1`, on the
-completion of a held workflow's `pull_request` run that failed or was cancelled, twice an hour and by hand; every other
-event starts no job. It names the pull requests from trusted reads only (never `workflow_run.pull_requests`): the
-commented pull request; for the completion
-of a held workflow on `pull_request`, the open pull requests of its head branch and commit (the guard's own lookups);
-for the schedule (twice an hour) and a dispatch of all open pull requests, those whose current head has a failed or
-cancelled held run among the newest 100 of each. For each it checks the comment of the **current** head as the gate
-does, then re-runs (`POST /actions/runs/{id}/rerun`) the newest completed run of each held workflow for that head and
-head repository whose step `review 1` did not pass (failed, cancelled, or skipped because the checkout of the default
-branch before it failed; on a pull request nothing else skips it). A run still going is left to its completion, which
-starts the release again; a run whose gate passed is never re-run (failed tests stay failed); a run at its third
+requests read). It starts on a comment on a pull request that carries the review marker `A38-REVIEW:v1`, twice an hour
+and by hand; any other comment starts no job. It names the pull requests from trusted reads only: the commented pull
+request; for the schedule and a dispatch of all open pull requests, those whose current head has a failed or
+cancelled held run among the newest 100 of each, a dispatch with `pr` that one. For each it checks the comment of the
+**current** head as the gate does, then re-runs (`POST /actions/runs/{id}/rerun`) the newest completed run of each
+held workflow for that head and head repository whose step `review 1` did not pass (failed, cancelled, or skipped
+because the checkout of the default branch before it failed; on a pull request nothing else skips it). A run still
+going is left to the schedule; a run whose gate passed is never re-run (failed tests stay failed); a run at its third
 attempt is left failed, so a gate that keeps failing cannot loop. When GitHub refuses a re-run because another release
-(the comment and a run's completion can come together) already started the run again, that is no error. A pull request
-that fails to release is a warning of the job, not a failure: the job ends red only when the event itself cannot be
-read, and it has no concurrency group, so no run of it is ever cancelled by a newer one. The schedule reads the comments
-of at most 40 pull requests, those with the newest held runs, and releases at most 20 of them whose head has a comment
-of the author that may be its Review 1 (pull requests still being pushed, without Review 1, have the newest held runs;
-a reviewed head whose release was missed is older), because every read shares the repository's hourly token quota
-with the guard.
+(a comment and the schedule can come together) already started the run again, that is no error. A pull request that
+fails to release, and a failure to find the pull requests of the event, are warnings of the job, not failures: the job
+ends red only when its own setup fails (no token, an event file that cannot be read) or it runs past its five
+minutes, and it has no concurrency group, so no run of it is ever cancelled by a newer one. The schedule reads the
+comments of at most 40 pull requests, those with the newest held runs, and releases at most 20 of them whose head has
+a comment of the author that may be its Review 1 (pull requests still being pushed, without Review 1, have the newest
+held runs; a reviewed head whose release was missed is older); a pull request whose comments it cannot read is
+released as well, so its release names the error. Every read shares the repository's hourly token quota with the
+guard.
 
 ### 5. Sequences
 
 - **Same-repository pull request**: push -> gate fails (red, Draft stays) -> Review 1 comment of that head -> the
   release workflow runs on the comment and re-runs the held runs -> the suites run -> their completion starts the
   guard (when its workflow is enabled) -> Review 2 comment -> Ready when both reviews and every check are green. If the
-  comment arrives while a gate is still running, the gate either sees it or fails; the failed run's completion starts
-  the release again, and the schedule repeats it. Every step is started by an event the step before it causes, so the
-  sequence ends. When the release workflow is disabled, the gate does not hold at all (section 2).
+  comment arrives while a gate is still running, the gate either sees it or fails; a failed gate is released by the
+  next sweep, at most 30 minutes later. Every step is started by an event the step before it causes or by the
+  schedule, so the sequence ends. When the release workflow is disabled, the gate does not hold at all (section 2).
 - **A push after Review 1**: the concurrency group cancels the runs of the old head as before; the new head's gate
   fails until a Review 1 comment of the new head exists (also when only markdown changed, ADR-655 section 1).
 - **Fork pull request whose runs GitHub holds for approval**: unchanged; the guard (when enabled) or a maintainer
@@ -138,13 +137,18 @@ with the guard.
 - The checks of a held head are red, not yellow (section 3).
 - A held push still takes runners, each for seconds instead of minutes: `test` 3 jobs (`review 1`, `timing` with its
   PostgreSQL service, `pytest`), `platform-static` 1, `platform-web` 1, `platform-runner` 3 (`review 1`,
-  `guest-linux`, `combine`), and one `release` job when a held run completes; a released or unheld head starts the
-  about 20 jobs of section 8 of spec 07 as before.
+  `guest-linux`, `combine`; none while `platform-runner` stays disabled, so 5 in all today); a released or unheld head
+  starts the about 20 jobs of section 8 of spec 07 as before.
 - Runs of `platform-review-hold.yml` carry the default branch's tip as their head, which is the head of the release
-  pull request. `.github/pr-guard.json` lists the workflow in `lifecycle.ignored_workflows`, like the guard itself, so
-  the guard never counts a release run; and since a release run ends red only for an unreadable event and is never
-  cancelled (section 4), the platform's own check summary of that head (`github.get_checks`), which has no ignore list,
-  does not turn red through it either.
+  pull request, and every run leaves a check run there (a skipped one for a comment without the review marker): one per
+  comment in the repository and 48 a day from the schedule, about 110 a day at the comment rate of 2026-12-06; the tip
+  starts afresh with every merge into `develop`. `.github/pr-guard.json` lists the workflow in
+  `lifecycle.ignored_workflows`, like the guard itself, so the guard never counts a release run, and its `ci_state`
+  reads up to 1000 check runs. A release run ends red only in the cases of section 4 and is never cancelled, so the
+  platform's own check summary of that head (`github.get_checks`), which has no ignore list, does not turn red through
+  it; that summary reads the first 100 check runs only, so on a tip that collected more of them a check of the release
+  pull request may be on a later page. A `workflow_run` trigger, as the guard has, would add one check run there for
+  every suite run of the repository (about a thousand a day) and is therefore left out.
 - Sessions of the platform read in `images/harness/RULES.md` ("The full test suite runs only after Review 1") that a
   failed `review 1` in this repository means a held run, not a defect of the change.
 - Two open pull requests with the same head share their runs; the release re-runs the newest run of that head, so the
@@ -152,8 +156,8 @@ with the guard.
 - A gate that fails for a read error after Review 1 also uses up an attempt; after the third attempt only a push or a
   person re-running the run helps. GitHub re-runs no run older than 30 days, so a held run whose Review 1 comes later
   needs a push.
-- Whether the completion of a run that a `GITHUB_TOKEN` re-ran starts other workflows (`workflow_run`) is not
-  verified; the guard and the release both have a schedule (twice an hour) that covers it.
+- Whether the completion of a run that a `GITHUB_TOKEN` re-ran starts the guard (`workflow_run`) is not verified; the
+  guard's schedule covers it once its workflow is enabled again.
 - `test.yml` runs on every pull request, also one to `main` that is not the release pull request (`.github/pr-guard.json`
   excludes `main` from A38); such a pull request waits for a Review 1 comment as well, as the CI controller holds it.
 - The release and the re-run with `GITHUB_TOKEN` can be seen working only once this change is on `develop`. If the job

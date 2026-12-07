@@ -1,20 +1,21 @@
 # Release of the pull request CI held for Review 1 (ADR-692). Every workflow named in `CONFIG` of
 # scripts/review_hold.py starts on a pull request with the step `review 1`, which fails until the defect-free Review 1
 # comment of exactly that head exists. Once it exists, this workflow re-runs the held runs of the head: on the comment,
-# on the completion of a held run (a comment that came while its gate was still deciding) and twice an hour.
+# and twice an hour for a comment that came while a gate was still deciding or whose release was missed.
 #
 # It runs from the default branch with a token that may re-run workflows and checks out the default branch only: no
 # pull request code runs here. A re-run keeps the pull_request event, its read-only token and the privileges of the
 # actor who started the run, also for a fork. The gate holds only while this workflow is active, so disabling it lets
 # every pull request run start at once instead of waiting for a release that never comes.
+#
+# Every run of this workflow, also one whose job is skipped, leaves a check run on the default branch's tip, the head of
+# the release pull request. It therefore has no `workflow_run` trigger (the completion of every suite run would add one
+# there) and only the comment, the schedule and a dispatch start it.
 name: platform-review-hold
 
 on:
   issue_comment:
     types: [created, edited]
-  workflow_run:
-    workflows: ["test", "platform-static", "platform-web", "platform-runner"]
-    types: [completed]
   schedule:
     - cron: '7,37 * * * *'
   workflow_dispatch:
@@ -37,12 +38,10 @@ permissions:
 
 jobs:
   release:
-    # Only a review comment on a pull request and only a held run can release anything; everything else starts no job.
+    # Only a review comment on a pull request can release anything; any other comment starts no job.
     if: >-
-      ${{ (github.event_name != 'issue_comment' || (github.event.issue.pull_request
-      && contains(github.event.comment.body, 'A38-REVIEW:v1')))
-      && (github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'pull_request'
-      && (github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'cancelled'))) }}
+      ${{ github.event_name != 'issue_comment' || (github.event.issue.pull_request
+      && contains(github.event.comment.body, 'A38-REVIEW:v1')) }}
     # No concurrency group: a pending run that a newer one replaced would end cancelled, and every run carries the
     # default branch's tip, the head of the release pull request. Two releases of the same head are harmless: the second
     # finds the run already started again (scripts/review_hold.py `_restarted`).

@@ -15,8 +15,9 @@ the pull request's author, counted by the guard, that names exactly the head - a
   run. A failed step is never green: the guard's lifecycle refuses it, and every job of a held workflow that is not a
   matrix (`pytest`, `timing`, `combine`, `guest-linux`, `static`, `web`) fails with it instead of being skipped.
 - **release** (`python3 -P scripts/review_hold.py release`): the release workflow (`platform-review-hold.yml`), which
-  runs from the default branch with a token that may re-run workflows, on every review comment, on the completion of a
-  held run and twice an hour. Once the comment of a pull request's current head exists, it re-runs the newest
+  runs from the default branch with a token that may re-run workflows, on every review comment and twice an hour (the
+  sweep, for a comment that came while a gate was deciding). Once the comment of a pull request's current head
+  exists, it re-runs the newest
   completed run of each held workflow for that head whose step `review 1` did not pass. A re-run keeps the
   `pull_request` event, its head, its read-only token and the privileges of the actor who started it, so a fork's code
   never runs with more.
@@ -39,7 +40,7 @@ from pathlib import Path
 from typing import Any
 
 from agent_cli.a38_errors import GuardError
-from agent_cli.a38_guard import GitHubApi, _open_pull_numbers_for_commit, _open_pull_numbers_for_head
+from agent_cli.a38_guard import GitHubApi
 from agent_cli.a38_review import (
     ReviewError,
     _head_committed_at,
@@ -320,7 +321,12 @@ def sweep_numbers(api: Any, config: HoldConfig, repo: str) -> list[int]:
         if len(checked) >= SWEEP_CHECKS or len(numbers) >= SWEEP_PULLS:
             break
         checked.append(number)
-        if any(_candidate(item, sha, author) for item in api.paginate(f"/repos/{repo}/issues/{number}/comments")):
+        try:
+            comments = api.paginate(f"/repos/{repo}/issues/{number}/comments")
+        except GuardError:
+            numbers.append(number)  # unreadable now: its release names the error, the next sweep tries again
+            continue
+        if any(_candidate(item, sha, author) for item in comments):
             numbers.append(number)
     return sorted(numbers)
 
@@ -329,22 +335,6 @@ def _comment_numbers(api: Any, config: HoldConfig, payload: Mapping[str, Any], r
     issue = _object(payload.get("issue"), "issue")
     number = issue.get("number")
     return [number] if "pull_request" in issue and type(number) is int else []
-
-
-def _run_numbers(api: Any, config: HoldConfig, payload: Mapping[str, Any], repo: str) -> list[int]:
-    """The open pull requests of a completed held run: of its head branch and of its commit, as the guard finds them."""
-    run = _object(payload.get("workflow_run"), "workflow_run")
-    sha = run.get("head_sha")
-    if run.get("path") not in config.workflows or run.get("event") != "pull_request" or not isinstance(sha, str):
-        return []
-    head_repo = _object(run.get("head_repository") or {}, "run head repository").get("full_name")
-    branch = run.get("head_branch")
-    by_head = (
-        _open_pull_numbers_for_head(api, repo, head_repo, branch)
-        if isinstance(head_repo, str) and isinstance(branch, str)
-        else []
-    )
-    return sorted(set(by_head) | set(_open_pull_numbers_for_commit(api, repo, sha)))
 
 
 def _dispatch_numbers(api: Any, config: HoldConfig, payload: Mapping[str, Any], repo: str) -> list[int]:
@@ -361,7 +351,6 @@ def _schedule_numbers(api: Any, config: HoldConfig, payload: Mapping[str, Any], 
 
 _EVENTS: dict[str, Callable[[Any, HoldConfig, Mapping[str, Any], str], list[int]]] = {
     "issue_comment": _comment_numbers,
-    "workflow_run": _run_numbers,
     "workflow_dispatch": _dispatch_numbers,
     "schedule": _schedule_numbers,
 }
@@ -376,12 +365,17 @@ def event_numbers(api: Any, config: HoldConfig, *, event_name: str, payload: Map
 def release(
     api: Any, config: HoldConfig, *, event_name: str, payload: Mapping[str, Any], repo: str, dry_run: bool = False
 ) -> dict[str, Any]:
-    """Release every pull request the event names; one that fails does not stop the others."""
+    """Release every pull request the event names; one that fails does not stop the others, and a failure to find them
+    is an error of the result as well, never an exception (main turns errors into warnings)."""
     writes: list[str] = []
     errors: list[str] = []
     if not config.enabled:
         return {"ok": True, "writes": writes, "errors": errors, "reason": OFF}
-    for number in event_numbers(api, config, event_name=event_name, payload=payload, repo=repo):
+    try:
+        numbers = event_numbers(api, config, event_name=event_name, payload=payload, repo=repo)
+    except (HoldError, GuardError) as exc:
+        return {"ok": False, "writes": writes, "errors": [f"{event_name}: {exc}"]}
+    for number in numbers:
         try:
             writes.extend(release_pull(api, config, repo=repo, number=number, dry_run=dry_run))
         except (HoldError, GuardError) as exc:
@@ -432,8 +426,9 @@ def main(
     api_factory: Callable[[str], Any] | None = None,
     config: HoldConfig = CONFIG,
 ) -> int:
-    """`gate`: exit 0 lets the jobs start, 1 holds them. `release`: exit 0 also when one pull request failed to release
-    (a warning names it, and the next event or the schedule tries again), 1 only when the event itself is unreadable.
+    """`gate`: exit 0 lets the jobs start, 1 holds them. `release`: exit 0 also when a pull request failed to release or
+    the pull requests could not be found (a warning names it, and the next event or the schedule tries again), 1 only
+    when its own setup fails (no token, an event file that cannot be read).
 
     The release's runs carry the default branch's tip, the head of the release pull request, so a red run there would
     mark that pull request as failing wherever every check counts."""

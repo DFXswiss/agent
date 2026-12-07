@@ -573,26 +573,14 @@ def test_the_sweep_releases_at_most_sweep_pulls_and_reads_at_most_sweep_checks()
     assert sum("/comments" in call for call in oldest_only.calls) == hold.SWEEP_CHECKS
 
 
-def guard_lookup(github: GitHub) -> None:
-    github.set(f"/repos/{REPO}/pulls?state=open&head=o:feature&per_page=100", 200, [{"number": 7, "state": "open"}])
-    github.set(
-        f"/repos/{REPO}/commits/{HEAD}/pulls?per_page=100",
-        200,
-        [{"number": 12, "state": "open"}, {"number": 13, "state": "closed"}],
-    )
-
-
 @pytest.mark.parametrize(
     ("event_name", "payload", "numbers"),
     [
         ("issue_comment", {"issue": {"number": 7, "pull_request": {}}}, [7]),
         ("issue_comment", {"issue": {"number": 7}}, []),
         ("issue_comment", {"issue": {"number": "7", "pull_request": {}}}, []),
-        ("workflow_run", {"workflow_run": run(1, TEST) | {"head_branch": "feature"}}, [7, 12]),
-        ("workflow_run", {"workflow_run": run(1, TEST) | {"head_repository": None}}, [12]),
-        ("workflow_run", {"workflow_run": run(1, ".github/workflows/a38-pr-event.yml")}, []),
-        ("workflow_run", {"workflow_run": run(1, TEST) | {"event": "push"}}, []),
-        ("workflow_run", {"workflow_run": run(1, TEST) | {"head_sha": None}}, []),
+        # not a trigger of the release workflow (every run would leave a check run on the default branch's tip)
+        ("workflow_run", {"workflow_run": run(1, TEST) | {"head_branch": "feature"}}, []),
         ("workflow_dispatch", {"inputs": {"pr": "7"}}, [7]),
         ("workflow_dispatch", {"inputs": {"pr": "0"}}, []),
         ("workflow_dispatch", {"inputs": {"pr": "x"}}, []),
@@ -607,9 +595,23 @@ def test_each_release_event_names_the_pull_requests_it_may_release(
     event_name: str, payload: dict[str, Any], numbers: list[int]
 ) -> None:
     github = sweep_github([run(1, TEST)], [])
-    guard_lookup(github)
     found = hold.event_numbers(github.api(), hold.CONFIG, event_name=event_name, payload=payload, repo=REPO)
     assert found == numbers
+
+
+def test_a_failure_to_find_the_pull_requests_is_an_error_of_the_result_not_an_exception() -> None:
+    github = GitHub()
+    github.set(f"/repos/{REPO}/pulls?state=open&per_page=100", 502, {"message": "Bad Gateway"})
+    result = hold.release(github.api(), hold.CONFIG, event_name="schedule", payload={}, repo=REPO)
+    assert result == {"ok": False, "writes": [], "errors": ["schedule: GitHub API HTTP 502 while paginating"]}
+    bad = hold.release(github.api(), hold.CONFIG, event_name="issue_comment", payload={"issue": None}, repo=REPO)
+    assert bad == {"ok": False, "writes": [], "errors": ["issue_comment: issue is not an object"]}
+
+
+def test_a_pull_request_whose_comments_the_sweep_cannot_read_is_released_and_names_its_error() -> None:
+    github = sweep_github([run(1, TEST), run(2, TEST, sha=OLD)], [])
+    github.set(f"/repos/{REPO}/issues/8/comments?per_page=100", 403, {"message": "denied"})
+    assert hold.sweep_numbers(github.api(), hold.CONFIG, REPO) == [7, 8]
 
 
 def test_one_pull_request_that_fails_does_not_stop_the_others() -> None:
@@ -790,11 +792,12 @@ def test_every_held_workflow_runs_the_gate_from_the_default_branch_before_any_pu
         assert not {"pull_request_target", "issue_comment", "workflow_run"} & set(workflow(path)[True]), path
 
 
-def test_the_release_workflow_runs_on_each_held_completion_and_checks_out_only_the_default_branch() -> None:
+def test_the_release_workflow_starts_on_comments_and_its_schedule_and_checks_out_only_the_default_branch() -> None:
     release = workflow(hold.CONFIG.release_workflow)
-    names = {workflow(path)["name"] for path in hold.CONFIG.workflows}
-    assert set(release[True]["workflow_run"]["workflows"]) == names
-    assert set(release[True]) == {"issue_comment", "workflow_run", "schedule", "workflow_dispatch"}
+    # no workflow_run: every run, also a skipped one, leaves a check run on the head of the release pull request, and
+    # the completion of every suite run would add one
+    assert set(release[True]) == {"issue_comment", "schedule", "workflow_dispatch"}
+    assert release[True]["schedule"] == [{"cron": "7,37 * * * *"}]
     assert release["permissions"] == {"actions": "write", "contents": "read", "issues": "read", "pull-requests": "read"}
     (job,) = release["jobs"].values()
     # no concurrency group: a replaced pending run would end cancelled on the head of the release pull request
@@ -815,10 +818,6 @@ def test_the_release_workflow_runs_on_each_held_completion_and_checks_out_only_t
         ("issue_comment", {"issue": {"pull_request": {}}, "comment": {"body": review_body()}}, True),
         ("issue_comment", {"issue": {"pull_request": {}}, "comment": {"body": "LGTM"}}, False),
         ("issue_comment", {"issue": {}, "comment": {"body": review_body()}}, False),
-        ("workflow_run", {"workflow_run": {"event": "pull_request", "conclusion": "failure"}}, True),
-        ("workflow_run", {"workflow_run": {"event": "pull_request", "conclusion": "cancelled"}}, True),
-        ("workflow_run", {"workflow_run": {"event": "pull_request", "conclusion": "success"}}, False),
-        ("workflow_run", {"workflow_run": {"event": "push", "conclusion": "failure"}}, False),
         ("schedule", {}, True),
         ("workflow_dispatch", {}, True),
     ],
@@ -840,8 +839,6 @@ def test_the_release_job_starts_only_for_what_can_release(
     text = text.replace(
         "github.event.issue.pull_request", repr(bool(github_event.get("issue", {}).get("pull_request") is not None))
     )
-    for key in ("event", "conclusion"):
-        text = text.replace(f"github.event.workflow_run.{key}", repr(github_event.get("workflow_run", {}).get(key)))
     text = text.replace("&&", " and ").replace("||", " or ")
     assert re.fullmatch(r"[\sA-Za-z0-9_'=!():-]*", text), text
     assert eval(text, {"__builtins__": {}}, {}) is starts  # the alphabet above leaves only literals and operators
