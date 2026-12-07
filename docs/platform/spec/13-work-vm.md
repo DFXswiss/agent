@@ -4,6 +4,15 @@
 > uses the tools of section 3 with `target: "mac"`, the job protocol of section 5, the records of section 8 and the
 > billing of section 7; everything else is in that chapter.
 
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of
+> P7): the guests of the work, test and browser VMs get a boot key, and what this chapter lets the runner read or
+> seal - the parameters and results of `workvm.*`, `test.run` and `browser.*` (commands, output, typed text, files,
+> downloads, screenshots), the workspace mirror of `workvm_sync` with its manifest, and the logs of jobs and test
+> runs sealed under `k_log` with their signed manifest (§12.3) - is sealed between the session's guest and the
+> executing VM's guest, the logs by the central executor; the runner carries ciphertext and keeps the metadata it
+> needs to act on the VM. Until then this chapter describes today's state. The content of `mac.*` on a dedicated Mac
+> is not part of P7 (ADR-538 §4a).
+
 Decision of the client of 2026-11-23 (ADR-059). A session requests its own isolated Ubuntu VM through a platform
 operation and may do anything inside it; the VM is tight towards everything but the internet and holds no
 credential. This section is binding for the runner (`agent`), the guest, the work image, the contracts and the hub

@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-12-03; rule E-62 of the owner). Supersedes in part ADR-007, ADR-010, ADR-011, ADR-015, ADR-072 §8,
 ADR-051, ADR-052, ADR-053, ADR-065, ADR-070, ADR-077, ADR-079 (c), ADR-074, ADR-075, ADR-078 (§7 and the holder of identity records), ADR-081 §7, ADR-084, ADR-352, ADR-386 §3, ADR-497, ADR-504 §6, ADR-090 §2 and §4, ADR-092, ADR-099,
-ADR-098 (`subscription_login`, §3, §4 and §7), ADR-085 §4, ADR-390, ADR-552, ADR-655 §3, ADR-100, ADR-106, ADR-110 §1, ADR-320 §4, ADR-325 §6a, ADR-344, ADR-387, ADR-370, ADR-418, ADR-478, ADR-650 §2, ADR-681, ADR-691, ADR-465 (the `login` part of the platform profile), ADR-470 §2 and §3 (who holds the platform key) and ADR-471 (who
+ADR-098 (`subscription_login`, §3, §4 and §7), ADR-080 §3, ADR-085 §4, ADR-089 §2, ADR-097, ADR-351 §5, ADR-390, ADR-552, ADR-655 §3, ADR-100, ADR-106, ADR-110 §1, ADR-320 §4, ADR-325 §6a, ADR-344, ADR-387, ADR-370, ADR-418, ADR-478, ADR-650 §2, ADR-681, ADR-691, ADR-465 (the `login` part of the platform profile), ADR-470 §2 and §3 (who holds the platform key) and ADR-471 (who
 receives the organization keys); section 10 lists each part.
 
 - [KONZEPT](../KONZEPT.md): [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
@@ -609,7 +609,7 @@ path is removed only after every running session moved over by itself.
   session's guest and the executing VM's guest once those VMs have a boot key; the `browser.action` record, built by
   the browser VM's guest and written as an event by the party that writes the session's events (with (a) the central
   executor, with (b) the guest with its per-boot signing key); and the text of the task operations, on the same
-  path as the session's events, with the quote check of `task.mode` (ADR-098 §3) at the party that checks the
+  path as the session's events, with the quote check of `task.mode` (ADR-098 §3) and of `rules.set` (ADR-478) at the party that checks the
   prompt's author signature (with (a) the central executor; with (b) this decision names that party as well). The checks the runner makes on the sealed
   content today (ADR-390, ADR-552, ADR-655) move into the session's guest (section 4a). Until then the runner reads them, the same residual of section 8. The content of
   `mac.*` on a dedicated Mac is not placed by this decision: it is the named residual of section 4a with a step of
@@ -696,6 +696,13 @@ path is removed only after every running session moved over by itself.
 - [ADR-085](085-browser-as-platform-operation.md) §4: with the last steps of P7 the browser VM's guest builds the
   `browser.action` record and masks the text of a password field, and the party D-538-3 names for the session's
   events writes the event; its author is no longer the runner device (section 4a).
+- [ADR-089](089-sessions-read-like-their-human.md) §2, [ADR-097](097-process-analysis.md): with the last steps of P7
+  the central executor evaluates and answers the platform read tools of a session on a platform device and seals
+  the answer under the session key; the read scope stays as decided (section 4a).
+- [ADR-080](080-test-runs-as-operations.md) §3: the central executor seals the logs of test runs, and the parameters
+  and results of `test.run` are sealed between the guests, with the last steps of P7 (section 4a, D-538-3).
+- [ADR-351](351-agreements-with-people-on-the-platform.md) §5: the text of `person.request` is sealed by the guest,
+  and the party D-538-3 names writes the `task.meta` event, with the last steps of P7 (section 4a).
 - [ADR-390](390-work-vm-size-from-the-script.md), [ADR-552](552-tests-of-public-repositories-run-on-github-actions.md),
   [ADR-655](655-full-suite-after-review-1.md) §3: with the last steps of P7 the session's guest reads the size
   declaration and makes the refusals and the hold, and hands the runner the outcome; the runner no longer reads the
