@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-12-03; rule E-62 of the owner). Supersedes in part ADR-007, ADR-010, ADR-011, ADR-015, ADR-072 §8,
 ADR-051, ADR-052, ADR-053, ADR-065, ADR-070, ADR-077, ADR-079 (c), ADR-074, ADR-075, ADR-078 (§7 and the holder of identity records), ADR-081 §7, ADR-084, ADR-352, ADR-386 §3, ADR-497, ADR-504 §6, ADR-090 §2 and §4, ADR-092, ADR-099,
-ADR-098 (`subscription_login`, §3, §4 and §7), ADR-080 §3, ADR-085 §4, ADR-088, ADR-089 (§2, §5 and the consequences), ADR-097, ADR-351 (§5 and the consequences), ADR-390, ADR-552, ADR-655 §3, ADR-100, ADR-106, ADR-110 §1, ADR-320 §4, ADR-325 §6a, ADR-344, ADR-387, ADR-370, ADR-418, ADR-478, ADR-650 §2, ADR-681, ADR-691, ADR-465 (the `login` part of the platform profile), ADR-470 §2 and §3 (who holds the platform key) and ADR-471 (who
+ADR-098 (`subscription_login`, §3, §4 and §7), ADR-038 (the initial prompt, the final text and the forwarded reads), ADR-080 §3, ADR-085 §4, ADR-088, ADR-089 (§2, §5 and the consequences), ADR-097, ADR-351 (§5 and the consequences), ADR-390, ADR-552, ADR-655 §3, ADR-100, ADR-106, ADR-110 §1, ADR-320 §4, ADR-325 §6a, ADR-344, ADR-387, ADR-370, ADR-418, ADR-478, ADR-650 §2, ADR-681, ADR-691, ADR-465 (the `login` part of the platform profile), ADR-470 §2 and §3 (who holds the platform key) and ADR-471 (who
 receives the organization keys); section 10 lists each part.
 
 - [KONZEPT](../KONZEPT.md): [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
@@ -705,9 +705,11 @@ path is removed only after every running session moved over by itself.
   platform read tools of a session on a platform device and seals the answer under the session key, so what a
   session read is plaintext in its guest and not on the runner device; the read scope stays as decided, with the
   condition that the session's device is assigned to the workgroup (section 4a).
-- [ADR-088](088-full-subagents-and-limits-as-settings.md): the prompt of a child, each further instruction and the
+- [ADR-038](038-runner-subagent-control.md) (the initial prompt, the final text and the forwarded reads),
+  [ADR-088](088-full-subagents-and-limits-as-settings.md): the prompt of a child, each further instruction and the
   child's answer are sealed between the parent's guest and the child's guest with the last steps of P7; the runner
-  starts, resumes and ends the child (section 4a).
+  starts, resumes and ends the child and no longer builds the prompt or reads the final text, and the central
+  executor answers the forwarded reads (section 4a).
 - [ADR-080](080-test-runs-as-operations.md) §3: the central executor seals the logs of test runs, and the parameters
   and results of `test.run` are sealed between the guests, with the last steps of P7 (section 4a, D-538-3).
 - [ADR-351](351-agreements-with-people-on-the-platform.md) (§5 and the consequences): the text of `person.request` is sealed by the guest,
