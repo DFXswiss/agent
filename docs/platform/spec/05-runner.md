@@ -2280,7 +2280,8 @@ change of 2026-12-04). The session must run on this device with its pane (`agent
 `working`, `idle`) in a VM whose golden has the guest change `ADR-544`; a suspended session is woken first without a
 prompt - a main session by the prompt delivery (`prompts.deliver.Deliverer.wake_session`), a subagent by the subagent
 controller with its limits and harness line (`subagents.turns.Turns.wake_child`; a wake to be tried again before its
-request went to the guest puts the child back to `suspended`), its `resuming` transition with the reason `terminal_wake`, kept as the row's
+request went to the guest puts the child back to `suspended` when that wake moved it out of `suspended`, never a child
+that was `resuming` already), its `resuming` transition with the reason `terminal_wake`, kept as the row's
 `resume_reason` - and its pane awaited (180 s): once its guest reports the
 resumed agent ready (`prompt_delivering`, no transition from `resuming`) the journal makes it `idle`
 (`sessions/journal.py`), also when the window closed meanwhile; else `failed no_terminal`. The VM's host key (`agent-guest-attach.sh hostkey` over `limactl shell`; `failed

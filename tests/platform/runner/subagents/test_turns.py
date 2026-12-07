@@ -543,8 +543,9 @@ def test_a_wake_that_must_be_tried_again_leaves_the_child_suspended(rig: Rig, mo
     """A wake that must be tried again (`RETRY`) before its request went to the guest (`Resumer.unsent`) puts the child
     back to `suspended`: only a window drives a wake, so a child left `resuming` after the window closed would wait for
     the hub's watchdog to end it. A `RETRY` after the request went out keeps `resuming` - the guest may have taken it
-    and started the agent with only its answer lost, and its ready report makes the child `idle`. The next window
-    wakes it as any suspended child; a `RETRY` that left the row in another state changes nothing."""
+    and started the agent with only its answer lost, and its ready report makes the child `idle`; so does an unsent
+    `RETRY` of a child that was `resuming` already. The next window wakes it as any suspended child; a `RETRY` that
+    left the row in another state changes nothing."""
 
     async def body(env: Any) -> None:
         found = await setup(env)
@@ -571,6 +572,16 @@ def test_a_wake_that_must_be_tried_again_leaves_the_child_suspended(rig: Rig, mo
         assert child not in turns_of.resumer.unsent
         stored = await found.stored(child)
         assert (stored.state, stored.resume_reason) == ("resuming", TERMINAL_WAKE)
+        # the next window's wake reaches no guest at all: the row was `resuming` before it, so the earlier request
+        # may still start the agent - the child is not put back to `suspended` under a running agent
+        found.guest.fail["health"] = GuestUnreachable("x")
+        transitions = await found.ops.kit.transitions(child)
+        assert await turns_of.wake_child(child) == RETRY
+        assert child in turns_of.resumer.unsent
+        stored = await found.stored(child)
+        assert (stored.state, stored.resume_reason) == ("resuming", TERMINAL_WAKE)
+        assert await found.ops.kit.transitions(child) == transitions
+        del found.guest.fail["health"]
         del found.guest.fail["create_session"]
         await found.state(child, "agent_starting")
         await found.state(child, "prompt_delivering")
