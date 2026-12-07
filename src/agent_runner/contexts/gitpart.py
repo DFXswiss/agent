@@ -10,6 +10,12 @@ path) `reduce` writes the archive again without
   tools builds again: `node_modules`, `.venv`, `__pycache__`, ...) with everything below it - only when git tracks no
   file below it.
 
+Whatever the bases, `reduce` also leaves out the workspace directory `BUNDLES` (`bundles/`, everything below it): the
+Git bundles of `github.bundle` (`agent_runner.github.bundle`), each a pack of a repository's whole history that GitHub
+holds and the operation fetches again on request. Before the addendum of 2026-12-07 to ADR-111 every checkpoint of a
+session that fetched one carried it whole (tens to hundreds of MB, already compressed), also a session without any
+base, whose archive was not reduced at all. A restored session requests `github.bundle` again for the head it needs.
+
 Everything else stays, also what a `.gitignore` ignores (`.env`, notes, build output a session made on purpose): git
 does not hold it. `git.json` is the archive's second member: `{"v": 1, "repos": [{"dir", "repo", "commit", "branch",
 "files", "deleted", "dropped"}]}` - the reference (repository, branch, commit), the commit's `{path: blob}`, the paths
@@ -63,6 +69,8 @@ REBUILDABLE = frozenset(
     {"node_modules", ".venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox", ".nox"}
 )
 """Directory names whose content installing or running the tools builds again (left out unless git tracks below)."""
+BUNDLES = f"{WORK}/bundles"
+"""The archive path of the workspace's Git bundles (module docstring): never stored in a checkpoint."""
 LOCK = ".lock"
 PIECE = 1024 * 1024
 NONCE = 12
@@ -255,12 +263,15 @@ class Reduction:
     rebuildable_files: int = 0
     rebuildable_bytes: int = 0
     repos: int = 0
+    bundle_files: int = 0
+    bundle_bytes: int = 0
 
     def line(self) -> str:
         return (
             f"workspace_bytes={self.workspace_bytes} stored_bytes={self.stored_bytes} git_files={self.git_files}"
             f" git_bytes={self.git_bytes} rebuildable_files={self.rebuildable_files}"
             f" rebuildable_bytes={self.rebuildable_bytes} repos={self.repos}"
+            f" bundle_files={self.bundle_files} bundle_bytes={self.bundle_bytes}"
         )
 
 
@@ -301,6 +312,12 @@ def _scan(
     if entry.path.startswith(f"{WORK}/") and entry.kind == "file":
         counts.workspace_files += 1
         counts.workspace_bytes += entry.size
+    if entry.path == BUNDLES or entry.path.startswith(f"{BUNDLES}/"):
+        plan.drop.add(entry.path)
+        if entry.kind == "file":
+            counts.bundle_files += 1
+            counts.bundle_bytes += entry.size
+        return
     owned = _owner(entry.path, bases)
     if owned is None:
         for directory, scan in scans.items():
