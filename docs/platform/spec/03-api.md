@@ -346,7 +346,9 @@ while waiting and their category for the situation view:
 `capacity_exhausted`, `placement_full` (the chosen device or VM is full) and `wg_vm_limit` (no longer given; kept for
 tasks stored with it) →
 `waiting_for_capacity`; `device_offline`, `placement_offline` (the chosen device is offline), `keys_pending` (the
-devices with room are assigned only through the organization and lack the wrap of the workgroup's current key),
+devices with room are assigned only through the organization and lack the wrap of the workgroup's current key; target
+of ADR-538 §4a, step P7: a runner device of the platform is judged by the sealed-session feature its release
+announces, not by holding the workgroup key),
 `no_device` (no active device assigned) and `platform_access_required` (no device assigned, the org has no device of
 its own and no platform access) → `waiting_for_device`; `credit_exhausted` (KOR-31: the org's credit is used up and
 only platform devices could take it) → `waiting_for_credit`. A new VM (level 3) also needs, when the device reports

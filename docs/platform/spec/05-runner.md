@@ -394,7 +394,10 @@ an organization it already acts in; a refusal (`seq_conflict`, `peer_outdated`, 
 is logged (`runner.platform_join refused org=… code=…`) and the item skipped. The hub's `log` hint of each join starts
 the next run, which fetches and verifies the organization's log; the devices and clients that hold its keys wrap them
 for this device by their catch-up (§2.5), and the scheduler places nothing of a workgroup there before its key is
-there (`keys_pending`).
+there (`keys_pending`). Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule
+[E-58](../KONZEPT.md#e-58), step P7): a runner device of the platform no longer receives organization and workgroup
+keys; the scheduler judges it by the sealed-session feature its release announces instead, and the guest's boot key is
+a precondition for delivering a session, not for placing it.
 
 ### 2.5b Platform key **(new, ADR-470)**
 
@@ -1381,8 +1384,9 @@ Each transition carries the device timestamp; the hub stores its receive time.
 ### 6.2 Prompt delivery (follow-up)
 
 > Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-58](../KONZEPT.md#e-58), step P7): the
-> runner of the platform no longer decrypts a prompt; it carries the prompt sealed between the reader and the guest's
-> session key. The steps below describe the state built today.
+> runner of the platform no longer decrypts a prompt; it carries the prompt sealed to the guest's session key by the
+> party open decision D-538-3 names (recommendation: the central executor, which checks the author's signature
+> first). The steps below describe the state built today.
 
 1. Verify the prompt event; decrypt; `POST /v1/sessions/{id}/prompts` (hash registered first).
 2. Control: empty the input box by reading it – capture the pane and send `C-e C-u` ×3 per round, at most 20

@@ -138,6 +138,11 @@ sentence names devices of an organization itself, that sentence holds.
   needs from the workgroup's content with the workgroup key it holds and seals it under the session key; the guest
   never receives an organization or workgroup key. The runner keeps no scope key of an organization or workgroup; it
   forwards opaque items and their metadata (sizes, IDs, sequence numbers, times) and can neither read nor use them.
+- **The path between the persons' clients and the session key** is open decision D-538-3 (section 9), and P7 starts
+  with it: who seals and signs the session's events under the workgroup key for the readers (today the runner, as the
+  executing device, E3/E5 of 04-crypto.md §6.4), who checks a prompt's author signature (B2) before it is sealed to
+  the session key, and where the dedupe key `dk_e` (04-crypto.md §2) is derived after P7. Until that decision the
+  runner keeps doing these as today (open deviation in part D).
 - **Boundary B4** ([00-overview.md](../spec/00-overview.md) §3, [PLATFORM-DESIGN.md](../PLATFORM-DESIGN.md)): until
   P7 the guest holds no scope key and gets the plaintext of its own workgroup from the runner. With P7 it holds, in
   memory and for the current boot only, the session keys of its own sessions; B4 changes accordingly and gets a note
@@ -146,8 +151,9 @@ sentence names devices of an organization itself, that sentence holds.
   section 5 extends to the scopes `org` and `wg`: among platform devices only the central executors are W2 recipients
   of them, wrappers apply it, recipients re-check it, and the hub refuses such wraps for other platform devices under
   W3 and deletes those it holds. The scheduler's `keys_pending` (ADR-075 §3, ADR-471 §2) judges a runner device of
-  the platform by its session-key path (a VM whose guest reported a boot key) instead of by holding the workgroup key,
-  so sessions keep being placed on runner devices. The client of an admin of each organization with platform access
+  the platform by the feature its P7 release announces (sealed session content, as `log.platform_join` is announced
+  today) instead of by holding the workgroup key, so a device without a running VM of the workgroup can still be
+  chosen and boot its first VM; the guest's boot key is a precondition for delivering a session, not for placing it. The client of an admin of each organization with platform access
   rotates every organization and workgroup key of that organization once (04-crypto.md §5.10), deciding it from the
   root-signed central certificates and the verified logs, not from a list of the hub; so no epoch a runner device
   copied protects anything sealed after P7. Residual: content sealed before that rotation under an epoch a runner
@@ -370,6 +376,14 @@ path is removed only after every running session moved over by itself.
   rule. Recommendation: (b) for both, because the purpose of an organization device is that the content and the
   credentials stay with the customer; it keeps E-58 (no runner device holds a credential) without handing the
   customer's keys to DFX.
+- **D-538-3** Sealed session content (P7, section 4a): (a) the central executor is the session's executing principal
+  towards the readers - it checks each prompt's author signature (B2) before it seals the prompt to the session key,
+  seals and signs the session's events under the workgroup key (E3/E5 of 04-crypto.md §6.4 extended to central
+  executors) and derives `dk_e` from the workgroup key it holds; all session content then passes the central executor;
+  or (b) the session key is wrapped for the readers of the workgroup (a wrap event under the workgroup key), the guest
+  signs the session's events with a per-boot signing key certified by the central executor, and the dedupe tags are
+  made by the central executor. Recommendation: (a), because it needs no new key in the guest beyond the session key
+  and keeps every reader's verification rules as they are apart from one new author kind.
 - **D-538-2** Where the central executor runs: (a) a process under its own account on the hub host, (b) a service VM
   on the hub host, or (c) a host of its own that the platform operates (neither the hub host nor a runner device).
   Recommendation: (c), because with (a) or (b) a compromised hub host would reach every credential and every
@@ -429,8 +443,9 @@ path is removed only after every running session moved over by itself.
   (the credentials leave the runner devices with P6, the readable session content with P7);
   [05-runner.md](../spec/05-runner.md) §1.3, §2.5b, §2.6, §6, §10, §11, §12 and §16 describe today's state until their
   packages change them.
-- Model traffic of every platform session passes the central executor's host: its bandwidth and availability become a
-  limit of the platform (more than one central executor, section 1).
+- Model traffic of every platform session passes the central executor's host, from P4 the workspace transfers and,
+  with option (a) of D-538-3, from P7 all session content (prompts, events, checkpoints): its bandwidth and
+  availability become a limit of the platform (more than one central executor, section 1).
 - New platform devices need neither Claude Code nor Chromium once P6 is done; until then the existing install steps
   stay for the devices that still run the old path. Devices of an organization keep their install steps until
   D-538-1.

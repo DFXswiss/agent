@@ -60,6 +60,12 @@ their vectors: [key model](../key-model.md)** (§11).
 | Dedupe key `dk_e` | 32 B | HKDF from `WK_e` | runner | never; tags only |
 | Runner storage key | 32 B | HKDF from device seed | runner memory | never |
 
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §3 and §4a (rule [E-58](../KONZEPT.md#e-58)): two keys
+> are added - the guest's **boot key** (X25519, created in the guest's memory per boot, its public half reported to the
+> runner; step P3) and a **session key** per session (created by the central executor, sealed to the boot key; step
+> P7). Where `dk_e` is derived after P7, and who seals and signs the session's events for the readers, is open
+> decision D-538-3 (recommendation: the central executor). The table describes the state built today.
+
 ## 3. Derivations and labels
 
 | Name | Definition |
