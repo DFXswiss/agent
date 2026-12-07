@@ -286,7 +286,8 @@
         "device_failed",
         "repo_read_only",
         "mode_not_instructed",
-        "mode_needs"
+        "mode_needs",
+        "device_short"
       ],
       "description": "enums/operation-error-codes.json"
     },
@@ -316,9 +317,119 @@
         "stalled",
         "local_unreachable",
         "local_session_removed",
+        "device_short",
         "skills_unavailable"
       ],
       "description": "enums/session-failure-reasons.json"
+    },
+    "move_reason": {
+      "type": "string",
+      "enum": [
+        "device_short"
+      ],
+      "description": "why the hub moves a task off its device while that device works (ADR-631 section 1): device_short - the device is over its bound and a work VM start of it waits, while another device has room. The reasons of the release request and of the audit row task.moved; each is also a session failure reason, with which the device ends a released session stopping and stopped (as device_failed for a failed device)"
+    },
+    "release_request": {
+      "description": "the hub's request to release a main session for a move (ADR-631 sections 3 and 6): reason, within_s - the seconds after the device read the request within which it may still answer releasing or cutting (the hub's RELEASE_TIMEOUT), cut - the session's turn waits for a work VM start and may be cut and repeated on the target (section 6) instead of a release between turns; prompt_event_id - with cut only and required there: the queue prompt the hub will deliver again (its redeliver_event_id), which must have started the running turn; requested_at - required: the hub's time of the request and its identity; the hub keeps it while the request stands and sets a new one for every new request (after busy, after its RELEASE_TIMEOUT, after the session's next start), and the device answers each requested_at of a session once (session_release) and a new one again, so a re-ask after busy or a timeout is answered",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/move_reason"
+            },
+            "within_s": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3600
+            },
+            "cut": {
+              "type": "boolean",
+              "const": false
+            },
+            "requested_at": {
+              "$ref": "#/$defs/time"
+            }
+          },
+          "required": [
+            "reason",
+            "within_s",
+            "cut",
+            "requested_at"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/move_reason"
+            },
+            "within_s": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3600
+            },
+            "cut": {
+              "type": "boolean",
+              "const": true
+            },
+            "prompt_event_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "requested_at": {
+              "$ref": "#/$defs/time"
+            }
+          },
+          "required": [
+            "reason",
+            "within_s",
+            "cut",
+            "prompt_event_id",
+            "requested_at"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "handed_run": {
+      "type": "object",
+      "description": "a test.run the hub handed from the session's device to another device with room (ADR-631 section 8): the operation, its session, task and workgroup, the object that holds the encrypted copy of the workspace the run uses, decided_at - the hub time of the operation's acceptance (the hub expires it 30 minutes later while it has not started; absent from a hub before this field), and cancel - the run must end: task_closed (its task closed) or session_ended (the session it runs for ended); absent: it may run",
+      "properties": {
+        "operation_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "session_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "task_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "wg_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "object_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "decided_at": {
+          "$ref": "#/$defs/time"
+        },
+        "cancel": {
+          "type": "string",
+          "enum": [
+            "task_closed",
+            "session_ended"
+          ]
+        }
+      },
+      "required": [
+        "operation_id",
+        "session_id",
+        "task_id",
+        "wg_id",
+        "object_id"
+      ],
+      "additionalProperties": false
     },
     "prf_input": {
       "type": "string",
@@ -618,7 +729,8 @@
         "mailbox",
         "dfx_debug",
         "personal_rules",
-        "kas"
+        "kas",
+        "cloudflare_pages"
       ]
     },
     "request_kind": {
@@ -861,9 +973,10 @@
                 "not_platform",
                 "not_running",
                 "not_requested",
-                "orchestrator"
+                "orchestrator",
+                "device_short"
               ],
-              "description": "orchestrator_unavailable: why the session cannot become the main orchestrator (ADR-082 section 9.6, 11-agent-access.md section 11; `analysis`: a session of an analysis task, ADR-097 section 2); forbidden with `analysis`: the profile of an analysis task is only narrowed (ADR-097 section 2); forbidden with `orchestrator`: the profile of the hosted orchestrator's task never changes (ADR-320 section 3)"
+              "description": "orchestrator_unavailable: why the session cannot become the main orchestrator (ADR-082 section 9.6, 11-agent-access.md section 11; `analysis`: a session of an analysis task, ADR-097 section 2); forbidden with `analysis`: the profile of an analysis task is only narrowed (ADR-097 section 2); forbidden with `orchestrator`: the profile of the hosted orchestrator's task never changes (ADR-320 section 3); unavailable with `device_short`: the registration of an operation while its task moves to a device with room (ADR-631 section 3 step 1), retried after Retry-After"
             }
           },
           "additionalProperties": false
@@ -3765,7 +3878,7 @@
     },
     "log_agent_member": {
       "type": "object",
-      "description": "optional agent member of genesis and accept (ADR-082): the entry also adds the user's agent and is signed by the agent's key; cert is the user's signature over P||'agent-cert\\0'||canonical({agent, gen, pub, user, v: 1})",
+      "description": "optional agent member of genesis and accept (ADR-082): the entry also adds the user's agent and is signed by the agent's key; cert is the user's signature over P||'agent-cert\\0'||canonical({agent, gen, pub, user, v}); alongside (ADR-432, only true): the agent joins the user's other agents instead of replacing them; a certificate with v: 2 is valid only with alongside, one with v: 1 in both forms; the agent member (written by the agent itself) needs a gen above that of every agent of the user in the log",
       "properties": {
         "id": {
           "$ref": "#/$defs/uuid"
@@ -3778,6 +3891,10 @@
         },
         "cert": {
           "$ref": "#/$defs/b64u_64"
+        },
+        "alongside": {
+          "type": "boolean",
+          "const": true
         }
       },
       "required": [
@@ -3790,7 +3907,7 @@
     },
     "log_body_agent_add": {
       "type": "object",
-      "description": "body of a agent_add entry (ADR-082): by is the user or the agent itself (subject); cert as in log_agent_member",
+      "description": "body of a agent_add entry (ADR-082): by is the user or the agent itself (subject); cert and alongside (ADR-432) as in log_agent_member",
       "properties": {
         "org": {
           "$ref": "#/$defs/uuid"
@@ -3837,6 +3954,10 @@
         },
         "cert": {
           "$ref": "#/$defs/b64u_64"
+        },
+        "alongside": {
+          "type": "boolean",
+          "const": true
         }
       },
       "required": [
@@ -4353,6 +4474,351 @@
         "size_exceeded",
         "guest_outdated"
       ]
+    },
+    "ci_cancel_reason": {
+      "type": "string",
+      "enum": [
+        "superseded",
+        "closed",
+        "stopped"
+      ],
+      "description": "why the CI controller cancels a check (spec 16 section 18.1): superseded by a newer head, the pull request closed, the controller stopped"
+    },
+    "ci_handover": {
+      "type": "object",
+      "description": "a CI check another device handed to this device (ci.handover, ADR-631 section 8): the owner's session, task, workgroup and organization, the workspace object with the controller's head archive and the check, the state (booked: not started, running) and the controller's cancel once the source asked for it",
+      "properties": {
+        "handover_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "session_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "task_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "wg_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "org_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "object_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "booked",
+            "running"
+          ]
+        },
+        "cancel": {
+          "$ref": "#/$defs/ci_cancel_reason"
+        }
+      },
+      "required": [
+        "handover_id",
+        "session_id",
+        "task_id",
+        "wg_id",
+        "org_id",
+        "object_id",
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    "ci_check_result": {
+      "type": "object",
+      "description": "the final answer of a handed CI check, as the controller's result of a local check (agent_runner.ci.area): state, exit code, times, the test counts, the log of the owner's task, the reason and the work VM",
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "passed",
+            "failed",
+            "timed_out",
+            "cancelled",
+            "error"
+          ]
+        },
+        "exit_code": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "duration_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ready_ms": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "summary": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "passed": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "failed": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "skipped": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "errors": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "passed",
+                "failed",
+                "skipped",
+                "errors"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "log": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "object_id": {
+                  "$ref": "#/$defs/uuid"
+                },
+                "bytes": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "stored_bytes": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "truncated": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "object_id",
+                "bytes",
+                "stored_bytes",
+                "truncated"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-z][a-z_]{0,63}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "workvm_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^wvm-[0-9a-f]{8}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "state",
+        "exit_code",
+        "duration_ms",
+        "ready_ms",
+        "summary",
+        "log",
+        "reason",
+        "workvm_id"
+      ],
+      "additionalProperties": false
+    },
+    "ci_handover_out": {
+      "type": "object",
+      "description": "a CI check this device handed to another device (ci.handover, ADR-631 section 8), for the controller's result: the target, the state (booked, running, ended with the result, gone - the target lost it in a restart, or before a start cannot read its copy now (restore_failed, context_unavailable), so the source answers the controller not_found) and the result once ended; started_at: the hub time the target reported running (absent: it never started there, so the source may run a check that is gone itself)",
+      "properties": {
+        "handover_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "target_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "booked",
+            "running",
+            "ended",
+            "gone"
+          ]
+        },
+        "result": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ci_check_result"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "started_at": {
+          "$ref": "#/$defs/time"
+        }
+      },
+      "required": [
+        "handover_id",
+        "target_id",
+        "state",
+        "result"
+      ],
+      "additionalProperties": false
+    },
+    "child_prompt": {
+      "type": "object",
+      "description": "an instruction of a child whose parent runs on another device, listed to the child's device until it answers its acceptance (ADR-631 section 7): operation_id - the parent's subagent.request (the first instruction, handed over with the start) or subagent.instruct; params_event_id - its operation.params event, sealed by the parent's device, which the child's device reads from its inbox; triggered_by - the acting user of the operation, whom the child's sender line names (null: the task owner). The hub lists it only after it checked that the parent's current device wrote it and that the session is the writer's child",
+      "properties": {
+        "operation_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "params_event_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "triggered_by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "operation_id",
+        "params_event_id",
+        "triggered_by"
+      ],
+      "additionalProperties": false
+    },
+    "child_prompt_step": {
+      "type": "string",
+      "enum": [
+        "routed",
+        "accepted",
+        "refused"
+      ],
+      "description": "the step of the outbox item child_prompt (ADR-631 section 7): routed - the parent's device asks the hub to route its subagent.instruct or subagent.stop to the child on another device; accepted - the child's device handed the instruction over (or started the child with its subagent.request); refused - the child's device cannot hand the instruction over for good (code: why); the parent's device fails the operation with that code"
+    },
+    "handed_run_out": {
+      "type": "object",
+      "description": "a test.run this device handed to another device that ended (ADR-631 section 8), listed for an hour after its end: the hub's final state, its error code and the operation.result event the target named; the device ends a run the hub ended itself and takes only the attested result",
+      "properties": {
+        "operation_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "succeeded",
+            "failed",
+            "expired"
+          ]
+        },
+        "error_code": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/operation_error_code"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "result_event_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "operation_id",
+        "state",
+        "error_code",
+        "result_event_id"
+      ],
+      "additionalProperties": false
     }
   }
 }

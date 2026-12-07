@@ -232,9 +232,11 @@ def test_an_agent_reaches_a_person_and_gets_the_answer(real: RealHub) -> None:
     # written by Bob's agent (its own identity signs, ADR-082): not Ada's own message
     assert [(item["text"], item["mine"]) for item in answered["replies"]] == [("Thursday, please.", False)]
     notes = run_ok(ada.tool, "notifications", "list")["notifications"]
-    assert [(row["task_id"], row["ref"]) for row in notes if row["kind"] == "task.reply"] == [
-        (task, answered["next_after"])
+    # the row names the whiteboard entry in the hub's detail (the tool prints no raw reference, rule E-58)
+    assert [(row["task_id"], row["detail"]) for row in notes if row["kind"] == "task.reply"] == [
+        (task, {"completed": False, "entry": answered["next_after"]})
     ]
+    assert all("ref" not in row for row in notes)
     # a follow-up question of the agent is its own message: no answer yet
     run_ok(ada.tool, "whiteboard", "add", "--org", org, "--task", task, "--text", "Morning or afternoon?")
     own = run_ok(ada.tool, "task", "replies", "--task", task, "--after", str(answered["next_after"]))

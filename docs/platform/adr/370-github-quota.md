@@ -134,6 +134,10 @@ account with the person as co-author):
 > the permissions of each operation, and every client of the record keeps the rate gate of its installation
 > (`installation:<id>`, section 3). A private organization keeps the person's own account (ADR-113 section 1). The
 > part "each person's own account" stays as written.
+>
+> **Amended by [ADR-628](628-github-identity-of-the-task-owner.md) (2026-12-04):** "each person's own account" means
+> the task owner's own account for the owner's tasks; another person who gives an instruction in that task never acts
+> with their own account there.
 
 ## Consequences
 

@@ -1,7 +1,8 @@
 // One linked pull request (KOR-48, ADR-084; the workgroup's "Pull requests" view and the task's panel): the pull
 // request (`owner/name#n` and its title, or "details unavailable" for a link whose body is missing or does not open),
 // which GitHub account opened it ("Opened by <login>": the person's own account or a company account, ADR-113),
-// its state (open, draft, merged, closed) and for an open one the conflict state ("Conflict", "Being checked" – never
+// its state (open, draft, merged, closed - for a link the hub knows as merged or closed its outcome, without a device
+// read, contracts/changes/PR-LINKS.md) and for an open one the conflict state ("Conflict", "Being checked" – never
 // "No conflict" before GitHub computed it – or "No conflict"), the link to GitHub (https only), the task it is linked
 // to, "Conflicts fixed, branch updated" with the merge commit, the migration check (HOT-54, ADR-504: "Not mergeable"
 // with what to rename, the new migrations, late IDs, other pull requests taking the same number or ID), the task's
@@ -25,7 +26,7 @@ import { linkErrorCode, unlinkPull } from '../../core/pulls/links';
 import { checkPulls } from '../../core/pulls/status';
 import { type Verdict, verdictApplies } from '../../core/pulls/verdict';
 import type { MigrationCheck } from '../../core/pulls/checks';
-import { canFix, isMigrationId, migrationNumber } from '../../core/pulls/view';
+import { canFix, endedOf, isMigrationId, migrationNumber, stateOf } from '../../core/pulls/view';
 import type { PullLink } from '../../core/pulls/state';
 import { sendErrorCode } from '../../core/tasks/send';
 import { useI18n } from '../i18n';
@@ -177,7 +178,7 @@ export function PullRow({
   const { t, error } = useI18n();
   const reason = useReason();
   const { pull, wg, taskId: task } = link;
-  const { display, fixed, verdict, head } = usePull({ org, wg, task }, pull);
+  const { display, fixed, verdict, head } = usePull({ org, wg, task }, pull, endedOf(link));
   const [action, setAction] = useState<Action>({ kind: 'idle' });
   const busy = action.kind === 'busy';
   // offered only for a link whose pull request is known ("Check again", Connect GitHub after a failed read)
@@ -191,8 +192,9 @@ export function PullRow({
       setAction({ kind: 'error', code: code(failure) });
     }
   };
-  const state = display.kind === 'found' ? display.state : display.kind;
+  const state = stateOf(display);
   const conflict = display.kind === 'found' ? display.conflict : null;
+  const url = display.kind === 'found' || display.kind === 'ended' ? display.url : null;
   return (
     <div
       className="flex min-w-0 flex-col gap-2 border-b border-gray-100 px-2 py-3"
@@ -228,6 +230,7 @@ export function PullRow({
             className={`rounded px-2 ${STATE_BADGE[state] ?? 'bg-gray-100 text-gray-800'}`}
             data-testid="pulls.state"
             data-state={state}
+            data-at={display.kind === 'ended' ? display.at : undefined}
           >
             {display.kind === 'failed'
               ? t('pulls.state.failed', { reason: reason(display.code) })
@@ -247,10 +250,10 @@ export function PullRow({
               {t(`pulls.conflict.${conflict}`)}
             </span>
           )}
-          {display.kind === 'found' && (
+          {url !== null && (
             <a
               className="inline-flex min-h-11 items-center text-blue-800 underline"
-              href={display.url}
+              href={url}
               target="_blank"
               rel="noopener noreferrer"
               data-testid="pulls.github"

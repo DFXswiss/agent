@@ -91,6 +91,7 @@ SPEC_OPERATION_ERRORS = (
     " device_failed"  # ADR-087 section 4 (contracts/changes/KOR-58.md)
     " repo_read_only"  # HOT-33 (contracts/changes/HOT-33.md)
     " mode_not_instructed mode_needs"  # ADR-098 section 3 (contracts/changes/KOR-75.md)
+    " device_short"  # ADR-631 section 6 (contracts/changes/ADR-631.md)
 )
 SPEC_SESSION_FAILURES = (
     "model_access_unavailable vm_start_failed guest_unreachable sandbox_failed agent_start_failed agent_exited"
@@ -111,6 +112,8 @@ SPEC_SESSION_FAILURES = (
     " local_unreachable"
     # ADR-484 (contracts/changes/ADR-484.md): a local session still live when the local session was removed
     " local_session_removed"
+    # ADR-631 section 3 (contracts/changes/ADR-631.md): the device released the session so that its task moves
+    " device_short"
     # ADR-433 section 5 (contracts/changes/ORG-SKILLS.md): the organization's skill set could not be used
     " skills_unavailable"
 )
@@ -119,6 +122,8 @@ SPEC_OUTBOX_KINDS = (
     "event session_transition vm_state operation_transition usage quota metrics audit wrap"
     " runtime"  # 12-billing.md section 4 (contracts/changes/KOR-31.md)
     " operator_quota dfx_key_state dfx_key_issued dfx_key_usage session_wait"  # ADR-081 (contracts/changes/KOR-50.md)
+    " session_release"  # ADR-631 sections 3 and 6 (contracts/changes/ADR-631.md)
+    " child_prompt"  # ADR-631 section 7 (contracts/changes/ADR-631.md)
 )
 SPEC_OUTBOX_AUDIT = (
     "hook.denied read.session.<tool> ping.delivered session.prompt_refused session.prompt_withdrawn"
@@ -131,6 +136,7 @@ SPEC_OUTBOX_AUDIT = (
     " session.continued"  # ADR-070 addendum HOT-28 (contracts/changes/HOT-28.md)
     " ci.job"  # spec 16 section 18.1 (contracts/changes/CI-01.md)
     " session.pr_missing"  # the draft pull request before the code (contracts/changes/DRAFT-PR.md)
+    " cloudflare.pages"  # ADR-524 section 6 (contracts/changes/CFP-01.md)
     " session.skills"  # ADR-433 section 5 (contracts/changes/ORG-SKILLS.md)
 )
 # 03-api.md section 8.1: the session platform tools that read (request_operation writes).
@@ -226,6 +232,8 @@ KOR74_AUDIT = "mail.read"
 KOR75_AUDIT = "task.mode_on task.mode_off task.mode_driver"  # ADR-098 sections 3 and 4
 # ADR-110 section 6 (contracts/changes/DBG-01.md): a session queried the DFX debug endpoint.
 DBG01_AUDIT = "dfx.read"
+# ADR-524 section 6 (contracts/changes/CFP-01.md): a session deployed to Cloudflare Pages or rolled production back.
+CFP01_AUDIT = "cloudflare.pages"
 HOT28_AUDIT = "session.continued"
 """ADR-070 addendum HOT-28 (contracts/changes/HOT-28.md): the runner continued an interrupted turn itself."""
 HOT51_AUDIT = "session.recovered session.recovery_exhausted"
@@ -245,6 +253,8 @@ CI01_AUDIT = "ci.job"
 PWA_PUSH_AUDIT = "notification.push_subscribe notification.push_unsubscribe"
 # the draft pull request before the code (DRAFT-PR): a task changed a repository for ten minutes without one
 DRAFT_PR_AUDIT = "session.pr_missing"
+ADR631_AUDIT = "task.moved ci.handover ci.handover_reported ci.handover_cancelled"
+"""ADR-631 section 9 (contracts/changes/ADR-631.md): the hub moved a task off a device that was short of room."""
 # ADR-433 section 5 (contracts/changes/ORG-SKILLS.md): the organization's skill set of one start of a session
 ADR433_AUDIT = "session.skills"
 SPEC_TASK_STATES = "scheduling starting working idle failed closed"

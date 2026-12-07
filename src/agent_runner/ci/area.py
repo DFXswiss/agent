@@ -11,7 +11,7 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 | `check` | `owner`, `key`, `archive`, `check` (`name`, `command`, `cwd`, `size`, `timeout_seconds`) | `check_id` |
 | `result` | `check_id` | `state`; once final `exit_code`, `duration_ms`, `ready_ms`, `summary`, `log`, `reason`, VM |
 | `cancel` | `check_id`, `reason` | the check ends `cancelled` within one poll |
-| `audit` | `task_id`, `target_id`, `result`, `detail` | an audit row `ci.job` through the outbox |
+| `audit` | `task_id`, `target_id` (opaque, `TARGET`), `result`, `detail` | an audit row `ci.job` through the outbox |
 | `report` | `owner`, `run`, `head`, `check`, `state`, `reason`, `check_id`, `queued_at` | an event `ci.check` |
 | `vms` | - | `vms`: the CI VMs that are not deleted, with their state |
 | `browser` | `owner`, `tool`, `arguments` | `url`, `title`, `ok`, `error` of one platform browser action (setup) |
@@ -56,6 +56,8 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 - A final result stays readable for `KEEP_S` seconds. After a restart of the runner every check is gone (`result`
   answers `not_found`) and the work VM reconciliation deletes the VMs left over; the controller marks the status
   `error` and never repeats a check silently (decision D-14 is open).
+- **browser** acts only for the open main session of a task that the workgroup's latest verified `settings.workgroup`
+  names in `fixed_tasks` (CI-04) and that this device runs; any other `owner` is refused `owner_not_fixed`.
 
 Every step is a log line with IDs only (`runner.ci ...`); refusals and failures never carry the request's content.
 """
@@ -81,7 +83,9 @@ from agent_runner.ci.link import LinkRefused
 from agent_runner.ci.repos import repo_name
 from agent_runner.ci.setup import SLUG
 from agent_runner.crypto.encoding import format_time
+from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.extensions import OperationFailed
+from agent_runner.sessions import records as session_records
 from agent_runner.sessions.records import LocalSession
 from agent_runner.workvm import full_suite, jobs, records
 from agent_runner.workvm.jobs import WorkVmError
@@ -101,7 +105,8 @@ KEY = re.compile(r"[A-Za-z0-9._/#@-]{1,400}")
 """The controller's key of a check (repository, pull request, head, digest of the definition, name): a second `check`
 with it joins."""
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
-TARGET = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
+TARGET = re.compile(r"ci:[0-9a-f]{24}(?::[0-9a-f]{8})?")
+"""The controller's opaque audit target of a head or check (`controller.target_of`); nothing else reaches the hub."""
 SUPERSEDED = "superseded"
 CANCEL_REASONS = frozenset({SUPERSEDED, "closed", "stopped"})
 RESULTS = frozenset({"ok", "denied", "failed"})
@@ -562,18 +567,38 @@ class Area:
 
     # -- the platform browser for `agent-ci setup` ----------------------------------------------------------------
 
+    async def _fixed_session(self, owner: Owner) -> LocalSession:
+        """The session of `owner` when it is the open main session of a fixed task of its workgroup on this device: its
+        row in `runner.session` names the same task, workgroup and organization, has no parent and has not ended, and
+        the workgroup's latest verified settings name the task in `fixed_tasks` (CI-04). Anything else is refused
+        `owner_not_fixed` before the browser is touched."""
+        async with self.db.connection() as conn:
+            found = await session_records.get(conn, owner.session_id)
+            if (
+                found is None
+                or (found.org_id, found.wg_id, found.task_id) != (owner.org_id, owner.wg_id, owner.task_id)
+                or found.parent_id is not None
+                or found.state in session_records.FINAL
+            ):
+                raise LinkRefused("owner_not_fixed")
+            current = await workgroup_settings.load(conn, self.env.storage_key, found.wg_id)
+        if not current.is_fixed_task(found.task_id):
+            raise LinkRefused("owner_not_fixed")
+        return found
+
     async def browser(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
         """One action of the platform browser session of the fixed task `owner` (`agent-ci setup`, spec 16 section
-        17.9). It is recorded and watched like every platform browser session; the record masks `code` and `state`
-        of a URL (`workvm.browser.redact_url`). The answer to the controller carries the page's URL, title and outcome
-        only, and nothing of it is logged here."""
+        17.9). `owner` is taken only when `_fixed_session` finds it. It is recorded and watched like every platform
+        browser session; the record masks `code` and `state` of a URL (`workvm.browser.redact_url`). The answer to the
+        controller carries the page's URL, title and outcome only, and nothing of it is logged here."""
         tool, arguments, owner = body.get("tool"), body.get("arguments"), owner_of(body.get("owner"))
         if tool not in BROWSER_TOOLS or not isinstance(arguments, dict):
             raise LinkRefused("request_invalid")
         if self.browsers is None:
             raise LinkRefused("browser_unavailable")
+        session = await self._fixed_session(owner)
         try:
-            answer = await self.browsers.call(self.env, bearer(owner, self.workvms.deps.now()), str(tool), arguments)
+            answer = await self.browsers.call(self.env, session, str(tool), arguments)
         except CallFailed as failed:
             raise LinkRefused(failed.error) from None
         self.log(f"runner.ci browser tool={tool} ok={str(answer.get('ok') is True).lower()}")

@@ -41,8 +41,35 @@ def required_queries(method: str, path: str) -> list[str]:
     for row in rows:
         if (row["method"], row["path"]) == (method, path) and row.get("request_kind") == "query":
             schema = json.loads((CONTRACTS / row["request"]).read_text(encoding="utf-8"))
-            return list(schema.get("required", []))
+            return sorted(required_by(schema))
     return []
+
+
+def required_by(schema: dict[str, Any]) -> set[str]:
+    """The properties every instance of `schema` must hold: its own `required`, those of each `allOf` part and those
+    every branch of a `oneOf` or `anyOf` requires (`monitoring-series`: either `range` or the full window)."""
+    found = set(schema.get("required", []))
+    for part in schema.get("allOf", []):
+        found |= required_by(part)
+    for keyword in ("oneOf", "anyOf"):
+        if branches := schema.get(keyword):
+            found |= set.intersection(*(required_by(branch) for branch in branches))
+    return found
+
+
+@pytest.mark.parametrize(
+    ("schema", "required"),
+    [
+        ({"required": ["a", "b"]}, {"a", "b"}),
+        ({"required": ["a"], "allOf": [{"required": ["b"]}, {"required": ["c"]}]}, {"a", "b", "c"}),
+        ({"oneOf": [{"required": ["a", "b"]}, {"required": ["a", "c"]}]}, {"a"}),
+        ({"anyOf": [{"required": ["a", "b"]}, {"required": ["b"]}]}, {"b"}),
+        ({"oneOf": [{"required": ["a"]}, {"required": ["b"]}]}, set()),
+        ({"oneOf": []}, set()),
+    ],
+)
+def test_required_by_keeps_what_every_instance_must_hold(schema: dict[str, Any], required: set[str]) -> None:
+    assert required_by(schema) == required
 
 
 def comparable(response: httpx.Response) -> tuple[int, dict[str, str]]:

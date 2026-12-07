@@ -101,7 +101,7 @@ function Ready({ engine }: { readonly engine: Community }) {
     if (!visible || newest <= state.lastRead) return;
     engine.markRead(newest).catch(() => undefined);
   }, [engine, visible, newest, state.lastRead]);
-  const firstPost = !state.posted && !state.messages.some((message) => message.author === state.me);
+  const firstPost = !state.posted; // the hub's `posted`
   return (
     <>
       {state.moderator && (
@@ -120,13 +120,7 @@ function Ready({ engine }: { readonly engine: Community }) {
           {t('community.empty')}
         </p>
       )}
-      <Messages
-        messages={state.messages}
-        me={state.me}
-        moderator={state.moderator}
-        engine={engine}
-        onNotice={setNotice}
-      />
+      <Messages messages={state.messages} me={state.me} engine={engine} onNotice={setNotice} />
       {(state.key === 'none' || state.key === 'waiting') && <Waiting since={state.waitingSince} />}
       {state.key === 'failed' && (
         <div

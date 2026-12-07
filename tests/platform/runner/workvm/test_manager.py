@@ -27,7 +27,7 @@ from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.store.migrate import migrate
 from agent_runner.vm.lima import LimaError
-from agent_runner.workvm import firewall, image, records
+from agent_runner.workvm import firewall, image, jobs, records, sync
 from agent_runner.workvm import manager as manager_module
 from agent_runner.workvm.jobs import ShellResult, WorkVmError
 from agent_runner.workvm.manager import NO_LEASE, NO_VM, CallFailed, Waiter, WorkVms, sizes_fit
@@ -179,7 +179,8 @@ def test_requests_that_cannot_be_served(world: World, change: dict[str, Any], co
 
 def test_a_failing_boundary_tells_the_session_the_real_reason(world: World) -> None:
     """HOT-57 point 3: without the boundary the sentence names it, says that an update brings it back within minutes
-    and that the operator is alerted otherwise; a missing image or volume keeps the general sentence."""
+    and that the operator is alerted otherwise; a missing image keeps the general sentence (the volume has its own,
+    `test_task_vm_release`)."""
     world.image = None
     with pytest.raises(OperationFailed) as caught:
         world.run(request)
@@ -293,6 +294,28 @@ def test_a_vm_of_a_slot_beyond_the_count_that_was_not_retired_stays_counted(worl
     assert ("delete", 1) in world.calls
 
 
+def test_a_vm_beyond_the_count_whose_step_fails_stays_left_over(world: World) -> None:
+    """HOT-59: the leftover of a slot beyond the daemon's count whose step fails (here its deletion) stays in `left`,
+    the step is logged as failed, and the reconciliation is not done; the VM of the slot it has is taken up."""
+
+    async def body(vms: WorkVms) -> tuple[list[int], bool]:
+        await request(vms)
+        await request(vms, {}, session(CHILD, task_id=TASK_B))  # slot 1
+        fewer = WorkVms(replace(vms.deps, settings=replace(vms.deps.settings, slots=1)))
+
+        async def broken(vm: Any, **kwargs: Any) -> bool:
+            raise RuntimeError("down")
+
+        fewer.delete = broken  # type: ignore[method-assign]
+        await fewer.reconcile()
+        return [vm.slot for vm in fewer.left or ()], fewer.reconciled
+
+    left, reconciled = world.run(body)
+    assert (left, reconciled) == ([1], False)
+    assert any(line.startswith("runner.workvm step_failed step=reconcile workvm_id=") for line in world.logs)
+    assert sorted((row["slot"], row["state"]) for row in rows(world)) == [(0, "running"), (1, "running")]
+
+
 def test_a_vm_of_a_slot_beyond_the_count_whose_step_failed_stays_left_over(world: World) -> None:
     """HOT-59/HOT-60 review: the take-up of a VM beyond the daemon's slot count fails - it stays the leftover and the
     reconciliation is not done, so the next round tries it again."""
@@ -302,7 +325,7 @@ def test_a_vm_of_a_slot_beyond_the_count_whose_step_failed_stays_left_over(world
         await request(vms, {}, session(CHILD, task_id=TASK_B))  # slot 1
         fewer = WorkVms(replace(vms.deps, settings=replace(vms.deps.settings, slots=1)))
 
-        async def broken(_vm: Any, _statuses: Any) -> None:
+        async def broken(_vm: Any, _statuses: Any, _held: Any, _evidence: Any) -> None:
             raise RuntimeError("once")
 
         fewer._take_up = broken  # type: ignore[method-assign,assignment]
@@ -842,6 +865,42 @@ def test_from_vm_into_a_new_directory_and_its_errors(world: World) -> None:
         "params_invalid:The path is ",
         "unavailable:The files ar",
         "unavailable:The workspac",
+    ]
+
+
+def test_pack_into_writes_the_pack_of_a_directory_for_an_operation(world: World, tmp_path: Path) -> None:
+    """`cloudflare.pages_deploy` takes the files of a directory of the session's VM (ADR-524): the helper's pack tar
+    lands in the given file and nothing reaches the workspace; without a running VM, or when the helper fails or the
+    pack is cut off, it is a closed `WorkVmError`."""
+    out = tmp_path / "dir.tar"
+
+    async def body(vms: WorkVms) -> list[tuple[str, str | None]]:
+        errors = []
+        try:
+            await vms.pack_into(session(), "deploy/build", out)
+        except WorkVmError as error:
+            errors.append((error.code, error.name))
+        await request(vms)
+        world.helper.pack = pack_tar({"index.html": b"<html>"})
+        await vms.pack_into(session(), "deploy/build", out)
+        assert list(sync.read_pack(out).files) == ["index.html"]
+        assert world.imports == []
+        refused = ShellResult(jobs.PACK_TOO_LARGE, b"", False)  # the helper's own refusal of its entries or bytes
+        for failed in (ShellResult(1, b"", False), ShellResult(0, b"", True), ShellResult(1, b"", True), refused):
+            world.helper_fail["pack"] = failed
+            try:
+                await vms.pack_into(session(), "deploy/build", out)
+            except WorkVmError as error:
+                errors.append((error.code, error.name))
+        return errors
+
+    # a pack cut off at `SYNC_LIMIT` is `workvm_sync_too_large` (as in `sync`), also when the helper failed for the cut
+    assert world.run(body) == [
+        ("workvm_not_running", None),
+        ("workvm_sync_failed", None),
+        ("workvm_sync_too_large", "size_exceeded"),
+        ("workvm_sync_too_large", "size_exceeded"),
+        ("workvm_sync_too_large", "size_exceeded"),
     ]
 
 
@@ -2306,7 +2365,7 @@ def test_a_deletion_cut_off_after_it_began_keeps_its_reason(world: World) -> Non
     """Confirmation review of HOT-59: the reason was written only after Lima answered, so a deletion the stop cut off
     became `restart`."""
 
-    async def cut_off(_vm: Any, *, reason: str) -> bool:
+    async def cut_off(_vm: Any, *, reason: str, by: str | None = None) -> bool:
         raise RuntimeError("the stop cancelled it")
 
     async def body(vms: WorkVms) -> None:
@@ -2480,7 +2539,7 @@ def test_a_leftover_whose_step_failed_is_tried_again_until_it_is_settled(world: 
         fresh = WorkVms(vms.deps)
         plain = fresh._take_up
 
-        async def broken(_vm: Any, _statuses: Any) -> None:
+        async def broken(_vm: Any, _statuses: Any, _held: Any, _evidence: Any) -> None:
             raise RuntimeError("once")
 
         fresh._take_up = broken  # type: ignore[method-assign,assignment]

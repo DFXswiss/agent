@@ -23,7 +23,10 @@ Decisions taken where `03-api.md` sections 4.1–4.3, 11, 12, `04-crypto.md` sec
    an existing invitation ID – also of a platform invitation or one of another org, and an ID that appears between the
    check and the insert – is `409 id_conflict`. An identical repeat of a stored revocation answers its `seq`; another
    revocation of a revoked invitation is refused by the log rules (`invite_revoked`), of a used one
-   (`invite_consumed`).
+   (`invite_consumed`). An invitation whose creator was removed or demoted is revoked by that entry (`04-crypto.md`
+   §4.7); the log projection marks its row revoked and deletes its package, and a later revocation of it is refused
+   (`invite_revoked`). The log projection is the only writer of `revoked_at` for both ways; hub migration
+   `0089_invite_creator_ended` marks the rows stored open before this rule the same way.
 6. **Revoke target.** An invitation that is not an invitation of this org is `404 not_found` (as the platform revoke of
    HUB-04).
 7. **Listing.** All invitations of the org, newest first, at most 1000 (the contract has no paging for this list);
@@ -94,6 +97,8 @@ Decisions taken where `03-api.md` sections 4.1–4.3, 11, 12, `04-crypto.md` sec
 
 17. **Add.** `begin_add` is the hook of `register.begin` (HUB-03 decision 6). The options exclude the active passkeys.
     The hub cannot see whether the identity is unlocked (04-crypto.md 5.6 "with unlocked identity" is a browser rule).
+    It opens the ceremony only after a fresh assertion of an active passkey of the caller (04-crypto.md 5.6; HUB-03
+    decision 6).
 18. **Remove.** Only an active passkey of the caller (`404 not_found` for foreign, unknown, removed or non-canonical
     IDs – no oracle). The user's active passkeys are locked `FOR UPDATE` first, so parallel removals keep one
     (`403 last_passkey`). The removal sets `removed_at`, deletes the `passkey:<id>` bundle slot and ends the browser

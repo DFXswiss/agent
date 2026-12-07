@@ -27,7 +27,7 @@ import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { deviceKeys, type RequestsContext } from '../requests/client';
 import { noteCredentialRotation } from '../store/slices/credentials';
-import type { OrgsState } from '../store/slices/orgs';
+import { logsIncomplete, type OrgsState } from '../store/slices/orgs';
 import type { Store } from '../store/store';
 import { current, type JobContext, type JobRun } from '../jobs/index';
 import { exclusive, verifiedLogs } from '../jobs/credential-rewrap';
@@ -224,7 +224,8 @@ export type RotationResult =
       readonly status: 'rotated';
       readonly epoch: number;
       readonly records: number;
-      /** Records written by a device that lost eligibility, deleted instead of re-signed. */
+      /** Records written by a device that lost eligibility or under an epoch only a former agent wrapped above the
+       *  own epochs (ADR-082 section 9.15), deleted instead of re-signed. */
       readonly dropped: number;
     }
   | {
@@ -271,17 +272,22 @@ export async function rotateCredentialKey(
   ]);
   const fromHolders = holderLosses(orgs, me.orgs, me.holders, userId, context.now());
   if (fromLogs.size === 0 && fromHolders.size === 0) return null;
-  const { keys, opening, listed } = await listOwnKeys(context, userId, identity);
-  // the epoch start comes from an epoch the browser builds on; one only a former agent wrapped counts as unknown
-  const latest = keys[0] ?? opening[0];
+  const { keys, opening, beyond, listed, userEpoch } = await listOwnKeys(context, userId, identity);
+  // the current epoch is one the browser builds on: an epoch a former agent wrapped never is (ADR-082 section 9.15)
+  const latest = keys[0];
   if (latest === undefined) return null;
   const lostHolders = me.holders?.epoch === latest.epoch ? fromHolders : new Map<string, Loss>();
   const losses = new Map([...fromLogs, ...lostHolders]);
-  if (!rotationOwed(losses, keys[0]?.createdAt ?? null, context.now(), handled)) return null;
+  if (!rotationOwed(losses, latest.createdAt, context.now(), handled)) return null;
   const states = logs.filter((log) => member.has(log.state.org)).map((log) => log.state);
   const allStates = logs.map((log) => log.state);
   const authors: AuthorKeys = (author) =>
     authorKey(store, userId, identity, author) ?? ownAgentKey(allStates, userId, author);
+  // `beyond` is a verdict only over the logs of every org of the user: a missing or blocked one may name an active
+  // agent whose epoch raises the bound (ADR-082 section 9.15)
+  const judged = !logsIncomplete(orgs, [...member]);
+  // a current epoch only an agent of the user wrapped is the bound only while that agent is judged active: wait
+  if (!judged && latest.epoch > userEpoch) return null;
   const opened: Opened[] = [];
   const dropped: CredentialKind[] = [];
   const blocked: CredentialKind[] = [];
@@ -291,12 +297,16 @@ export async function rotateCredentialKey(
     const header = isRecord(record) && isRecord(record.header) ? record.header : {};
     const author = header.author;
     const lost = knownDevice(allStates, author) || lostHolders.has(author as string);
-    if (author !== userId && deviceKeys(store, author as string) === null && lost) {
+    // a record under an epoch only a former agent wrapped above the own epochs opens for no reader: it is deleted
+    const beyondOwn = beyond.includes(header.epoch as number);
+    // no verdict yet: nothing is deleted, the next run decides
+    if (beyondOwn && !judged) return null;
+    if (beyondOwn || (author !== userId && deviceKeys(store, author as string) === null && lost)) {
       dropped.push(item.kind);
       continue;
     }
     try {
-      // records under an epoch only a former agent wrapped are opened, then re-encrypted under the new epoch
+      // records under an epoch only a former agent wrapped (not above the own ones) are opened, then re-encrypted
       opened.push(await openRecord(context, item.kind, record, opening, authors));
     } catch {
       blocked.push(item.kind);
@@ -311,7 +321,7 @@ export async function rotateCredentialKey(
   if (!stillCurrent()) return null;
   for (const kind of dropped) await deleteCredential(context, kind);
   // the newest listed self-wrap may be of an epoch this browser does not take: one a since revoked agent of the user
-  // created (ADR-082 section 9.5); the new epoch follows it
+  // wrapped (ADR-082 sections 9.5, 9.15); the new epoch follows it
   const epoch = Math.max(latest.epoch, listed) + 1;
   const key = Secret.random(32);
   const excluded = states.flatMap((state) => excludedFor(platform?.state ?? null, state));

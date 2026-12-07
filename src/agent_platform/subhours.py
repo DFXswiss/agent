@@ -1,0 +1,104 @@
+"""`subscriptions hours`: the token use per hour (SUB-HOURS; twin of `web/src/core/subscriptions/hours.ts` and the bar
+chart "Token use per hour" of "My subscriptions").
+
+`subscriptions hours [--range 1h|5h|24h|7d|30d|90d] [--minute 0..55]` reads `GET /v1/me/subscriptions/usage/hours` for
+the span the web reads with the same range: from the start of the hour that holds now minus the range (the ranges of
+the chart "net free", `subhistory.RANGES`) up to now. `--minute` is the minute after the full UTC hour at which the
+hours begin; by default the one of the local time zone (30 at UTC+05:30), so the hours are those of the local clock,
+as the web takes them from the viewer's. The hub sums the hours - the tokens the usage overview counts: every use of
+the own subscriptions and the own use of other owners' subscriptions (`subscriptions usage`) - and lists every hour,
+also one without use; the answer is the hub's with the range and `total`, the sum of the hours. A malformed answer of
+the hub is `response_invalid`.
+"""
+
+from __future__ import annotations
+
+import time
+from datetime import UTC, datetime
+from typing import Any
+from urllib.parse import urlencode
+
+from agent_platform.account import Account, unverified
+from agent_platform.commands import Context, Tree
+from agent_platform.errors import PlatformError
+from agent_platform.inbox import now_ms
+from agent_platform.modelaccess import parsed_time
+from agent_platform.subhistory import DEFAULT_RANGE, RANGES
+from agent_runner.crypto.encoding import format_time
+
+HOUR_MS = 3_600_000
+MINUTES = range(0, 60, 5)
+"""The minutes an hour can begin with: the hub's slots of five minutes."""
+
+
+def local_minute(now: int) -> int:
+    """The minute after the full UTC hour at which the hours of the local time zone begin at `now` (Unix ms)."""
+    minutes = time.localtime(now / 1000).tm_gmtoff // 60
+    return round(((-minutes) % 60) / 5) * 5 % 60
+
+
+def hour_start(at: int, minute: int) -> int:
+    """The start of the hour that holds `at` (Unix ms) for hours that begin `minute` minutes after the full UTC hour."""
+    shift = minute * 60_000
+    return (at - shift) // HOUR_MS * HOUR_MS + shift
+
+
+def _text(ms: int) -> str:
+    return format_time(datetime.fromtimestamp(ms / 1000, UTC))
+
+
+def _hour(value: object) -> dict[str, Any]:
+    if not isinstance(value, dict) or parsed_time(value.get("start")) is None:
+        raise unverified("response_invalid")
+    tokens = value.get("tokens")
+    if isinstance(tokens, bool) or not isinstance(tokens, int) or tokens < 0:
+        raise unverified("response_invalid")
+    return {"start": value["start"], "tokens": tokens}
+
+
+def hours(account: Account, range_id: str, minute: int | None) -> dict[str, Any]:
+    """`subscriptions hours` (module docstring)."""
+    if range_id not in RANGES:
+        raise PlatformError("invalid_argument", reason="range")
+    now = now_ms()
+    shift = local_minute(now) if minute is None else minute
+    if shift not in MINUTES:
+        raise PlatformError("invalid_argument", reason="minute")
+    since = hour_start(now - RANGES[range_id][0] * 1000, shift)
+    query = {"since": _text(since), "until": _text(now), "minute": str(shift)}
+    answer = account.call("GET", f"/v1/me/subscriptions/usage/hours?{urlencode(query)}")
+    listed = answer.get("hours")
+    if not isinstance(listed, list) or any(parsed_time(answer.get(name)) is None for name in ("since", "until")):
+        raise unverified("response_invalid")
+    found = [_hour(item) for item in listed]
+    return {
+        "range": range_id,
+        "since": answer.get("since"),
+        "until": answer.get("until"),
+        "minute": shift,
+        "total": sum(item["tokens"] for item in found),
+        "hours": found,
+    }
+
+
+def _hours(account: Account, args: Any, _context: Context) -> dict[str, Any]:
+    return hours(account, args.range, args.minute)
+
+
+def register(tree: Tree) -> None:
+    group = tree.group("subscriptions", "Claude subscriptions logged in on a platform device")
+    sub = tree.command(
+        group,
+        "hours",
+        _hours,
+        'the tokens used per hour over 1, 5, 24 hours, 7, 30 or 90 days (the bar chart of "My subscriptions")',
+        example="agent-platform subscriptions hours --range 24h",
+        words="tokenverbrauch stunde balken diagramm abos tokens per hour hourly bar chart usage subscriptions",
+    )
+    sub.add_argument("--range", default=DEFAULT_RANGE, help="1h, 5h, 24h (default), 7d, 30d or 90d")
+    sub.add_argument(
+        "--minute",
+        type=int,
+        default=None,
+        help="the minute after the full UTC hour the hours begin at (0 to 55 in steps of 5; default: the local zone's)",
+    )

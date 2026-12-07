@@ -75,6 +75,9 @@ PING_KINDS = frozenset({"review-request", "ping", "question"})
 CONTROL_ACTIONS = frozenset({"start", "stop", "input", "resize"})
 CONTROL_KEYS = frozenset({"enter", "ctrl-c", "tab"})
 PAIR_TTL_SECONDS = 600
+# The pairing code: shown only by the device that prepared the pairing, entered on the pair page.
+PAIR_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+PAIR_CODE_LENGTH = 8
 TERMINAL_RING_SIZE = 64
 TERMINAL_CHUNK_MAX = 8192
 MATCH_PATHS = frozenset({"type", "payload.repo", "payload.issue_key", "payload.to_session"})
@@ -546,12 +549,20 @@ def create_app(
         pending = hub.store.query_one("SELECT COUNT(*) AS n FROM pending_pair")
         if pending is not None and int(pending["n"]) >= 200:
             raise HTTPException(status_code=429, detail="too many pending pairing challenges")
-        hub.store.execute(
-            "INSERT OR REPLACE INTO pending_pair (challenge, device_id, device_name, created_at, token, github_login) "
-            "VALUES (?, ?, ?, ?, NULL, NULL)",
-            (challenge, device_id, name, utcnow()),
+        code = "".join(secrets.choice(PAIR_CODE_ALPHABET) for _ in range(PAIR_CODE_LENGTH))
+        inserted = hub.store.execute(
+            "INSERT INTO pending_pair "
+            "(challenge, device_id, device_name, created_at, token, github_login, pair_code) "
+            "VALUES (?, ?, ?, ?, NULL, NULL, ?) ON CONFLICT (challenge) DO NOTHING",
+            (challenge, device_id, name, utcnow(), code),
         )
-        return {"challenge": challenge, "pair_url": f"{cfg.public_url}/pair?challenge={challenge}"}
+        if inserted.rowcount != 1:
+            raise HTTPException(status_code=409, detail="challenge is already in use")
+        return {
+            "challenge": challenge,
+            "pair_url": f"{cfg.public_url}/pair?challenge={challenge}",
+            "pair_code": f"{code[:4]}-{code[4:]}",
+        }
 
     @app.get("/pair/wait")
     def pair_wait(device_id: str, challenge: str) -> dict[str, Any]:
@@ -572,6 +583,7 @@ def create_app(
     def pair_confirm(request: Request, body: dict[str, Any]) -> dict[str, str]:
         login = hub.session_login(request)
         challenge = _require_str(body, "challenge")
+        entered = re.sub(r"[\s-]", "", _require_str(body, "pair_code")).upper()
         paired_login = login.strip().lower()
         if body.get("as_login") is not None:
             as_login = _require_str(body, "as_login").lower()
@@ -580,26 +592,31 @@ def create_app(
             if not hub.roster.owns_agent(login, as_login):
                 raise HTTPException(status_code=403, detail="not an owner of that agent")
             paired_login = as_login
-        pending = hub.store.query_one("SELECT * FROM pending_pair WHERE challenge = ?", (challenge,))
-        if pending is None:
-            raise HTTPException(status_code=404, detail="unknown pairing challenge")
-        _reject_reserved_device_id(pending["device_id"])
-        if pending["token"] is not None:
-            raise HTTPException(status_code=409, detail="challenge is already paired")
-        created = pending["created_at"]
-        if _age_seconds(created) > PAIR_TTL_SECONDS:
-            raise HTTPException(status_code=410, detail="pairing challenge expired")
-        token_id = str(uuid.uuid4())
-        token = issue(cfg.session_secret, paired_login, pending["device_id"], token_id)
-        hub.store.execute(
-            "INSERT INTO device (id, github_login, name, token_id, created_at, revoked_at, confirmed_by) "
-            "VALUES (?, ?, ?, ?, ?, NULL, ?)",
-            (pending["device_id"], paired_login, pending["device_name"], token_id, utcnow(), login),
-        )
-        hub.store.execute(
-            "UPDATE pending_pair SET token = ?, github_login = ? WHERE challenge = ?",
-            (token, paired_login, challenge),
-        )
+        # One transaction from the read to the token write: a concurrent prepare cannot replace the checked row.
+        with hub.store.transaction() as conn:
+            pending = conn.execute("SELECT * FROM pending_pair WHERE challenge = ?", (challenge,)).fetchone()
+            if pending is None:
+                raise HTTPException(status_code=404, detail="unknown pairing challenge")
+            _reject_reserved_device_id(pending["device_id"])
+            if pending["token"] is not None:
+                raise HTTPException(status_code=409, detail="challenge is already paired")
+            created = pending["created_at"]
+            if _age_seconds(created) > PAIR_TTL_SECONDS:
+                raise HTTPException(status_code=410, detail="pairing challenge expired")
+            expected = pending["pair_code"]
+            if not isinstance(expected, str) or not secrets.compare_digest(entered.encode(), expected.encode()):
+                raise HTTPException(status_code=403, detail="pairing code does not match")
+            token_id = str(uuid.uuid4())
+            token = issue(cfg.session_secret, paired_login, pending["device_id"], token_id)
+            conn.execute(
+                "INSERT INTO device (id, github_login, name, token_id, created_at, revoked_at, confirmed_by) "
+                "VALUES (?, ?, ?, ?, ?, NULL, ?)",
+                (pending["device_id"], paired_login, pending["device_name"], token_id, utcnow(), login),
+            )
+            conn.execute(
+                "UPDATE pending_pair SET token = ?, github_login = ? WHERE challenge = ?",
+                (token, paired_login, challenge),
+            )
         return {"status": "paired", "login": paired_login, "device_id": pending["device_id"]}
 
     def _dashboard_html() -> HTMLResponse:
@@ -684,7 +701,7 @@ def create_app(
         cursors = _cursors(request)
         return {
             "events": _own_events(hub, device["id"], cursors),
-            "inbox": _inbox_snapshots(hub, device["id"]),
+            "inbox": _inbox_snapshots(hub, device),
             "pings": _ping_snapshots(hub, device["github_login"]),
             "subscriptions": _subscription_snapshots(hub, device),
         }
@@ -697,7 +714,7 @@ def create_app(
             "device_id": device["id"],
             "login": device["github_login"],
             "own_events": own,
-            "inbox": _inbox_snapshots(hub, device["id"]),
+            "inbox": _inbox_snapshots(hub, device),
             "pings": _ping_snapshots(hub, device["github_login"]),
         }
 
@@ -1772,13 +1789,17 @@ def _message_to_session(payload: dict[str, Any]) -> str | None:
     return target
 
 
-def _inbox_snapshots(hub: Hub, device_id: str) -> list[dict[str, Any]]:
-    owned = _owned_session_ids(hub, device_id)
+def _inbox_snapshots(hub: Hub, device: dict[str, Any]) -> list[dict[str, Any]]:
+    owned = _owned_session_ids(hub, device["id"])
     if not owned:
         return []
+    # A parent session shares its message's origin device and login, so this check covers both.
+    allowed = hub.visible(device["github_login"])
     out: list[dict[str, Any]] = []
     parent_ids: set[str] = set()
     for row in hub.store.query("SELECT * FROM row_replica WHERE table_name = 'activity'"):
+        if row["github_login"] not in allowed:
+            continue
         payload = loads(row["payload"])
         if not isinstance(payload, dict):
             continue

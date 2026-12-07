@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-context-commit.request.json",
   "title": "POST /v1/device/contexts/{object}/commit request",
-  "description": "Body of POST /v1/device/contexts/{object}/commit (03-api.md section 6.1, ADR-072 section 5): the manifest and the author device's signature over it; a log is committed with its own manifest (04-crypto.md section 4.12, KOR-43).",
+  "description": "Body of POST /v1/device/contexts/{object}/commit (03-api.md section 6.1, ADR-072 section 5): the manifest and the author device's signature over it; a log is committed with its own manifest (04-crypto.md section 4.12, KOR-43); a workspace copy of a handed test.run with a context manifest (ADR-631 section 8).",
   "type": "object",
   "properties": {
     "manifest": {

@@ -1,10 +1,11 @@
 """Whose personal connection an operation uses (KONZEPT A15 and E-19, ADR-070; 05-runner.md section 12 step 3).
 
-A personal connection must never be used on behalf of another person. Several people may write in one task (shared
-sessions), so an operation never uses the task owner's connection as such: it uses the connection of the person
-whose instruction started the session's current turn - the **acting user** - and nobody else's. This module is the
-only place that decides it and the only place that opens a personal credential for an operation (a structural test
-keeps it so).
+A personal connection must never be used for another person's task. Several people may write in one task (shared
+sessions); an operation needs a verified person whose instruction started the session's current turn - the **acting
+user** -, but a GitHub operation opens only the GitHub records of the task owner (or a company record the owner may
+use, `identity_user` below, ADR-628), never the acting user's own when that person is not the owner. This module is
+the only place that decides it and the only place that opens a personal credential for an operation (a structural
+test keeps it so).
 
 - `PERSONAL_KINDS`: the credential kinds that are one person's own connection and that operations of a session use:
   `github` (every `github.*` type, `needs`). The other kinds are no connection a session uses on behalf of someone:
@@ -54,27 +55,32 @@ keeps it so).
   turn once it accepted an instruction, before that (and for a child older than the instructions) the acting user of
   the `subagent.request` that started it - children inherit the person who instructed their parent's turn. The stamp
   is stored with the operation and never changes: a held operation keeps it, whoever writes later.
-- `cached_version(conn, operation, kind)`: the version of the acting user's cached credential (None without an acting
-  user or record); `opened(context, operation, kind)`: its decrypted body for one use - `CredentialUnavailable
-  ("no_actor")` without an acting user, so nothing is ever opened for an operation whose acting user is unknown, and
-  `CredentialUnavailable("shared")` for a copy of the operator's GitHub token held by anybody but the operator's user
-  (`github.operator.foreign_copy`; stored while several users could be approved), and `CredentialUnavailable
-  ("app_form")` for a `github` body in the App form (ADR-681 section 1: a person's own record never holds a GitHub
-  App, such a record does not open for an operation). A body without `token` (the App form of a company record) is
-  never a foreign copy.
+- **Whose GitHub records** (`identity_user`, ADR-078 section 2 as amended by ADR-628): a GitHub operation acts only
+  with an identity of its task or of the **task owner** (`operation.owner_id`, the session's `credential_owner`),
+  never with another person's own account. The acting user still has to be known (a turn of nobody, or of several
+  people, acts with no identity at all, `NO_ACTOR`), and stays the person named as `triggered_by`; the identity
+  person is the owner.
+- `cached_version(conn, operation, kind)`: the version of the identity person's cached credential (None without an
+  acting user, an owner or a record); `opened(context, operation, kind)`: its decrypted body for one use -
+  `CredentialUnavailable("no_actor")` without an acting user or a known owner, so nothing is ever opened for an
+  operation whose acting user is unknown, `CredentialUnavailable("shared")` for a copy of the operator's GitHub
+  token held by anybody but the operator's user (`github.operator.foreign_copy`; stored while several users could be
+  approved), and `CredentialUnavailable("app_form")` for a `github` body in the App form (ADR-681 section 1: a
+  person's own record never holds a GitHub App, such a record does not open for an operation). A body without `token`
+  (the App form of a company record) is never a foreign copy.
 
-GitHub identities (KOR-47, ADR-078): the acting user may hold several own `github` records beside the primary one,
-and a task may act with a company record of its organization (`github.identity` decides which one, with the acting
-user as the human of ADR-078 section 2). Every opening of a GitHub identity record for an operation goes through here
+GitHub identities (KOR-47, ADR-078): the task owner may hold several own `github` records beside the primary one,
+and a task may act with a company record of its organization (`github.identity` decides which one, with the task
+owner as the human of ADR-078 section 2). Every opening of a GitHub identity record for an operation goes through here
 as well:
 
 - `opened_identity(context, operation, record)`: the body of an identity record (`credentials.identities`) for one
-  use. A personal record (`owner_kind` `user`) opens only when its owner is the acting user (and is no foreign copy of
-  the operator's token); a company record (`org`) is no personal connection - whether the acting user may use it is
+  use. A personal record (`owner_kind` `user`) opens only when its owner is the task owner (and is no foreign copy of
+  the operator's token); a company record (`org`) is no personal connection - whether the task owner may use it is
   decided by `github.identity.usable` from the verified membership log - and opens for any operation with an acting
   user. `CredentialUnavailable` (`no_actor`, `not_actor`, `shared`, `app_form` for a personal record in the App form,
   or the opening's own reason) otherwise.
-- `primary_record_id(conn, operation)`: the record ID of the acting user's cached primary record (None without one).
+- `primary_record_id(conn, operation)`: the record ID of the task owner's cached primary record (None without one).
 - `attribution(context, user)`: `(GitHub account ID, login)` of a person's own primary `github` record, for naming
   that person as a co-author of a commit (`Co-authored-by`). This is **attribution, not use of the connection**: only
   the account ID and login leave this function, never the token; nothing is sent with it. None without a record, for
@@ -134,6 +140,17 @@ class Acting(Protocol):
 
     @property
     def actor_id(self) -> str | None: ...
+
+    @property
+    def owner_id(self) -> str | None: ...
+
+
+def identity_user(operation: Acting) -> str | None:
+    """The person whose GitHub records the operation may open (module docstring): the task owner, only while a
+    person's instruction started the turn (an acting user); None otherwise."""
+    if operation.actor_id is None:
+        return None
+    return operation.owner_id
 
 
 class Session(Protocol):
@@ -293,24 +310,26 @@ async def stamp(conn: AsyncConnection[Any], session: Session) -> str | None:
 
 
 async def cached_version(conn: AsyncConnection[Any], operation: Acting, kind: str) -> int | None:
-    """The version of the acting user's cached credential of `kind` (None without an acting user or record)."""
-    if operation.actor_id is None:
+    """The version of the identity person's cached credential of `kind` (None without one or without a record)."""
+    user = identity_user(operation)
+    if user is None:
         return None
-    found = await cache.cached(conn, operation.actor_id, kind)
+    found = await cache.cached(conn, user, kind)
     return None if found is None else found[0]
 
 
 @asynccontextmanager
 async def opened(context: Any, operation: Acting, kind: str) -> AsyncIterator[dict[str, Any]]:
-    """The acting user's credential body of `kind` for one use (`cache.opened`); never anybody else's."""
+    """The task owner's credential body of `kind` for one use (`cache.opened`); never anybody else's."""
     if kind not in PERSONAL_KINDS or needs(operation.type) != kind:
         raise ValueError("not a personal connection of this operation")
-    if operation.actor_id is None:
+    user = identity_user(operation)
+    if user is None:
         raise cache.CredentialUnavailable("no_actor")
-    async with cache.opened(context, operation.actor_id, kind) as body:
+    async with cache.opened(context, user, kind) as body:
         if kind == "github" and app.is_app(body):
             raise cache.CredentialUnavailable("app_form")  # a person's own record never holds the App form (ADR-681)
-        if operator.foreign_copy(context, operation.actor_id, body.get("token")):
+        if operator.foreign_copy(context, user, body.get("token")):
             raise cache.CredentialUnavailable("shared")
         yield body
 
@@ -320,9 +339,10 @@ async def opened_identity(context: Any, operation: Acting, record: Identity) -> 
     """The body of a GitHub identity record for one use (module docstring)."""
     if needs(operation.type) != "github":
         raise ValueError("not a personal connection of this operation")
-    if operation.actor_id is None:
+    user = identity_user(operation)
+    if user is None:
         raise cache.CredentialUnavailable("no_actor")
-    if record.owner_kind == identities.USER and record.owner != operation.actor_id:
+    if record.owner_kind == identities.USER and record.owner != user:
         raise cache.CredentialUnavailable("not_actor")
     async with identities.opened(context, record) as body:
         if record.owner_kind == identities.USER and app.is_app(body):
@@ -342,10 +362,11 @@ async def opened_for_start(context: Any, owner_id: str) -> AsyncIterator[dict[st
 
 
 async def primary_record_id(conn: AsyncConnection[Any], operation: Acting) -> str | None:
-    """The record ID of the acting user's cached primary `github` record."""
-    if operation.actor_id is None:
+    """The record ID of the task owner's cached primary `github` record."""
+    user = identity_user(operation)
+    if user is None:
         return None
-    return await identities.primary_id(conn, operation.actor_id)
+    return await identities.primary_id(conn, user)
 
 
 def _account(body: dict[str, Any]) -> tuple[int, str] | None:

@@ -16,7 +16,7 @@ import {
   ungrantPlan,
   workgroupOrder,
 } from '../../../src/core/org/members';
-import { signCert } from '../../../src/core/crypto/agent';
+import { CERT_VERSION_REPLACING, signCert } from '../../../src/core/crypto/agent';
 import type { Actor } from '../log/world';
 import { actor, idOf } from '../log/world';
 import { orgWorld } from './world';
@@ -194,7 +194,8 @@ describe('planners', () => {
     const { w, a } = await setup();
     const bot = await actor('bob bot');
     const pub = bot.identity.public();
-    const cert = await signCert(a.bob!.identity.sig.privateKey, { agent: bot.id, pub, user: a.bob!.id, gen: 1 });
+    const certified = { agent: bot.id, pub, user: a.bob!.id, gen: 1 };
+    const cert = await signCert(a.bob!.identity.sig.privateKey, certified, CERT_VERSION_REPLACING);
     w.world.add(bot);
     await w.world.batch(bot, [{ type: 'agent_add', subject: bot.id, user: a.bob!.id, pub, gen: 1, cert }], {
       keys: w.world.ring(a.ada!.id),

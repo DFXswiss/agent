@@ -947,9 +947,9 @@ process.stdout.write(JSON.stringify({{
   kept,
   dropped,
   noAgents,
-  self: pairConfirmPayload("c1", "alice", "alice"),
-  agent: pairConfirmPayload("c2", "zetabot", "alice"),
-  empty: pairConfirmPayload("c3", "", "alice"),
+  self: pairConfirmPayload("c1", "ABCD-EFGH", "alice", "alice"),
+  agent: pairConfirmPayload("c2", "JKLM-NPQR", "zetabot", "alice"),
+  empty: pairConfirmPayload("c3", "", "", "alice"),
 }}));
 """
     result = subprocess.run(
@@ -960,9 +960,58 @@ process.stdout.write(JSON.stringify({{
     assert out["kept"] == "zetabot"
     assert out["dropped"] == "alice"
     assert out["noAgents"] == ["bob"]
-    assert out["self"] == {"challenge": "c1"}
-    assert out["agent"] == {"challenge": "c2", "as_login": "zetabot"}
-    assert out["empty"] == {"challenge": "c3"}
+    assert out["self"] == {"challenge": "c1", "pair_code": "ABCD-EFGH"}
+    assert out["agent"] == {"challenge": "c2", "pair_code": "JKLM-NPQR", "as_login": "zetabot"}
+    assert out["empty"] == {"challenge": "c3", "pair_code": ""}
+
+
+def test_confirm_pair_sends_the_entered_code_and_shows_the_answer() -> None:
+    node = shutil.which("node")
+    assert node is not None, "node is required to run the dashboard page test"
+    html = _index_html()
+    assert '<input id="pair-code"' in html
+    assert 'document.getElementById("confirm-pair").onclick = confirmPair;' in html
+    functions = "\n".join(_extract(html, name) for name in ("pairConfirmPayload", "confirmPair"))
+    script = f"""
+const challenge = "c9";
+const elements = {{
+  "pair-code": {{value: "abcd-efgh"}},
+  "pair-as": {{value: "zetabot"}},
+  "pair-msg": {{textContent: ""}},
+}};
+const document = {{getElementById: id => elements[id]}};
+const window = {{__login: "alice"}};
+const answers = [
+  {{ok: true, body: {{status: "paired", login: "zetabot"}}}},
+  {{ok: false, body: {{detail: "pairing code does not match"}}}},
+  {{ok: false, body: {{}}}},
+];
+const requests = [];
+async function fetch(url, options) {{
+  requests.push({{url, method: options.method, headers: options.headers, body: JSON.parse(options.body)}});
+  const answer = answers.shift();
+  return {{ok: answer.ok, json: async () => answer.body}};
+}}
+{functions}
+(async () => {{
+  const messages = [];
+  for (let i = 0; i < 3; i++) {{
+    await confirmPair();
+    messages.push(elements["pair-msg"].textContent);
+  }}
+  process.stdout.write(JSON.stringify({{requests, messages}}));
+}})();
+"""
+    result = subprocess.run([node, "-"], input=script, capture_output=True, text=True, check=True, timeout=30)
+    out = json.loads(result.stdout)
+    assert out["messages"] == ["Paired as zetabot", "pairing code does not match", "pair failed"]
+    assert out["requests"][0] == {
+        "url": "/pair/confirm",
+        "method": "POST",
+        "headers": {"Content-Type": "application/json"},
+        "body": {"challenge": "c9", "pair_code": "abcd-efgh", "as_login": "zetabot"},
+    }
+    assert len(out["requests"]) == 3
 
 
 def test_open_session_ignores_a_superseded_answer() -> None:

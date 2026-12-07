@@ -785,13 +785,21 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   verbleibende Kontingent aller seiner Modell-Abos auf einen Blick – je Anbieter eine aufklappbare Zeile mit Zeit bis
   zum Reset, Balken und Anteil, je Abo die Quelle und der Zeitpunkt der Messung, kein Abo doppelt – und auf einer
   eigenen Seite alle Abos mit ihren Fenstern und einer Tabelle. Gemessen wird zentral durch die Plattform; auf dem
-  Rechner des Nutzers läuft dafür nichts. Sichtbar ist das nur für den Inhaber. Die Zeile je Anbieter zeigt den
-  Gesamtstand aller Konten, nicht das vollste Konto (2026-11-26).
+  Rechner des Nutzers läuft dafür nichts. Seine eigenen Abos sieht nur ihr Inhaber. Die Zeile je Anbieter zeigt den
+  Gesamtstand aller Konten, nicht das vollste Konto (2026-11-26). Dazu sieht ein Nutzer jedes Abo eines anderen
+  Inhabers, das seine Sessions verwenden dürfen (Pool des Operators, Freigaben seiner Organisationen), getrennt von den
+  eigenen und in seinem Gesamtstand mitgezählt: dessen gemessenen Stand, seinen eigenen Verbrauch und seine Tasks darauf,
+  nie den Inhaber und nichts vom Verbrauch anderer (2026-12-03).
 - **Wortlaut:** „ich will das auf agent.dfx.swiss sehen können“ (zu einer Tabelle mit dem verbleibenden
   Wochenkontingent aller seiner Claude-Abos) · „nein, ich will es im agent dashboard“ · „wir haben im agent repo
   einmal ein schönes dashboard gebaut extra dafür, das will ich! und zwar zentral, und zwar für alle meine abos! ich
   will nichts local laufen lassen, soll alles zentral“ · „wie entsteht der balken oben mit den 99% ? ist das korrekt
-  berechnet?“ (2026-11-26 09:10, zur Zeile je Anbieter, die das vollste Konto zeigte)
+  berechnet?“ (2026-11-26 09:10, zur Zeile je Anbieter, die das vollste Konto zeigte) · „Scope: every subscription the
+  user's sessions MAY use (operator pool and org shares), not only those used in the current window. The headline "net
+  free" / "usable now x of y" counts them too. Own subscriptions stay visibly separate from foreign ones“ und „Per
+  foreign subscription show: a label or stable short ID (no owner email, never a token), remaining 5-hour and weekly
+  quota with reset times, which of the user's tasks/sessions use it, and the user's estimated share“ (2026-12-03, zu
+  den Abos fremder Inhaber, auf denen die Sessions des Nutzers laufen)
 - **Bezug:** ergänzt [§4 Punkt 4](#k-4-b4) und [§7](#k-7); die zentrale Anmeldung und Messung regelt [E-31](#e-31).
 - **Umsetzung:** gebaut – [ADR-091](adr/091-subscriptions-at-a-glance.md) (KOR-68: Karte auf der Startseite, Seite
   „Meine Abos“) auf den Messungen von [ADR-090](adr/090-every-subscription-logged-in-centrally.md) (KOR-69).
@@ -805,7 +813,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   noch frei hat (ein Abo mit vollem 5-Stunden-Fenster oder voller Woche zählt 0 %, 2026-11-27). **Geändert durch
   [E-61](#e-61)** (2026-12-04): Die Abos mit ihrem verbleibenden Kontingent stehen nur noch an einem Ort, der Seite
   „Meine Abos“ (Kategorie „KI-Abos“); die Startseite zeigt statt der Karte den Link „Zu deinen KI-Abos“
-  ([ADR-642](adr/642-every-view-in-one-place.md) §3).
+  ([ADR-642](adr/642-every-view-in-one-place.md) §3). Die Abos fremder Inhaber (2026-12-03): gebaut –
+  [ADR-703](adr/703-subscriptions-my-tasks-may-use.md) (`shared` von `GET /v1/me/subscriptions`, Seite „Meine Abos“,
+  `agent-platform subscriptions list`).
 
 <a id="e-31"></a>
 
@@ -1604,7 +1614,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 - **Datum:** 2026-12-03
 - **Regel:** Das lokale Fenster ([E-51](#e-51)) – ein Doppelklick auf das Programm „DFX Cloud Task“, `window new` und
-  `window open <task>` – ist ein echtes `tmux attach` über OpenSSH an die tmux-Pane der Hauptsession in ihrer VM: die
+  `window open <task>` – ist ein echtes `tmux attach` über OpenSSH an die tmux-Pane der Hauptsession in ihrer VM (seit
+  der Änderung vom 2026-12-04 unten: an die Pane jeder Session des Tasks, auch eines Unteragenten): die
   Person arbeitet im echten Claude Code des Tasks, genau wie mit einem lokalen `claude` in tmux (ganze Fläche,
   Farben, Grösse, Scrollen, Maus, Kopieren und Einfügen, alle Tasten, weil es tmux über SSH ist). Claude Code läuft in
   der VM des Tasks auf den Claude-Abos der Plattform, nie auf dem Rechner der Person. `window new` fragt nichts: es
@@ -1645,6 +1656,32 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** gebaut – [ADR-544](adr/544-window-ssh-tmux-attach.md): Gerätanfrage `terminal.attach`, der Tunnel
   des Hubs (das Relais der VNC-Tunnel von [ADR-106](adr/106-vnc-when-a-human-is-needed.md)), je Verbindung ein
   `sshd -i` in der VM mit erzwungenem `tmux attach`, `window new` mit einer Hauptsession ohne ersten Prompt.
+- **Änderung 2026-12-04 (jede Session, Button „tmux starten“):** Jede Session eines Tasks lässt sich anhängen, die
+  eines Unteragenten genauso wie die Hauptsession; die Rechte sind die des Tasks (wer schreiben darf, hängt schreibend
+  an, wer nur lesen darf, liest mit). Auf der Seite eines Tasks hat jede laufende Session einen Button „tmux
+  starten“: ein Klick öffnet das Terminal auf dem Mac der Person, angehängt an Claude Code dieser Session, ohne
+  weiteren Schritt. Ein Browser kann kein Programm starten; deshalb registriert `agent-platform window install` einmal
+  einen kleinen Handler für Links `dfx-agent://open?task=<id>&session=<id>`, der nur genau diese Form annimmt und
+  nichts anderes ausführt als `window open <task> --session <session>` in einem neuen Terminal-Fenster. Ist der Handler
+  nicht installiert, sagt die Seite in Worten, wie man ihn installiert. macOS fragt beim ersten Klick einmal, ob „DFX
+  Agent Link“ das Terminal steuern darf (der Browser fragt einmal, ob er den Link öffnen darf); wird das verweigert,
+  sagt ein Hinweis, wo man es erlaubt. Solange ein Terminal an der Pane eines
+  Unteragenten hängt, wird er nicht pausiert, und seine Leerlaufzeit zählt ab dem Moment, in dem das letzte Terminal
+  gegangen ist, wie bei der Hauptsession. Ein in die Pane eines Unteragenten getippter Turn folgt derselben Regel wie
+  einer in der Hauptsession (Task 01a24211, Pull Request #636: der Agent handelt als Agent seines Tasks). Wortlaut:
+  > Können wir das so machen, dass ich mit tmux auf jede Claude Code Session zugreifen kann? Das wäre mega.
+
+  und
+
+  > das bitte als Button einbauen. Auf agent.defense.sys kann ich eine Session, also einen Task auswählen. Zu jedem Task
+  > möchte ich die Sessions sehen und dann bei der Session gibt es sowas wie Tmux starten als Button und da kann ich
+  > draufdrücken und dann startet das vollautomatisch.
+
+  und auf die Aussage, dass das heute nur für die Hauptsession geht:
+  > Oben schreibst du, dass es nur für die Hauptsession geht und nicht für Unteragenten. Aber warum? Ein Unteragent
+  > wird ja auch ganz normal als Claude Code gestartet.
+
+  Umgesetzt in [ADR-544](adr/544-window-ssh-tmux-attach.md), Abschnitt „Change of 2026-12-04“.
 - **Nachtrag 2026-12-04 – Bilder und Dateien ins Fenster:** Nachdem Claude Code in der Cloud einen ins Fenster
   gezogenen Bildschirmfoto-Pfad des Macs nicht öffnen konnte, wurde dem Auftraggeber erklärt: „Claude läuft nicht auf
   deinem Mac, sondern in der Cloud, und kann deshalb deine Bilder nicht sehen, wenn du sie ins Fenster ziehst ... Soll
@@ -1847,7 +1884,46 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 <a id="e-63"></a>
 
-### E-63 – Entwickelt wird nur auf agent.dfx.swiss: die Regeln und das Wissen des Teams sind in jeder Session
+### E-63 – Beliebig viele Orchestratoren je Person
+
+- **Datum:** 2026-12-02
+- **Regel:** Eine Person darf beliebig viele Orchestratoren gleichzeitig haben: lokale Agenten auf einem oder mehreren
+  Rechnern und Orchestratoren auf der Plattform, in jeder Mischung, ohne Obergrenze. Ein neuer Orchestrator ersetzt
+  keinen bestehenden; ein Orchestrator endet nur durch einen ausdrücklichen Widerruf (in den Einstellungen, mit
+  `agents revoke`) oder mit dem Ende seiner Plattform-Session. Was ein Orchestrator für die Person oder die
+  Organisation geschrieben hat, bleibt gültig, wenn ein weiterer dazukommt. Jeder Orchestrator hat eigene Schlüssel
+  und ein eigenes Zertifikat der Person; die Freigabe eines lokalen Agenten bleibt die Passkey-Geste.
+- **Wortlaut:** Titel „Es soll beliebig viele Orchestratoen geben“, Beschreibung „Die Einschränkung auf nur einen
+  orchestrator soll vollständig entfernt werden“
+- **Bezug:** löst „genau einer“ in [Idee 34](#k-idee-34) und [A3](#a-3) ab (die jüngere ausdrückliche Aussage gilt,
+  [E-01](#e-01)); Passkey-Freigabe, eigene Identität, Audit und Widerruf aus Idee 34 bleiben. Die Ausnahme der
+  Passkey-Zustimmung in [E-49](#e-49) gilt weiter für jeden neuen Orchestrator eines Kontos mit Passkey.
+- **Umsetzung:** [ADR-432](adr/432-any-number-of-orchestrators.md).
+
+<a id="e-64"></a>
+
+### E-64 – GitHub nur mit einer Identität der Aufgabe oder ihres Eigentümers
+
+- **Datum:** 2026-12-04
+- **Regel:** Ein GitHub-Schritt einer Session nutzt nur eine GitHub-Identität ihrer Aufgabe oder des Eigentümers der
+  Aufgabe (sein eigenes Konto oder ein Firmenkonto, das er nutzen darf), nie das eigene Konto einer anderen Person,
+  auch nicht der Person, die die Anweisung gegeben hat. Fehlt die richtige Identität, bricht der Schritt mit einer
+  klaren Meldung ab (oder wartet, bis der Eigentümer GitHub verbindet). Die Wahl des eigenen Kontos einer anderen
+  Person wird abgelehnt, gezählt und alarmiert; dazu gibt es einen Test.
+- **Wortlaut:**
+  > Eine Sitzung benutzt nur die GitHub-Identität ihrer Aufgabe oder ihres Eigentümers, nie die einer anderen Person.
+  > Fehlt die richtige, bricht der Schritt mit klarer Meldung ab. Dazu Test und Alarm.
+- **Bezug:** **ersetzt den GitHub-Satz der Auslegung [A15](#a-15)** („GitHub-Aktionen laufen nur mit Identitäten,
+  die der Anweisende nutzen darf“) und damit für GitHub die persönliche Verbindung des Anweisenden aus
+  [ADR-070](adr/070-personal-connections-follow-the-instruction.md) und [ADR-078](adr/078-github-identities.md)
+  Abschnitt 2. Die Anweisung trägt weiter ihren verifizierten Menschen ([A15](#a-15), „ausgelöst durch“).
+- **Umsetzung:** gebaut – [ADR-628](adr/628-github-identity-of-the-task-owner.md): `credentials.acting.identity_user`
+  (der Eigentümer der Aufgabe), Hub-Prüfung H2a und die Wahl der Aufgaben-Identität gegen den Eigentümer, Zähler
+  `agent_runner_github_identity_foreign_total` und Alarm `agent-runner-github-identity-foreign`.
+
+<a id="e-65"></a>
+
+### E-65 – Entwickelt wird nur auf agent.dfx.swiss: die Regeln und das Wissen des Teams sind in jeder Session
 
 - **Datum:** 2026-12-02
 - **Regel:** Alle Mitarbeitenden entwickeln ausschließlich auf agent.dfx.swiss, nie lokal. Die Regeln und das Wissen,
@@ -1882,7 +1958,8 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 - **A2 – „Konflikte beheben“:** Der PR-Branch wird per Merge-Commit aktualisiert, nichts wird überschrieben
   ([Idee 41](#k-idee-41)). Rebase mit `--force-with-lease` nur nach ausdrücklichem Entscheid.
 <a id="a-3"></a>
-- **A3 – Agent des Nutzers:** genau ein Hauptorchestrator je Nutzer ([Idee 34](#k-idee-34)); Koppeln und Ersetzen nur
+- **A3 – Agent des Nutzers:** beliebig viele Orchestratoren je Nutzer ([E-63](#e-63), vorher genau einer nach
+  [Idee 34](#k-idee-34)); Koppeln und Widerrufen nur
   mit einer Passkey-Geste, soweit es um das Konto eines Menschen geht (ein Konto ohne Mensch regelt [E-27](#e-27));
   der Agent kann alles, was der Nutzer kann ([E-04](#e-04)), und hält dazu dessen Identität.
   Eine eigene Identität mit Rotation ist eine spätere Härtung. Die Plattform-Schnittstelle mit Audit gilt als
@@ -1934,8 +2011,8 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 <a id="a-15"></a>
 - **A15 – Gemeinsame Sessions:** Jede Anweisung trägt den verifizierten Menschen, der sie gegeben hat, und ihre
   Folgen gehören ihm: Jede Operation daraus nennt ihn im Audit („ausgelöst durch“), der Verbrauch wird weiter der
-  Organization belastet ([Idee 36](#k-idee-36), [Idee 37](#k-idee-37)). GitHub-Aktionen laufen nur mit
-  Identitäten, die der Anweisende nutzen darf ([§9 Punkt 3](#k-9-b3)).
+  Organization belastet ([Idee 36](#k-idee-36), [Idee 37](#k-idee-37)). Mit welcher GitHub-Identität ein Schritt
+  handelt, regelt seit dem 2026-12-04 [E-64](#e-64) ([§9 Punkt 3](#k-9-b3)).
 <a id="a-16"></a>
 - **A16 – Mittelbare Ausführung:** Workflow-Dateien im Ziel-Repository werden nicht gesperrt; ein Workflow läuft mit
   den Rechten, die der verbundene GitHub-Account dort hat ([E-08](#e-08), [E-11](#e-11), [§9 Punkt 5](#k-9-b5)).
@@ -2028,6 +2105,7 @@ Stand 2026-12-04. Was hier steht, widerspricht dem gebauten Stand noch und wird 
 | [E-34](#e-34), [A20](#a-20) CI-Runner | Kein CI-Dienst; selbst gehostete GitHub-Actions-Läufe laufen nicht über agent.dfx.swiss | Paket noch nicht vergeben (Entscheide [spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions)) |
 | [E-35](#e-35), [E-36](#e-36) Gemeinsame Kapazität ([A21](#a-21)) | Runner laufen auf eigenen Rechnern neben der Plattform; die Kapazität der Plattform zählt nur RAM | Paket noch nicht vergeben (Entscheide [spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions); [§6.6](spec/16-ci-runners.md#66-shared-capacity)) |
 | [E-34](#e-34), [E-35](#e-35) gerätegebundene Läufe | Gerätegebundene Läufe (Deploy) laufen heute auf einem Runner ausserhalb der Plattform; das widerspricht E-34 und E-35, und [A20](#a-20) erfasst sie nicht. Entschieden am 2026-11-27 (D-1 (c), [spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions)): signiertes Pull-Deployment – der Zielserver holt sein Update selbst, kein Runner auf ihm | Signiertes Pull-Deployment nach D-1 (c); Paket noch nicht vergeben |
+| [E-50](#e-50) Release der Plattform-Geräte ([ADR-618](adr/618-platform-release-in-minutes.md)) | Der Release-Befehl des Betreibers erreicht jedes Plattform-Gerät über SSH als Administrator mit `sudo` ohne Passwort. Dieser Zugang (Schlüssel, sudoers-Regel) wird einmal je Gerät bei der Installation eingerichtet ([runbooks/runner-installation.md](runbooks/runner-installation.md) §3 Schritt 5); der Schlüssel, die Geräteliste und die Einstellungen des Release liegen beim Release-Befehl auf dem Arbeitsplatz des Betreibers, nicht auf agent.dfx.swiss. Ein Release selbst braucht keinen Handgriff auf einem Gerät | Signiertes Pull-Deployment nach D-1 (c) ([spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions)): das Gerät holt sein Release selbst; Paket noch nicht vergeben |
 | [A13](#a-13) Default-Workgroup | Das Schreibrecht in der Default-Workgroup lässt sich nicht herabsetzen | KOR-55 |
 | [E-32](#e-32) Arbeitsweisen | Werkzeug `agent`, alter Hub und die Werkzeuge, mit denen die Plattform gebaut wird, laufen lokal; es gibt keine wählbare Arbeitsweise; A38 kann die Slots nicht auf Programme verschiedener Anbieter legen (nur Claude Code, [§4 Punkt 6](#k-4-b6)) | Pakete nach [ADR-098](adr/098-working-modes.md) §9 |
 | [E-49](#e-49) Arbeitsweise einschalten im gehosteten Orchestrator | Eine Person schaltet eine Arbeitsweise im Web ein. Eine Plattform-Session und ihr Agent tun das nur über die Operation `task.mode` mit dem Zitat der Anweisung ([ADR-098](adr/098-working-modes.md) §3). Der gehostete Orchestrator darf aber keine Operation ausführen ([ADR-320](adr/320-hosted-orchestrator.md) §3) und kann deshalb eine Arbeitsweise auch auf ausdrückliche Anweisung seiner Person nicht einschalten (ausser den Arbeitsweisen, die seine eigene Aufgabe weitergibt). Auflistung, Ausschalten und Weitergeben sind freigegeben. Vorläufig gilt die geschriebene Ausnahme in [ADR-320](adr/320-hosted-orchestrator.md) §3: Der Orchestrator verweist die Person zum Einschalten auf das Web. Varianten: (A) Das Profil `orchestrator` bekommt genau die Operation `task.mode`, nur für andere Aufgaben als die eigene. Die Zitatprüfung des Runners lässt nur die Anweisung der Person einschalten. (B) Die Ausnahme bleibt dauerhaft. Empfehlung: A. Das Einschalten auf ausdrückliche Anweisung gehört zum Verwalten anderer Sessions, die Zitatprüfung schliesst eigenmächtiges Einschalten aus, und nur so ist der Agent der Person gleichgestellt (E-49) | Entscheid des Owners offen |
@@ -2035,9 +2113,10 @@ Stand 2026-12-04. Was hier steht, widerspricht dem gebauten Stand noch und wird 
 | [E-50](#e-50) ohne Zustimmung keine Zugangsdaten | teils – entschieden und gebaut für Plattform-Geräte: Die Zustimmungsregel von [ADR-060](adr/060-direct-admission-of-existing-accounts.md) Punkt 3 gilt nur noch für Geräte einer Organisation (eigene Hardware eines Kunden; Begründung [ADR-470](adr/470-platform-key.md)); Plattform-Geräte öffnen den `CK` jeder Person über den Plattform-Schlüssel, auch per `admit` Aufgenommener. Das wirkt, sobald ein Plattform-Gerät den `CK` der Person hält; sonst erst mit ADR-470 Schritt b (Browser bzw. Agent-Werkzeug der Person) | ADR-470 Schritt b |
 | [E-50](#e-50) Geheimnisse des Betreibers auf der Platte eines Geräts | Die Betreiber-Abos sind Token-Dateien (`OPERATOR_SUBSCRIPTION_DIR`, [ADR-052](adr/052-operator-subscriptions.md); der Umzug auf zentrale Anmeldungen, [ADR-090](adr/090-every-subscription-logged-in-centrally.md) §5, ist nicht abgeschlossen), das Betreiber-GitHub-Token ist eine Datei (`OPERATOR_GITHUB_TOKEN_FILE`, [ADR-053](adr/053-operator-github-account.md), [ADR-078](adr/078-github-identities.md) §7), die Schlüssel des Modell-Zugangs sind Dateien (`OPENROUTER_KEY_FILE`, `AGENT_RUNNER_OPENROUTER_MANAGEMENT_KEY_FILE`, [ADR-081](adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md); [spec/05-runner.md](spec/05-runner.md) §2). Jedes Plattform-Gerät braucht sie von Hand kopiert, und ein Prozess auf einem Rechner des Betreibers erneuert und kopiert die Abo-Dateien. Der Plattform-Schlüssel, unter dem sie zentral liegen werden, steht ([ADR-470](adr/470-platform-key.md)) | ADR-470 Schritt c |
 | [E-50](#e-50) Kopplung und Schlüssel eines lokalen Agenten | Die Kopplung und die privaten Schlüssel eines Agenten liegen nur auf seinem Rechner (`~/.agent-platform` oder Schlüsselbund, [spec/11-agent-access.md](spec/11-agent-access.md) §8.1). Ein anderer Rechner oder ein neuer Agent beginnt ohne sie und muss neu gekoppelt werden; bei einem Widerruf löscht das Werkzeug sie | Entscheid des Owners (eigener Schlüssel je Agent oder zentral), dann Paket |
-| [E-50](#e-50) Konten der Organisation hängen am eintragenden Agenten | Ein Firmen-Datensatz (GitHub-Konto mit Signierschlüssel; seit [ADR-681](adr/681-github-app-company-identity.md) die GitHub App der Organisation mit ihrem privaten Schlüssel) gilt nur, solange sein Verfasser ein aktiver Admin oder dessen nicht widerrufener Agent ist ([spec/04-crypto.md](spec/04-crypto.md) §4.4, [ADR-078](adr/078-github-identities.md), `src/agent_runner/credentials/identities.py` `_author_key`). Ersetzt eine neue Kopplung den Agenten ([ADR-082](adr/082-agent-own-identity.md) §3, [ADR-320](adr/320-hosted-orchestrator.md) §1), werden alle diese Konten auf jedem Gerät ungültig (so am 2026-12-02) | Paket in Arbeit (beliebig viele Orchestratoren je Person, nichts ersetzt einen anderen Agenten) |
+| [E-50](#e-50) Token der lokalen CLI-Brücke | Die Brücke `agent cli-bridge` des Werkzeugs `agent` legt ihr Token beim Start selbst an und hält es nur in `$AGENT_HOME/cli-bridge.token` auf ihrem Gerät ([DESIGN.md](../../DESIGN.md) §17); auf diesem Gerät braucht es keinen Handgriff. Ein Prozess des Besitzers hinter einem Präfix aus `runtime-targets.json` bekommt es nur, wenn ihm `AGENT_CLI_BRIDGE_TOKEN` von Hand gesetzt wird, wie heute schon `AGENT_CLI_BRIDGE` | Entscheid des Owners (Übergabe an solche Prozesse ohne Handgriff oder bleibende Ausnahme), dann Paket |
+| [E-50](#e-50), [E-63](#e-63) Konten der Organisation hängen am eintragenden Agenten | Ein Firmen-Datensatz (GitHub-Konto mit Signierschlüssel; seit [ADR-681](adr/681-github-app-company-identity.md) die GitHub App der Organisation mit ihrem privaten Schlüssel) gilt nur, solange sein Verfasser ein aktiver Admin oder ein nicht widerrufener Agent eines aktiven Admins ist ([spec/04-crypto.md](spec/04-crypto.md) §4.4, [ADR-078](adr/078-github-identities.md), `src/agent_runner/credentials/identities.py` `_author_key`). Eine neue Kopplung ersetzt seit [ADR-432](adr/432-any-number-of-orchestrators.md) keinen Agenten mehr; ungültig wird ein solcher Datensatz nur noch durch den ausdrücklichen Widerruf seines Verfassers (oder dessen Austritt), und Web und Werkzeug nennen ihn dann „nicht prüfbar“ mit dem einen Schritt zur Behebung | Ersetzen behoben ([ADR-432](adr/432-any-number-of-orchestrators.md)); Datensätze, die den Widerruf ihres Verfassers überdauern: Paket noch nicht vergeben |
 | [E-55](#e-55) Ein Kontomodell | Nur der Passkey meldet im Browser an, ein Passkey ohne PRF wird abgewiesen ([E-12](#e-12)); es gibt weder E-Mail noch Passwort; ein Schlüssel meldet nur über das Agenten-Werkzeug an; ob ein Konto einen aktiven Passkey hat, unterscheidet heute Konten von Menschen und Konten eines Agenten allein (Wiederherstellung zu einem neuen Agenten, Ersetzen des Hauptorchestrators, alte Bestätigungsform; [ADR-071](adr/071-agent-own-account.md) §4, [ADR-082](adr/082-agent-own-identity.md) §9.10) | AUTH-02 … AUTH-08 ([ADR-563](adr/563-one-account-model.md) §16) |
 | [E-58](#e-58) Berechnungen im Client | Der Web-Client und das Agentenwerkzeug berechnen noch fachliche Grössen, Zustände und Regeln selbst aus Rohwerten des Hubs (Liste mit Stellen und Zielfeldern in [frontend-logic-inventory.md](frontend-logic-inventory.md)); Spezifikationstexte, die eine solche Berechnung im Browser beschreiben (etwa [spec/03-api.md](spec/03-api.md) und [spec/06-web.md](spec/06-web.md) zu „netto frei“, [ADR-091](adr/091-subscriptions-at-a-glance.md) §3b/§3c), gelten bis zu ihrem Umzug | Die Pull Requests je Bereich in frontend-logic-inventory.md |
-| [E-62](#e-62) Ein Runner ist nur Hardware | Der Runner-Dienst auf jedem Plattform-Gerät hält den Plattform-Schlüssel und die `CK` aller Personen, öffnet jede Zugangsdaten-Aufzeichnung, gibt Modell-Zugangsdaten im Klartext an das Gateway der VM, meldet Claude-Abos an (Setup-Token über Claude Code auf dem Gerät, Postfach-Automation mit Chromium), erneuert und misst sie, führt jede GitHub-, Postfach- und `dfx.debug`-Operation mit Zugangsdaten aus und liest Dateien des Betreibers (`OPERATOR_SUBSCRIPTION_DIR`, `OPERATOR_GITHUB_TOKEN_FILE`, `OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE`); auf einem Mac-Controller ruft er mit dem Konnektor `MAC_MDM_COMMAND` die Programmierschnittstelle des MDM mit dem Zugang des Betreibers auf; der CI-Controller `agent-ci` eines Pool-Geräts hält den privaten Schlüssel der GitHub App „agent CI“ und ruft GitHub damit auf; er hält die Schlüssel der Organisationen und öffnet damit Prompts und Sitzungsdaten, die er nur weiterleiten soll | [ADR-538](adr/538-a-runner-is-only-hardware.md), Pakete P1–P7 |
+| [E-62](#e-62) Ein Runner ist nur Hardware | Der Runner-Dienst auf jedem Plattform-Gerät hält den Plattform-Schlüssel und die `CK` aller Personen, öffnet jede Zugangsdaten-Aufzeichnung, gibt Modell-Zugangsdaten im Klartext an das Gateway der VM, meldet Claude-Abos an (Setup-Token über Claude Code auf dem Gerät, Postfach-Automation mit Chromium), erneuert und misst sie, führt jede GitHub-, Postfach- und `dfx.debug`-Operation mit Zugangsdaten aus und liest Dateien des Betreibers (`OPERATOR_SUBSCRIPTION_DIR`, `OPERATOR_GITHUB_TOKEN_FILE`, `OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE`); auf einem Mac-Controller ruft er mit dem Konnektor `MAC_MDM_COMMAND` die Programmierschnittstelle des MDM mit dem Zugang des Betreibers auf; der CI-Controller `agent-ci` eines Pool-Geräts hält den privaten Schlüssel der GitHub App „agent CI“ und ruft GitHub damit auf; er hält die Schlüssel der Organisationen und öffnet damit Prompts und Sitzungsdaten, die er nur weiterleiten soll; auch ohne diese Schlüssel liest er in seinem Prozess, was seine Sitzungen durch ihn schicken: die Antworten der Lese-Werkzeuge der Plattform, Parameter und Ergebnisse der Operationen, die er auf seinen VMs ausführt (`workvm.*`, `test.run`, `browser.*` mit dem dort getippten Text, auch Passwörtern, und den Aufzeichnungen `browser.action` und `browser.state`, dem Live-Bild des Browsers und dem Bildschirm von `vnc.open` der Art `session`, `subagent.*`), den Text der Aufgaben-Operationen sowie von `review.verdict` und `security.report`, die Protokolle der Testläufe und Work-VM-Jobs, den gespiegelten Workspace und, auf einem dedizierten Mac, Befehle, Ausgabe und Workspace von `mac.*` und dessen Bildschirm | [ADR-538](adr/538-a-runner-is-only-hardware.md), Pakete P1–P7 (P7 erst mit seinen letzten Schritten, §4a und §7); dedizierte Macs: eigener Schritt nach P7, den der Auftraggeber bestellt (§4a) |
 | [E-62](#e-62) Geräte einer Organisation | Ausnahme bis zum Entscheid: Geräte einer Organisation (eigene Hardware eines Kunden, auch der eigene Mac von [ADR-074](adr/074-own-device-without-terminal.md)) behalten auch nach P6 die `cred`-Schlüssel, die sie mit der Zustimmung von [ADR-060](adr/060-direct-admission-of-existing-accounts.md) bekommen, die Zugangsdaten-Funktionen, die sie heute ausführen, und die Programme dafür ([ADR-538](adr/538-a-runner-is-only-hardware.md) §6) | Entscheid D-538-1 des Auftraggebers ([ADR-538](adr/538-a-runner-is-only-hardware.md) §9), dann Paket |
 | Ideen 27–47, §16 | Stand je Idee in [spec/01-requirements.md](spec/01-requirements.md) Block R-16 | dort genannt |

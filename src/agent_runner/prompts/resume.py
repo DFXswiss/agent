@@ -85,6 +85,9 @@ Amend = Callable[[LocalSession, dict[str, Any]], Awaitable[None]]
 """Completes the `POST /v1/sessions` request of a resumed child session (module docstring)."""
 RESUMED = "resumed"
 RETRY = "retry"
+TERMINAL_WAKE = records.TERMINAL_WAKE
+"""The reason of the `resuming` transition of a session woken for a person's terminal without a prompt, kept as its
+`resume_reason` (`sessions.records`)."""
 ENDED = "ended"
 MAX_ATTEMPTS = 10
 """Resume attempts of one session that end `guest_unreachable` (unreachable, unhealthy or reassigned guest) before
@@ -141,22 +144,52 @@ class Resumer:
         self.env = env
         self.starter = Starter(env)
         self.attempts: dict[str, int] = {}
+        self.unsent: set[str] = set()
+        """Sessions whose last resume answered `retry` before its request went to a guest: no guest session was
+        created or changed by it (`wake` may put such a session back to `suspended`)."""
         self.waiting: set[str] = set()
         """Sessions whose last resume waited for room (`vm_full`): their caller names that cause (`subagents.turns`)."""
 
-    async def resume(self, session: LocalSession, amend: Amend | None = None) -> str:
+    async def resume(self, session: LocalSession, amend: Amend | None = None, reason: str | None = None) -> str:
         """`resumed`, `retry` (guest or VM not reachable now, or the store too busy) or the failure reason the session
-        ended with; `amend` completes the request of a child session (module docstring). It runs in its turn of the
-        daemon's queue of starts and resumes (`sessions.gate`, HOT-42)."""
+        ended with; `amend` completes the request of a child session (module docstring), `reason` is the reason of its
+        `resuming` transition (`TERMINAL_WAKE`: woken for a person's terminal). It runs in its turn of the daemon's
+        queue of starts and resumes (`sessions.gate`, HOT-42). A `retry` whose request never went out is noted in
+        `unsent`; one whose request went out may have reached the guest with only its answer lost."""
         async with self.env.turn("resume", session.id):
             self.waiting.discard(session.id)
             if await self._gone(session.id):
                 return ENDED
             made: list[str] = []
             try:
-                return await self._resume_once(session, amend, made)
+                outcome = await self._resume_once(session, amend, made, reason)
             except PoolTimeout:
-                return await self._store_busy(session.id, made)
+                outcome = await self._store_busy(session.id, made)
+            if outcome == RETRY and not made:
+                self.unsent.add(session.id)
+            else:
+                self.unsent.discard(session.id)
+            return outcome
+
+    async def wake(self, session: LocalSession, amend: Amend | None = None) -> str:
+        """Resume `session` - read under its caller's lock - for a person's terminal without a prompt (`TERMINAL_WAKE`;
+        `Deliverer.wake_session` for a main session, `Turns.wake_child` for a subagent); the resume's outcome. A wake
+        that must be tried again (`RETRY`) before its request went to a guest (`unsent`) puts the session back to
+        `suspended` when this wake moved it out of `suspended`: nothing but a window drives a wake, and a session left
+        `resuming` after the window closed would wait for the hub's watchdog to end it; the next window, prompt or
+        instruction resumes it as any suspended session. A `RETRY` after the request went out keeps `resuming` - the
+        guest may have taken it with only its answer lost, and its agent's ready report then makes the session `idle`
+        (`sessions.journal`) -, and so does a wake of a session that was `resuming` already (an earlier wake, delivery
+        or hand-over whose request may have reached the guest), also when this attempt's request never went out."""
+        outcome = await self.resume(session, amend, TERMINAL_WAKE)
+        if outcome == RETRY and session.state == "suspended" and session.id in self.unsent:
+            async with self.env.transaction() as conn:
+                current = await records.get(conn, session.id)
+                if current is not None and current.state == "resuming":
+                    fields = {"resume_reason": None}
+                    at = self.env.at()
+                    await records.advance(conn, self.env.outbox, session.id, "suspended", at=at, fields=fields)
+        return outcome
 
     async def _gone(self, sid: str) -> bool:
         """The session ended or is stopping before its resume began: no VM is restarted or cloned for it."""
@@ -184,7 +217,9 @@ class Resumer:
         env.line(f"resume_deferred session_id={sid} reason=store_busy attempt={attempts} guest_stopped={len(made)}")
         return RETRY
 
-    async def _resume_once(self, session: LocalSession, amend: Amend | None, made: list[str]) -> str:
+    async def _resume_once(
+        self, session: LocalSession, amend: Amend | None, made: list[str], reason: str | None = None
+    ) -> str:
         env = self.env
         sid = session.id
         desired = await self._child_model(desired_of(env, session))
@@ -206,7 +241,9 @@ class Resumer:
         except Exception as exc:
             placed = exc  # failed below like any other failure of the resume
         async with env.transaction() as conn:
-            await records.advance(conn, env.outbox, sid, "resuming", at=env.at())
+            # the reason stays on the row until the next resume: the journal reads it when the agent is ready
+            fields = {"resume_reason": reason}
+            await records.advance(conn, env.outbox, sid, "resuming", at=env.at(), reason=reason, fields=fields)
             current = await records.get(conn, sid)
         if current is None or current.state != "resuming":
             # stopped (or failed) meanwhile: no guest session is started again

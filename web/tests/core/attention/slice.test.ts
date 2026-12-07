@@ -18,6 +18,7 @@ import {
   groupLoading,
   groupPage,
   inList,
+  isAcross,
   isAttentionRow,
   isCategory,
   isSummary,
@@ -25,6 +26,7 @@ import {
   matches,
   OVERVIEW_LIST,
   OVERVIEWS,
+  putAcross,
   putSummary,
   situationKind,
   SITUATIONS,
@@ -99,8 +101,11 @@ describe('validation', () => {
       open_paused: 0,
       open_result: 3,
       open_todo: 0,
+      open_total: 9,
     };
     expect(isSummary(summary)).toBe(true);
+    // the form of a hub of before HOME-TOTALS: without the hub's open total
+    expect(isSummary({ ...summary, open_total: undefined })).toBe(false);
     expect(isSummary({ ...summary, open_merge: undefined })).toBe(false);
     expect(isSummary({ ...summary, working: -1 })).toBe(false);
     expect(isSummary({ ...summary, open_no_agent: undefined })).toBe(false);
@@ -167,9 +172,32 @@ describe('groups', () => {
       open_paused: 0,
       open_result: 0,
       open_todo: 0,
+      open_total: 1,
     };
     putSummary(store, 'o', summary);
     expect(store.getState().attention.summaries.o).toEqual(summary);
+    // the counters over every org (HOME-TOTALS): kept as they are, and each org's own counters with them
+    const other = { ...summary, needs_decision: 2, open_total: 2 };
+    const across = {
+      total: { ...summary, needs_decision: 3, open_total: 3 },
+      orgs: [
+        { org_id: 'p', summary: other },
+        { org_id: 'o', summary },
+      ],
+    };
+    expect(store.getState().attention.across).toBeNull();
+    expect(isAcross(across)).toBe(true);
+    for (const bad of [
+      null,
+      { ...across, total: other.open_total },
+      { ...across, orgs: null },
+      { total: summary, orgs: [{ org_id: '', summary }] },
+      { total: summary, orgs: [{ org_id: 'p', summary: { ...summary, open_total: -1 } }] },
+    ])
+      expect(isAcross(bad)).toBe(false);
+    putAcross(store, across);
+    expect(store.getState().attention.across).toBe(across);
+    expect(store.getState().attention.summaries).toEqual({ o: summary, p: other });
   });
 
   it('page in the hub order, skip records of another category and continue with further pages', () => {

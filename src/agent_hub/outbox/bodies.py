@@ -14,6 +14,7 @@ rules (`agent_hub.wraps.rules`) check them, as they do for `POST /v1/events` and
 
 from __future__ import annotations
 
+import re
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
@@ -40,6 +41,8 @@ ITEM_KINDS = (
     "dfx_key_issued",
     "dfx_key_usage",
     "session_wait",
+    "session_release",
+    "child_prompt",
 )
 """A copy of `contracts/enums/outbox-item-kinds.json` (a test compares them)."""
 OUTBOX_AUDIT_ACTIONS = (
@@ -76,6 +79,7 @@ OUTBOX_AUDIT_ACTIONS = (
     "session.continued",
     "ci.job",
     "session.pr_missing",
+    "cloudflare.pages",
     "session.skills",
 )
 """A copy of `contracts/enums/outbox-audit-actions.json` (a test compares them)."""
@@ -115,6 +119,7 @@ OPERATION_ERROR_CODES = (
     "repo_read_only",
     "mode_not_instructed",
     "mode_needs",
+    "device_short",
 )
 """A copy of `contracts/enums/operation-error-codes.json` (a test compares them)."""
 
@@ -134,6 +139,8 @@ ItemKind = Literal[
     "dfx_key_issued",
     "dfx_key_usage",
     "session_wait",
+    "session_release",
+    "child_prompt",
 ]
 Time = Annotated[
     str,
@@ -189,6 +196,7 @@ OperationErrorCode = Literal[
     "repo_read_only",
     "mode_not_instructed",
     "mode_needs",
+    "device_short",
 ]
 
 
@@ -260,6 +268,14 @@ class SessionTransitionBody(Strict):
     """HOT-44: the runner's full current state of the session after the hub refused one of its transitions."""
     restored_object: Uuid7 | None = None
     """The checkpoint a failed start had restored (`agent_hub.contexts.start_failures`); only with `failed`."""
+    jobs: bool | None = None
+    """ADR-631 section 5: a child placed for a parent on another device has a job running in one of its work VMs
+    (`agent_hub.operations.remote.jobs`); absent: unchanged."""
+    cut: Literal[True] | None = None
+    """ADR-631 section 6 step 3: the `stopping` and the `stopped` with `device_short` of a session whose waiting turn
+    the device cut."""
+    prompt_event_id: Uuid7 | None = None
+    """With `cut` and only then: the queue prompt that started the cut turn."""
 
     @model_validator(mode="after")
     def _optional_fields(self) -> SessionTransitionBody:
@@ -274,12 +290,22 @@ class SessionTransitionBody(Strict):
                 "dfx_choice",
                 "resync",
                 "restored_object",
+                "jobs",
             ),
         )
         if self.state == "failed" and {"wait_until", "dfx_choice"} & self.model_fields_set:
             raise ValueError("a failed session does not wait")
         if self.state != "failed" and "restored_object" in self.model_fields_set:
             raise ValueError("only a failed start names its restored checkpoint")
+        _absent_not_null(self, ("cut", "prompt_event_id"))
+        if (self.cut is None) != (self.prompt_event_id is None):
+            raise ValueError("a cut names its prompt, and a prompt only a cut")
+        if self.cut and (self.state not in ("stopping", "stopped") or self.reason != "device_short"):
+            raise ValueError("only the stopping and the end of a session with device_short name a cut")
+        if self.cut and {"wait_until", "dfx_choice", "resync"} & self.model_fields_set:
+            raise ValueError("the stopping and the end of a cut session carry no wait, choice or resync")
+        if "jobs" in self.model_fields_set and (self.state == "failed" or self.cut):
+            raise ValueError("jobs goes with a child's state that has not failed, not with a cut")
         return self
 
 
@@ -562,6 +588,44 @@ class SessionWaitBody(Strict):
     at: Time
 
 
+class SessionReleaseBody(Strict):
+    """`session_release` (ADR-631 sections 3 and 6): the device's answer to the release request of a main session."""
+
+    session_id: Uuid7
+    outcome: Literal["releasing", "cutting", "busy"]
+    at: Time
+    requested_at: Time
+    """The release request's `requested_at`, echoed: the request this answer belongs to (ADR-631 section 3)."""
+    prompt_event_id: Uuid7 | None = None
+    """With `cutting` and only then: the queue prompt that started the cut turn (ADR-631 section 6 step 3)."""
+
+    @model_validator(mode="after")
+    def _cut_prompt(self) -> SessionReleaseBody:
+        _absent_not_null(self, ("prompt_event_id",))
+        if (self.outcome == "cutting") != (self.prompt_event_id is not None):
+            raise ValueError("a cut names its prompt, and only a cut")
+        return self
+
+
+class ChildPromptBody(Strict):
+    """`child_prompt` (ADR-631 section 7): an instruction of a child on another device than its parent, routed by the
+    parent's device, or accepted or refused (with `code`) by the child's device (`agent_hub.operations.remote`)."""
+
+    operation_id: Uuid7
+    session_id: Uuid7
+    step: Literal["routed", "accepted", "refused"]
+    at: Time
+    code: OperationErrorCode | None = None
+    """Only with `refused`: why the child's device can never hand the instruction over."""
+
+    @model_validator(mode="after")
+    def _code_with_refused(self) -> ChildPromptBody:
+        _absent_not_null(self, ("code",))
+        if (self.step == "refused") != (self.code is not None):
+            raise ValueError("a code comes exactly with step refused")
+        return self
+
+
 class VmQueueCounts(Strict):
     """The waiting VM starts of a device per kind (VM-QUEUE)."""
 
@@ -792,6 +856,26 @@ class DfxRead(Strict):
     result: Literal["ok", "params_invalid", "limit_exceeded", "switched_off", "upstream_error", "timeout"]
 
 
+_PAGES_ID = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")]
+
+
+class CloudflarePages(Strict):
+    """`cloudflare.pages` (ADR-524 section 6): a session deployed to Cloudflare Pages or rolled production back with
+    the task owner's token - project, commit, deployments, digest, smoke test and outcome; never the token or the
+    account."""
+
+    operation_id: Uuid7
+    owner_id: Uuid7
+    kind: Literal["deploy", "rollback"]
+    project: Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9-]{0,57}$")]
+    commit_hash: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{40}$")] | None
+    deployment_id: _PAGES_ID | None
+    previous_deployment_id: _PAGES_ID | None
+    digest: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")] | None
+    smoke: Literal["ok", "failed"] | None
+    result: Literal["ok", "params_invalid", "not_found", "upstream_error", "timeout", "workvm_unavailable"]
+
+
 class Continued(Strict):
     """`session.continued` (HOT-28): the runner continued an interrupted turn itself; the person of that turn."""
 
@@ -867,11 +951,17 @@ AUDIT_DETAILS: dict[str, type[Strict]] = {
     "session.prompt_withdrawn": NoDetail,
     "mail.read": MailRead,
     "dfx.read": DfxRead,
+    "cloudflare.pages": CloudflarePages,
     "session.continued": Continued,
     "ci.job": CiJob,
     "session.pr_missing": PrMissing,
     "session.skills": SessionSkills,
 }
+
+
+CI_JOB_TARGET = re.compile(r"ci:[0-9a-f]{24}(?::[0-9a-f]{8})?")
+"""The target of `ci.job` (spec 16 section 18.1): an opaque keyed ID of a head or check, never a pull request number,
+commit or check name."""
 
 
 class AuditBody(Strict):
@@ -911,6 +1001,7 @@ class AuditBody(Strict):
         "session.continued",
         "ci.job",
         "session.pr_missing",
+        "cloudflare.pages",
         "session.skills",
     ]
     result: Literal["ok", "denied", "rejected", "duplicate", "failed"]
@@ -924,6 +1015,8 @@ class AuditBody(Strict):
     def _detail_of_the_action(self) -> AuditBody:
         _absent_not_null(self, ("task_id", "session_id"))
         AUDIT_DETAILS[self.action].model_validate(self.detail)
+        if self.action == "ci.job" and CI_JOB_TARGET.fullmatch(self.target_id) is None:
+            raise ValueError("ci.job target is not opaque")
         return self
 
 
@@ -943,6 +1036,8 @@ BODIES: dict[str, type[Strict]] = {
     "dfx_key_issued": DfxKeyIssuedBody,
     "dfx_key_usage": DfxKeyUsageBody,
     "session_wait": SessionWaitBody,
+    "session_release": SessionReleaseBody,
+    "child_prompt": ChildPromptBody,
 }
 
 

@@ -7,7 +7,8 @@ a commit of a company record has it as author and committer, is signed with its 
 `Co-authored-by`; amended by [ADR-681](681-github-app-company-identity.md) (2026-12-05): a company record may hold a
 GitHub App of the organization instead of a token, it acts as `<slug>[bot]` with short-lived installation tokens, and
 its commits carry no author, committer or own signature, so that GitHub signs them (sections 1, 4, 5 and the
-addendum).
+addendum). Amended by [ADR-628](628-github-identity-of-the-task-owner.md) (2026-12-04): the human H of section 2 is
+the task owner, not the person who gave the instruction; another person's own record is never used.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §7: the operator's token file is replaced by a GitHub identity record of the operator; and the device that opens identity records, holds their signing keys and signs commits is the central executor for sessions on platform devices, never a runner device of the platform (ADR-538 §2, §4, P4; devices of an organization keep this decision until D-538-1).
 
 - [KONZEPT](../KONZEPT.md): [Idee 31](../KONZEPT.md#k-idee-31), [Idee 37](../KONZEPT.md#k-idee-37), [Idee 42](../KONZEPT.md#k-idee-42), [§16 Punkt 7](../KONZEPT.md#k-16-b7)
@@ -79,7 +80,7 @@ runner computes for the signed object (the byte-exact form of the signed commit)
   unchanged, `k_cred = HKDF(CK_e, salt, P‖"credential")` with the organization's credential key): its readers are
   **devices only** – every active device that is a member of the organization and assigned to one of its workgroups
   (key model KM-35: never every member, and not one user's `CK`, which would not survive that user). They are
-  **authored only by an admin** of the organization (browser or agent tool; a record that stops being usable when its author's agent is replaced: Contradicts [E-50](../KONZEPT.md#e-50) (everything stored centrally), open in [KONZEPT part D](../KONZEPT.md#d-offen)). An admin writes each version under a
+  **authored only by an admin** of the organization (browser or agent tool; since [ADR-432](432-any-number-of-orchestrators.md) a new pairing replaces no agent, so a record stops being usable only when its author is revoked explicitly: Contradicts [E-50](../KONZEPT.md#e-50) (everything stored centrally) in that case, open in [KONZEPT part D](../KONZEPT.md#d-offen)). An admin writes each version under a
   **fresh epoch**: it creates the key, wraps it for every reader device, seals the record and forgets the key, so it
   cannot read the record back; the hub stores epoch, wraps and record in one transaction (`PUT
   /v1/github-identities/{id}` with `key {epoch, wraps}`). Devices holding an epoch wrap it to devices assigned later

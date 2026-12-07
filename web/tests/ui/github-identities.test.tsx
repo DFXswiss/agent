@@ -42,17 +42,19 @@ async function setup(options: { member?: boolean; private?: boolean } = {}): Pro
   return w;
 }
 
-/** Company record `id` written by an agent a new pairing of the user then replaced, `fine` by its successor (§9.14). */
+/** Company record `id` written by an agent the user then revoked, `fine` by its other agent (§9.14, ADR-432). */
 async function replacedAuthor(t: CredWorld, hub: IdentityHub, id: string, fine?: string): Promise<void> {
   const [bot, newer] = [await actor(`company bot ${id}`), await actor(`company bot 2 ${id}`)];
   const add = async (agent: Actor, gen: number): Promise<LogFields> => {
     const pub = agent.identity.public();
     const cert = await signCert(t.me.identity.sig.privateKey, { agent: agent.id, pub, user: t.me.id, gen });
-    return { type: 'agent_add', subject: agent.id, user: t.me.id, pub, gen, cert };
+    return { type: 'agent_add', subject: agent.id, user: t.me.id, pub, gen, cert, alongside: true };
   };
   t.world.add(bot, newer);
   await t.world.batch(t.me, [await add(bot, 1)]);
-  await t.world.batch(t.me, [await add(newer, 2)]); // a new pairing supersedes bot
+  await t.world.batch(t.me, [await add(newer, 2)]);
+  // the user revokes bot explicitly; a new pairing supersedes nobody (ADR-432 section 4)
+  await t.world.batch(t.me, [{ type: 'remove', subject: bot.id }]);
   act(() => setLog(t.store, t.org, t.world.log!));
   company(hub, id, { record: { header: { author: bot.id } } });
   if (fine !== undefined) company(hub, fine, { record: { header: { author: newer.id } } });
@@ -522,7 +524,7 @@ describe('which account writes (ADR-113)', () => {
     const select = await screen.findByTestId('composer.identity');
     expect(within(select).getAllByRole('option')).toHaveLength(2); // Automatic and the own account
     expect(screen.getByTestId('composer.identity.private')).toHaveTextContent(
-      'always use the own GitHub account of the person who gives the instruction',
+      'always use the own GitHub account of the task owner',
     );
   });
 
@@ -681,6 +683,53 @@ describe('the identity of a task', () => {
     fireEvent.click(screen.getByTestId('task.identity.save'));
     expect(await screen.findByTestId('task.identity.automatic')).toBeVisible();
   });
+
+  it("offers a writer of another person's task no own account, only the company accounts (ADR-628)", async () => {
+    await taskPage({ github_identity: null, owner_id: '01930001-0000-7000-8000-0000000000ff' });
+    fireEvent.click(await screen.findByTestId('task.identity.change'));
+    const select = await screen.findByTestId('task.identity.select');
+    expect(
+      within(select)
+        .getAllByRole('option')
+        .map((option) => option.textContent),
+    ).toEqual(['Automatic', expect.stringContaining('Company account of')]);
+  });
+
+  it.each([
+    ['a team', false, ['Automatic', 'octo-cat', expect.stringContaining('Company account of')]],
+    ['a private', true, ['Automatic', 'octo-cat']],
+  ])(
+    'keeps a stored choice that is not offered until a writer clears it in %s organization (ADR-628)',
+    async (_kind, isPrivate, options) => {
+      const { t } = await taskPage(
+        { github_identity: OWN, owner_id: '01930001-0000-7000-8000-0000000000ff' },
+        { private: isPrivate },
+      );
+      t.client.on(`PUT /v1/tasks/${TASK}/github-identity`, () => ({}));
+      fireEvent.click(await screen.findByTestId('task.identity.change'));
+      const select = await screen.findByTestId('task.identity.select');
+      await waitFor(() =>
+        expect(
+          within(select)
+            .getAllByRole('option')
+            .map((option) => option.textContent),
+        ).toEqual(options),
+      );
+      expect(select).toHaveValue(OWN);
+      // saving without a change sends nothing and keeps the stored choice
+      fireEvent.click(screen.getByTestId('task.identity.save'));
+      expect(await screen.findByTestId('task.identity.change')).toBeVisible();
+      expect(t.client.of(`PUT /v1/tasks/${TASK}/github-identity`)).toHaveLength(0);
+      expect(screen.queryByTestId('task.identity.automatic')).toBeNull();
+      // choosing "Automatic" clears it
+      fireEvent.click(screen.getByTestId('task.identity.change'));
+      fireEvent.change(await screen.findByTestId('task.identity.select'), { target: { value: '' } });
+      fireEvent.click(screen.getByTestId('task.identity.save'));
+      await waitFor(() => expect(t.client.of(`PUT /v1/tasks/${TASK}/github-identity`)).toHaveLength(1));
+      expect(t.client.of(`PUT /v1/tasks/${TASK}/github-identity`)[0]!.body).toEqual({ identity_id: null });
+      expect(await screen.findByTestId('task.identity.automatic')).toBeVisible();
+    },
+  );
 
   it('names the account "Automatic" acts with: the enabled workgroup default, else the own account', async () => {
     const { t, hub } = await taskPage({ github_identity: null });
