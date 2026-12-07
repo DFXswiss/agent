@@ -58,7 +58,7 @@
     {
       "adaptations": [],
       "copy": "src/agent_runner/crypto/credential.py",
-      "sha256": "195209cd09432ad112585852bbe2c4c5dfb04e2b4fff360169bf52a512179845",
+      "sha256": "533147585517837f33aa970e1d1971144e1e77e1a8e4508f8c083d7860aafdd4",
       "source": "src/agent_hub/crypto/credential.py"
     },
     {
