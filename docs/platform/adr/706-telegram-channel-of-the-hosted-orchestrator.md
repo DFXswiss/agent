@@ -218,8 +218,10 @@ orchestrators or of orchestrators in general, and changes no rule of agents.
 - Runner prompts: the sender line `VIA_TELEGRAM`.
 - Web: the settings section "Telegram" and the mark "via Telegram".
 - Rollout: hub first. An older runner ignores the record and the request kind (no bridge; the web shows the status
-  `unchecked`). The `prompt` body is a closed object: a reader from before this change refuses a body with `channel`
-  – an older web client shows such a prompt as an unverifiable item, an older runner would not deliver it. The prompt
+  `unchecked`). The `prompt` body is a closed object in the contracts, but readers judge it differently: an older web
+  client checks no prompt body against its schema (`core/store/reader.ts`: "the body schema is the kind's business")
+  and shows such a prompt as an ordinary prompt with its text, only without the mark "via Telegram"; an older runner
+  would not deliver it. The prompt
   is written only by the bridge on a current device for a session on that same device, so the readers that matter are
   current; web clients take the new build at the next load.
 - Rollback: the migration is additive; an older hub refuses the `bot_id` field and the new routes, the table and the
