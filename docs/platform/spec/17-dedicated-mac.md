@@ -65,7 +65,7 @@ physical Mac mini of a stock of boxes the operator released for it. This chapter
   controller account `agentctl` (administrator, SSH key login only, the runner's public key from `agent-runner mac
   key`), Remote Login (SSH) on the private link only, the Xcode command line tools (`/usr/bin/python3`), the helpers
   `/usr/local/sbin/agent-mac` and `/usr/local/sbin/workvm-job` with the core helper, `/var/db/agent-mac/generation`
-  (a fresh `uuidgen` at the first boot), Screen Sharing off. Xcode itself is installed by the session as it needs it
+  (a fresh `uuidgen` at the first boot), Screen Sharing off (also at every boot, below). Xcode itself is installed by the session as it needs it
   (or from a cached `.xip` of the operator).
 - **`agent-mac`** (root via `sudo -n`, one JSON line per answer): `probe` `{generation, accounts (UID ≥ 501), workspace,
   helper, screen_local}` (`screen_local` false when `netstat` shows a TCP listener on port 5900 bound to an address
@@ -78,7 +78,10 @@ physical Mac mini of a stock of boxes the operator released for it. This chapter
   again and the command fails), `screen-stop`. The screen anchor is the pf anchor `com.apple/agent-mac.screen` (pf
   enabled with `pfctl -E`, the anchor dropping TCP and UDP ports 5900 and 3283 on every interface but `lo0`); it is in
   force when `pfctl -s info` says enabled and the anchor holds the drop rule for each port, so the screen stays on the
-  loopback whichever address macOS binds its listener to.
+  loopback whichever address macOS binds its listener to. The anchor and the enabled pf last only until a restart,
+  while Screen Sharing stays switched on across one: the bootstrap package's LaunchDaemon
+  `swiss.dfx.agent-mac.screen-off` (`RunAtLoad`) runs `agent-mac screen-stop` at every boot, so a box never comes up
+  with Screen Sharing on; the owner opens the screen again with a new `vnc.open`.
 - **SSH**: `ssh -i <home>/mac/id_ed25519 -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o
   UserKnownHostsFile=<home>/mac/known_hosts/<box> -o ForwardAgent=no -o ClearAllForwardings=yes agentctl@<host>`;
   the host key is pinned at a verification (§6) only when it is the key pinned before or the operator confirmed its

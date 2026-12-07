@@ -15,7 +15,9 @@ the controller account `agentctl`. Every answer is one JSON line (the runner che
                                `netstat` then shows no listener of it (after up to LISTEN_TRIES looks), a listener of
                                it off the loopback while the anchor is not in force, or cannot run, switches it off
                                again and fails; {"ok": true}
-  agent-mac screen-stop        disables Screen Sharing again; {"ok": true}
+  agent-mac screen-stop        disables Screen Sharing again; {"ok": true}. The LaunchDaemon
+                               `swiss.dfx.agent-mac.screen-off` of the bootstrap package runs it at every boot: the
+                               anchor lives only until a restart, Screen Sharing would come back without it.
 
 `generation` is written once by the bootstrap package at the first boot after an erase (`uuidgen`), so a new value
 proves a new installation. `accounts` are the local accounts with a UID of 501 or more (people's accounts; Apple's own

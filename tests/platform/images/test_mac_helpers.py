@@ -12,6 +12,7 @@ import importlib.util
 import io
 import json
 import os
+import plistlib
 import pwd
 import runpy
 import subprocess
@@ -25,6 +26,7 @@ import pytest
 
 SBIN = Path(__file__).resolve().parents[3] / "images" / "mac" / "files" / "usr" / "local" / "sbin"
 AGENT_MAC = SBIN / "agent-mac"
+SCREEN_OFF = SBIN.parents[2] / "Library" / "LaunchDaemons" / "swiss.dfx.agent-mac.screen-off.plist"
 JOB_HELPER = SBIN / "workvm-job"
 CORE = Path(__file__).resolve().parents[3] / "images" / "workvm" / "files" / "usr" / "local" / "sbin" / "workvm-job"
 NAME = "agent-0000000a"
@@ -394,6 +396,23 @@ def test_the_screen_never_stays_on_off_the_loopback(
     monkeypatch.setattr(sys, "stdin", io.StringIO("Ab3dEf7h\n"))
     assert exits(capsys, mac.main, ["screen-start"]) == f"agent-mac: {error}\n"
     assert [called(mac, argv) for argv, _given, _kwargs in runs.calls] == programs
+
+
+def test_every_boot_switches_the_screen_off(
+    mac: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The anchor does not survive a restart, Screen Sharing does: the bootstrap package's LaunchDaemon stops it.
+    daemon = plistlib.loads(SCREEN_OFF.read_bytes())
+    assert daemon == {
+        "Label": "swiss.dfx.agent-mac.screen-off",
+        "ProgramArguments": ["/usr/local/sbin/agent-mac", "screen-stop"],
+        "RunAtLoad": True,
+    }
+    runs = Runs()
+    monkeypatch.setattr(mac.subprocess, "run", runs)
+    mac.main(daemon["ProgramArguments"][1:])
+    assert json.loads(capsys.readouterr().out) == {"ok": True}
+    assert [argv for argv, _given, _kwargs in runs.calls] == [[mac.KICKSTART, *OFF]]
 
 
 def test_the_screen_refuses_a_password_that_is_not_eight_letters_or_digits(

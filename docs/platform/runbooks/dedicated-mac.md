@@ -19,6 +19,8 @@ package as the only key of the controller account `agentctl`.
 - the Xcode command line tools;
 - `/usr/local/sbin/agent-mac` and `/usr/local/sbin/workvm-job` (both 0755, from `images/mac/files/`), the work image's
   `workvm-job` as `/usr/local/libexec/agent-mac/workvm-job-core`;
+- the LaunchDaemon `/Library/LaunchDaemons/swiss.dfx.agent-mac.screen-off.plist` (root:wheel 0644, from
+  `images/mac/files/`), which switches Screen Sharing off at every boot (`agent-mac screen-stop`);
 - at the first boot `uuidgen > /var/db/agent-mac/generation`;
 - with MDM: a profile that allows Remote Management (Screen Sharing) to be switched on by `agent-mac`, and the Wi-Fi
   restriction.

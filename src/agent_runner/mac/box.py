@@ -61,7 +61,8 @@ class Probe:
     workspace: bool
     helper: bool
     screen_local: bool
-    """No listener of Screen Sharing on an address other than the box's loopback."""
+    """Screen Sharing reachable on the box's loopback only: no listener on another address, or the screen anchor in
+    force."""
 
 
 def ssh_argv(box: Box, key: Path, known_hosts: Path, argv: Sequence[str]) -> list[str]:
