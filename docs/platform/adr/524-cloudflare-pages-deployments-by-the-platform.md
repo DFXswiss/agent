@@ -68,9 +68,10 @@ Nothing is released or listed by default.
   hold. `digest`, the SHA-256 over every file's path and SHA-256, is answered and audited and, when the session names
   it, must match.
 - Upload (wrangler's Direct Upload): the project (production branch, current production deployment), an upload token,
-  `check-missing`, the missing assets in buckets, `upsert-hashes`, then the deployment with the manifest, branch, commit
-  hash, commit message, `commit_dirty: false`, `_headers`, `_redirects`, the bundle, its routing config and
-  `_routes.json` (the build's own one before the generated one). The asset key is wrangler's `hashFile`, BLAKE3 of the
+  `check-missing`, the missing assets in buckets, `upsert-hashes`, then the deployment as `multipart/form-data` (also
+  for a site of assets alone) with the manifest, branch, commit hash, commit message, `commit_dirty: false`,
+  `_headers`, `_redirects`, the bundle, its routing config and `_routes.json` (the build's own one before the generated
+  one). The asset key is wrangler's `hashFile`, BLAKE3 of the
   base64 text and the extension; the runner computes BLAKE3 in plain Python (no new dependency; the module `blake3` is
   used when installed). The device then reads the deployment until its stage `deploy` succeeded or failed.
 - The way back is remembered: the result names `previous_deployment_id`, the production deployment before this one, and
@@ -96,8 +97,11 @@ earlier deployment again; the result names it, the one before it and the smoke t
   refusal is a retryable `upstream_error` naming the upload token. `429`/`5xx`, no answer or a timeout are retryable
   **only before the create request leaves the device** (or when its connection was never made, or for a `429`) - a
   lost answer may hide a deployment Cloudflare made, and a retry would deploy twice and lose the way back; the message
-  says to check the project's deployments first (the rollback request likewise). A deployment whose stage failed names the production deployment that still serves; one that did not finish
-  in time says that it may still go live and names the way back. A message passes only as printable ASCII, bounded,
+  says to check the project's deployments first (the rollback request likewise). A successful answer to that request
+  without a readable deployment counts as a lost answer, and so does a runner that stopped while the operation ran:
+  the pipeline ends such an operation `timeout` without a retry and with the same advice (`INTERRUPTED_ACTIONS`), and
+  it has no audit row. A deployment whose stage failed names the production deployment that still serves; one that did
+  not finish in time says that it may still go live and names the way back. A message passes only as printable ASCII, bounded,
   with the token, the account and the upload JWT replaced by `[hidden]`.
 - The check of §3 is one helper with `dfx.debug` (`agent_runner.credentials.released`): opening the owner's released
   record and refusing with the kind's own texts, and passing a message of the outside service on without secrets.

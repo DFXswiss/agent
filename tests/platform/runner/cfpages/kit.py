@@ -205,6 +205,10 @@ class Cloudflare:
         }
 
     def _deploy(self, request: httpx.Request) -> httpx.Response:
+        if not request.headers.get("content-type", "").startswith("multipart/form-data; boundary="):
+            # Cloudflare documents the request as multipart/form-data (wrangler sends FormData); any other form is
+            # refused, so a deployment without a special file cannot pass the double by accident
+            return _envelope(400, None, "The request must be multipart/form-data")
         self.deployed.append(multipart(request))
         return _envelope(200, self._deployment(self.stages[0]))
 

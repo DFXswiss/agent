@@ -2675,13 +2675,14 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   one above 25 MiB, a `_headers`/`_redirects`/`_routes.json` above 1 MiB, a `_routes.json` that is no JSON object,
   any file in `functions` but `_worker.bundle` (required; a multipart body with a `metadata` part),
   `functions-filepath-routing-config.json` and `_routes.json`, and a `digest` that differs. As wrangler, `_headers`,
-  `_redirects`, `_routes.json` are fields, `.DS_Store`, `node_modules` and a top-level `functions` are not deployed.
+  `_redirects`, `_routes.json` are fields, `.DS_Store`, `node_modules` and a top-level `functions` (in exactly that
+  spelling) are not deployed.
   Asset keys are BLAKE3 of base64 and extension (`cfpages.blake3`, plain Python), content types wrangler's table.
 - **Requests** (`cfpages.client`, `https://api.cloudflare.com/client/v4`, 60 s each, no redirects): the project, the
   upload token (JWT), `check-missing`, `upload` (buckets of ≤ 1000 files and ≤ 25 MiB), `upsert-hashes`, the
-  multipart deployment (manifest, branch, commit hash, commit message cut to 384 bytes, `commit_dirty` false, the
-  special files, `_worker.bundle`, the routing config, `_routes.json` of `dir` before the generated one), then the
-  deployment every 2 s until its stage `deploy` succeeded or failed (at most 60 reads); rollback
+  deployment as `multipart/form-data`, also without a file (manifest, branch, commit hash, commit message cut to 384
+  bytes, `commit_dirty` false, the special files, `_worker.bundle`, the routing config, `_routes.json` of `dir` before
+  the generated one), then the deployment every 2 s until its stage `deploy` succeeded or failed (at most 60 reads); rollback
   `POST …/deployments/{id}/rollback`.
 - **Smoke test**: production at the first custom domain (else `<subdomain>`), a preview at its branch alias (else the
   deployment URL): `/` 2xx and the probe (`smoke_path`, else the first non-HTML asset of at most 5 MiB Cloudflare did not
@@ -2694,7 +2695,10 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   refusal → retryable `upstream_error` naming the upload token; `429`/`5xx`, no answer and a timeout →
   `upstream_error`/`timeout`, retryable only before the create (or rollback) request left the device or when its
   connection was never made - a lost answer to it may hide a deployment, so it says to check the deployments first,
-  and a `429` was not carried out; after the deployment exists the message names it; a file that changed on the device during the upload → retryable `upstream_error`; a failed stage →
+  and a `429` was not carried out; a successful answer to that request without a readable deployment counts as lost,
+  and an operation the pipeline finds `executing` after the runner stopped ends `timeout`, not retryable, with the same
+  advice and no audit row (`pipeline.INTERRUPTED_ACTIONS`); after the deployment exists the message names it; a file
+  that changed on the device during the upload → retryable `upstream_error`; a failed stage →
   `upstream_error` naming the production deployment that still serves; not finished after 120 s → `upstream_error`
   saying it may still go live, with the way back. Messages pass as printable ASCII with the token and the account ID
   replaced by `[hidden]` (`credentials.released.scrubbed`); the client replaces the upload JWT in its own refusals.

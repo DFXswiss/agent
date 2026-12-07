@@ -346,7 +346,9 @@ Operation types and parameter examples:
   deploy with wrangler or a token of your own:
   `{"type": "cloudflare.pages_deploy", "params": {"project": "example-app-prd", "branch": "main", "commit_hash": "0123456789abcdef0123456789abcdef01234567", "commit_message": "Release 1.2.3.", "dir": "deploy/build", "functions": "deploy/functions"}}`
 - `cloudflare.pages_rollback` – let production of a project serve an earlier deployment again, for example the
-  `previous_deployment_id` of a deployment whose smoke test failed:
+  `previous_deployment_id` of a deployment whose smoke test failed. A failure of either type that says to check the
+  project's deployments first (a lost answer, a runner that stopped meanwhile) is not retried: check them before you
+  request it again:
   `{"type": "cloudflare.pages_rollback", "params": {"project": "example-app-prd", "deployment_id": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"}}`
 
 If the task needs GitHub, request the operation – even when GitHub is not connected; the platform asks the user to

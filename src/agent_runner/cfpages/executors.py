@@ -21,8 +21,10 @@ Failures reach the session in plain words (E-05): files that cannot be deployed 
 `params_invalid`; an unknown project or deployment `not_found`; a refused token (`401`, `403`) `upstream_error` naming
 the token's scope - but a refused upload JWT (the asset requests; the client asks for a new one once first) is
 retryable and names the upload token; a `5xx` or no answer is retryable (`upstream_error`, `timeout`) only before
-the create (or rollback) request left the device, a `429` and a connection that was never made always; a lost answer
-after it says to check the project's deployments first, as a retry could deploy twice. A deployment that failed
+the create (or rollback) request left the device, a `429` and a connection that was never made while no deployment
+exists; a lost answer after it - also a successful answer without a readable deployment - says to check the project's
+deployments first, as a retry could deploy twice (a runner stop during the operation: `pipeline.INTERRUPTED_ACTIONS`).
+A deployment that failed
 names the production deployment that still serves; one that did not finish in time says it may still go live and
 names the way back. A message passes only as printable ASCII, bounded, without the token or the account ID (the
 client removes the upload JWT from its own refusals; `credentials.released.scrubbed`).
@@ -98,10 +100,12 @@ def failure(  # noqa: PLR0911 - one return per kind of refusal
     sent: str | None = None,
 ) -> OperationFailed:
     """The failure of a refusal (module docstring); `created` names a deployment that exists already, `sent` the
-    action whose request left the device (`deploy`, `roll back`) - a `5xx` then may hide an action Cloudflare carried
-    out, so nothing is retried; a `429` was not carried out."""
+    action whose request left the device (`deploy`, `roll back`) - a `5xx` or a successful answer without a readable
+    deployment then may hide an action Cloudflare carried out, so nothing is retried; a `429` was not carried out."""
     said = _message(refused.message, secrets)
     after = AFTER.format(deployment=created) if created else ""
+    if sent and not created and refused.status < 400:
+        return OperationFailed("upstream_error", message=UNANSWERED.format(action=sent))
     if refused.status == 429:
         return OperationFailed("upstream_error", retryable=created is None, message=BUSY + after)
     if refused.status >= 500:

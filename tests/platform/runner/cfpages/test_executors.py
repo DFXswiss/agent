@@ -303,6 +303,29 @@ def test_a_deployment_of_functions_and_redirects_alone(
     run(store_dsn, monkeypatch, tmp_path, body)
 
 
+def test_a_static_site_of_assets_alone_is_deployed_as_multipart(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A plain static site - no `_headers`, `_redirects` or Functions - still creates its deployment as
+    `multipart/form-data` (the double refuses any other form, as Cloudflare documents the request)."""
+
+    async def body(env: Env, api: Cloudflare, op_env: OpEnv, workvms: WorkVmsDouble) -> None:
+        store(env, token_body(wgs=[WG]))
+        assets = {path: content for path, content in BUILD.items() if not path.startswith("_")}
+        workvms.dirs["deploy/build"] = assets
+        lean = {key: value for key, value in PARAMS.items() if key != "functions"}
+        found = await deploy(context(env, op_env, lean))
+        assert (found["files"], found["functions"], found["smoke"]["ok"]) == (len(assets), False, True)
+        (sent,) = api.deployed
+        assert sorted(sent) == ["branch", "commit_dirty", "commit_hash", "commit_message", "manifest"]
+        assert sorted(json.loads(sent["manifest"])) == sorted(f"/{path}" for path in assets)
+        assert (sent["branch"], sent["commit_hash"]) == ("main", COMMIT)
+        (deploy_request,) = [h for method, url, h in api.requests if method == "POST" and url.endswith("/deployments")]
+        assert deploy_request["content-type"].startswith("multipart/form-data; boundary=")
+
+    run(store_dsn, monkeypatch, tmp_path, body)
+
+
 def test_the_smoke_test_reports_a_deployment_that_is_not_live(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -613,7 +636,14 @@ REFUSALS: list[tuple[str, tuple[int, Any], str, str, bool]] = [
     ("project", (200, {"success": True, "result": []}), "upstream_error", "no Pages answer", False),
     ("upload_token", (200, {"success": True, "result": {"jwt": ""}}), "upstream_error", "no Pages answer", False),
     ("check_missing", (200, {"success": True, "result": {"x": 1}}), "upstream_error", "no Pages answer", False),
-    ("deploy", (200, {"success": True, "result": {"id": "not-an-id"}}), "upstream_error", "no Pages answer", False),
+    # a successful answer to the create request without a readable deployment: the deployment may exist
+    (
+        "deploy",
+        (200, {"success": True, "result": {"id": "not-an-id"}}),
+        "upstream_error",
+        "Check the project's deployments before you deploy again.",
+        False,
+    ),
     ("project", (418, {"success": False, "errors": "x"}), "upstream_error", "no Pages answer", False),
 ]
 
@@ -752,6 +782,14 @@ def test_production_rolls_back_to_an_earlier_deployment(
             api.raises.clear()
         api.answers["rollback"] = (503, {"success": False, "errors": []})
         assert (await _fails(env, op_env, ROLLBACK)).retryable is False
+        # a successful answer without a readable deployment: the rollback may have happened
+        api.answers["rollback"] = (200, {"success": True, "errors": [], "result": {"id": 7}})
+        unreadable = await _fails(env, op_env, ROLLBACK)
+        assert (unreadable.code, unreadable.retryable, unreadable.message) == (
+            "upstream_error",
+            False,
+            executors.UNANSWERED.format(action="roll back"),
+        )
         api.answers.clear()
         api.project = {"name": PROJECT}
         monkeypatch.setattr(api, "_deployment", lambda _stage: {"id": PREVIOUS})
@@ -761,6 +799,7 @@ def test_production_rolls_back_to_an_earlier_deployment(
             "ok",
             "not_found",
             "timeout",
+            "upstream_error",
             "upstream_error",
             "upstream_error",
             "ok",

@@ -823,7 +823,9 @@ the VM, refuses a wrangler configuration, uploads, deploys with the branch, comm
 production deployment before it and runs a smoke test against the real address. The answer is `{project, branch,
 environment, deployment_id, url, address, previous_deployment_id, files, uploaded, bytes, digest, functions, smoke}`;
 `cloudflare.pages_rollback` with `previous_deployment_id` is the way back. Both are audited as `cloudflare.pages`
-(who, project, commit, deployments; never the token).
+(who, project, commit, deployments; never the token). Neither is retried once its request may have reached
+Cloudflare - a lost answer, or a runner that stopped while it ran: the failure says to check the project's deployments
+before you request it again.
 
 ```json
 {

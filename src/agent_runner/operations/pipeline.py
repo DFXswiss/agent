@@ -76,7 +76,8 @@
    once; an executor that raises anything else is `upstream_error` (`github.app.NotInstalled`: `repo_not_accessible`
    with the sentence of `ops.not_installed`, not retried). An operation found `executing` when the pipeline
    starts (the daemon stopped during the executor) ends `failed` `timeout`, `retryable:true`: it is never executed
-   twice.
+   twice. A type of `INTERRUPTED_ACTIONS` (its request may have changed an outside service, ADR-524 section 6) ends
+   `timeout` without a retry and says to check that service first.
 5. **Result** (`_finish`): in **one** transaction the outbox `event` `operation.result` (encrypted `{operation_id,
    status, connection_of?, result|error}`; `connection_of`: for a type that needs a personal connection, the acting user
    - the only person whose connection its checks and executor used or could use, HOT-14), then the
@@ -161,6 +162,14 @@ from agent_runner.sync.seal import Sealer, check_draft
 from agent_runner.vm import records as vm_records
 
 
+def _interrupted(op_type: str) -> OperationFailed:
+    """The failure of an operation found `executing` after the daemon stopped (module docstring, step 4)."""
+    action = INTERRUPTED_ACTIONS.get(op_type)
+    if action is None:
+        return OperationFailed("timeout", retryable=True)
+    return OperationFailed("timeout", message=INTERRUPTED.format(action=action))
+
+
 def _connection_of(op: Operation) -> dict[str, str]:
     """`connection_of` of the result event (HOT-14): the acting user of a type that needs a personal connection - the
     only person whose connection its pre-checks and executor used or could use; nothing otherwise."""
@@ -173,6 +182,14 @@ ATTRIBUTE = "operation_pipeline"
 TASK_COMMIT_TYPES = {"github.push": "commit_sha", "github.rebase": "expected_sha"}
 """Types whose formal checks need the commits the task created (`results.own_commits`), with the parameter naming the
 commit the check looks up."""
+INTERRUPTED_ACTIONS = {"cloudflare.pages_deploy": "deploy", "cloudflare.pages_rollback": "roll back"}
+"""Types whose executor may have changed an outside service before the daemon stopped (ADR-524 section 6), with the
+action named in `INTERRUPTED`: found `executing`, they end `timeout` without a retry, since a repetition could deploy
+twice."""
+INTERRUPTED = (
+    "The runner stopped while this operation ran; Cloudflare may have carried out the request to {action}. Check the"
+    " project's deployments before you {action} again."
+)
 MCP_WAIT_S = 20.0
 PENDING_AFTER_S = 19.0
 EXPIRY_S = 600.0
@@ -450,7 +467,7 @@ class Pipeline:
         elif op.state == "accepted":
             op = await self._execute(op)
         elif op.state == "executing":
-            op = await self._finish(op, failure=OperationFailed("timeout", retryable=True))
+            op = await self._finish(op, failure=_interrupted(op.type))
         if op.state == "duplicate" and op.answer is None:
             op = await self._duplicate(op)
         if op.answer is not None and op.answered_at is None:

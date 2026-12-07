@@ -13,9 +13,9 @@ from collections.abc import AsyncIterator
 import httpx
 import pytest
 
-from agent_runner.cfpages import client
+from agent_runner.cfpages import access, client
 
-from .kit import DEPLOYMENT, JWT, JWT_EXP
+from .kit import DEPLOYMENT, JWT, JWT_EXP, multipart
 
 
 def test_uploads_go_in_buckets_of_files_and_bytes(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -62,6 +62,34 @@ def test_a_deployment_object_keeps_only_what_has_the_contracts_form() -> None:
         assert (refused.value.status, refused.value.stage) == (200, "status")
     bare = client.deployment_of({"id": DEPLOYMENT, "url": "ftp://x", "aliases": "x"}, "deploy")
     assert (bare.url, bare.aliases, bare.environment) == (None, [], None)
+
+
+def test_a_deployment_is_created_as_multipart_also_without_a_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Cloudflare documents `POST .../deployments` as `multipart/form-data`: the fields are text parts without a file
+    name, with or without special files."""
+    seen: list[httpx.Request] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        request.read()
+        seen.append(request)
+        return httpx.Response(200, json={"success": True, "errors": [], "messages": [], "result": {"id": DEPLOYMENT}})
+
+    monkeypatch.setattr(client, "transport", httpx.MockTransport(handle))
+    token = access.Token(record_id="record", owner_id="owner", token="t", account_id="a" * 32)
+    fields = {"manifest": '{"/index.html":"k"}', "branch": "main"}
+
+    async def both() -> None:
+        async with client.Api(token) as api:
+            assert (await api.deploy("app", fields, [])).id == DEPLOYMENT
+            assert (await api.deploy("app", fields, [("_headers", b"/*\n")])).id == DEPLOYMENT
+
+    asyncio.run(both())
+    for request in seen:
+        assert request.headers["content-type"].startswith("multipart/form-data; boundary=")
+    bare, full = (multipart(request) for request in seen)
+    assert bare == fields
+    assert full == {**fields, "_headers": b"/*\n"}
+    assert b'name="branch"\r\n\r\nmain' in seen[0].content  # a text part: no file name, no content type
 
 
 def _jwt(payload: bytes) -> str:

@@ -56,6 +56,15 @@ def test_a_build_with_functions_is_planned_as_wrangler_deploys_it(tmp_path: Path
     assert (only_bundle.routing_config, only_bundle.routes_generated) == (None, None)
 
 
+def test_the_names_wrangler_leaves_out_are_compared_exactly(tmp_path: Path) -> None:
+    """As wrangler and the VM's file system: only `.DS_Store`, `node_modules` and a top-level `functions` in exactly
+    that spelling stay out; the same names in another case are files the session deploys."""
+    kept = {"Functions/app.js": b"a", "Node_Modules/b.js": b"b", "x/.ds_store": b"c", "x/functions/d.js": b"d"}
+    left_out = {"functions/api.js": b"x", "a/node_modules/b.js": b"y", "a/.DS_Store": b"z"}
+    plan = _plan(tmp_path, {"index.html": b"i", **kept, **left_out})
+    assert [asset.path for asset in plan.assets] == sorted(["index.html", *kept])
+
+
 def test_an_asset_that_changed_on_the_device_is_refused(tmp_path: Path) -> None:
     plan = _plan(tmp_path, {"index.html": b"x"})
     (asset,) = plan.assets

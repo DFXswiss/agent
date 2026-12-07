@@ -261,10 +261,14 @@ class Api:
         await self._assets(project, "upsert", "upsert-hashes", {"hashes": list(keys)})
 
     async def deploy(self, project: str, fields: Mapping[str, str], files: Sequence[tuple[str, bytes]]) -> Deployment:
-        parts = [(name, (name, data, "application/octet-stream")) for name, data in files]
-        result = await self._call(
-            "deploy", "POST", f"{self._project_path(project)}/deployments", data=dict(fields), files=parts or None
-        )
+        """`POST .../deployments` as `multipart/form-data`, also without a file: the fields as text parts (no file
+        name), the special files and the Functions as file parts."""
+        texts: list[tuple[str, tuple[None, str]]] = [(name, (None, value)) for name, value in fields.items()]
+        parts: list[tuple[str, tuple[str, bytes, str]]] = [
+            (name, (name, data, "application/octet-stream")) for name, data in files
+        ]
+        url = f"{self._project_path(project)}/deployments"
+        result = await self._call("deploy", "POST", url, files=[*texts, *parts])
         return deployment_of(result, "deploy")
 
     async def deployment(self, project: str, deployment_id: str) -> Deployment:

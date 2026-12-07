@@ -26,7 +26,9 @@ Package: sessions of agent.dfx.swiss deploy web apps to Cloudflare Pages through
 8. **No retry once the create request left the device.** A retryable failure before `POST .../deployments` is retried
    by the pipeline; once that request is sent, a lost answer may hide a deployment Cloudflare made, and a retry would
    deploy twice and name the first one as the way back - so it fails and says to check the deployments (a connection
-   that was never made and a `429` stay retryable). The rollback request follows the same rule.
+   that was never made and a `429` stay retryable). The rollback request follows the same rule. A successful answer
+   without a readable deployment counts as lost, and so does a runner that stopped while the operation ran: the
+   pipeline ends it `timeout` without a retry and with the same advice (`pipeline.INTERRUPTED_ACTIONS`).
 9. **The smoke test does not trust the site.** The deployed site is the session's: the device follows a redirect only
    to `https` on the same host, reads a bounded body and ends each try after a deadline, so a site cannot point the
    device at its own network or keep it busy.
