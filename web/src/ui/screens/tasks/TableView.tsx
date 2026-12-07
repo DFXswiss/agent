@@ -930,6 +930,14 @@ export function TableView(props: TableViewProps) {
   const filtering = clientFiltered(query);
   const scan = useSearchScan(app.tasks, query, view, filtering);
   const [loadingAll, setLoadingAll] = useState(false);
+  // "Load all" stops when the table leaves the page: no further page, no state of an unmounted view
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const defs = useMemo(
     () => new Map(fields.map((field): [string, FieldDef] => [fieldColumn(field.id), field])),
     [fields],
@@ -1068,9 +1076,9 @@ export function TableView(props: TableViewProps) {
   const loadAll = async () => {
     setLoadingAll(true);
     try {
-      await scanPages(app.tasks, query, Number.MAX_SAFE_INTEGER, () => false);
+      await scanPages(app.tasks, query, Number.MAX_SAFE_INTEGER, () => !mounted.current);
     } finally {
-      setLoadingAll(false);
+      if (mounted.current) setLoadingAll(false);
     }
   };
   /** One row of the table: its cells, each with its editor where the user may write the task. */

@@ -1384,6 +1384,26 @@ describe('paging', () => {
     expect(rows().map((row) => row.dataset.task)).toEqual([B, A]);
   });
 
+  it('stops "Load all" when the table leaves the page', async () => {
+    const { t, rowA, rowB } = await world();
+    let answer: (value: unknown) => void = () => undefined;
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) => {
+      if (!target.includes('before=')) return { tasks: [rowA], next_before: 'c1' };
+      if (target.includes('before=c1')) return new Promise((resolve) => (answer = resolve));
+      return { tasks: [], next_before: null };
+    });
+    mount(t, { config: { ...ALL, sort: { column: 'title', direction: 'asc' } } });
+    await waitFor(() => expect(screen.getByTestId('table.load-all')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('table.load-all'));
+    const lists = () => t.client.of(`GET /v1/workgroups/${t.wg}/tasks`);
+    await waitFor(() => expect(lists().at(-1)!.target).toContain('before=c1'));
+    cleanup();
+    await act(async () => answer({ tasks: [rowB], next_before: 'c2' }));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    // the page asked for before the table left is the last one: no further page is loaded
+    expect(lists().some((call) => call.target.includes('before=c2'))).toBe(false);
+  });
+
   it('loads every page to count the groups while grouped, also in a hub order', async () => {
     const { t } = await world({ more: true });
     mount(t, { group: { by: 'status', collapsed: [], name: (key) => key, onToggle: () => undefined } });
