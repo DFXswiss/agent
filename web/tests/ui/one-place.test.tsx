@@ -82,10 +82,6 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
     modules: ['src/ui/settings/sections/billing/index.tsx', 'src/ui/task-tabs/charges/ChargesTab.tsx'],
     reason: 'the consumption per person of the organization and of one task – different data',
   },
-  InviteList: {
-    modules: ['src/ui/screens/members/OpenInvites.tsx', 'src/ui/screens/platform-invites/PlatformInvitesScreen.tsx'],
-    reason: "the organization's invitations and the platform invitations – different data",
-  },
   Timeline: {
     modules: [
       'src/ui/screens/session/SessionScreen.tsx',
@@ -254,6 +250,14 @@ const renderers = (name: string): string[] =>
     .map((file) => file.path)
     .sort();
 
+/** The modules that render the exported component `name`: a module with a local component of the same name renders its
+ *  own one, a different view (the `RunView` of the tab "CI" is not the one of the chat item `workvm.run`, the `InviteList` of
+ *  the platform invitations not the one of the organization's). */
+const exportedRenderers = (name: string): string[] =>
+  renderers(name).filter(
+    (path) => !new RegExp(`^(?:function|const) ${name}\\b`, 'm').test(FILES.find((file) => file.path === path)!.text),
+  );
+
 const patterns = (entry: { readonly to: string; readonly also?: readonly string[] }) => [
   entry.to,
   ...(entry.also ?? []),
@@ -318,7 +322,7 @@ describe('every view in one place', () => {
         [...file.text.matchAll(/export (?:function|const) ([A-Z][A-Za-z0-9]*)/g)].map((m) => m[1]!),
       ),
     );
-    const several = [...exported].filter((name) => VIEW_NAME.test(name) && renderers(name).length > 1).sort();
+    const several = [...exported].filter((name) => VIEW_NAME.test(name) && exportedRenderers(name).length > 1).sort();
     expect(several).toEqual(Object.keys(SHARED).sort());
     for (const [name, shared] of Object.entries(SHARED))
       if (shared.modules.length > 0) expect(renderers(name), name).toEqual([...shared.modules].sort());
