@@ -969,15 +969,19 @@ class HubFake:
         found = self.tasks.get(task)
         if found is None:
             return 404, {"error": "not_found"}
+        # the facts go only on well-formed rows; a malformed answer a test stored stays as the hub would send it
+        answer = dict(found)
+        if isinstance(found.get("task"), dict):
+            answer["task"] = task_facts(found["task"])
         sessions = found.get("sessions")
         if isinstance(sessions, list):
-            sessions = [
+            answer["sessions"] = [
                 {**item, "session": session_facts(item["session"])}
                 if isinstance(item, dict) and isinstance(item.get("session"), dict)
                 else item
                 for item in sessions
             ]
-        return 200, {**found, "task": task_facts(found["task"]), "sessions": sessions}
+        return 200, answer
 
     # --- tasks (the checks of agent_hub/tasks/service.py that the tool's tests rely on) ---
 
