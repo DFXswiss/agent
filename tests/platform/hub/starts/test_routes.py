@@ -22,6 +22,7 @@ from tests.platform.hub.starts.support import (
     FABLE,
     OPUS,
     agent,
+    captured,
     meta,
     pin,
     session,
@@ -150,6 +151,41 @@ def test_the_creator_is_the_first_author_of_a_task_meta(situation: Situation) ->
         "model_id": FABLE,
         "created_at": body["sessions"][_ids(body, "sessions").index(host_main)]["created_at"],
     }
+
+
+def test_a_task_a_session_captured_was_created_by_that_session(situation: Situation) -> None:
+    scene = situation.scene
+    writer, reader = scene.writer, scene.reader
+    # a main session asked a person with `person.request`: the captured task's task.meta is the device's
+    asker_task = task(situation)
+    asker = session(situation, asker_task, model=FABLE)
+    situation.hub.clock.advance(1)
+    asked = task(situation)
+    asked_main = session(situation, asked)
+    meta(situation, asked, scene.device.id, kind="device")
+    meta(situation, asked, reader.id)  # a later edit of the title does not make its author the creator
+    captured(situation, asked, asker)
+    body = tree(situation, reader)
+    creators = {row["task"]["task_id"]: row["creator"] for row in body["tasks"]}
+    # the person the session acted for (the task's owner) and the asking session, which the reader reads
+    assert creators[asked]["kind"] == "user"
+    assert creators[asked]["id"] == writer.id
+    assert creators[asked]["session"]["session_id"] == asker
+    assert creators[asked]["session"]["model_id"] == FABLE
+    assert asked_main in _ids(body, "sessions")
+    # an asking session in a workgroup the reader cannot read is not named: no ID, no model
+    hidden = hidden_workgroup(situation)
+    secret = task(situation, wg=hidden)
+    secret_main = session(situation, secret, wg=hidden)
+    situation.hub.clock.advance(1)
+    other = task(situation)
+    session(situation, other)
+    captured(situation, other, secret_main)
+    seen = {row["task"]["task_id"]: row["creator"] for row in tree(situation, reader)["tasks"]}
+    assert seen[other] == {"kind": "user", "id": writer.id, "session": None}
+    assert secret not in seen
+    full = {row["task"]["task_id"]: row["creator"] for row in tree(situation, writer)["tasks"]}
+    assert full[other]["session"]["session_id"] == secret_main
 
 
 def test_the_window_and_the_order_of_the_tasks(situation: Situation, monkeypatch: pytest.MonkeyPatch) -> None:

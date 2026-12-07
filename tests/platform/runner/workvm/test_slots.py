@@ -27,7 +27,7 @@ from agent_runner.sessions.records import LocalSession
 from agent_runner.store.migrate import migrate
 from agent_runner.vm.lima import Instance, LimaError
 from agent_runner.workvm import records, service
-from agent_runner.workvm.manager import CallFailed, SlotState, Waiter, WorkVms
+from agent_runner.workvm.manager import CallFailed, Ended, SlotState, Waiter, WorkVms
 from agent_runner.workvm.records import WorkVm
 
 from .kit import CHILD, ORG, SESSION, START, TASK, TASK_B, WG, FakeLima, Job, World, session
@@ -680,7 +680,8 @@ def test_a_stop_that_finished_meanwhile_is_not_stopped_again(world: World, monke
         created = await vms.request(session(), {})
         world.instances[(await vm_of(vms, TASK)).lima_name] = "Stopped"
 
-        async def settled(vm: WorkVm, *, at_teardown: bool) -> None:
+        async def settled(vm: WorkVm, *, ended: Ended | None) -> None:
+            assert ended is not None  # the stop names why a running job ended
             await records.update(vms.deps.db, created["workvm_id"], state="stopped")  # the other stop was first
 
         monkeypatch.setattr(vms, "_settle_runs", settled)
@@ -688,6 +689,7 @@ def test_a_stop_that_finished_meanwhile_is_not_stopped_again(world: World, monke
 
     assert world.run(body) == []
     assert states(world) == [("created", None)]
+    assert not any("step_failed" in line for line in world.logs)
 
 
 # -- admitted by the free resources, no fixed cap (extension of the task) --------------------------------------------

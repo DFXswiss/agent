@@ -234,7 +234,12 @@ describe('who started whom', () => {
     expect(within(orchestrator).getByTestId('starts.started').dataset.count).toBe('1');
     // the creators at the top
     expect(screen.getAllByTestId('starts.origin').map((item) => item.dataset.origin)).toEqual(['user', 'agent']);
-    expect(screen.getAllByTestId('starts.origin')[1]!.textContent).toContain('Created by the agent 0190f000-0000');
+    // named the way people and agents are named everywhere (`personName`): never by a piece of the ID, which stays in
+    // the tooltip
+    const agent = screen.getAllByTestId('starts.origin')[1]!;
+    expect(agent.textContent).toContain('Created by Name not known yet');
+    expect(agent.textContent).not.toContain('0190f000');
+    expect(within(agent).getByTestId('starts.origin.name').dataset.id).toBe(AGENT);
     expect(screen.queryByTestId('starts.more')).toBeNull();
     expect(screen.queryByTestId('starts.cut')).toBeNull();
   });
@@ -427,5 +432,37 @@ describe('the tab "Sessions" of a task', () => {
     // a malformed time sorts first among the children (`core/sessions/tree.ts`) and is shown as received
     expect(started[1]!.textContent).toBe('started not a time');
     expect(started[2]!.textContent).toMatch(/^started \d\d:00:02\.000$/);
+  });
+
+  it('says on a stopped session whether its device failed', async () => {
+    const { t } = await setup();
+    const row = (n: number, state: string, reason: string | null) =>
+      sessionRow(t, {
+        session_id: sid(n),
+        task_id: T1,
+        parent_session_id: n === 1 ? null : sid(1),
+        depth: n === 1 ? 0 : 1,
+        created_at: at(n),
+        state,
+        state_reason: reason,
+      }) as unknown as SessionRow;
+    const rows = [row(1, 'working', null), row(2, 'stopped', 'device_failed'), row(3, 'stopped', null)];
+    for (const item of rows) putSession(t.store, item, [], t.clock.now);
+    render(
+      wrap(
+        t.store,
+        t.context,
+        <MemoryRouter>
+          <SessionsTab orgId={t.org} taskId={T1} />
+        </MemoryRouter>,
+      ),
+    );
+    const links = screen.getAllByTestId('sessions.link');
+    expect(links).toHaveLength(3);
+    expect(links.map((link) => within(link).queryByTestId('sessions.device-failed') !== null)).toEqual([
+      false,
+      true,
+      false,
+    ]);
   });
 });

@@ -239,6 +239,18 @@ describe('the live channel', () => {
       other: entry({ session_id: id(11), task_id: T2, created_at: at(90) }),
     };
     expect(liveSessions(read, sessions)).toEqual([session(9, T1, 1, FABLE, 130)]);
+    // a listed session whose model changed since the read: the live row replaces the read's (badge and totals)
+    const switched = {
+      ...sessions,
+      switched: entry({ session_id: id(2), task_id: T1, parent_session_id: id(1), model_id: FABLE, created_at: at(2) }),
+    };
+    expect(liveSessions(read, switched)).toEqual([session(9, T1, 1, FABLE, 130), session(2, T1, 1, FABLE)]);
+    const rows = flattenStarts(startTree(read, liveSessions(read, switched)));
+    expect(rows.filter((item) => item.node.key === id(2))).toHaveLength(1);
+    expect(startTotals(rows).models).toEqual([
+      { model: FABLE, count: 3 },
+      { model: OPUS, count: 3 },
+    ]);
     expect(fromEntry(entry({ session_id: id(12), parent_session_id: 5 }))).toMatchObject({ parent_session_id: null });
     // T2's session started before the read: it was not listed on purpose (closed long ago, or not readable)
     expect(unknownTask(read, ORG, sessions)).toBe(false);

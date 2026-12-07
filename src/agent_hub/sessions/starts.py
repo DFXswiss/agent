@@ -13,13 +13,16 @@ and the tasks a person pinned to its top.
   and start time (`start_session`), at most `SESSIONS_MAX`, taken task by task in the order of the list, so a cut
   (`sessions_cut`) leaves out the sessions of the last tasks, never of the pinned or most active ones.
   `generated_at` is the time of the data.
-- The creator of a task is the author of its first `task.meta` a user or an agent wrote (by the hub's receipt order,
-  `scope_seq`; `author_kind` `user` or `agent`, a device's is skipped - the rule of the clients' task owner): a person
-  (`kind` `user`) or an agent account of a person (`kind` `agent`, a row of `hub.agent`).
-  For an agent that is a main orchestrator bound to a session (`hub.agent.session_id`, ADR-082 section 9.6) the
-  creator names that session (`start_session`) - only when the caller reads its workgroup, else `session` is null:
-  a session the caller cannot read is never named, neither its ID nor its model. A task without such an event has no
-  creator (null).
+- The creator of a task: a task a session captured with `person.request` (`task.request_operation_id`,
+  `agent_hub.tasks.requests`) was created by that session for the person it acts for, the task's owner - `kind`
+  `user`, the owner's ID, and the asking session (`hub.operation.session_id`) as `session`. Every other task's
+  creator is the author of its first `task.meta` a user or an agent wrote (by the hub's receipt order, `scope_seq`;
+  `author_kind` `user` or `agent`, a device's is skipped - the rule of the clients' task owner): a person (`kind`
+  `user`) or an agent account of a person (`kind` `agent`, a row of `hub.agent`); for an agent that is a main
+  orchestrator bound to a session (`hub.agent.session_id`, ADR-082 section 9.6) `session` is that session. A session
+  is named (`start_session`) only when the caller reads its workgroup, else `session` is null: a session the caller
+  cannot read is never named, neither its ID nor its model. A task without either has no creator (null). The
+  creators are looked up for the listed tasks only (after the limit).
 - `pin` / `unpin` (`PUT` / `DELETE /v1/tasks/{task}/pin`, `task:read`): the caller's own pin of a task it reads
   (`404 not_found` otherwise), stored centrally (`hub.task_pin`, rule E-50: the same order in every browser and in the
   agent tool). A repeated pin keeps its time and a repeated unpin changes nothing (`unchanged`); each change writes one
@@ -43,7 +46,8 @@ from agent_hub.errors import HubError
 from agent_hub.http.context import HubContext
 from agent_hub.orgs import rights
 from agent_hub.sessions import rows
-from agent_hub.sessions.taskstate import Actor, TaskRow, audit
+from agent_hub.sessions.taskstate import Actor, audit
+from agent_hub.tasks.links import readable_task
 
 Connection = psycopg.Connection[Any]
 TASKS_MAX = 200
@@ -57,6 +61,8 @@ _CREATOR = (
     " AND e.kind = 'task.meta' AND e.author_kind IN ('user', 'agent') ORDER BY e.scope_seq LIMIT 1) c ON true"
 )
 """The author of a task's first `task.meta` written by a user or an agent (the hub's receipt order)."""
+_REQUEST = "LEFT JOIN hub.operation o ON o.id = t.request_operation_id"
+"""The `person.request` that captured a task, with the asking session (module docstring)."""
 _SESSIONS = (
     f"SELECT {_SESSION_COLUMNS} FROM unnest(%s::uuid[]) WITH ORDINALITY AS l(task_id, rank)"
     " JOIN hub.session s ON s.task_id = l.task_id ORDER BY l.rank, s.created_at, s.id LIMIT %s"
@@ -69,7 +75,8 @@ _LISTED = (
 _OVERVIEW = "(p.task_id IS NOT NULL OR t.state <> 'closed' OR t.closed_at >= %(since)s)"
 _ONE = "t.id = %(task)s"
 _PIN = "LEFT JOIN hub.task_pin p ON p.task_id = t.id AND p.user_id = %(user)s"
-_TASK_COLUMNS = "id, org_id, wg_id, owner_id, state, state_reason"
+Creator = tuple[UUID, str, UUID | None]
+"""`(author, kind, asking session)` of a task (module docstring)."""
 
 
 def start_session(row: tuple[Any, ...]) -> dict[str, Any]:
@@ -84,26 +91,32 @@ def start_session(row: tuple[Any, ...]) -> dict[str, Any]:
     }
 
 
-def _creators(connection: Connection, user: UUID, authors: set[tuple[UUID, str]]) -> dict[UUID, dict[str, Any]]:
-    """The creator object of every `(author, author_kind)`: a person, or an agent with the session it is bound to as
-    main orchestrator when the caller reads that session's workgroup (module docstring)."""
-    agents = [author for author, kind in authors if kind == AGENT]
+def _creators(connection: Connection, user: UUID, creators: set[Creator]) -> dict[Creator, dict[str, Any]]:
+    """The creator object of every `Creator`: its session is the asking session of a captured task or the session an
+    agent is bound to as main orchestrator, named only when the caller reads its workgroup (module docstring)."""
+    agents = [author for author, kind, _ in creators if kind == AGENT]
     bound = dict(
         connection.execute(
             "SELECT id, session_id FROM hub.agent WHERE id = ANY(%s) AND session_id IS NOT NULL", (agents,)
         ).fetchall()
     )
+
+    def session_of(creator: Creator) -> UUID | None:
+        author, _kind, asking = creator
+        return asking if asking is not None else bound.get(author)
+
+    wanted = [session for session in map(session_of, creators) if session is not None]
     sessions = connection.execute(
-        f"SELECT s.wg_id, {_SESSION_COLUMNS} FROM hub.session s WHERE s.id = ANY(%s)", (list(bound.values()),)
+        f"SELECT s.wg_id, {_SESSION_COLUMNS} FROM hub.session s WHERE s.id = ANY(%s)", (wanted,)
     ).fetchall()
-    readable = {
+    shown = {
         row[1]: start_session(row[1:])
         for row in sessions
         if rights.can(connection, user, rights.TASK_READ, wg_id=row[0])
     }
     return {
-        author: {"kind": kind, "id": str(author), "session": readable.get(bound.get(author))}
-        for author, kind in authors
+        creator: {"kind": creator[1], "id": str(creator[0]), "session": shown.get(session_of(creator))}
+        for creator in creators
     }
 
 
@@ -117,9 +130,15 @@ def starts(connection: Connection, org: UUID, user: UUID, *, task: UUID | None, 
         "task": task,
     }
     where = _LISTED.format(scope=_OVERVIEW if task is None else _ONE)
+    # the listed tasks first (pin, activity, limit), then their rows and creators: nothing is looked up for a task the
+    # limit leaves out
     found = connection.execute(
-        f"SELECT p.pinned_at, c.author_id, c.author_kind, {rows.TASK_COLUMNS} FROM hub.task t {_PIN} {_CREATOR}"
-        f" WHERE {where} ORDER BY p.pinned_at DESC NULLS LAST, t.last_activity_at DESC, t.id DESC LIMIT %(limit)s",
+        "SELECT l.pinned_at, CASE WHEN o.id IS NULL THEN c.author_id ELSE t.owner_id END,"
+        " CASE WHEN o.id IS NULL THEN c.author_kind ELSE 'user' END, o.session_id,"
+        f" {rows.TASK_COLUMNS} FROM (SELECT t.id, p.pinned_at, t.last_activity_at FROM hub.task t {_PIN}"
+        f" WHERE {where} ORDER BY p.pinned_at DESC NULLS LAST, t.last_activity_at DESC, t.id DESC LIMIT %(limit)s) l"
+        f" JOIN hub.task t ON t.id = l.id {_REQUEST} {_CREATOR}"
+        " ORDER BY l.pinned_at DESC NULLS LAST, l.last_activity_at DESC, l.id DESC",
         {**values, "limit": TASKS_MAX},
     ).fetchall()
     if task is not None and not found:
@@ -127,16 +146,16 @@ def starts(connection: Connection, org: UUID, user: UUID, *, task: UUID | None, 
     total = cast(
         tuple[int], connection.execute(f"SELECT count(*) FROM hub.task t {_PIN} WHERE {where}", values).fetchone()
     )[0]
-    creators = _creators(connection, user, {(row[1], row[2]) for row in found if row[1] is not None})
-    taken = connection.execute(_SESSIONS, ([row[3] for row in found], SESSIONS_MAX + 1)).fetchall()
+    creators = _creators(connection, user, {(row[1], row[2], row[3]) for row in found if row[1] is not None})
+    taken = connection.execute(_SESSIONS, ([row[4] for row in found], SESSIONS_MAX + 1)).fetchall()
     sessions = sorted(taken[:SESSIONS_MAX], key=lambda row: (row[4], row[0]))
     return {
         "generated_at": format_time(now),
         "tasks": [
             {
-                "task": rows.task_row_json(row[3:]),
+                "task": rows.task_row_json(row[4:]),
                 "pinned_at": None if row[0] is None else format_time(row[0]),
-                "creator": None if row[1] is None else creators[row[1]],
+                "creator": None if row[1] is None else creators[(row[1], row[2], row[3])],
             }
             for row in found
         ],
@@ -146,20 +165,11 @@ def starts(connection: Connection, org: UUID, user: UUID, *, task: UUID | None, 
     }
 
 
-def _readable(connection: Connection, user: UUID, task_id: UUID) -> TaskRow:
-    """The task if the user reads it (`404 not_found` otherwise, also for an unknown task)."""
-    row = connection.execute(f"SELECT {_TASK_COLUMNS} FROM hub.task WHERE id = %s", (task_id,)).fetchone()
-    task = None if row is None else TaskRow(*row)
-    if task is None or not rights.can(connection, user, rights.TASK_READ, wg_id=task.wg_id):
-        raise HubError("not_found")
-    return task
-
-
 def pin(context: HubContext, user: UUID, task_id: UUID) -> dict[str, Any]:
     """`PUT /v1/tasks/{task}/pin` (module docstring)."""
     now = context.clock()
     with context.pool.connection() as connection, connection.transaction():
-        task = _readable(connection, user, task_id)
+        task = readable_task(connection, user, task_id)
         # one statement for a new pin and a repeated one (also a concurrent repeat): the stored time is kept, and
         # `xmax = 0` tells a row this statement inserted from one it found
         pinned_at, inserted = cast(
@@ -182,7 +192,7 @@ def unpin(context: HubContext, user: UUID, task_id: UUID) -> dict[str, Any]:
     """`DELETE /v1/tasks/{task}/pin` (module docstring)."""
     now = context.clock()
     with context.pool.connection() as connection, connection.transaction():
-        task = _readable(connection, user, task_id)
+        task = readable_task(connection, user, task_id)
         deleted = connection.execute(
             "DELETE FROM hub.task_pin WHERE user_id = %s AND task_id = %s RETURNING task_id", (user, task_id)
         ).fetchone()

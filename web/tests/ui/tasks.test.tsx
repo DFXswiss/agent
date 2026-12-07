@@ -6,6 +6,7 @@ import type { ReactNode } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
+import { applyFrame, frameHandlers } from '../../src/core/net/frames';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setOnline } from '../../src/core/store/slices/connection';
 import { putEvents } from '../../src/core/store/slices/events';
@@ -21,6 +22,8 @@ import { TaskListScreen } from '../../src/ui/screens/tasks/TaskListScreen';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { TerminalStart } from '../../src/ui/task-tabs/terminal/TerminalStart';
 import { ACCENT } from '../../src/ui/task-tabs/terminal/theme';
+import { MOVE_ACTION } from '../../src/core/sessions/moves';
+import { FROM, moveRow, TO } from '../core/sessions/move-rows';
 import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 
 afterEach(() => vi.useRealTimers());
@@ -1029,6 +1032,167 @@ describe('task page', () => {
     expect(screen.queryByTestId('task.device-failure.interrupted')).toBeNull();
     expect(screen.getByTestId('task.device-failure.failover')).toHaveTextContent(
       'Continued after a device failure (from the last saved checkpoint)',
+    );
+    expect(screen.queryByTestId('task.move')).toBeNull();
+  });
+
+  it('notes a move off a device that had no room, and a cut turn repeated there (ADR-631 section 9)', async () => {
+    const t = await taskWorld();
+    const released = '0190f000-0000-7000-8000-0000000000a1';
+    const next = '0190f000-0000-7000-8000-0000000000a2';
+    const later = '0190f000-0000-7000-8000-0000000000a3';
+    const older = '0190f000-0000-7000-8000-0000000000a0';
+    const row = taskRow(t, { state: 'idle', main_session_id: released }) as TaskRow;
+    putTasks(t.store, [row]);
+    const audit = `GET /v1/orgs/${t.org}/audit`;
+    // a move of a session that is neither the current main session nor the one before it is not shown
+    let rows: unknown[] = [moveRow(1, {}, MOVE_ACTION, older)];
+    t.client.on(audit, () => ({ rows, next_before: null }));
+    putSession(t.store, sessionRow(t, { session_id: released, state: 'idle', device_id: FROM }) as never, [], 0);
+    mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${row.task_id}?tab=chat`);
+    await waitFor(() => expect(t.client.of(audit).some((call) => call.target.includes('task.moved'))).toBe(true));
+    expect(screen.queryByTestId('task.move')).toBeNull();
+    // right after the end of the released session, without a next session (the row names the released session and
+    // the stored target)
+    rows = [moveRow(2, {}, MOVE_ACTION, released)];
+    const ended = { session_id: released, state: 'stopped', state_reason: 'device_short', device_id: FROM };
+    act(() => putSession(t.store, sessionRow(t, ended) as never, [], 0));
+    const note = await screen.findByTestId('task.move');
+    expect(note).toHaveTextContent(/^Moved to Device without a name because Device without a name had no room$/);
+    expect(note).toHaveAttribute('data-from', FROM);
+    expect(note).toHaveAttribute('data-to', TO);
+    expect(note).toHaveAttribute('data-reason', 'device_short');
+    expect(note).toHaveAttribute('data-cut', 'false');
+    // the next main session on the target keeps the note (the session before it is the released one)
+    const placed = {
+      session_id: next,
+      state: 'prompt_delivering',
+      device_id: TO,
+      created_at: '2026-11-21T12:10:00.000Z',
+    };
+    act(() => putSession(t.store, sessionRow(t, placed) as never, [], 0));
+    act(() => putTasks(t.store, [{ ...row, state: 'working', main_session_id: next }]));
+    await waitFor(() => expect(screen.getByTestId('task.move')).toHaveAttribute('data-to', TO));
+    // a cut turn repeated on the target: the move, not a device failure
+    rows = [moveRow(3, { cut: true }, MOVE_ACTION, released)];
+    const repeating = { ...placed, state: 'working', failover_of: released, cut: true };
+    act(() => putSession(t.store, sessionRow(t, repeating) as never, [], 0));
+    await waitFor(() => expect(screen.getByTestId('task.move')).toHaveAttribute('data-cut', 'true'));
+    expect(screen.getByTestId('task.move')).toHaveTextContent('the turn that waited for a work VM is repeated there');
+    expect(screen.queryByTestId('task.device-failure.failover')).toBeNull();
+    // a reconnect reloads the note without a state change (live reload)
+    const moved = () => t.client.of(audit).filter((call) => call.target.includes('task.moved')).length;
+    const before = moved();
+    rows = [moveRow(4, { from_device: TO, to_device: FROM }, MOVE_ACTION, released)];
+    act(() => {
+      applyFrame(t.store, 'hello', { heads: {}, hub_time: '2026-12-04T17:00:00Z' }, 0, frameHandlers());
+    });
+    await waitFor(() => expect(screen.getByTestId('task.move')).toHaveAttribute('data-from', TO));
+    expect(moved()).toBeGreaterThan(before);
+    expect(screen.getByTestId('task.move')).toHaveAttribute('data-to', FROM);
+    expect(screen.getByTestId('task.move')).toHaveAttribute('data-cut', 'false');
+    // a later main session (a follow-up after the next one ended): the move is no longer shown
+    const after = { session_id: later, state: 'working', device_id: FROM, created_at: '2026-11-21T13:00:00.000Z' };
+    act(() => putSession(t.store, sessionRow(t, after) as never, [], 0));
+    act(() => putTasks(t.store, [{ ...row, state: 'working', main_session_id: later }]));
+    await waitFor(() => expect(screen.queryByTestId('task.move')).toBeNull());
+  });
+
+  it('drops the move note when the follow-up after an end without a next session went back to the source', async () => {
+    const t = await taskWorld();
+    const released = '0190f000-0000-7000-8000-0000000000a1';
+    const followUp = '0190f000-0000-7000-8000-0000000000a2';
+    const row = taskRow(t, { state: 'idle', main_session_id: released }) as TaskRow;
+    putTasks(t.store, [row]);
+    // the end created no next session: the row names the released session and the stored target
+    t.client.on(`GET /v1/orgs/${t.org}/audit`, () => ({
+      rows: [moveRow(1, {}, MOVE_ACTION, released)],
+      next_before: null,
+    }));
+    const ended = { session_id: released, state: 'stopped', state_reason: 'device_short', device_id: FROM };
+    putSession(t.store, sessionRow(t, ended) as never, [], 0);
+    mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${row.task_id}?tab=chat`);
+    expect(await screen.findByTestId('task.move')).toHaveAttribute('data-to', TO);
+    // the next follow-up: the scheduler placed it back on the source device, so it did not move
+    const back = { session_id: followUp, state: 'working', device_id: FROM, created_at: '2026-11-21T13:00:00.000Z' };
+    act(() => putSession(t.store, sessionRow(t, back) as never, [], 0));
+    act(() => putTasks(t.store, [{ ...row, state: 'working', main_session_id: followUp }]));
+    await waitFor(() => expect(screen.queryByTestId('task.move')).toBeNull());
+    // the same follow-up on the target shows it again
+    act(() => putSession(t.store, sessionRow(t, { ...back, state: 'idle', device_id: TO }) as never, [], 0));
+    await waitFor(() => expect(screen.getByTestId('task.move')).toHaveAttribute('data-from', FROM));
+  });
+
+  it('notes a repeated cut turn without device names when the audit cannot be read (ADR-631)', async () => {
+    const t = await taskWorld();
+    const row = taskRow(t, { state: 'working' }) as TaskRow;
+    putTasks(t.store, [row]);
+    const audit = `GET /v1/orgs/${t.org}/audit`;
+    t.client.on(audit, () => {
+      throw new HubError('unavailable', 503);
+    });
+    const lost = '0190f000-0000-7000-8000-0000000000b1';
+    putSession(t.store, sessionRow(t, { state: 'working', failover_of: lost, cut: true }) as never, [], 0);
+    mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${row.task_id}?tab=chat`, 'de');
+    const note = screen.getByTestId('task.move');
+    expect(note).toHaveAttribute('data-of', lost);
+    expect(note).toHaveAttribute('data-cut', 'true');
+    expect(note).toHaveTextContent('Auf ein Gerät mit Platz verschoben, weil das vorige Gerät keinen Platz hatte');
+    expect(screen.queryByTestId('task.device-failure.failover')).toBeNull();
+    // an older hub sends no cut: a device failure as before, no move
+    act(() => putSession(t.store, sessionRow(t, { state: 'working', failover_of: lost }) as never, [], 0));
+    expect(screen.queryByTestId('task.move')).toBeNull();
+    expect(screen.getByTestId('task.device-failure.failover')).toHaveTextContent(
+      'Nach einem Geräteausfall fortgesetzt',
+    );
+  });
+
+  it('notes a cut turn repeated on the same device without a move (ADR-631 section 6 step 4)', async () => {
+    const t = await taskWorld();
+    const cutOne = '0190f000-0000-7000-8000-0000000000b1';
+    const repeat = '0190f000-0000-7000-8000-0000000000b2';
+    const row = taskRow(t, { state: 'working', main_session_id: repeat }) as TaskRow;
+    putTasks(t.store, [row]);
+    // the hub writes no task.moved for the source device
+    t.client.on(`GET /v1/orgs/${t.org}/audit`, () => ({ rows: [], next_before: null }));
+    const ended = { session_id: cutOne, state: 'stopped', state_reason: 'device_short', device_id: FROM };
+    putSession(t.store, sessionRow(t, ended) as never, [], 0);
+    const again = {
+      session_id: repeat,
+      state: 'working',
+      device_id: FROM,
+      failover_of: cutOne,
+      cut: true,
+      created_at: '2026-11-21T12:10:00.000Z',
+    };
+    putSession(t.store, sessionRow(t, again) as never, [], 0);
+    mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${row.task_id}?tab=chat`);
+    const note = screen.getByTestId('task.cut-here');
+    expect(note).toHaveAttribute('data-of', cutOne);
+    expect(note).toHaveTextContent(
+      'The turn that waited for a work VM was ended to move the task to a device with room – it is repeated on this device',
+    );
+    expect(screen.queryByTestId('task.move')).toBeNull();
+    expect(screen.queryByTestId('task.device-failure.failover')).toBeNull();
+    // on another device the repeat is a move again
+    act(() => putSession(t.store, sessionRow(t, { ...again, device_id: TO }) as never, [], 0));
+    expect(screen.queryByTestId('task.cut-here')).toBeNull();
+    expect(screen.getByTestId('task.move')).toHaveTextContent('Moved to a device with room');
+  });
+
+  it('shows the move in German', async () => {
+    const t = await taskWorld();
+    const row = taskRow(t, { state: 'working' }) as TaskRow;
+    putTasks(t.store, [row]);
+    const main = row.main_session_id!;
+    t.client.on(`GET /v1/orgs/${t.org}/audit`, () => ({
+      rows: [moveRow(1, { cut: true }, MOVE_ACTION, main)],
+      next_before: null,
+    }));
+    putSession(t.store, sessionRow(t, { state: 'working' }) as never, [], 0);
+    mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${row.task_id}?tab=chat`, 'de');
+    expect(await screen.findByTestId('task.move')).toHaveTextContent(
+      'Auf Gerät ohne Namen verschoben, weil Gerät ohne Namen keinen Platz hatte – der Arbeitsschritt',
     );
   });
 

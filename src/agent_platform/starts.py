@@ -8,9 +8,12 @@
   `agent` or `unknown` with `id` and `name`, the verified name of the member) or a session (`kind` `session`:
   `session_id`, `short_id`, `model_id`, `model`, `started_at` and `started`, how many sessions or tasks it started);
   a task's main session also names `task_id`, `number`, `title` (the verified title, read once per workgroup with
-  `sessions.metas`) and `pinned`. An orchestrator session the hub names as creator is the session node itself: the
-  tasks it created hang below it. The order is the hub's (pinned tasks first, then the newest activity); the
-  creators in the order of their first task, the children of a node oldest first.
+  `sessions.metas`) and `pinned`. A session the hub names as creator (the asking session of a task captured with
+  `person.request`, or an orchestrator) is the session node itself: the tasks it created hang below it; one whose
+  own task no top node reaches (a cycle of creators) names its tasks at the top in a node `creator` `orchestrator`
+  (`id` and `short_id` of the session), so it is never counted twice, as the web client shows it. The order is the
+  hub's (pinned tasks first, then the newest activity); the creators in the order of their first task, the children
+  of a node oldest first.
 - `task pin --task TASK` / `task unpin --task TASK`: the pin of the user, stored on the hub (`PUT` / `DELETE
   /v1/tasks/{task}/pin`): the task comes first in every browser and here.
 
@@ -131,6 +134,16 @@ def starts(account: Account, org: str, task: str | None) -> dict[str, Any]:
     }
 
 
+def _origin(creator: Any, session: dict[str, Any] | None, names: dict[str, str]) -> dict[str, Any]:
+    """A top node that is no session node: the creator of tasks, or an orchestrator of a cycle of creators, which is a
+    session node of the tree already and here only names the tasks of the cycle (module docstring)."""
+    if session is not None:
+        node = {"level": 0, "kind": "creator", "creator": "orchestrator", "id": session["session_id"]}
+        return node | {"short_id": short_id(session["session_id"]), "name": None}
+    kind, person = ("unknown", None) if creator is None else (creator["kind"], creator["id"])
+    return {"level": 0, "kind": "creator", "creator": kind, "id": person, "name": names.get(str(person))}
+
+
 def _tree(
     tasks: list[Listed],
     sessions: list[dict[str, Any]],
@@ -184,15 +197,13 @@ def _tree(
         for child in below:
             visit(child, level + 1)
 
-    def top(creator: Any, below: list[dict[str, Any]], session: dict[str, Any] | None) -> None:
+    def top(creator: Any, below: list[dict[str, Any]], session: dict[str, Any] | None, inner: bool) -> None:
         nonlocal nodes
         nodes = []
         groups.append(nodes)
-        if session is not None:
-            node = session_node(session, 0, False)
-        else:
-            kind, person = ("unknown", None) if creator is None else (creator["kind"], creator["id"])
-            node = {"level": 0, "kind": "creator", "creator": kind, "id": person, "name": names.get(str(person))}
+        node = (
+            session_node(session, 0, False) if session is not None and not inner else _origin(creator, session, names)
+        )
         node["started"] = len(below)
         nodes.append(node)
         for main in below:
@@ -206,7 +217,7 @@ def _tree(
                 continue
             below = [main for main in started[key] if main["session_id"] not in placed]
             if not inner or below:
-                top(creator, below, orchestrator)
+                top(creator, below, orchestrator, inner)
     # the top nodes in the order of the best placed task each holds (a pinned task below an orchestrator that is
     # itself a node of another task's tree still brings that tree first); one without a task keeps its place at the end
     rank = {str(row["task_id"]): index for index, (row, *_rest) in enumerate(tasks)}

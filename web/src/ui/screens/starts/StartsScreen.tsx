@@ -36,10 +36,12 @@ import {
   unknownTask,
 } from '../../../core/sessions/starts';
 import { taskNumber } from '../../../core/agents/name';
+import type { Directory } from '../../../core/tasks/directory';
 import { sendErrorCode } from '../../../core/tasks/send';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { WindowedList } from '../../lists/WindowedList';
+import { NoName, personName } from '../../names/names';
 import { useAppEnv } from '../../shell/context';
 import { useDirectory, useOrgView, useRowInfo, useTitles } from '../tasks/hooks';
 
@@ -81,8 +83,8 @@ interface Item {
   readonly title: string | null;
   /** Whether a session node links to its session page (its task is one of the read's). */
   readonly linked: boolean;
-  /** The name of an agent or a person at the top (null for every other node). */
-  readonly name: string | null;
+  /** The text of a top node that is no session (`originLabel`; empty on every other node). */
+  readonly label: string;
   readonly pinned: boolean;
   readonly busy: boolean;
   readonly onPin: (task: string, pinned: boolean) => void;
@@ -96,7 +98,7 @@ export const sameItem = (a: Item, b: Item): boolean =>
   a.org === b.org &&
   a.title === b.title &&
   a.linked === b.linked &&
-  a.name === b.name &&
+  a.label === b.label &&
   a.pinned === b.pinned &&
   a.busy === b.busy &&
   a.onPin === b.onPin;
@@ -135,11 +137,15 @@ function Started({ count }: { readonly count: number }) {
   );
 }
 
-function originText(t: (key: string, params?: Record<string, string>) => string, origin: Origin, name: string | null) {
+/** The text of a top node: an agent or a person by the name the directory knows (`personName`, never an ID). */
+function originLabel(
+  t: (key: string, params?: Record<string, string>) => string,
+  origin: Origin,
+  directory: Directory,
+) {
   if (origin.kind === 'unknown') return t('starts.origin.unknown');
   if (origin.kind === 'session') return t('starts.origin.session');
-  const shown = name ?? shortId(origin.id);
-  return t(origin.kind === 'agent' ? 'starts.origin.agent' : 'starts.origin.user', { name: shown });
+  return t('starts.origin.by', { name: personName(t, directory, origin.id) });
 }
 
 function Node({ item }: { readonly item: Item }) {
@@ -158,7 +164,13 @@ function Node({ item }: { readonly item: Item }) {
         data-testid="starts.origin"
         data-origin={origin.kind}
       >
-        <b className="font-semibold">{originText(t, origin, item.name)}</b>
+        <b className="font-semibold">
+          {origin.kind === 'agent' || origin.kind === 'user' ? (
+            <NoName t={t} text={item.label} id={origin.id} testId="starts.origin.name" />
+          ) : (
+            item.label
+          )}
+        </b>
         {session !== null && (
           <>
             <code className="font-mono text-sm">{shortId(session.session_id)}</code>
@@ -325,10 +337,7 @@ export function StartsScreen() {
                 ? t('starts.task.unnamed')
                 : t('starts.task.untitled', { number: String(number) }),
         linked: node.kind === 'session' && listed.has(node.session.task_id),
-        name:
-          origin !== null && (origin.kind === 'agent' || origin.kind === 'user')
-            ? (directory.members.get(origin.id) ?? null)
-            : null,
+        label: origin === null ? '' : originLabel(t, origin, directory),
         pinned: main !== null && main.pinned_at !== null,
         busy: main !== null && pinning.task === main.task.task_id,
         onPin,

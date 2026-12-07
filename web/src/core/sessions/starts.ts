@@ -7,10 +7,11 @@
 //   from the event reader), an answer that does not fit the contract is `unavailable`. `setPin` pins a task to the top
 //   for the signed-in person (`PUT` / `DELETE /v1/tasks/{task}/pin`), stored on the hub (E-50).
 // - `liveSessions`: the sessions the live channel brought (`session` frames into the `tasks` slice) of the tasks the
-//   read listed that the read did not have yet - a session started since; `unknownTask` tells a session of a task the
-//   read did not list (a task created since: the view reads again).
-// - `startTree`: the nodes. A task's main sessions hang below its creator; a creator is the orchestrator session the
-//   hub named (itself a node of the tree when its task is listed, else a node of its own at the top), else the agent
+//   read listed that the read did not have yet - a session started since - and those whose model changed since (the
+//   badge and the totals follow it); `unknownTask` tells a session of a task the read did not list (a task created
+//   since: the view reads again).
+// - `startTree`: the nodes. A task's main sessions hang below its creator; a creator is the session the hub named (the
+//   asking session of a captured task or an orchestrator; itself a node of the tree when its task is listed, else a node of its own at the top), else the agent
 //   or the person, else "not recorded". The order is the read's: pinned tasks first, then the newest activity; the
 //   top nodes in the order of the best placed task each holds (also below an orchestrator that is itself a node), a
 //   node's subagents oldest first, then the tasks it created in the read's order. `flattenStarts` lists the nodes depth
@@ -39,7 +40,10 @@ export interface StartSession {
 export interface StartCreator {
   readonly kind: 'user' | 'agent';
   readonly id: string;
-  /** The orchestrator session the agent is bound to, only when the signed-in person reads it. */
+  /**
+   * The creator's session - the one that captured the task with `person.request`, or the orchestrator an agent is bound
+   * to - only when the signed-in person reads it.
+   */
   readonly session: StartSession | null;
 }
 
@@ -145,13 +149,20 @@ export function fromEntry(entry: SessionEntry): StartSession {
   };
 }
 
-/** The sessions of the store of tasks the read listed that the read did not have (module comment). */
+/**
+ * The sessions of the store of tasks the read listed that the read did not have, and those it had whose model the live
+ * channel changed since (module comment).
+ */
 export function liveSessions(starts: Starts, sessions: TasksState['sessions']): StartSession[] {
   const listed = new Set(starts.tasks.map((item) => item.task.task_id));
-  const known = new Set(starts.sessions.map((item) => item.session_id));
+  const known = new Map(starts.sessions.map((item) => [item.session_id, item]));
   return Object.values(sessions)
-    .filter((entry) => listed.has(entry.row.task_id) && !known.has(entry.row.session_id))
+    .filter((entry) => listed.has(entry.row.task_id))
     .map(fromEntry)
+    .filter((item) => {
+      const read = known.get(item.session_id);
+      return read === undefined || (item.model_id !== null && item.model_id !== read.model_id);
+    })
     .filter(isStartSession);
 }
 
@@ -201,9 +212,11 @@ const originOf = (creator: StartCreator | null): Origin => {
     : { kind: 'session', session: creator.session };
 };
 
-/** The tree (module comment) of the read and the sessions the live channel added. */
+/** The tree (module comment) of the read and the sessions the live channel added or changed (a live row wins). */
 export function startTree(starts: Starts, live: readonly StartSession[] = []): StartNode[] {
-  const sessions = [...starts.sessions, ...live].sort(byStart);
+  const sessions = [...new Map([...starts.sessions, ...live].map((item) => [item.session_id, item])).values()].sort(
+    byStart,
+  );
   const ids = new Set(sessions.map((item) => item.session_id));
   const children = new Map<string, StartSession[]>();
   const mains = new Map<string, StartSession[]>();

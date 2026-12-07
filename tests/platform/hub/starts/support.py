@@ -101,6 +101,20 @@ def meta(situation: Situation, task_id: str, author: str, *, kind: str = "user")
     )
 
 
+def captured(situation: Situation, task_id: str, asking: str) -> None:
+    """Marks `task_id` as captured by the `person.request` of the session `asking` (`task.request_operation_id`)."""
+    operation = new_id()
+    situation.desk.execute(
+        "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state,"
+        " created_at) SELECT %s, org_id, wg_id, task_id, id, device_id, owner_id, 'person.request', 'succeeded', %s"
+        " FROM hub.session WHERE id = %s",
+        operation,
+        situation.hub.clock(),
+        asking,
+    )
+    situation.desk.execute("UPDATE hub.task SET request_operation_id = %s WHERE id = %s", operation, task_id)
+
+
 def agent(situation: Situation, user: str, bound: str | None = None) -> str:
     """An active agent account of `user`, bound as main orchestrator to the session `bound` (none without)."""
     created = new_id()

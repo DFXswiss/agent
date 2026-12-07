@@ -27,20 +27,23 @@ shows where sessions run (devices, VMs). None of them shows the start relation a
    at most 5000, taken task by task in the list's order so that a cut (`sessions_cut`) drops the last tasks' sessions.
    With `task` it answers that one task whatever its age (the agent tool's view of one task). The answer carries no
    title, prompt or output.
-2. **The creator** of a task is the author of its first `task.meta` written by a person or an agent (the hub's receipt
-   order, `scope_seq`, `author_kind` `user` or `agent`; a device's is skipped, as for the task's owner in the clients). For an agent that is a main orchestrator bound
-   to a session (`hub.agent.session_id`) the creator names that session – only when the caller reads its workgroup. A
-   session the caller cannot read never appears: not as a node, not by its ID or model, not in a count (a parent's
-   count is the number of nodes shown below it).
+2. **The creator** of a task a session captured with `person.request` (`task.request_operation_id`) is that session,
+   for the person it acted for (the task's owner): its `task.meta` is the device's. Every other task's creator is the
+   author of its first `task.meta` written by a person or an agent (the hub's receipt order, `scope_seq`,
+   `author_kind` `user` or `agent`; a device's is skipped, as for the task's owner in the clients); for an agent that is
+   a main orchestrator bound to a session (`hub.agent.session_id`) the creator names that session. A creator's session
+   is named only when the caller reads its workgroup. A session the caller cannot read never appears: not as a node,
+   not by its ID or model, not in a count (a parent's count is the number of nodes shown below it). The creators are
+   looked up for the listed tasks only, after the limit.
 3. **The tree in the client.** An orchestrator session that is itself a node of the tree takes the tasks it created
    below it; otherwise the creator is a node at the top. The top nodes follow the best placed task each holds, so a
    pinned task comes first also below an orchestrator. A task's main session is labelled with the task's title.
    Every session shows its short ID, its model (colour and name), its start time and how many it started.
 4. **Live.** The page keeps the read and adds the sessions of the `session` frames of the listed tasks (the `tasks`
-   slice); a session of a task the read did not list reads the tree again after two seconds, at most once every 30
+   slice), also a changed model of a session it has; a session of a task the read did not list reads the tree again after two seconds, at most once every 30
    seconds – one request, never one per session.
 5. **Pin.** `PUT`/`DELETE /v1/tasks/{task}/pin` (`task:read`) store the person's pin in `hub.task_pin` (hub migration
-   `0085_task_pins`; audit `task.pin`/`task.unpin`), so the order is the same in every browser and in the agent tool
+   `0087_task_pins`; audit `task.pin`/`task.unpin`), so the order is the same in every browser and in the agent tool
    (rule E-50); a pin is personal and changes nothing for others.
 6. **One place** (E-61). The tree of one task is its tab "Sessions", which gains the start time and how many each
    session started; the page is the same view at the scope of the organization (ADR-642 §1: the same view of another

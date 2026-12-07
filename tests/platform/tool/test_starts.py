@@ -172,13 +172,20 @@ def test_one_task_and_the_creators_outside_the_tree(tool: Tool, hub: HubFake, ac
     whole = tool.run("session", "starts", "--org", world.org)[1]
     tops = [(node["creator"], node["id"]) for node in whole["nodes"] if node["kind"] == "creator"]
     assert sorted(tops, key=str) == sorted([("unknown", None), ("agent", agent)], key=str)
-    # a cycle of creators: the first orchestrator is a node at the top, the second below it once
+    # a cycle of creators: each orchestrator is a session node once, one of them names the cycle's tasks at the top
+    # (as the web client shows it), and every session is counted once
     made_session = host_session | {"session_id": made_main, "task_id": made, "model_id": OPUS}
     starts(hub).creators[host] = {"kind": "agent", "id": agent, "session": made_session}
     cycle = tool.run("session", "starts", "--org", world.org)[1]
     shown_ids = [node["session_id"] for node in cycle["nodes"] if node["kind"] == "session"]
-    assert len(shown_ids) - len(set(shown_ids)) == 1  # the orchestrator at the top is also a node below
-    assert sum(1 for node in cycle["nodes"] if node["level"] == 0) == 2
+    assert sorted(shown_ids) == sorted([host_main, made_main, unknown_main])
+    assert cycle["sessions"] == 3
+    assert sum(item["sessions"] for item in cycle["models"]) == 3
+    at_top = [node for node in cycle["nodes"] if node["level"] == 0]
+    assert sorted(str(node.get("creator")) for node in at_top) == ["orchestrator", "unknown"]
+    orchestrator = next(node for node in at_top if node.get("creator") == "orchestrator")
+    assert orchestrator["id"] in (host_main, made_main)
+    assert orchestrator["short_id"] == orchestrator["id"][:13]
 
 
 def test_a_pinned_task_below_an_orchestrator_brings_its_tree_first(tool: Tool, hub: HubFake, account: User) -> None:
