@@ -714,7 +714,8 @@ describe('prepareAccept and joinOrg', () => {
       { anon, request, isMember: async () => false },
       { invitation, joiner: joiner(erin), displayName: 'Erin', platform: null, code: CODE, now },
     );
-    expect(anonCalls).toEqual([{ invite_id: invitation.inviteId }]);
+    const secrets = await inviteSecrets(CODE_BYTES);
+    expect(anonCalls).toEqual([{ invite_id: invitation.inviteId, lookup_sig: await signLookup(secrets) }]);
     expect(joined.invitation.log!.head.seq).toBe(invitation.log!.head.seq + 1);
     expect(w.world.log!.head).toEqual(joined.prepared.log.head);
   });
