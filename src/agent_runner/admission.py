@@ -73,6 +73,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from agent_runner import spawner
 from agent_runner.crypto.encoding import format_time
 from agent_runner.metrics.parsers import ProbeError, parse_top_idle
 from agent_runner.vm.capacity import cpu_load_per_core, host_cpu_ratio
@@ -125,12 +126,11 @@ async def host_cpu_sample(
     loadavg: Callable[[], tuple[float, float, float]] = os.getloadavg,
     timeout: float = TOP_TIMEOUT_S,
 ) -> CpuSample:
-    """Idle cores from `top` (module docstring), else from the load average."""
+    """Idle cores from `top` (module docstring), started through `agent_runner.spawner` (`posix_spawn`), else from the
+    load average."""
     count = max(cores() or 1, 1)
     try:
-        process = await asyncio.create_subprocess_exec(
-            *argv, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL
-        )
+        process = await spawner.start(argv, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
     except OSError:
         process = None
     if process is not None:

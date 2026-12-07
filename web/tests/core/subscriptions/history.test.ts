@@ -125,10 +125,17 @@ describe('ranges and the read', () => {
 
   it('reads the pages of up to 200 subscriptions: every page its records, the token files of the first', async () => {
     const ids = ['0190f000-0000-7000-8000-000000000501', '0190f000-0000-7000-8000-000000000502'];
+    // a record of another owner the user's sessions may use, on the page the hub cut it into (ADR-703)
+    const shared = '0190f000-0000-7000-8000-000000000503';
     const asked: string[] = [];
     const answers: Record<string, unknown> = {
       start: { subscriptions: [{ id: ids[0], samples: [] }], operator: [], next_cursor: ids[0] },
-      [ids[0]!]: { subscriptions: [{ id: ids[1], samples: [] }], operator: [], next_cursor: null },
+      [ids[0]!]: {
+        subscriptions: [{ id: ids[1], samples: [] }],
+        shared: [{ id: shared, samples: [] }],
+        operator: [],
+        next_cursor: null,
+      },
     };
     const contextOf = (answer: (cursor: string) => unknown) =>
       ({
@@ -146,7 +153,7 @@ describe('ranges and the read', () => {
       T + 1000,
     );
     expect(asked).toEqual([historyTarget(found.window), historyTarget(found.window, ids[0])]);
-    expect([...found.records.keys()]).toEqual(ids);
+    expect([...found.records.keys()]).toEqual([...ids, shared]);
     // a page without `next_cursor` (as a hub from before answers) is the last one
     asked.length = 0;
     const whole = await loadHistory(
@@ -229,6 +236,15 @@ describe('parseHistory', () => {
     expect(found.records.get('a')!.map((item) => item.at)).toEqual([T - 20 * MIN, T - 5 * MIN]);
     expect(found.records.get('a')![0]!.usage).toEqual({ state: 'usable', binding: null, release: null });
     expect(found.records.get('b')).toEqual([]);
+  });
+
+  it('counts the samples of the subscriptions of other owners like the own records (ADR-703)', () => {
+    const shared = { id: 'theirs', samples: [sample(T - 5 * MIN, [win('five_hour', 40)])] };
+    const found = parseHistory({ subscriptions: [], shared: [shared, { id: 'a' }], operator: [] }, WINDOW, []);
+    expect([...found.records.keys()]).toEqual(['theirs', 'a']);
+    expect(found.records.get('theirs')!.map((item) => item.at)).toEqual([T - 5 * MIN]);
+    // an older hub sends none; a malformed one is none
+    expect(parseHistory({ subscriptions: [], shared: 'x', operator: [] }, WINDOW, []).records.size).toBe(0);
   });
 
   it('keeps the token files of granted organizations, the newest per step', () => {

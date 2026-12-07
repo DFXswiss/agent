@@ -222,7 +222,7 @@ warum? Ein Unteragent wird ja auch ganz normal als Claude Code gestartet." Pull 
    `resuming` - the window waited for a pane it never saw (`terminal.requests.ready` waits for `PANE_STATES`), and the
    hub's watchdog ended the session after 20 minutes in `resuming`. Now the wake's `resuming` transition carries the
    reason `terminal_wake`, kept on the runner's row (`runner.session.resume_reason`, runner migration
-   `0072_subagent_result_message`), and such a session becomes `idle` when its guest reports the agent ready
+   `0075_subagent_result_message`), and such a session becomes `idle` when its guest reports the agent ready
    (`sessions.journal`) - also when the window that woke it closed meanwhile: the step `resuming` -> `idle` of a
    resumed agent without a prompt that the state machine already names (`agent_hub.sessions.derive`). A resume for a
    prompt or an instruction clears the reason and keeps its former course. An idle woken session is suspended again by
@@ -240,7 +240,7 @@ warum? Ein Unteragent wird ja auch ganz normal als Claude Code gestartet." Pull 
    (`runner.session.prompt_turn`: one above the higher of the turn of its newest message and the turn of the prompt
    before, so a late message never makes it count short); an instruction keeps that turn as its `turn_floor`, and the
    next prompt the child accepts, a typed one too, sets it as the `turn_ceiling` of the instructions accepted before
-   it (runner migration `0072_subagent_result_message`, `subagents.session_state`). The instruction's result is the
+   it (runner migration `0075_subagent_result_message`, `subagents.session_state`). The instruction's result is the
    newest message of a turn at or above its floor and below its ceiling (`results.final`), so the turn number may rise
    inside its turn, read once its end is handled (`Turns._turn_ended`, with the row read again there) and kept as its
    `message_id` (`result_message`; only numbers and IDs, never text), also after a restart of the daemon. An
@@ -350,7 +350,7 @@ runner that does not announce it, the window passes every key on unchanged, as b
 
 Change of 2026-12-04 (every session, the button): the hub first (`client_side` without the depth check) and the
 runners (`readable` without the depth check, the wake of a suspended subagent, runner migration
-`0072_subagent_result_message`), then the web client (the button) and the agent tool (`window open --session`,
+`0075_subagent_result_message`), then the web client (the button) and the agent tool (`window open --session`,
 `window url`). For the button, `agent-platform window install` is needed once more on every Mac, also on one that ran
 it before: it registers the handler; until then the page names that command after a click.
 

@@ -318,3 +318,43 @@ def test_unsigned_commits_on_request(tool: Tool, hub: HubFake, account: User) ->
     cleared = tool.run("wg", "settings", "--wg", wg, "--unsigned-commits", "false")[1]
     assert cleared["settings"]["unsigned_commits"] is False
     assert cleared["settings"]["pr_draft_default"] is True
+
+
+def test_fixed_tasks_of_repositories(tool: Tool, hub: HubFake, account: User) -> None:
+    """CI-04: none by default; set, replaced and removed per repository with `--fixed-task`, the other settings kept."""
+    wg = default_wg(hub, account)
+    task, other = uuid7(), uuid7()
+    assert "fixed_tasks" not in tool.run("wg", "settings", "--wg", wg)[1]["settings"]
+    code, saved = tool.run(
+        "wg", "settings", "--wg", wg, "--fixed-task", f"Acme/App={task}", "--fixed-task", f"acme/lib= {task} "
+    )
+    assert code == 0, saved
+    assert saved["settings"]["fixed_tasks"] == {"acme/app": task, "acme/lib": task}
+    assert wgsettings.check_body(saved["settings"]) == saved["settings"]
+    assert b"acme/app" not in b"".join(hub.bodies)
+    changes = ("--fixed-task", f"acme/app={other}", "--fixed-task", "acme/lib=", "--pr-draft-default", "false")
+    changed = tool.run("wg", "settings", "--wg", wg, *changes)[1]["settings"]
+    assert (changed["fixed_tasks"], changed["pr_draft_default"]) == ({"acme/app": other}, False)
+    assert tool.run("wg", "settings", "--wg", wg)[1]["settings"]["fixed_tasks"] == {"acme/app": other}
+    removed = tool.run("wg", "settings", "--wg", wg, "--fixed-task", "acme/app=", "--fixed-task", "acme/none=")[1]
+    assert "fixed_tasks" not in removed["settings"]
+    assert removed["settings"]["pr_draft_default"] is False
+    assert tool.run("wg", "settings", "--wg", wg, "--fixed-task", "acme/app")[1]["reason"] == "fixed_task_invalid"
+    for item in (f"acme/app={task.upper()}", "acme/app=ci-task"):
+        answer = tool.run("wg", "settings", "--wg", wg, "--fixed-task", item)[1]
+        assert (answer["error"], "reason" in answer) == ("invalid_argument", False), item
+    assert tool.run("wg", "settings", "--wg", wg, "--fixed-task", f"no slash={task}")[1]["reason"] == "repo_invalid"
+    many = [f"acme/r{index}={task}" for index in range(wgsettings.MAX_REPOSITORIES + 1)]
+    assert wgsettings.fixed_task_settings({}, many[:2]) == {"fixed_tasks": {"acme/r0": task, "acme/r1": task}}
+    with pytest.raises(PlatformError) as refused:
+        wgsettings.fixed_task_settings({}, many)
+    assert (refused.value.code, refused.value.fields) == ("invalid_argument", {"reason": "too_many"})
+    bads: list[Any] = [
+        [],
+        {"Acme/App": task},
+        {"acme/app": "ci-task"},
+        {"acme/app": 7},
+        {f"acme/r{index}": task for index in range(wgsettings.MAX_REPOSITORIES + 1)},
+    ]
+    for bad in bads:
+        assert wgsettings.check_body({**wgsettings.DEFAULTS, "fixed_tasks": bad}) is None, bad

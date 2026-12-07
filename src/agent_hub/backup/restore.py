@@ -550,7 +550,8 @@ def _store_selections(connection: Connection, files: Sequence[ExportFile]) -> No
     for index, parsed in enumerate(files):
         params = _file_selection(connection, parsed, index).params()
         connection.execute(
-            f"INSERT INTO {SELECTIONS} VALUES (%s, %s, %s, %s::uuid[], %s::uuid[], %s::uuid[], %s::uuid[])",
+            f"INSERT INTO {SELECTIONS} (restore_file, restore_stamp, restore_org, restore_wgs, restore_users,"
+            " restore_devices, restore_principals) VALUES (%s, %s, %s, %s::uuid[], %s::uuid[], %s::uuid[], %s::uuid[])",
             (
                 index,
                 parsed.header["exported_at"],

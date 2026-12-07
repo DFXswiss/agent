@@ -778,6 +778,23 @@ def test_settings_of_the_installed_daemon_count_as_well(case: Case) -> None:
         assert hardware_only(case)[1] == [("ok", "clean", None)]
 
 
+def test_an_empty_setting_of_the_plist_does_not_hide_the_callers(case: Case, tmp_path: Path) -> None:
+    """A setting counts when either source sets it: the plist's empty value is no answer for the caller's one."""
+    without_login_program(case)
+    case.enroll()
+    case.golden()
+    plist = case.home / "swiss.dfx.agent-runner.plist"
+    plist.write_bytes(plistlib.dumps({"EnvironmentVariables": {"AGENT_RUNNER_OPENROUTER_KEY_FILE": ""}}))
+    assert hardware_only(case)[1] == [("ok", "clean", None)]  # empty in the plist and not set by the caller
+    key = tmp_path / "openrouter.key"
+    key.write_text("hardware-only-double-key\n")
+    key.chmod(0o600)
+    case.env["AGENT_RUNNER_OPENROUTER_KEY_FILE"] = str(key)
+    assert hardware_only(case)[1] == [("warn", "credential_functions", "setting:OPENROUTER_KEY_FILE")]
+    plist.write_bytes(plistlib.dumps({"EnvironmentVariables": {"AGENT_RUNNER_OPENROUTER_KEY_FILE": "/plist.key"}}))
+    assert hardware_only(case)[1] == [("warn", "credential_functions", "setting:OPENROUTER_KEY_FILE")]
+
+
 def test_a_login_program_on_the_daemons_path_is_left_over(case: Case) -> None:
     assert hardware_only(case) == (0, [("warn", "credential_functions", "program:claude")])
     plist = case.home / "swiss.dfx.agent-runner.plist"

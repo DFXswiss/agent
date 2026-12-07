@@ -281,6 +281,12 @@ def test_env(managed: dict[str, Any]) -> None:
     }
 
 
+def test_no_co_author_trailer_and_no_attribution(managed: dict[str, Any]) -> None:
+    """ADR-657: no session writes a co-author trailer or an attribution line into a commit or a pull request."""
+    assert managed["includeCoAuthoredBy"] is False
+    assert managed["attribution"] == {"commit": "", "pr": ""}
+
+
 def test_no_other_top_level_keys(managed: dict[str, Any]) -> None:
     assert set(managed) == {
         "permissions",
@@ -295,6 +301,8 @@ def test_no_other_top_level_keys(managed: dict[str, Any]) -> None:
         "httpHookAllowedEnvVars",
         "hooks",
         "env",
+        "includeCoAuthoredBy",
+        "attribution",
     }
     assert set(managed["permissions"]) == {"defaultMode", "disableBypassPermissionsMode", "allow", "deny"}
 

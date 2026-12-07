@@ -8,7 +8,7 @@ the guest's `prompt_id`. The rows hold no text (the prompt is the operation's pa
 - `delivered`: the guest registered its prompt (the start's initial prompt counts as registered with the start);
 - `accepted` (the state observer, guest `prompt_accepted` with that `prompt_id`): the child's turn on it began, with
   its `turn_floor` - the transcript turn that acceptance counted (`runner.session.prompt_turn`, migration
-  `0072_subagent_result_message`, KONZEPT E-56 change of 2026-12-04);
+  `0075_subagent_result_message`, KONZEPT E-56 change of 2026-12-04);
 - `ceiling` (the state observer, every later `prompt_accepted` of the child, a typed one too): the turn counted for
   the next prompt becomes the `turn_ceiling` of the accepted instructions before it, and the child's newest message
   at that moment their `ceiling_message`. The instruction's messages are those of a turn at or above its floor and

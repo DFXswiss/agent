@@ -1,12 +1,13 @@
 // A running session on DFX hardware as the user's main orchestrator (11-agent-access.md section 11, ADR-082 sections 6
 // and 9.6-9.9) against the real hub, the session's device played by the device double: "Make this session my main
 // orchestrator" only on the owner's running main session (not on a subagent, not once it stopped); the dialog names
-// the session, its device and the main orchestrator it replaces, waits for the keys the device registers, checks the
-// device's signature under the device key of the verified platform log (a hub that shows another key's signature is
-// refused with `pairing_mismatch`), runs the pairing-tagged passkey ceremony (again after a cancelled one and after
-// `pairing_gesture_required`), confirms, sends the handover signed by the user and waits for the session's claim; the
-// replaced agent is revoked at once, the settings name the session "On DFX hardware", and the session's end revokes it
-// (a confirmation revoked before the session claims fails).
+// the session and its device and says that the other orchestrators stay connected (ADR-432), waits for the keys the
+// device registers, checks the device's signature under the device key of the verified platform log (a hub that shows
+// another key's signature is refused with `pairing_mismatch`), runs the pairing-tagged passkey ceremony (again after a
+// cancelled one and after `pairing_gesture_required`), confirms, sends the handover signed by the user and waits for
+// the session's claim; the local agent stays connected and active, the settings name the session "On DFX hardware",
+// and the session's end revokes it while the local orchestrator stays active (a confirmation revoked before the
+// session claims fails).
 import type { Page } from '@playwright/test';
 import { orchestratorHandoverText, verifyText } from '../../src/core/crypto/agent';
 import { b64uDecode } from '../../src/core/encoding/b64u';
@@ -47,7 +48,7 @@ async function runningTask(page: Page, prompt: string): Promise<string> {
   return main.session_id;
 }
 
-test('makes a running main session the main orchestrator with the passkey; it replaces the agent and ends with the session', async ({
+test('makes a running main session an orchestrator with the passkey next to the local agent; it ends with the session', async ({
   page,
   baseURL,
 }) => {
@@ -57,7 +58,7 @@ test('makes a running main session the main orchestrator with the passkey; it re
   const session = await runningTask(page, 'Orchestrate the release');
   const child = await childSession(session);
 
-  // Ada's agent on her computer is her main orchestrator first
+  // Ada's agent on her computer is her first orchestrator
   const first = await TestAgent.pair(origin);
   const handover = catchHandover(page, origin, async (sent) => {
     expect((await first.claim(sent.fields.get('r')!, sent.fields.get('u')!)).status).toBe(200);
@@ -89,16 +90,16 @@ test('makes a running main session the main orchestrator with the passkey; it re
   const drawn = await TestAgent.session(origin);
   await registered(session, drawn);
   await expect(dialog.getByTestId('orchestrator.preparing')).toHaveCount(0);
-  await expect(dialog.getByTestId('orchestrator.replaces')).toHaveText(
-    'Replaces “Claude Code”, your current main orchestrator. “Claude Code” is disconnected at once.',
+  await expect(dialog.getByTestId('orchestrator.main')).toHaveText(
+    'It becomes one of your orchestrators. Your other orchestrators stay connected.',
   );
-  await expect(dialog.getByTestId('orchestrator.replaces')).toHaveAttribute('data-agent', first.id);
+  await expect(dialog.getByTestId('orchestrator.replaces')).toHaveCount(0);
   await dialog.getByTestId('orchestrator.confirm').click();
   await expect(dialog.getByTestId('orchestrator.outcome.waiting')).toHaveText('Confirmed. Waiting for the session…');
   await expect(dialog.getByTestId('orchestrator.confirm')).toHaveCount(0);
 
-  // the replaced agent is revoked at once; the handover is signed by Ada and opens only with the session's key
-  expect((await first.request('GET', '/v1/agent/me')).status).toBe(401);
+  // the local agent stays connected (ADR-432); the handover is signed by Ada and opens only with the session's key
+  expect((await first.request('GET', '/v1/agent/me')).status).toBe(200);
   const stored = await storedHandover(session);
   expect(stored.userId).toBe(user.userId);
   await verifyText(
@@ -108,33 +109,33 @@ test('makes a running main session the main orchestrator with the passkey; it re
   );
   expect((await drawn.agent.claimSession(stored.ct, user.userId)).status).toBe(200);
   await expect(dialog.getByTestId('orchestrator.outcome.connected')).toHaveText(
-    'This session is now your main orchestrator.',
+    'This session is now one of your orchestrators.',
   );
   await dialog.getByTestId('orchestrator.close').click();
   await expect(dialog).toHaveCount(0);
-  await expect(page.getByTestId('orchestrator.current')).toHaveText('This session is your main orchestrator.');
+  await expect(page.getByTestId('orchestrator.current')).toHaveText('This session is one of your orchestrators.');
   await expect(page.getByTestId('orchestrator.make')).toHaveCount(0);
 
-  // the session's agent is Ada's agent in the log and acts with its own key
-  expect((await user.log(ada.org)).state.activeAgent(user.userId)?.id).toBe(drawn.agent.id);
+  // the session's agent is Ada's agent in the log next to her local one and acts with its own key
+  expect((await user.log(ada.org)).state.activeAgents(user.userId).map((found) => found.id)).toEqual([
+    first.id,
+    drawn.agent.id,
+  ]);
   expect((await drawn.agent.request('GET', `/v1/orgs/${ada.org}`)).status).toBe(200);
   await navigateInApp(page, '/settings');
   const item = page.locator(`[data-testid="agents.item"][data-agent="${drawn.agent.id}"]`);
-  await expect(page.getByTestId('agents.main').locator('[data-testid="agents.item"]')).toHaveAttribute(
-    'data-agent',
-    drawn.agent.id,
-  );
+  const local = page.locator(`[data-testid="agents.item"][data-agent="${first.id}"]`);
+  await expect(page.getByTestId('agents.main').locator('[data-testid="agents.item"]')).toHaveCount(2);
+  await expect(item).toHaveAttribute('data-kind', 'platform');
+  await expect(item.getByTestId('agents.item.kind')).toHaveText('On the platform');
   await expect(item.getByTestId('agents.item.session')).toHaveText(
     'On DFX hardware, in a session of one of your tasks',
   );
   await expect(item.getByTestId('agents.item.session')).toHaveAttribute('data-session', session);
   await expect(item.getByTestId('agents.item.runs')).toHaveCount(0);
   await expect(item.getByTestId('agents.item.remote')).toHaveCount(0);
-  await expect(item.getByTestId('agents.item.replaces')).toHaveText('Replaced Claude Code');
-  await expect(page.locator(`[data-testid="agents.item"][data-agent="${first.id}"]`)).toHaveAttribute(
-    'data-state',
-    'revoked',
-  );
+  await expect(local).toHaveAttribute('data-state', 'active');
+  await expect(local).toHaveAttribute('data-kind', 'local');
 
   // the session ends: its orchestrator is revoked with it
   await walk(session, ['stopping', 'stopped']);
@@ -146,7 +147,9 @@ test('makes a running main session the main orchestrator with the passkey; it re
   await expect(page.getByTestId('orchestrator.current')).toHaveCount(0);
   await navigateInApp(page, '/settings');
   await expect(item).toHaveAttribute('data-state', 'revoked');
-  await expect(page.getByTestId('agents.main.none')).toBeVisible();
+  // the local orchestrator stays
+  await expect(local).toHaveAttribute('data-state', 'active');
+  expect((await first.request('GET', '/v1/agent/me')).status).toBe(200);
 });
 
 test('refuses keys the device did not sign, asks for the gesture again and fails when revoked before the claim', async ({

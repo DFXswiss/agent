@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
+from agent_runner import spawner
 from agent_runner.mac.box import Run
 from agent_runner.mac.erase import Status
 from agent_runner.mac.mdm import Erasing, MdmEraser, MdmError
@@ -44,8 +45,9 @@ Spawn = Callable[[Sequence[str]], Awaitable[Any]]
 
 
 async def spawn_quiet(argv: Sequence[str]) -> Any:
-    return await asyncio.create_subprocess_exec(
-        *argv, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL
+    """`argv` without input or output through `agent_runner.spawner` (`posix_spawn`)."""
+    return await spawner.start(
+        argv, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL
     )
 
 
@@ -137,11 +139,12 @@ class DfuRestore:
     async def _restored(self, box: Box, restoring: Restoring) -> Status:
         """macOS is restored: the MDM takes over by Automated Device Enrollment, else the operator sets it up. Only
         while the MDM follow-up is `running` is the restore kept: with any other answer the box leaves `erasing`, so
-        the next restore of it (the operator's `mac restore`) must start a new DFU, never answer from this one."""
+        the next restore of it (the operator's `mac restore`) must start a new DFU, never answer from this one. The
+        restore's exit status 0 confirms the erase (`Status.confirmed`), whatever the follow-up answers."""
         found = Status("setup", SETUP)
         if self.follow is not None:
             with contextlib.suppress(MdmError):
                 found = await self.follow.after_erase(box, restoring.erasing, keep=False)
         if found.state != "running":
             del self.running[box.id]
-        return found
+        return Status(found.state, found.detail, confirmed=True)
