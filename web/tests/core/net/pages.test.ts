@@ -126,18 +126,32 @@ describe('eventsBefore', () => {
     });
     expect(targets).toHaveLength(2);
     expect(lacksBefore(refusing)).toBe(false);
-    // the probe failing otherwise (the hub unreachable for it): the refusal was `before`'s
+    // the probe failing otherwise (the hub unreachable for it): that failure is passed on, and the hub is not taken
+    // for one without `before` – the next read asks with `before` again
     let calls = 0;
     const flaky = {
       request: async () => {
         calls += 1;
         if (calls === 2) throw new HubError('unavailable', 503);
         if (calls === 1) throw new HubError('request_invalid', 400);
+        return { events: [], next_before: null, head: 0 };
+      },
+    };
+    await expect(eventsBefore(flaky, 'org', {})).rejects.toMatchObject({ code: 'unavailable' });
+    expect(lacksBefore(flaky)).toBe(false);
+    expect((await eventsBefore(flaky, 'org', {})).nextBefore).toBeNull();
+    expect(lacksBefore(flaky)).toBe(false);
+    // a probe the hub answers shows the lack
+    let tries = 0;
+    const old = {
+      request: async () => {
+        tries += 1;
+        if (tries === 1) throw new HubError('request_invalid', 400);
         return { events: [], next_after: null, head: 0 };
       },
     };
-    await eventsBefore(flaky, 'org', {});
-    expect(lacksBefore(flaky)).toBe(true);
+    await eventsBefore(old, 'org', {});
+    expect(lacksBefore(old)).toBe(true);
   });
 
   it('refuses a page that leads no further back', async () => {

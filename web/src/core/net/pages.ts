@@ -96,13 +96,16 @@ export const ascending = (items: readonly StoredEvent[]): StoredEvent[] =>
 /**
  * Whether the hub refuses `query` itself (`400 request_invalid` also for its first ascending page, which an old hub
  * without `before` answers): then a refused `before` page was the query's fault (an unknown kind), not `before`'s.
+ * Only a probe the hub answered shows a hub without `before`: any other failure of the probe (`503`, a lost
+ * connection) is passed on, and the hub is not taken for an old one.
  */
 async function refusesQuery(client: Client, scopeId: string, query: EventsQuery): Promise<boolean> {
   try {
     await client.request('GET', eventsTarget(scopeId, query, { after: 0 }, 1));
     return false;
   } catch (error) {
-    return error instanceof HubError && error.code === 'request_invalid';
+    if (error instanceof HubError && error.code === 'request_invalid') return true;
+    throw error;
   }
 }
 
