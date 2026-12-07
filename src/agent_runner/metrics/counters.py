@@ -13,6 +13,7 @@ Device counters are read from the daemon at each sample; the areas that count th
 | `agent_runner_vm_room_checks_total{result}` | `VmEnv.room_checks` of the shared VM manager (HOT-32), else 0 |
 | `agent_runner_device_reads_slow_total` | `sessions.readwatch.watch_for(context).slow` (HOT-46) |
 | `agent_runner_device_target_moved_idle_total` | `github.moved_target.counts(context).found` (ADR-497) |
+| `agent_runner_github_identity_foreign_total` | `github.identity.foreign_counts(context).total` (ADR-628) |
 | `agent_runner_operator_github_connects_total` | `github.operator.state_for(context).connects` (KOR-27) |
 | `agent_runner_operator_github_connect_failures_total` | `github.operator.state_for(context).failures` (KOR-27) |
 | `agent_runner_workvm_starts_total` | `WorkVms.start_times.starts` (`metrics.workvm`) |
@@ -39,6 +40,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from agent_runner.github import identity as github_identity
 from agent_runner.github import moved_target
 from agent_runner.github import operator as operator_github
 from agent_runner.metrics import loopwatch, workvm
@@ -206,6 +208,11 @@ DEVICE_COUNTERS = (
         "Turn ends of sessions that named a moved target branch as the reason to wait while GitHub reported no"
         " conflict (ADR-497).",
         moved_target.found_total,
+    ),
+    DeviceCounter(
+        "agent_runner_github_identity_foreign_total",
+        "GitHub steps refused because they named another person's own GitHub account than the task owner's (ADR-628).",
+        github_identity.foreign_total,
     ),
     DeviceCounter(
         "agent_runner_workvm_starts_total",

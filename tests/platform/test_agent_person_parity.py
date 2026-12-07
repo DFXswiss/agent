@@ -70,11 +70,11 @@ ALLOWED: dict[tuple[str, str], str] = {
     # `user` is the community identity of the caller (the agent's own ID for its agent, `community.routes`)
     ("agent_hub/community/store.py", "author == user"): SIGNER + " (an identical repeat of a stored message)",
     ("agent_hub/community/store.py", "header['author'] != str(user)"): SIGNER,
-    ("agent_hub/community/distribution.py", "SQL: SELECT 1 FROM hub.community_message WHERE author_id = %s LIMIT 1"): (
+    ("agent_hub/community/store.py", "SQL: SELECT 1 FROM hub.community_message WHERE author_id = %s LIMIT 1"): (
         COMMUNITY_STATE
     ),
     (
-        "agent_hub/community/distribution.py",
+        "agent_hub/community/store.py",
         "SQL: SELECT count(*) FROM hub.community_message WHERE seq > %s AND author_id <> %s AND deleted_at IS NULL",
     ): COMMUNITY_STATE,
     # written exception of 11-agent-access.md section 6: checks for humans (a captcha, a second factor)

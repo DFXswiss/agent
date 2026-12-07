@@ -406,7 +406,7 @@ exists on GitHub, without Git, a lane, or a comment.
    starts from the allow-listed check environment (`CHECK_ENV_KEEP` in
    `src/agent_cli/coordinator_exec.py`, listed in
    [issue-coordinator.md](issue-coordinator.md): process basics, locale,
-   `AGENT_HOME`, the A38 runner's settings, the local Docker endpoint and the
+   `AGENT_HOME`, the A38 runner's settings, the Docker endpoint settings and the
    names in `AGENT_CHECK_ENV_KEEP`) with an empty unconfigured GitHub profile,
    plus the
    `AGENT_CONFLICTS_HEAD`, `AGENT_CONFLICTS_BASE`, `AGENT_CONFLICTS_REPO`,

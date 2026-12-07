@@ -2526,10 +2526,10 @@ def test_a_leftover_beyond_the_slot_count_whose_step_failed_is_tried_again(world
         fewer = WorkVms(replace(vms.deps, settings=replace(vms.deps.settings, slots=1)))
         plain = fewer._take_up
 
-        async def broken_beyond(vm: Any, statuses: Any) -> None:
+        async def broken_beyond(vm: Any, statuses: Any, held: Any, evidence: Any) -> None:
             if vm.slot == 1:
                 raise RuntimeError("once")
-            await plain(vm, statuses)
+            await plain(vm, statuses, held, evidence)
 
         fewer._take_up = broken_beyond  # type: ignore[method-assign]
         await fewer.reconcile()

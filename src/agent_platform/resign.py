@@ -3,8 +3,9 @@
 Readers accept a record whose author is the owner, the owner's active, not revoked agent or a device the verified logs
 entitle to the owner's `CK` - nothing else (ADR-082 section 9.5). When a new pairing replaces the user's agent, the
 records the old agent wrote stop verifying; the user's client re-signs them with the rotation of `CK` that the
-replacement owes. The primary records follow the rotation's own rule of section 9.5 (`credkey._author_key`, unchanged:
-the records of every former agent of the user are re-signed, those of a device that lost eligibility dropped). The
+replacement owes. The primary records follow the rotation's own rule of section 9.5 (`credkey._author_key`: the
+records of every former agent of the user are re-signed, those of a device that lost eligibility dropped, and so are
+those under an epoch only a former agent wrapped above the bound of section 9.15, `Account.cred_split`). The
 further records - which section 9.5 did not reach - follow right after it (`identities.rewrap_own`,
 `subscriptions.resign_replaced`, `mailboxes.resign_replaced`), and only under this narrower rule, so that nothing is
 widened for an agent the person revoked (section 9.14). A record already affected before this was built is repaired by
@@ -31,13 +32,15 @@ the next writing command of the updated tool (`credkey.follow_replacements`), or
   and the person's own `credentials rotate` use the same rule, also for an agent a pairing on another computer
   replaced: no record is left "not verifiable" (decision B of 2026-12-02, "never orphan").
 - `Resigner.key`: the signing key of such an agent for a record whose signed header `ts` is not later than that end,
-  with the clock margin `SKEW` between the two signers; None for anybody else (the caller answers `author_not_writer`,
-  as the reader does). The replaced agent signs `ts` itself, so the bound only leaves out what an honest agent cannot
-  have written (the hub refuses a revoked agent's key); it is no barrier against whoever holds that key together with
-  a hub that stores what it writes. That residual risk - an old key that still exists, for example on the computer a
-  pairing elsewhere replaced, and a colluding hub - is accepted (ADR-082 section 9.14). `Resigner.hint`:
-  `{"next": REPAIR}` for a record this rule would re-sign, nothing for any other (a foreign or revoked author is not
-  repaired by the rotation).
+  with the clock margin `SKEW` between the two signers, and whose header epoch has a wrap to the actor by the user, the
+  actor or an active agent of the user (`Account.vouched_epochs`, ADR-082 section 9.15: an epoch only a former agent
+  wrapped is never re-signed under, also once a later rotation of any client raised the bound above it); None for
+  anybody else (the caller answers `author_not_writer`, as the reader does). The replaced agent signs `ts` itself,
+  so the bound only leaves out what an honest agent cannot have written (the hub refuses a revoked agent's key); it
+  is no barrier against whoever holds that key together with a hub that stores what it writes. That residual risk -
+  an old key that still exists, for example on the computer a pairing elsewhere replaced, and a colluding hub - is
+  accepted (ADR-082 section 9.14). `Resigner.hint`: `{"next": REPAIR}` for a record this rule would re-sign, nothing
+  for any other (a foreign or revoked author is not repaired by the rotation).
 """
 
 from __future__ import annotations
@@ -145,6 +148,8 @@ class Resigner:
 
     account: Account
     _found: dict[str, Replaced] | None = field(default=None, repr=False)
+    _logs: list[VerifiedLog] = field(default_factory=list, repr=False)
+    _vouched: set[int] | None = field(default=None, repr=False)
 
     def replaced(self) -> dict[str, Replaced]:
         if self._found is None:
@@ -165,12 +170,21 @@ class Resigner:
             settled = ("replaced", "session_ended")
             replaced = {agent for agent, why in revocations().items() if why in settled} if found else set()
             self._found = {agent: item for agent, item in found.items() if agent in replaced}
+            self._logs = [] if logs is None else list(logs)
         return self._found
 
-    def key(self, author: object, ts: object) -> bytes | None:
-        """The signing key of a replaced agent for a record it signed at `ts` within its history; None otherwise."""
+    def vouched(self) -> set[int]:
+        """The epochs a re-signed record may be under (module docstring), judged over the logs `replaced` read."""
+        if self._vouched is None:
+            self.replaced()
+            self._vouched = self.account.vouched_epochs(self._logs)
+        return self._vouched
+
+    def key(self, author: object, ts: object, epoch: object) -> bytes | None:
+        """The signing key of a replaced agent for a record it signed at `ts` within its history under a vouched
+        `epoch`; None otherwise."""
         found = self.replaced().get(author) if isinstance(author, str) else None
-        if found is None:
+        if found is None or not isinstance(epoch, int) or isinstance(epoch, bool) or epoch not in self.vouched():
             return None
         try:
             signed = parse_time(ts)
@@ -181,6 +195,9 @@ class Resigner:
     def hint(self, record: object) -> dict[str, str]:
         """`{"next": REPAIR}` when this rule re-signs the record (module docstring), else nothing."""
         header = record.get("header") if isinstance(record, dict) else None
-        if not isinstance(header, dict) or self.key(header.get("author"), header.get("ts")) is None:
+        if (
+            not isinstance(header, dict)
+            or self.key(header.get("author"), header.get("ts"), header.get("epoch")) is None
+        ):
             return {}
         return {"next": REPAIR}

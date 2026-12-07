@@ -19,6 +19,7 @@ import pytest
 
 from agent_runner import registry
 from agent_runner.errors import RunnerError
+from agent_runner.spawner import SpawnRefused
 from agent_runner.store import tasks
 from agent_runner.store.cluster import (
     ClusterTools,
@@ -202,6 +203,60 @@ def test_a_failed_restart_is_tried_again_and_a_probe_error_counts_as_down(
     context = Context(tmp_path, _tools([], running=broken))
     assert asyncio.run(tasks.check_once(context)) == "restart_failed"
     assert "runner.store restart_failed code=store_unavailable" in context.log.getvalue()
+
+
+def test_a_refused_probe_restarts_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A probe whose `pg_ctl status` the starter refused gave no answer: the round restarts nothing, and the refusal is
+    logged once per reason until the probe answers again."""
+    started: list[Path] = []
+    answers: list[Any] = [
+        SpawnRefused("stdio_closed"),
+        SpawnRefused("stdio_closed"),
+        SpawnRefused("descriptors_unreadable"),
+        True,
+        SpawnRefused("stdio_closed"),
+    ]
+
+    def start(pg_dir: Path, _tools: Any) -> str:
+        started.append(pg_dir)
+        return "dsn"
+
+    def probe(_path: Path) -> bool:
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return bool(answer)
+
+    monkeypatch.setattr(tasks, "start_store", start)
+    context = Context(tmp_path, _tools([], running=probe))
+
+    async def run() -> list[str]:
+        return [await tasks.check_once(context) for _ in range(5)]
+
+    assert asyncio.run(run()) == ["unknown", "unknown", "unknown", "running", "unknown"]
+    assert (started, context.checked) == ([], 0)
+    assert context.log.getvalue() == (
+        "runner.store probe_refused reason=stdio_closed\n"
+        "runner.store probe_refused reason=descriptors_unreadable\n"
+        "runner.store probe_refused reason=stdio_closed\n"
+    )
+
+
+def test_a_restart_with_a_pool_without_check_or_a_check_that_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The pool's replacement of broken connections is optional and never fails the round."""
+    monkeypatch.setattr(tasks, "start_store", lambda _pg_dir, _tools: "dsn")
+    context = Context(tmp_path, _tools([], running=lambda _path: False))
+    context.pool = object()
+    assert asyncio.run(tasks.check_once(context)) == "restarted"
+
+    async def failing() -> None:
+        raise RuntimeError("pool")
+
+    context.pool = type("Pool", (), {"check": staticmethod(failing)})()
+    assert asyncio.run(tasks.check_once(context)) == "restarted"
+    assert context.log.getvalue() == "runner.store restarted\nrunner.store restarted\n"
 
 
 def test_the_watch_runs_until_the_daemon_stops_and_tools_without_a_probe_watch_nothing(

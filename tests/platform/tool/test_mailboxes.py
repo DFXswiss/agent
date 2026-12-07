@@ -158,7 +158,7 @@ def test_the_re_seal_after_a_rotation_leaves_what_it_cannot_open(
         state_of(hub).raw_list = None
         # a record the rule re-signs (the stub stands for a replaced agent's key) that the hub refuses to store: the
         # step fails and runs again, never "left"
-        monkeypatch.setattr(Resigner, "key", lambda _self, _author, _ts: account.identity.sig_public())
+        monkeypatch.setattr(Resigner, "key", lambda _self, _author, _ts, _epoch: account.identity.sig_public())
         state_of(hub).refuse_put = True
         with pytest.raises(PlatformError) as refused:
             mailboxes.resign_replaced(opened, Resigner(opened))

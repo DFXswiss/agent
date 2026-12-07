@@ -4,10 +4,12 @@ HOT-39: by default it refuses every token, so nothing names an account) and the 
 
 from __future__ import annotations
 
+import html
 import http.client
 import io
 import json
 import os
+import re
 import secrets
 import stat
 import sys
@@ -17,7 +19,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 
 import httpx
 import pytest
@@ -188,6 +190,30 @@ def fragment(url: str) -> dict[str, str]:
     return {key: values[0] for key, values in parse_qs(urlsplit(url).fragment).items()}
 
 
+def opened_redirect(tool: Tool, seen: int = 0, seconds: float = 10.0) -> tuple[Path, str]:
+    """The redirect file the browser was given (never the link itself) and the link it forwards to; `seen`: how many
+    pages were opened before."""
+    opened = wait_for(lambda: tool.opened()[seen:] and tool.opened()[seen], seconds)
+    assert opened.startswith("file://")
+    path = Path(unquote(urlsplit(opened).path))
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    found = re.search(r'content="0;url=([^"]+)"', path.read_text())
+    assert found is not None
+    return path, html.unescape(found.group(1))
+
+
+def stderr_naming(capsys: pytest.CaptureFixture[str], path: Path) -> str:
+    """What a run in a thread has printed on stderr, once it names `path`."""
+    printed: list[str] = []
+
+    def named() -> str | None:
+        printed.append(capsys.readouterr().err)
+        text = "".join(printed)
+        return text if str(path) in text else None
+
+    return str(wait_for(named))
+
+
 def post_form(
     port: int,
     fields: dict[str, str] | str,
@@ -224,7 +250,7 @@ class PairRun:
 
 
 def start_pair(tool: Tool, hub: HubFake, *extra: str) -> tuple[PairRun, dict[str, str]]:
-    """`pair` in a thread; returns the run and the fragment of the link it opened."""
+    """`pair` in a thread; returns the run and the fragment of the link it opened (through its redirect file)."""
     seen = len(tool.opened())
     run = PairRun(threading.Thread(target=lambda: None))
 
@@ -234,8 +260,7 @@ def start_pair(tool: Tool, hub: HubFake, *extra: str) -> tuple[PairRun, dict[str
 
     run.thread = threading.Thread(target=target, daemon=True)
     run.thread.start()
-    url = wait_for(lambda: tool.opened()[seen:] and tool.opened()[seen])
-    return run, fragment(url)
+    return run, fragment(opened_redirect(tool, seen)[1])
 
 
 def browser_confirms(hub: HubFake, user: User, link: dict[str, str]) -> dict[str, str]:
