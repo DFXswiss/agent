@@ -279,6 +279,8 @@ export function FieldsDialog({
   const save = async () => {
     setBusy(true);
     setCode(null);
+    // a save answers the question to close: the dialog stays until it ends, and a refusal is shown in it
+    setLeaving(false);
     try {
       await writeFieldDefs(app.tasks, org, topic, draft!.base, draft!.fields);
       onClose();
@@ -403,7 +405,13 @@ export function FieldsDialog({
             {t('ticketing.fields.discard.question')}
           </p>
           <div className="flex flex-wrap gap-2">
-            <button type="button" className={BUTTON} onClick={onClose} data-testid="fields.discard.confirm">
+            <button
+              type="button"
+              className={BUTTON}
+              disabled={working}
+              onClick={onClose}
+              data-testid="fields.discard.confirm"
+            >
               {t('ticketing.fields.discard.confirm')}
             </button>
             <button

@@ -671,6 +671,30 @@ describe('fields of this topic', () => {
     expect(close).toHaveBeenCalledTimes(1);
   });
 
+  it('answers the question to close with a save: no discard while it runs, its refusal shown', async () => {
+    const { t, close } = await dialog(TOPIC);
+    let finish: () => void = () => undefined;
+    t.client.on(
+      'POST /v1/events',
+      () =>
+        new Promise((_resolve, reject) => {
+          finish = () => reject(new HubError('forbidden', 403));
+        }),
+    );
+    fireEvent.change(within(field('2925be74-42cf-7111-8e3a-b94aa95c3d3d')).getByTestId('fields.field.name'), {
+      target: { value: 'Effort' },
+    });
+    fireEvent.click(screen.getByTestId('fields.close'));
+    expect(screen.getByTestId('fields.discard')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('fields.save'));
+    await waitFor(() => expect(t.client.of('POST /v1/events')).toHaveLength(1));
+    // the question is gone while the save runs: "Discard changes" cannot close the dialog under it
+    expect(screen.queryByTestId('fields.discard.confirm')).toBeNull();
+    await act(async () => finish());
+    expect(await screen.findByTestId('fields.error')).toHaveAttribute('data-code', 'forbidden');
+    expect(close).not.toHaveBeenCalled();
+  });
+
   it("reads the topic's newest definitions first: loading meanwhile, the newest shown, no change while unknown", async () => {
     const { t } = await ticketWorld();
     defs(t, 20, TOPIC, [PRIO]);
