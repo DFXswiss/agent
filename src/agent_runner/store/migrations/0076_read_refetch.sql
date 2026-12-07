@@ -1,0 +1,16 @@
+-- The reads of a task this device wiped (ADR-735 section 4, `agent_runner.queries.refetch`).
+--
+-- The wipe of a closed task deletes its kept read events (`read_event`: prompts, outputs, task whiteboard) and its
+-- `task.meta`/`task.agent_name` (`profile_event`). The hub keeps them; a session that reads the task later asks the hub
+-- for them again, only into memory. One row per workgroup scope the wiped task had such events in: `task_tag` is the
+-- SHA-256 of a fixed prefix and the task ID (`refetch.tag`) - never the ID, so nothing here names the task -,
+-- `from_seq` the scope sequence number before its first kept chat or whiteboard event (exclusive) and `upto_seq` the
+-- scope's inbox cursor at the wipe: what came later reaches the device by its pull as usual.
+CREATE TABLE runner.read_refetch (
+    scope_id uuid NOT NULL,
+    task_tag bytea NOT NULL CHECK (octet_length(task_tag) = 32),
+    from_seq bigint NOT NULL CHECK (from_seq >= 0),
+    upto_seq bigint NOT NULL,
+    PRIMARY KEY (scope_id, task_tag),
+    CHECK (upto_seq >= from_seq)
+);

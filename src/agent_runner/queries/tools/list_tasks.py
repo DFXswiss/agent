@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 
-from agent_runner.queries import common, device_api
+from agent_runner.queries import common, device_api, refetch
 from agent_runner.sessions import profiles
 from agent_runner.subagents.extensions import QueryCall, QueryOutcome
 
@@ -18,8 +18,13 @@ _BEFORE_RE = re.compile(r"^[A-Za-z0-9_-]{1,256}$")
 
 
 async def title(call: QueryCall, wg_id: str, task_id: str) -> str:
+    """The title of the task's latest verified `task.meta` the device keeps, else - for a task this device wiped
+    (ADR-735) - the one the hub sends again (`queries.refetch`); "" without one."""
+    org_id = call.session.org_id
     async with common.store(call.context) as (conn, key):
-        found = await profiles.name(conn, key, "task.meta", call.session.org_id, task_id, scope_id=wg_id)
+        found = await profiles.name(conn, key, refetch.TITLE, org_id, task_id, scope_id=wg_id)
+    if found is None:
+        found = await refetch.latest_name(call.context, org_id=org_id, wg_id=wg_id, task_id=task_id, kind=refetch.TITLE)
     return "" if found is None else found[:TITLE_MAX]
 
 

@@ -78,7 +78,18 @@ In this order, so a failure leaves the IDs the next attempt needs (`taskwipe/wip
    about it, a successor restored from its checkpoint) is the open task's and stays. The table list is read from
    the catalog, so a table added later is covered without a change of the wipe, and a test fails until the new table
    is named as covered (and deleted by an owner column) or as holding no task's data; tables that reference others go
-   first, so the count includes the rows of cascades. An ended erase record of the task's Mac keeps its box and loses its link to the Mac. Then the
+   first, so the count includes the rows of cascades. The task's kept read events (prompts, outputs, its task
+   whiteboard; `read_event`) and its `task.meta` and `task.agent_name` (`profile_event`) go too, yet other sessions -
+   and the task's own once it is reopened - still read them (`get_task_messages`, `get_whiteboard` level `task`, the
+   titles of `list_tasks`, `get_task` and `get_context`, the agent name of `get_context`). So before they go, each
+   workgroup scope they lay in is marked (`runner.read_refetch`, migration `0076_read_refetch`): the scope, a SHA-256
+   of a fixed prefix and the task ID (never the ID) and the range of scope sequence numbers up to the scope's inbox
+   cursor. A read of a marked task asks the hub for that range again (`queries.refetch`: the existing `GET
+   /v1/device/pull` with a cursor and the read's `kinds`, which the hub never records as a drain), keeps only the
+   task's events, verifies each like the inbox (header, `lh` within the verified log, author and right at `lh`) and
+   keeps them only in memory for that answer; what came after the mark reaches the device by the inbox as before. A
+   hub that cannot be reached refuses such a read `unavailable` instead of answering with a chat that lacks its
+   history. A task that was never wiped has no mark and costs no request. An ended erase record of the task's Mac keeps its box and loses its link to the Mac. Then the
    record of `task_wipe` and the outbox item `audit` `runner.task_wiped` with result `ok`.
 
 ### 3. Report and failure
@@ -102,7 +113,10 @@ In this order, so a failure leaves the IDs the next attempt needs (`taskwipe/wip
 ### 4. What stays
 
 - The encrypted history on the hub: events, checkpoints, logs. A reopened task restores from the hub's newest
-  checkpoint as on any other device (ADR-072).
+  checkpoint as on any other device (ADR-072), and its chat, whiteboard, title and agent name are read from the hub
+  again (§2 step 4).
+- The marks of the wiped task's scopes (`read_refetch`): a scope ID, a digest of the task ID and two sequence numbers -
+  no ID of the task and no content.
 - Outbox items already written (sealed; the retention task deletes each an hour after the hub acknowledged it) and
   items held for a newer key epoch (`outbox_held`: never touched by the wipe, even where a column names an event of
   the task - the hub has not received them yet; they leave the same way once pushed). They are the device's channel
@@ -129,6 +143,8 @@ In this order, so a failure leaves the IDs the next attempt needs (`taskwipe/wip
   (`held_upload`), alerted every hour, until an operator decides about the copy or the task is reopened and a newer
   checkpoint reaches the hub; the device never decides to drop the only copy.
 - A reopened task on the same device restores its conversation from the hub; the device keeps no local copy of the
-  newest checkpoint for it any more (the cache of ADR-072 §4 kept the newest checkpoint of every task).
+  newest checkpoint for it any more (the cache of ADR-072 §4 kept the newest checkpoint of every task; amended there).
+- A read of a wiped task costs pull requests of its marked range (at most 1000 pages of 200 events of the read's
+  kinds); reads of other tasks cost nothing more.
 - Not chosen: a list of tables in the wipe (it would miss every table added later); deleting the outbox items of the
   task (they are what the hub has not acknowledged yet); wiping while a session still runs (it would lose its work).

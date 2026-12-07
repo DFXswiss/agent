@@ -552,6 +552,8 @@ TABLES = {
     "mode_rate": ["identity", "window_start", "used"],
     # 0075_task_wipe (ADR-735): the closed tasks whose traces the device has not wiped yet
     "task_wipe": ["task_id", "closed_at", "state", "reason", "attempts", "next_at", "learned"],
+    # 0076_read_refetch (ADR-735): the scopes a wiped task's reads ask the hub for again
+    "read_refetch": ["scope_id", "task_tag", "from_seq", "upto_seq"],
     "schema_version": ["version", "name", "checksum", "applied_at"],
 }
 OUTBOX_KINDS = [

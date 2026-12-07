@@ -35,6 +35,7 @@ from psycopg.types.json import Jsonb
 from agent_runner.crypto.ids import uuid7
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestUnreachable
+from agent_runner.queries import refetch
 from agent_runner.store.pool import open_pool
 from agent_runner.sync import outbox
 from agent_runner.taskwipe import wipe
@@ -202,6 +203,7 @@ NOT_PER_TASK = {
     "mac_box": "a dedicated Mac box of the device (its `host_key`); its Macs are rows of `mac`",
     "mailbox_seen": "the mailbox records seen",
     "outbox_held": "sealed items waiting for a newer key epoch (pushed and pruned by the retention)",
+    "read_refetch": "the scopes a wiped task's reads ask the hub for again, by a digest of the task ID (`refetch.tag`)",
     "scope_key": "the keys of organizations, workgroups and persons",
     "subscription_cache": "subscription records",
     "subscription_renewal": "renewed subscription tokens owed to the hub",
@@ -600,7 +602,9 @@ def test_nothing_of_a_closed_task_remains_on_the_device(store_dsn: str, tmp_path
         # the erase record of the Mac's box stays, without the link to the task's Mac
         assert await rig.rows("SELECT mac_id FROM runner.mac_erase WHERE box_id = 'mb-00000101'") == [(None,)]
         [audit] = await rig.audits()
-        rows = sum(len(before[table]) - len(after[table]) for table in before if table != "outbox")
+        rows = sum(
+            len(before[table]) - len(after[table]) for table in before if table not in ("outbox", "read_refetch")
+        )
         assert len(after["outbox"]) == len(before["outbox"]) + 1  # the audit item
         closed_rows = [
             text
@@ -628,6 +632,10 @@ def test_nothing_of_a_closed_task_remains_on_the_device(store_dsn: str, tmp_path
             },
         }
         assert await rig.rows("SELECT * FROM runner.task_wipe") == []
+        # its read events and title go; a later read asks the hub for them again (by a digest, never the ID)
+        assert await rig.rows("SELECT scope_id::text, task_tag, from_seq, upto_seq FROM runner.read_refetch") == [
+            (closed.wg, refetch.tag(closed.task), 1, 2)
+        ]
         assert rig.stats.wiped == 1
         log = rig.log.getvalue()
         assert f"runner.task_wipe learned task_id={closed.task} state=closed\n" in log

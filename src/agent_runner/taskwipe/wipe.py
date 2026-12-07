@@ -46,9 +46,12 @@ after the device first saw the task closed counts as a failed attempt (`held_<ga
    holds one of the IDs (`delete_rows`; the table list is read from the catalog, so a table added later is covered
    without a change here). A column that only refers to another object (a notice's `ref`, the checkpoint a session
    was restored from, a duplicate's original) is never matched: a row of an open task that names the closed one
-   stays. Then the row of `task_wipe` and the outbox item `audit` `runner.task_wiped` with result `ok` and the counts
-   only (`rows`, `entries`, `bytes`, `guest`, `guest_left` - 0, the attempt waited for them -, `attempts`, `reason`
-   null) - never a path, a name or content.
+   stays. Before the task's kept read events (prompts, outputs, task whiteboard) and its `task.meta` and
+   `task.agent_name` go, each workgroup scope they lay in is marked (`queries.refetch.mark`, table `read_refetch`, by a
+   digest of the task ID): a session that reads the task later - another task's, or the task's own once reopened -
+   gets them from the hub again, only into memory. Then the row of `task_wipe` and the outbox item `audit`
+   `runner.task_wiped` with result `ok` and the counts only (`rows`, `entries`, `bytes`, `guest`, `guest_left` - 0,
+   the attempt waited for them -, `attempts`, `reason` null) - never a path, a name or content.
 
 **Failure** (`_fail`): any exception of an attempt is a failed attempt. The row becomes `failed` with a closed code
 (`reason`: the runner error code, the error number's name or `error`), `attempts` grows and the next attempt waits
@@ -84,6 +87,7 @@ from psycopg.rows import dict_row
 
 from agent_runner import bulkio
 from agent_runner.errors import RunnerError
+from agent_runner.queries import refetch
 
 ACTION = "runner.task_wiped"
 STATS_ATTRIBUTE = "task_wipe_stats"
@@ -625,6 +629,7 @@ class Wiper:
             if held is not None:
                 raise _Held(held)
             ids = ids.union(await collect(conn, task_id))
+            await refetch.mark(conn, task_id)  # its read and profile events: a later read asks the hub again
             rows = await delete_rows(conn, ids.all)
             await conn.execute("DELETE FROM runner.task_wipe WHERE task_id = %s", (task_id,))
             detail = {
