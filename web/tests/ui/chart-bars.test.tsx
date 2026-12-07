@@ -190,6 +190,12 @@ describe('the uPlot chart as bars', () => {
     act(() => chart.blur());
     act(() => chart.focus());
     expect(record.cursors.at(-1)).toEqual({ left: (7200 + 1800) / 10, top: 75 });
+    // a click while the chart has the focus: leaving and coming back by the keyboard still chooses a bar
+    fireEvent.keyDown(chart, { key: 'Home' });
+    fireEvent.mouseDown(chart);
+    act(() => chart.blur());
+    act(() => chart.focus());
+    expect(record.cursors.at(-1)).toEqual({ left: (7200 + 1800) / 10, top: 75 });
     // a chart of lines takes no focus
     view.rerender(<UPlotChart {...props({ bars: undefined, axes: undefined })} />);
     expect(screen.queryByRole('group')).toBeNull();

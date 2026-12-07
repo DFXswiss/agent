@@ -320,6 +320,8 @@ export default function UPlotChart(props: ChartProps) {
       }}
       onBlur={() => {
         chosen.current = null;
+        // a click on the chart while it had the focus focuses nothing: the next focus starts unmarked
+        pointer.current = false;
         built.current!.setCursor({ left: -10, top: -10 });
       }}
     >
