@@ -67,9 +67,13 @@ until it takes a prompt) - never the task's owner as such, because a personal co
 for (HOT-14, ADR-070); neither: nothing is read and the link is reported `checking`. A company App
 identity gets a token for exactly that repository with `contents: read` (ADR-681). GitHub's `mergeable` false or
 `dirty` is a conflict; its opaque key is an HMAC over base tip, head and tag under a key of the workgroup used for
-nothing else (04-crypto.md section 4.11b); `merged` and `closed` are reported too. A new conflict - a base tip without a keeper row, or a new head whose conflicting files differ or are not named (a fork's, or too many to compute) - gets a
+nothing else (04-crypto.md section 4.11b); `merged` and `closed` are reported too. A new conflict - a base tip without a keeper row, or a new head whose conflicting files differ or are not named (a fork's, or not computed here) - gets a
 `conflict` row in `runner.branch_keeper` with the files of the keeper's own merge (cause 4; the same files on a new
-head are the same conflict and are not told again). It is told:
+head are the same conflict and are not told again). Files the keeper's merge cannot name are not computed here - a
+merge that needs too many file contents, a tree GitHub lists truncated, or a conflict GitHub reports in two rounds
+on the same base tip and head although that merge finds none (a rename on both sides, which it does not detect; a
+single round of disagreement is GitHub's older base and stays `checking`): such a conflict is told without its file
+list. It is told:
 
 - **idle, suspended**: by the keeper in the same tick (its candidates now include the assigned links: cause 1), as
   before, resuming a suspended session for it; by the watch itself where the keeper does not tell - a session whose
@@ -77,7 +81,9 @@ head are the same conflict and are not told again). It is told:
   protected in the workgroup (the keeper leaves it alone) and a pull request the task only continues;
 - **working, agent_starting, prompt_delivering**: handed to the guest at once. The guest holds a prompt of a working
   session until the turn ends and meanwhile tells the agent with every tool answer to end its turn (#498): the turn is
-  never interrupted, the notice arrives at its next step (cause 3). A person's prompt that waits comes first. A
+  never interrupted, the notice arrives at its next step (cause 3). A person's prompt that waits comes first; one that
+  arrives while the guest holds the notice comes after it, in arrival order like two instructions (#498), and the
+  agent is told with the first tool answer of the notice's turn to end it, so that prompt follows after one step. A
   session that holds or took a notice of the same conflicting files for an older base tip and the same head gets no
   second one while it is in a turn (a branch that moved since means it acted: told at once) (each notice asks it to end its turn, and it may be fixing them; `develop` moves often): the new tip's
   conflict is told once the session is idle, if it still conflicts then;
@@ -90,14 +96,16 @@ report and so in the hub's `told_key` and `told_at` - only once the session's ag
 accepted); until then it is handed over and not handed again. A session that ends before its agent took it (the
 guest's hold of a working session goes with it) leaves the conflict untold: it is sealed for the hub like any conflict
 of an ended session. A notice still untaken ten minutes after it was handed to a session that is idle or suspended
-(the guest withdrew it, for example when a pause suspended the session) is handed again. Every notice of a row - the
+(the guest withdrew it, for example when a pause suspended the session) is handed again; when the agent takes it a
+moment after it was made untold for that (the guest typed it just then), it is told all the same. Every notice of a row - the
 round's own, the keeper's and a relayed one - carries the row's prompt ID, so whether the agent took it stays
 readable when the head moves with the same files. The device reports in pages of 100 items (about 2.2 MB with sealed
 notices; the route takes the event batch limit of 4 MiB), and one refused page never holds back the others. A row of another outcome whose
 keeper notice was not handed over yet (a merge note, findings) is not overwritten while the keeper's round will hand it
 (an idle or suspended session): it goes first; a session the keeper never tells gets the conflict instead, and
 `github.merge_base` rebuilds what that notice was about. A merge that needs more file contents than the keeper reads
-(`too_many_blobs`) or a tree GitHub lists only truncated (`size_exceeded`) is told without its file list. A pull request a task only continues without a link of its own (a
+(`too_many_blobs`), a tree GitHub lists only truncated (`size_exceeded`) and a conflict GitHub reports in two rounds
+on the same base tip and head although that merge finds none are told without their file list. A pull request a task only continues without a link of its own (a
 session of the task ran `github.merge_base` on it) is watched for the live newest main session and told by the watch in every live state,
 never by the keeper, which must not merge into a branch of another task's pull request. The links' rounds run at the
 same time, at most eight at once (`PARALLEL`), so one tick of many links costs `ceil(links / 8)` rounds. A notice acts

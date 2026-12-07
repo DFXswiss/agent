@@ -43,8 +43,10 @@ differently on the same tip was never told.
    conflict). A row the keeper is merging in (`merging`) is left alone, and so is a row of another outcome whose
    notice the keeper has not handed over yet while the keeper's round will hand it (it goes first; the round reports
    `checking`); for a session the keeper does not tell, the conflict replaces such a row. A merge that needs more
-   file contents than the keeper reads (`too_many_blobs`) or a tree GitHub lists only truncated (`size_exceeded`) is
-   told without its file list (`UNNAMED`).
+   file contents than the keeper reads (`too_many_blobs`), a tree GitHub lists only truncated (`size_exceeded`), and
+   a conflict GitHub reports in two rounds on the same base tip and head although the keeper's merge finds none (a
+   rename on both sides, which that merge does not detect; one round of disagreement is GitHub's older base and is
+   reported `checking`) are told without their file list (`UNNAMED`).
 4. **Delivery** of a row that was not told, by the state of the session:
    - `idle`, `suspended`: the keeper's round that follows hands it over (`keeper._settled`), exactly as its own notices;
      the watch hands it over itself (`_hand`, resumed when suspended) where the keeper does not: a pull request the task
@@ -55,9 +57,11 @@ differently on the same tip was never told.
      guest at once (`_hand`). The guest holds a prompt of a working session until the turn ends and meanwhile tells the
      agent with every tool answer to end its turn (`agent_guest.waiting`, #498): the turn is never interrupted and the
      notice arrives at its next step. A prompt of a person that waits for the session comes first; the notice follows in
-     a later round. A session that holds or took a notice of the same conflicting files for an older base tip and the
-     same head gets no second one while it is in a turn (each notice asks it to end the turn, and it may be fixing
-     them): the new tip's row stays untold until the session is idle (`_knows`);
+     a later round. A person's prompt that arrives while the guest holds the notice comes after it, in arrival order
+     like two instructions (#498): the agent is told with the first tool answer of the notice's turn to end it, so the
+     person's prompt follows after that step. A session that holds or took a notice of the same conflicting files for
+     an older base tip and the same head gets no second one while it is in a turn (each notice asks it to end the
+     turn, and it may be fixing them): the new tip's row stays untold until the session is idle (`_knows`);
    - `failed`, `stopped`: no session of this device can take it. The notice text is sealed for the hub
      (`crypto.prnotice.seal_notice`, with the person of the session's last turn while that person still writes in the
      workgroup, else none) and reported (`notice`); the hub keeps it and starts a new main session of the open task
@@ -70,7 +74,9 @@ differently on the same tip was never told.
    then it is handed over and not handed again (one prompt ID per row, `keeper.prompt_id`, also for a relayed notice).
    A notice the agent will not take any more (`_lost`) makes the conflict untold again: a session that ended (the
    guest's hold went with it) gets it sealed for the hub like any conflict of an ended session, and an idle or
-   suspended one gets it handed again once it stayed untaken for `REHAND_S` (the guest withdrew it).
+   suspended one gets it handed again once it stayed untaken for `REHAND_S` (the guest withdrew it). A notice the
+   agent takes after its row was made untold again (the guest typed it a moment after) is told all the same: a row
+   whose prompt ID is accepted counts as told, also when it is marked untold.
 5. **Report**: `POST /v1/device/pr-watch` with every link's state, its key and - when the session's agent took the
    row's notice and its head is the current one - the session told (`told_session_id`). A link the round could not
    read or this device could not open is reported `checking`: the hub keeps its stored state and its time and renews
@@ -414,12 +420,28 @@ def _mergeable(found: dict[str, Any]) -> str:
     return CHECKING if found.get("mergeable") is None else CLEAN
 
 
+UNCONFIRMED_ATTRIBUTE = "_watch_unconfirmed"
+
+
+def _unconfirmed(context: Any) -> dict[tuple[str, str, int], tuple[str, str]]:
+    """Candidate key -> (base tip, head) of the last round whose merge found no conflict GitHub reports (`_paths`); one
+    entry per pull request, so it is bounded by the links of the device."""
+    found: dict[tuple[str, str, int], tuple[str, str]] | None = getattr(context, UNCONFIRMED_ATTRIBUTE, None)
+    if found is None:
+        found = {}
+        setattr(context, UNCONFIRMED_ATTRIBUTE, found)
+    return found
+
+
 async def _paths(env: SessionEnv, client: GitHubClient, item: keeper.Candidate) -> list[str] | None:
-    """The conflicting files of the keeper's merge of a pull request of the repository itself, None when the merge
-    finds none (GitHub's state and the merge disagree for now: nothing is told); `[UNNAMED]` when the merge cannot be
-    computed here for the size of the repository - it needs more file contents than the keeper reads
-    (`too_many_blobs`) or GitHub truncates a tree listing (`size_exceeded` of `merge_base.tree_files`): the conflict
-    GitHub reports is told, `github.merge_base` names the files."""
+    """The conflicting files of the keeper's merge of a pull request of the repository itself. None when the merge
+    finds none for the first time on this base tip and head: GitHub's state and the merge disagree, which they do for
+    a round when GitHub computed `mergeable` against an older base - nothing is told yet. `[UNNAMED]` when the merge
+    cannot name the files here: it needs more file contents than the keeper reads (`too_many_blobs`), GitHub truncates
+    a tree listing (`size_exceeded` of `merge_base.tree_files`), or GitHub still reports the conflict on the same base
+    tip and head in the next round although the merge finds none (a conflict the keeper's merge does not see, such as
+    a rename on both sides, which it has no detection of) - the conflict GitHub reports is told, `github.merge_base`
+    names the files."""
     pull = await keeper.read(client, item.repo, item.number)
     if pull is None or pull.merge_base_sha == pull.base_sha:
         return None
@@ -440,11 +462,19 @@ async def _paths(env: SessionEnv, client: GitHubClient, item: keeper.Candidate) 
         if failed.code != "size_exceeded":
             raise
         return [UNNAMED]
-    return sorted(found.conflicts) or None
+    unconfirmed = _unconfirmed(env.context)
+    if found.conflicts:
+        unconfirmed.pop(item.key(), None)
+        return sorted(found.conflicts)
+    state = (pull.base_sha, pull.head_sha)
+    if unconfirmed.get(item.key()) == state:
+        return [UNNAMED]  # GitHub reported the conflict a second time on this tip and head: it is one
+    unconfirmed[item.key()] = state
+    return None
 
 
-UNNAMED = "(too many to compute here; github.merge_base names them)"
-"""The file list of a conflict whose merge needs more contents than the keeper reads (`_paths`)."""
+UNNAMED = "(not computed here; github.merge_base names them)"
+"""The file list of a conflict whose files the keeper's merge cannot name here (`_paths`)."""
 
 
 def _named(paths: list[str]) -> bool:
@@ -676,9 +706,13 @@ async def _deliver(
         found.conflict_key = None
         return
     _outcome, _head, paths, created, notified = row  # `_conflict_row` answers the row of this head
-    if notified is None and link.told_key == found.conflict_key:
-        # a session of the task took this conflict already (its successor holds its context): the keeper must not
-        # tell it again either
+    notice = keeper.prompt_id(item, base_sha, created)
+    taken_untold = notified is None and await _accepted(env, session.id, notice)
+    if notified is None and (taken_untold or link.told_key == found.conflict_key):
+        # the session's agent took the row's notice after the row was made untold again (`_lost` reset it a moment
+        # before the guest typed it), or a session of the task took this conflict already (its successor holds its
+        # context): it is told, and the keeper must not hand it again either
+        found.told = taken_untold
         async with env.transaction() as conn:
             await conn.execute(
                 f"UPDATE runner.branch_keeper SET notified_at = now() WHERE {keeper.ROW_WHERE}",
@@ -686,7 +720,7 @@ async def _deliver(
             )
         return
     if notified is not None:
-        taken = await _accepted(env, session.id, keeper.prompt_id(item, base_sha, created))
+        taken = await _accepted(env, session.id, notice)
         if taken or not _lost(session, notified) or link.told_key == found.conflict_key:
             # told once the session's agent took the notice; until then it was only handed over (the guest holds it
             # for the next step of a turn, #498) and is not handed again
@@ -724,7 +758,6 @@ async def _deliver(
         # its turn once more for each new tip (it may be fixing them): the row stays untold and is told once the
         # session is idle - by the keeper or the round - if the pull request still conflicts then
         return
-    notice = keeper.prompt_id(item, base_sha, created)
     text = _text(item, base_ref, head["ref"], paths)
     if await _hand(deliverer, session.id, notice, text, acts):
         async with env.transaction() as conn:

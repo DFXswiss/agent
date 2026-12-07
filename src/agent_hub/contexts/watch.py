@@ -43,7 +43,8 @@ itself. It decides centrally **who** watches what and keeps the result:
   sealed body. A notice that cannot be delivered now - a person stopped
   the session, no device is free - waits and goes to the next main session of the task. The answer per item says what
   happened (`wake`): `started` (a session was started for it), `live` (the newest main session lives and takes it),
-  `waits` (it waits for the next session) or `told` (this conflict was told already, nothing kept).
+  `waits` (it waits for the next session; when another writer holds the task row, nothing is kept and the device
+  reports the conflict again with its next tick) or `told` (this conflict was told already, nothing kept).
 - **Closed tasks** are never reopened by the watch: their links are not assigned and a report of one is `found:
   false`. The conflict stays visible where the last report left it (`watch` of the link) and in `pr list`/`pr show`,
   which read the pull request's state themselves; a person who writes into the task reopens it as always, and its next

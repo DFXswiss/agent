@@ -363,6 +363,44 @@ def test_a_notice_the_guest_withdrew_is_handed_again(
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
+def test_a_notice_taken_just_after_it_was_made_untold_is_told(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Defect 1 of review 1 round 13: a notice held through a turn longer than `REHAND_S` is made untold by the round
+    that reads the session idle a moment before the guest types it; the agent then takes it - it is told (reported
+    `told_session_id`, the row marked) and never handed again."""
+    github = start_github(world=world())
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+    advance(github, "main", {APP: "x = 3\n"})
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await state(r, sid, "working")
+        await assign(r, hub, sid, state_name="working")
+        await watch.run_once(deliverer)
+        assert len(files.prompts) == 1
+        await state(r, sid, "idle")  # the long turn ended; the guest is about to type the held notice
+        async with r.ok.env.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE runner.branch_keeper SET notified_at = now() - make_interval(secs => %s)",
+                (watch.REHAND_S + 1,),
+            )
+        await watch.run_once(deliverer)
+        assert [row[2] for row in await rows(r)] == [False]  # untold again: the round could not know
+        await taken(r)  # the guest typed it a moment later: the agent took it
+        await watch.run_once(deliverer)
+        assert hub.reports[-1]["told_session_id"] == sid
+        assert [row[2] for row in await rows(r)] == [True]
+        await keeper.run_once(deliverer)
+        await watch.run_once(deliverer)
+        assert len(files.prompts) == 1  # never handed again
+        assert hub.reports[-1]["told_session_id"] == sid
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
 def test_an_idle_session_on_a_protected_head_branch_is_told_by_the_watch(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -689,6 +727,43 @@ def test_a_tree_too_large_to_list_is_told_without_its_files(
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
+def test_a_conflict_the_merge_does_not_see_is_told_when_github_reports_it_again(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Defect 3 of review 1 round 13: GitHub reports a conflict the keeper's merge does not find (a rename on both
+    sides, which that merge does not detect). One round of disagreement is `checking` (GitHub may have computed against
+    an older base) - also the first round on a new head; when GitHub still reports it on the same base tip and head in
+    the next round, it is told without its file list."""
+    github = start_github(world=world())
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+    advance(github, "main", {APP: "x = 3\n"})
+    compute = keeper.compute
+
+    async def clean(*_args: Any, **_kwargs: Any) -> Any:
+        return SimpleNamespace(conflicts={})
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await state(r, sid, "working")
+        await assign(r, hub, sid, state_name="working")
+        monkeypatch.setattr(keeper, "compute", clean)
+        await watch.run_once(deliverer)
+        assert (hub.reports[-1]["state"], files.prompts) == ("checking", [])
+        advance(github, "feature", {"docs/more.md": "more\n"})  # a new head: its first disagreement
+        await watch.run_once(deliverer)
+        assert (hub.reports[-1]["state"], files.prompts) == ("checking", [])
+        await watch.run_once(deliverer)  # GitHub reports it again on the same tip and head
+        assert hub.reports[-1]["state"] == "conflict"
+        [(_to, _id, text, _line)] = files.prompts
+        assert f"Conflicting files: {watch.UNNAMED}." in text
+        assert [row[:2] for row in await rows(r)] == [("conflict", [watch.UNNAMED])]
+        monkeypatch.setattr(keeper, "compute", compute)
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
 def test_the_links_of_a_round_run_at_the_same_time_within_the_bound(monkeypatch: pytest.MonkeyPatch) -> None:
     """Defect 5 of review 1 round 2: the links' rounds run at the same time, at most `PARALLEL` at once, and the report
     keeps their order."""
@@ -788,8 +863,9 @@ def test_a_round_reads_nothing_it_may_not_or_cannot_read(
 def test_what_the_merge_does_not_confirm_is_not_told(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """GitHub reports a conflict, but the keeper is merging, acted on this head already with another outcome, or its
-    merge finds none: the state is `checking` and nobody is told until both agree."""
+    """GitHub reports a conflict, but the keeper is merging, acted on this head already with another outcome, or the
+    pull request cannot be read for a merge: the state is `checking` and nobody is told until both agree (a merge that
+    finds none: `test_a_conflict_the_merge_does_not_see_is_told_when_github_reports_it_again`)."""
     github = start_github(world=world())
     hub = Hub()
     with_hub(monkeypatch, hub)
