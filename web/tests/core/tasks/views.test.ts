@@ -642,6 +642,29 @@ describe('loading, saving and deleting', () => {
     expect(Object.keys(body.filters.fields)).toHaveLength(20);
   });
 
+  it('refuses to save or rename a view under the name of another own listed view, in any case', async () => {
+    const t = await taskWorld({ member: true });
+    t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.org, scope_seq: 50 }] }));
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));
+    markReadToStart(t.store, t.org, 'view.profile');
+    putEvents(t.store, t.org, [
+      entry(t, 1, V1, t.me.id, { ...WRITTEN, name: 'Zeta' }),
+      entry(t, 2, V2, t.me.id, { ...WRITTEN, name: 'Other' }),
+      entry(t, 3, V3, OTHER_USER, { ...WRITTEN, name: 'Shared', shared: true }),
+    ]);
+    expect(await rejects(() => saveView(t.context, t.org, { ...BODY, name: ' zeta ' }))).toBe('view_name_taken');
+    expect(await rejects(() => patchView(t.context, t.org, V2, { name: 'ZETA' }))).toBe('view_name_taken');
+    expect(await rejects(() => changeView(t.context, t.org, V2, (view) => ({ ...view, name: 'Zeta' })))).toBe(
+      'view_name_taken',
+    );
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+    // the name of another person's shared view is free, and a view keeps (or recases) its own name
+    await saveView(t.context, t.org, { ...BODY, name: 'shared' });
+    await patchView(t.context, t.org, V1, { name: 'ZETA' });
+    await patchView(t.context, t.org, V2, { shared: true });
+    expect(t.client.of('POST /v1/events')).toHaveLength(3);
+  });
+
   it('reads every version of one view by its ref (loadView)', async () => {
     const t = await taskWorld();
     const ID = '0190f000-0000-7000-8000-0000000000d1';

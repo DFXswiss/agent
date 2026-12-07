@@ -433,10 +433,14 @@ function textFilterProblem(filters: ViewFilters): boolean {
   );
 }
 
-/** Saves the dashboard as a new view (a new ID); returns it. */
+/** Saves the dashboard as a new view (a new ID); returns it. A name of another own listed view is refused (`nameFree`). */
 export function saveView(context: TasksContext, org: string, view: ViewBody): Promise<string> {
   return Promise.resolve()
-    .then(() => namedBody(view))
+    .then(() => {
+      const body = namedBody(view);
+      nameFree(context.store.getState(), org, body.name, null);
+      return body;
+    })
     .then((body) => writeOrgEvent(context, org, VIEW_KIND, body));
 }
 
@@ -452,7 +456,7 @@ async function writeOwnView(
   context: TasksContext,
   org: string,
   id: string,
-  build: (view: SavedView, raw: Readonly<Record<string, unknown>>) => Record<string, unknown>,
+  build: (view: SavedView, raw: Readonly<Record<string, unknown>>, state: StoreState) => Record<string, unknown>,
 ): Promise<void> {
   await changeOrgEvent(
     context,
@@ -466,7 +470,7 @@ async function writeOwnView(
       if (view.author !== user) throw new SendError('forbidden');
       const raw = newestOwnBody(state, org, id);
       if (viewBodyProblem(raw) !== null) throw new SendError('view_locked');
-      return build(view, raw);
+      return build(view, raw, state);
     },
     'all',
   );
@@ -492,7 +496,26 @@ export function changeView(
   id: string,
   change: (view: ViewBody) => ViewBody,
 ): Promise<void> {
-  return writeOwnView(context, org, id, (view) => namedBody(change(view)));
+  return writeOwnView(context, org, id, (view, _raw, state) => {
+    const body = namedBody(change(view));
+    nameFree(state, org, body.name, id);
+    return body;
+  });
+}
+
+/**
+ * Refuses `name` when another own listed view of the user (`selectViews`, written by the user's person; `except` is the
+ * view being changed) has it already in the one rule of case (`folded`, ADR-455 section 2): `view_name_taken`, as the
+ * agent tool refuses it – a person's views never share a name.
+ */
+function nameFree(state: StoreState, org: string, name: string, except: string | null): void {
+  const user = state.me.userId;
+  const wanted = folded(name);
+  const taken = selectViews(
+    org,
+    user,
+  )(state).some((view) => view.author === user && view.id !== except && folded(view.name) === wanted);
+  if (taken) throw new SendError('view_name_taken');
 }
 
 /**
@@ -505,9 +528,10 @@ export function patchView(
   id: string,
   patch: { readonly name?: string; readonly shared?: boolean },
 ): Promise<void> {
-  return writeOwnView(context, org, id, (_view, raw) => {
+  return writeOwnView(context, org, id, (_view, raw, state) => {
     const name = patch.name === undefined ? undefined : viewName(patch.name);
     if (name === null) throw new SendError('request_invalid');
+    if (name !== undefined) nameFree(state, org, name, id);
     return {
       ...raw,
       ...(name !== undefined && { name }),

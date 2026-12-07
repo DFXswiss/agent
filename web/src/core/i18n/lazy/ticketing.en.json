@@ -236,5 +236,6 @@
   "views.name": "Name of the view",
   "views.shared-label": "Shared with the organization",
   "views.invalid": "A view needs a name of 1 to 100 characters on one line.",
+  "views.name-taken": "You have another view with this name already (in any case). Choose another name.",
   "views.failed": "The view could not be saved: {reason}"
 }

@@ -307,6 +307,8 @@ export function valueError(
     case 'view_locked':
     case 'locked':
       return t('ticketing.ref.locked');
+    case 'view_name_taken':
+      return t('ticketing.views.name-taken');
     case 'ticketing_unsupported':
       return t('ticketing.unsupported');
     case 'labels_too_many':
