@@ -81,7 +81,8 @@ class FakeControl:
 
 class FakeEraser:
     """An erase double: `start` begins it, `status` answers from `script` per box (default `done`, which also
-    erases the box double); `fail_start` makes `start` answer failed, `crash` raise."""
+    erases the box double); `fail_start` makes `start` answer failed, `crash` raise. `done`, and `setup` of the
+    restore, come `confirmed` (`erase.Status`)."""
 
     def __init__(self, world: MacWorld, method: str) -> None:
         self.world = world
@@ -106,7 +107,9 @@ class FakeEraser:
         if state == "done" and self.world.erase_really:
             self.world.boxes[box.name].erased()
         detail = "" if state != "failed" else "MDM refused"
-        return Status(state, detail)
+        # like the real erasers: `done` is confirmed by its source; `setup` only after a restore (an MDM erase that
+        # waits on a pane has not seen the box enroll again)
+        return Status(state, detail, confirmed=state == "done" or (state == "setup" and self.method == "restore"))
 
 
 @dataclass

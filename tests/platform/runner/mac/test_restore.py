@@ -119,7 +119,7 @@ def test_the_restore_starts_in_dfu_and_follows_cfgutil() -> None:
     assert asyncio.run(body()) == [
         Status("running", "DFU restore started"),
         Status("running", "restoring macOS"),
-        Status("setup", SETUP),
+        Status("setup", SETUP, confirmed=True),  # cfgutil restore exit 0
         Status("running", "DFU restore started"),
     ]
     assert host.runs[0] == ["sudo", "-n", VDMTOOL, "dfu"]
@@ -188,7 +188,9 @@ def test_after_the_restore_the_mdm_takes_over() -> None:
         seen.append(await restorer.status(box))
         return seen
 
-    assert [status.state for status in asyncio.run(body())] == ["running", "running", "done"]
+    seen = asyncio.run(body())
+    assert [status.state for status in seen] == ["running", "running", "done"]
+    assert all(status.confirmed for status in seen)  # the restore ended with exit 0, before the box enrolled again
     assert restorer.running == {}
 
 
@@ -211,7 +213,10 @@ def test_an_mdm_failure_after_the_restore_hands_the_box_to_the_operator() -> Non
         assert restorer.running == {}
         return seen
 
-    assert asyncio.run(body()) == [Status("setup", "Setup Assistant waits on Welcome"), Status("setup", SETUP)]
+    assert asyncio.run(body()) == [
+        Status("setup", "Setup Assistant waits on Welcome", confirmed=True),
+        Status("setup", SETUP, confirmed=True),
+    ]
 
 
 def test_spawn_quiet_starts_a_real_process() -> None:
