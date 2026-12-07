@@ -266,8 +266,9 @@ warum? Ein Unteragent wird ja auch ganz normal als Claude Code gestartet." Pull 
    <session>`; it asks the hub nothing, the window it opens does. When no handler takes the link, the browser keeps
    the focus, and after two seconds the row says in words: run `agent-platform window install` once on the Mac. A
    repeated install compares the applet's source kept in its bundle and its `Info.plist`, builds nothing when both are
-   current and only registers again; a different app at that place is never replaced (`handler_failed`
-   `foreign_app`). macOS asks once - on the first click, and again after the handler was rebuilt with a new ad hoc
+   current and only registers again; a different app at that place is never replaced (`install_failed`
+   `handler_foreign_app`; a failed `osacompile` or `codesign` is `install_failed` `handler_osacompile` or
+   `handler_codesign`, the existing code of an install step of the agent tool that did not finish). macOS asks once - on the first click, and again after the handler was rebuilt with a new ad hoc
    signature - whether "DFX Agent Link" may control Terminal; this one consent of macOS is the only step beside the
    install, and the browser may ask once whether it may open the link with the handler. When Terminal cannot be
    controlled (`osascript` fails, `terminal_refused`), the applet shows an alert that names the setting

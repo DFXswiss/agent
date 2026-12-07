@@ -147,11 +147,6 @@ NEXT: dict[str, str] = {
         "whether it may control Terminal was answered No: allow it in System Settings > Privacy & Security > "
         "Automation, then try again; `open` names the command that opens the window by hand."
     ),
-    "handler_failed": (
-        'The handler of the button "tmux starten" could not be built on this Mac (`reason`: `osacompile` or '
-        "`codesign` failed); run `agent-platform window install` again. Until then `agent-platform window open "
-        "<task_id> --session <session_id>` opens a session by hand."
-    ),
     "kas_refused": (
         "The KAS API of the mail provider refused the stored KAS login or answered in a form this tool does not read "
         "(see `reason`), so nothing was changed. Check the login with `agent-platform credentials list` and store it "
@@ -192,7 +187,17 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "connected although it kept nothing. Ask your user to disconnect it in the settings (Connected agents), "
         "then pair again."
     ),
-    ("handler_failed", "foreign_app"): (
+    ("install_failed", "handler_osacompile"): (
+        'The handler of the button "tmux starten" could not be built on this Mac (`osacompile` failed); run '
+        "`agent-platform window install` again. Until then `agent-platform window open <task_id> --session "
+        "<session_id>` opens a session by hand."
+    ),
+    ("install_failed", "handler_codesign"): (
+        'The handler of the button "tmux starten" could not be signed on this Mac (`codesign` failed); run '
+        "`agent-platform window install` again. Until then `agent-platform window open <task_id> --session "
+        "<session_id>` opens a session by hand."
+    ),
+    ("install_failed", "handler_foreign_app"): (
         'Another program already lies at the handler\'s place (`path`): it is not the "DFX Agent Link" of this tool, '
         "so it is left alone. Move it away, then run `agent-platform window install` again."
     ),

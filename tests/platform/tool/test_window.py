@@ -953,7 +953,7 @@ def test_the_handler_is_not_built_over_a_foreign_app_or_after_a_failed_build(tmp
     (app / "Contents" / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "com.example.other"}))
     with pytest.raises(PlatformError) as foreign:
         window.install_handler(local)
-    assert (foreign.value.code, foreign.value.fields["reason"]) == ("handler_failed", "foreign_app")
+    assert (foreign.value.code, foreign.value.fields["reason"]) == ("install_failed", "handler_foreign_app")
     assert "Move it away" in str(foreign.value.to_json()["next"])
     assert plistlib.loads((app / "Contents" / "Info.plist").read_bytes())["CFBundleIdentifier"] == "com.example.other"
     (app / "Contents" / "Info.plist").write_text("not a plist")  # unreadable: not ours either
@@ -967,11 +967,18 @@ def test_the_handler_is_not_built_over_a_foreign_app_or_after_a_failed_build(tmp
         window.install_handler(local)
     app.unlink()
     assert mac.calls == []
-    for failing, reason in ((window.OSACOMPILE, "osacompile"), ("--sign", "codesign")):
+    for failing, reason, tool_name in (
+        (window.OSACOMPILE, "handler_osacompile", "`osacompile`"),
+        ("--sign", "handler_codesign", "`codesign`"),
+    ):
         mac, local = handler_mac(tmp_path, **{failing: 1})
         with pytest.raises(PlatformError) as failed:
             window.install_handler(local)
-        assert (failed.value.code, failed.value.fields["reason"]) == ("handler_failed", reason)
+        assert (failed.value.code, failed.value.fields["reason"]) == ("install_failed", reason)
+        step = str(failed.value.to_json()["next"])
+        assert tool_name in step
+        assert "window install" in step
+        assert "--session" in step
         assert not app.exists()
     # a former handler of ours with another script is replaced
     mac, local = handler_mac(tmp_path)
@@ -1004,7 +1011,7 @@ def test_an_osacompile_that_made_no_bundle_is_a_failed_build(tmp_path: Path) -> 
     mac = Mac(tmp_path, present={window.OSACOMPILE})
     with pytest.raises(PlatformError) as failed:
         window.install_handler(mac.make())
-    assert (failed.value.code, failed.value.fields["reason"]) == ("handler_failed", "osacompile")
+    assert (failed.value.code, failed.value.fields["reason"]) == ("install_failed", "handler_osacompile")
     assert [call[0] for call in mac.calls] == [window.OSACOMPILE]
     assert not (tmp_path / "home" / "Applications" / window.HANDLER_APP).exists()
 
@@ -1062,7 +1069,7 @@ def test_a_cut_off_or_malformed_plist_is_no_handler_of_ours(tmp_path: Path, plis
     assert window._plist(app) is None
     with pytest.raises(PlatformError) as foreign:
         window.install_handler(local)
-    assert (foreign.value.code, foreign.value.fields["reason"]) == ("handler_failed", "foreign_app")
+    assert (foreign.value.code, foreign.value.fields["reason"]) == ("install_failed", "handler_foreign_app")
 
 
 def test_a_program_path_with_a_line_break_is_no_applescript() -> None:

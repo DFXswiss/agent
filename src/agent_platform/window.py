@@ -428,7 +428,7 @@ def _build(local: Local, app: Path, source: str) -> None:
     (the plist is part of the signature) and put it at `app`, replacing only a former handler of ours."""
     present = _present(app)
     if present and (app.is_symlink() or not _ours(_plist(app))):
-        raise PlatformError("handler_failed", reason="foreign_app", path=str(app))
+        raise PlatformError("install_failed", reason="handler_foreign_app", path=str(app))
     with tempfile.TemporaryDirectory(prefix="dfx-agent-link-") as folder:
         script = Path(folder) / HANDLER_SOURCE
         script.write_text(source, encoding="utf-8")
@@ -436,7 +436,7 @@ def _build(local: Local, app: Path, source: str) -> None:
         done = local.run([OSACOMPILE, "-o", str(built), str(script)], capture_output=True, text=True, check=False)
         found = _plist(built) if done.returncode == 0 else None
         if found is None:
-            raise PlatformError("handler_failed", reason="osacompile")
+            raise PlatformError("install_failed", reason="handler_osacompile")
         found.update(
             CFBundleIdentifier=HANDLER_ID,
             CFBundleName="DFX Agent Link",
@@ -452,7 +452,7 @@ def _build(local: Local, app: Path, source: str) -> None:
             [CODESIGN, "--force", "--sign", "-", str(built)], capture_output=True, text=True, check=False
         )
         if signed.returncode != 0:
-            raise PlatformError("handler_failed", reason="codesign")
+            raise PlatformError("install_failed", reason="handler_codesign")
         app.parent.mkdir(parents=True, exist_ok=True)
         if present:
             shutil.rmtree(app)
