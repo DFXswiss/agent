@@ -81,7 +81,8 @@ class CreateTaskRequest(BaseModel):
     topic_id: str | None = None
     orchestrator: StrictBool = False
     """The user's hosted orchestrator (ADR-320 section 1)."""
-    local_session: bool = False
+    start: StrictBool = False
+    """Start the main session without a first prompt (only `task.meta`; KONZEPT E-56, ADR-544)."""
     imported: StrictBool = False
     """A captured task from a bulk import (ADR-455 section 7)."""
 
@@ -195,7 +196,7 @@ async def create_task(context: Context, principal: CurrentPrincipal, body: Creat
         principal=principal,
         ticket=ticket,
         orchestrator=body.orchestrator,
-        local=body.local_session,
+        start=body.start,
         imported=body.imported,
     )
     return await asyncio.to_thread(_run, context, write, user, task_id, wg_id, body.events)

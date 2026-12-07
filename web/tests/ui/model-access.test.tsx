@@ -225,14 +225,14 @@ describe('model switch line', () => {
     rows = [switchRow(1)];
     act(() => putSession(t.store, { ...session, state: 'suspended' } as never, [], 0));
     expect(await screen.findByTestId('task.model-switch')).toHaveTextContent(
-      `Model switched: Claude subscription → DFX access over OpenRouter (deepseek/flash) · used up until ${clock(LATER)}`,
+      `Model switched: own subscription → DFX access over OpenRouter (deepseek/flash) · used up until ${clock(LATER)}`,
     );
     const cases: [Record<string, unknown>, string | RegExp][] = [
-      [{ cause: 'exhausted', until: null, from_model: 'claude-opus' }, 'Claude subscription (claude-opus) → '],
+      [{ cause: 'exhausted', until: null, from_model: 'claude-opus' }, 'own subscription (claude-opus) → '],
       [{ cause: 'unusable', to_access: 'api_key', to_model: null }, '→ API key · former access could not be used'],
       [
         { cause: 'exhausted', until: null, from_access: 'operator', to_model: null },
-        'operator subscription → DFX access',
+        "organization's subscription → DFX access",
       ],
       [
         { cause: 'released', from_access: 'platform', to_access: 'subscription', to_model: null },
@@ -240,7 +240,7 @@ describe('model switch line', () => {
       ],
       [
         { cause: 'renewed', from_access: 'operator', to_access: 'operator', to_model: null, until: null },
-        /^Access renewed – continuing \(operator subscription\)$/,
+        /^Access renewed – continuing \(organization's subscription\)$/,
       ],
       [
         { cause: 'model_unavailable', from_access: 'operator', to_access: 'operator', to_model: 'claude-fable' },
@@ -248,7 +248,7 @@ describe('model switch line', () => {
       ],
       [
         { cause: 'model_unavailable', from_access: 'operator', to_access: 'operator', to_model: null },
-        /^Waiting: no subscription with access to operator subscription free$/,
+        /^Waiting: no subscription with access to organization's subscription free$/,
       ],
       [
         { cause: 'released', from_access: 'platform', to_access: 'subscription', to_model: null },

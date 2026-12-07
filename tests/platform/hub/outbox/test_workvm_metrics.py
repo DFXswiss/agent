@@ -1,6 +1,6 @@
-"""U-HUB-outbox (work VM metrics, KOR-29): `workvm` samples name their session, which runs on the pushing device; a
-work VM ID stays with the device and session of its first samples (agent docs/platform/spec/13-work-vm.md
-section 10)."""
+"""U-HUB-outbox (work VM metrics, KOR-29): `workvm` samples name their session, which runs on the pushing device or
+lies in a workgroup the device is assigned to (a CI VM, spec 16 section 18.6); a work VM ID stays with the device and
+session of its first samples (agent docs/platform/spec/13-work-vm.md section 10)."""
 
 from __future__ import annotations
 
@@ -32,22 +32,47 @@ def test_work_vm_samples_are_stored_with_their_session(outbox: Outbox) -> None:
 
 
 def test_work_vm_sample_rights(outbox: Outbox) -> None:
-    other = outbox.scene.other_device
+    other, scene = outbox.scene.other_device, outbox.scene
     _task, mine = outbox.session()
     _task, second = outbox.session()
     _task, foreign = outbox.session(other)
+    _task, outside = scene.start_session(other, wg=scene.draft.default_wg)
+    _task, unplaced = scene.start_session(wg=scene.draft.default_wg, placed=False)
     ts = outbox.now()
     assert outbox.statuses(item(1, "metrics", {"samples": [sample("workvm", WVM, ts, session_id=mine)]})) == [
         (1, "ok", None)
     ]
     cases = [
-        sample("workvm", "wvm-00000001", ts, session_id=foreign),  # a session of another device
+        sample("workvm", "wvm-00000001", ts, session_id=outside),  # another device, a workgroup not assigned here
+        sample("workvm", "wvm-00000003", ts, session_id=unplaced),  # no device, a workgroup not assigned here
         sample("workvm", "wvm-00000002", ts, session_id=new_id()),  # an unknown session
         sample("workvm", WVM, outbox.now(1), session_id=second),  # the work VM belongs to another session
+        # another device's session in an assigned workgroup, but it registered no pull request
+        sample("workvm", "wvm-00000005", ts, session_id=foreign),
     ]
     statuses = outbox.statuses(*[item(seq, "metrics", {"samples": [bad]}) for seq, bad in enumerate(cases, 2)])
     # a work VM of another session is dropped; the rest of the item is stored
-    assert statuses == [(2, "rejected", "forbidden"), (3, "rejected", "not_found"), (4, "ok", None)]
+    assert statuses == [
+        (2, "rejected", "forbidden"),
+        (3, "rejected", "forbidden"),
+        (4, "rejected", "not_found"),
+        (5, "ok", None),
+        (6, "rejected", "forbidden"),
+    ]
+    # a CI VM under the session another device runs in an assigned workgroup and that registered its pull request
+    # (spec 16 section 18.6)
+    outbox.desk.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)"
+        " SELECT wg_id, 1, %s, task_id, id, now() FROM hub.session WHERE id = %s",
+        "A" * 43,
+        foreign,
+    )
+    ci = item(7, "metrics", {"samples": [sample("workvm", "wvm-00000004", ts, session_id=foreign)]})
+    assert outbox.statuses(ci) == [(7, "ok", None)]
+    assert outbox.desk.rows(
+        "SELECT device_id::text, session_id::text FROM hub.metric_sample WHERE entity_id = 'wvm-00000004'"
+    ) == [(outbox.device.id, foreign)]
+    outbox.desk.execute("DELETE FROM hub.metric_sample WHERE entity_id = 'wvm-00000004'")
     # another device cannot write into the series of this work VM, even with its own session; an ID two devices
     # happen to draw costs only that work VM's samples, never the device's other samples of the item
     stolen = item(

@@ -41,12 +41,32 @@ def test_session_show_and_control(tool: Tool, hub: HubFake, account: User) -> No
     code, shown = tool.run("session", "show", "--session", session)
     assert code == 0, shown
     assert (shown["session"]["session_id"], shown["children"]) == (session, [child])
-    assert set(shown) == {"ok", "session", "transitions", "usage", "vm", "children", "runtime_s", "device_reachable"}
+    assert set(shown) == {
+        "ok",
+        "session",
+        "transitions",
+        "usage",
+        "vm",
+        "children",
+        "undelivered_control",
+        "subscriptions",
+        "runtime_s",
+        "device_reachable",
+    }
+    assert shown["undelivered_control"] is None
+    # a session no subscription served (ADR-103 section 5): `none`, with its access
+    assert shown["subscriptions"] == {"access": None, "now": "none", "served": [], "unattributed_tokens": 0}
+    late = {"action": "stop", "at": "2026-12-03T17:00:00.000Z", "since": "2026-12-03T17:01:00.000Z"}
+    state_of(hub).undelivered[session] = {**late, "reason": "not_carried_out"}
+    assert tool.run("session", "show", "--session", session)[1]["undelivered_control"]["reason"] == "not_carried_out"
     assert tool.run("session", "interrupt", "--session", session)[1]["action"] == "interrupt"
     assert state_of(hub).rows[session]["state"] == "working"
     assert tool.run("session", "stop", "--session", session)[1] == {"ok": True, "session_id": session, "action": "stop"}
     assert state_of(hub).controls == [(session, "interrupt"), (session, "stop")]
     assert state_of(hub).rows[session]["state"] == "stopped"
+    placed = add_session(hub, task, device=uuid7())
+    assert tool.run("session", "stop", "--session", placed)[1]["action"] == "stop"
+    assert state_of(hub).rows[placed]["state"] == "stopping"  # the device's reconcile stops it, hint or not
     assert tool.run("session", "stop", "--session", uuid7())[1]["hub_error"] == "not_found"
     assert tool.run("session", "show", "--session", "nope")[1]["error"] == "invalid_argument"
     hub.hooks[("GET", f"/v1/sessions/{session}")] = lambda body, request: (200, {"session": {"session_id": session}})

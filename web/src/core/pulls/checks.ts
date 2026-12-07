@@ -16,7 +16,8 @@ export const PULL_REPO_RE = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
 /** Codes of a pull request the device could not read (`pull_state` with `found: false`). */
 export const PULL_CODES = ['not_found', 'repo_not_accessible', 'repo_not_allowed', 'upstream_error'] as const;
 export type PullCode = (typeof PULL_CODES)[number];
-const SHA_RE = /^[0-9a-f]{40}$/;
+/** A full object ID: 40 hex digits (SHA-1 repository) or 64 (SHA-256; `contracts/ops/objects.json` `sha`). */
+const SHA_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 /** Characters a branch name never holds besides control characters (`contracts/ops/objects.json` `branch`). */
 const BRANCH_BAD_RE = /[ ~^:?*[\\]/;
 /** The address of a pull request (`contracts/ops/objects.json` `url`): https only. */
@@ -30,26 +31,34 @@ const MERGEABLE_STATE_RE = /^[a-z_]{1,32}$/;
 /** A GitHub login (`contracts/ops/objects.json` `github_login`). */
 const LOGIN_RE = /^[A-Za-z0-9-]{1,39}(\[bot\])?$/;
 
-/** Codes of a migration finding (HOT-54, `contracts/requests/objects.json` `migration_check`). */
-export const MIGRATION_CODES = ['changed', 'name', 'taken', 'duplicate', 'gap'] as const;
+/** Codes of a migration finding (HOT-54, ADR-504 section 6, `contracts/requests/objects.json` `migration_check`). */
+export const MIGRATION_CODES = ['changed', 'name', 'taken', 'duplicate', 'gap', 'requires'] as const;
 export type MigrationCode = (typeof MIGRATION_CODES)[number];
 const SERIES_RE = /^[a-z][a-z0-9_-]{0,31}$/;
 /** Findings, new migrations and overlaps a migration check lists at most each. */
 const MIGRATION_LIST_MAX = 20;
+/** The smallest migration ID (ADR-504 section 1: 14 digits); every number of four digits is below it. */
+export const FIRST_MIGRATION_ID = 10_000_000_000_000;
+/** The largest version: an ID of 14 digits. */
+const VERSION_MAX = 99_999_999_999_999;
 
-/** The migration numbers of an open pull request against its base (HOT-54); only when the base declares series. */
+/** The migration numbers or IDs of an open pull request against its base (HOT-54, ADR-504 section 6); only when the
+ * base declares series. */
 export interface MigrationCheck {
-  /** Merging would leave a number twice, a gap or a changed migration on the base. */
+  /** Merging would leave a number twice, a gap, an ID that is not unique, a broken requirement or a changed migration
+   * on the base. */
   readonly blocked: boolean;
   readonly findings: readonly {
     readonly series: string;
     readonly code: MigrationCode;
     readonly file: string;
-    /** The number the file has to take (null for `changed`). */
+    /** The number the file has to take, in a series with IDs a suggested ID (null for `changed` and `requires`, and in
+     * a series with IDs also while no ID exists yet or none fits 14 digits). */
     readonly free: number | null;
   }[];
-  readonly added: readonly { readonly series: string; readonly version: number }[];
-  /** Other pull requests on the same base that take one of these numbers (a hint). */
+  /** The new migrations; `late`: the highest ID of the series on the base that a late one applies after. */
+  readonly added: readonly { readonly series: string; readonly version: number; readonly late?: number }[];
+  /** Other pull requests on the same base that take one of these numbers or IDs (a hint). */
   readonly overlaps: readonly { readonly number: number; readonly series: string; readonly version: number }[];
 }
 
@@ -127,7 +136,7 @@ function isPullList(value: unknown): value is PullTarget[] {
 }
 
 const isSeries = (value: unknown): value is string => matches(value, SERIES_RE);
-const isVersion = (value: unknown): value is number => isInt(value, 0, 9999);
+const isVersion = (value: unknown): value is number => isInt(value, 0, VERSION_MAX);
 
 const isList = (value: unknown, item: (entry: unknown) => boolean): boolean =>
   Array.isArray(value) && value.length <= MIGRATION_LIST_MAX && value.every(item);
@@ -143,7 +152,11 @@ const isFinding = (value: unknown): boolean =>
   (value.free === null || isInt(value.free, 1, Number.MAX_SAFE_INTEGER));
 
 const isAdded = (value: unknown): boolean =>
-  isRecord(value) && keysAre(value, ['series', 'version']) && isSeries(value.series) && isVersion(value.version);
+  isRecord(value) &&
+  keysAre(value, ['series', 'version'], ['late']) &&
+  isSeries(value.series) &&
+  isVersion(value.version) &&
+  (value.late === undefined || isInt(value.late, FIRST_MIGRATION_ID, VERSION_MAX));
 
 const isOverlap = (value: unknown): boolean =>
   isRecord(value) &&
@@ -152,7 +165,7 @@ const isOverlap = (value: unknown): boolean =>
   isSeries(value.series) &&
   isVersion(value.version);
 
-/** A `migration_check` exactly as the contract allows it (HOT-54). */
+/** A `migration_check` exactly as the contract allows it (HOT-54, ADR-504 section 6). */
 export const isMigrationCheck = (value: unknown): value is MigrationCheck =>
   isRecord(value) &&
   keysAre(value, ['blocked', 'findings', 'added', 'overlaps']) &&

@@ -73,8 +73,15 @@ class LoginOptions:
     """Seconds per page step of the mailbox automation."""
     mail_poll: float = 5.0
     mail_wait: float = 600.0
-    mail_from: str = "anthropic.com"
-    """Sender filter of the magic-link mail (IMAP `SEARCH FROM`, a substring of the sender)."""
+    mail_turn_hold: float = 11.0
+    """Seconds a login keeps its mailbox's turn after it read its sign-in mail (`automation.Driver.release`): the next
+    login of the mailbox sends its address only then, so its window, which starts `DATE_SLACK_SECONDS` (5 s) before
+    that address and compares whole seconds, starts after this mail was received while the mail server's clock and
+    the device's differ by less than those 5 s either way, the tolerance the window already assumes (twice 5 s and 1 s
+    for the whole seconds)."""
+    mail_from: str = "mail.anthropic.com"
+    """The domain of the sign-in mail's sender address: only a mail whose `From` address is at exactly this domain
+    counts, never its display name (`mailcode.newest_sign_in`)."""
     imap_factory: Callable[..., Any] = imaplib.IMAP4_SSL
     playwright: Callable[[], Callable[[], Any]] | None = None
     """Returns `playwright.async_api.async_playwright` (None: import it from the `login` extra)."""
@@ -183,11 +190,12 @@ class LoginSession:
             raise LoginFailed("token_invalid", _shape(process))
         return token
 
-    async def finish_full(self, code: str, opts: LoginOptions) -> FullLogin:
-        """Type the code once the input field is shown; the login the program stored (`full_login.read_login`)."""
+    async def finish_full(self, code: str, opts: LoginOptions, email: str | None = None) -> FullLogin:
+        """Type the code once the input field is shown; the login the program stored (`full_login.read_login`, for
+        `email` when the mailbox automation signed in with it)."""
         process, _lines = await self._complete(code, opts)
         try:
-            return full_login.read_login(self.workdir / "config")
+            return full_login.read_login(self.workdir / "config", email)
         except LoginUnusable as unusable:
             raise LoginFailed(unusable.code, _shape(process)) from None
 

@@ -33,6 +33,7 @@ whoever can open it; *entitled* = the verified log makes a principal a reader of
 | **Human user** (optionally with the root-signed platform role `inviter`) | user ID (UUIDv7), registered identity `pub{kem,sig}`, passkeys | user identity (X25519 + Ed25519) in the identity bundle | browser sessions, its agent | yes |
 | **Browser session** of a user | P-256 session key in a 12 h session certificate signed by a passkey assertion | the session key; it holds the user's unlocked identity in memory while the tab is open; a **remembered browser** also keeps it at rest under a non-extractable IndexedDB key (`persist/device-key`, [06 §3.3](spec/06-web.md#33-prf-required-prf_missing-guidance)) | the user's identity | yes |
 | **Execution device** – org device (enrolled by an org invitation) or platform device (certified by the platform root) | device ID, `pub{kem,sig}` in the membership log (org device) or the platform log (platform device) | device identity (X25519 + Ed25519), runner storage key derived from it | the runner; the sessions it runs | yes |
+| **Sign-in method** of a user ([E-55](KONZEPT.md#e-55), [ADR-563](adr/563-one-account-model.md); specified, AUTH-02 … AUTH-07) | method ID, kind `passkey`, `password` or `key` | a passkey (PRF, or without PRF a passphrase), a password, or an access key (X25519 + Ed25519); each has its own slot of the one identity | browser sessions of any method; an access key may sign requests itself (`key.<hex>`) | no (passkey only) |
 | **Agent of the user** (main orchestrator, [idea 34](KONZEPT.md#k-idee-34), [ADR-056](adr/056-delegated-agent-access.md)) | agent ID (key ID `agent.<hex>` at the hub), a sub-principal of kind `agent` with its user as parent in every log of the user ([ADR-082](adr/082-agent-own-identity.md)) | agent key pair = its identity (X25519 opens its wraps, Ed25519 signs requests, entries, events, wraps, records); a delegation certificate by the user's identity; the registering agent of an account without a person holds the account's identity ([E-27](KONZEPT.md#e-27)) | its own identity with its user's rights | yes (local); on DFX hardware: in the session VM under the account `agent-orch` (KM-41) |
 | **Platform session** (a Claude Code session, its subagents) | session ID, bearer session token inside the VM | **none** | the device that runs it (device-signed events, operations and reads) | yes |
 | **Work, test and browser VM** ([E-08](KONZEPT.md#e-08), ideas [27](KONZEPT.md#k-idee-27), [28](KONZEPT.md#k-idee-28)) | VM ID | none (no scope key, no credential) | platform operations of its session | work VM yes; test/browser VM: KOR-43, KOR-44 |
@@ -41,6 +42,12 @@ whoever can open it; *entitled* = the verified log makes a principal a reader of
 | **Invitation holder** (transient) | `invite_id` | none: the 16-byte code derives `package_key` and `sk_inv` | proof of the code at registration, accept or enrollment | yes |
 | **Support person** ([idea 29](KONZEPT.md#k-idee-29), [ADR-096](adr/096-support-release.md)) | user ID with the root-signed platform role `support`, bound to the root certification of its identity keys (`user_certify`) | its user identity (passkey, PRF) | its own identity, in person only (its agent is no support principal) | yes |
 | **Community member** ([E-20](KONZEPT.md#e-20)) | the user | the user identity; community key `CMK_e` | the user's identity | designed in KOR-26 (not on `develop`) |
+
+**One account model ([E-55](KONZEPT.md#e-55), [ADR-563](adr/563-one-account-model.md); built by AUTH-02 … AUTH-07).**
+The rows "Human user" and "Agent of the user" describe the built state. ADR-563 supersedes the distinction they draw:
+the principal is the **user** (an account), whoever or whatever operates it, with any of its sign-in methods; "the
+registering agent of an account without a person" becomes the holder of an access key of that account (KM-46, KM-50),
+and "Agent of the user" means only the delegated agent.
 
 A **subagent** is a platform session like its parent ([A1](KONZEPT.md#a-1)): same workgroup, same device, same rights,
 no keys. A **human that instructs another user's session** ([idea 36](KONZEPT.md#k-idee-36)) acts with its own
@@ -53,7 +60,7 @@ identity (its prompt is an event signed by itself); the session reads with the r
 |---|---|---|---|
 | PRF output `prf_i`, `KEK_i` | browser, per passkey and login; bound to the relying-party ID (a domain change loses every passkey slot, [ADR-004](adr/004-invitation-identity-without-keys-file.md)) | memory only | hub, device, agent |
 | Recovery code, `KEK_rec` | the user (written down); browser at use | – | hub (only `recovery_id`) |
-| User identity (private) | browser memory after unlock; the agent of an account without a person (it is the account's holder) | hub: only sealed bundle slots (passkey, recovery); **a remembered browser**: IndexedDB under a non-extractable key; **the agent tool of an account without a person**: its state holds the sealed identity and the handover secret next to the agent key | device, VM, the agent of a person (since ADR-082; agents paired before are converted and delete their copy) |
+| User identity (private) | browser memory after unlock; the agent of an account without a person (it is the account's holder; with ADR-563: the client of any sign-in method after unlock, the access-key holder included) | hub: only sealed bundle slots (passkey, recovery); **a remembered browser**: IndexedDB under a non-extractable key; **the agent tool of an account without a person**: its state holds the sealed identity and the handover secret next to the agent key | device, VM, the agent of a person (since ADR-082; agents paired before are converted and delete their copy) |
 | Browser session key | browser | IndexedDB, non-extractable | anywhere else |
 | Support person's wraps of a released `WK_e` ([ADR-096](adr/096-support-release.md)) | the person (its own identity) | wraps at the hub, sealed to the key of its root certification | `OK`, any `CK`, an unreleased workgroup |
 | Device identity, storage key | the runner of that device | `keys/device.key` 0600; storage key derived, memory only | hub (public keys only), VM |
@@ -223,12 +230,12 @@ is not). The key model requires of it:
 Evidence: `file.json#name` is a vector of `contracts/vectors/` (a negative vector by its `name`, a positive case by its
 `name`, or a top-level entry); every implementation – the hub reference `agent_hub`, the runner copy
 `agent_runner.crypto` and the web core `web/src/core` – runs every vector of the log and crypto files. `test:` names a
-test of a rule that only one component enforces, as `path::test name`. `gap KOR-NN` marks a rule that is not built yet.
+test of a rule that only one component enforces, as `path::test name`. `gap <package>` (for example `gap KOR-55` or `gap AUTH-05`) marks a rule that is not built yet.
 
 | Rule | Statement | Enforced by | Evidence |
 |---|---|---|---|
 | KM-01 | A user identity is drawn by the browser at registration; the hub stores only public keys and bundle slots sealed under a KEK from one passkey's PRF output (32 bytes) or from the 16-byte recovery code, bound to user and slot. | web; hub stores | `bundle.json#other_slot`; `bundle.json#other_user`; `kdf.json#prf_31_bytes`; `kdf.json#recovery_code_15_bytes` |
-| KM-02 | Only a passkey that yields PRF is kept: a registration (or an added passkey) without PRF output is withdrawn ([E-12](KONZEPT.md#e-12)); no recovery-code step at registration ([E-13](KONZEPT.md#e-13)). | web, hub | test:`web/e2e/invite-platform.spec.ts::a passkey without PRF is refused`; test:`tests/platform/hub/auth/test_jobs.py::test_the_registered_user_withdraws_an_unfinished_registration`; test:`web/tests/ui/passkeys.test.tsx::adds a passkey on this device; another passkey answering and refusals are reported` |
+| KM-02 | Only a passkey that yields PRF is kept: a registration (or an added passkey) without PRF output is withdrawn ([E-12](KONZEPT.md#e-12)); no recovery-code step at registration ([E-13](KONZEPT.md#e-13)). Built state; replaced by KM-47 when AUTH-06 is built ([E-55](KONZEPT.md#e-55)). | web, hub | test:`web/e2e/invite-platform.spec.ts::a passkey without PRF is refused`; test:`tests/platform/hub/auth/test_jobs.py::test_the_registered_user_withdraws_an_unfinished_registration`; test:`web/tests/ui/passkeys.test.tsx::adds a passkey on this device; another passkey answering and refusals are reported` |
 | KM-03 | The identity bound to a code is proven, not asserted: registration proves the invitation code (`inv_sig`), an identity anchor is a root `user_certify` or an `id_sig` of the platform invitation of exactly that account. | hub, all verifiers | `invite.json#register_other_code`; `log.json#admit_invitation_without_proof`; `log.json#admit_proof_of_other_code`; `log.json#admit_proof_for_other_account` |
 | KM-04 | Every scope key is random (never derived from another) and has an epoch; it reaches a recipient as an HPKE wrap whose info binds scope, scope ID, epoch and recipient, signed by the wrapper – or, for an invitee, inside the invitation package sealed under the code's `package_key` (KM-26). | all | `wrap.json#other_recipient_id`; `wrap.json#other_epoch`; `wrap.json#other_scope`; `wrap.json#signature_other_wrapper`; `invite.json#package_other_code` |
 | KM-05 | A wrap is accepted only for a recipient the verified log entitles now (W2) and from the recipient itself (W1) or a holder of that epoch; the hub stores it only under its own log state (W3), recipients check again. | all | `log-wraps.json#recipient_not_entitled`; `log-wraps.json#hub_forges_wrap`; `log-wraps.json#epoch_in_future`; `log-wraps.json#W2_former_holder_of_old_epoch` |
@@ -255,7 +262,7 @@ test of a rule that only one component enforces, as `path::test name`. `gap KOR-
 | KM-26 | Invitation code: one use, expiry, revocation; the sealed package opens only with the code and carries `OK` and the keys of the invited and default workgroups. | all | `invite.json#package_other_code`; `log.json#L7_accept_twice`; `log.json#invite_revoked`; `log.json#invite_expired`; `log.json#L5_invite_default_wg` |
 | KM-27 | Org and platform device identities are bound to their invitation by `enroll_sig` and `inv_sig` over the enrollment text. | all | `enroll.json#other_invite_key`; `enroll.json#enroll_sig_missing`; `platform-log.json#certify_swapped_key` |
 | KM-28 | The agent of a person never receives the person's identity: it holds its own key pair and receives the user's public keys and its delegation certificate sealed to its key **and** bound to a handover secret the hub never sees; its label is sealed to the user ([ADR-082](adr/082-agent-own-identity.md)). | all (agent tool, hub, web) | `agent.json#user_anchor_other_agent`; `agent.json#cert_other_user`; `agent.json#cert_other_gen`; `agent.json#label_to_agent_key` |
-| KM-29 | Exactly one active main orchestrator per user; a new pairing needs a passkey gesture and replaces the previous one; revocation refuses its key at once and deletes its sealed identity. | hub | test:`tests/platform/hub/agents/test_pairing.py::test_a_new_confirmation_replaces_the_main_orchestrator`; test:`tests/platform/hub/agents/test_pairing.py::test_concurrent_confirmations_of_one_user_leave_exactly_one_main_orchestrator`; test:`tests/platform/hub/agents/test_revoke.py::test_the_session_revokes_one_agent_at_once` |
+| KM-29 | Exactly one active main orchestrator per user; a new pairing needs a passkey gesture and replaces the previous one; revocation refuses its key at once and deletes its sealed identity. (With AUTH-07 the gesture becomes the fresh proof of any sign-in method of the account, KM-50.) | hub | test:`tests/platform/hub/agents/test_pairing.py::test_a_new_confirmation_replaces_the_main_orchestrator`; test:`tests/platform/hub/agents/test_pairing.py::test_concurrent_confirmations_of_one_user_leave_exactly_one_main_orchestrator`; test:`tests/platform/hub/agents/test_revoke.py::test_the_session_revokes_one_agent_at_once` |
 | KM-30 | Revoking or replacing the agent rotates it out: its removal (or its replacement by a higher generation) puts every scope it read into R of the same batch, a removed, replaced or superseded agent is no recipient of any scope or of `CK`, and the user's client rotates `CK` afterwards. An agent that held the user's identity before its conversion keeps that copy (no rekey, [ADR-082](adr/082-agent-own-identity.md) §5). | all | `log-rotation.json#agent_removed_by_user_without_rotation`; `log-rotation.json#agent_replaced_by_higher_gen`; `log-wraps.json#wrap_to_removed_agent`; `log-wraps.json#wrap_to_replaced_agent`; `log-wraps.json#cred_superseded_agent_is_no_reader` |
 | KM-31 | A platform device trusts an org (founder, platform access) only on evidence it verifies itself against the root key. | runner | gap KOR-55 |
 | KM-32 | Write access to the default workgroup can be reduced to read by an admin (R stays empty: the member still reads; E5 refuses its writes); new members still start with write. | – | gap KOR-55 |
@@ -269,6 +276,14 @@ test of a rule that only one component enforces, as `path::test name`. `gap KOR-
 | KM-40 | The active agent receives exactly what its user receives and authors with exactly its user's rights: every scope and epoch (also older ones and inherited reads), the user's `CK`, nothing its user cannot read. | all | `log-wraps.json#W2_user_for_its_agent`; `log-wraps.json#W2_older_epoch_for_agent`; `log-wraps.json#agent_receives_no_scope_its_user_cannot_read`; `log-wraps.json#cred_owner_for_its_agent`; `log-events.json#prompt_by_agent_of_writer`; `log.json#agent_of_member_invites` |
 | KM-41 | The orchestrator on platform hardware draws its key in the session VM under an account of its own, only in the user's private organization on a platform device, receives the handover signed by the user and ends with the session. | runner, guest | test:`tests/platform/runner/orchestrator/test_work.py::test_keys_only_for_a_running_main_session_of_a_private_org_on_a_platform_device`; test:`tests/platform/runner/orchestrator/test_work.py::test_a_handover_not_signed_by_the_task_owner_is_refused`; test:`tests/platform/runner/orchestrator/test_relay.py::test_a_relay_of_any_other_session_is_refused_and_never_reaches_the_hub`; test:`tests/platform/guest/orchestrator/test_orchestrator.py::test_keys_only_for_an_active_running_main_session`; test:`tests/platform/guest/orchestrator/test_routes.py::test_only_the_claimed_orchestrator_reaches_the_tool`; test:`tests/platform/guest/orchestrator/test_orchestrator.py::test_the_orchestrator_ends_with_a_stopped_or_failed_session_only`; test:`tests/platform/guest_linux/test_orchestrator_linux.py::test_a_session_user_cannot_read_the_key_or_reach_the_relay`; test:`tests/platform/runner/contexts/test_orchestrator_session.py::test_an_orchestrator_session_is_never_checkpointed` |
 | KM-42 | The platform key (ADR-470): every certified platform device - never a device of an organization - receives the platform key, certified by the root and confirmed against the certificate, and through it every user's `CK`; a `CK` is accepted only from a certified platform device (its key from the verified platform log), and new secrets are sealed only for an epoch with no later decertification. | hub, runner | test:`tests/platform/hub/platformkey/test_platformkey.py::test_the_operator_is_refused`; test:`tests/platform/hub/platformkey/test_platformkey.py::test_a_device_is_refused`; test:`tests/platform/runner/platformkey/test_platformkey.py::test_a_platform_device_takes_the_key_and_the_credential_keys`; test:`tests/platform/runner/platformkey/test_platformkey.py::test_refused_wraps_are_never_stored`; test:`tests/platform/runner/platformkey/test_platformkey.py::test_pages_refusals_and_the_usable_rule`; test:`tests/platform/hub/crypto/test_platformkey.py::test_a_device_opens_only_the_certified_key` |
+| KM-43 | One identity per account, one slot per sign-in method ([ADR-563](adr/563-one-account-model.md) §2): `passkey:` (PRF), `passphrase:` (passkey without PRF), `password`, `key:` and the optional `recovery`, each bound to user and slot (AAD, HPKE info); no method creates a second identity, nothing is re-encrypted. | all | gap AUTH-02 |
+| KM-44 | A method or slot is added or replaced only with `method_sig` of the identity over kind, method, the hash of the method's public material, slot and the hash of the slot ciphertext, plus a fresh proof of a method of the account; the hub verifies it, so no server path grants decryption ([04 §4.18](spec/04-crypto.md#418-method-add-signature-and-proof-new-adr-563-7-built-by-auth-02-and-auth-03)); required on the new methods' paths from AUTH-03 and on the legacy passkey and recovery writes from AUTH-07. | hub, all clients | gap AUTH-03 |
+| KM-45 | Password and passphrase use OPAQUE: the hub holds the record, never the secret, the export key or a KEK; without the server setup, which is never in the database or a backup, a copy of either allows no offline guess; an unknown handle gets a fake answer; with the setup each guess costs one Argon2id run (64 MiB, 3 passes, 4 lanes). | hub, web, agent tool | gap AUTH-02; gap AUTH-05 |
+| KM-46 | An access key opens its slot `key:<key_id>` with its X25519 half (HPKE) and signs in with its Ed25519 half; the key file holds both seeds and nothing of the hub. | web, agent tool, hub | gap AUTH-04 |
+| KM-47 | A passkey without PRF opens the identity only through its passphrase slot (or a remembered browser, KM-38); a passphrase slot of an existing account is written only from an unlocked identity (KM-44). | web | gap AUTH-06 |
+| KM-48 | An email handle opens nothing: verifying or changing it never yields a slot, a key or a session without the password; there is no reset path (route inventory test). | hub | gap AUTH-05 |
+| KM-49 | A password or passphrase is accepted only at ≥ 2^60 estimated guesses or as ≥ 5 generated words of a 7776-word list, with the same vectors in the web client and the agent tool. | web, agent tool | gap AUTH-05 |
+| KM-50 | No rule depends on an account type: an access key is a sign-in method of the account, a delegated agent key never holds or opens the identity (KM-28), and confirming a delegated agent needs a fresh proof of a sign-in method of the account, never the agent key alone. | hub, web, agent tool | gap AUTH-07 |
 
 ## 10. Concordance with the concept
 
@@ -345,7 +360,7 @@ bearing on keys).
 | [E-09](KONZEPT.md#e-09) | Nothing monitored in the work VM; it holds no platform key. | carried | [§6](#6-where-plaintext-lies) |
 | [E-10](KONZEPT.md#e-10) | Egress of work VMs. | none | – |
 | [E-11](KONZEPT.md#e-11) | No release as precondition: key distribution needs no confirmation (catch-up); a key a device cannot hold is technically required, so its absence triggers the step (E-05). | carried | [§8](#8-reading-across-workgroups) |
-| [E-12](KONZEPT.md#e-12) | Only PRF passkeys. | carried | KM-02 |
+| [E-12](KONZEPT.md#e-12) | Only PRF passkeys (replaced by E-55: a passkey without PRF keeps a passphrase slot, KM-47; built state until AUTH-06). | carried | KM-02 |
 | [E-13](KONZEPT.md#e-13) | No recovery-code step; the unset recovery slot. | carried | KM-02 |
 | [E-14](KONZEPT.md#e-14) | Credit set by the operator. | none | – |
 | [E-15](KONZEPT.md#e-15) | Prices. | none | – |
@@ -360,7 +375,7 @@ bearing on keys).
 | [E-24](KONZEPT.md#e-24) | No access layer in front: the platform protects itself (passkey, signed requests, keys). | carried | KM-07, KM-36 |
 | [E-25](KONZEPT.md#e-25) | No unordered protection layers. | none | – |
 | [E-26](KONZEPT.md#e-26) | Simple and efficient use by AI agents. | none | – |
-| [E-27](KONZEPT.md#e-27) | An agent account without a human: created by invitation, signed in with the agent's own key, no passkey. | carried (pending KOR-62) | [§1](#1-principals) |
+| [E-27](KONZEPT.md#e-27) | An agent account without a human: created by invitation, signed in with the agent's own key, no passkey (restated by E-55: an ordinary account with an access key, KM-46, KM-50). | carried (pending KOR-62) | [§1](#1-principals) |
 | [E-28](KONZEPT.md#e-28) | Personal message of the requester at the consent. | none | – |
 | [E-29](KONZEPT.md#e-29) | GitHub with every repository the account can reach (the token stays a `github` credential under the user's `CK`). | none | – |
 | [E-30](KONZEPT.md#e-30) | Overview of all own subscriptions (readings only; the hub sees numbers and times, no address or name). | none | – |
@@ -376,14 +391,20 @@ bearing on keys).
 | [E-40](KONZEPT.md#e-40) | Stay signed in: the identity bundle is kept under the browser's non-extractable device key (ADR-006), so a reload unlocks without the passkey; how the session key renews itself is decided with the build. | none | – |
 | [E-41](KONZEPT.md#e-41) | Recorded tasks: their fields are task content and sealed like its title; which of them the hub may read as metadata for the filters is decided with the build. | none | – |
 | [E-42](KONZEPT.md#e-42) | Public landing page: no keys; nothing of a user is read before sign-in. | none | – |
-| [E-43](KONZEPT.md#e-43) | Claude Code view of a task: the terminal chunks are read with the workgroup's scope key as in the session detail, the web input sends the same sealed, signed `prompt` as the chat; no new key, no keystroke path. | none | – |
+| [E-43](KONZEPT.md#e-43) | Claude Code view of a task: the terminal chunks are read with the workgroup's scope key as in the session detail, the web input sends the same sealed, signed `prompt` as the chat; no new key (the ban on a keystroke path is removed by [E-52](KONZEPT.md#e-52)). | none | – |
 | [E-44](KONZEPT.md#e-44) | Uniform small session VMs: no keys involved. | none | – |
 | [E-45](KONZEPT.md#e-45) | Files and images attached to prompts (ADR-109): each sealed by the browser under a key derived from the workgroup key `WK` and a salt (04-crypto.md §4.14), bound by the signed prompt; read by the members and the assigned device that hold `WK`, the hub stores ciphertext only; no new key holder. | none | – |
 | [E-46](KONZEPT.md#e-46) | Text only, no screen, terminal or video recording: the sealed `session.terminal` chunks are gone and stored ones are deleted; the session's text log is sealed with the workgroup's scope key as before; no new key, no new key holder. | none | – |
-| [E-47](KONZEPT.md#e-47) | Local agent desktop launcher (ADR-308): the session runs on the user's own Mac; its own runner seals the session's text log (`session.output`, `session.tool`; no terminal recording, E-46) with the workgroup's scope key as for every session, and the starter's text messages (`session.input`) are sealed under `WK` and signed by the browser like a prompt; no new key, no new key holder. | none | – |
+| [E-47](KONZEPT.md#e-47) | Local agent desktop launcher (ADR-308; removed by ADR-484, the stored events stay readable as below): the session runs on the user's own Mac; its own runner seals the session's text log (`session.output`, `session.tool`; no terminal recording, E-46) with the workgroup's scope key as for every session, and the starter's text messages (`session.input`) are sealed under `WK` and signed by the browser like a prompt; no new key, no new key holder. | none | – |
 | E-48 (entry in KONZEPT.md pending) | Personal harness rules (ADR-344): one credential record `personal_rules` of the user, sealed under the user's `CK` like the user's other credential records; opened by the user's clients and by every device the user's `CK` reaches (as for the other records), the hub stores ciphertext only; no new key, no new key holder. | none | – |
 | [E-49](KONZEPT.md#e-49) | An agent has its user's standing: as a sub-principal it receives every scope of its user and authors what its user may (KM-39, KM-40); an agent with its own identity is attributed to its user. No new key. | carried | KM-39, KM-40, [E-04](KONZEPT.md#e-04) |
 | [E-50](KONZEPT.md#e-50) | Every person's credentials are usable on every platform device without a step per device: the platform key gives every certified platform device every user's `CK` (KM-42); devices of an organization keep receiving `CK` by W2 and only with consent. | carried | KM-42, [ADR-470](adr/470-platform-key.md) |
+| [E-51](KONZEPT.md#e-51) | The cloud task window (changed by [E-56](KONZEPT.md#e-56)): `window log` reads the task's text log with the keys of the paired agent as `task follow` does; the window itself attaches over SSH (E-56 row); no new key holder. | none | – |
+| [E-52](KONZEPT.md#e-52) | Typing into a session's terminal is allowed: a typed turn is no signed event and opens nothing; prompts of the platform stay sealed and signed; no new key. | none | – |
+| [E-53](KONZEPT.md#e-53) | The landing page is first built with Opus 5.5 and then improved with Fable 5.2; no key. | none | – |
+| [E-54](KONZEPT.md#e-54) | Tests of public repositories run on GitHub Actions, never in a work VM; no key of the platform reaches those runners. | none | – |
+| [E-55](KONZEPT.md#e-55) | One account model ([ADR-563](adr/563-one-account-model.md)): one identity per account, one slot per sign-in method (passkey with PRF, passphrase of a passkey without PRF, password through OPAQUE, access key), every slot written only with the identity's `method_sig`; no account type, a delegated agent never holds the identity; nothing on the hub opens a slot without a secret of the account; the platform key stays a named exception for `CK` (AUTH-X1). | gap → AUTH-02, AUTH-03, AUTH-04, AUTH-05, AUTH-06, AUTH-07 | KM-43, KM-44, KM-45, KM-46, KM-47, KM-48, KM-49, KM-50 |
+| [E-56](KONZEPT.md#e-56) | The window is a `tmux attach` over SSH: the agent tool makes an Ed25519 key for one connection that never leaves the computer and is gone with it; the VM's SSH host key reaches the tool only inside the device's sealed response; the tunnel key of ADR-106's records is fresh per connection and travels sealed; the hub and the runner see SSH ciphertext only; no stored key, no new key holder. | none | – |
 | [A1](KONZEPT.md#a-1) | Subagents have the parent's rights and no keys. | carried | [§1](#1-principals) |
 | [A2](KONZEPT.md#a-2) | Conflict fix by merge commit. | none | – |
 | [A3](KONZEPT.md#a-3) | The hardening is built: the agent has its own identity as a sub-principal and is rotated out on revocation (ADR-082); the rekey of the user's identity for copies made before is a decision of the owner. | decision needed | KM-28, KM-30, KM-39 |
@@ -517,6 +538,12 @@ devices, admins wrap every new epoch and write each version under a fresh epoch;
 organizations' tasks is used only by devices that are readers of the operator's organization (the root-signed list
 stays KOR-49's).
 
+Since [ADR-681](adr/681-github-app-company-identity.md) the company credential of a team organization is not a
+person's user token but the private key of a GitHub App owned by the organization's GitHub organization. It lives in
+the same scope with the same readers and writers (KM-35 unchanged); the hub learns only the App's public `app_id` and
+`slug`. Installation tokens minted from the key live for at most one hour in the runner's memory and are never sealed,
+stored or logged.
+
 ### KOR-41 – Organization-wide device assignment
 
 An org-wide device is a reader of every `WK` incl. later workgroups and of the `CK` of every member with explicit
@@ -540,6 +567,41 @@ scheduler never places a resumed session on a device without the key, and the wa
   place where the checkpoint key is chosen.
 - **PRF on real devices:** the procedure [manual-checks/prf-devices.md](manual-checks/prf-devices.md) is open; until it
   is done, KM-02 is verified with virtual authenticators only.
+
+### AUTH-02 – Crypto core of the one account model ([ADR-563](adr/563-one-account-model.md))
+
+The slot forms of KM-43 (`04-crypto.md` §4.1), the OPAQUE profile, client identities and record identifiers, `KEK_pw`, `KEK_pp` and the
+session binding of KM-45 (§3, §4.17), the access-key file and texts (§4.16) and `method_sig` (§4.18) in the hub
+reference, the runner copy and the web core, with the vectors `opaque.json`, `access-key.json` and `method.json` (one
+negative vector per bound field) run by all three; the KSF output cross-checked with pyca `Argon2id`; the CSP of
+ADR-563 §11.2.
+
+### AUTH-03 – Methods in the data model
+
+KM-44: the hub stores methods and slots only with a `method_sig` that verifies under the registered identity and with
+a fresh proof; a test per kind that a slot write without either is refused; sessions name their method; `last_method`.
+
+### AUTH-04 – Access key
+
+KM-46: registration, sign-in and per-request signing with an access key in the web client and the agent tool; a test
+that a slot sealed to another key does not open; the old agent-account registration deprecated.
+
+### AUTH-05 – Password and email handle
+
+KM-45, KM-48, KM-49: OPAQUE endpoints with fake answers and the online limits; a test that a database copy without
+the server setup gives no oracle; the handle verification and a route inventory test that no endpoint resets a secret
+or opens anything by mail; the strength vectors `strength.json` passed by the web client and the agent tool.
+
+### AUTH-06 – Passkey without PRF
+
+KM-47: the passphrase slot, its unlock and the non-blocking notice; the "PRF required" withdrawal removed (KM-02
+replaced); a test with a virtual authenticator without PRF for registration, sign-in, adding and recovery.
+
+### AUTH-07 – No account type
+
+KM-50: every branch on whether an account has a passkey removed; the account of an agent alone converted into an
+access key (ADR-563 §15.3); a test that confirming a delegated agent needs a fresh proof of a sign-in method for every
+account and is refused for the agent key alone.
 
 ### Decisions for the orchestrator
 

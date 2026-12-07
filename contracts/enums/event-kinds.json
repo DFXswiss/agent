@@ -220,6 +220,34 @@
       }
     },
     {
+      "kind": "rules.org",
+      "scope": "org",
+      "authors": [
+        "user"
+      ],
+      "right": "org_admin",
+      "header": {
+        "wg": "empty",
+        "task": "empty",
+        "session": "empty",
+        "ref": "empty"
+      }
+    },
+    {
+      "kind": "rules.workgroup",
+      "scope": "wg",
+      "authors": [
+        "user"
+      ],
+      "right": "wg_write",
+      "header": {
+        "wg": "scope_id",
+        "task": "empty",
+        "session": "empty",
+        "ref": "empty"
+      }
+    },
+    {
       "kind": "support.info",
       "scope": "wg",
       "authors": [

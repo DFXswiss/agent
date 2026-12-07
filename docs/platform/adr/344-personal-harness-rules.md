@@ -1,6 +1,7 @@
 # ADR-344: Personal harness rules of a user, sealed as a credential record and loaded into every new session
 
 Status: Accepted (2026-11-30)
+Changed 2026-12-02 by [ADR-484](484-cloud-task-window.md): the local session and its launcher are removed, so no launcher runs `rules sync` any more (decision 7); `claude watch`, `rules set` and `rules clear` keep the file up to date.
 
 - [KONZEPT](../KONZEPT.md): E-48 (its entry in [part B](../KONZEPT.md#teil-b--regeln-und-entscheide-des-auftraggebers) is pending the owner's word), [§10 Punkt 1](../KONZEPT.md#k-10-b1), [§5 Punkt 1](../KONZEPT.md#k-5-b1), [§5 Punkt 2](../KONZEPT.md#k-5-b2), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
@@ -59,8 +60,9 @@ user starts on their own computer (the local launcher of part 1), whatever the r
    the stored rules to `rules/agent-dfx-swiss.md` in the Claude Code configuration directory (`~/.claude`, or
    `$CLAUDE_CONFIG_DIR`); Claude Code reads every file of `~/.claude/rules/` at the start of each session in every
    project. Only that one file is written or removed – never `CLAUDE.md` or another rule of the user. `rules set` and
-   `rules clear` update it at once, the background service `claude watch` every round, and a launcher of local
-   sessions (part 1 of the request) runs `agent-platform rules sync` before it starts Claude Code.
+   `rules clear` update it at once and the background service `claude watch` every round. (A launcher of local
+   sessions, part 1 of the request, ran `agent-platform rules sync` before it started Claude Code; it is gone with the
+   local session, [ADR-484](484-cloud-task-window.md).)
 
 ## What is reused and what is added
 Reused:

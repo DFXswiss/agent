@@ -161,6 +161,30 @@
       "device_pull": true
     },
     {
+      "kind": "rules.org",
+      "body": "events/rules.org.json",
+      "scopes": [
+        "org"
+      ],
+      "authors": [
+        "user"
+      ],
+      "max_ct_bytes": 262144,
+      "device_pull": true
+    },
+    {
+      "kind": "rules.workgroup",
+      "body": "events/rules.workgroup.json",
+      "scopes": [
+        "wg"
+      ],
+      "authors": [
+        "user"
+      ],
+      "max_ct_bytes": 262144,
+      "device_pull": true
+    },
+    {
       "kind": "support.info",
       "body": "events/support.info.json",
       "scopes": [

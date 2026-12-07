@@ -1,3 +1,7 @@
+# Legacy suite (src/agent_cli, src/agent_core; CONTRIBUTING.md "Complete test coverage is mandatory") on GitHub-hosted
+# runners only (ADR-552): the shards run in parallel, each with four xdist workers and line and branch coverage, and
+# the job `pytest` combines their coverage and checks `fail_under`. The jobs it waits for have at most 7 minutes and it
+# has 2, so the execution of every run stays under ten minutes.
 name: test
 
 on:
@@ -5,14 +9,91 @@ on:
   push:
     branches: [develop, main]
 
+permissions:
+  contents: read
+
+# a newer head of a pull request cancels the run of the older one; every push runs at once, in a group of its own
+concurrency:
+  group: test-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  pytest:
+  shard:
+    # Measured on GitHub's runners: two shards needed 6.5 and over 7 minutes (about three times a 16-CPU machine);
+    # four keep every job well within its 7.
+    name: pytest ${{ matrix.shard }}/4
     runs-on: ubuntu-latest
+    timeout-minutes: 7
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     services:
       postgres:
         image: postgres:16
         env:
           POSTGRES_USER: agent
+          POSTGRES_DB: postgres
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U agent"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      # The record tests of agent_core need a server that holds no user database but their own (RECORD-PROTOCOL.md
+      # section 14, step `writer` of section 11.4), while the xdist workers create the databases of the agent_cli tests
+      # on the server above at the same time; this one serves only the record tests.
+      record:
+        image: postgres:16
+        env:
+          POSTGRES_USER: agent
+          POSTGRES_DB: postgres
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U agent"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      AGENT_TEST_PG: host=127.0.0.1 port=5432 user=agent dbname=postgres
+      AGENT_CORE_TEST_POSTGRES: host=127.0.0.1 port=5433 user=agent dbname=postgres
+      A38_TEST_DOCKER: '1'
+      PYTEST_SHARD: ${{ matrix.shard }}/4
+      PYTHONPATH: scripts
+      COVERAGE_FILE: .coverage.shard${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install -e ".[test]" "pytest-xdist>=3.8"
+      - run: coverage run -m pytest -p pytest_shard -n 4 -m "not timing"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-legacy-${{ matrix.shard }}
+          path: .coverage.shard*
+          include-hidden-files: true
+          if-no-files-found: error
+
+  timing:
+    # wall-clock bounds run without coverage tracing, which slows the measured code
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: agent
+          # without it the image creates a database `agent`, and step `writer` of a record test refuses the server
+          POSTGRES_DB: postgres
           POSTGRES_HOST_AUTH_METHOD: trust
         ports:
           - 5432:5432
@@ -23,15 +104,40 @@ jobs:
           --health-retries 10
     env:
       AGENT_TEST_PG: host=127.0.0.1 port=5432 user=agent dbname=postgres
-      A38_TEST_DOCKER: '1'
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
       - run: pip install -e ".[test]"
-      - run: coverage erase
-      - run: coverage run -m pytest -m "not timing"
+      - run: pytest -m timing
+
+  pytest:
+    # the check the pull-request lifecycle requires (.github/pr-guard.json): every shard and the coverage floor
+    needs: [shard, timing]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Every shard and the timing tests passed
+        if: needs.shard.result != 'success' || needs.timing.result != 'success'
+        run: |
+          echo "shard: ${{ needs.shard.result }}, timing: ${{ needs.timing.result }}"
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: pip install "coverage>=7.10.7"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: coverage-legacy-*
+          merge-multiple: true
       - run: coverage combine
       - run: coverage report
-      - run: pytest -m timing

@@ -446,8 +446,9 @@ Findings of the second independent review and of the gate run of the package's c
 ## 15. GitHub identities of develop (KOR-47)
 
 - **Bounds.** `GET /v1/me/github-identities` and `GET /v1/device/github-identities` are `structural`: every GitHub
-  account is connected by an explicit sign-in at GitHub (an own one by the user, a company one by an admin of the org
-  on one of its devices), an administrative set like the paired agents; the device list must stay complete, since the
+  account is connected explicitly (an own one by the user with a sign-in at GitHub; a company one by an admin of the
+  org: its GitHub App registered with the agent tool from the App's ID and key, ADR-681, or the operator's account on
+  one of its devices), an administrative set like the paired agents; the device list must stay complete, since the
   device needs every account of the owner. The two reads of one record are one object.
 - **Lists.** The own accounts (settings), the company accounts (`/o/:org/github`) and the native `<option>`s of the
   task choice and the workgroup default stay plain lists for the same reason (allowed in `list-markup.test.ts`).

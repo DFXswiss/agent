@@ -61,8 +61,11 @@ and 2.4.1, `06-web.md` section 4.4, ADR-002, ADR-009, ADR-013, ADR-021 and ADR-0
     device), so no column is needed.
 13. **Close and control.** Close: task `closed` first (so later transitions never change it), then every live session
     `stopping` with `session.control {action:"stop"}` to its device; a session that never got a device is `stopped` at
-    once; closing a closed task answers it unchanged. Control: hint only (the runner reports the transitions); a session
-    without device: `stop` ends it, `interrupt` does nothing; an ended session: nothing; every call is audited.
+    once; closing a closed task answers it unchanged. Control: the hint, and - since the hint may be lost
+    (CONTROL-DELIVERY) - a durable state the device's reconcile reads: `stop` makes a session with a device `stopping`
+    at once, an `interrupt` of a `working` session stays in the device state (`interrupt_at`) while the turn it was
+    sent to lasts; the runner reports the transitions; a session without device: `stop` ends it, `interrupt` does nothing; an
+    ended session: nothing; every call is audited.
 14. **Idempotency.** `POST /v1/tasks` replays need the same workgroup, owner and byte-identical events (E9); a create
     whose events were stored before without the task (or only partly) is `409 id_conflict`. The replay answers the
     current task row and main-session fields with `replayed: true` and every event result `replayed: true`. Prompt

@@ -61,6 +61,22 @@ def held(connection: Connection, session_id: UUID) -> tuple[bool, bool]:
     return bool(found[0]), bool(found[1])
 
 
+Marks = tuple[UUID | None, UUID | None]
+"""`(failover_of, restore_object)` of a session: the lost session it continues and the checkpoint pinned for it."""
+
+
+def marks(connection: Connection, session_id: UUID) -> Marks:
+    """The failover marks of a session (`Marks`); the hub's attempts after one that continued a lost session keep them
+    when they take over its instruction (`agent_hub.sessions.retry`, `agent_hub.sessions.recovery`)."""
+    found = cast(
+        Marks,
+        connection.execute(
+            "SELECT failover_of, restore_object FROM hub.session WHERE id = %s", (session_id,)
+        ).fetchone(),
+    )
+    return found[0], found[1]
+
+
 def interrupted_main(connection: Connection, task: TaskRow, session_id: UUID) -> tuple[bool, UUID | None]:
     """`(lost, triggered_by)`: the session is the newest main session of the open task and was interrupted because its
     device failed (the condition of the restart path, module docstring)."""

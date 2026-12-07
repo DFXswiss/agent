@@ -8,7 +8,8 @@
   The rows keep the hub's `github_identity` and `triggered_by` (ADR-078 section 6); an operation with an identity also
   gets `github_account`, its name as the user can tell it (`identities.names`: `{kind: login, login}` for an own
   account, `{kind: company, org_id}` for a company account, `{kind: other}` otherwise).
-- `session show`: `GET /v1/sessions/{id}` (row, transitions, usage, VM, children), the runtime (from the first
+- `session show`: `GET /v1/sessions/{id}` (row, transitions, usage, VM, children and `undelivered_control`, a stop or
+  interrupt that has not taken effect in time with its reason; null from an older hub), the runtime (from the first
   `working` or the creation to the end, or to now while the session runs) and whether the hub reaches its device
   (`online` of `GET /v1/orgs/{org}/devices`; null without a device, when the device is not listed or the read fails).
 - `session stop|interrupt`: `POST /v1/sessions/{id}/control {action}` ("End session" and "Stop" of the web).
@@ -167,13 +168,24 @@ def device_reachable(account: Account, org: object, device: object) -> bool | No
     return found[0] if found else None
 
 
+SHOWN = ("session", "transitions", "usage", "vm", "children", "undelivered_control")
+"""The fields of `GET /v1/sessions/{id}` that `session show` passes on (an older hub sends no `undelivered_control`:
+null)."""
+
+
 def session_show(account: Account, session: str) -> dict[str, Any]:
+    """`session show`: the fields of `SHOWN`, the runtime, whether the device is reachable and `subscriptions`, the
+    Claude subscriptions that served the session, named as the user may read them (`subscriptions.session_served`,
+    ADR-103 section 5; null from an older hub)."""
+    from agent_platform import subscriptions  # noqa: PLC0415 - subscriptions imports this module (`metas`)
+
     answer = session_row(account, session)
     row = answer["session"]
     started = row.get("first_working_at") if row.get("first_working_at") is not None else row.get("created_at")
     running = row.get("state") not in ENDED_STATES
     return {
-        **{key: answer.get(key) for key in ("session", "transitions", "usage", "vm", "children")},
+        **{key: answer.get(key) for key in SHOWN},
+        "subscriptions": subscriptions.session_served(answer.get("subscriptions"), subscriptions.OwnNames(account)),
         "runtime_s": runtime_seconds(started, row.get("ended_at"), running, time.time()),
         "device_reachable": device_reachable(account, row.get("org_id"), row.get("device_id")),
     }

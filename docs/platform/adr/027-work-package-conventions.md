@@ -1,6 +1,7 @@
 # ADR-027: Work-package conventions (parallel implementation)
 
-Status: Accepted (2026-11-21)
+Status: Accepted (2026-11-21); amended by [ADR-681](681-github-app-company-identity.md) (2026-12-05): GitHub signs
+the commits of a GitHub App company record (section 1).
 
 - [KONZEPT](../KONZEPT.md): – (PROJECT.md)
 - Deviates from DESIGN.md: no (beyond 001)
@@ -29,7 +30,8 @@ derived file conflicts with every other pull request that changes its inputs, li
 - One branch per work package `ad5f2026-<package id in lower case>` (repository pattern `<8-hex>-<slug>`), created from
   `origin/ad5f2026-agent-platform` in a worktree under the workspace (`wt/<repo>/<id>`).
 - Commits: one English sentence ending with a period, signed (SSH signature of the committing GitHub identity), no ID
-  prefix. Small commits, pushed early.
+  prefix. Small commits, pushed early. (Amended by [ADR-681](681-github-app-company-identity.md), 2026-12-05: a commit
+  of a company record that holds a GitHub App carries no SSH signature of its own; GitHub signs it.)
 - Work packages land by a **serial fast-forward merge** into the integration branch (script `tools/wp/merge.sh`: lock
   per repository, rebase onto the current integration head, gates, push). There are **no per-package pull requests**;
   instead every milestone acceptance package creates or updates one draft pull request per repository from the
@@ -86,6 +88,11 @@ area file pair and the error catalog (`errors.<locale>.json`, generated from `co
 The complete hub schema (`02-data-model.md` §2) and runner schema (§4) are created in M0 (HUB-01, RUN-01). A later
 migration takes the next free number; the merge script refuses duplicate numbers and the rebasing package renumbers its
 own (unreleased) file.
+Amended by ADR-504 §7: a duplicate number that reached develop all the same is repaired by renaming the files no release
+shipped (`released.txt` of the series), also files that are on develop already; a released file is never renamed.
+
+Superseded for ID series by ADR-504: a series that `.agent/migration-ids.json` names takes a 14-digit ID from
+`scripts/new_migration.py` instead of the next free number (ADR-504 §2 and §6).
 
 ### 6. Tests, fixtures, dependencies, tools
 - Shared fixtures only in `tests/platform/<component>/conftest.py`, owned by the core package of the component (HUB-02,

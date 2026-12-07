@@ -95,6 +95,7 @@ const ORG_ENTRY = { wg: 'empty', task: 'empty', ref: 'entry' };
 const WG_ENTRY = { wg: 'scope_id', ref: 'entry' };
 const WG_TASK = { wg: 'scope_id', task: 'set', session: 'empty', ref: 'empty' };
 const SESSION = { wg: 'scope_id', task: 'set', session: 'set' };
+const LEVEL_RULES = { task: 'empty', session: 'empty', ref: 'empty' };
 const ORG_LEVEL = 'org level';
 const WG_LEVEL = 'wg level: task empty; task level: task set';
 
@@ -116,6 +117,9 @@ export const KIND_RULES: readonly KindRule[] = [
     rule(kind, 'wg', [USER], WG_WRITE, WG_ENTRY, WG_LEVEL),
   ]),
   rule('settings.workgroup', 'wg', [USER], WG_WRITE, { wg: 'scope_id' }),
+  // the rules of the organization and of the workgroup for every new session there (ADR-478 section 2)
+  rule('rules.org', 'org', [USER], ORG_ADMIN, { wg: 'empty', ...LEVEL_RULES }),
+  rule('rules.workgroup', 'wg', [USER], WG_WRITE, { wg: 'scope_id', ...LEVEL_RULES }),
   // the names a support person needs (org, workgroup, members), sealed under the workgroup key (ADR-096)
   rule(
     'support.info',

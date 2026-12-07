@@ -9,14 +9,18 @@ organization, an agent of the user, another user."""
 from __future__ import annotations
 
 import uuid
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 
 from agent_hub.agents import hosted
 from agent_hub.agents.scope import ORCHESTRATION_WRITES, agent_allowed
+from agent_hub.crypto.encoding import format_time
 from agent_hub.profiles import store as profiles_store
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR, Profile
+from agent_hub.sessions.transitions import apply
 from tests.platform.hub.agents.own import confirm_body, submitted
 from tests.platform.hub.agents.support import agent_row, rows
 from tests.platform.hub.agents.test_orchestrator import (
@@ -263,6 +267,155 @@ def test_the_view_without_a_session_and_for_an_agent_of_the_user(world: World, f
     found = me(scene.user)["orchestrator"]
     assert (found["session"], found["agent"]) == (None, None)
     assert found["task_state"] == "working"
+    assert (found["status"]["phase"], found["status"]["resumable"]) == ("ended", True)
     with world.hub.pool.connection() as connection:
         assert not hosted.is_hosted_session(connection, uuid.UUID(new_id()))
         assert hosted.is_hosted_task(connection, uuid.UUID(scene.task))
+        hosted.locked(connection, uuid.UUID(new_id()))  # another task's profile may change
+
+
+# --- the computed status (ADR-320 section 1a) -------------------------------------------------------------------------
+
+
+def status_of(scene: Scene) -> dict[str, Any]:
+    found: dict[str, Any] = me(scene.user)["orchestrator"]["status"]
+    return found
+
+
+def test_the_status_follows_the_session_through_the_real_transitions(world: World, fleet: Fleet) -> None:
+    """The page's states through the real path: transitions at the hub, `GET /v1/me/orchestrator` answers."""
+    scene = hosted_scene(world, fleet)
+    # the scene's session works and has no agent yet: the page approves it in the background
+    assert status_of(scene)["phase"] == "connecting"
+    agent = orchestrator_of(scene)
+    assert agent is not None
+    running = status_of(scene)
+    assert (running["phase"], running["step"], running["reason"], running["resumable"]) == (
+        "running",
+        None,
+        None,
+        False,
+    )
+    transition(scene, "idle")
+    transition(scene, "suspended")
+    idle = status_of(scene)
+    assert (idle["phase"], idle["reason"], idle["until"], idle["resumable"]) == ("paused", None, None, True)
+    transition(scene, "resuming")
+    resuming = status_of(scene)
+    assert (resuming["phase"], resuming["step"], resuming["resumable"]) == ("starting", "resuming", False)
+    assert resuming["since"] >= idle["since"]
+    transition(scene, "working")
+    transition(scene, "suspended", "credit_exhausted")
+    credit = status_of(scene)
+    assert (credit["phase"], credit["reason"], credit["resumable"]) == ("paused", "credit_exhausted", False)
+    transition(scene, "resuming")
+    transition(scene, "stopping")
+    assert status_of(scene)["phase"] == "stopping"
+    transition(scene, "failed", "agent_exited")
+    ended = status_of(scene)
+    assert (ended["phase"], ended["reason"], ended["resumable"]) == ("ended", "agent_exited", True)
+    assert user_closes(scene)["phase"] == "closed"
+
+
+def user_closes(scene: Scene) -> dict[str, Any]:
+    assert scene.user.browser.post(f"/v1/tasks/{scene.task}/close", json={}).status_code == 200
+    return status_of(scene)
+
+
+def quota_pause(scene: Scene, until: datetime) -> None:
+    now = scene.hub.clock()
+    with scene.hub.pool.connection() as connection, connection.transaction():
+        applied = apply(
+            connection,
+            scene.session,
+            "suspended",
+            "model_quota_exhausted",
+            now,
+            received_at=now,
+            reported_by=scene.device.id,
+            wait=(until, False),
+        )
+    applied.effects.flush()
+
+
+def test_a_quota_pause_names_when_it_ends_and_is_resumable_once_it_ended(world: World, fleet: Fleet) -> None:
+    """2026-12-04: the page said "wird gestartet" for a session paused for model quota; it now says paused, until when,
+    and offers the resume once the time has passed."""
+    scene = hosted_scene(world, fleet)
+    orchestrator_of(scene)
+    transition(scene, "idle")
+    now = world.hub.clock()
+    quota_pause(scene, now + timedelta(hours=1))
+    paused = status_of(scene)
+    assert (paused["phase"], paused["reason"], paused["resumable"]) == ("paused", "model_quota_exhausted", False)
+    assert paused["until"] == format_time(now + timedelta(hours=1))
+    with world.hub.pool.connection() as connection:
+        later = hosted.view(connection, uuid.UUID(scene.user.id), now + timedelta(hours=2))
+    assert later["orchestrator"]["status"]["resumable"] is True
+    # the runner ended the pause (`wait_until` cleared, the reason stays until the next transition): resumable at once,
+    # because an idle session paused for quota stays suspended until its next prompt
+    quota_pause(scene, None)  # type: ignore[arg-type]
+    ended = status_of(scene)
+    assert (ended["resumable"], ended["prompt_waiting"]) == (True, False)
+    # the page's resume prompt waits for the session: never offered a second time
+    wg = scene.draft.default_wg
+    event = scene.draft.event(scene.user, "prompt", scope="wg", scope_id=wg, wg=wg, task=scene.task)
+    sent = scene.user.browser.post(f"/v1/tasks/{scene.task}/prompts", json={"event": event})
+    assert sent.status_code == 200, sent.text
+    waits = status_of(scene)
+    assert (waits["phase"], waits["resumable"], waits["prompt_waiting"]) == ("paused", False, True)
+
+
+def test_an_interrupted_session_waits_for_its_failover(world: World, fleet: Fleet) -> None:
+    """A main session whose device failed is neither running nor starting: the platform continues it (ADR-087)."""
+    scene = hosted_scene(world, fleet)
+    orchestrator_of(scene)
+    assert status_of(scene)["phase"] == "running"
+    execute(world.hub, "UPDATE hub.session SET interrupted_at = %s WHERE id = %s", world.hub.clock(), scene.session)
+    waiting = status_of(scene)
+    assert (waiting["phase"], waiting["reason"], waiting["resumable"]) == ("waiting", "device_failed", False)
+
+
+def test_a_start_names_its_step_and_the_tasks_waiting_reason(world: World, fleet: Fleet) -> None:
+    scene = hosted_scene(world, fleet)
+    execute(world.hub, "UPDATE hub.session SET state = 'vm_assigning' WHERE id = %s", scene.session)
+    execute(
+        world.hub,
+        "UPDATE hub.task SET state = 'scheduling', state_reason = 'capacity_exhausted' WHERE id = %s",
+        scene.task,
+    )
+    queued = status_of(scene)
+    assert (queued["phase"], queued["step"], queued["reason"]) == ("starting", "vm_assigning", "capacity_exhausted")
+    execute(world.hub, "UPDATE hub.task SET state = 'starting', state_reason = NULL WHERE id = %s", scene.task)
+    starting = status_of(scene)
+    assert (starting["phase"], starting["step"], starting["reason"]) == ("starting", "vm_assigning", None)
+
+
+def test_the_status_function_judges_every_phase() -> None:
+    now = datetime(2026, 12, 4, 18, 0, tzinfo=UTC)
+    base = hosted.Facts("working", None, now)
+    assert hosted.status(hosted.Facts("closed", None, now), now).phase == "closed"
+    assert hosted.status(base, now) == hosted.Status("ended", now, resumable=True)
+    # a session without a transition counts from the task's time
+    assert hosted.status(replace(base, session_state="working"), now).since == now
+    paused = replace(base, session_state="suspended", session_reason="budget_exceeded", session_since=now)
+    assert hosted.status(paused, now).resumable is False
+    # `until` belongs to a quota pause only
+    other = replace(paused, session_reason="model_switched", wait_until=now + timedelta(hours=1))
+    assert (hosted.status(other, now).until, hosted.status(other, now).resumable) == (None, True)
+    # a prompt an ended session holds is never delivered by itself: the next prompt starts the new main session
+    assert hosted.status(replace(base, prompt_waiting=True), now).resumable is True
+    ended = replace(base, session_state="failed", session_reason="agent_exited", prompt_waiting=True)
+    assert (hosted.status(ended, now).resumable, hosted.status(ended, now).prompt_waiting) == (True, False)
+    # a failed-over session names the prompt that waits for it
+    moved = replace(base, session_state="working", interrupted=True, prompt_waiting=True)
+    assert (hosted.status(moved, now).phase, hosted.status(moved, now).prompt_waiting) == ("waiting", True)
+    assert hosted.Status("running", now).as_json() == {
+        "phase": "running",
+        "step": None,
+        "since": format_time(now),
+        "reason": None,
+        "until": None,
+        "resumable": False,
+        "prompt_waiting": False,
+    }

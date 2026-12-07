@@ -148,6 +148,95 @@ def test_a_working_session_whose_vm_went_away_repeats_its_instruction(desk: Desk
     assert desk.session(attempt["id"])["triggered_by"] == desk.scene.writer.id
 
 
+@pytest.mark.parametrize(
+    ("cut", "then", "cause"),
+    [
+        ("device_restart", ("resuming",), "sandbox_failed"),  # 2026-12-04: the resume on the stopped VM failed
+        ("device_restart", (), "agent_exited"),  # the guest reported the agent the stop ended
+        ("vm_lost", ("resuming",), "guest_unreachable"),
+    ],
+)
+def test_a_turn_the_platform_cut_off_is_repeated_when_the_session_fails_later(
+    desk: Desk, cut: str, then: tuple[str, ...], cause: str
+) -> None:
+    """The runner found the VM of a working session stopped (or gone) and paused the session (`working` -> `idle` ->
+    `suspended` with the reason `cut`); it failed only afterwards, not `working` any more. Its instruction was never
+    answered: the attempt delivers it again, as for a session that failed while it worked."""
+    task, first = desk.started()
+    desk.walk(first, "vm_assigning", "prompt_delivering", "working")
+    desk.transition(first, "idle", cut)
+    desk.transition(first, "suspended", cut)
+    desk.walk(first, *then)
+    with desk.hub.pool.connection() as connection:
+        assert recovery.cut_by_platform(connection, UUID(first)) is not None
+    desk.transition(first, "failed", cause)
+    _lost, attempt = mains(desk, task)
+    assert (attempt["recovery_of"], attempt["recovery_cause"], attempt["failover_of"]) == (first, cause, first)
+    ids = prompt_ids(desk, task)
+    assert pending(desk, task, attempt["id"]) == ids
+    assert desk.rows("SELECT redeliver_event_id::text FROM hub.session WHERE id = %s", first) == [(ids[0],)]
+
+
+def test_a_turn_that_runs_again_after_the_cut_is_not_cut(desk: Desk) -> None:
+    """After a cut the session was resumed and works on a newer turn: the newest `working` has no transition after it
+    yet, so the turn that runs is not the cut one."""
+    _task, first = desk.started()
+    desk.walk(first, "vm_assigning", "prompt_delivering", "working")
+    desk.transition(first, "idle", "device_restart")
+    desk.transition(first, "suspended", "device_restart")
+    with desk.hub.pool.connection() as connection:
+        assert recovery.cut_by_platform(connection, UUID(first)) is not None
+    desk.walk(first, "resuming", "working")
+    with desk.hub.pool.connection() as connection:
+        assert recovery.cut_by_platform(connection, UUID(first)) is None
+
+
+def test_a_prompt_after_the_cut_replaces_the_cut_instruction(desk: Desk) -> None:
+    """The person wrote again after the platform cut the turn off; the resume for that prompt failed. A successful
+    resume would have handed over only the new prompt, so the attempt takes only that one - the cut instruction is not
+    repeated (it may have been replaced, "forget that, do Y")."""
+    task, first = desk.started()
+    desk.walk(first, "vm_assigning", "prompt_delivering", "working")
+    desk.transition(first, "idle", "device_restart")
+    desk.transition(first, "suspended", "device_restart")
+    desk.hub.clock.advance(1)
+    follow = desk.prompt_event(desk.scene.writer, task)
+    assert desk.prompt(desk.scene.writer, task, follow).json()["session_id"] == first
+    desk.transition(first, "resuming")
+    desk.transition(first, "failed", "sandbox_failed")
+    _lost, attempt = mains(desk, task)
+    assert (attempt["recovery_of"], attempt["failover_of"]) == (first, None)
+    assert pending(desk, task, attempt["id"]) == prompt_ids(desk, task)[1:]
+    assert desk.rows("SELECT redeliver_event_id FROM hub.session WHERE id = %s", first) == [(None,)]
+
+
+@pytest.mark.parametrize("case", ["ended", "resumed", "interrupted"])
+def test_a_turn_that_ended_is_not_repeated_after_a_pause_of_the_platform(desk: Desk, case: str) -> None:
+    """Not repeated: the turn had ended before the pause (`idle` without a reason), the session worked again after its
+    resume and that turn ended, or a user interrupted the cut turn (only the platform's cut counts, the user's
+    interrupt wins). Nothing waits: no attempt."""
+    task, first = desk.started()
+    desk.walk(first, "vm_assigning", "prompt_delivering", "working")
+    if case == "ended":
+        desk.transition(first, "idle")
+        desk.transition(first, "suspended", "device_restart")
+    elif case == "resumed":
+        desk.transition(first, "idle", "device_restart")
+        desk.walk(first, "suspended", "resuming", "working", "idle", "suspended")
+    else:
+        desk.hub.clock.advance(1)
+        response = desk.scene.writer.browser.post(f"/v1/sessions/{first}/control", json={"action": "interrupt"})
+        assert response.status_code == 200, response.text
+        desk.transition(first, "idle", "device_restart")
+        desk.transition(first, "suspended", "device_restart")
+    with desk.hub.pool.connection() as connection:
+        assert (recovery.cut_by_platform(connection, UUID(first)) is not None) is (case == "interrupted")
+    before = len(mains(desk, task))
+    desk.transition(first, "failed", "agent_exited")
+    assert len(mains(desk, task)) == before
+    assert audit_rows(desk, "session.recovered") == []
+
+
 def online(desk: Desk) -> None:
     """Both devices report again (their heartbeats after a jump of the clock)."""
     desk.online(desk.scene.device)
@@ -268,13 +357,10 @@ def test_a_model_sign_in_the_platform_could_not_use(desk: Desk) -> None:
     assert mains(desk, other)[-1]["recovery_cause"] == "model_access_unavailable"
 
 
-@pytest.mark.parametrize(
-    "case", ["stopped_by_user", "stopping", "closed", "child", "older", "interrupted", "nothing", "local"]
-)
+@pytest.mark.parametrize("case", ["stopped_by_user", "stopping", "closed", "child", "older", "interrupted", "nothing"])
 def test_what_is_not_started_again(desk: Desk, case: str) -> None:
     """A user's stop, a session that was ending, a closed task, a child session, a main session a follow-up replaced,
-    a turn a user interrupted with nothing waiting, an idle session with nothing waiting, and a local session on its
-    starter's Mac."""
+    a turn a user interrupted with nothing waiting, and an idle session with nothing waiting."""
     task, first = desk.started()
     session = first
     if case == "stopping":
@@ -306,10 +392,8 @@ def test_what_is_not_started_again(desk: Desk, case: str) -> None:
         desk.hub.clock.advance(1)
         response = desk.scene.writer.browser.post(f"/v1/sessions/{first}/control", json={"action": "interrupt"})
         assert response.status_code == 200, response.text
-    elif case == "nothing":
-        desk.walk(first, "vm_assigning", "prompt_delivering", "working", "idle")
     else:
-        desk.execute("UPDATE hub.session SET local_session = true WHERE id = %s", first)
+        desk.walk(first, "vm_assigning", "prompt_delivering", "working", "idle")
     before = len(mains(desk, task))
     desk.transition(session, "failed", "agent_exited")
     assert len(mains(desk, task)) == before

@@ -13,9 +13,13 @@ from types import SimpleNamespace
 import pytest
 
 from agent_platform import claude, credentials, rules
+from agent_platform.account import Account
 from agent_platform.errors import PlatformError
+from agent_platform.resign import REPAIR, Resigner
+from agent_platform.state import Home
 from agent_runner.crypto.credential import open_credential
 from agent_runner.crypto.encoding import parse_json
+from agent_runner.crypto.ids import uuid7
 
 from .conftest import Tool
 from .hubfake import HubFake, User
@@ -79,6 +83,23 @@ def test_sync_follows_the_stored_rules(tool: Tool, hub: HubFake, account: User) 
     seal(hub, account, rules.KIND, {"text": TEXT}, key=b"k" * 32)
     shown = tool.run("rules", "show")[1]
     assert (shown["status"], shown["code"], shown["version"]) == ("unverifiable", "record_unreadable", 1)
+
+
+def test_rules_another_author_wrote_name_the_code_and_the_repair_only_when_it_repairs(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-082 section 9.14: rules whose newest version another author wrote are `author_not_writer`, with
+    `credentials rotate --force` as `next` only for an author the re-sign repairs (a replaced agent of the user)."""
+    seal(hub, account, rules.KIND, {"text": TEXT}, author=str(uuid7()))
+    shown = tool.run("rules", "show")[1]
+    assert (shown["status"], shown["code"], shown["text"]) == ("unverifiable", "author_not_writer", None)
+    assert "next" not in shown  # a foreign author: nothing repairs it
+    monkeypatch.setattr(Resigner, "key", lambda _self, _author, _ts: account.identity.sig_public())
+    opened = Account.open(Home.from_env(tool.env))
+    try:
+        assert rules.stored(opened)["next"] == REPAIR
+    finally:
+        opened.close()
 
 
 def test_the_file_write_leaves_no_temporary_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

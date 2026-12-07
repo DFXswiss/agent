@@ -22,7 +22,7 @@
   "close": "Close",
   "primary": "for the automatic login",
   "unnamed": "Mailbox without a name",
-  "unverifiable": "This mailbox cannot be opened: {reason}",
+  "unverifiable": "Not verifiable – this mailbox cannot be opened and is never used: {reason}.",
   "released": "Released to these workgroups:",
   "released.none": "Released to no workgroup.",
   "edit": "Change",

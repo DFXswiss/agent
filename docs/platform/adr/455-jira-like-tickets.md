@@ -153,7 +153,7 @@ Agent tool: `label list --org`, `label create --org --name [--color]`, `label ed
 ### 4. Links between tasks
 
 A link is plaintext metadata – two task IDs and a code – so it is a **hub table**, which shows it on both tasks without
-a scan. Migration `0075_task_links` creates `hub.task_link (id uuid, org_id, from_task_id, to_task_id, kind, created_by,
+a scan. Migration `0080_task_links` creates `hub.task_link (id uuid, org_id, from_task_id, to_task_id, kind, created_by,
 created_at)` with `kind` one of `relates`, `blocks`, `duplicates`, one unique index on the unordered pair and the kind
 (`task_link_pair`, so a pair holds each kind once in either direction), indexes on `from_task_id` and `to_task_id`
 (`task_link_from`, `task_link_to`) and a check

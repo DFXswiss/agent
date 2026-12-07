@@ -307,6 +307,10 @@ describe('MailboxesSection', () => {
     expect(within(primary).queryByTestId('mbcard.purpose')).toBeNull();
     const broken = screen.getByTestId(`mbcard.${B}`);
     expect(within(broken).getByTestId('mbcard.unverifiable')).toHaveAttribute('data-code', 'params_invalid');
+    // "not verifiable", never used, with the error catalog's text of its code (ADR-082 section 9.14)
+    expect(within(broken).getByTestId('mbcard.unverifiable')).toHaveTextContent(
+      'Not verifiable – this mailbox cannot be opened and is never used:',
+    );
     expect(within(broken).queryByTestId('mbcard.edit')).toBeNull();
     expect(within(broken).queryByTestId('mbcard.check')).toBeNull();
     expect(within(broken).getByTestId('mbcard.remove')).toBeVisible();

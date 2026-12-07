@@ -73,7 +73,7 @@ PROFILE_MARGIN_S = profiler.GRACE_SECONDS + 30.0
 sending up to 64 MiB compressed."""
 BASE_URL = "http://agent-guest"
 HEALTH_STATES = frozenset({"unassigned", "assigned", "broken"})
-CONTROL_ACTIONS = frozenset({"interrupt", "stop", "suspend"})
+CONTROL_ACTIONS = frozenset({"interrupt", "stop", "suspend", "end_turn"})
 _SEGMENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
 
 
@@ -215,7 +215,8 @@ class GuestClient:
             raise GuestRefused(operation, response.status_code, None)
         detail = body.get("detail")
         pointers = detail.get("pointers") if isinstance(detail, dict) else None
-        raise GuestRefused(operation, response.status_code, body.get("error"), pointers)
+        cause = detail.get("cause") if isinstance(detail, dict) else None
+        raise GuestRefused(operation, response.status_code, body.get("error"), pointers, cause)
 
     async def _request(self, operation: str, method: str, path: str, **kwargs: Any) -> httpx.Response:
         try:

@@ -43,6 +43,9 @@ export const OTHER_KINDS: readonly string[] = [
   'org.profile',
   'platform.read',
   'prompt',
+  // the rules of the organization and of a workgroup (ADR-478 section 2): one per change, never in masses
+  'rules.org',
+  'rules.workgroup',
   // a session's failure: one per failure, never in masses
   'session.error',
   // a text message of the starter of a local session (ADR-308): one per message, like a prompt

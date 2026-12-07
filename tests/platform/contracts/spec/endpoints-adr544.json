@@ -1,0 +1,29 @@
+{
+  "description": "Endpoints added by ADR-544: the two ends of the tunnel of the person's terminal on a session's pane, one SSH connection (03-api.md sections 4.10 and 6.1).",
+  "rights": [
+    "task:read",
+    "device_addressed"
+  ],
+  "auth": [
+    "browser",
+    "device"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/sessions/{session}/terminal/{request}",
+      "rights": [
+        "task:read"
+      ],
+      "section": "4.10"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/terminal/{request}",
+      "rights": [
+        "device_addressed"
+      ],
+      "section": "6.1"
+    }
+  ]
+}
