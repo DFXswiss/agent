@@ -35,10 +35,10 @@ organization the team's skills, the same for everybody, pinned and visible.
      an older setting, and without it would start the organization's sessions without the skills. The runner keeps
      the newest verified event per target as received with the author's verified signing key
      (`runner.skill_settings`, filled by the inbox consumer `skills.settings`, which also takes the events this device
-     cannot open, `Consumer.unopened`; migration `0066_skill_settings`) and opens it only into memory. A stored event
+     cannot open, `Consumer.unopened`; migration `0072_skill_settings`) and opens it only into memory. A stored event
      that does not open on this device or a body outside the contract fails (`settings_unreadable`): it may have
      named a source; a body that opens to no object at all reaches the consumer through `unopened` as well, instead
-     of being refused by the inbox. Runner migration `0066_skill_settings` pulls the organization scopes once more
+     of being refused by the inbox. Runner migration `0072_skill_settings` pulls the organization scopes once more
      from their start, so a runner that comes after the hub keeps the settings an older runner skipped. A start
      counts "no stored setting" as "no source" only once no `settings.skills` of the organization is left for its
      daemon: the org scope was pulled to the end (`Inbox.drained`), or the hub holds no such event after the device's
@@ -101,9 +101,9 @@ organization the team's skills, the same for everybody, pinned and visible.
      the hub's watchdog would end it `stalled` (600 s in `vm_ready`, `agent_hub.failover.watchdog`).
 4. **Delivery.** The request amender `skills.org` (`agent_runner/skills/session_request.py`, `on_resume`) runs at
    every start of every session - main session, subagent, a session started again or moved, and a session resumed on
-   its own VM. A local session (ADR-308, the person's own `claude` on the computer) starts on no device, so no amender
-   reaches it: `agent-platform local start` refuses where a setting applies (`local_unavailable`, reason
-   `org_skills`; `orgskills.used_by`), also an invalid or unreadable one, so it never runs without the skills. A guest with the change **`ADR-433-skills`** (`src/agent_guest/contract_changes/`, ADR-491; the runner's gate
+   its own VM. Every session of the platform starts on a device since the local session is gone (ADR-484, E-51), so
+   no session runs without the amender. A guest with the change **`ADR-433-skills`**
+   (`src/agent_guest/contract_changes/`, ADR-491; the runner's gate
    `Change("ADR-433-skills")`) takes the set as `harness.skills` of `POST /v1/sessions`
    (`contracts/guest/sessions-create.request.json`), checks it once more (unique names and paths, canonical content,
    sizes, protected names) and installs it at `$CLAUDE_CONFIG_DIR/skills/<name>/` of the session (`agent_guest/
@@ -156,7 +156,7 @@ organization the team's skills, the same for everybody, pinned and visible.
    workgroup VM to follow the newest golden, ADR-093, after which a person retries the task: a manual step of the
    roll-out, named in the error's next step and in the consequences below); the task's attention record is `blocked/
    skills_unavailable`, and the hub notifies every admin of the organization (`skills.failed`, `ref` =
-   `skills:<setting>:<error>`, once while unread; hub migration `0075_skill_sets`). A session never starts silently
+   `skills:<setting>:<error>`, once while unread; hub migration `0082_skill_sets`). A session never starts silently
    without the skills, and an older kept set is never used instead of the pinned commit.
 6. **Settings and tool.** The web settings section "Organization skills" (admins write, members read) shows the
    organization's source, the workgroup overrides, the source each workgroup uses and the newest starts with their
@@ -192,9 +192,9 @@ Reused:
 Added: the event kind `settings.skills`, `contracts/skills/manifest.json`, the guest field `harness.skills` and
 `src/agent_guest/skills.py` and the harness block of `src/agent_guest/harness.py` (guest change
 `ADR-433-skills`), the runner area `src/agent_runner/skills/` and migration
-`0066_skill_settings`, the session failure and attention reason `skills_unavailable`, the outbox audit action
+`0072_skill_settings`, the session failure and attention reason `skills_unavailable`, the outbox audit action
 `session.skills`, the notification kind `skills.failed` (`src/agent_hub/notifications/skills.py`, `outbox.py`, hub
-migration `0075_skill_sets`), `src/agent_platform/orgskills.py`, `web/src/core/org-skills/skills.ts` and
+migration `0082_skill_sets`), `src/agent_platform/orgskills.py`, `web/src/core/org-skills/skills.ts` and
 `web/src/ui/settings/sections/org-skills/index.tsx`, the `RULES.md` section, [E-54](../KONZEPT.md#e-54).
 
 **Not used, with their different job:** `github.checkout` (`src/agent_runner/github/archives.py`) reads a whole
@@ -224,7 +224,7 @@ end within its own deadline with a failure reason, so the skills load has its ow
   admins are notified, the owner sees `skills_unavailable` with `github_not_connected`.
 - Roll-out: hub first (failure reason, audit action, notification kind, the device pull of `settings.skills` of
   every epoch), then runners, then the goldens; a device whose runner follows later replays its organization scopes
-  once (migration `0066_skill_settings`), so no setting saved meanwhile is lost.
+  once (migration `0072_skill_settings`), so no setting saved meanwhile is lost.
 - After a rotation of the organization's key, a newly assigned device fails the organization's starts
   (`settings_unreadable`) until an admin saves the skill source again; the admins are notified by the first failure.
   The device pull's rule that a device gets no event of an epoch before its first held one (05-runner.md section

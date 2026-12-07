@@ -55,6 +55,9 @@ export interface TaskRow {
    * merged; absent otherwise and from an older hub.
    */
   readonly no_pr_at?: string;
+  /** The step a person may take while the task waits for a place to run (contracts/changes/ATTENTION-STATE.md):
+   *  assign a device, or let the platform choose; absent for every other task. */
+  readonly waiting_action?: 'assign' | 'automatic';
 }
 
 /** The fields of `session_row` the client uses (the row is kept as received). */
@@ -81,8 +84,10 @@ export interface SessionRow {
   readonly agent_path?: string | null;
   /** The GitHub identity the session acts with (ADR-078); absent from an older hub. */
   readonly github_identity?: string | null;
-  /** A local session on its starter's own Mac (ADR-308): the starter types text into it; absent: false. */
-  readonly local_session?: boolean;
+  /** The model, its access and the version of Claude Code (the header of the tab "Claude Code"); absent from an older hub. */
+  readonly model_id?: string | null;
+  readonly model_access?: string | null;
+  readonly agent_version?: string | null;
 }
 
 /** `session_transition`: `at` is the device clock, `received_at` the hub clock. */

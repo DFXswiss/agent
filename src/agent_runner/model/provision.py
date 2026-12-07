@@ -124,10 +124,16 @@ FURTHER_FIELDS = frozenset({"name", "note", "use"})
 not used for the owner's own sessions (a hub cannot make a measure-only subscription serve them)."""
 
 
+def further(credential_kind: str, body: Mapping[str, Any]) -> bool:
+    """The body of the owner's `claude_subscription` is that of a further subscription (`FURTHER_FIELDS`): measured
+    only or shared with organizations, never the owner's own access."""
+    return credential_kind == "claude_subscription" and bool(FURTHER_FIELDS & set(body))
+
+
 def owner_secret(credential_kind: str, body: Mapping[str, Any]) -> str | None:
     """The secret of a decrypted owner credential, or None when the body does not carry a usable one (or is the body
     of a further subscription)."""
-    if credential_kind == "claude_subscription" and FURTHER_FIELDS & set(body):
+    if further(credential_kind, body):
         return None
     value = body.get(SECRET_FIELDS[credential_kind])
     return value if isinstance(value, str) and _TOKEN_RE.fullmatch(value) else None

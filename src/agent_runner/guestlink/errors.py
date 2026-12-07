@@ -16,6 +16,10 @@ Callers decide what a failure means: three `GuestUnreachable` health probes in a
 `GuestRefused.pointers`: the JSON pointers of the guest's `detail.pointers` (a `400 request_invalid` names the fields
 of the request that failed its schema, `agent_guest.routing`). They name fields of the runner's own request, never a
 value; only pointers of `POINTER_RE` are kept, at most `POINTERS_MAX`, so they may be logged and shown.
+
+`GuestRefused.cause`: the guest's `detail.cause`, a code that names why it failed (a context export that answers
+`unavailable` names the error behind it, for example `enospc` or `file_changed`); None from an older guest or
+when it is not a code of the form of an error code, so it may be logged as it is.
 """
 
 from __future__ import annotations
@@ -62,10 +66,13 @@ class GuestUnauthorized(GuestError):
 class GuestRefused(GuestError):
     """An HTTP error answer; `error` is the guest's error code, `unknown` when the body had none."""
 
-    def __init__(self, operation: str, status: int, error: object, pointers: object = None) -> None:
+    def __init__(
+        self, operation: str, status: int, error: object, pointers: object = None, cause: object = None
+    ) -> None:
         super().__init__("guest_refused", operation, status=status)
         self.error = error if isinstance(error, str) and _ERROR_RE.fullmatch(error) else "unknown"
         self.pointers = checked_pointers(pointers)
+        self.cause = cause if isinstance(cause, str) and _ERROR_RE.fullmatch(cause) else None
 
 
 class GuestProtocolError(GuestError):

@@ -43,6 +43,7 @@ export const DEVICE_ASSIGNED_WG = 'device_assigned_wg';
 export const DEVICE_ASSIGNED_WG_SESSION = 'device_assigned_wg_session';
 export const LOCAL_SESSION_STARTER = 'local_session_starter';
 export const WG_RELEASE = 'wg_release';
+export const DEVICE_CI_RUN = 'device_ci_run';
 export const RIGHTS: Readonly<Record<string, string>> = {
   [ORG_ADMIN]: 'author is an admin of the org',
   [ORG_MEMBER]: 'author is a member of the org',
@@ -53,6 +54,9 @@ export const RIGHTS: Readonly<Record<string, string>> = {
   [LOCAL_SESSION_STARTER]:
     "author (an agent: its user) has write access to the workgroup and started the header's local session",
   [WG_RELEASE]: 'author is an admin of the org or has write access to the workgroup, which is not archived',
+  [DEVICE_CI_RUN]:
+    "author device is assigned to the workgroup; at the hub also: the header's session belongs to its task and runs" +
+    ' on the author device or registered a pull-request link, and no event of another device or task names the run',
 };
 export const NOTIFY_ALLOWED: readonly string[] = ['whiteboard.entry'];
 /** What a support person writes with a `write` release (ADR-096 section 4): prompts into existing tasks and the
@@ -95,6 +99,7 @@ const ORG_ENTRY = { wg: 'empty', task: 'empty', ref: 'entry' };
 const WG_ENTRY = { wg: 'scope_id', ref: 'entry' };
 const WG_TASK = { wg: 'scope_id', task: 'set', session: 'empty', ref: 'empty' };
 const SESSION = { wg: 'scope_id', task: 'set', session: 'set' };
+const LEVEL_RULES = { task: 'empty', session: 'empty', ref: 'empty' };
 const ORG_LEVEL = 'org level';
 const WG_LEVEL = 'wg level: task empty; task level: task set';
 
@@ -121,6 +126,9 @@ export const KIND_RULES: readonly KindRule[] = [
     { wg: 'empty', task: 'empty', ref: 'set' },
     "ref = the organization ID (its skill source) or a workgroup ID (that workgroup's override), ADR-433",
   ),
+  // the rules of the organization and of the workgroup for every new session there (ADR-478 section 2)
+  rule('rules.org', 'org', [USER], ORG_ADMIN, { wg: 'empty', ...LEVEL_RULES }),
+  rule('rules.workgroup', 'wg', [USER], WG_WRITE, { wg: 'scope_id', ...LEVEL_RULES }),
   // the names a support person needs (org, workgroup, members), sealed under the workgroup key (ADR-096)
   rule(
     'support.info',
@@ -160,6 +168,16 @@ export const KIND_RULES: readonly KindRule[] = [
   rule('browser.action', 'wg', [DEVICE], DEVICE_ASSIGNED_WG_SESSION, SESSION),
   rule('browser.state', 'wg', [DEVICE], DEVICE_ASSIGNED_WG_SESSION, SESSION),
   rule('mac.state', 'wg', [DEVICE], DEVICE_ASSIGNED_WG_SESSION, SESSION),
+  // one check of a pull request head on the platform's own CI (ADR-691): `ref` is the run; the binding of a run to its
+  // device and task is the hub's (readers check the device's assignment only)
+  rule(
+    'ci.check',
+    'wg',
+    [DEVICE],
+    DEVICE_CI_RUN,
+    { ...SESSION, ref: 'set' },
+    'only for a run this device wrote first, under the same task (hub)',
+  ),
 ];
 const BY_KEY = new Map(KIND_RULES.flatMap((r) => r.authors.map((author) => [`${r.kind} ${r.scope} ${author}`, r])));
 
@@ -239,7 +257,7 @@ export function hasRight(kind: KindRule, state: OrgState, header: F.Fields, supp
     case LOCAL_SESSION_STARTER:
       // readers: the write right; that the author started the session is the hub's binding (E7, `sessionStarter`)
       return state.canWriteWg(author, scopeId);
-    default: // device_assigned_wg, device_assigned_wg_session
+    default: // device_assigned_wg, device_assigned_wg_session, device_ci_run (its run binding is the hub's)
       return state.assigned(author, scopeId) && state.writable(scopeId);
   }
 }

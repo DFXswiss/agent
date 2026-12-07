@@ -1,0 +1,222 @@
+"""U-HUB-attention (what the clients show of a record, contracts/changes/ATTENTION-STATE.md): the hub derives the state
+word, the kind of its "since" line, the overview, the situation, the next step and the person a record waits for on
+every read - in the attention list, the task read, the main agents, the task list rows and the `attention` frame - and
+the clients compute none of it. The shared fixture `contracts/fixtures/api/orgs-attention.response/valid/agent-states.
+json` names every state word with written-out values: this suite proves the hub produces exactly them, the web client's
+suite (`web/tests/ui/agent-states.test.tsx`) renders them and the tool's (`tests/platform/tool/test_attention.py`)
+prints them."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from agent_hub.attention import store
+from agent_hub.attention.derive import (
+    AGENT_STATES,
+    CATEGORIES,
+    SINCE_KINDS,
+    agent_state,
+    next_action,
+    waiting_action,
+    waits_for,
+)
+from agent_hub.crypto.encoding import parse_time
+from agent_hub.sessions.effects import Effects
+from agent_hub.stream.publish import MemoryPublisher
+from tests.platform.hub.attention.support import Situation, attention_frames
+
+SHARED = Path(__file__).resolve().parents[4] / "contracts/fixtures/api/orgs-attention.response/valid/agent-states.json"
+OWNER = UUID("0190f000-0000-7000-8000-0000000000a1")
+PERSON = UUID("0190f000-0000-7000-8000-0000000000a2")
+TIMES = ("since", "updated_at", "wait_until")
+IDS = ("task_id", "ref_id")
+
+
+def _raw(attention: dict[str, Any], owner: str, pinned: bool) -> tuple[Any, ...]:
+    """The stored columns of a fixture's record in the order of `store.ROW_COLUMNS`."""
+
+    def column(name: str) -> Any:
+        value = attention.get(name)
+        if value is None:
+            return None
+        if name in TIMES:
+            return parse_time(value)
+        return UUID(value) if name in IDS else value
+
+    return (*(column(name) for name in store.ROW_FIELDS), UUID(owner), pinned)
+
+
+def test_the_hub_produces_every_value_of_the_shared_fixture() -> None:
+    items = json.loads(SHARED.read_text())["items"]
+    assert {item["attention"]["agent_state"] for item in items} == set(SINCE_KINDS)
+    for item in items:
+        task, attention = item["task"], item["attention"]
+        pinned = "placement" in task
+        assert store.attention_json(_raw(attention, task["owner_id"], pinned)) == attention, task["task_id"]
+        assert waiting_action(task["state"], task["state_reason"], pinned) == task.get("waiting_action")
+
+
+BY_RECORD = {
+    "needs_decision/question": "question",
+    "needs_decision/approval": "question",
+    "needs_decision/connection_missing": "question",
+    "needs_decision/credit_empty": "question",
+    "needs_decision/device_missing": "question",
+    "needs_decision/quota_choice": "question",
+    "needs_decision/assigned": "assigned",
+    "needs_decision/merge": "merge",
+    "blocked/session_failed": "failed",
+    "blocked/guest_error": "failed",
+    "blocked/device_unreachable": "failed",
+    "blocked/model_access_missing": "failed",
+    "blocked/no_capacity": "failed",
+    "blocked/operation_refused": "failed",
+    "blocked/device_failed": "failed",
+    "blocked/limit_reached": "failed",
+    "blocked/vm_set_aside": "failed",
+    "blocked/quota_wait": "paused",
+    "blocked/skills_unavailable": "failed",
+    "working/queued": "starting",
+    "working/starting": "starting",
+    "working/working": "working",
+    "working/operation": "working",
+    "working/subagents": "working",
+    "working/github_wait": "working",
+    "done/idle": "result",
+    "done/closed": "closed",
+    "done/unstarted": "none",
+}
+"""The state word of every record of `contracts/enums/attention.json` (the web client's table before the move)."""
+
+
+def test_every_record_has_one_state_word_with_its_since_line() -> None:
+    every = [f"{category}/{reason}" for category, (_order, reasons) in CATEGORIES.items() for reason in reasons]
+    assert sorted(every) == sorted(BY_RECORD)
+    for key, expected in BY_RECORD.items():
+        category, reason = key.split("/")
+        assert agent_state(category, reason) == expected, key
+        assert expected in SINCE_KINDS
+    assert set(AGENT_STATES) == set(CATEGORIES)
+    # a record stored before ADR-081's move of the quota wait (2026-12-01) is paused as well
+    assert agent_state("working", "quota_wait") == "paused"
+    # a reason a later release adds takes its category's word; a category this release does not know is none
+    assert agent_state("needs_decision", "later") == "question"
+    assert agent_state("blocked", "later") == "failed"
+    assert agent_state("later", "x") == "none"
+
+
+@pytest.mark.parametrize(
+    ("category", "reason", "pinned", "expected"),
+    [
+        ("needs_decision", "question", False, "answer"),
+        ("needs_decision", "approval", False, "approve"),
+        ("needs_decision", "connection_missing", False, "connect"),
+        ("needs_decision", "device_missing", False, "assign"),
+        ("needs_decision", "credit_empty", False, "continue"),
+        ("needs_decision", "quota_choice", False, "consent"),
+        ("needs_decision", "assigned", False, None),
+        ("needs_decision", "later", False, None),
+        ("blocked", "model_access_missing", False, "model"),
+        ("blocked", "session_failed", True, "retry"),
+        ("blocked", "guest_error", False, "retry"),
+        ("blocked", "device_unreachable", False, "retry"),
+        ("blocked", "no_capacity", False, "retry"),
+        ("blocked", "vm_set_aside", False, "retry"),
+        ("blocked", "operation_refused", False, None),
+        # the admins must fix the organization's skill source first; a retry alone fails the same way (ADR-433)
+        ("blocked", "skills_unavailable", False, None),
+        # it continues by itself: nothing to do
+        ("blocked", "quota_wait", False, None),
+        # only a task pinned to the failed device waits for it; an unpinned one moves by itself (ADR-087 section 3)
+        ("blocked", "device_failed", True, "automatic"),
+        ("blocked", "device_failed", False, None),
+        ("working", "working", True, None),
+        ("done", "idle", False, None),
+    ],
+)
+def test_the_next_step_of_a_record(category: str, reason: str, pinned: bool, expected: str | None) -> None:
+    assert next_action(category, reason, pinned) == expected
+
+
+@pytest.mark.parametrize(
+    ("state", "reason", "pinned", "expected"),
+    [
+        ("scheduling", "no_device", False, "assign"),
+        ("scheduling", "placement_full", True, "automatic"),
+        ("scheduling", "placement_offline", True, "automatic"),
+        ("scheduling", "device_failed", True, "automatic"),
+        ("scheduling", "device_failed", False, None),
+        ("scheduling", "capacity_exhausted", False, None),
+        ("scheduling", None, False, None),
+        ("working", "no_device", False, None),
+    ],
+)
+def test_the_step_of_a_task_that_waits_for_a_place(state: str, reason: str | None, pinned: bool, expected: str) -> None:
+    assert waiting_action(state, reason, pinned) == expected
+
+
+def test_a_record_waits_for_the_owner_or_the_assigned_person() -> None:
+    assert waits_for(OWNER, "question", None) == OWNER
+    assert waits_for(OWNER, "assigned", PERSON) == PERSON
+    assert waits_for(OWNER, "assigned", None) is None
+
+
+def _tasks(situation: Situation, **params: str) -> list[dict[str, Any]]:
+    response = situation.scene.writer.browser.get(f"/v1/workgroups/{situation.desk.wg}/tasks", params=params)
+    assert response.status_code == 200, response.text
+    return list(response.json()["tasks"])
+
+
+def test_every_row_of_a_task_list_carries_its_record(situation: Situation) -> None:
+    """The task list rows carry the hub's record, in every order of the list (the web client's rows never guess the
+    state from the list's filter); a task without a record yet carries null, a task waiting for a device its step."""
+    scene, wg = situation.scene, situation.desk.wg
+    asked = situation.insert_task(wg, scene.writer.id, state="idle")
+    situation.insert_record(asked, wg, scene.writer.id, ("needs_decision", "question"), situation.hub.clock())
+    bare = situation.insert_task(wg, scene.writer.id, state="scheduling")
+    situation.desk.execute("UPDATE hub.task SET state_reason = 'no_device' WHERE id = %s", bare)
+    for order in ("activity", "urgency", "tokens"):
+        rows = {row["task_id"]: row for row in _tasks(situation, order=order)}
+        assert rows[asked]["attention"]["agent_state"] == "question"
+        assert rows[asked]["attention"]["next_action"] == "answer"
+        assert rows[asked]["attention"]["waits_for"] == scene.writer.id
+        assert "waiting_action" not in rows[asked]
+        assert rows[bare]["attention"] is None
+        assert rows[bare]["waiting_action"] == "assign"
+    listed = situation.scene.writer.browser.get(
+        f"/v1/orgs/{situation.desk.org}/attention", params={"category": "needs_decision"}
+    )
+    assert listed.json()["items"][0]["attention"]["situation"] == "answer"
+    task = situation.scene.writer.browser.get(f"/v1/tasks/{asked}").json()
+    assert task["attention"]["overview"] == "waiting"
+
+
+def test_a_choice_of_device_sends_the_record_again(situation: Situation, published: MemoryPublisher) -> None:
+    """The next step of `blocked/device_failed` depends on the task's choice: a change of it sends the record again
+    with a later `updated_at`; a task without a record sends nothing."""
+    scene, wg = situation.scene, situation.desk.wg
+    task = situation.insert_task(wg, scene.writer.id, state="idle")
+    situation.insert_record(task, wg, scene.writer.id, ("blocked", "device_failed"), situation.hub.clock())
+    browser = scene.writer.browser
+    situation.hub.clock.advance(1)
+    response = browser.put(f"/v1/tasks/{task}/placement", json={"device_id": scene.device.id, "vm_id": None})
+    assert response.status_code == 200, response.text
+    pinned = attention_frames(published)[-1][1]
+    assert (pinned["task_id"], pinned["next_action"]) == (task, "automatic")
+    situation.hub.clock.advance(1)
+    released = browser.put(f"/v1/tasks/{task}/placement", json={"device_id": None, "vm_id": None})
+    assert released.status_code == 200, released.text
+    free = attention_frames(published)[-1][1]
+    assert free["next_action"] is None
+    assert parse_time(free["updated_at"]) > parse_time(pinned["updated_at"])
+    sent = len(attention_frames(published))
+    effects = Effects()
+    with situation.hub.pool.connection() as connection, connection.transaction():
+        store.announce(connection, situation.insert_task(wg, scene.writer.id), situation.hub.clock(), effects)
+    assert effects.frames == []
+    assert len(attention_frames(published)) == sent

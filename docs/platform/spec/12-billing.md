@@ -167,7 +167,7 @@ sessions on own access there are never touched.
 
 ## 9. Web
 - Header item: balance (`$12.34`), red with "Credit used up" when exhausted; hidden when billing is inactive.
-- Settings section "Credit and usage" (USD only) (org): balance, exhausted notice ("Paid resources are paused until the operator
+- Settings section "Credit and usage" (USD only) (org): balance, exhausted notice ("Paid resources are paused until DFX
   adds credit. Own devices with own model access keep working."), price list in force (per Mtok after factor, per VM
   hour), history of credits (the newest 100, with a note when older entries exist), consumption per day and per workgroup. No top-up control.
   For an admin also the market prices of the USD equivalent (ADR-477 §7, `GET /v1/orgs/{org}/market-prices`): every
@@ -178,9 +178,10 @@ sessions on own access there are never touched.
   section 1, newest first, read page by page with "Load more"); a provider-key share without a session is visible in
   the organization's consumption only.
 - Settings section "Model access" (user): "Use DFX access when my own subscription is used up" (default off) and
-  "… when the operator's subscriptions are used up" (default on), ADR-081 §1; the card `quota_choice` asks per task.
+  "… when the organization's subscriptions are used up" (default on), ADR-081 §1; the card `quota_choice` asks per
+  task.
 - Reason text `credit_exhausted` for tasks waiting and sessions suspended; the person sees that credit has been
-  requested from the operator (ADR-079).
+  requested from DFX (ADR-079).
 
 ## 10. Books: CHF equivalent (owner's decisions 18 and 19, ADR-062 §9)
 - `hub.fx_rate` [AO]: `n` PK, `day`, `chf_per_usd_e8` (CHF per USD × 10^8, > 0), `source`, `set_at`, `actor`

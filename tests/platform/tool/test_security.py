@@ -11,6 +11,7 @@ import httpx
 import pytest
 
 from agent_platform import security
+from agent_platform.state import SELF_REVOKED_REASON
 from agent_runner.crypto.bundle import RECOVERY_SLOT, open_bundle, seal_bundle
 from agent_runner.crypto.encoding import P, b64u_decode
 from agent_runner.crypto.ids import uuid7
@@ -111,6 +112,25 @@ def test_revoking_all_agents_and_itself(tool: Tool, hub: HubFake, account: User)
     done = tool.run("agents", "revoke", "--id", itself)[1]
     assert done["this_agent_revoked"] is True
     assert not (tool.home / "state.json").exists()
+    # the deletion is journaled first, like a state revoked at the hub (ADR-082 section 9.14)
+    lines = [json.loads(line) for line in (tool.home / "replacements.jsonl").read_text().splitlines()]
+    assert [(line["replaced"], line["agent_id"], line["reason"]) for line in lines] == [
+        (itself, None, SELF_REVOKED_REASON)
+    ]
+
+
+@pytest.mark.parametrize("argv", [("--all",), ("--id", "itself")])
+def test_an_unsound_journal_stops_revoking_itself_before_the_hub(
+    tool: Tool, hub: HubFake, account: User, argv: tuple[str, ...]
+) -> None:
+    itself = next(row.id for row in hub.agents.values() if row.user == account.id)
+    journal = tool.home / "replacements.jsonl"
+    journal.write_text("")
+    journal.chmod(0o644)
+    argv = tuple(itself if arg == "itself" else arg for arg in argv)
+    assert tool.run("agents", "revoke", *argv)[1]["error"] == "state_damaged"
+    assert {row.state for row in hub.agents.values()} == {"active"}
+    assert (tool.home / "state.json").exists()
 
 
 def test_revoke_all(tool: Tool, hub: HubFake, account: User) -> None:

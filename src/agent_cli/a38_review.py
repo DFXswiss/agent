@@ -36,6 +36,7 @@ from typing import Any, Mapping, Sequence
 
 from .a38_errors import is_guard_error, is_rate_limit_error
 from .readme_only import github_file_paths, is_markdown_path, pull_is_markdown_only
+from . import object_ids
 
 
 def _reraise_rate_limit(exc: BaseException) -> None:
@@ -62,7 +63,7 @@ LANE_IDS = tuple(lane_id for run in RUNS for lane_id in run)
 # GitHub caps a compare response's file list at 300 entries and does not mark
 # the list as truncated. A list at that length is treated as incomplete.
 GITHUB_COMPARE_FILES_CAP = 300
-_SHA = re.compile(r"^[0-9a-f]{40}$")
+_SHA = object_ids.FULL_RE
 _STALE_REVIEW_REASON = re.compile(
     r"^review head ([0-9a-f]{12}) is not the current head ([0-9a-f]{12})$"
 )
@@ -72,7 +73,7 @@ _WRONG_HEAD_REASON = re.compile(
     r"\(review head ([0-9a-f]{12}), current head ([0-9a-f]{12})\)$"
 )
 _NA_EVIDENCE = re.compile(
-    r"^markdown-only rebase, previously approved at ([0-9a-f]{40})$"
+    rf"^markdown-only rebase, previously approved at ({object_ids.FULL})$"
 )
 _FENCE = re.compile(r"```json\s*\n(.*?)\n```", re.DOTALL)
 _PASS_KEYS = frozenset({"id", "result", "status"})
@@ -656,7 +657,7 @@ def validate_declaration(
             _add(reasons, "review set aside missing")
     declared = payload.get("head")
     if not isinstance(declared, str) or _SHA.fullmatch(declared) is None:
-        _add(reasons, "review head is not a 40-hex SHA")
+        _add(reasons, "review head is not a 40- or 64-hex SHA")
     elif declared != head and (covered_heads is None or declared not in covered_heads):
         # ``head`` stays the pull request head. ``covered_heads`` lists that
         # head and ancestors the caller has already proved. A caller that
@@ -1071,7 +1072,7 @@ def _one_sha(line: str, expected: object) -> bool:
         return False
     folded = _expand_negations(line.casefold())
     expected_sha = expected.casefold()
-    found = re.findall(r"[0-9a-f]{40}", folded)
+    found = object_ids.find_full(folded)
     if found != [expected_sha]:
         return False
     start = folded.find(expected_sha)
@@ -1382,7 +1383,7 @@ def _comment_stamp(comment: Mapping[str, Any]) -> datetime | None:
 
 
 def _declared_sha(body: str) -> str | None:
-    """40-hex head inside a parseable review block, if it has one."""
+    """40- or 64-hex head inside a parseable review block, if it has one."""
     try:
         payload = parse_review_block(body)
     except ReviewError:
@@ -2151,6 +2152,46 @@ def _record_review_comment(
             record["first_created_at"] = created
 
 
+def first_review_on_head_at(
+    comments: Sequence[Mapping[str, Any]],
+    *,
+    author_id: int,
+    guard_user_id: int,
+    committed_at: str,
+    head: str,
+    markdown_only: bool,
+    rules_bound: bool,
+) -> str:
+    """Creation time of the oldest valid first-run comment that names exactly ``head``.
+
+    This is the defect-free Review 1 comment of the head (a first run counts
+    only with ``defects`` 0). A comment that names an ancestor does not count
+    here, even when it still covers ``head`` for the review gate: a new head
+    needs a new Review 1 comment before its next full test run. Each comment
+    is judged alone by ``select_review_comment``, so a newer comment never
+    hides an older valid one. An empty string means there is none.
+    """
+    found: list[tuple[datetime, str]] = []
+    for comment in comments:
+        created = comment.get("created_at")
+        stamp = _utc(created) if isinstance(created, str) else None
+        if stamp is None:
+            continue
+        chosen, _reasons = select_review_comment(
+            [comment],
+            author_id=author_id,
+            guard_user_id=guard_user_id,
+            committed_at=committed_at,
+            head=head,
+            markdown_only=markdown_only,
+            rules_bound=rules_bound,
+            covered_at={head: committed_at},
+        )
+        if chosen is not None:
+            found.append((stamp, str(created)))
+    return min(found)[1] if found else ""
+
+
 def evaluate_review_gate(
     api: Any,
     *,
@@ -2178,13 +2219,16 @@ def evaluate_review_gate(
     request head does not count.
 
     ``record``, when given, receives ``first_head``, ``first_created_at``,
-    and ``second_head`` for the comments this gate selected. Missing values
-    stay empty strings. The return shape is unchanged.
+    and ``second_head`` for the comments this gate selected, and
+    ``first_on_head_at`` (``first_review_on_head_at``), the time the local
+    CI run must start after. Missing values stay empty strings. The return
+    shape is unchanged.
     """
     if record is not None:
         record["first_head"] = ""
         record["first_created_at"] = ""
         record["second_head"] = ""
+        record["first_on_head_at"] = ""
     try:
         guard_id, _login = api.resolve_own_user()
     except Exception as exc:
@@ -2227,6 +2271,16 @@ def evaluate_review_gate(
         reasons.extend(selected)
         if record is not None and first_comment is not None:
             _record_review_comment(record, "first", first_comment)
+        if record is not None:
+            record["first_on_head_at"] = first_review_on_head_at(
+                comments,
+                author_id=author_id,
+                guard_user_id=guard_id,
+                committed_at=committed_at,
+                head=head,
+                markdown_only=markdown_only,
+                rules_bound=rules_bound,
+            )
         # The completion comment stays the first run. Two reviews are
         # required. One review is enough only when this opener is listed in
         # one_review_authors on the trusted default branch. A missing file,

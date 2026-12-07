@@ -35,6 +35,12 @@ def fast_polls(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(devicereq, "POLL_S", 0.01)
 
 
+def test_the_failure_codes_are_the_contracts() -> None:
+    """Every failure code of `contracts/requests/objects.json` is read as a failure (also `flow_unavailable`)."""
+    objects = json.loads((Path(__file__).resolve().parents[3] / "contracts/requests/objects.json").read_text())
+    assert frozenset(objects["$defs"]["failure_code"]["enum"]) == devicereq.FAILURE_CODES
+
+
 def device_record(hub: HubFake, user: User, author: str, kind: str, body: object, *, epoch: int = 1) -> None:
     """A credential record written by a device (or forged with another epoch)."""
     stored = hub.credentials.get((user.id, kind))
@@ -358,6 +364,10 @@ def test_credentials_list_and_records(tool: Tool, hub: HubFake, account: User) -
     stranger, _seq = hub.certify_device()
     device_record(hub, account, stranger, "github", GITHUB_BODY)
     assert tool.run("github", "status")[1]["code"] == "author_not_writer"
+    # a foreign author: no repair is named (the rotation re-signs only what a replaced agent of the user wrote)
+    [refused] = [row for row in tool.run("credentials", "list")[1]["credentials"] if row["kind"] == "github"]
+    assert refused["code"] == "author_not_writer"
+    assert "next" not in refused
     record = hub.credentials[(account.id, "github")]["record"]
     record["header"]["author"] = device
     assert tool.run("github", "status")[1]["code"] == "signature_invalid"

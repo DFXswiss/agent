@@ -68,6 +68,8 @@ class Estate:
     """The ID of the writer's further subscription (KOR-69)."""
     mailbox: str = "01930028-0000-7000-8000-0000000000c3"
     """The ID of the writer's further mailbox, released to a workgroup (KOR-74)."""
+    rules: str = "01930028-0000-7000-8000-0000000000c4"
+    """The ID of the writer's personal rules of a workgroup (ADR-478)."""
 
     @property
     def org(self) -> str:
@@ -305,6 +307,12 @@ class Estate:
                 (company, wg, writer.id, now),
             ),
             (
+                # the company identity holds a GitHub App (ADR-681)
+                "INSERT INTO hub.github_app (identity_id, app_id, slug, set_by, set_at) VALUES (%s, 4242, 'acme-bot',"
+                " %s, %s)",
+                (company, writer.id, now),
+            ),
+            (
                 # an own rights profile of the org (ADR-094)
                 "INSERT INTO hub.agent_profile (scope, scope_id, org_id, name, operations, reads, updated_by,"
                 " updated_at) VALUES ('org', %s, %s, 'triage', %s, 'task', %s, %s)",
@@ -515,6 +523,16 @@ class Estate:
                 "INSERT INTO hub.mailbox_use (credential_id, owner_id, wgs, set_at) VALUES (%s, %s, %s, %s)",
                 (self.mailbox, writer.id, Jsonb([org]), now),
             ),
+            # the writer's personal rules of a workgroup (ADR-478 section 3)
+            (
+                "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
+                " created_at, is_primary) VALUES (%s, %s, 'personal_rules', 1, 1, '{}', %s, %s, %s, %s, false)",
+                (self.rules, writer.id, secrets.token_bytes(40), secrets.token_bytes(64), now, now),
+            ),
+            (
+                "INSERT INTO hub.personal_rules_use (credential_id, owner_id, wg_id, set_at) VALUES (%s, %s, %s, %s)",
+                (self.rules, writer.id, org, now),
+            ),
             # a browser of the writer that gets push notifications (ADR-456)
             (
                 "INSERT INTO hub.push_subscription (id, user_id, endpoint, service, p256dh, auth, lang, created_at,"
@@ -629,6 +647,21 @@ class Estate:
                 "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)"
                 " VALUES (%s, 1, 'tag', %s, %s, %s)",
                 (wg, self.task, self.session, now),
+            ),
+            # who took part in it (ADR-650)
+            (
+                "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at,"
+                " created_at) VALUES (%s, %s, 1, %s, %s, %s, 'pushed', %s, %s, %s)",
+                (
+                    "01930033-0000-7000-8000-0000000006a0",
+                    wg,
+                    "T" * 42 + "Q",
+                    self.task,
+                    self.session,
+                    "S" * 378 + "Q",
+                    now,
+                    now,
+                ),
             ),
             # an attachment of a prompt (ATT-01, ADR-109)
             (

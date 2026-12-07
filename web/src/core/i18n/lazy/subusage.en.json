@@ -35,5 +35,11 @@
   "dfx.title": "Usage through DFX access",
   "dfx.intro": "What ran through DFX access is taken from the organization's credit (last 30 days, per person).",
   "dfx.link": "Open credit and usage",
-  "dfx.none": "No organization chosen."
+  "dfx.none": "No organization chosen.",
+  "session": "Session {session}, {first} to {last}:",
+  "session.requests": "requests: {requests}",
+  "session.unreadable": "a task you do not read",
+  "session.gone": "task no longer known",
+  "session.more": "{count} more sessions of this person in this period – `agent-platform subscriptions usage` lists every one.",
+  "session.cut": "The hub lists the latest 500; the figures above cover all."
 }

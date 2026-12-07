@@ -99,7 +99,7 @@ class FakePusher:
 
 def context_for(harness: Harness, manager: VmManager, textfile_dir: Path | None, *, enrolled: bool = True) -> Any:
     ctx = SimpleNamespace(
-        config=SimpleNamespace(textfile_dir=textfile_dir),
+        config=SimpleNamespace(textfile_dir=textfile_dir, vm_disk_free_min_mib=1),
         pool=manager.env.db,
         identity=SimpleNamespace(device=SimpleNamespace(device_id=DEVICE_ID)) if enrolled else None,
         host=SimpleNamespace(env={"LIMA_HOME": "/lima"}, clock=harness.clock, sleep=harness.clock.sleep),
@@ -148,6 +148,15 @@ def check_textfile(path: Path, row: VmRow) -> None:
     assert "agent_runner_device_outbox_held 3\n" in text
     assert "agent_runner_device_outbox_held_scopes 2\n" in text
     assert "\nagent_runner_process_threads " in text  # the daemon's own threads, for `agent-runner-threads-high`
+
+
+def check_disk(entry: Any, ctx: Any, row: VmRow) -> None:
+    """ADR-539: the guest's root file system of the fixture - 1000 blocks of 4 KiB, 250 free - is below the minimum of
+    1 MiB of `context_for`; the alert is logged once for both rounds. The host's value of the disk file is there too."""
+    assert entry.disk_used_bytes is not None
+    assert entry.disk is not None
+    assert (entry.disk.free_bytes, entry.disk.total_bytes, entry.disk.low) == (250 * 4096, 1000 * 4096, True)
+    assert ctx.log.getvalue().count("runner.alert vm_disk_low vm_id=" + row.id) == 1
 
 
 def check_outbox(items: list[dict[str, Any]], row: VmRow) -> None:
@@ -204,7 +213,7 @@ def test_sample_writes_the_textfile_and_the_outbox(harness: Harness, tmp_path: P
     # the memory is the footprints of VZ and hostagent, not their RSS
     assert (vm_entry.memory_bytes, vm_entry.cpus, vm_entry.broken) == ((8397 + 24) * 1024 * 1024, row.cpus, False)
     assert vm_entry.sessions == {"working": 1, "idle": 1, "stopped": 1}
-    assert vm_entry.disk_used_bytes is not None
+    check_disk(vm_entry, ctx, row)
     assert vm_entry.net_rx_bytes == 2940810
     assert [entry.probe_ok for entry in second.vms if entry.vm_id != row.id] == [None]  # the stopped VM
     # the stopped VM is closed for new sessions (`vm cordon`): `agent_runner_vm_cordoned` 1 for it, 0 for the other
@@ -397,12 +406,16 @@ def test_session_rows_retention(harness: Harness) -> None:
     assert harness.run(body) == [WORKING, RECENT]
 
 
+DISK = {"disk_total_bytes": 40 * 1024**3, "disk_used_bytes": 10 * 1024**3}
+"""The root file system of a guest answer: 30 GiB of 40 free."""
+
+
 def test_vm_uptime_falls_back_to_the_guest() -> None:
     from agent_runner.metrics.parsers import GuestMetrics  # noqa: PLC0415
 
     row = VmRow("vm-0a1b2c3d", "wp-test-arp-1", "g1", WG_A, ORG, "running", "x", 4, 8192, NOW, NOW, NOW)
-    guest = GuestMetrics({"cpu_usage_usec": 5, "uptime_seconds": 1234}, 0.1, ())
-    sampler = Sampler(SimpleNamespace(), tools(FakeRun({})))
+    guest = GuestMetrics({"cpu_usage_usec": 5, "uptime_seconds": 1234, **DISK}, 0.1, ())
+    sampler = Sampler(SimpleNamespace(config=SimpleNamespace(vm_disk_free_min_mib=4096)), tools(FakeRun({})))
     entry = sampler._vm_entry(row=row, instance=None, host=None, guest=guest, clock=1.0, states={}, broken=False)
     assert (entry.uptime_seconds, entry.cpu_ratio, entry.probe_ok) == (1234, None, True)
 
@@ -428,8 +441,8 @@ def test_the_vm_entry_carries_the_guest_services() -> None:
 
     row = VmRow("vm-0a1b2c3d", "wp-test-arp-1", "g1", WG_A, ORG, "running", "x", 4, 8192, NOW, NOW, NOW)
     services = {"control": GuestService(30_000_000, 12), "api": GuestService(20_000_000, 5)}
-    guest = GuestMetrics({"cpu_usage_usec": 5, "uptime_seconds": 1}, 0.1, (), services=services)
-    sampler = Sampler(SimpleNamespace(), tools(FakeRun({})))
+    guest = GuestMetrics({"cpu_usage_usec": 5, "uptime_seconds": 1, **DISK}, 0.1, (), services=services)
+    sampler = Sampler(SimpleNamespace(config=SimpleNamespace(vm_disk_free_min_mib=4096)), tools(FakeRun({})))
     entry = sampler._vm_entry(row=row, instance=None, host=None, guest=guest, clock=1.0, states={}, broken=False)
     assert entry.guest_services == services
     unanswered = sampler._vm_entry(row=row, instance=None, host=None, guest=None, clock=1.0, states={}, broken=False)

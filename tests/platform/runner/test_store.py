@@ -104,6 +104,9 @@ TABLES = {
         # 0016 (HOT-14): the acting user of the current turn
         "turn_actor",
         "turn_open",
+        # 0068_session_model_label: the access a session last ran on (the pool is no own subscription)
+        "model_label",
+        "model_key",
     ],
     # 0003 (RUN-05) adds task_id, scope_seq, channel and attempts
     # 0026 (KOR-46, ADR-083) adds via_agent
@@ -405,6 +408,8 @@ TABLES = {
         "close_reason",
     ],
     "context_pr_link": ["operation_id", "state", "attempts", "next_at", "updated_at", "epoch", "tag"],
+    # who took part in a pull request: the registration of each operation (ADR-650, migration 0071_pr_involvement)
+    "context_pr_involvement": ["operation_id", "state", "attempts", "waits", "next_at", "updated_at"],
     # the last audited list of OPERATOR_GITHUB_USERS, keyed hashes only (KOR-47, migration 0022)
     "operator_github_user": ["user_hmac"],
     # the preparation of a merge commit and the workspace digests (KOR-48, migration 0027_merge_prep)
@@ -433,7 +438,7 @@ TABLES = {
     # 0055 (ADR-113): the workgroups each company GitHub record is enabled for, and whether a hub sent them
     "github_enablement": ["identity_id", "wg_id"],
     "github_enablement_known": ["id"],
-    # 0066_skill_settings (ADR-433): the newest settings.skills event per organization and target
+    # 0072_skill_settings (ADR-433): the newest settings.skills event per organization and target
     "skill_settings": ["org_id", "target_id", "event_id", "scope_seq", "author_sig", "sealed"],
     # 0026 (KOR-46, ADR-083): withdrawals this device carried out and reported
     "prompt_withdrawal": ["event_id", "withdrawn_at"],
@@ -608,7 +613,7 @@ def test_the_wrapper_migration_drops_platform_keys_without_a_wrapper(runner_dsn:
 
 
 def test_the_skill_settings_migration_pulls_the_org_scopes_again(runner_dsn: str, tmp_path: Path) -> None:
-    """`0066_skill_settings` (ADR-433 section 1): an older runner moved its cursor past `settings.skills` events it had
+    """`0072_skill_settings` (ADR-433 section 1): an older runner moved its cursor past `settings.skills` events it had
     no consumer for; the org scopes start again from 0, a workgroup scope keeps its cursor."""
     early = tmp_path / "early"
     early.mkdir()

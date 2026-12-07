@@ -14,6 +14,7 @@ from websockets.exceptions import ConnectionClosedOK
 from websockets.frames import Close
 
 from agent_runner.sync import outbox
+from agent_runner.sync import ws as ws_module
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.push import SyncFatal
 from agent_runner.sync.ws import EARLY_BEAT_S, HEARTBEAT_S, NAME_HEADER, WsClient, name_headers
@@ -50,7 +51,12 @@ def wraps(context, hint):
 async def reconcile(context, hint):
     raise RuntimeError("secret detail")
 
-HANDLERS = {"events": events, "wraps": wraps, "reconcile": reconcile, "hello": hello}
+async def log(context, hint):
+    context.order.append(("slow", hint["seq"]))
+    await context.gate.wait()
+    context.order.append(("slow done", hint["seq"]))
+
+HANDLERS = {"events": events, "wraps": wraps, "reconcile": reconcile, "hello": hello, "log": log}
 """
 
 PROBE_HEARTBEAT = """
@@ -121,8 +127,8 @@ def test_session_order_heartbeat_and_hint_dispatch(
             assert "runner.sync ws_connected count=1\n" in log
             assert env.hub.ws_features == [
                 "log.admit,log.org_assign,log.platform_join,log.policy,log.support,log.trust,vm.choice,github.ways,"
-                "github.identities,github.enablement,prompt.withdraw,subscriptions,agent.profiles,platform.analysis,"
-                "subscriptions.parallel,vnc"
+                "github.identities,github.enablement,github.app,prompt.withdraw,subscriptions,agent.profiles,"
+                "platform.analysis,subscriptions.parallel,vnc,terminal,terminal.files"
             ]
             assert "runner.sync hint_invalid\n" in log
             assert "runner.sync hint_unknown type=bogus\n" in log
@@ -133,6 +139,46 @@ def test_session_order_heartbeat_and_hint_dispatch(
             assert "secret detail" not in log
             async with env.pool.connection() as conn:
                 assert await outbox.get_state(conn, outbox.WS_LAST_CONNECT) is not None
+
+    run(body)
+
+
+def test_a_slow_hint_handler_never_holds_the_reading(
+    harness: Harness, area_package: Callable[[dict[str, str]], str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """2026-12-03: handlers that waited for a busy store held the reading of the socket, the hub's buffer overflowed
+    and every hint in it - seven stops among them - became one `reconcile`. The socket is read on while a handler
+    waits; the hints wait in order, and beyond `HINT_BUFFER` they become one `reconcile`, as at the hub. A handler
+    still running when the daemon stops is cancelled."""
+    package = probe_package(area_package)
+    monkeypatch.setattr(ws_module, "HINT_BUFFER", 2)
+
+    async def body() -> None:
+        async with harness.env(package=package) as env:
+            context: Any = env.context
+            context.order, context.hub, context.gate = [], env.hub, asyncio.Event()
+            task = asyncio.ensure_future(env.sync.ws.run(context.stopping))
+            await until(lambda: len(context.order) == 2)
+            env.hub.to_send.put_nowait('{"type":"log","org_id":"' + SCOPE + '","seq":1}')
+            await until(lambda: ("slow", 1) in context.order)
+            for seq in (6, 7):
+                env.hub.to_send.put_nowait('{"type":"events","scope_id":"' + SCOPE + f'","scope_seq":{seq}}}')
+            await until(env.hub.to_send.empty)
+            await asyncio.sleep(0.05)
+            assert context.order[2:] == [("slow", 1)]  # the next hints wait for their turn, in order
+            env.hub.to_send.put_nowait('{"type":"events","scope_id":"' + SCOPE + '","scope_seq":8}')
+            await until(lambda: "runner.sync hints_overflow buffer=2" in env.log())  # read while the handler waits
+            context.gate.set()
+            await until(lambda: ("events", 8) in context.order)
+            # 6 and 7 became one `reconcile` (the probe's reconcile fails, which is logged), then 8
+            assert context.order[2:] == [("slow", 1), ("slow done", 1), ("events", 8)]
+            assert "runner.sync hint_failed type=reconcile error=RuntimeError" in env.log()
+            context.gate.clear()
+            env.hub.to_send.put_nowait('{"type":"log","org_id":"' + SCOPE + '","seq":2}')
+            await until(lambda: ("slow", 2) in context.order)
+            context.stopping.set()  # the daemon stops: the waiting handler is cancelled
+            await asyncio.wait_for(task, 10)
+            assert ("slow done", 2) not in context.order
 
     run(body)
 

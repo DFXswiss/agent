@@ -35,10 +35,11 @@ export function sparkPath(values: readonly (number | null)[], max = sparkMax([va
 }
 
 /**
- * The paths of a sparkline with a preview (`ChartPreview`, ADR-091 section 3d) on one time axis from the first to the
- * last point: per series the measured part up to now (a null value starts a new segment) and the foreseen part from now
- * on as steps (a value holds until the next point), the x of now, and a dot where a series first reaches the top
- * (`topPoints`).
+ * The paths of a sparkline with a preview (`ChartPreview`, ADR-091 section 3d) on one time axis – the preview's `span`,
+ * else from the first to the last point: per series the measured part up to now (a null value starts a new segment)
+ * and the foreseen part from now on as steps (a value holds until the next point), the x of now, and a dot where a
+ * series first reaches the top (`topPoints`). A point before the span's start (the step that holds its left end) lies
+ * left of the box: the SVG cuts its segment at the left edge.
  */
 export function sparkAhead(
   data: ChartData,
@@ -50,8 +51,8 @@ export function sparkAhead(
   readonly foreseen: string[];
   readonly dots: { readonly x: number; readonly y: number; readonly position: number }[];
 } {
-  const first = data.x[0]!;
-  const span = data.x.at(-1)! - first;
+  const [first, last] = preview.span ?? [data.x[0]!, data.x.at(-1)!];
+  const span = last - first;
   const px = (seconds: number) => (((seconds - first) / span) * WIDTH).toFixed(1);
   const py = (value: number) => (HEIGHT - (value / max) * HEIGHT).toFixed(1);
   const part = (values: readonly (number | null)[], inPart: (seconds: number) => boolean, step: boolean) => {

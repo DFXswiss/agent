@@ -128,13 +128,6 @@ def _used(found: dict[str, dict[str, Any]], org: str, wg: str | None) -> dict[st
     return None
 
 
-def used_by(account: Account, org: str, wg: str) -> dict[str, Any] | None:
-    """The setting a session of the workgroup `wg` uses, also an invalid or unreadable one (`local start` refuses to
-    start a local session without the skills of such a setting, ADR-433 section 4)."""
-    found, _skipped = settings(account, org)
-    return _used(found, org, wg)
-
-
 def show(account: Account, org: str, wg: str | None) -> dict[str, Any]:
     """The organization's source, the workgroup's override and the source a session uses (module docstring)."""
     org, target = _place(account, org, wg)

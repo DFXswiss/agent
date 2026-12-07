@@ -15,7 +15,8 @@ implementation; the first failing check gives the code):
 6. E5 the kind's right at `lh` (`author_not_writer`; no event is written into an archived workgroup);
 7. hub only: E5 again at receipt (`author_not_writer`), E6 epoch (`epoch_stale`), E7 the session runs on the
    author device - for the text log of a local session: the author (an agent: its user) started that local session
-   (ADR-308, second revision) - (`author_not_writer`). Readers accept any epoch they hold a key for. E9
+   (ADR-308, second revision) - (`author_not_writer`); the binding of a `ci.check` run to its device and task
+   (ADR-691) is the store's (`agent_hub.events.store.ci_run_binding`). Readers accept any epoch they hold a key for. E9
    (`event_conflict`) is `check_replay`, run by the hub against the stored event with the same `id`.
 
 An agent (ADR-082) writes with its user's rights: E3 treats it as a user, E5 resolves its rights through
@@ -57,6 +58,7 @@ DEVICE_ASSIGNED_WG = "device_assigned_wg"
 DEVICE_ASSIGNED_WG_SESSION = "device_assigned_wg_session"
 LOCAL_SESSION_STARTER = "local_session_starter"
 WG_RELEASE = "wg_release"
+DEVICE_CI_RUN = "device_ci_run"
 RIGHTS = {
     ORG_ADMIN: "author is an admin of the org",
     ORG_MEMBER: "author is a member of the org",
@@ -68,6 +70,10 @@ RIGHTS = {
         "author (an agent: its user) has write access to the workgroup and started the header's local session"
     ),
     WG_RELEASE: "author is an admin of the org or has write access to the workgroup, which is not archived",
+    DEVICE_CI_RUN: (
+        "author device is assigned to the workgroup; at the hub also: the header's session belongs to its task and runs"
+        " on the author device or registered a pull-request link, and no event of another device or task names the run"
+    ),
 }
 NOTIFY_ALLOWED = ("whiteboard.entry",)
 SUPPORT_KINDS = frozenset({"prompt", "whiteboard.entry", "whiteboard.edit", "whiteboard.delete"})
@@ -97,6 +103,7 @@ _WG_ENTRY = {"wg": "scope_id", "ref": "entry"}
 _WG_TASK = {"wg": "scope_id", "task": "set", "session": "empty", "ref": "empty"}
 _SESSION = {"wg": "scope_id", "task": "set", "session": "set"}
 _SESSION_INPUT = {"wg": "scope_id", "task": "set", "session": "set", "ref": "empty"}
+_LEVEL_RULES = {"task": "empty", "session": "empty", "ref": "empty"}
 _ORG_LEVEL = "org level"
 _WG_LEVEL = "wg level: task empty; task level: task set"
 
@@ -127,6 +134,9 @@ KIND_RULES: tuple[KindRule, ...] = (
         {"wg": "empty", "task": "empty", "ref": "set"},
         "ref = the organization ID (its skill source) or a workgroup ID (that workgroup's override), ADR-433",
     ),
+    # the rules of the organization and of the workgroup for every new session there (ADR-478 section 2)
+    KindRule("rules.org", "org", (USER,), ORG_ADMIN, {"wg": "empty", **_LEVEL_RULES}),
+    KindRule("rules.workgroup", "wg", (USER,), WG_WRITE, {"wg": "scope_id", **_LEVEL_RULES}),
     # the names a support person needs (org, workgroup, members), sealed under the workgroup key (ADR-096)
     KindRule(
         "support.info",
@@ -172,6 +182,17 @@ KIND_RULES: tuple[KindRule, ...] = (
     KindRule("browser.state", "wg", (DEVICE,), DEVICE_ASSIGNED_WG_SESSION, _SESSION),
     # Dedicated Macs (ADR-325, 17-dedicated-mac.md section 8): waiting, assigned, released
     KindRule("mac.state", "wg", (DEVICE,), DEVICE_ASSIGNED_WG_SESSION, _SESSION),
+    # One check of a pull request head on the platform's own CI (ADR-691, spec 16 section 18.1): `ref` is the run (one
+    # head as the CI controller follows it); the session is the one that bears the check, which may run on another
+    # device - the hub binds the run to its first author and task (`agent_hub.events.store.ci_run_binding`)
+    KindRule(
+        "ci.check",
+        "wg",
+        (DEVICE,),
+        DEVICE_CI_RUN,
+        {**_SESSION, "ref": "set"},
+        "only for a run this device wrote first, under the same task (hub)",
+    ),
 )
 _BY_KEY = {(rule.kind, rule.scope, author): rule for rule in KIND_RULES for author in rule.authors}
 

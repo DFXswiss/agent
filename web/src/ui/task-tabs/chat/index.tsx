@@ -1,4 +1,5 @@
-// Task tab "Chat" (06-web.md section 5.2), the second tab of `/o/:org/t/:task` after "Claude Code" (KONZEPT E-43).
+// Task tab "Chat" (06-web.md section 5.2), the third tab of `/o/:org/t/:task`, after "Details" and "Claude Code"
+// (KONZEPT E-43, ADR-105 addendum "The plain link opens the task").
 import type { TaskTab } from '../../registries/task-tabs';
 import { ChatTab } from './ChatTab';
 

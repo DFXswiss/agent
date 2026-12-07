@@ -30,7 +30,7 @@ from urllib.parse import parse_qs, urlsplit
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from agent_cli.keys import request_text, response_text
-from agent_hub.attention.derive import OVERVIEW, overview_of
+from agent_hub.attention.derive import OVERVIEW, overview_of, served
 from agent_platform.batch import build_batch, make_wrap
 from agent_runner.crypto import agent as agent_crypto
 from agent_runner.crypto import enroll
@@ -919,7 +919,9 @@ class HubFake:
             return 404, {"error": "not_found"}
         if task in self.tasks:
             return 200, {**self.tasks[task]["created"], "replayed": True}
-        if not self._task_events(wg, task, body["events"], ["task.meta", "prompt"]):
+        # `start` (ADR-544): only the task.meta, and the main session starts without a first prompt
+        kinds = ["task.meta"] if body.get("start") is True else ["task.meta", "prompt"]
+        if not self._task_events(wg, task, body["events"], kinds):
             return 400, {"error": "invalid"}
         if wg in self.no_device:
             return 409, {"error": "no_device"}
@@ -974,9 +976,18 @@ class HubFake:
 
     # --- the situation view (the shapes of 03-api.md section 4.6 and agent_hub's attention endpoints) ---
 
+    def served(self, task: Json, row: Json) -> Json:
+        """A stored record as the hub serves it: with what `agent_hub.attention.store.attention_json` derives on every
+        read (the hub's own `served`, so the double never drifts from it)."""
+        pinned = isinstance(task.get("placement"), dict)
+        derived = served(
+            row["category"], row["reason"], owner=task["owner_id"], ref_id=row.get("ref_id"), pinned=pinned
+        )
+        return {**row, **derived}
+
     def _attention_rows(self, request: Request, org: str) -> list[tuple[Json, Json]]:
         rows = [(self.tasks[task]["task"], row) for task, row in self.attention.items() if task in self.tasks]
-        return [(task, row) for task, row in rows if task["org_id"] == org]
+        return [(task, self.served(task, row)) for task, row in rows if task["org_id"] == org]
 
     def r_attention(self, request: Request, body: Any, org: str) -> tuple[int, Any]:
         if self._member(request, org) is None:
@@ -986,14 +997,14 @@ class HubFake:
             if overview not in OVERVIEW or category is not None:
                 return 400, {"error": "invalid"}
             found = self._attention_rows(request, org)
-            rows = [(t, a) for t, a in found if overview_of(a["category"], a["reason"]) == overview]
+            rows = [(t, a) for t, a in found if a["overview"] == overview]
             category = OVERVIEW[overview][0]
         elif category not in ("needs_decision", "blocked", "working", "done"):
             return 400, {"error": "invalid"}
         else:
             rows = [(t, a) for t, a in self._attention_rows(request, org) if a["category"] == category]
         if request.query.get("mine") == "1":
-            rows = [(t, a) for t, a in rows if t["owner_id"] == request.user]
+            rows = [(t, a) for t, a in rows if a["waits_for"] == request.user]
         ascending = category == "needs_decision"
         rows.sort(key=lambda pair: (pair[1]["since"], pair[1]["task_id"]), reverse=not ascending)
         before = request.query.get("before")

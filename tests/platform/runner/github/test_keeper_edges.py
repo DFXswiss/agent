@@ -1,7 +1,8 @@
 """The branch keeper's refusals and fallbacks (`agent_runner.github.keeper`, HOT-43 and HOT-54) with in-memory
 stand-ins: a pull request it leaves alone, a workspace it does not trust, a merge commit GitHub answers differently, an
 import or a notice that fails, an identity it cannot use, too many contents to read, renames it cannot apply and a base
-ref it cannot read. The rounds against the GitHub double are in `test_keeper.py`."""
+ref it cannot read; and, in a series that takes IDs (ADR-504 section 6), a conversion in the keeper's merge and a later
+notice named from the trees. The rounds against the GitHub double are in `test_keeper.py`."""
 
 from __future__ import annotations
 
@@ -9,6 +10,7 @@ import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -71,6 +73,9 @@ class Env:
 
     def log(self, text: str) -> None:
         self.lines.append(text)
+
+    def wall(self) -> float:
+        return 1_796_324_400.0  # 2026-12-03 19:00:00 UTC
 
     async def client(self, row: Any) -> Guest:
         return Guest()
@@ -149,7 +154,8 @@ def test_the_workspace_is_trusted_only_when_nothing_is_prepared_and_it_exports_c
             raise found
         return Guest()
 
-    async def take(*_args: Any) -> Any:
+    async def take(*_args: Any, fmt: str) -> Any:
+        assert fmt == "sha1"  # the format of the head's ID (`keeper.workspace_is_head`)
         return type("Snap", (), {"skipped": [{"path": "big.bin"}], "files": {}})()
 
     monkeypatch.setattr(merge_prep, "latest", latest)
@@ -196,6 +202,11 @@ def test_an_import_that_fails_leaves_the_workspace_stale(monkeypatch: pytest.Mon
     assert run(keeper.refresh(env, session, REPO, computed(tmp_path, {}), known)) is False
 
 
+async def still_acting(_context: Any, _conn: Any, _sid: str, person: str | None) -> str | None:
+    """The person still writes in the session's workgroup (the verified log is not part of these edges)."""
+    return person
+
+
 def test_a_notice_waits_for_a_session_and_a_vm_and_survives_a_refusing_guest(monkeypatch: pytest.MonkeyPatch) -> None:
     sessions: list[Any] = [None]
     rows: list[Any] = [None]
@@ -219,6 +230,7 @@ def test_a_notice_waits_for_a_session_and_a_vm_and_survives_a_refusing_guest(mon
     monkeypatch.setattr(keeper, "vm_running", vm_running)
     monkeypatch.setattr(credit, "deferred", lambda _env, _session: False)
     monkeypatch.setattr(acting, "turn_actor", turn_actor)
+    monkeypatch.setattr(acting, "still_acting", still_acting)
     monkeypatch.setattr(acting, "continuation", continuation)
     monkeypatch.setattr(speaker, "register", register)
 
@@ -263,7 +275,7 @@ def test_an_identity_that_cannot_be_used_or_connected_skips_the_round(monkeypatc
         return "actor"
 
     async def client_data(*_args: Any) -> Any:
-        return None, {}, await load()
+        return keeper.Stand("actor"), {}, await load()  # the stand-in the round opens its client for (`Stand.on`)
 
     class Refused:
         async def __aenter__(self) -> Any:
@@ -277,6 +289,7 @@ def test_an_identity_that_cannot_be_used_or_connected_skips_the_round(monkeypatc
 
     monkeypatch.setattr(records, "get", get)
     monkeypatch.setattr(acting, "turn_actor", turn_actor)
+    monkeypatch.setattr(acting, "still_acting", still_acting)
     monkeypatch.setattr(keeper, "_client_data", client_data)
     monkeypatch.setattr(ops, "identity_client", identity_client)
     deliverer: Any = type("Deliverer", (), {"env": env})()
@@ -305,20 +318,23 @@ class Stage:
     asked: list[set[str]] = field(default_factory=list)
     messages: list[str] = field(default_factory=list)
     computed: list[keeper.Computed] = field(default_factory=list)
+    conflicts: dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         self.head = {**self.origin, "db/0002_mine.sql": mig(b"mine"), "docs/n.md": mig(b"0002_mine\n")}
         self.base = {**self.origin, "db/0002_theirs.sql": mig(b"theirs"), "docs/n.md": mig(b"base\n")}
         self.result = {**self.head, "db/0002_theirs.sql": self.base["db/0002_theirs.sql"]}
 
-    async def tree_files(self, _client: Any, _repo: str, _sha: str) -> dict[str, tuple[str, str]]:
+    async def tree_files(
+        self, _client: Any, _repo: str, _sha: str, _fmt: str | None = None
+    ) -> dict[str, tuple[str, str]]:
         return self.head
 
     async def compute(self, *_args: Any, **_kwargs: Any) -> keeper.Computed:
         store = merge_base.Store(self.tmp_path / f"blobs{len(self.computed)}")
         for text in (b"a", b"mine", b"0002_mine\n", b"theirs"):
             store.put(text)
-        found = keeper.Computed(self.head, self.base, dict(self.result), {}, store, self.origin)
+        found = keeper.Computed(self.head, self.base, dict(self.result), dict(self.conflicts), store, self.origin)
         self.computed.append(found)
         return found
 
@@ -356,7 +372,8 @@ class Stage:
 def stage(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Stage:
     found = Stage(tmp_path)
 
-    async def yes(*_args: Any) -> bool:
+    async def yes(*_args: Any, fmt: str) -> bool:
+        assert fmt == "sha1"  # the format of the pull request head's ID
         return True
 
     async def declared(*_args: Any) -> tuple[Series, ...]:
@@ -452,3 +469,81 @@ def test_a_base_ref_that_cannot_be_read_counts_as_changed(monkeypatch: pytest.Mo
     assert run(keeper._head_unchanged(client, ITEM, None)) is True
     context = SimpleNamespace()
     assert keeper.quiet_heads(context) is keeper.quiet_heads(context)
+
+
+def test_a_numbered_migration_in_an_id_series_is_converted_in_the_merge(
+    stage: Stage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-504 section 6: in a series the base names in `.agent/migration-ids.json` the keeper converts the branch's
+    numbered migration to an ID from the time of the round (`SessionEnv.wall`, 2026-12-03 19:00:00 UTC)."""
+
+    async def with_ids(*_args: Any) -> tuple[Series, ...]:
+        return (Series("db", "db", ids=True),)
+
+    async def no_rivals(*_args: Any, **_kwargs: Any) -> keeper_migrations.Rivals:
+        return keeper_migrations.Rivals()  # the reads of `rivals` run against the double in test_keeper.py
+
+    monkeypatch.setattr(keeper_migrations, "declared", with_ids)
+    monkeypatch.setattr(keeper_migrations, "rivals", no_rivals)
+    outcome, sha, _paths, told = stage.act()
+    assert (outcome, sha) == (keeper.MERGED, C)
+    assert "db/0002_mine.sql -> db/20261203190000_mine.sql" in told
+    assert "was not read): docs/n.md;" in told  # its base version is not in the stage's store
+    assert stage.messages == [told]
+
+
+def test_a_later_notice_names_the_conversion_from_the_trees(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A notice handed over in a later round (`keeper.recall`) for a row the keeper did not merge."""
+    trees = {
+        C: {"db/0001_a.sql": mig(b"a")},
+        A: {"db/0001_a.sql": mig(b"a"), "db/0002_mine.sql": mig(b"mine")},
+        B: {"db/0001_a.sql": mig(b"a"), "db/20261203101530_theirs.sql": mig(b"theirs")},
+    }
+
+    async def tree_files(_client: Any, _repo: str, sha: str, fmt: str | None = None) -> dict[str, tuple[str, str]]:
+        assert fmt == "sha1"  # the format of the pull request head's ID (`merge_base.tree_files`)
+        return trees[sha]
+
+    async def with_ids(*_args: Any) -> tuple[Series, ...]:
+        return (Series("db", "db", ids=True),)
+
+    async def no_rivals(*_args: Any, **_kwargs: Any) -> keeper_migrations.Rivals:
+        return keeper_migrations.Rivals()
+
+    monkeypatch.setattr(merge_base, "tree_files", tree_files)
+    monkeypatch.setattr(keeper_migrations, "declared", with_ids)
+    monkeypatch.setattr(keeper_migrations, "rivals", no_rivals)
+    row = keeper.Row(keeper.FINDINGS, None, [], datetime(2026, 12, 3, tzinfo=UTC), False)
+    client: Any = None
+    told = run(keeper.recall(client, ITEM, PULL, row))
+    assert "db 0002_mine.sql: the name is not <id>_<name>.sql" in told
+    assert "rename it to 20261203101531_mine.sql" in told
+
+    async def unreadable(*_args: Any, **_kwargs: Any) -> Any:
+        raise GitHubError("server_error", status=502)
+
+    # the reads of `rivals` fail: a conflict notice is still named without them; a findings notice waits, since an
+    # empty note from a partial read would count as fixed
+    monkeypatch.setattr(keeper_migrations, "rivals", unreadable)
+    conflict = keeper.Row(keeper.CONFLICT, None, ["src/app.py"], datetime(2026, 12, 3, tzinfo=UTC), False)
+    assert run(keeper.recall(client, ITEM, PULL, conflict)) == told
+    with pytest.raises(GitHubError):
+        run(keeper.recall(client, ITEM, PULL, row))
+
+
+def test_a_conflict_is_told_although_the_other_pull_requests_cannot_be_read(
+    stage: Stage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-504 section 6: the tie-break reads the other open pull requests; when that fails, a conflict is still told
+    (without the tie-break), and a round without a conflict fails as a whole and is retried."""
+
+    async def unreadable(*_args: Any, **_kwargs: Any) -> Any:
+        raise GitHubError("server_error", status=502)
+
+    monkeypatch.setattr(keeper_migrations, "rivals", unreadable)
+    stage.conflicts["src/app.py"] = "content"
+    outcome, sha, paths, _told = stage.act()
+    assert (outcome, sha, paths) == (keeper.CONFLICT, None, ["src/app.py"])
+    stage.conflicts.clear()
+    with pytest.raises(GitHubError):
+        stage.act()

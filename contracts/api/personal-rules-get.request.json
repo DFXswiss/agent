@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/personal-rules-get.request.json",
+  "title": "GET /v1/personal-rules/{id} request",
+  "description": "No query parameters; an own personal_rules record of one workgroup (03-api.md section 4.8, ADR-478 section 3).",
+  "type": "object",
+  "properties": {},
+  "required": [],
+  "additionalProperties": false
+}

@@ -416,6 +416,26 @@ def test_a_schema_refusal_keeps_the_fields_it_names() -> None:
         assert run(body()).pointers == pointers
 
 
+def test_a_refusal_keeps_the_cause_the_guest_names() -> None:
+    """`detail.cause` (a failed context export names why it failed); an older guest sends none, and anything that is
+    no code is left out."""
+    cases: list[tuple[httpx.Response, str | None]] = [
+        (httpx.Response(503, json={"error": "unavailable", "detail": {"cause": "enospc"}}), "enospc"),
+        (httpx.Response(503, json={"error": "unavailable", "detail": {"cause": "No space"}}), None),
+        (httpx.Response(503, json={"error": "unavailable"}), None),
+    ]
+    for response, cause in cases:
+        _, client = recorder(response)
+
+        async def body(client: GuestClient = client) -> GuestRefused:
+            async with client:
+                with pytest.raises(GuestRefused) as caught:
+                    await client.create_session({"session_id": SESSION})
+                return caught.value
+
+        assert run(body()).cause == cause
+
+
 def test_timeout_is_unreachable() -> None:
     def handler(_request: httpx.Request) -> httpx.Response:
         raise httpx.ReadTimeout("slow")

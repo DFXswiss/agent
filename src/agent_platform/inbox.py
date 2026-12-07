@@ -383,12 +383,12 @@ def register(tree: Tree) -> None:
         tree.commands,
         "quotas",
         _quotas,
-        "the subscription quotas of the user, or with --org the model access of an org (own and operator "
-        "subscriptions, DFX access, next release)",
+        "the subscription quotas of the user, or with --org the model access of an org (own subscription and the "
+        "organization's subscriptions, DFX access, next release)",
         example="agent-platform quotas [--org <org_id>]",
         words=(
-            "kontingent limit nutzung abo verbrauch erschöpft freigabe betreiber-abos modellzugang usage limits "
-            "subscription exhausted release operator model access"
+            "kontingent limit nutzung abo verbrauch erschöpft freigabe abos-der-organisation modellzugang usage limits "
+            "subscription exhausted release organization model access"
         ),
     )
     sub.add_argument("--org", help="the model access and quotas of this org (ADR-081)")

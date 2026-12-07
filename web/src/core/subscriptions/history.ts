@@ -44,6 +44,8 @@ import {
   reading,
   sections,
   type SubscriptionRow,
+  unloaded,
+  unverifiable,
   type Usage,
   usage,
 } from './subscriptions';
@@ -188,20 +190,47 @@ export function parseHistory(body: unknown, window: SeriesWindow, granted: reado
   return { window, records, files };
 }
 
-/** The target of the read of `window`. */
-export function historyTarget(window: SeriesWindow): string {
+/** The `cursor` of the first page of a read (`agent_hub.subscriptions.history.FIRST`). */
+export const FIRST_PAGE = 'start';
+
+/** Pages of one read at most: a page holds at least one of the user's at most 200 subscriptions. */
+export const MAX_PAGES = 256;
+
+/** The target of the read of `window`, the page after `cursor` (the first page by default). */
+export function historyTarget(window: SeriesWindow, cursor: string = FIRST_PAGE): string {
   const query = new URLSearchParams({
     since: formatTime(window.from),
     until: formatTime(window.to),
     step: String(window.step),
+    cursor,
   });
   return `/v1/me/subscriptions/history?${query.toString()}`;
 }
 
-/** The course of `range` up to `now` (module comment). */
+/** The `next_cursor` of a page, null on the last one (or when the page names none). */
+const nextCursor = (page: unknown): unknown => (isRecord(page) ? (page.next_cursor ?? null) : null);
+
+/**
+ * The course of `range` up to `now` (module comment), read page by page (2026-12-04: with up to 200 subscriptions per
+ * user one answer would be tens of MiB): the own records of every page, the token files of the first. Cursors that do
+ * not grow, more than `MAX_PAGES` pages or a malformed page make the read `unavailable`.
+ */
 export async function loadHistory(context: RequestsContext, range: Range, now: number): Promise<History> {
   const window = seriesWindow(range, now);
-  return parseHistory(await context.client.request('GET', historyTarget(window)), window, operatorOrgs(context));
+  const first = await context.client.request('GET', historyTarget(window));
+  const pages = [first];
+  let previous = '';
+  for (let cursor = nextCursor(first); cursor !== null; cursor = nextCursor(pages.at(-1))) {
+    if (typeof cursor !== 'string' || cursor <= previous || pages.length >= MAX_PAGES) {
+      throw new HubError('unavailable', 200);
+    }
+    pages.push(await context.client.request('GET', historyTarget(window, cursor)));
+    previous = cursor;
+  }
+  if (!pages.every((page) => isRecord(page) && Array.isArray(page.subscriptions)))
+    throw new HubError('unavailable', 200);
+  const subscriptions = pages.flatMap((page) => (page as { readonly subscriptions: unknown[] }).subscriptions);
+  return parseHistory({ ...(first as object), subscriptions }, window, operatorOrgs(context));
 }
 
 /** The newest sample before `end`, whatever its age (the page counts the newest reading of every subscription); null
@@ -276,9 +305,13 @@ function fileByName(history: History, name: string, end: number): FileSample | n
   return null;
 }
 
-/** Every row of the page as it was at `at`: with its newest measurement before it (module comment). */
+/** Every row of the page as it was at `at`: with its newest measurement before it (module comment). A record the
+ *  browser could not load now keeps its reading but no use, as on the page (`unloaded`, ADR-082 section 9.14). */
 export function rowsAt(history: History, rows: readonly SubscriptionRow[], at: number): SubscriptionRow[] {
-  return rows.map((row) => measured(row, sampleOf(history, row, at), at));
+  return rows.map((row) => {
+    const found = measured(row, sampleOf(history, row, at), at);
+    return unloaded(row) ? { ...found, usage: null, fableUsage: null, fableWindows: null } : found;
+  });
 }
 
 /** A measurement: a token file's sample of a device that never read the file is none (it adds no figure). */
@@ -318,15 +351,17 @@ export function historyChart(
   fable: boolean,
   now: number,
 ): ChartData {
-  const lines = [...lineTotals(rows, now).keys()];
+  // a record that does not verify counts in no total and measures no line (ADR-082 section 9.14), as in the CLI
+  const counted = rows.filter((row) => !unverifiable(row));
+  const lines = [...lineTotals(counted, now).keys()];
   const { from, to, step } = history.window;
   const x: number[] = [];
   const values = lines.map((): (number | null)[] => []);
   for (let start = from; start < to; start += step * 1000) {
     // the step that holds now ends in the future: it is computed, and its age measured, at now
     const at = Math.min(start + step * 1000, now);
-    const totals = lineTotals(forFable(rowsAt(history, rows, at), fable), at);
-    const measuring = measuredLines(history, rows, start, at);
+    const totals = lineTotals(forFable(rowsAt(history, counted, at), fable), at);
+    const measuring = measuredLines(history, counted, start, at);
     x.push(start / 1000);
     // the totals name every line of the rows (`sections` over the same rows)
     lines.forEach((line, index) => values[index]!.push(measuring.has(line) ? totals.get(line)! : null));

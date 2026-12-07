@@ -54,6 +54,7 @@ NAMES = (
     "VM_DISK_GIB",
     "MEMORY_RESERVE_MIB",
     "VM_LOAD_MAX_PERCENT",
+    "VM_DISK_FREE_MIN_MIB",
     "SESSION_IDLE_SECONDS",
     "VM_IDLE_SECONDS",
     "TEXTFILE_DIR",
@@ -126,6 +127,12 @@ retired setting `POOL_SIZE` is in `RETIRED_NAMES`."""
 # Required for the daemon (`run`, `service install`); commands that never talk to the hub load without them.
 HUB_NAMES = frozenset({"HUB_URL", "PLATFORM_ROOT_KEY"})
 
+VM_DISK_FREE_MIN_MIB_DEFAULT = 5120
+"""The default of `VM_DISK_FREE_MIN_MIB` (ADR-539), the one source of it (`vm.room` takes it as well). The guest
+reports its root file system's free blocks including the 5 % ext4 keeps for root (1 GiB of 20), so 5 GiB measured leave
+the sessions about 4 GiB: room for the workspaces the sessions there and a new task write and for the scratch file of
+a context export."""
+
 # name: (default, minimum, maximum)
 _INTEGERS: dict[str, tuple[int, int, int]] = {
     # the one size of every new workgroup VM (HOT-32: small and the same for all; more need means more VMs); a change
@@ -135,6 +142,8 @@ _INTEGERS: dict[str, tuple[int, int, int]] = {
     "VM_DISK_GIB": (20, 5, 65_536),
     # a running workgroup VM takes one more session while its load per vCPU is at most this (`vm.room`)
     "VM_LOAD_MAX_PERCENT": (85, 10, 100),
+    # ... and while its guest's root file system has at least this free (`vm.room`, ADR-539)
+    "VM_DISK_FREE_MIN_MIB": (VM_DISK_FREE_MIN_MIB_DEFAULT, 256, 1_048_576),
     "SESSION_IDLE_SECONDS": (1800, 60, 604_800),
     "VM_IDLE_SECONDS": (1800, 60, 604_800),
     # ADR-059 addendum 4: an idle work VM is stopped (slot and RAM free, disk kept), a stopped one deleted later.
@@ -143,7 +152,8 @@ _INTEGERS: dict[str, tuple[int, int, int]] = {
     "WORKVM_POOL_SIZE": (1, 0, 16),
     "WORKVM_DISK_QUOTA_GIB": (0, 0, 1_000_000),
     "WORKVM_QUEUE_SECONDS": (900, 0, 86_400),
-    "WORKVM_SSH_PORT_BASE": (47200, 1024, 65_435),
+    # the pinned SSH ports of the slot accounts: the base and the 250 above it (`firewall.MAX_SLOTS`)
+    "WORKVM_SSH_PORT_BASE": (47200, 1024, 65_285),
     # KOR-43 logs of test runs and long work VM jobs (ADR-080 section 3): the kept bytes of one log (its last part).
     "LOG_MAX_MIB": (256, 1, 1_000_000),
     # KOR-33 context checkpoints (ADR-072 sections 4 and 6): generous defaults, never a precondition.
@@ -167,7 +177,8 @@ _OPTIONAL_INTEGERS: dict[str, tuple[int, int]] = {
     # the host reserve: empty = the host's measured base need, 4 GiB; each VM adds its host share (`vm.capacity`)
     "MEMORY_RESERVE_MIB": (0, 4_194_304),
     # the device's one admission (`agent_runner.admission`): a new VM of any kind only while the host's CPU load (1 min,
-    # per core) is at most this; empty = about 1-2 cores stay free (`vm.capacity.host_cpu_ratio`)
+    # per core) is at most this - a work VM waiting in its queue only while another start boots (`Demand.booting`);
+    # empty = about 1-2 cores stay free (`vm.capacity.host_cpu_ratio`)
     "CPU_LOAD_MAX_PERCENT": (10, 100),
     # the store connections of the daemon (HOT-40): empty = one per daemon task plus the sessions' share, always within
     # the server's max_connections (`store.pool.open_store`)
@@ -247,9 +258,13 @@ class Config:
     """How long a restore waits for the final checkpoint of the session it continues and retries the hub."""
     vm_load_max_percent: int = 85
     """A running workgroup VM takes one more session while its load per vCPU is at most this (`vm.room`)."""
+    vm_disk_free_min_mib: int = VM_DISK_FREE_MIN_MIB_DEFAULT
+    """... and while its guest's root file system has at least this free; below it the VM takes no session and the
+    alert `vm_disk_low` fires (`vm.room`, `metrics.vmdisk`, ADR-539)."""
     cpu_load_max_percent: int | None = None
-    """The device's one admission: a new VM of any kind only while the host's load per core is at most this; None:
-    about 1-2 cores stay free (`vm.capacity.host_cpu_ratio`)."""
+    """The device's one admission: a new VM of any kind only while the host's load per core is at most this - a work VM
+    waiting in its queue only while another start boots (`admission.Demand.booting`); None: about 1-2 cores stay free
+    (`vm.capacity.host_cpu_ratio`)."""
     store_connections: int | None = None
     """The daemon's store connections when set; None: one per daemon task plus the sessions' share (HOT-40)."""
     retired: tuple[str, ...] = ()
@@ -418,6 +433,7 @@ def load_config(
         vm_disk_gib=integers["VM_DISK_GIB"],
         memory_reserve_mib=chosen["MEMORY_RESERVE_MIB"],
         vm_load_max_percent=integers["VM_LOAD_MAX_PERCENT"],
+        vm_disk_free_min_mib=integers["VM_DISK_FREE_MIN_MIB"],
         cpu_load_max_percent=chosen["CPU_LOAD_MAX_PERCENT"],
         store_connections=chosen["STORE_CONNECTIONS"],
         retired=retired,

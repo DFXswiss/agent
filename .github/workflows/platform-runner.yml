@@ -1,78 +1,163 @@
-# Platform runner, guest and doubles gate (docs/platform/spec/07-testing.md section 8): lint and types, tests on
-# Linux and macOS, the Linux-only guest tests (reusable workflow platform-guest-linux.yml), then one combined
-# coverage report with the 100 % gate of .coveragerc-platform.
+# Platform test gate of every pull request to develop and of every push to it (docs/platform/spec/07-testing.md
+# section 8; ADR-552: the tests of this public repository run on GitHub-hosted runners, never in a work VM). The tests
+# of tests/platform run in shards on ubuntu, each with four xdist workers; the Linux-only guest tests run in the
+# reusable workflow platform-guest-linux.yml; `combine` merges their coverage and holds the 100 % gate of
+# .coveragerc-platform. Lint and types: platform-static.yml; the web client: platform-web.yml. The jobs `combine`
+# waits for have at most 7 minutes and it has 2, so the execution of every run stays under ten minutes. On a pull
+# request every job waits for the job `review 1` (ADR-692): it passes only once the defect-free Review 1 comment of the
+# head exists, and platform-review-hold re-runs a held run then; `combine` fails while the run is held, it is never
+# skipped.
 name: platform-runner
 
 on:
   pull_request:
-    branches: [ad5f2026-agent-platform]
+    branches: [develop]
   push:
-    branches: [ad5f2026-agent-platform]
+    branches: [develop]
 
+# actions, pull-requests and issues: the job `review 1` reads whether the release workflow is active, the pull request
+# and its comments
 permissions:
   contents: read
+  actions: read
+  pull-requests: read
+  issues: read
+
+# a newer head of a pull request cancels the run of the older one; every push runs at once, in a group of its own
+concurrency:
+  group: platform-runner-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  lint:
+  review-1:
+    # ADR-692: the decision runs from the sources of the default branch, never from the pull request; a push to
+    # develop skips both steps and passes
+    name: review 1
     runs-on: ubuntu-latest
+    timeout-minutes: 3
     steps:
-      - uses: actions/checkout@v5
+      - name: Sources of the review hold (default branch)
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
-      - run: pip install -e ".[platform,platform-test]"
-      - run: make platform-lint platform-types platform-contracts
+          ref: ${{ github.event.repository.default_branch }}
+          path: .review-hold
+          persist-credentials: false
+          sparse-checkout: |
+            scripts
+            src/agent_cli
+      - name: review 1
+        if: github.event_name == 'pull_request'
+        working-directory: .review-hold
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HOLD_REPO: ${{ github.repository }}
+          HOLD_PR: ${{ github.event.pull_request.number }}
+          HOLD_HEAD: ${{ github.event.pull_request.head.sha }}
+          HOLD_BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HOLD_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          HOLD_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          if [ ! -f scripts/review_hold.py ]; then echo "review 1: the default branch holds no pull request CI"; exit 0; fi
+          PYTHONPATH=src python3 -P scripts/review_hold.py gate
 
   runner:
+    # Measured on 4 CPUs with six shards and the PostgreSQL server: 4.2 to 7 minutes of tests per shard (36 minutes in
+    # all) plus about 2.5 minutes of setup; twelve shards keep every job at about 5 to 6 minutes, within its 7.
+    name: platform tests ${{ matrix.shard }}/12
+    needs: review-1
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    services:
+      # The hub tests (tests/platform/hub) need a PostgreSQL server; throwaway, the password is a constant of this
+      # container only. The runner tests start ephemeral clusters of their own (initdb).
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 127.0.0.1:55432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      AGENT_HUB_TEST_POSTGRES: postgresql://postgres:postgres@127.0.0.1:55432/postgres
+      PYTEST_SHARD: ${{ matrix.shard }}/12
+      PYTHONPATH: scripts
+      COVERAGE_FILE: .coverage.shard${{ matrix.shard }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # test_legacy_untouched compares with origin/develop.
           fetch-depth: 0
-      - uses: actions/setup-python@v7
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - name: PostgreSQL binaries for the ephemeral test cluster (Linux)
-        if: runner.os == 'Linux'
-        run: echo "$(ls -d /usr/lib/postgresql/*/bin | sort -V | tail -1)" >> "$GITHUB_PATH"
-      - name: PostgreSQL binaries for the ephemeral test cluster (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          brew install postgresql@16
-          echo "$(brew --prefix postgresql@16)/bin" >> "$GITHUB_PATH"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      # The contract tests also run the TypeScript harness contracts/tools/validate.mjs (Ajv).
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: contracts/package-lock.json
+      - run: npm ci --prefix contracts
+      - name: PostgreSQL binaries for the ephemeral test clusters
+        run: find /usr/lib/postgresql -mindepth 2 -maxdepth 2 -name bin | sort -V | tail -1 >> "$GITHUB_PATH"
       - run: pip install -e ".[platform,platform-test,login]"
       # Headless Chromium for the mailbox-automation suites of the runner (RUN-13, Playwright for Python).
-      - run: python -m playwright install ${{ runner.os == 'Linux' && '--with-deps' || '' }} chromium
+      - run: python -m playwright install --with-deps chromium
       - run: >-
           coverage run --rcfile=.coveragerc-platform -m pytest -c tests/platform/pytest.ini
-          --confcutdir=tests/platform --import-mode=importlib -m "not linux and not live" tests/platform
-      - uses: actions/upload-artifact@v4
+          --confcutdir=tests/platform --import-mode=importlib -p pytest_shard -n 4
+          -m "not linux and not live" tests/platform
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: coverage-runner-${{ matrix.os }}
+          name: coverage-runner-${{ matrix.shard }}
           path: .coverage.*
           include-hidden-files: true
           if-no-files-found: error
 
   guest-linux:
+    # held: it fails at once instead of being skipped (ADR-692)
+    needs: review-1
+    if: ${{ !cancelled() }}
     uses: ./.github/workflows/platform-guest-linux.yml
+    with:
+      held: ${{ needs.review-1.result != 'success' }}
 
   combine:
-    needs: [runner, guest-linux]
+    # runs also when a job before it did not pass, and then fails: a held or failed run never leaves it skipped
+    needs: [review-1, runner, guest-linux]
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
+    timeout-minutes: 2
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v7
+      - name: The run is not held for Review 1
+        if: needs.review-1.result != 'success'
+        run: |
+          echo "::error title=review 1::waiting for the defect-free Review 1 comment of this head (review 1: ${{ needs.review-1.result }})"
+          exit 1
+      - name: Every shard and the guest tests passed
+        if: needs.runner.result != 'success' || needs.guest-linux.result != 'success'
+        run: |
+          echo "runner: ${{ needs.runner.result }}, guest-linux: ${{ needs.guest-linux.result }}"
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - run: pip install -e ".[platform-test]"
-      - uses: actions/download-artifact@v4
+      - run: pip install "coverage>=7.10.7"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: coverage-*
           merge-multiple: true

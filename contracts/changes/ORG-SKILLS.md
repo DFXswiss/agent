@@ -46,7 +46,7 @@ rule E-54). This record replaces the placeholder that #422 left on `develop`.
 - `vectors/log-events.json`: the kind matrix includes `settings.skills`.
 
 Producers and consumers: the web client and the agent tool write `settings.skills`; the runner keeps it (runner
-migration `0066_skill_settings`), writes the `skills` status and the audit row, and fails a start with
-`skills_unavailable`; the hub stores the audit row, notifies the admins (hub migration `0075_skill_sets` widens the
+migration `0072_skill_settings`), writes the `skills` status and the audit row, and fails a start with
+`skills_unavailable`; the hub stores the audit row, notifies the admins (hub migration `0082_skill_sets` widens the
 notification kinds) and derives the attention record. An older hub refuses the new audit action and failure reason,
 so the roll-out is hub first, then the runners and the goldens (guest change `ADR-433-skills`).

@@ -20,25 +20,28 @@ export const COVERS = [
   'list:task.consumption',
   'tab:charges',
   'list:task.charges',
+  'tab:ci',
+  'list:task.ci',
 ];
 
 const tab = (task: string, id: string) => `${task}?tab=${id}`;
 
-// the default tab "Claude Code" (KONZEPT E-43, E-46): the text protocol of the task with the prompt input below it
+// the tab "Claude Code" (KONZEPT E-43, E-46): the text protocol of the task with the prompt input below it
 test('tab:terminal', async ({ volume }, info) => {
   await openView(volume, info, {
     id: 'tab:terminal',
-    path: orgPath(volume.data, `/t/${volume.data.big_task}`),
+    path: tab(orgPath(volume.data, `/t/${volume.data.big_task}`), 'terminal'),
     ready: (page) => page.getByTestId('task.terminal'),
     primary: (page) => page.getByTestId('chat.composer.prompt'),
   });
 });
 
-// the task itself as a ticket: the summary, the fields panel and the linked pull requests
+// the task itself as a ticket, the default of the plain link (ADR-105 addendum of 2026-12-02): the summary, the fields
+// panel and the linked pull requests
 test('tab:details', async ({ volume }, info) => {
   await openView(volume, info, {
     id: 'tab:details',
-    path: tab(orgPath(volume.data, `/t/${volume.data.big_task}`), 'details'),
+    path: orgPath(volume.data, `/t/${volume.data.big_task}`),
     ready: (page) => page.getByTestId('task.details.summary'),
     primary: (page) => page.getByTestId('task.fields.status'),
   });
@@ -103,6 +106,17 @@ test('tab:consumption', async ({ volume }, info) => {
     ready: (page) => page.getByTestId('consumption.breakdown'),
     primary: (page) => page.getByTestId('consumption.reload'),
     also: ['list:task.consumption'],
+  });
+});
+
+// the runs of the platform's own CI of the volume task (ADR-691): one per pull request head, newest first
+test('tab:ci', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'tab:ci',
+    path: tab(orgPath(volume.data, `/t/${volume.data.big_task}`), 'ci'),
+    ready: (page) => page.getByTestId('ci.run').first(),
+    primary: (page) => page.getByTestId('ci.run.open').first(),
+    also: ['list:task.ci'],
   });
 });
 

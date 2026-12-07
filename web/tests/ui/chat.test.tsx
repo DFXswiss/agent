@@ -18,6 +18,7 @@ import { ChatTab } from '../../src/ui/task-tabs/chat/ChatTab';
 import Markdown from '../../src/ui/task-tabs/chat/Markdown';
 import { UsageSlot, usageStrip } from '../../src/ui/task-tabs/chat/UsageSlot';
 import { I18nProvider } from '../../src/ui/i18n';
+import { record } from '../core/attention/rows';
 import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { MAIN, mount, TASK, verified } from './chat-world';
 import { labelDevice } from './device-labels';
@@ -33,6 +34,8 @@ async function taskPage(
     locale?: 'en' | 'de';
     /** The search of the page: the chat tab unless a test names another (`''`: the default tab). */
     search?: string;
+    /** The task's attention record of the hub's read (absent: none). */
+    attention?: unknown;
   } = {},
 ) {
   const t = await taskWorld();
@@ -40,6 +43,7 @@ async function taskPage(
   t.client.on(`GET /v1/tasks/${TASK}`, () => ({
     task: row,
     sessions: options.session === null ? [] : [{ session: sessionRow(t, options.session ?? {}), transitions: [] }],
+    ...(options.attention === undefined ? {} : { attention: options.attention }),
   }));
   t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null, head: 0 }));
   const search = options.search ?? '?tab=chat';
@@ -52,16 +56,23 @@ const put = (t: TaskWorld, ...entries: EventEntry[]) => act(() => putEvents(t.st
 
 describe('task page', () => {
   it('shows the tabs from the registry and switches by the tab parameter', async () => {
-    // the default tab is "Claude Code" (KONZEPT E-43, E-46): the text protocol; without a main session it says that
-    // Claude Code is starting
+    // the plain link opens the task itself, the tab "Details" (the owner's decision of 2026-12-02, ADR-105 addendum)
     const { t, router } = await taskPage({ search: '', task: { main_session_id: null }, session: null });
     const tabs = screen.getAllByTestId(/^task\.tabs\.[a-z]+$/).map((tab) => tab.dataset.testid);
     expect(tabs.slice(0, 4)).toEqual([
+      'task.tabs.details',
       'task.tabs.terminal',
       'task.tabs.chat',
-      'task.tabs.details',
       'task.tabs.sessions',
     ]);
+    expect(screen.getByTestId('task.tabs.details')).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByTestId('task.details.summary')).toBeInTheDocument();
+    expect(screen.queryByTestId('task.terminal')).toBeNull();
+    // "Claude Code" is a tab a person chooses: the text protocol; without a main session it says that Claude Code is
+    // starting
+    fireEvent.click(screen.getByTestId('task.tabs.terminal'));
+    await screen.findByTestId('task.terminal');
+    expect(router.state.location.search).toBe('?tab=terminal');
     expect(screen.getByTestId('task.tabs.terminal')).toHaveAttribute('aria-current', 'page');
     expect(screen.getByTestId('task.tabs.terminal')).toHaveTextContent('Claude Code');
     expect(screen.getByTestId('task.terminal.protocol')).toBeInTheDocument();
@@ -82,6 +93,10 @@ describe('task page', () => {
     expect(screen.getByTestId('task.tabs.sessions')).toHaveAttribute('aria-current', 'page');
     fireEvent.click(screen.getByTestId('task.tabs.terminal'));
     await screen.findByTestId('task.terminal');
+    expect(router.state.location.search).toBe('?tab=terminal');
+    // the first tab needs no parameter: back to the task is the plain link
+    fireEvent.click(screen.getByTestId('task.tabs.details'));
+    await screen.findByTestId('task.details.summary');
     expect(router.state.location.search).toBe('');
     expect(activeTab('?tab=nope', [{ id: 'a', label: 'A' }])).toBe('a');
     expect(t.client.of(`GET /v1/tasks/${TASK}`)).toHaveLength(1);
@@ -104,6 +119,8 @@ describe('task page', () => {
   it('shows an unverifiable title and the closed state without a task menu', async () => {
     const { t } = await taskPage({
       task: { state: 'closed', closed_at: '2026-11-21T12:00:09.000Z', title_event_id: 'bad' },
+      // the hub's word of a closed task (contracts/changes/ATTENTION-STATE.md)
+      attention: record(TASK, { category: 'done', reason: 'closed' }),
     });
     put(t, {
       ...verified(t, 'task.meta', null),
@@ -114,7 +131,7 @@ describe('task page', () => {
       body: null,
     });
     expect(screen.getByTestId('task.title')).toHaveTextContent('Unverifiable title (signature_invalid)');
-    expect(screen.getByTestId('task.state')).toHaveTextContent('Closed');
+    await waitFor(() => expect(screen.getByTestId('task.state')).toHaveTextContent('Closed'));
     expect(screen.queryByTestId('task.menu')).toBeNull();
   });
 
@@ -246,9 +263,10 @@ describe('chat timeline and items', () => {
     expect(within(statuses[4]!).getByTestId('chat.status.cause')).toHaveTextContent(
       'The VM refused a call (guest_protocol).',
     );
-    // a local session the bridge on the person's computer did not take over says so, not "could not start" (ADR-308)
-    expect(statuses[5]).toHaveTextContent('The local session was not taken over (options_mismatch).');
-    expect(within(statuses[5]!).queryByTestId('chat.status.cause')).toBeNull();
+    // a stored status of a local session that was not taken over (KONZEPT E-47, removed by ADR-484) reads as its reason
+    // with its English cause, like every other failed start
+    expect(statuses[5]).toHaveTextContent(`Session failed: ${createI18n('en').error('agent_start_failed').title}`);
+    expect(within(statuses[5]!).getByTestId('chat.status.cause')).toHaveTextContent('options_mismatch');
     // the organization's skills of a start (ADR-433 section 5): source, number and commit
     expect(statuses[6]).toHaveTextContent(`Organization skills: 1 of a/b @ main, commit ${'e'.repeat(12)}`);
     expect(statuses[6]).toHaveAttribute('data-state', 'skills');

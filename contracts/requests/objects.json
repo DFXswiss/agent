@@ -6,7 +6,7 @@
   "$defs": {
     "failure_code": {
       "type": "string",
-      "description": "closed list of failure codes of device responses: timeout (flow or poll expired), busy (another request of this kind is active), credential_missing (e.g. no mailbox credential), code_invalid (authorization code refused), login_cli_failed, token_invalid (unexpected token format), upstream_error (GitHub/Anthropic/IMAP refused), upstream_unreachable, device_shutdown, token_refused (GitHub refused a stored token: revoked or unknown), scope_missing (a classic token without the repo scope; a Claude subscription login whose scopes lack user:profile or user:inference, ADR-092), sso_required (an organisation requires SSO authorisation of the token), flow_unavailable (the asked GitHub device flow is not set up on the device, KOR-65), github_not_connected (github.pull_status: no GitHub identity the requester may use, ADR-084 section 2), forbidden (github.pull_status: the device does not serve the workgroup or the requester cannot read it), no_screen (vnc.open: no sandbox of the owner with a screen waits for a human under the named target, ADR-106)",
+      "description": "closed list of failure codes of device responses: timeout (flow or poll expired), busy (another request of this kind is active), credential_missing (e.g. no mailbox credential), code_invalid (authorization code refused), login_cli_failed, token_invalid (unexpected token format), upstream_error (GitHub/Anthropic/IMAP refused; for a terminal.attach follow-up {session, files}: a malformed follow-up, a file that does not verify or that the guest's import refuses, or another error of the device, ADR-544), upstream_unreachable (for a terminal.attach follow-up: the hub, the session's VM or its guest cannot be reached), device_shutdown, token_refused (GitHub refused a stored token: revoked or unknown), scope_missing (a classic token without the repo scope; a Claude subscription login whose scopes lack user:profile or user:inference, ADR-092), sso_required (an organisation requires SSO authorisation of the token), flow_unavailable (the asked GitHub device flow is not set up on the device, KOR-65; a github.connect with an org_id that is not the operator's organization, before any call to GitHub, ADR-681), github_not_connected (github.pull_status: no GitHub identity the requester may use, ADR-084 section 2), forbidden (github.pull_status: the device does not serve the workgroup or the requester cannot read it; terminal.attach follow-up {session, files}: the connection's access is read, so nothing is placed, ADR-544), no_screen (vnc.open: no sandbox of the owner with a screen waits for a human under the named target, ADR-106), no_terminal (terminal.attach: the session does not run on this device with its tmux pane, ADR-544)",
       "enum": [
         "timeout",
         "busy",
@@ -23,7 +23,8 @@
         "flow_unavailable",
         "github_not_connected",
         "forbidden",
-        "no_screen"
+        "no_screen",
+        "no_terminal"
       ]
     },
     "github_body": {
@@ -126,7 +127,7 @@
       "additionalProperties": false
     },
     "migration_check": {
-      "description": "the migration numbers of an open pull request against its base (HOT-54, ADR-386 section 2), present only when the base declares .agent/migrations.json: blocked when merging would leave a series with a number twice, a gap or a changed migration; each finding names the series, the code, the file and the number it has to take (null for changed); added lists the pull request's new migrations; overlaps names other pull requests of the same request and base that take one of these numbers (a hint)",
+      "description": "the migration numbers or IDs of an open pull request against its base (HOT-54, ADR-386 section 2, ADR-504 section 6), present only when the base declares .agent/migrations.json: blocked when merging would leave a series with a number twice, a gap, an ID that is not unique, a requirement on a migration that is missing or not older, or a changed migration; each finding names the series, the code, the file and the number it has to take, in a series that takes IDs (.agent/migration-ids.json) a suggested ID (null for changed and requires, and in an ID series also while no ID exists yet or none fits 14 digits); added lists the pull request's new migrations, a late one (an ID below the highest ID of its series on the base) with that highest ID; overlaps names other pull requests of the same request and base that take one of these numbers or IDs (a hint)",
       "type": "object",
       "properties": {
         "blocked": {
@@ -149,7 +150,8 @@
                   "name",
                   "taken",
                   "duplicate",
-                  "gap"
+                  "gap",
+                  "requires"
                 ]
               },
               "file": {
@@ -191,7 +193,12 @@
               "version": {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 9999
+                "maximum": 99999999999999
+              },
+              "late": {
+                "type": "integer",
+                "minimum": 10000000000000,
+                "maximum": 99999999999999
               }
             },
             "required": [
@@ -219,7 +226,7 @@
               "version": {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 9999
+                "maximum": 99999999999999
               }
             },
             "required": [

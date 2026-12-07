@@ -6,8 +6,9 @@
 // tab "Costs"); below them the ticket fields with "Edit" and the status choice for writers (`TaskFields`: the same
 // form and requests as before, no write path of its own) and the linked pull requests with their state (`LinkList`,
 // as in the tab "Pull requests"), and what the task has consumed at one glance as a link to the tab "Consumption"
-// (`ConsumptionGlance`, ADR-477). Readers see everything read-only. The task list links here (`?tab=details`); "Claude
-// Code" stays the default tab and "Chat" the second (KONZEPT E-43, ADR-105). The fields stack in one column on a phone
+// (`ConsumptionGlance`, ADR-477). Readers see everything read-only. It is the first tab and the default: the plain link
+// of a task opens it (the owner's decision of 2026-12-02, ADR-105 addendum); the task list links here (`?tab=details`)
+// as well, "Claude Code" and "Chat" follow it. The fields stack in one column on a phone
 // and wrap long values, so the tab never scrolls sideways.
 import { type ReactNode, useEffect, useId, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -28,7 +29,7 @@ import { useI18n } from '../../i18n';
 import { knownPersonName } from '../../names/names';
 import { LinkList } from '../../pulls/LinkList';
 import type { TaskTabProps } from '../../registries/task-tabs';
-import { AgentStateLine, useAgentState } from '../../screens/home/AgentStateLine';
+import { AgentStateLine } from '../../screens/home/AgentStateLine';
 import { TaskFields } from '../../screens/task/TaskFields';
 import { useDirectory, useOrgView, useOwner, useTitle } from '../../screens/tasks/hooks';
 import { useReason } from '../../settings/sections/github/reason';
@@ -50,7 +51,7 @@ function Item({
 }: {
   readonly label: string;
   readonly testId: string;
-  readonly state?: string;
+  readonly state?: string | undefined;
   readonly children: ReactNode;
 }) {
   return (
@@ -208,7 +209,7 @@ function Summary({ row, directory }: { readonly row: TaskRow; readonly directory
   const owner = useOwner(row);
   const now = useNow(false);
   const record = useStore((state) => state.attention.rows[row.task_id] ?? null, app.store);
-  const agent = useAgentState(record, row);
+  const agent = record?.agent_state;
   const changed = lastChange(row);
   const time = (value: string) => formatEventTime(parseTime(value), { locale, timeZone: localTimeZone(), now });
   return (
@@ -234,7 +235,7 @@ function Summary({ row, directory }: { readonly row: TaskRow; readonly directory
         </Item>
         <Item label={t('task.details.agent')} testId="task.details.agent" state={agent}>
           {/* the one state in the words of the start page's card (06-web.md section 4.0) */}
-          <AgentStateLine attention={record} task={row} now={now} testId="task.details.agent" />
+          <AgentStateLine attention={record} now={now} testId="task.details.agent" />
         </Item>
         <Item label={t('task.details.created-by')} testId="task.details.created-by">
           {knownPersonName(t, directory, owner) ?? t('tasks.owner.unknown')}

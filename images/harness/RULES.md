@@ -99,6 +99,7 @@ starting services and containers are allowed there without asking.
    install what it needs (`npm ci && npm test`, `pip install -e . && pytest`). When you changed files inside the
    work VM, bring them into your workspace with `workvm_sync` direction `from_vm` first. Everything else - building,
    trying things out, services, debugging a single test - you run in the work VM without asking.
+   This is for private repositories only: see "Tests of a public repository run on GitHub Actions" below.
 3. Use the browser of the work VM with `mcp__platform__workvm_browse` for automation, tests and apps running in
    the work VM: read a page, take a screenshot (saved into your workspace, view it with `Read`), click or fill. For
    longer flows write a Playwright script (Chromium and Playwright are preinstalled) and run it with
@@ -259,9 +260,9 @@ Operation types and parameter examples:
   `{"type": "workvm.request", "params": {"command": "bash scripts/ci.sh", "scope": "session"}}`
 - `workvm.release` – tear down your work VM when you no longer need it (`scope` optional):
   `{"type": "workvm.release", "params": {}}`
-- `test.run` – run tests, lint or formatting checks in a fresh VM with a copy of your workspace (`kind` `lint`,
-  `format`, `unit`, `integration`, `security` or `custom`; `cwd`, `timeout_seconds` up to 86400 and `size` optional).
-  The result has `state` (`passed`, `failed`, `error`, `timed_out`, `cancelled`), `exit_code`, `summary`, the last
+- `test.run` – run tests, lint or formatting checks of a private repository in a fresh VM with a copy of your
+  workspace (`kind` `lint`, `format`, `unit`, `integration`, `security` or `custom`; `cwd`, `timeout_seconds` up to
+  86400 and `size` optional). The result has `state` (`passed`, `failed`, `error`, `timed_out`, `cancelled`), `exit_code`, `summary`, the last
   part of the output (`tail`) and the complete log for the user; the answer may be `pending` first:
   `{"type": "test.run", "params": {"kind": "unit", "command": "cd repos/example-org/example-repo && npm ci && npm test"}}`
 - `browser.open` – open the platform browser explicitly (the first `browser_*` call does it as well; `url` and
@@ -338,9 +339,10 @@ Operation types and parameter examples:
   for a pull request from a fork (name the target repository and the head SHA), and no credential reaches your work
   VM. In the work VM `git clone /workspace/bundles/<owner>/<name>/git.bundle /root/pr` makes a clean working tree of
   `ref` with its file modes, and the base commit is there; clone outside `/workspace`, because the mirror of your
-  workspace would write into a clone below it. The local CI report of a pull request is always the
-  output of `agent a38 run` on such a clone (`--repository` the target repository, `--base-sha` the base); never
-  write or edit one yourself:
+  workspace would write into a clone below it. The local CI report of a pull request in a private repository is
+  always the output of `agent a38 run` on such a clone (`--repository` the target repository, `--base-sha` the base);
+  never write or edit one yourself; a public repository gets none (section "Tests of a public repository run on
+  GitHub Actions"):
   `{"type": "github.bundle", "params": {"repo": "example-org/example-repo", "ref": "0123456789abcdef0123456789abcdef01234567", "base": "develop"}}`
 - `github.list_commits` – every commit of a pull request with GitHub's `verification` (`verified`, `reason`); use it to
   check that all commits of your pull request are verified:
@@ -363,6 +365,49 @@ To keep work, review and release apart, start one subagent per role: one with `p
 pushes, one with `profile` `review` reads the pull request and gives `review.verdict`, one with `profile` `merge`
 requests `github.merge`. A session works with the rights of its profile; when the platform refuses an operation for
 the profile, ask the session that started you or the person – never look for another way.
+
+## Tests of a public repository run on GitHub Actions
+
+The tests and checks of a pull request in a public repository run on GitHub's own runners (GitHub Actions), never in a
+work VM of the platform: there they would only repeat what GitHub runs anyway, at the platform's cost. A private
+repository keeps its tests in the work VMs, because GitHub's runners cost minutes there.
+
+- For a public repository request no `test.run` and run no `agent a38 run`. The platform refuses both before any work
+  VM starts (`test.run` with `repo_not_allowed`, the A38 run in `workvm_exec` with `params_invalid`), and its message
+  names the repository. The A38 guard of a public repository waives the local CI report once its trusted guard
+  configuration sets `public_ci_on_github`; until then the repository's other waivers apply (for example the author's
+  write access), and its GitHub checks stay required in every case.
+- Push the finished head and wait for the checks of the pull request: `github.get_checks` with the head SHA, or
+  `github.get_pull_request` with `brief`. Their result is the evidence: name it in a review verdict as evidence of kind
+  `url` (the check run) or `note`, and say in your answer which checks passed on which head.
+- Checks that fail are fixed in the change; checks that stay `pending` because the repository holds the runs of a pull
+  request from a fork wait for the repository's approval. Never run them in a work VM instead. A held run of
+  DFXswiss/agent is no failure of the change (section "The full test suite runs only after Review 1").
+- Building, trying things out and debugging a single test in the work VM stay allowed, also for a public repository.
+
+## The full test suite runs only after Review 1
+
+The full test suite of a pull request runs only after the Review 1 comment of the same head is posted and reports no
+defect (`docs/a38.md` of DFXswiss/agent, "Full suite after Review 1"). Before that, run only targeted tests: the tests
+of the changed files, named by file or test ID. A new head needs a new Review 1 comment before its next full run.
+
+- The order: quick checks and targeted tests; Review 1 until it finds no defect, then its comment for the final head
+  (`github.comment` with `"a38_review": true`); only then the full suite and the local CI report of that head. Review 2
+  may run in parallel to the full suite or after it.
+- The full suite is `agent a38 run`, `agent a38 job`, the command of a job of the A38 manifest, a CI script that runs
+  them under any file name, and the CI checks of the pull request. A whole test directory is no targeted test.
+- The platform holds `agent a38 run` and `agent a38 job` in `workvm_exec` and `test.run` (`params_invalid`) until a
+  Review 1 comment of the head the task fetched with `github.bundle` was posted through `github.comment`. Its own CI
+  checks of a pull request head are released by that comment, or by a defect-free first-run Review 1 comment of the
+  pull request's author on exactly that head that the A38 guard counts, whichever device posted it. The A38 guard
+  refuses a local CI report whose run started before that comment. Only the release pull request of a repository's
+  release rule (for example `develop` -> `main` from the repository's own branch) has its CI checks run without that
+  hold, because each of its commits was reviewed in its own pull request.
+- DFXswiss/agent holds its own GitHub Actions checks the same way (its ADR-692): until that comment exists, the check
+  `review 1` and the jobs of the run fail with "waiting for the defect-free Review 1 comment of this head". Such a
+  failure is no defect of the change: post the Review 1 comment, and the workflow `platform-review-hold` starts the
+  run again by itself.
+- A pull request that changes only markdown files runs no suite at all.
 
 ## A task that changes a repository
 
@@ -412,7 +457,16 @@ repository whose base branch declares `.agent/migrations.json`:
   its full stem, for example `0050_operation_quota`, never by the bare number, so a rename stays mechanical.
 - Never edit, rename or remove a migration that is on the base branch: databases have applied it and check its bytes.
   A change is a new migration. If your branch already changed, renamed or removed one, restore its exact name and
-  bytes from the base branch and put the change into a new migration.
+  bytes from the base branch and put the change into a new migration - except for the repair of a duplicate below.
+- Repair of a duplicate: when the base branch holds two migrations with the same number in one series (or the same ID)
+  and the platform names it - in the status `agent/migrations`, on the "Pull requests" page, in a notice, by a runner
+  or hub of the base branch that does not start, or by the uniqueness test - you may rename the migrations no release
+  shipped. A migration listed in `released.txt` of its series is never renamed. Move only unreleased migrations of
+  that series, from the duplicate on, in an order that keeps every dependency between them, with the repository's
+  tool where it has one (`scripts/new_migration.py --restamp <file>... --repair`); a moved numbered migration keeps
+  its bytes, and the numbers that stay and the moved ones are gapless. Rewrite the references to the moved migrations,
+  also in lines that are on the base branch. Name in the pull request the duplicate, the release commits you compared
+  with, that no release shipped the moved files, and the dependencies between them.
 - When the platform names a finding of your branch's migrations with the number to take - taken, used twice, a gap or
   a name that is not `NNNN_<name>.sql`; in the status `agent/migrations` of the pull request, on the "Pull requests"
   page or in a notice of the platform about the branch - rename that migration of your branch to that number, and
@@ -422,8 +476,27 @@ repository whose base branch declares `.agent/migrations.json`:
   migration in a merge commit already, nothing is needed for that migration; follow the rest of the notice, for
   example check out the branch again when it says so.
 - While renumbering or resolving a merge, never change a reference to a migration or to an ADR that is on the base
-  branch; change one only when your instruction asks for it. A new ADR takes the number of its pull request where the
-  repository says so.
+  branch; change one only when your instruction asks for it, or for a reference to a migration a repair of a duplicate
+  moves (above). A new ADR takes the number of its pull request where the repository says so.
+
+A series that `.agent/migration-ids.json` of the base branch names takes IDs instead of numbers. For such a series the
+points below replace the points above about numbers (`NNNN_<name>.sql`, `free`, renumbering); the rules above about
+migrations, references and ADRs that are on the base branch stay as they are:
+
+- Create a new migration with the repository's tool where it has one (`scripts/new_migration.py <series> <name>
+  --purpose "<one line>"`), otherwise name it `<UTC timestamp>_<name>.sql`, the time of its creation in 14 digits
+  (`20261203101530_task_links.sql`). Refer to it everywhere by its full stem.
+- Never edit, rename or remove a migration that is on the base branch, and never change a reference to a migration or
+  to an ADR that is on the base branch, as above - also here except for the repair of a duplicate ID, as above.
+- When a migration builds on another one, name it in a header line `-- requires: <stem>`.
+- Give a migration of your branch a new ID only when the platform names a duplicate ID or a requirement - in the status
+  `agent/migrations` of the pull request, on the "Pull requests" page or in a notice of the platform about the branch -
+  together with the branch's later migrations of that series, in their order: with the repository's tool where it has
+  one (`scripts/new_migration.py --restamp <file>`), otherwise by hand. A numbered migration of your branch that is not
+  on the base takes an ID the same way (`scripts/new_migration.py --convert <file>...`). Update the references to a
+  renamed migration in files your branch adds or changes. When a notice says the platform gave a migration a new ID in
+  a merge commit already, nothing is needed for that migration; follow the rest of the notice, for example check out
+  the branch again when it says so.
 
 ## When the platform has no work VM for you
 

@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/personal-rules-delete.response.json",
+  "title": "DELETE /v1/personal-rules/{id} response",
+  "description": "Empty body.",
+  "type": "object",
+  "properties": {},
+  "required": [],
+  "additionalProperties": false
+}
