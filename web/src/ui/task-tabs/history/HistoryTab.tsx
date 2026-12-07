@@ -128,7 +128,8 @@ export function HistoryTab({ orgId, taskId }: TaskTabProps) {
         kindOf: (id) => principals?.get(id)?.kind ?? 'user',
         isAgent: (id) => principals?.get(id)?.kind === AGENT,
       },
-      !loaded.eventsComplete,
+      // per kind: a kind read to its start shows its first event as the change it was, not as "earliest"
+      loaded.partialKinds,
       loaded.unverifiedEvents,
     );
   }, [loaded, events, state]);

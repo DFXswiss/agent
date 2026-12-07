@@ -281,6 +281,27 @@ describe('the history tab', () => {
     expect(what()).toEqual(['Hat die Aufgabe angelegt', 'Ticket-Status: – → In Arbeit', 'Dringlichkeit: – → Hoch']);
   });
 
+  it('marks only the kind read partially: the title read to its start shows its first event as a change', async () => {
+    const t = await world();
+    t.client.on(`GET /v1/orgs/${t.org}/audit`, () => ({ rows: [], next_before: null, actors: {} }));
+    // task.meta is read to its start; task.fields has older pages than are read
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, (_body, target) =>
+      target.includes('kinds=task.meta')
+        ? { events: [], next_before: null }
+        : { events: [], next_before: Math.min(Number(/before=(\d+)/.exec(target)![1]) - 1, 1000) },
+    );
+    putEvents(t.store, t.wg, [
+      sealed(t, 10, 10, 'task.meta', { title: 'Alpha' }),
+      sealed(t, 11, 11, 'task.fields', { values: { '2925be74-42cf-7111-8e3a-b94aa95c3d3d': 3 }, labels: [] }),
+    ]);
+    mount(t, <HistoryTab orgId={t.org} taskId={TASK} />);
+    await waitFor(() => expect(screen.getByTestId('task.history.list')).toBeInTheDocument());
+    expect(what()).toEqual([
+      'Title: – → Alpha',
+      'The oldest state read (older changes of the sealed fields were not read)',
+    ]);
+  });
+
   it('says how many events failed verification, and the next change of that kind starts from locked', async () => {
     const t = await world();
     t.client.on(`GET /v1/orgs/${t.org}/audit`, () => ({ rows: [], next_before: null, actors: {} }));
