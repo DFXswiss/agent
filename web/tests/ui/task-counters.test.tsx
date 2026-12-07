@@ -1,13 +1,14 @@
 // U-WEB-ui-tasks (dashboard counters, ADR-108 section 1, HOME-TOTALS): `useTaskCounts` asks one organization's route
 // for one organization and the hub's counters over every organization of the user but the ones not shown
 // (`GET /v1/me/tasks/counts?exclude_org=…`) for several – it adds nothing up –, shows zero without an organization,
-// drops an answer that arrives after the organizations changed, and stays pending without a request while more than
-// `EXCLUDED_MAX` organizations are left out.
+// drops an answer that arrives after the organizations changed, stays pending without a request while more than
+// `EXCLUDED_MAX` organizations are left out, and asks the hub for the workgroups a view chose (one by its
+// organization's route, several by `GET /v1/me/tasks/counts?wg=…`; more than `WG_MAX`: pending).
 import { renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
-import { EXCLUDED_MAX, NO_COUNTS } from '../../src/core/tasks/counts';
+import { EXCLUDED_MAX, NO_COUNTS, WG_MAX } from '../../src/core/tasks/counts';
 import { useTaskCounts } from '../../src/ui/screens/tasks/TaskCounters';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { type TaskWorld, taskWorld } from '../core/tasks/world';
@@ -32,7 +33,7 @@ const counted = (t: TaskWorld) => t.client.calls.filter((call) => call.target.in
 describe('useTaskCounts', () => {
   it('shows zero without an organization and asks nobody', async () => {
     const t = await taskWorld();
-    const { result } = renderHook(() => useTaskCounts([], null, null, []), { wrapper: wrapper(t) });
+    const { result } = renderHook(() => useTaskCounts([], null, [], []), { wrapper: wrapper(t) });
     await waitFor(() => expect(result.current).toEqual({ counts: NO_COUNTS, failed: false }));
     expect(counted(t)).toEqual([]);
   });
@@ -48,7 +49,7 @@ describe('useTaskCounts', () => {
     t.client.on('GET /v1/orgs/b/tasks/counts', later);
     t.client.on('GET /v1/me/tasks/counts', () => ANSWER);
     const none: readonly string[] = [];
-    const { result, rerender } = renderHook(({ orgs, excluded }) => useTaskCounts(orgs, null, null, [], excluded), {
+    const { result, rerender } = renderHook(({ orgs, excluded }) => useTaskCounts(orgs, null, [], [], excluded), {
       wrapper: wrapper(t),
       initialProps: { orgs: ['a'] as readonly string[], excluded: none },
     });
@@ -78,7 +79,7 @@ describe('useTaskCounts', () => {
     t.client.on('GET /v1/me/tasks/counts', () => ANSWER);
     // 2 logs verified, 101 not: one address cannot leave them all out (the hub refuses more than EXCLUDED_MAX)
     const unverified = Array.from({ length: EXCLUDED_MAX + 1 }, (_, index) => `x${index}`);
-    const { result, rerender } = renderHook(({ excluded }) => useTaskCounts(['a', 'b'], null, null, [], excluded), {
+    const { result, rerender } = renderHook(({ excluded }) => useTaskCounts(['a', 'b'], null, [], [], excluded), {
       wrapper: wrapper(t),
       initialProps: { excluded: unverified as readonly string[] },
     });
@@ -91,5 +92,32 @@ describe('useTaskCounts', () => {
     expect(counted(t)).toHaveLength(1);
     expect(counted(t)[0]!.target.split('exclude_org=')).toHaveLength(EXCLUDED_MAX + 1);
     expect(result.current.failed).toBe(false);
+  });
+
+  it('asks the hub for the workgroups a view chose and waits while more than 100 are chosen', async () => {
+    const t = await taskWorld();
+    t.client.on('GET /v1/orgs/a/tasks/counts', () => ({ ...ANSWER, total: 1 }));
+    t.client.on('GET /v1/me/tasks/counts', () => ANSWER);
+    const many = Array.from({ length: WG_MAX + 1 }, (_, index) => ({ org: 'a', wg: `w${index}` }));
+    const { result, rerender } = renderHook(
+      ({ orgs, picked }) => useTaskCounts(orgs, 'status=todo', picked, ['w1', 'w2'], ['c']),
+      { wrapper: wrapper(t), initialProps: { orgs: ['a'] as readonly string[], picked: [{ org: 'a', wg: 'w1' }] } },
+    );
+    await waitFor(() => expect(result.current.counts?.total).toBe(1));
+    // two workgroups of two organizations: one count of the hub, no organization left out
+    rerender({
+      orgs: ['a', 'b'],
+      picked: [
+        { org: 'a', wg: 'w1' },
+        { org: 'b', wg: 'w2' },
+      ],
+    });
+    await waitFor(() => expect(result.current.counts?.total).toBe(3));
+    rerender({ orgs: ['a'], picked: many });
+    await waitFor(() => expect(result.current).toEqual({ counts: null, failed: false }));
+    expect(counted(t).map((call) => call.target)).toEqual([
+      '/v1/orgs/a/tasks/counts?status=todo&wg=w1',
+      '/v1/me/tasks/counts?status=todo&wg=w1&wg=w2',
+    ]);
   });
 });

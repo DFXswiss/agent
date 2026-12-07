@@ -23,7 +23,11 @@
   at the hub; `--mine` (the owner or the person of the owning agent account), `--search`, GitHub organisation and
   repository here because they are sealed. `counts` are the hub's counters per status and urgency
   (`GET /v1/orgs/{org}/tasks/counts` of one organization; over every organization of the user
-  `GET /v1/me/tasks/counts`, counted by the hub, HOME-TOTALS; without an organization none).
+  `GET /v1/me/tasks/counts`, counted by the hub, HOME-TOTALS; without an organization none). ADR-455: `--label`
+  filters here on the opened `task.fields`; every row carries its `number`, and a saved view's dashboard
+  (`Dashboard.details`) also the sealed GitHub fields, custom field values and labels of each row. Each workgroup's
+  list is read for at most `OVERVIEW_PAGES` pages: `complete` false says that one was cut (the hub named a further
+  page), `read` how many rows the hub listed before the filters applied here.
 """
 
 from __future__ import annotations
@@ -31,11 +35,11 @@ from __future__ import annotations
 import math
 import time
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, cast
 from urllib.parse import parse_qsl, urlencode
 
-from agent_platform import identities, tickets
+from agent_platform import customfields, grouping, identities, tickets
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -197,20 +201,50 @@ def session_control(account: Account, session: str, action: str) -> dict[str, An
 
 
 def search_text(text: str) -> str:
+    """The form a title search compares in (ADR-455 section 2; `customfields.searched` for a custom text, the same)."""
     return unicodedata.normalize("NFKC", text).lower().strip()
 
 
-def _wg_tasks(
-    account: Account, wg: str, state: str | None, extra: dict[str, str] | None = None
+@dataclass
+class Reading:
+    """How far the lists were read: `complete` false when a list was cut after `OVERVIEW_PAGES` pages while the hub
+    named a further one, `read` the rows the hub listed (before the filters applied here); `checked` false when the
+    "not unique" scan could not read a workgroup of a topic, `unchecked` the tasks whose values it could not open
+    (`tickets.RowFilter`)."""
+
+    complete: bool = True
+    read: int = 0
+    checked: bool = True
+    unchecked: set[str] = field(default_factory=set)
+
+
+def wg_tasks(
+    account: Account,
+    wg: str,
+    state: str | None,
+    extra: dict[str, str] | None = None,
+    *,
+    pages: int | None = OVERVIEW_PAGES,
+    reading: Reading | None = None,
 ) -> list[dict[str, Any]]:
-    """The rows of a workgroup's list, page by page (at most `OVERVIEW_PAGES`); `extra` the order and the hub's
-    ticket filters (default newest activity first)."""
+    """The rows of a workgroup's list, page by page (at most `pages`, None: to the end); `extra` the order and the
+    hub's ticket filters (default newest activity first); `reading` counts the rows and notes a cut list."""
     rows: list[dict[str, Any]] = []
     before: str | None = None
-    for _page in range(OVERVIEW_PAGES):
+    read = 0
+    while True:
+        if pages is not None and read >= pages:
+            # the hub named a further page: the list is cut (complete by the cursor, not by the rows)
+            if reading is not None:
+                reading.complete = False
+            break
         query = {"limit": TASK_PAGE, "order": "activity", **({"state": state} if state else {}), **(extra or {})}
         answer = account.call("GET", f"/v1/workgroups/{segment(wg)}/tasks?{urlencode({**query, **_cursor(before)})}")
-        rows += [row for row in rows_of(answer, "tasks") if row.get("wg_id") == wg]
+        found = [row for row in rows_of(answer, "tasks") if row.get("wg_id") == wg]
+        rows += found
+        if reading is not None:
+            reading.read += len(found)
+        read += 1
         following = answer.get("next_before")
         if not isinstance(following, str):
             break
@@ -254,6 +288,8 @@ class Dashboard:
     search: str = ""
     filters: tickets.Filters | None = None
     order: str = "activity"
+    details: bool = False
+    """Every row also carries its sealed fields, custom field values and labels (`task view apply`, ADR-455)."""
 
 
 def _places(account: Account, query: Dashboard) -> list[tuple[str, list[str]]]:
@@ -270,43 +306,62 @@ def _places(account: Account, query: Dashboard) -> list[tuple[str, list[str]]]:
     return found
 
 
-def _org_rows(account: Account, org: str, wgs: list[str], query: Dashboard) -> list[dict[str, Any]]:
+def _org_rows(
+    account: Account, org: str, wgs: list[str], query: Dashboard, reading: Reading | None = None
+) -> list[dict[str, Any]]:
     """The rows of one organization's workgroups for the query (before the filters applied here)."""
     hub = dict(parse_qsl(tickets.list_query(account, org, query.filters).lstrip("&")))
     sealed = query.filters is not None and query.filters.sealed()
     names = account.names(org).workgroups
+    # over several organizations a label or field another one lacks matches nothing here; for the one organization
+    # asked for (`--org`) it is refused (`label_unknown`, `field_unknown`), as `task list --wg`
+    custom = tickets.row_filter(account, org, query.filters, strict=query.org is not None)
     rows: list[dict[str, Any]] = []
     for wg in wgs:
         metas_of = metas(account, org, wg)
-        ticket_meta = tickets.ticket_meta(account, org, wg) if sealed else {}
+        ticket_meta = tickets.ticket_meta(account, org, wg) if sealed or query.details else {}
+        values = customfields.Values(account, org, wg, bulk=True)
         state = None if query.state == OPEN else query.state
         listed = [
             row
-            for row in _wg_tasks(account, wg, state, {**hub, "order": query.order})
+            for row in wg_tasks(
+                account, wg, state, {**hub, "order": query.order}, pages=OVERVIEW_PAGES, reading=reading
+            )
             if query.state != OPEN or row.get("state") != "closed"
         ]
+        if custom is not None:
+            listed = custom.keep(account, org, listed, values)
+        stored = values.of(str(row.get("task_id")) for row in listed) if query.details else {}
         topics = tickets.topics(account, org) if any(row.get("topic_id") for row in listed) else {}
         for row in listed:
             task = str(row.get("task_id"))
             if sealed and not cast(tickets.Filters, query.filters).matches(ticket_meta.get(task, {})):
                 continue
             title, owner = metas_of.get(task, (None, None))
-            rows.append(
-                {
-                    "task_id": row.get("task_id"),
-                    "org_id": org,
-                    "wg_id": wg,
-                    "workgroup": names.get(wg),
-                    "state": row.get("state"),
-                    "title": title,
-                    "owner_id": owner,
-                    **tickets.row_fields(row, topics),
-                    "created_at": row.get("created_at"),
-                    "last_activity_at": row.get("last_activity_at"),
-                    # the consumption figures of a list ordered by one of them (ADR-477 section 4)
-                    **({"consumption": row["consumption"]} if isinstance(row.get("consumption"), dict) else {}),
-                }
-            )
+            found = {
+                "task_id": row.get("task_id"),
+                "number": row.get("number"),
+                "org_id": org,
+                "wg_id": wg,
+                "workgroup": names.get(wg),
+                "state": row.get("state"),
+                "title": title,
+                "owner_id": owner,
+                **tickets.row_fields(row, topics),
+                "created_at": row.get("created_at"),
+                "last_activity_at": row.get("last_activity_at"),
+                # the consumption figures of a list ordered by one of them (ADR-477 section 4)
+                **({"consumption": row["consumption"]} if isinstance(row.get("consumption"), dict) else {}),
+            }
+            if query.details:
+                meta = ticket_meta.get(task, {})
+                found.update({name: meta.get(name) or None for name in ("github_org", "github_repo")})
+                held = stored[task]
+                found.update({"values": held.values, "labels": held.labels, "fields_locked": held.locked})
+            rows.append(found)
+    if custom is not None and reading is not None:
+        reading.checked = reading.checked and custom.complete
+        reading.unchecked |= custom.unchecked
     return rows
 
 
@@ -341,7 +396,19 @@ def _counts(account: Account, orgs: list[str], query: Dashboard) -> dict[str, An
 
 
 OVERVIEW_KEYS = ("working", "waiting", "no_agent")
-OVERVIEW_HELP = "only open tasks: in progress (working), waiting for a question (waiting), without an agent (no-agent)"
+OVERVIEW_HELP = (
+    "only open tasks: in progress (working), waiting for a question (waiting), without an agent (no-agent), or one"
+    " situation of the start page (answer, person, merge, decision, stuck, paused, result, todo)"
+)
+FIELD_FILTER_HELP = (
+    "only tasks whose custom field has this value: NAME=VALUE (empty: no value), NAME>=VALUE or NAME<=VALUE for an"
+    " integer or date field; repeatable"
+)
+NOT_UNIQUE_HELP = "only tasks whose unique field holds a value another task of its topic holds too"
+GROUP_HELP = (
+    "groups of the tasks: topic, label, status, urgency, assignee, or field:<name> (a single choice field of the"
+    " --topic); the answer's groups carry key, name, count and rows"
+)
 
 
 def task_overview(account: Account, query: Dashboard) -> dict[str, Any]:
@@ -349,7 +416,8 @@ def task_overview(account: Account, query: Dashboard) -> dict[str, Any]:
     if query.order not in tickets.ORDERS or query.state not in (None, OPEN, *TASK_STATES):
         raise PlatformError("invalid_argument")
     places = _places(account, query)
-    merged = [row for org, wgs in places for row in _org_rows(account, org, wgs, query)]
+    reading = Reading()
+    merged = [row for org, wgs in places for row in _org_rows(account, org, wgs, query, reading)]
     merged.sort(key=tickets.sort_key(query.order), reverse=True)
     wanted = search_text(query.search)
 
@@ -370,6 +438,10 @@ def task_overview(account: Account, query: Dashboard) -> dict[str, Any]:
         "workgroups": [wg for _org, wgs in places for wg in wgs],
         "counts": _counts(account, [org for org, _wgs in places], query),
         "tasks": rows,
+        # with "not unique" also false when a task of a topic could not be checked (`unchecked` counts those tasks)
+        "complete": reading.complete and reading.checked and not reading.unchecked,
+        "read": reading.read,
+        **({"unchecked": len(reading.unchecked)} if query.filters is not None and query.filters.not_unique else {}),
     }
 
 
@@ -394,6 +466,9 @@ def dashboard_filters(args: Any) -> tickets.Filters | None:
         github_org=args.github_org,
         github_repo=args.repo,
         overview=args.overview,
+        label=args.label,
+        fields=tuple(args.field or ()),
+        not_unique=args.not_unique,
     )
     return None if found == tickets.Filters() else found
 
@@ -408,7 +483,9 @@ def _overview(account: Account, args: Any, context: Context) -> dict[str, Any]:
         filters=dashboard_filters(args),
         order=args.order or "activity",
     )
-    return task_overview(account, query)
+    result = task_overview(account, query)
+    how = grouping.grouping(account, result["organizations"], args.group_by, args.topic)
+    return grouping.grouped(account, result, how)
 
 
 def _show(account: Account, args: Any, context: Context) -> dict[str, Any]:
@@ -461,7 +538,7 @@ def register(tree: Tree) -> None:
     sub = tree.command(
         group,
         "overview",
-        _overview,
+        Account.reading(_overview),
         "the task dashboard: every task the user reads in all organizations (or one), filtered, sorted, counted",
         example='agent-platform task overview [--org <org_id>] [--state working] [--mine] [--search "deploy"]',
         words=(
@@ -483,6 +560,10 @@ def register(tree: Tree) -> None:
     sub.add_argument("--topic", help="only tasks of this topic (from `topic list`, or none)")
     sub.add_argument("--github-org", help="only tasks of this GitHub organisation")
     sub.add_argument("--repo", help="only tasks of this repository (owner/name)")
+    sub.add_argument("--label", help="only tasks with this label (its name or ID, `label list`)")
+    sub.add_argument("--field", action="append", metavar="NAME=VALUE", help=FIELD_FILTER_HELP)
+    sub.add_argument("--not-unique", action="store_true", help=NOT_UNIQUE_HELP)
+    sub.add_argument("--group-by", metavar="GROUP", help=GROUP_HELP)
     sub.add_argument("--overview", choices=tickets.OVERVIEWS, help=OVERVIEW_HELP)
     sub.add_argument(
         "--order",

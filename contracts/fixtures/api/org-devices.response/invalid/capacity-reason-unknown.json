@@ -1,0 +1,24 @@
+{
+  "devices": [
+    {
+      "device_id": "01930014-0000-7000-8000-000000000014",
+      "kind": "platform",
+      "state": "active",
+      "online": true,
+      "last_seen_at": "2026-12-04T17:58:00.000Z",
+      "agent_version": "0.1.0",
+      "capacity": {
+        "vm_memory_budget_mib": 28672,
+        "vm_memory_used_mib": 16853,
+        "vm_slots_total": 3,
+        "vm_slots_free": 1,
+        "pool_ready": 0
+      },
+      "capacity_low": true,
+      "capacity_reasons": [
+        "disk"
+      ],
+      "assigned_wgs": []
+    }
+  ]
+}

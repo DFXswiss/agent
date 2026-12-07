@@ -25,21 +25,31 @@ interface Loaded {
   readonly failed: boolean;
 }
 
+/** A chosen workgroup of an organization. */
+export interface PickedWorkgroup {
+  readonly org: string;
+  readonly wg: string;
+}
+
 const PENDING: Loaded = { counts: null, failed: false };
 
-/** The counters of the shown `orgs` for the list key `filter` (one workgroup: `wg`): of one org its own, of several the
- *  hub's count over every org of the user but the ones not shown (`excluded`), of none zero; null until the first
- *  answer, and pending without a request while more than `EXCLUDED_MAX` are left out (`countsPending`). */
+/**
+ * The counters of the shown `orgs` for the list key `filter`, as the hub counts them (`loadCounts`): of the chosen
+ * workgroups when `picked` names some, else of one org its own, of several the hub's count over every org of the user
+ * but the ones not shown (`excluded`), of none zero; null until the first answer, and pending without a request while
+ * one address cannot carry the list (`countsPending`).
+ */
 export function useTaskCounts(
   orgs: readonly string[],
   filter: string | null,
-  wg: string | null,
+  picked: readonly PickedWorkgroup[],
   wgs: readonly string[],
   excluded: readonly string[] = [],
 ): Loaded {
   const { app } = useAppEnv();
   const key = orgs.join(',');
   const excludedKey = excluded.join(',');
+  const pickedKey = picked.map((item) => item.wg).join(',');
   const wgsKey = wgs.join(',');
   const select = useMemo(() => selectCountsSignature(wgsKey), [wgsKey]);
   const signature = useStore(select, app.store);
@@ -50,9 +60,10 @@ export function useTaskCounts(
     let current = true;
     const orgs = key === '' ? [] : key.split(',');
     const left = excludedKey === '' ? [] : excludedKey.split(',');
-    // too many left out for one address: no request until enough logs are verified
-    if (countsPending(orgs, left)) return;
-    const load = orgs.length === 0 ? Promise.resolve(NO_COUNTS) : loadCounts(app.tasks, orgs, filter, wg, left);
+    const chosen = pickedKey === '' ? [] : pickedKey.split(',');
+    // too long a list for one address: no request (`countsPending`)
+    if (countsPending(orgs, left, chosen)) return;
+    const load = orgs.length === 0 ? Promise.resolve(NO_COUNTS) : loadCounts(app.tasks, orgs, filter, chosen, left);
     load.then(
       (counts) => {
         if (current) setLoaded({ counts, failed: false });
@@ -64,8 +75,14 @@ export function useTaskCounts(
     return () => {
       current = false;
     };
-  }, [app, key, excludedKey, filter, wg, signature, round]);
-  return countsPending(orgs, excluded) ? PENDING : loaded;
+  }, [app, key, excludedKey, pickedKey, filter, signature, round]);
+  return countsPending(
+    orgs,
+    excluded,
+    picked.map((item) => item.wg),
+  )
+    ? PENDING
+    : loaded;
 }
 
 const BUTTON =

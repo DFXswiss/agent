@@ -302,6 +302,22 @@ describe('dedupe', () => {
       'header_invalid',
     );
   });
+
+  it('names the jobs of github.rerun: failed by default, all for failed_only false (ADR-552)', async () => {
+    const base = { repo: 'A/B', run_id: 9001, run_attempt: 2 };
+    expect(await dedupe.dedupeFields('github.rerun', base)).toEqual({
+      repo: 'a/b',
+      run_id: 9001,
+      run_attempt: 2,
+      jobs: 'failed',
+    });
+    expect((await dedupe.dedupeFields('github.rerun', { ...base, failed_only: true })).jobs).toBe('failed');
+    expect((await dedupe.dedupeFields('github.rerun', { ...base, failed_only: false })).jobs).toBe('all');
+    expect(await codeOf(() => dedupe.dedupeFields('github.rerun', { ...base, failed_only: 'no' }))).toBe(
+      'header_invalid',
+    );
+    expect(await codeOf(() => dedupe.dedupeFields('github.rerun', { ...base, run_attempt: 0 }))).toBe('header_invalid');
+  });
 });
 
 describe('context checkpoints', () => {

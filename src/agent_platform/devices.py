@@ -43,7 +43,9 @@ from agent_runner.crypto.log.verify import VerifiedLog
 DEVICE_PROFILE = "device.profile"
 LABEL_MAX = 100
 DEVICE_EXPIRY_HOURS = 24
-HUB_FIELDS = ("online", "last_seen_at", "agent_version", "capacity", "capacity_low", "state", "vms")
+HUB_FIELDS = ("online", "last_seen_at", "agent_version", "capacity", "capacity_low", "capacity_reasons", "state", "vms")
+"""What `device list` shows of the hub's row; `capacity_reasons` names what is short, as the web's device card does
+(`agent_hub.scheduler.core.Capacity.reasons`; null from a hub before CAPACITY-STATE)."""
 
 
 def device_label(text: str) -> str:

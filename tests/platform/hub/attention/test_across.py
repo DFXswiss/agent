@@ -17,7 +17,7 @@ import pytest
 
 from agent_hub.attention import read
 from agent_hub.orgs.logs import member_orgs
-from agent_hub.tasks.routes import EXCLUDED_MAX
+from agent_hub.tasks.routes import EXCLUDED_MAX, WG_MAX
 from tests.platform.contracts.harness import CONTRACTS
 from tests.platform.hub.attention.support import Situation
 from tests.platform.hub.orgs.support import new_id
@@ -118,6 +118,31 @@ def test_the_dashboard_counts_across_orgs_leave_out_the_excluded_orgs(situation:
     assert _counts(writer, "/v1/me/tasks/counts", exclude_org=[newer, situation.desk.org])["total"] == 0
 
 
+def test_the_dashboard_counts_of_chosen_workgroups_across_orgs(situation: Situation) -> None:
+    """The workgroups a saved view chose (`wg`, repeated; ADR-455 section 6), of one or several orgs: the hub counts
+    exactly these, the sum of each one's org route; one the caller cannot read is not found."""
+    newer = _scene(situation)
+    writer, desk = situation.scene.writer, situation.desk
+    with situation.hub.pool.connection() as connection:
+        row = connection.execute("SELECT default_wg FROM hub.org WHERE id = %s", (newer,)).fetchone()
+    assert row is not None
+    own = str(row[0])
+    places = ((desk.org, desk.wg), (newer, own))
+    for params in ({}, {"situation": "answer"}, {"status": "todo"}):
+        each = [_counts(writer, f"/v1/orgs/{org}/tasks/counts", wg=wg, **params) for org, wg in places]
+        both = _counts(writer, "/v1/me/tasks/counts", wg=[wg for _org, wg in places], **params)
+        assert both["total"] == sum(item["total"] for item in each)
+        for group in ("by_status", "by_urgency", "by_overview", "by_situation"):
+            assert both[group] == {name: sum(item[group][name] for item in each) for name in both[group]}
+    assert _counts(writer, "/v1/me/tasks/counts", wg=[own])["total"] == 4
+    assert _counts(writer, "/v1/me/tasks/counts", wg=[desk.wg])["total"] == 2
+    for chosen in ([own], [desk.wg, own], [new_id()]):
+        response = situation.scene.reader.browser.get(
+            "/v1/me/tasks/counts", params={"wg": chosen}, extensions=NOT_CONTRACT
+        )
+        assert response.status_code == 404, response.text
+
+
 def test_the_dashboard_counts_across_more_than_a_hundred_orgs(situation: Situation) -> None:
     """A client that shows every org of the user names none: the hub counts every membership, also beyond the bound
     of `exclude_org` (`GET /v1/me` lists up to 1000 orgs)."""
@@ -159,6 +184,9 @@ def _more_orgs(situation: Situation, user: str, count: int) -> int:
         ({"assignee": "x"}, "/assignee"),
         ({"exclude_org": ["x"]}, "/exclude_org"),
         ({"exclude_org": [new_id() for _ in range(101)]}, "/exclude_org"),
+        ({"wg": ["x"]}, "/wg"),
+        ({"wg": [new_id() for _ in range(WG_MAX + 1)]}, "/wg"),
+        ({"wg": [new_id()], "exclude_org": [new_id()]}, "/wg"),
     ],
 )
 def test_malformed_dashboard_counts_across_orgs_are_refused(

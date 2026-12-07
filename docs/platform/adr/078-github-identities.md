@@ -260,3 +260,14 @@ its fork, HOT-33, is named by the refusals but never taken by itself). Every oth
 > **Amended by [ADR-681](681-github-app-company-identity.md) (2026-12-05):** a commit of a GitHub App record counts
 > as signed (GitHub signs it, `signing` `"github"` in the pre-check data), and the resolution step above may take an
 > App record the human may act with whose installation may write the repository (`contents: write`).
+
+## Change note (2026-12-04, rule E-58): the hub serves what a task may choose
+
+Which identities a task of a workgroup may choose (section 2's task choice, ADR-113's enablement and private
+organization) and which one "Automatic" acts with (section 3, steps 4 and 5) were computed by the web client from the
+list's defaults and enablement. Following the owner's rule E-58 (a business figure, state or rule is computed once,
+by the hub), `GET /v1/me/github-identities` serves them per workgroup the caller has access to (`choices:
+[{wg_id, usable, automatic}]`, `agent_hub.github.identities._choices` with the same rule as `usable_by`); the web
+client and the agent tool show them and compute neither. The clients keep only their checks of what they verified
+themselves: an own record that opens, a company record whose newest version no revoked agent wrote (ADR-082 §9.14) and
+a team organization by the verified log. The runner's strict rule (section 2) is unchanged.
