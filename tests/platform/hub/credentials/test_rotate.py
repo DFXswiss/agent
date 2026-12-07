@@ -143,9 +143,12 @@ def test_a_rotation_beyond_one_record_per_kind_changes_nothing(desk: Desk) -> No
 
 
 def test_the_contract_bounds_the_records_like_the_hub() -> None:
-    path = ROOT / "contracts" / "api" / "me-credentials-rotate.request.json"
-    schema = json.loads(path.read_text(encoding="utf-8"))
-    assert schema["properties"]["records"]["maxItems"] == routes.ROTATION_RECORDS == len(records.KINDS)
+    """The rotation request and the list of primary records both hold one record per credential kind."""
+    api = ROOT / "contracts" / "api"
+    rotate = json.loads((api / "me-credentials-rotate.request.json").read_text(encoding="utf-8"))
+    listed = json.loads((api / "me-credentials-list.response.json").read_text(encoding="utf-8"))
+    assert rotate["properties"]["records"]["maxItems"] == routes.ROTATION_RECORDS == len(records.KINDS)
+    assert listed["properties"]["credentials"]["maxItems"] == routes.ROTATION_RECORDS
 
 
 @pytest.mark.parametrize(
