@@ -254,7 +254,7 @@ def finish(context: HubContext, body: RecoveryFinish) -> dict[str, Any]:
     if not valid:
         raise HubError("signature_invalid")
     if agent is not None:
-        publish_rows(notices)
+        publish_rows(notices, context.pool)
         close_keys(user_id, [key_id_of(old) for old in replaced])
         return {"user_id": body.user_id, "agent_id": str(agent.agent_id)}
     ceremony = create_ceremony(context.pool, kind="recovery", now=now, user_id=user_id)

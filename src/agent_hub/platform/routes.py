@@ -39,7 +39,7 @@ from agent_hub.events import paging
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.invites import lookup as invite_lookup
-from agent_hub.notifications.rules import Notification, publish_rows
+from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.platform import enrollments, fleet, invites
 from agent_hub.platform import log as platform_log
 from agent_hub.scheduler import waiting as scheduler_waiting
@@ -118,7 +118,7 @@ async def append_log(body: AppendRequest, context: Context) -> dict[str, Any]:
     for user, agent in result.revoked:
         close_keys(user, [agent_key_id(agent)])
     orchestrator.publish_hints(list(result.hints))
-    publish_rows(result.notices)
+    await publish_rows_async(context, result.notices)
     return {"head": result.head.to_json()}
 
 
@@ -203,7 +203,7 @@ async def create_invite(body: CreateInviteRequest, context: Context, principal: 
         return account_change(connection, user, "invite_created", now, target="platform"), created.expires_at
 
     rows, expires_at = await in_transaction(context, work)
-    publish_rows(rows)
+    await publish_rows_async(context, rows)
     return {"expires_at": expires_at}
 
 

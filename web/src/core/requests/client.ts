@@ -3,7 +3,8 @@
 // relays opaque envelopes; everything is checked here.
 //
 // - `eligibleDevices`: `GET /v1/me/devices` – the devices the hub offers (assigned to a workgroup in which the user is
-//   a member), with presence.
+//   a member), with presence and what each can serve (`can`); `devicesFor` the same for a purpose in the hub's order
+//   with the device it prefers (E-58: the hub chooses, the browser checks the device's keys below).
 // - `deviceKeys`: the device's X25519 and Ed25519 keys come from the **verified** membership logs (for platform devices
 //   the keys of their platform certification, kept in the log state), never from the hub: the device must be an
 //   active device assigned to a workgroup the user can access (the `cred` readers of the user, 04-crypto.md §5.2a) and
@@ -73,27 +74,71 @@ export interface EligibleDevice {
   readonly last_seen_at: string | null;
   /** What the device announced on its live channel (KOR-65: the GitHub ways it runs); absent from older hubs. */
   readonly features?: readonly string[];
+  /** The purposes the device can serve, as the hub computes them from its features (E-58). */
+  readonly can: readonly Capability[];
+  /** With a workgroup in the query: the device is assigned to it for the user. */
+  readonly in_wg?: boolean;
 }
+
+/** What a device can serve (`can` of `GET /v1/me/devices`, 03-api.md section 4.1). */
+export type Capability =
+  'github_sign_in' | 'github_oauth_app' | 'subscription_login' | 'subscription_parallel' | 'subscription_screen';
+
+/** What the hub chooses a device for (`purpose` of `GET /v1/me/devices`). */
+export type Purpose = Capability | 'request' | 'pull_status';
+
+const isTexts = (value: unknown): value is readonly string[] =>
+  Array.isArray(value) && value.every((item) => typeof item === 'string');
 
 const isEligible = (value: unknown): value is EligibleDevice =>
   isRecord(value) &&
   typeof value.device_id === 'string' &&
   typeof value.kind === 'string' &&
   typeof value.org_id === 'string' &&
-  Array.isArray(value.wg_ids) &&
-  value.wg_ids.every((wg) => typeof wg === 'string') &&
+  isTexts(value.wg_ids) &&
   typeof value.online === 'boolean' &&
   (value.last_seen_at === null || typeof value.last_seen_at === 'string') &&
-  (value.features === undefined ||
-    (Array.isArray(value.features) && value.features.every((item) => typeof item === 'string')));
+  (value.features === undefined || isTexts(value.features)) &&
+  isTexts(value.can) &&
+  (value.in_wg === undefined || typeof value.in_wg === 'boolean');
 
-/** `GET /v1/me/devices`; a malformed answer is `unavailable`. */
-export async function eligibleDevices(context: RequestsContext): Promise<EligibleDevice[]> {
-  const body = await context.client.request('GET', '/v1/me/devices');
+/** `GET /v1/me/devices[?purpose=…]`; a malformed answer is `unavailable`. */
+async function listDevices(context: RequestsContext, target: string): Promise<Record<string, unknown>> {
+  const body = await context.client.request('GET', target);
   if (!isRecord(body) || !Array.isArray(body.devices) || !body.devices.every(isEligible)) {
     throw new HubError('unavailable', 200);
   }
-  return body.devices;
+  return body;
+}
+
+/** `GET /v1/me/devices`; a malformed answer is `unavailable`. */
+export async function eligibleDevices(context: RequestsContext): Promise<EligibleDevice[]> {
+  return (await listDevices(context, '/v1/me/devices')).devices as EligibleDevice[];
+}
+
+/** The devices for a purpose in the hub's order and the device it prefers (null: none). */
+export interface DevicesFor {
+  readonly devices: readonly EligibleDevice[];
+  readonly preferred: string | null;
+}
+
+/**
+ * `GET /v1/me/devices?purpose=…[&org=][&wg=][&task=]`: the hub orders the devices for the purpose and names the one
+ * it prefers (03-api.md section 4.1, E-58: the browser chooses no device itself); a malformed answer is `unavailable`.
+ */
+export async function devicesFor(
+  context: RequestsContext,
+  purpose: Purpose,
+  scope: { readonly org?: string; readonly wg?: string; readonly task?: string } = {},
+): Promise<DevicesFor> {
+  const query = new URLSearchParams({ purpose });
+  for (const name of ['org', 'wg', 'task'] as const) {
+    const value = scope[name];
+    if (value !== undefined) query.set(name, value);
+  }
+  const body = await listDevices(context, `/v1/me/devices?${query.toString()}`);
+  if (body.preferred !== null && typeof body.preferred !== 'string') throw new HubError('unavailable', 200);
+  return { devices: body.devices as EligibleDevice[], preferred: body.preferred };
 }
 
 export interface DeviceKeys {
