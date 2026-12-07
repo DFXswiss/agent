@@ -2181,11 +2181,12 @@ platform budget counts the pending cost (§10.2), every pending item besides the
 - Further subscriptions (KOR-69, ADR-090 §4; `quota/further.py`): towards a hub whose state carries
   `subscriptions.api`, the polling device lists the owner's `claude_subscription` records (`GET
   /v1/device/subscriptions`, at most every 900 s) and polls every non-primary one that holds a token with the rules
-  above (900 s, `429`, 24 h after `401`/`403` unless a new login); items `quota {owner_id, subscription_id, windows |
-  unavailable, fetched_at}` without `limited` (these subscriptions serve no session of the owner). A record under an
-  older `CK` epoch than the newest one the device holds is first re-sealed under it (`PUT
-  /v1/device/subscriptions/{id}` without a request), so a rotation by a client that does not know further
-  subscriptions leaves none unreadable. A record without a token (not logged in) is skipped.
+  above (900 s, `429`, 24 h after `401`/`403` unless a new login; a record whose version changed since its last
+  measurement - a new login, a renewal, a re-seal - is measured at the next tick, §10.6a, but never before the wait
+  after a `429` ended); items `quota {owner_id, subscription_id, windows | unavailable, fetched_at}` without
+  `limited` (these subscriptions serve no session of the owner). A record under an older `CK` epoch than the newest
+  one the device holds is first re-sealed under it (`PUT /v1/device/subscriptions/{id}` without a request), so a
+  rotation by a client that does not know further subscriptions leaves none unreadable. A record without a token (not logged in) is skipped.
 - Renewal of further subscriptions (KOR-71, ADR-092 §2; `quota/renewal.py`): the same polling device renews a full
   login (`kind: "oauth_login"` with `token` and `refresh_token`) `1800 s` before its `expires_at` and at once after a
   `401` of the usage endpoint (then it measures again at the next tick instead of reporting "not readable"): `POST
@@ -2224,7 +2225,10 @@ from the usage endpoint's answer (`quota/need.py`):
 
 Towards a hub with `subscriptions.api >= 4` every `quota` item of such a record carries `need {cause, blocker}`; a
 record without token that must log in again is reported `unavailable` with its need whenever the need changes, and a
-record whose own login just ended is measured again at once. The hub keeps the need until a reading without one,
+record whose own login just ended is measured again at once. A further subscription whose record version changed (a
+login stored by hand, by the platform or by a renewal) is measured at the next tick, not after 900 s, so a reading
+without a need withdraws the reported need within seconds. In both cases only the wait after a `429` (§10.6) holds the
+measurement back until it ended. The hub keeps the need until a reading without one,
 names it in `GET /v1/me/subscriptions` and notifies the owner of a new blocker (`subscription.attention`). The device
 keeps since when each record could not be measured: `agent_runner_subscription_unmeasurable_seconds{subscription,
 cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
