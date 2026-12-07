@@ -232,8 +232,8 @@ def test_the_navigation_of_open_is_an_effect_of_the_task_once_it_reached_the_bro
 
 def test_no_navigation_or_action_goes_out_once_its_session_leaves(world: World) -> None:
     """Review 1 of #671 at 3bdc3e4a, B1, and at f2bb6097, B1: an action under way when a cut decision closed the gate
-    of the task goes out - the decision counts its call or `browser.open` as running and answers `busy`, the gate
-    refuses only new calls and operations. Once the session leaves this device (the leaving mark of a decided release
+    of the task goes out - the decision counts it in flight (`Moves.acting_of`) and answers `busy`, the gate refuses
+    only new calls and operations. Once the session leaves this device (the leaving mark of a decided release
     or cut), `browser.open {url}` ends `device_short` with `WITHDRAWN` and a browser tool call answers `unavailable`
     with `MOVING` - checked right before the action would go to the browser VM, so none reaches it and none counts as
     an effect; the used seq still gets its record."""
@@ -285,6 +285,53 @@ def test_no_navigation_or_action_goes_out_once_its_session_leaves(world: World) 
         (4, False, browser.MOVED_ERROR),
         (5, True, None),
     ]
+    assert moves.acting == {}  # a refused action was never in flight
+
+
+def test_an_action_counts_as_in_flight_from_its_leaving_check_to_its_end(world: World) -> None:
+    """Review 1 of #671 at 0790bdfa, B1: a browser action of the task - a tool call or the navigation of a
+    `browser.open {url}` - counts in flight (`Moves.acting_of`) while it goes to the browser VM, so a decision answers
+    `busy` for it whatever call or operation it belongs to; the count goes down when it ends, also when it fails, and a
+    task without an action in flight keeps no entry."""
+    context = SimpleNamespace()
+    env = SimpleNamespace(context=context)
+    moves = moving.moves_of(context)
+    seen: list[int] = []
+
+    def answer(_request: dict[str, Any]) -> dict[str, Any]:
+        seen.append(moves.acting_of(TASK))
+        return browser_answer()
+
+    def fails(_request: dict[str, Any]) -> dict[str, Any]:
+        seen.append(moves.acting_of(TASK))
+        raise RuntimeError("the browser VM broke")
+
+    async def body(vms: WorkVms) -> list[Any]:
+        browsers = make(vms)
+        world.browser.script += [answer, answer, fails]
+        await browsers.open(dataclasses.replace(ctx({"url": "https://a.test/"}), context=context))
+        found: list[Any] = [dict(moves.acting)]
+        await browsers.call(env, session(), "browser_snapshot", {})
+        found.append(dict(moves.acting))
+        with pytest.raises(RuntimeError):
+            await browsers.call(env, session(), "browser_snapshot", {})
+        found.append(dict(moves.acting))
+        return found
+
+    assert world.run(body) == [{}, {}, {}]
+    assert seen == [1, 1, 1]
+
+
+def test_the_count_of_actions_in_flight_is_per_task() -> None:
+    moves = moving.Moves()
+    moves.act_began(TASK)
+    moves.act_began(TASK)
+    moves.act_began("other")
+    moves.act_ended(TASK)
+    assert (moves.acting_of(TASK), moves.acting_of("other")) == (1, 1)
+    moves.act_ended(TASK)
+    moves.act_ended("other")
+    assert moves.acting == {}
 
 
 def test_close_tears_the_vm_down_and_names_how_the_last_one_ended(world: World) -> None:

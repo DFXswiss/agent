@@ -23,6 +23,9 @@ the task or is refused by it - nothing slips between the two:
   began before the turn and ended in it counts as well (`busy`, never a cut on a guess);
 - **the calls that ended** (`ended`, per task, written by `workvm.journal.Calls` when a call ended): a release between
   turns compares it before and after it read the task's scope, so a call that began and ended meanwhile is `busy`;
+- **browser actions in flight** (`acting`, per task, written by `Browsers._act`): up after the action passed its
+  leaving check, with no `await` between, and down when it ended; a decision answers `busy` while it is not 0, read
+  with no `await` before it sets the leaving mark, so an action either is counted or is refused by the mark;
 - **operations the gate refused** (`refused`, bounded): the pipeline ends them without registration, and a cut
   decision does not count them.
 
@@ -93,6 +96,9 @@ class Moves:
     """Task ID -> how many calls of its sessions ended (any call, also one refused or without an effect)."""
     refused: set[str] = field(default_factory=set)
     """Operation IDs refused by the gate or the leaving mark."""
+    acting: dict[str, int] = field(default_factory=dict)
+    """Task ID -> how many browser actions of its sessions are in flight (`Browsers._act`, from its leaving check to
+    its end); only tasks with one keep an entry."""
     ends: dict[str, dict[str, object]] = field(default_factory=dict)
     """Main session ID -> the further fields of its `stopped` transition after a release (none) or a cut (`cut`,
     `prompt_event_id`, ADR-631 section 6 step 4); its reason is `device_short` (`stopped`)."""
@@ -119,6 +125,22 @@ class Moves:
     def effects_of(self, task_id: str) -> int:
         """How many calls of the task's sessions with an effect ended so far (`effects`)."""
         return self.effects.get(task_id, 0)
+
+    def act_began(self, task_id: str) -> None:
+        """A browser action of the task passed its leaving check and goes to its browser VM (`Browsers._act`)."""
+        self.acting[task_id] = self.acting_of(task_id) + 1
+
+    def act_ended(self, task_id: str) -> None:
+        """That browser action ended, however (`Browsers._act`): a task without one in flight keeps no entry."""
+        left = self.acting_of(task_id) - 1
+        if left > 0:
+            self.acting[task_id] = left
+        else:
+            self.acting.pop(task_id, None)
+
+    def acting_of(self, task_id: str) -> int:
+        """How many browser actions of the task are in flight (`acting`)."""
+        return self.acting.get(task_id, 0)
 
     def call_ended(self, task_id: str) -> None:
         _touch(self.ended, task_id, self.ended.get(task_id, 0) + 1)

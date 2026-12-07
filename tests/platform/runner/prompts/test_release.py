@@ -48,7 +48,7 @@ from tests.platform.contracts.harness import CONTRACTS
 
 from ..reconcile.rig import Env, Rig
 from ..sessions.kit import ORG, OWNER, TASK, WG, session_id
-from ..workvm.kit import FakeLima, Job, World, browser_answer
+from ..workvm.kit import PAGE_URL, FakeLima, Job, World, browser_answer
 from .kit import PKit, PromptGuest, add_prompt, pull, run, setup
 
 OTHER_TASK = "01930004-0000-7000-8000-000000000002"
@@ -1009,6 +1009,113 @@ def test_a_browser_open_whose_own_start_does_not_wait_keeps_the_turn(
         await asyncio.gather(waiting, return_exceptions=True)
 
     go(rig, tmp_path, body, slots=2)
+
+
+@dataclass
+class LateNavigation:
+    """The navigation of a `browser.open {url}` of the main session that waits on the store right before its leaving
+    check (`Browsers._act`) until the decision reads the sessions under its locks (`Releaser._fresh`); then it passes
+    the check and goes to the browser VM, where it stays until the test lets it go - in flight during the rest of the
+    decision."""
+
+    r: R
+    browsers: Browsers
+    local: records.LocalSession
+    checked: asyncio.Event = field(default_factory=asyncio.Event)
+    at_vm: asyncio.Event = field(default_factory=asyncio.Event)
+    done: asyncio.Event = field(default_factory=asyncio.Event)
+
+    @classmethod
+    async def prepared(cls, r: R, monkeypatch: pytest.MonkeyPatch) -> LateNavigation:
+        browsers = Browsers(
+            workvms=r.vms, settings=BrowserSettings(), clock=BrowserClock(), live=cast(Any, BrowserLive())
+        )
+        late = cls(r, browsers, await r.local())
+        await browsers.open(late.context(str(uuid.uuid4()), {}))  # its browser VM runs
+        real_seq, real_perform, real_fresh = browser_rows.next_seq, browsers._perform, r.releaser._fresh
+
+        async def next_seq(*args: Any) -> Any:
+            await late.checked.wait()
+            return await real_seq(*args)
+
+        async def perform(*args: Any, **named: Any) -> Any:
+            late.at_vm.set()
+            await late.done.wait()
+            return await real_perform(*args, **named)
+
+        async def fresh(*args: Any) -> Any:  # one of the decision's awaits: the navigation passes its check in it
+            late.checked.set()
+            await asyncio.wait_for(late.at_vm.wait(), 5)
+            return await real_fresh(*args)
+
+        monkeypatch.setattr(browser_rows, "next_seq", next_seq)
+        monkeypatch.setattr(browsers, "_perform", perform)
+        monkeypatch.setattr(r.releaser, "_fresh", fresh)
+        return late
+
+    def context(self, operation: str, params: dict[str, Any]) -> OperationContext:
+        return OperationContext(
+            context=self.r.env.context, operation=cast(Any, SimpleNamespace(id=operation)), session=self.local,
+            params=params, data={}, attempt=1, env=self.r.pk.kit.session_env,
+        )  # fmt: skip
+
+    async def navigate(self, operation: str) -> asyncio.Future[Any]:
+        return asyncio.ensure_future(self.browsers.open(self.context(operation, {"url": "https://example.test/"})))
+
+    async def finish(self, navigating: asyncio.Future[Any]) -> None:
+        """The navigation completes: it was never refused, it counts as an effect, nothing stays in flight."""
+        self.done.set()
+        answer = await asyncio.wait_for(navigating, 5)
+        assert answer["url"] == PAGE_URL
+        assert (self.r.moves.effects_of(TASK), self.r.moves.acting) == (1, {})
+
+
+@pytest.mark.parametrize(("row", "expected"), [("open", "operation"), ("gone", "browser")])
+def test_a_browser_open_of_an_earlier_turn_that_navigates_during_the_cut_keeps_the_turn(
+    rig: Rig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, row: str, expected: str
+) -> None:
+    """Review 1 of #671 at 0790bdfa, B1: a `browser.open {url}` of the main session recorded an hour before the turn
+    began (an earlier turn ended while it waited) is granted, and its navigation passes its leaving check during one
+    of the cut decision's awaits and goes to the browser VM; a start of the running turn waits. With its row open the
+    decision answers `busy` for the operation (every open operation counts, whatever its time); with only the action
+    left (its row gone) for the action in flight (`Moves.acting_of`). No cut: the navigation completes."""
+
+    async def body(r: R) -> None:
+        await r.occupy()
+        earlier = await insert_operation(r, "browser.open", "executing")
+        await r.sql("UPDATE runner.operation SET created_at = now() - interval '1 hour' WHERE id = %s", earlier)
+        prompt = await r.turn()
+        late = await LateNavigation.prepared(r, monkeypatch)  # the browser VM takes the second slot
+        navigating = await late.navigate(earlier)
+        if row == "gone":
+            await r.sql("DELETE FROM runner.operation WHERE id = %s", earlier)
+        request = await insert_operation(r, "workvm.request", "executing")
+        waiting = await r.waiting_request(operation=request)
+        await asyncio.wait_for(r.ask(cut=True, prompt=prompt), 5)
+        assert (await r.answers(), r.why(), r.moves.gated, r.moves.leaving) == ([(MAIN, BUSY)], [expected], set(), {})
+        await late.finish(navigating)
+        assert not waiting.done()
+        waiting.cancel()
+        await asyncio.gather(waiting, return_exceptions=True)
+
+    go(rig, tmp_path, body, slots=2)
+
+
+def test_a_browser_action_in_flight_keeps_a_session_between_turns(
+    rig: Rig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #671 at 0790bdfa, B1: the navigation of a `browser.open {url}` without a row (no open operation)
+    passes its leaving check during the release decision's awaits and is in flight when the decision would release the
+    session: `busy` (`browser`), and the navigation completes."""
+
+    async def body(r: R) -> None:
+        late = await LateNavigation.prepared(r, monkeypatch)
+        navigating = await late.navigate(str(uuid.uuid4()))
+        await asyncio.wait_for(r.ask(), 5)
+        assert (await r.answers(), r.why(), r.moves.leaving) == ([(MAIN, BUSY)], ["browser"], {})
+        await late.finish(navigating)
+
+    go(rig, tmp_path, body)
 
 
 def test_a_browser_action_under_way_when_the_gate_closes_completes_after_a_busy_decision(

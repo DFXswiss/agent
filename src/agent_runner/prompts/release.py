@@ -18,8 +18,9 @@ at}`, in the order of the desired sessions:
   request was read; no subagent of the task is working, resuming or starting, has an instruction waiting or accepted
   one since; the runner holds no continuation of it (`subagents.turns.kept_parents`); no operation of the task is
   open; no work VM start of the task is in flight, no call runs in its VMs (`Calls.running`, `WorkVms.calls`), none
-  ended while the decision read the task's scope (`Moves.calls_ended`, read before and under the locks) and no job
-  runs (also one started with `wait_seconds` 0). Otherwise `busy`.
+  ended while the decision read the task's scope (`Moves.calls_ended`, read before and under the locks), no job
+  runs (also one started with `wait_seconds` 0) and, read last with no `await` before the leaving mark, no browser
+  action of the task is in flight (`Moves.acting_of`). Otherwise `busy`.
 - **The cut** (`cut` true, section 6 step 3): the gate of the task closes first (`sessions.moving`, no `await` before
   it), so no work VM call, browser action or operation of the task begins during the decision. `cutting` only when
   `within_s` has not passed; the main session is `working` on the turn that the queue prompt `prompt_event_id` started
@@ -30,12 +31,16 @@ at}`, in the order of the desired sessions:
   answered `starting` whose implicit start waits, and a call that failed before it reached a VM, are set aside); no
   delivery row of the session is open and no queue prompt other than
   `prompt_event_id` was handed to it in the turn; no job runs in a work VM of the task or of a subagent; no
-  operation of the task's sessions recorded since then is of a class other than `read` (`contracts/ops/classes.json`,
-  `READ_TYPES`) in any state but `rejected` and `denied` - the executing `workvm.request` or `browser.open` of the
-  main session whose own queue request waits (`Waiter.operation_id`) aside, and those the gate refused; the
-  navigation of a `browser.open` to its `url` is an effect as well (`Moves.effects`); no other session of the task
-  works, resumes or starts; and none of the cases of section 5 (orchestrator, a terminal, a held continuation).
-  Otherwise `busy`, and the gate opens again.
+  operation of the task is open (`received`, `accepted`, `executing`), whatever its class and also when it was
+  recorded before the turn began (a `browser.open` of an earlier turn whose start is granted during the decision),
+  and no operation of the task's sessions recorded since the turn began is of a class other than `read`
+  (`contracts/ops/classes.json`, `READ_TYPES`) in any state but `rejected` and `denied` - in both cases the executing
+  `workvm.request` or `browser.open` of the main session whose own queue request still waits
+  (`Waiter.operation_id`, read after the rows) aside, and those the gate refused; the navigation of a
+  `browser.open` to its `url` is an effect as well (`Moves.effects`); no other session of the task works, resumes or
+  starts; none of the cases of section 5 (orchestrator, a terminal, a held continuation); and, read last with no
+  `await` before the leaving mark, no browser action of the task is in flight (`Moves.acting_of`, from the action's
+  leaving check to its end, whatever call or operation it belongs to). Otherwise `busy`, and the gate opens again.
 - **`releasing` / `cutting`**: still under the locks, the leaving mark goes on the task's sessions first (their calls
   and operations are refused from now on), the main session moves to `stopping` with `device_short` - only while its
   row, locked in that transaction, is still `idle`/`suspended` (a release) or `working` (a cut) and its turn is the one
@@ -46,8 +51,8 @@ at}`, in the order of the desired sessions:
   typed turn needs the pane, which `stopping` does not have (`terminal.requests.PANE_STATES`) -, and the item is
   written in that transaction too (the stop and its answer commit together); then the locks are let go. From the
   closed gate of a cut on no start of the task is granted (`WorkVms._held`), and from the leaving mark on no browser
-  action or navigation goes out (`Browsers._act`; one under way while the decision runs belongs to a call or an
-  operation the decision counts, so it answers `busy` and the action goes on). Only after that, without any of them, a
+  action or navigation goes out (`Browsers._act`; one that passed its leaving check before is counted in flight, so
+  the decision answered `busy` and the action goes on). Only after that, without any of them, a
   cut takes the task's starts out of the queue (`WorkVms.withdraw`: an implicit start is cancelled - `_cancel_starts`
   waits for its end and may delete its VM
   under that VM's lock, which the decision may have held -, a `workvm.request` or `browser.open` ends `failed`
@@ -104,6 +109,8 @@ RELEASABLE = frozenset({"idle", "suspended"})
 ENDING = frozenset({"stopping", *records.FINAL})
 TURNING = frozenset({"working", "resuming", *records.START_CHAIN})
 """States of a subagent that has, or is about to begin, a turn."""
+OPEN_STATES = frozenset({"received", "accepted", "executing"})
+"""The states of an operation that has not ended."""
 START_TYPES = frozenset({"workvm.request", "browser.open"})
 """The operations whose start may be the one a cut turn waits for."""
 READ_TYPES = frozenset(
@@ -339,7 +346,7 @@ class Releaser:
             if self.moves.calls_ended(session.task_id) != ended:
                 return await self._answer(session, BUSY, "workvm", requested_at=request.requested_at)
             judged = self.moves.turns.get(session.id)  # `_between_turns` judges the session with it, no await between
-            why = await self._between_turns(session, request, seen, children, scope)
+            why = await self._between_turns(session, request, seen, children, scope) or self._acting(session)
             if why is not None:
                 return await self._answer(session, BUSY, why, requested_at=request.requested_at)
             answer = self._body(session, RELEASING, requested_at=request.requested_at)
@@ -393,7 +400,7 @@ class Releaser:
                     return await self._answer(session, BUSY, fresh, requested_at=request.requested_at)
                 session, children = fresh
                 judged = self.moves.turns.get(session.id)  # the turn `_cuttable` reads first, no await between
-                why = await self._cuttable(session, request, seen, children, scope)
+                why = await self._cuttable(session, request, seen, children, scope) or self._acting(session)
                 if why is not None:
                     return await self._answer(session, BUSY, why, requested_at=request.requested_at)
                 # under the locks only `stopping` and `cutting`: the start is withdrawn after they are let go; the
@@ -464,6 +471,12 @@ class Releaser:
         await self.deliverer.control(session.id, "interrupt")
 
     # -- shared --------------------------------------------------------------------------------------------------
+
+    def _acting(self, session: LocalSession) -> str | None:
+        """`browser` while a browser action of the task is in flight (`Moves.acting_of`). Read last, with no `await`
+        between it and `_leave`'s leaving mark: an action that passes its leaving check after it is counted here,
+        one that comes later is refused by the mark (`Browsers._act`)."""
+        return "browser" if self.moves.acting_of(session.task_id) else None
 
     def _common(self, session: LocalSession, request: Request, seen: Seen) -> str | None:
         """The checks of both kinds that need no store: the time, and a person's terminal."""
@@ -565,26 +578,32 @@ class Releaser:
         return any(str(row[0]) not in self.moves.refused for row in await cur.fetchall())
 
     async def _effect_operations(self, conn: Any, session: LocalSession, since: float) -> bool:
-        """An operation of the task recorded since the turn began that may have had an effect (module docstring). Only
-        the executing `workvm.request` or `browser.open` of the main session whose own start waits in the queue now
-        (`Waiter.operation_id`) is set aside: the cut withdraws it. Any other one - also a `browser.open` whose VM runs
-        and that navigates to its `url` - counts."""
+        """An operation of the task that keeps the turn (module docstring): every open one (`received`, `accepted`,
+        `executing`) whatever its time and class - also one recorded before the turn began, such as a `browser.open`
+        of an earlier turn whose start is granted during the decision -, and every one of a class other than `read`
+        recorded since the turn began in any state but `rejected` and `denied`. Set aside are only those the gate
+        refused and the executing `workvm.request` or `browser.open` of the main session whose own start still waits in
+        the queue (`Waiter.operation_id`, read after the rows, so a start granted meanwhile counts): the cut
+        withdraws it."""
+        cur = await conn.execute(
+            "SELECT id::text, type, state FROM runner.operation WHERE task_id = %s"
+            " AND (state IN ('received', 'accepted', 'executing')"
+            " OR (created_at >= to_timestamp(%s) AND state NOT IN ('rejected', 'denied')))",
+            (session.task_id, since),
+        )
+        found = await cur.fetchall()
         waits: set[str | None] = (
             set()
             if self.workvms is None
             else {waiter.operation_id for waiter in self.workvms.waiting(session.task_id, session.id)}
         )
-        cur = await conn.execute(
-            "SELECT id::text, type, state FROM runner.operation WHERE task_id = %s"
-            " AND created_at >= to_timestamp(%s) AND state NOT IN ('rejected', 'denied')",
-            (session.task_id, since),
-        )
-        for operation_id, op_type, state in await cur.fetchall():
-            if op_type in READ_TYPES or str(operation_id) in self.moves.refused:
+        for operation_id, op_type, state in found:
+            if str(operation_id) in self.moves.refused:
                 continue
             if op_type in START_TYPES and state == "executing" and str(operation_id) in waits:
                 continue  # the main session's request whose own start waits: the cut withdraws it
-            return True
+            if state in OPEN_STATES or op_type not in READ_TYPES:
+                return True
         return False
 
     async def _leave(

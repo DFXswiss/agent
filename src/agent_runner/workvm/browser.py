@@ -365,20 +365,25 @@ class Browsers:
     ) -> dict[str, Any]:
         """One action in the browser VM. Only a decided move refuses it with `_Moved`: the leaving mark of its session
         (`moves.leaving`, set by a release or a cut before its stop commits) - checked after the last `await` before
-        the action goes out, with none between the check and `moving.reached`, so an action after a cut was decided
-        never reaches the browser VM (ADR-631 section 6). The closed gate alone refuses only new calls and operations
-        (`Calls.spawn`, the operation pipeline): this action belongs to a call or a `browser.open` taken before it,
-        which the decision counts as running (`busy`: `Calls.running`, the executing operation), so it goes on."""
+        the action goes out, with none between the check, the task's count of actions in flight (`moves.act_began`)
+        and `moving.reached`, so an action after a move was decided never reaches the browser VM (ADR-631 section 6).
+        The closed gate alone refuses only new calls and operations (`Calls.spawn`, the operation pipeline), so an
+        action that passed the check goes on; a decision answers `busy` while one is in flight (`moves.acting_of`,
+        read with no `await` before the leaving mark), whatever call or operation it belongs to."""
         seq = await rows.next_seq(self.db, row.browser_id, self.now())
         if seq is None:
             raise CallFailed("unavailable", CLOSED_TEXT)
         try:
             if session.id in moves.leaving:
                 raise _Moved
-            moving.reached()  # the action goes to the browser VM: it counts for a cut (ADR-631 section 6)
-            answer, file = await self._perform(
-                env, session, row, vm, seq, tool=tool, arguments=arguments, restarted=restarted
-            )
+            moves.act_began(session.task_id)  # in flight from here: a decision answers `busy` until it ends
+            try:
+                moving.reached()  # the action goes to the browser VM: it counts for a cut (ADR-631 section 6)
+                answer, file = await self._perform(
+                    env, session, row, vm, seq, tool=tool, arguments=arguments, restarted=restarted
+                )
+            finally:
+                moves.act_ended(session.task_id)
         except BaseException as error:  # the used seq still gets its entry: the record has no gaps
             broken = _blank(row.url, MOVED_ERROR if isinstance(error, _Moved) else BROKEN_ERROR)
             await asyncio.shield(
