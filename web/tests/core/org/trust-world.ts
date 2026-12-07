@@ -1,16 +1,18 @@
 // The org world of `core/org/trust.ts` (ADR-082 section 9.1 as amended): bob joined ada's org through his agent
 // `bobBot` (the agent signed bob's `accept`), the device dev1 reads the default workgroup, and bob re-paired: his
 // `agent_add` of `bobBot2` (generation 2) supersedes `bobBot`, so the org waits for bob's explicit confirmation.
-import { signCert } from '../../../src/core/crypto/agent';
+import { CERT_VERSION_REPLACING, signCert } from '../../../src/core/crypto/agent';
 import { type LogFields, logBody, signLogEntry } from '../../../src/core/log/entries';
 import { appendEntries } from '../../../src/core/log/verify';
 import { type Actor, actors, EXPIRES, inviteFor, TS } from '../log/world';
 import { orgWorld } from './world';
 
-/** The `agent_add` fields of `agent` for `user`, certified by the user. */
+/** The `agent_add` fields of `agent` for `user`, certified by the user in the form of ADR-082 (the entry replaces the
+ *  user's other agents; ADR-432 keeps reading it). */
 async function agentAdd(user: Actor, agent: Actor, gen: number) {
   const pub = agent.identity.public();
-  const cert = await signCert(user.identity.sig.privateKey, { agent: agent.id, pub, user: user.id, gen });
+  const fields = { agent: agent.id, pub, user: user.id, gen };
+  const cert = await signCert(user.identity.sig.privateKey, fields, CERT_VERSION_REPLACING);
   return { type: 'agent_add', subject: agent.id, user: user.id, pub, gen, cert } satisfies LogFields;
 }
 

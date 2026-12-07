@@ -152,11 +152,15 @@ PROBE = {
     "accounts": ["agentctl"],
     "workspace": False,
     "helper": True,
+    "screen_local": True,
 }
 
 
 def test_parse_probe_accepts_only_the_closed_shape() -> None:
-    assert parse_probe(answer(PROBE)) == Probe(PROBE["generation"], ("agentctl",), False, True)  # type: ignore[arg-type]
+    generation = PROBE["generation"]
+    assert isinstance(generation, str)
+    assert parse_probe(answer(PROBE)) == Probe(generation, ("agentctl",), False, True, True)
+    assert parse_probe(answer({**PROBE, "screen_local": False})).screen_local is False
     bad = [
         answer(PROBE, code=1),
         answer(PROBE, truncated=True),
@@ -170,6 +174,8 @@ def test_parse_probe_accepts_only_the_closed_shape() -> None:
         answer({**PROBE, "accounts": ["a"] * 65}),
         answer({**PROBE, "workspace": "no"}),
         answer({**PROBE, "helper": 1}),
+        answer({**PROBE, "screen_local": "yes"}),
+        answer({key: value for key, value in PROBE.items() if key != "screen_local"}),  # a helper without the check
     ]
     for result in bad:
         with pytest.raises(MacError):

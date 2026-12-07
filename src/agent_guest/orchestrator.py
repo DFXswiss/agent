@@ -1,6 +1,7 @@
-"""The main orchestrator inside a session (ADR-082 sections 6 and 9.7; 05-runner.md section 17).
+"""An orchestrator of the user inside a session (ADR-082 sections 6 and 9.7; 05-runner.md section 17).
 
-The user's main orchestrator - its agent tool with the agent's own key - may run in one main session of this VM. The
+An orchestrator of the user - its agent tool with the agent's own key - may run in one main session of this VM (one
+per VM, for its single state directory; the user may have any number of orchestrators elsewhere, ADR-432). The
 control process (root) never holds the key: it runs the tool under the system account ``agent-orch`` (created by
 ``images/provision/install.sh``), whose state directory ``/var/lib/agent-orch`` is ``0700`` of that account, so the
 session users (and Claude Code) can neither read the key nor start the tool.
@@ -103,7 +104,7 @@ TELEGRAM_REFUSALS = {"not_orchestrator": "state_conflict", "invalid_argument": "
 CAUSE_RE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 """``common.json#/$defs/error_code``: a tool code that does not fit is named ``tool_failed``."""
 SENTENCE = (
-    "You are now the user's main orchestrator: the tools of the MCP server orchestrator (search and run) act for the "
+    "You are now an orchestrator of the user: the tools of the MCP server orchestrator (search and run) act for the "
     "user on agent.dfx.swiss, every call a signed request of the user's agent. Read its guide first: run with args "
     '["guide"].'
 )

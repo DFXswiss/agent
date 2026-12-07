@@ -2,7 +2,8 @@
 
 Status: Accepted (2026-11-30; §3 by the owner's decision of 2026-12-01; §1 model access and §1a by the owner's
 decision of 2026-12-04, see "Change of 2026-12-04"; its chat is also mirrored to the user's linked Telegram chats
-since ADR-706, see §3)
+since ADR-706, see §3). §1 ("exactly one" and the replacement of another orchestrator) superseded by
+[ADR-432](432-any-number-of-orchestrators.md) (2026-12-02).
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §4 - from P4 the orchestrator's state is sealed between the guest and the central executor and the runner carries only ciphertext; a runner device of the platform no longer seals or opens it under `CK` (§2); devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [Idee 34](../KONZEPT.md#k-idee-34), [E-04](../KONZEPT.md#e-04), [E-11](../KONZEPT.md#e-11)
@@ -50,10 +51,13 @@ developing itself.
   one is replaced. Outside the user's private organization `409 orchestrator_unavailable` (`not_private`); never
   together with an analysis or as a captured task (`400 request_invalid`). The audit row `task.create` carries
   `orchestrator: true`.
-- "Exactly one main orchestrator" (Idee 34, ADR-082 §3) holds as before: the hosted orchestrator's agent is a session
-  pairing like any other and replaces a local main orchestrator, and a later pairing of either form replaces it.
-  Revocation is unchanged (settings, `agents revoke`, the end of the session); its requests are audited as
-  "Agent of <user>".
+- ~~"Exactly one main orchestrator" (Idee 34, ADR-082 §3) holds as before: the hosted orchestrator's agent is a
+  session pairing like any other and replaces a local main orchestrator, and a later pairing of either form replaces
+  it.~~ **Superseded by [ADR-432](432-any-number-of-orchestrators.md) (2026-12-02):** the hosted orchestrator's agent
+  is added next to the person's local orchestrators and other platform orchestrators and replaces none of them; none
+  of them replaces it. Revocation is unchanged (settings, `agents revoke`, the end of the session); its requests are
+  audited as "Agent of <user>". "Exactly one per user" of the hosted orchestrator itself (the point above) becomes a
+  list in the second step of ADR-432 (§7).
 - Billing is that of every session of the task (KOR-31): the task is an ordinary task of the user. **Model access**
   (change of 2026-12-04): the orchestrator runs on the subscriptions of the user's other sessions, never on the
   user's own (private) subscription - its main session takes the platform's pool of an organization of the user
@@ -83,8 +87,8 @@ Owner's decision, verbatim: „das muss automatisch im hintergrund passieren" �
 of the orchestrator. So:
 
 - There is **no dialog and no further passkey gesture**. The approval is the existing passkey sign-in of the browser
-  session, i.e. its **unlocked identity**: only that identity signs the delegation certificate, the batches with the
-  replacement and the handover. If the sign-in has expired, the normal sign-in applies (`/orchestrator` needs the
+  session, i.e. its **unlocked identity**: only that identity signs the delegation certificate, the batches (since
+  ADR-432 with `agent_add{alongside: true}`, no replacement) and the handover. If the sign-in has expired, the normal sign-in applies (`/orchestrator` needs the
   unlocked identity like every protected route) and the page continues afterwards.
 - The hub accepts the confirmation `POST /v1/me/agents` of a pairing of the **main session of the user's own hosted
   orchestrator** from the user's browser session without the pairing-tagged login (`hosted.skip_gesture`). For every

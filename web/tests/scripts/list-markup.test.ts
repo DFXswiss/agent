@@ -428,8 +428,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the models of one task (one row per model the task used, a handful; ADR-477)',
   },
   'src/ui/settings/sections/agents/index.tsx': {
-    count: 1,
-    reason: 'agents the account paired, each an explicit pairing by the user',
+    count: 2,
+    reason:
+      'agents the account paired, each an explicit pairing by the user: the active orchestrators (ADR-432) and the ' +
+      'earlier ones',
   },
   'src/ui/settings/sections/agents/Unconfirmed.tsx': {
     count: 1,

@@ -26,7 +26,7 @@ from agent_runner.crypto.credential import new_header, open_credential, seal_cre
 from agent_runner.crypto.encoding import body_json, format_time, parse_json, parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7, uuid7
-from agent_runner.github.app import app_of, is_app
+from agent_runner.github.app_form import app_of, is_app
 
 KINDS = (
     "github",
@@ -317,10 +317,11 @@ def read_record(account: Account, kind: str) -> tuple[dict[str, Any] | None, dic
         raise unverified("response_invalid")
     found = record.get("header")
     writer = found.get("author") if isinstance(found, dict) else None
-    if writer not in (account.user_id, account.actor):
+    sibling = account.sibling_key(writer)  # any other active agent of the user is a writer too (ADR-432)
+    if writer not in (account.user_id, account.actor) and sibling is None:
         return record, None
     try:
-        author = account.key_of(str(writer))
+        author = account.key_of(str(writer)) if sibling is None else sibling
         header = verify_credential(record, author)
         key = account.cred_keys()[int(str(header["epoch"]))]
         body = parse_json(open_credential(key, record, author))

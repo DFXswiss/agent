@@ -983,11 +983,43 @@ main session (`core/sessions/failover.ts`; missing or malformed: nothing is show
 | Field | Shown (en / de) |
 |---|---|
 | `interrupted_at`, session not `stopped`/`failed` | warning box (`role="status"`) "Interrupted – the device has been unreachable since {time}. The task continues once the device is back or another suitable device can take it over." / "Unterbrochen – das Gerät ist seit {time} nicht erreichbar. …", with "Choose automatically" for writers while the task is pinned to the failed device |
-| `failover_of` | muted line "Continued on another device after a device failure (from the last saved checkpoint)" / "Nach einem Geräteausfall auf einem anderen Gerät fortgesetzt (Stand des letzten gesicherten Checkpoints)" |
+| `failover_of` without `cut: true` | muted line "Continued on another device after a device failure (from the last saved checkpoint)" / "Nach einem Geräteausfall auf einem anderen Gerät fortgesetzt (Stand des letzten gesicherten Checkpoints)" |
+| `failover_of` with `cut: true` (ADR-631 §6 step 4) | no device failure line: the session repeats a turn cut on a device short of room, and the move note below shows it |
 
 The Sessions tab marks a session `stopped` with `device_failed` "Cancelled because the device failed" / "Wegen
 Geräteausfall abgebrochen"; the error catalog has `device_failed` (session end reason, scheduling reason, operation
 error code).
+
+**A move off a device short of room** (ADR-631 §9; the hub writes it only with `AGENT_HUB_CAPACITY_MOVE=1`).
+No step before a move: the person is not asked. Afterwards `TaskMoveNote`, below the device failure notice, shows the
+newest audit row `task.moved {from_device, to_device, reason, cut}` of the task (`core/sessions/moves.ts`, read from
+`GET /v1/orgs/{org}/audit?action=task.moved&task=` like the model switch line, §5.1c: when the page opens, when the
+task or its main session changes state and after a reconnect; a row outside the contract is left out). The row names
+the released session; the note is shown while that session is the task's current main session (right after its end,
+also when the end created no next session), or the session the current one continues after a cut (`failover_of`), or
+the main session right before the current one - then only while the current one runs on the row's `to_device`
+(`movedHere`) -, as a muted line (`role="status"`, `data-reason`, `data-cut`) with
+both devices named as the page names devices (`useDeviceNames`, the header's placement):
+
+| Row | Shown (en / de) |
+|---|---|
+| `cut: false` | "Moved to {to} because {from} had no room" / "Auf {to} verschoben, weil {from} keinen Platz hatte" |
+| `cut: true` | the same, followed by " – the turn that waited for a work VM is repeated there" / " – der Arbeitsschritt, der auf eine Arbeits-VM wartete, wird dort wiederholt" |
+| none readable, current main session with `failover_of` and `cut: true` | "Moved to a device with room because the previous device had no room – the turn that waited for a work VM is repeated there" / "Auf ein Gerät mit Platz verschoben, weil das vorige Gerät keinen Platz hatte – …" |
+| none readable, current main session with `failover_of` and `cut: true` on the device the session named by `failover_of` ran on | no move (`data-testid="task.cut-here"`): a cut turn may be repeated on the short device again (ADR-631 §6 step 4) and the hub writes no `task.moved` for the source device - "The turn that waited for a work VM was ended to move the task to a device with room – it is repeated on this device, the task did not move" / "Der Arbeitsschritt, der auf eine Arbeits-VM wartete, wurde für einen Umzug auf ein Gerät mit Platz beendet – er wird auf diesem Gerät wiederholt, die Aufgabe ist nicht umgezogen" (as the runner's restore note, 05-runner.md §6.6) |
+
+Nothing is shown without a move or a cut. The hub writes `task.moved` at the end of every released session (03-api.md §4.6.3):
+when the end creates the next session, with the device it was placed on; when no prompt waited and the end creates
+none, with the stored target (none without one) - so the note shows right after that end, while the ended session is
+still the task's main session. A follow-up within `MOVE_COOLDOWN` (30 min) of that end (`ended_at > now -
+MOVE_COOLDOWN`) still belongs to the move: it is placed on the stored target first, else on the next device with room,
+else by the scheduler, and writes `task.moved` with the device it chose unless that is the source or the end already
+wrote that row (without a stored target its row is the first) - the newest row then names the follow-up's device and
+the note shows with it. A follow-up 30 minutes or more after the end is placed by the scheduler as before and writes
+no `task.moved`; the end's row to the stored target stays. The note therefore stays with the new main session only
+while it runs on the newest row's `to_device`; on another device, also back on the source, it is not shown, since the
+task did not move there. The error catalog has `device_short` ("Ended for a move to a device with room"; session end reason, operation
+error code); it does not claim that a move happened, since a release may end without one.
 
 ### 5.1c Model switch line (task page, KOR-50, [ADR-081](../adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md) §5)
 
