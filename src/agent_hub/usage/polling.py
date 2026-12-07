@@ -4,7 +4,8 @@ section 10.6).
 An owner is a user with a stored `claude_subscription` credential. The devices that may poll for the owner are the
 **eligible** devices of the owner (`agent_hub.credentials.eligibility`: active, member of the org, assigned to a
 workgroup in which the owner has access while the owner is an active member - exactly the devices that can decrypt the
-owner's `CK`) that are **online** (`agent_hub.stream.presence`: a heartbeat within `DEVICE_ONLINE_SECONDS`). Of these,
+owner's `CK`) that are **online** (`agent_hub.stream.presence`: a heartbeat within `DEVICE_ONLINE_SECONDS` of a
+connection that has not ended). Of these,
 the device with the smallest ID polls. The answer is computed on every read, so the duty moves to the next device as
 soon as the polling device's heartbeat is older than the online window, and back when it returns; a device that is not
 online itself polls for nobody. `poll_owners(connection, device, now, window)` gives the owners of one device, sorted.

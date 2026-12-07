@@ -267,7 +267,7 @@ def test_a_session_of_a_dfx_device_moves_to_any_candidate(two: Desk) -> None:
 
 
 def test_an_own_device_without_another_own_device_waits(two: Desk) -> None:
-    two.execute("DELETE FROM hub.device_presence WHERE device_id = %s", two.scene.other_device.id)
+    two.offline(two.scene.other_device)
     two.execute("UPDATE hub.device SET kind = 'platform', owner_org = NULL WHERE id = %s", two.scene.other_device.id)
     task, _lost = working(two)
     fail(two, two.scene.device)

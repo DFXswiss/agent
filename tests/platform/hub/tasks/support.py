@@ -83,7 +83,12 @@ class Desk:
         self.set_capacity(device, capacity or CAPACITY)
 
     def offline(self, device: Actor) -> None:
-        self.execute("DELETE FROM hub.device_presence WHERE device_id = %s", device.id)
+        """The device's connection ends: the hub keeps the row with its last contact time (agent_hub.stream.presence)."""
+        self.execute(
+            "UPDATE hub.device_presence SET disconnected_at = %s WHERE device_id = %s AND disconnected_at IS NULL",
+            self.hub.clock(),
+            device.id,
+        )
 
     def set_capacity(self, device: Actor, capacity: Mapping[str, int]) -> None:
         self.execute("UPDATE hub.device SET capacity = %s WHERE id = %s", Jsonb(dict(capacity)), device.id)

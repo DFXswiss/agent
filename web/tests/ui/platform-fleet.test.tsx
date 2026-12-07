@@ -258,6 +258,23 @@ describe('platform overview of devices and VMs', () => {
     expect(reads.filter((target) => target.includes('/tasks'))).toEqual([]);
   });
 
+  it('shows an offline device with the last contact time the hub kept, never "Never connected"', async () => {
+    const w = await orgWorld();
+    role(w, 'operator');
+    w.client.on('GET /v1/platform/fleet', () => ({
+      devices: [deviceJson({ org_ids: [], online: false, last_seen_at: '2026-11-21T11:58:00.000Z' })],
+      vms: [],
+      orgs: [],
+      summary: { ...EMPTY_SUMMARY, devices: 1, online: 0 },
+    }));
+    mount(w, at, '/platform/fleet');
+    const device = await screen.findByTestId('platform-fleet.device');
+    expect(within(device).getByTestId('platform-fleet.device.online')).toHaveTextContent('Offline');
+    const seen = within(device).getByTestId('platform-fleet.device.last-seen');
+    expect(seen).toHaveTextContent('Last seen');
+    expect(seen).not.toHaveTextContent('Never connected');
+  });
+
   it('shows a device without its cores and with an unreachable newest sample', async () => {
     const w = await orgWorld();
     role(w, 'operator');

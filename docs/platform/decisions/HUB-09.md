@@ -94,8 +94,8 @@ and 2.4.1, `06-web.md` section 4.4, ADR-002, ADR-009, ADR-013, ADR-021 and ADR-0
     subscriber of `log.appended`; it now asserts that its subscriber is among them (the scheduler subscribes too).
 21. **Lists.** Workgroup devices and org devices newest enrolment first (`enrolled_at DESC, id DESC`), workgroup
     members newest grant first; `last_seen_at` = last heartbeat of the presence row, also after its connection ended
-    (since migration 0090_device_presence_kept HUB-07 keeps the row on disconnect), null for a device that never
-    connected.
+    (since migration 0090_device_presence_kept HUB-07 keeps the row on disconnect), null for a device without a
+    stored contact (never connected, or offline when that migration ran and not connected since).
 
 ## Review
 

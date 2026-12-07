@@ -631,7 +631,7 @@ stays.
 
 #### 4.6.5 Device failure (KOR-58, ADR-087)
 
-- **Failed device.** Offline (no fresh heartbeat) since `device.offline_since` for at least
+- **Failed device.** Offline (no fresh heartbeat of a connection that has not ended, §6.2) since `device.offline_since` for at least
   `AGENT_HUB_DEVICE_FAILOVER_SECONDS` (default 300, at least twice `AGENT_HUB_DEVICE_ONLINE_SECONDS`; hub clock only).
 - **Interrupted.** The job `failover.sweep` (15 s) marks the active sessions there (start chain, `working`, `resuming`,
   `stopping`): `session_row.interrupted_at`, audit `session.interrupted {offline_since}`; the task shows `scheduling`
@@ -1145,8 +1145,9 @@ jitter, reset after 30 s of stable connection (legacy `cmd_sync` rule). Hub-side
 heartbeats arrive (30 s); the hub never queues hints for offline devices (reconcile covers them). The hub keeps the time
 of a device's last heartbeat when its connection ends (disconnect, expiry of the online window, a hub restart, a newer
 connection that replaces it): every device row that carries `last_seen_at` returns it with `online: false` while the
-device is away, and `null` only for a device that never connected (`device_presence.disconnected_at`, 02-data-model.md
-§2.1).
+device is away, and `null` only for a device that never connected since hub migration `0090_device_presence_kept` (a
+device that was offline when it ran has no stored time until it connects again; `device_presence.disconnected_at`,
+02-data-model.md §2.1).
 
 ## 7. Guest control protocol (runner host ↔ guest agent)
 

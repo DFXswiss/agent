@@ -15,8 +15,8 @@
   then the highest free VM slots, the highest free VM memory, the smallest ID - the browser picks the first one, and
   an offline device would leave the first task waiting.
 - `org_devices(org, user)`: every active device member of the org (org devices and assigned platform devices) with
-  state, presence (`last_seen_at` = the last heartbeat, kept after the device went offline; NULL only for a device
-  that never connected, `agent_hub.stream.presence`), agent version, capacity, `capacity_low`
+  state, presence (`last_seen_at` = the last heartbeat, kept after the device went offline; NULL for a device
+  without a stored contact, `agent_hub.stream.presence`), agent version, capacity, `capacity_low`
   with `capacity_reasons` (`scheduler.core.Capacity.warning`, also in `workgroup` and `candidates`), the workgroups it
   is assigned to, `assigned_org` (assigned to the whole organization) and `vms` (live VMs of the
   workgroups the user can read, with workgroup and occupying sessions, ordered by VM ID) and `name_hint` (as above);
