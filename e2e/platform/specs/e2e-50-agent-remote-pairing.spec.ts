@@ -3,10 +3,10 @@
 // no browser stand-in opens anything). Ada's page opens the link: the warning names the other computer, a wrong code
 // keeps "Confirm with passkey" disabled, the right code (typed in lower case with a space) and the passkey confirm and
 // the page shows the return code. `pair --wait` sees the confirmation, `pair --wait --return-code <code>` connects:
-// the agent acts for Ada, the page reports "connected", the settings mark the main orchestrator "another computer",
-// the shell shows the banner and the notification `agent_paired_remote` is there. A second remote pairing (which
-// replaces the first agent) ends with `pairing_failed` when the agent is given a wrong return code: nothing is
-// claimed and the pending pairing is gone. Runs on T1.
+// the agent acts for Ada, the page reports "connected", the settings mark the orchestrator "another computer",
+// the shell shows the banner and the notification `agent_paired_remote` is there. A second remote pairing (added next
+// to the first agent, ADR-432) ends with `pairing_failed` when the agent is given a wrong return code: nothing is
+// claimed, the pending pairing is gone and the first agent stays connected. Runs on T1.
 import { expect, test } from '../fixtures/test.ts';
 import { anonymousBudget, COST, personOf, visit } from '../fixtures/identity.ts';
 import { agentTool, agentToolRun } from '../fixtures/agent-tool.ts';
@@ -124,11 +124,11 @@ test('@E2E-50 an agent on another computer pairs with the codes of both sides an
   ).toEqual([{ kind: 'agent.account_change', ref: `agent_paired_remote::${firstId}` }]);
   await visit(page, '/notifications');
   const banner = page.getByTestId('shell.remote-agent');
-  await expect(banner).toContainText('Your main orchestrator runs on another computer (build-server), connected');
+  await expect(banner).toContainText('One of your orchestrators runs on another computer (build-server), connected');
   await expect(
     page
       .locator('[data-testid="notifications.item"][data-kind="agent.account_change"]')
-      .filter({ hasText: 'An AI agent on another computer (“Claude Code”) became your main orchestrator' }),
+      .filter({ hasText: 'An AI agent on another computer (“Claude Code”) became one of your orchestrators' }),
   ).toHaveCount(1);
   await visit(page, '/settings');
   const item = page.locator(`[data-testid="agents.item"][data-agent="${firstId}"]`);
@@ -137,7 +137,7 @@ test('@E2E-50 an agent on another computer pairs with the codes of both sides an
   await expect(item.getByTestId('agents.item.host')).toContainText('build-server');
   await expect(banner).toBeVisible();
 
-  // 5. A second remote pairing replaces the first agent; a wrong return code ends it without a claim.
+  // 5. A second remote pairing is added next to the first agent (ADR-432); a wrong return code ends it without a claim.
   const second = await startRemote(orchestrator, hub, 'other', 'other-server');
   const secondBack = await confirmOnPage(page, second, 'other-server', true);
   await anonymousBudget(2 * COST.lookup);
@@ -155,9 +155,9 @@ test('@E2E-50 an agent on another computer pairs with the codes of both sides an
     ok: false,
     error: 'not_paired',
   });
-  // the first agent was replaced by the confirmation
-  expect((await agentToolRun(orchestrator, 'server', ['status'])).result).toMatchObject({
-    ok: false,
-    error: 'agent_revoked',
-  });
+  // the confirmation revoked nobody: the first agent stays connected and active
+  expect(await agentTool(orchestrator, 'server', ['status'])).toMatchObject({ agent_id: firstId });
+  expect(
+    await orchestrator.hubQuery<{ state: string }>(`SELECT state FROM hub.agent WHERE id = '${uuid(firstId)}'`),
+  ).toEqual([{ state: 'active' }]);
 });

@@ -14,19 +14,19 @@
 // of an agent alone (ADR-071), which holds the account's identity - converts itself without anyone doing anything
 // once a person adds a passkey to the account (web recovery with the account's recovery code, ADR-082 section 9.10):
 // its next command is the conversion (`agent_add` by the user in the log, the hub's row `own_identity` without a
-// sealed identity, audit `agent.identity`, no identity left in the tool's state). Exactly one (step 1): Ada's second
-// pairing replaces her first agent in the same confirmation; no state of the log and no moment at the hub has two
-// active agents.
+// sealed identity, audit `agent.identity`, no identity left in the tool's state). Any number (step 1, ADR-432): Ada's
+// second pairing is added next to her first agent (`alongside`), both stay active at the hub and in her log, and the
+// first ends only when she revokes it (`agents revoke --id`, reason `revoked`).
 // Stage b (ADR-082 sections 6 and 9.6-9.9, 05-runner.md section 17, 11-agent-access.md section 11; the second test):
 // Ada's private org has the platform device; on her running main session she chooses "Make this session my main
-// orchestrator" and confirms with her passkey. The page names the agent it replaces (her local agent, revoked at once:
-// exactly one); the runner drew the keys in the VM (the tool and its state under the account `agent-orch`, the key
+// orchestrator" and confirms with her passkey. The page names no agent to replace: her local agent stays active next
+// to it (ADR-432); the runner drew the keys in the VM (the tool and its state under the account `agent-orch`, the key
 // unreadable for the session user; the hub row holds the public keys only) and the session claims. Run again with the
 // second MCP server, the session creates a task and invites a member through the orchestrator's tools - agent
 // requests audited for the agent, shown as "Agent of Ada" - and cannot ask to become the orchestrator itself or pair
 // (`forbidden`, `not_in_session`); a local agent cannot ask for it or confirm the session's open pairing either. A
-// local `pair` replaces the session's orchestrator (exactly one); a further session made orchestrator is revoked
-// (`session_ended`) when its task is closed. Both tests run on T1.
+// local `pair` adds a further orchestrator next to the session's; a session made orchestrator is revoked
+// (`session_ended`) when its task is closed, and only it. Both tests run on T1.
 import { readFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
 import { expect, test } from '../fixtures/test.ts';
@@ -153,10 +153,6 @@ const activeAgents = async (orchestrator: Orchestrator, user: string) =>
     )
   ).map((row) => row.id);
 
-/** At most one active agent of `user` in every state of the log. */
-const neverTwo = (log: VerifiedLog, user: string) =>
-  log.states.every((state) => state.agentsOf(user).filter((agent) => state.member(agent.id) !== null).length <= 1);
-
 test('@E2E-63 the main orchestrator acts with its own identity, its revocation is real, an old agent converts itself and nobody inserts an agent', async ({
   page,
   browser,
@@ -166,15 +162,15 @@ test('@E2E-63 the main orchestrator acts with its own identity, its revocation i
 }) => {
   test.setTimeout(900_000);
 
-  // 1. Ada pairs her agent with her passkey (twice: the second replaces the first): own keys, a sub-principal of Ada
-  // in her log, no identity handed over.
+  // 1. Ada pairs her agent with her passkey (twice: the second is added next to the first, ADR-432): own keys, a
+  // sub-principal of Ada in her log, no identity handed over.
   const ada = await personOf(page, await authenticator('platform'), orchestrator, ADA);
   const adaId = ada.user.userId;
   const org = ada.onboarded.org;
   expect(await pairAgent(orchestrator, page, e2e.hubOrigin, FIRST)).toMatchObject({ ok: true });
   const first = (await agentTool(orchestrator, FIRST, ['status'])).agent_id as string;
   expect(await activeAgents(orchestrator, adaId)).toEqual([first]);
-  // Exactly one: the next pairing replaces the active agent in the same confirmation; never two active.
+  // Any number: the next pairing is added next to the active agent; it revokes nobody.
   await visit(page, '/settings');
   const beforeSecond = await ada.user.log(org);
   expect(await pairAgent(orchestrator, page, e2e.hubOrigin, HOME, true)).toMatchObject({ ok: true });
@@ -193,18 +189,28 @@ test('@E2E-63 the main orchestrator acts with its own identity, its revocation i
   ).toEqual([{ own_identity: true, held_identity: false, no_bundle: true, cert: true }]);
   const paired = await ada.user.log(org);
   const added = paired.entries.find((entry) => entry.body.type === 'agent_add' && entry.body.subject === agentId);
-  expect(added?.body).toMatchObject({ by: adaId, user: adaId, pub: held.keys.public() });
-  expect(paired.state.activeAgent(adaId)).toMatchObject({ id: agentId, kind: AGENT, parent: adaId });
-  expect(await activeAgents(orchestrator, adaId)).toEqual([agentId]);
+  expect(added?.body).toMatchObject({ by: adaId, user: adaId, pub: held.keys.public(), alongside: true });
+  expect(paired.entries.slice(beforeSecond.entries.length).map((entry) => entry.body.type)).not.toContain('remove');
+  const activeInLog = (log: VerifiedLog) =>
+    log.state
+      .activeAgents(adaId)
+      .map((agent) => agent.id)
+      .sort();
+  expect(paired.state.activeAgents(adaId).find((agent) => agent.id === agentId)).toMatchObject({
+    id: agentId,
+    kind: AGENT,
+    parent: adaId,
+  });
+  expect(activeInLog(paired)).toEqual([first, agentId].sort());
+  expect((await activeAgents(orchestrator, adaId)).sort()).toEqual([first, agentId].sort());
+  expect(await agentTool(orchestrator, FIRST, ['status'])).toMatchObject({ agent_id: first });
+  // Only an explicit revocation ends the first one: the hub refuses its key, it leaves Ada's log, the other stays.
+  await agentTool(orchestrator, HOME, ['agents', 'revoke', '--id', first], 120_000);
   expect(
     await orchestrator.hubQuery<Json>(`SELECT state, revoked_reason FROM hub.agent WHERE id = '${uuid(first)}'`),
-  ).toEqual([{ state: 'revoked', revoked_reason: 'replaced' }]);
-  // the new agent's `agent_add` (a higher generation) removes the first one at the same `seq` (ADR-082 section 9.1)
-  const replacing = paired.entries
-    .slice(beforeSecond.entries.length)
-    .find((entry) => entry.body.type === 'agent_add' && entry.body.subject === agentId)!;
-  expect(paired.state.principals.get(first)?.removedSeq).toBe(replacing.body.seq);
-  expect(neverTwo(paired, adaId)).toBe(true);
+  ).toEqual([{ state: 'revoked', revoked_reason: 'revoked' }]);
+  expect(await activeAgents(orchestrator, adaId)).toEqual([agentId]);
+  expect(activeInLog(await ada.user.log(org))).toEqual([agentId]);
   expect((await agentToolRun(orchestrator, FIRST, ['status'])).result).toMatchObject({
     ok: false,
     error: 'agent_revoked',
@@ -342,7 +348,7 @@ test('@E2E-63 the main orchestrator acts with its own identity, its revocation i
   expect(batch[0]).toMatchObject({ type: 'remove', subject: agentId, by: adaId });
   expect(batch.slice(1).every((body) => body.type === 'rotate')).toBe(true);
   expect(after.state.member(agentId)).toBeNull();
-  expect(after.state.activeAgent(adaId)).toBeNull();
+  expect(after.state.activeAgents(adaId)).toEqual([]);
   expect(scopes.map(([scope, id]) => after.state.epoch(scope, id))).toEqual(epochsBefore.map((epoch) => epoch + 1));
   // Her browser rotated the credential key the disconnect owed: the API key the agent stored under its epoch was
   // opened and is re-encrypted by Ada under a new epoch, and it still opens in her credentials (the page "Model
@@ -362,7 +368,7 @@ test('@E2E-63 the main orchestrator acts with its own identity, its revocation i
   const next = (await agentTool(orchestrator, NEXT, ['status'])).agent_id as string;
   expect(await activeAgents(orchestrator, adaId)).toEqual([next]);
   const withNext = await ada.user.log(org);
-  expect(withNext.state.activeAgent(adaId)).toMatchObject({ id: next, parent: adaId });
+  expect(withNext.state.activeAgents(adaId)).toMatchObject([{ id: next, parent: adaId }]);
   expect(withNext.state.member(agentId)).toBeNull();
 
   // 6. Ada writes a new entry. No wrap to the agent was made after its revocation, none of a new epoch.
@@ -458,7 +464,7 @@ test('@E2E-63 the main orchestrator acts with its own identity, its revocation i
   expect(
     legacyLog.entries.find((entry) => entry.body.type === 'agent_add' && entry.body.subject === legacyAgent)?.body,
   ).toMatchObject({ by: legacyUser, user: legacyUser });
-  expect(legacyLog.state.activeAgent(legacyUser)).toMatchObject({ id: legacyAgent, parent: legacyUser });
+  expect(legacyLog.state.activeAgents(legacyUser)).toMatchObject([{ id: legacyAgent, parent: legacyUser }]);
   // it keeps working as itself; the settings say it once held a copy of the identity
   expect(await agentTool(orchestrator, OLD, ['status'])).toMatchObject({
     user_id: legacyUser,
@@ -540,15 +546,15 @@ async function orchestratorAnswers(orchestrator: Orchestrator): Promise<Orchestr
 }
 
 /**
- * On the page of the running main session `session`, Ada makes it her main orchestrator: the dialog names the agent
- * it replaces, waits for the session's keys, and after the passkey gesture for the session's claim. Returns the agent.
+ * On the page of the running main session `session`, Ada makes it her main orchestrator: the dialog names no agent to
+ * replace (ADR-432), waits for the session's keys, and after the passkey gesture for the session's claim. Returns the
+ * agent.
  */
 async function makeSessionOrchestrator(
   orchestrator: Orchestrator,
   page: Page,
   org: string,
   session: string,
-  replaces: string,
 ): Promise<string> {
   await visit(page, `/o/${org}/s/${session}`);
   await page.getByTestId('orchestrator.make').click({ timeout: 60_000 });
@@ -557,10 +563,7 @@ async function makeSessionOrchestrator(
   await expect(dialog.getByTestId('orchestrator.access')).toHaveText(
     'This session receives full access to your account and can do everything you can.',
   );
-  await expect(dialog.getByTestId('orchestrator.replaces')).toHaveText(
-    `Replaces “${replaces}”, your current main orchestrator. “${replaces}” is disconnected at once.`,
-    { timeout: 30_000 },
-  );
+  await expect(dialog.getByTestId('orchestrator.replaces')).toHaveCount(0);
   // the runner drew the keys in the VM and registered them; the page checked the device's signature over them
   await expect(dialog.getByTestId('orchestrator.confirm')).toBeEnabled({ timeout: 90_000 });
   await expect(dialog.getByTestId('orchestrator.error')).toHaveCount(0);
@@ -663,11 +666,11 @@ test('@E2E-63 @needs-vm stage b: a running main session becomes the main orchest
   ]);
   expect(confirmed.result).toMatchObject({ ok: false, error: 'hub_refused', hub_error: 'forbidden', status: 403 });
   await page.getByTestId('orchestrator.close').click();
-  const agent = await makeSessionOrchestrator(orchestrator, page, org, session, 'Claude Code');
+  const agent = await makeSessionOrchestrator(orchestrator, page, org, session);
   expect(agent).toBe(pending.id);
 
   // The session's agent: active, bound to the session and its device, the hub holds its public keys only; the key
-  // stays in the VM, readable for `agent-orch` only. Exactly one: the local agent was revoked at once.
+  // stays in the VM, readable for `agent-orch` only. The local agent stays active next to it (ADR-432).
   expect(await sessionAgent(orchestrator, session)).toMatchObject({
     id: agent,
     user_id: adaId,
@@ -681,11 +684,13 @@ test('@E2E-63 @needs-vm stage b: a running main session becomes the main orchest
   });
   expect(
     await orchestrator.hubQuery<Json>(`SELECT state, revoked_reason FROM hub.agent WHERE id = '${uuid(local)}'`),
-  ).toEqual([{ state: 'revoked', revoked_reason: 'replaced' }]);
-  expect(await activeAgents(orchestrator, adaId)).toEqual([agent]);
+  ).toEqual([{ state: 'active', revoked_reason: null }]);
+  expect((await activeAgents(orchestrator, adaId)).sort()).toEqual([agent, local].sort());
   const withSession = await ada.user.log(org);
-  expect(withSession.state.activeAgent(adaId)).toMatchObject({ id: agent, parent: adaId });
-  expect(neverTwo(withSession, adaId)).toBe(true);
+  expect(withSession.state.activeAgents(adaId).find((found) => found.id === agent)).toMatchObject({
+    id: agent,
+    parent: adaId,
+  });
   const key = Object.values(await vmFiles(orchestrator, [ORCH_KEY], session))[0]![ORCH_KEY];
   expect(key).toMatchObject({ owner: 'agent-orch:agent-orch', mode: '0o600' });
   const read = await osRead(orchestrator, session, ORCH_KEY);
@@ -728,27 +733,34 @@ test('@E2E-63 @needs-vm stage b: a running main session becomes the main orchest
   const childRow = page.locator(`[data-testid="tasks.row"][data-task="${uuid(child)}"]`);
   await expect(childRow.getByTestId('tasks.row.owner')).toHaveText(BY_SESSION_AGENT, { timeout: 30_000 });
 
-  // 4. A local `pair` replaces the session's orchestrator: exactly one.
+  // 4. A local `pair` adds a further orchestrator next to the session's (ADR-432): all three stay active.
   await visit(page, '/settings');
   expect(await pairAgent(orchestrator, page, e2e.hubOrigin, LOCAL_NEXT, true)).toMatchObject({ ok: true });
   const next = (await agentTool(orchestrator, LOCAL_NEXT, ['status'])).agent_id as string;
-  expect(await sessionAgent(orchestrator, session)).toMatchObject({ state: 'revoked', revoked_reason: 'replaced' });
-  expect(await activeAgents(orchestrator, adaId)).toEqual([next]);
+  expect(await sessionAgent(orchestrator, session)).toMatchObject({ state: 'active', revoked_reason: null });
+  expect((await activeAgents(orchestrator, adaId)).sort()).toEqual([agent, local, next].sort());
 
   // 5. The end of a session ends its orchestrator: Ada closes the task, makes the main session of a new task her
-  // orchestrator and closes that task too - its agent is revoked with the session (`session_ended`).
+  // orchestrator and closes that task too - each session's agent is revoked with its session (`session_ended`), the
+  // local ones stay.
   await visit(page, `/o/${org}/t/${task}`);
   await openChat(page); // the task menu is on every tab but "Claude Code" (KONZEPT E-43)
   await page.getByTestId('task.close').click();
   await page.getByTestId('task.close.confirm').click();
   await expect.poll(() => sessionState(orchestrator, session), { timeout: 120_000, intervals: [1000] }).toBe('stopped');
+  await expect
+    .poll(async () => (await sessionAgent(orchestrator, session))?.revoked_reason, {
+      timeout: 120_000,
+      intervals: [1000],
+    })
+    .toBe('session_ended');
   await home(page);
   const second = await sendPrompt(page, SECOND_PROMPT);
   await expectAnswerInChat(page, 'Second session ready kz63-second-p2o6i4.');
   const [secondMain] = await mainSessions(orchestrator, second);
   await expect.poll(() => sessionState(orchestrator, secondMain!.id), { timeout: 60_000 }).toBe('idle');
-  const ended = await makeSessionOrchestrator(orchestrator, page, org, secondMain!.id, 'Claude Code');
-  expect(await activeAgents(orchestrator, adaId)).toEqual([ended]);
+  const ended = await makeSessionOrchestrator(orchestrator, page, org, secondMain!.id);
+  expect((await activeAgents(orchestrator, adaId)).sort()).toEqual([ended, local, next].sort());
   await visit(page, `/o/${org}/t/${second}`);
   await openChat(page); // the task menu is on every tab but "Claude Code" (KONZEPT E-43)
   await page.getByTestId('task.close').click();
@@ -759,7 +771,7 @@ test('@E2E-63 @needs-vm stage b: a running main session becomes the main orchest
       intervals: [1000],
     })
     .toBe('session_ended');
-  expect(await activeAgents(orchestrator, adaId)).toEqual([]);
+  expect((await activeAgents(orchestrator, adaId)).sort()).toEqual([local, next].sort());
   expect(await sessionState(orchestrator, secondMain!.id)).toBe('stopped');
 
   await expect.poll(async () => (await orchestrator.doubleState('model')).ok, { timeout: 60_000 }).toBe(true);

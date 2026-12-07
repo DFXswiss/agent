@@ -497,7 +497,8 @@ decision of the owner ([E-25](KONZEPT.md#e-25)); point 6 built with the orchestr
    must be one function in all three verifiers, used by W2, catch-up, R and the batch rule "every remaining reader has
    a wrap".
 2. **"Exactly one"** in the logs: at most one active sub-principal per user per org; a new one replaces the old one in
-   one batch, which carries R for the old one.
+   one batch, which carries R for the old one. (Superseded by [ADR-432](adr/432-any-number-of-orchestrators.md) /
+   [E-62](KONZEPT.md#e-62): any number, each added `alongside`; KM-39.)
 3. **Revocation:** removal of the sub-principal puts every org and workgroup scope it could read into R (atomic
    batch). `CK` stays outside R (KM-20 holds): the user's browser rotates `CK` in the same flow as a separate step. The
    vector `principal_outside_log_is_no_recipient` keeps holding; add "a revoked agent is no recipient".
