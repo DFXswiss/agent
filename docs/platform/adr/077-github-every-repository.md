@@ -1,7 +1,7 @@
 # ADR-077: GitHub reaches every repository of the account, and a repository it does not reach ends with one next step
 
 Status: Accepted (2026-11-24); amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05,
-[E-61](../KONZEPT.md#e-61)): the card of a held access refusal asks the task owner, whose connection the task uses
+[E-62](../KONZEPT.md#e-62)): the card of a held access refusal asks the task owner, whose connection the task uses
 
 - [KONZEPT](../KONZEPT.md): [§9](../KONZEPT.md#k-9), [E-05](../KONZEPT.md#e-05), [E-27](../KONZEPT.md#e-27), [E-29](../KONZEPT.md#e-29)
 - Deviates from DESIGN.md: no

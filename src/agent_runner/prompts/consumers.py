@@ -7,7 +7,7 @@ received with the author's signing key from the verified log at `lh`, so it is o
 is delivered. Its acting author (`author_id`, HOT-14) is the author's user when a user's agent wrote it (ADR-082:
 `OrgState.acting`), so the audit names that user for the agent's prompt; a support person's prompt (ADR-096) is kept
 with the key of its root certification and names that person. Either way the turn's connections follow the task, not
-the author (KONZEPT E-61, ADR-636). A new prompt wakes the delivery.
+the author (KONZEPT E-62, ADR-636). A new prompt wakes the delivery.
 """
 
 from __future__ import annotations

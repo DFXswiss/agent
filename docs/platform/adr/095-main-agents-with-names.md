@@ -1,7 +1,7 @@
 # ADR-095: Main agents with names, their people and their actors
 
 Status: Accepted (2026-11-25); sections 4 and 6 amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md)
-(2026-12-05, [E-61](../KONZEPT.md#e-61)): "automatic" is the task owner's released account; a `triggered_by` outside
+(2026-12-05, [E-62](../KONZEPT.md#e-62)): "automatic" is the task owner's released account; a `triggered_by` outside
 the organization is accepted (H2a no longer refuses it), `on_behalf_of` then names nobody in every step and for a
 child, while the audit detail keeps the reported value (`agent_hub.operations.steps.on_behalf_of`)
 
