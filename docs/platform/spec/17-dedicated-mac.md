@@ -110,6 +110,10 @@ physical Mac mini of a stock of boxes the operator released for it. This chapter
   Assistant waits on <pane>"; a command `error`, a box the MDM does not know or no new enrollment within 2 h →
   `failed`. The ADE profile the MDM must hold: `EnrollmentSettings.profile()` (`await_device_configuration`,
   `skip_setup_items`, supervised, not removable, hidden administrator `agentctl`).
+- Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §2 (rule [E-62](../KONZEPT.md#e-62), step P4): the
+  connector and the operator's MDM credential it uses run in the central executor, with every verb below and the MDM
+  follow-up of `MdmEraser` (also after a restore); the Mac controller asks it for the erase and the follow-up of its
+  box, reads the state from it and keeps the DFU restore. The connector below describes the state built today.
 - **Connector** (`MAC_MDM_COMMAND`, `CommandMdm`): `<connector> <verb> [args]`, the last non-empty line of stdout one
   JSON object, exit ≠ 0 `mdm_failed`, time-out 120 s, every answer checked (`mdm_answer_invalid` otherwise):
 
@@ -169,7 +173,10 @@ physical Mac mini of a stock of boxes the operator released for it. This chapter
 - Billing (ADR-062, 12-billing.md §4): every assigned Mac is metered to the second as `vm_kind` `mac`, price-list size
   `mac`; a task Mac is shared by the task's holding sessions, a session Mac belongs to its session. Erase time is not
   billed.
-- Operator: `agent-runner mac key|add|ready|erase|restore|retire|list|devices` (`agent_runner.mac.cli`).
+- Operator: `agent-runner mac key|add|ready|erase|restore|retire|list|devices` (`agent_runner.mac.cli`). Target of
+  [ADR-538](../adr/538-a-runner-is-only-hardware.md) (rule [E-62](../KONZEPT.md#e-62), step P4): `devices` and the
+  MDM part of `erase` call the MDM through the central executor, which holds the connector and the operator's MDM
+  credential; the controller's command only asks it. This line describes the state built today.
 
 ## 10. What production needs
 - Mac minis (M6) for the stock, each cabled to its controller (a free Thunderbolt/USB-C port per box; a second USB-C

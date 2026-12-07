@@ -71,8 +71,9 @@ it. No test of this repository catches these mistakes. Each of these is a defect
   and its follow-up #501, #261 and its follow-up #267).
 - **A continuation without its acting user.** A continuation the runner writes itself for a turn it interrupted (a
   credit or model pause) does not keep the acting user of the interrupted turn (`triggered_by` of `session.continued`,
-  [03-api.md](docs/platform/spec/03-api.md); none when that turn had none) for rights, credentials and audit alike. Its
-  instruction still comes from the platform, not from a person (#280, #312).
+  [03-api.md](docs/platform/spec/03-api.md); none when that turn had none, or when that person no longer writes in the
+  session's workgroup when the continuation is stored) for rights, credentials and audit alike. Its instruction still
+  comes from the platform, not from a person (#280, #312).
 - **A choice that ignores starts in flight.** A choice of a VM, subscription or start slot does not count the starts
   already in flight, or a released scope leaves its own start running (#278, #304, #441, #452, #461).
 - **Blocking work in the wrong place.** File, archive or network work, or a wait, runs on the runner's event loop or
@@ -92,6 +93,10 @@ it. No test of this repository catches these mistakes. Each of these is a defect
   relies on (screen redraws, redirects, keychain answers, pool sizes) (#236, #271, #293, #313).
 - **A background import without a catch.** A dynamic `import()` the web client starts without awaiting it has no
   rejection handler (#368).
+
+## A runner device is only hardware (E-62)
+
+A change that gives a runner device of the platform - by its role: the code, install profiles and runbooks that run on a device that provides VMs for the sessions and the work of the platform (the login VMs a central executor starts for its own logins do not make its host one, ADR-538) - a new way to hold, store, open, renew, measure or log in a subscription or credential, to run an operation or device request with a credential, or to need Claude Code, Chromium or another login program on its host is a defect ([ADR-538](docs/platform/adr/538-a-runner-is-only-hardware.md)). So is a new `AGENT_RUNNER_*` setting of a runner device that names a credential file. Not a defect: code of the central executor (ADR-538 §1), also where it reuses handlers that live in `src/agent_runner` today, as long as it never runs on a device that provides VMs for the sessions and the work of the platform; changes that devices of an organization need under the recorded exception of ADR-538 §6 until D-538-1; and fixes of the functions that still exist on runner devices until the strip of ADR-538 (its open deviation in KONZEPT part D) - moving them to the central executor is the way forward.
 
 ## Test coverage
 
