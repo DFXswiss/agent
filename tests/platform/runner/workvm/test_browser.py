@@ -230,11 +230,13 @@ def test_the_navigation_of_open_is_an_effect_of_the_task_once_it_reached_the_bro
     assert named == [OP]  # only the first open starts a VM; its queue request names that `browser.open`
 
 
-def test_no_navigation_or_action_goes_out_while_the_task_moves(world: World) -> None:
-    """Review 1 of #671 at 3bdc3e4a, B1: once a cut decision closed the gate of the task, or its session leaves this
-    device, `browser.open {url}` ends `device_short` (`MOVING` while the decision runs, `WITHDRAWN` once the session
-    leaves) and a browser tool call answers `unavailable` with `MOVING` - checked right before the action would go to
-    the browser VM, so none reaches it and none counts as an effect; the used seq still gets its record."""
+def test_no_navigation_or_action_goes_out_once_its_session_leaves(world: World) -> None:
+    """Review 1 of #671 at 3bdc3e4a, B1, and at f2bb6097, B1: an action under way when a cut decision closed the gate
+    of the task goes out - the decision counts its call or `browser.open` as running and answers `busy`, the gate
+    refuses only new calls and operations. Once the session leaves this device (the leaving mark of a decided release
+    or cut), `browser.open {url}` ends `device_short` with `WITHDRAWN` and a browser tool call answers `unavailable`
+    with `MOVING` - checked right before the action would go to the browser VM, so none reaches it and none counts as
+    an effect; the used seq still gets its record."""
     context = SimpleNamespace()
     env = SimpleNamespace(context=context)
     moves = moving.moves_of(context)
@@ -246,36 +248,42 @@ def test_no_navigation_or_action_goes_out_while_the_task_moves(world: World) -> 
         browsers = make(vms)
         await browsers.open(opened({}))
         found: list[Any] = []
-        moves.gated.add(TASK)
-        with pytest.raises(OperationFailed) as gated:
-            await browsers.open(opened({"url": "https://a.test/"}))
-        found.append((gated.value.code, gated.value.message))
-        with pytest.raises(CallFailed) as called:
-            await browsers.call(env, session(), "browser_snapshot", {})
-        found.append((called.value.error, called.value.message))
-        moves.gated.discard(TASK)
-        moves.leaving[SESSION] = TASK
+        moves.gated.add(TASK)  # a decision runs: what is under way goes on
+        navigated = await browsers.open(opened({"url": "https://a.test/"}))
+        called = await browsers.call(env, session(), "browser_snapshot", {})
+        found += [(navigated["url"], called["ok"]), moves.effects_of(TASK)]
+        moves.leaving[SESSION] = TASK  # the cut is decided
         with pytest.raises(OperationFailed) as leaving:
             await browsers.open(opened({"url": "https://b.test/"}))
-        found += [(leaving.value.code, leaving.value.message), moves.effects_of(TASK)]
+        found.append((leaving.value.code, leaving.value.message))
+        with pytest.raises(CallFailed) as refused:
+            await browsers.call(env, session(), "browser_snapshot", {})
+        found += [(refused.value.error, refused.value.message), moves.effects_of(TASK)]
+        moves.gated.discard(TASK)
         moves.leaving.clear()
         await browsers.call(env, session(), "browser_snapshot", {})  # the move is over: it goes out again
         return found
 
     found = world.run(body)
     assert found == [
-        ("device_short", moving.MOVING),
-        ("unavailable", moving.MOVING),
+        (PAGE_URL, True),
+        1,  # the navigation of `browser.open` (a tool call's effect is counted by `Calls`)
         ("device_short", manager.WITHDRAWN),
-        0,
+        ("unavailable", moving.MOVING),
+        1,
     ]
-    assert [request["tool"] for _vm, request in world.browser.requests] == ["browser_snapshot"]
+    assert [request["tool"] for _vm, request in world.browser.requests] == [
+        "browser_navigate",
+        "browser_snapshot",
+        "browser_snapshot",
+    ]
     actions = events(world, "browser.action")
     assert [(body["seq"], body["ok"], body["error"]) for body in actions] == [
-        (1, False, browser.MOVED_ERROR),
-        (2, False, browser.MOVED_ERROR),
+        (1, True, None),
+        (2, True, None),
         (3, False, browser.MOVED_ERROR),
-        (4, True, None),
+        (4, False, browser.MOVED_ERROR),
+        (5, True, None),
     ]
 
 

@@ -45,9 +45,11 @@ at}`, in the order of the desired sessions:
   `apply`) - the Deliverer refuses a session in that state, a child's instruction is an operation and refused, and a
   typed turn needs the pane, which `stopping` does not have (`terminal.requests.PANE_STATES`) -, and the item is
   written in that transaction too (the stop and its answer commit together); then the locks are let go. From the
-  closed gate of a cut on no start of the task is granted (`WorkVms._held`), and no browser action or navigation
-  goes out (`Browsers._act`). Only after that, without any of them, a cut takes the task's starts out of the
-  queue (`WorkVms.withdraw`: an implicit start is cancelled - `_cancel_starts` waits for its end and may delete its VM
+  closed gate of a cut on no start of the task is granted (`WorkVms._held`), and from the leaving mark on no browser
+  action or navigation goes out (`Browsers._act`; one under way while the decision runs belongs to a call or an
+  operation the decision counts, so it answers `busy` and the action goes on). Only after that, without any of them, a
+  cut takes the task's starts out of the queue (`WorkVms.withdraw`: an implicit start is cancelled - `_cancel_starts`
+  waits for its end and may delete its VM
   under that VM's lock, which the decision may have held -, a `workvm.request` or `browser.open` ends `failed`
   `device_short`; the slot goes to the others) and interrupts the turn (`Deliverer.control`); the gate of a cut
   stays closed until the session ended. The `stopping`/`device_short` transition of the cut session names the cut

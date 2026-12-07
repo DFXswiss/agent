@@ -1070,7 +1070,8 @@ class WorkVms:
         the task is closed (`sessions.moving`, without an `await` before the decision checks anything). The request
         takes nothing then - no pool entry, no slot - and does not hold back the requests behind it (`_turn`); what a
         look that began before took waits for the decision (`_decided`). So no start of the task is granted between a
-        cut decision and the withdrawal (ADR-631 section 6 step 3.3)."""
+        cut decision and the withdrawal (ADR-631 section 6 step 3.3). Its admission ticket stays, though: during the
+        decision window a held request's RAM still counts ahead of the requests behind it (a short window, accepted)."""
         return waiter.task_id is not None and waiter.task_id in self.deps.moves.gated
 
     def _withdrawn_meanwhile(self, waiter: Waiter) -> None:

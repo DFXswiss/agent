@@ -136,12 +136,11 @@ class _Failed(Exception):
 
 
 class _Moved(Exception):
-    """The task moves (ADR-631, `sessions.moving`): the gate of a cut decision or the leaving mark refused the action
-    before it went to the browser VM; `leaving` once the session leaves (released or cut here)."""
+    """The task moves (ADR-631, `sessions.moving`): the leaving mark of the session (released or cut here) refused the
+    action before it went to the browser VM."""
 
-    def __init__(self, leaving: bool) -> None:
+    def __init__(self) -> None:
         super().__init__("moving")
-        self.leaving = leaving
 
 
 def _iso(value: datetime) -> str:
@@ -287,9 +286,8 @@ class Browsers:
                             restarted=False,
                             moves=moves,
                         )
-                    except _Moved as moved:  # its task moves: the navigation never went out (ADR-631 section 6)
-                        message = WITHDRAWN if moved.leaving else moving.MOVING
-                        raise OperationFailed("device_short", message=message) from None
+                    except _Moved:  # its session leaves: the navigation never went out (ADR-631 section 6)
+                        raise OperationFailed("device_short", message=WITHDRAWN) from None
                     finally:  # also a navigation that failed after it reached the browser VM
                         if moving.effect_of("browser_navigate", bool(found)):
                             moves.effect(session.task_id)
@@ -348,7 +346,7 @@ class Browsers:
                     env, session, row, vm, tool=tool, arguments=arguments, begun=begun, notices=notices,
                     restarted=restarted, moves=moving.moves_of(getattr(env, "context", None)),
                 )  # fmt: skip
-            except _Moved:  # its task moves: the action never went out (ADR-631 section 6)
+            except _Moved:  # its session leaves: the action never went out (ADR-631 section 6)
                 raise CallFailed("unavailable", moving.MOVING) from None
 
     async def _act(
@@ -365,16 +363,18 @@ class Browsers:
         restarted: bool,
         moves: moving.Moves,
     ) -> dict[str, Any]:
-        """One action in the browser VM. The move of the task (`moves`: the gate of a cut decision, the leaving mark)
-        refuses it with `_Moved` - checked after the last `await` before the action goes out, with none between the
-        check and `moving.reached`: an action after a cut was decided never reaches the browser VM (ADR-631
-        section 6)."""
+        """One action in the browser VM. Only a decided move refuses it with `_Moved`: the leaving mark of its session
+        (`moves.leaving`, set by a release or a cut before its stop commits) - checked after the last `await` before
+        the action goes out, with none between the check and `moving.reached`, so an action after a cut was decided
+        never reaches the browser VM (ADR-631 section 6). The closed gate alone refuses only new calls and operations
+        (`Calls.spawn`, the operation pipeline): this action belongs to a call or a `browser.open` taken before it,
+        which the decision counts as running (`busy`: `Calls.running`, the executing operation), so it goes on."""
         seq = await rows.next_seq(self.db, row.browser_id, self.now())
         if seq is None:
             raise CallFailed("unavailable", CLOSED_TEXT)
         try:
-            if moves.closed(session.task_id, session.id):
-                raise _Moved(session.id in moves.leaving)
+            if session.id in moves.leaving:
+                raise _Moved
             moving.reached()  # the action goes to the browser VM: it counts for a cut (ADR-631 section 6)
             answer, file = await self._perform(
                 env, session, row, vm, seq, tool=tool, arguments=arguments, restarted=restarted

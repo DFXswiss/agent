@@ -38,6 +38,7 @@ from agent_runner.subagents import instructions
 from agent_runner.subagents.turns import Turns, continued, kept_parents
 from agent_runner.terminal import attached
 from agent_runner.terminal.requests import PANE_STATES
+from agent_runner.workvm import browser_records as browser_rows
 from agent_runner.workvm import manager
 from agent_runner.workvm import records as vm_records
 from agent_runner.workvm.browser import Browsers, BrowserSettings
@@ -47,7 +48,7 @@ from tests.platform.contracts.harness import CONTRACTS
 
 from ..reconcile.rig import Env, Rig
 from ..sessions.kit import ORG, OWNER, TASK, WG, session_id
-from ..workvm.kit import FakeLima, Job, World
+from ..workvm.kit import FakeLima, Job, World, browser_answer
 from .kit import PKit, PromptGuest, add_prompt, pull, run, setup
 
 OTHER_TASK = "01930004-0000-7000-8000-000000000002"
@@ -1004,6 +1005,73 @@ def test_a_browser_open_whose_own_start_does_not_wait_keeps_the_turn(
         await asyncio.wait_for(r.ask(cut=True, prompt=prompt), 5)
         assert (await r.answers(), r.why(), r.moves.gated) == ([(MAIN, BUSY)], [expected], set())
         assert not waiting.done()
+        waiting.cancel()
+        await asyncio.gather(waiting, return_exceptions=True)
+
+    go(rig, tmp_path, body, slots=2)
+
+
+def test_a_browser_action_under_way_when_the_gate_closes_completes_after_a_busy_decision(
+    rig: Rig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #671 at f2bb6097, B1: a browser tool call taken before the cut decision (`Calls.spawn` counted it)
+    is still on its way to the browser VM when the decision closes the gate. The decision answers `busy` for it
+    (`workvm`: `Calls.running`), and the action - let go while the gate is still closed - goes to the browser VM and
+    answers normally: the closed gate refuses only new calls and operations, never one the decision keeps here."""
+
+    async def body(r: R) -> None:
+        await r.occupy()
+        prompt = await r.turn()
+        browsers = Browsers(
+            workvms=r.vms, settings=BrowserSettings(), clock=BrowserClock(), live=cast(Any, BrowserLive())
+        )
+        calls = r.calls  # the decision's own calls (`Calls.running`)
+        calls.browsers = browsers
+        local = await r.local()
+        opening =OperationContext(
+            context=r.env.context, operation=cast(Any, SimpleNamespace(id=str(uuid.uuid4()))), session=local,
+            params={}, data={}, attempt=1, env=r.pk.kit.session_env,
+        )  # fmt: skip
+        await browsers.open(opening)  # the browser VM takes the second slot
+        entered, go_on = asyncio.Event(), asyncio.Event()
+        real = browser_rows.next_seq
+
+        async def next_seq(*args: Any) -> Any:  # the action waits on the store right before its check
+            entered.set()
+            await go_on.wait()
+            return await real(*args)
+
+        monkeypatch.setattr(browser_rows, "next_seq", next_seq)
+        gated_at_vm: list[bool] = []
+
+        def answer(_request: dict[str, Any]) -> dict[str, Any]:
+            gated_at_vm.append(TASK in r.moves.gated)
+            return browser_answer()
+
+        r.world.browser.script.append(answer)
+        call = calls.spawn(
+            r.pk.kit.session_env, await r.pk.vm(), local, pending_id=str(uuid.uuid4()), tool="browser_snapshot",
+            arguments={"snapshot": True},
+        )  # fmt: skip
+        assert call is not None
+        await asyncio.wait_for(entered.wait(), 5)
+        waiting = await r.waiting_request(MAIN)  # a start of the turn waits: only the running call keeps it here
+        said = r.releaser._answer
+
+        async def busy(*args: Any, **named: Any) -> str:
+            assert TASK in r.moves.gated  # decided `busy`, the gate not open yet
+            assert MAIN not in r.moves.leaving
+            go_on.set()
+            await asyncio.wait_for(asyncio.shield(call), 5)  # the action completes while the gate is closed
+            return await said(*args, **named)
+
+        r.releaser._answer = busy  # type: ignore[method-assign]
+        await asyncio.wait_for(r.ask(cut=True, prompt=prompt), 10)
+        assert (await r.answers(), r.why(), r.moves.gated) == ([(MAIN, BUSY)], ["workvm"], set())
+        assert gated_at_vm == [True]
+        assert r.guest.answered[-1][1]["status"] == "ok", r.guest.answered[-1]
+        assert [request["tool"] for _vm, request in r.world.browser.requests] == ["browser_snapshot"]
+        assert r.moves.effects_of(TASK) == 1
         waiting.cancel()
         await asyncio.gather(waiting, return_exceptions=True)
 
