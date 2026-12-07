@@ -1,21 +1,39 @@
 // Production logs of a workgroup (ADR-734 section 3; `core/wg-settings/productionLogs.ts`): whether its sessions may
 // query the production logs through the hub, a switch for the admins of the organization, and the record of the log
-// queries of its sessions newest first (the LogQL text and metadata, never a log line), paged with "More". The one
-// place of this view; the audit view lists the same queries as `loki.read` rows by their metadata.
-import { useEffect, useId, useState } from 'react';
+// queries of its sessions newest first (the LogQL text and metadata, never a log line). The record is a
+// `WindowedList` (ADR-086 section 1) over the hub's list read page by page ("Load more", `usePagedList`); the release
+// comes with its newest page. The one place of this view; the audit view lists the same queries as `loki.read` rows by
+// their metadata.
+import { useCallback, useId, useState } from 'react';
 import { formatEventTime, localTimeZone } from '../../../core/i18n';
+import type { ListPage } from '../../../core/org/pages';
 import { requestErrorCode } from '../../../core/requests/client';
-import { type LogQuery, type LogsView, loadLogs, setLogsRelease } from '../../../core/wg-settings/productionLogs';
+import { type LogQuery, type LogsRelease, loadLogs, setLogsRelease } from '../../../core/wg-settings/productionLogs';
 import { useI18n } from '../../i18n';
+import { type RowProps, WindowedList } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
+import { MAX_ROWS, PAGE, sameValue } from '../members/lists';
+import { usePagedList } from '../members/usePagedList';
 import '../../../core/i18n/lazy/wg-settings';
 
 const BUTTON = 'min-h-11 self-start rounded border border-gray-400 px-4';
+const NO_ROWS: readonly LogQuery[] = [];
 
-function QueryRow({ item, when }: { readonly item: LogQuery; readonly when: (time: string) => string }) {
+const queryKey = (item: LogQuery) => `${item.operationId}/${item.attempt}`;
+const queryAttributes = () => ({ 'data-testid': 'wg-settings.logs.query' });
+
+function useWhen(): (time: string) => string {
+  const { app } = useAppEnv();
+  const { locale } = useI18n();
+  return (time: string) =>
+    formatEventTime(Date.parse(time), { locale, timeZone: localTimeZone(), now: app.tasks.now() });
+}
+
+function QueryRow({ item }: RowProps<LogQuery>) {
   const { t } = useI18n();
+  const when = useWhen();
   return (
-    <li className="flex flex-col gap-1 border-b border-gray-200 py-2" data-testid="wg-settings.logs.query">
+    <div className="flex flex-col gap-1">
       <code className="break-all text-sm">{item.query}</code>
       <span className="text-xs text-gray-700">
         {t('wg-settings.logs.row', {
@@ -25,37 +43,42 @@ function QueryRow({ item, when }: { readonly item: LogQuery; readonly when: (tim
           task: item.taskId,
         })}
       </span>
-    </li>
+    </div>
   );
+}
+
+interface Release extends LogsRelease {
+  readonly configured: boolean;
 }
 
 export function ProductionLogsSection({ wg, admin }: { readonly wg: string; readonly admin: boolean }) {
   const { app } = useAppEnv();
-  const { t, error, locale } = useI18n();
+  const { t, error } = useI18n();
   const id = useId();
-  const when = (time: string) =>
-    formatEventTime(Date.parse(time), { locale, timeZone: localTimeZone(), now: app.tasks.now() });
-  const [view, setView] = useState<LogsView | null>(null);
+  const when = useWhen();
+  // the release, from the newest page of the record (read before the rows are shown)
+  const [release, setRelease] = useState<Release | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    let current = true;
-    loadLogs(app.tasks, wg).then(
-      (found) => current && setView(found),
-      (caught: unknown) => current && setFailed(requestErrorCode(caught)),
-    );
-    return () => {
-      current = false;
-    };
-  }, [app.tasks, wg]);
+  const read = useCallback(
+    async (before: string | null): Promise<ListPage<LogQuery>> => {
+      const page = await loadLogs(app.tasks, wg, before);
+      if (before === null) {
+        setRelease({ released: page.released, setBy: page.setBy, setAt: page.setAt, configured: page.configured });
+      }
+      return { rows: [...page.queries], nextBefore: page.nextBefore, truncated: false };
+    },
+    [app.tasks, wg],
+  );
+  const list = usePagedList(read, queryKey, wg);
+  const rows = list.rows ?? NO_ROWS;
 
   const toggle = async (enabled: boolean) => {
     setBusy(true);
     setFailed(null);
     try {
-      const release = await setLogsRelease(app.tasks, wg, enabled);
-      setView((shown) => (shown === null ? shown : { ...shown, ...release }));
+      const changed = await setLogsRelease(app.tasks, wg, enabled);
+      setRelease((shown) => (shown === null ? shown : { ...shown, ...changed }));
     } catch (caught) {
       setFailed(requestErrorCode(caught));
     } finally {
@@ -63,71 +86,63 @@ export function ProductionLogsSection({ wg, admin }: { readonly wg: string; read
     }
   };
 
-  const more = async (before: string) => {
-    try {
-      const page = await loadLogs(app.tasks, wg, before);
-      setView((shown) =>
-        shown === null
-          ? shown
-          : { ...shown, queries: [...shown.queries, ...page.queries], nextBefore: page.nextBefore },
-      );
-    } catch (caught) {
-      setFailed(requestErrorCode(caught));
-    }
-  };
-
+  const code = failed ?? list.code;
   return (
     <section className="flex flex-col gap-2" data-testid="wg-settings.logs" aria-labelledby={`${id}-title`}>
       <h2 id={`${id}-title`} className="font-medium">
         {t('wg-settings.logs.title')}
       </h2>
       <p className="text-sm text-gray-700">{t('wg-settings.logs.intro')}</p>
-      {failed !== null && (
+      {code !== null && (
         <p role="alert" className="text-sm text-red-800" data-testid="wg-settings.logs.failed">
-          {error(failed).title}
+          {error(code).title}
         </p>
       )}
-      {view !== null && (
+      {release !== null && (
         <>
           <p data-testid="wg-settings.logs.state">
-            {view.released
-              ? t('wg-settings.logs.released', { since: view.setAt === null ? '' : when(view.setAt) })
+            {release.released
+              ? t('wg-settings.logs.released', { since: release.setAt === null ? '' : when(release.setAt) })
               : t('wg-settings.logs.not-released')}
           </p>
-          {!view.configured && <p className="text-sm text-gray-700">{t('wg-settings.logs.unconfigured')}</p>}
+          {!release.configured && <p className="text-sm text-gray-700">{t('wg-settings.logs.unconfigured')}</p>}
           {admin && (
             <button
               type="button"
               className={BUTTON}
               disabled={busy}
-              onClick={() => void toggle(!view.released)}
+              onClick={() => void toggle(!release.released)}
               data-testid="wg-settings.logs.toggle"
             >
-              {view.released ? t('wg-settings.logs.off') : t('wg-settings.logs.on')}
-            </button>
-          )}
-          {view.queries.length === 0 ? (
-            <p className="text-sm text-gray-700" data-testid="wg-settings.logs.none">
-              {t('wg-settings.logs.none')}
-            </p>
-          ) : (
-            <ul data-testid="wg-settings.logs.queries">
-              {view.queries.map((item) => (
-                <QueryRow key={`${item.operationId}/${item.attempt}`} item={item} when={when} />
-              ))}
-            </ul>
-          )}
-          {view.nextBefore !== null && (
-            <button
-              type="button"
-              className={BUTTON}
-              onClick={() => void more(view.nextBefore as string)}
-              data-testid="wg-settings.logs.more"
-            >
-              {t('wg-settings.logs.more')}
+              {release.released ? t('wg-settings.logs.off') : t('wg-settings.logs.on')}
             </button>
           )}
         </>
+      )}
+      {list.rows !== null && (
+        <WindowedList
+          listId="wg-settings.logs"
+          items={rows}
+          getKey={queryKey}
+          Row={QueryRow}
+          same={sameValue}
+          newest="start"
+          page={PAGE}
+          maxRows={MAX_ROWS}
+          testId="wg-settings.logs.queries"
+          className="flex flex-col"
+          rowClassName="border-b border-gray-200 py-2"
+          rowAttributes={queryAttributes}
+          rowHeight="sm"
+          hasMore={list.paging.hasMore}
+          loading={list.paging.loading}
+          onLoadMore={list.paging.loadMore}
+          empty={
+            <p className="text-sm text-gray-700" data-testid="wg-settings.logs.none">
+              {t('wg-settings.logs.none')}
+            </p>
+          }
+        />
       )}
     </section>
   );

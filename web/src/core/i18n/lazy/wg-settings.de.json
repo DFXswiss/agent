@@ -44,7 +44,6 @@
   "logs.on": "Produktionslogs freigeben",
   "logs.off": "Freigabe entziehen",
   "logs.none": "Noch keine Log-Abfragen.",
-  "logs.more": "Mehr",
   "logs.running": "läuft",
   "logs.row": "{started} · {outcome} · {entries} Einträge · Aufgabe {task}"
 }

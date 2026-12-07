@@ -207,6 +207,6 @@ def test_the_login_settings() -> None:
 )
 def test_settings_the_hub_refuses(overrides: dict[str, str], message: str) -> None:
     with pytest.raises(ConfigError, match=message) as error:
-        load_config(hub_environ(**overrides))
+        load_config(hub_environ(None, **overrides))
     assert "p\n" not in str(error.value)
     assert "a b" not in str(error.value)

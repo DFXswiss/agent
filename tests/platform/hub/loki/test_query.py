@@ -14,6 +14,7 @@ from typing import Any
 import httpx
 import pytest
 
+from agent_hub.loki import answer as shaping
 from agent_hub.loki import client, routes, service
 from tests.platform.hub.loki.support import PASSWORD, PATH, QUERY, USER, Logs, LogStore, streams_body
 from tests.platform.hub.operations.support import NOT_CONTRACT, Ops
@@ -346,7 +347,7 @@ def test_an_unexpected_failure_still_finishes_the_attempt(
     def broken(*_args: Any) -> None:
         raise RuntimeError("a defect of the hub")
 
-    monkeypatch.setattr(routes.answer, "shape", broken)
+    monkeypatch.setattr(shaping, "shape", broken)
     assert logs.ask(operation, session).status_code == 503
     assert len(store.requests) == 1
     assert logs.queries() == [(operation, 1, QUERY, 50, "backward", "upstream_error", 0, True)]

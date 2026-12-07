@@ -11,8 +11,9 @@ from urllib.parse import urlsplit
 from agent_runner.crypto.ids import uuid7
 from agent_runner.operations.extensions import OperationContext
 from agent_runner.sessions.records import LocalSession
-from tests.platform.runner.credentials.kit import ALICE, CredHub, Env, pid
+from tests.platform.runner.credentials.kit import ALICE, Env, pid
 from tests.platform.runner.mail.kit import OpEnv
+from tests.platform.runner.reconcile.rig import PlatformHub
 
 Json = dict[str, Any]
 ORG = pid("a/org")
@@ -32,7 +33,7 @@ RESULT: Json = {
 __all__ = ["ALICE", "OpEnv"]
 
 
-def serve(hub: CredHub, answers: list[tuple[int, Json]]) -> list[Json]:
+def serve(hub: PlatformHub, answers: list[tuple[int, Json]]) -> list[Json]:
     """Let the hub answer `POST /v1/device/loki/query` with `answers` in order; the request bodies it received."""
     seen: list[Json] = []
     original = hub.route

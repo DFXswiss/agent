@@ -44,7 +44,6 @@
   "logs.on": "Release production logs",
   "logs.off": "Withdraw the release",
   "logs.none": "No log queries yet.",
-  "logs.more": "More",
   "logs.running": "running",
   "logs.row": "{started} · {outcome} · {entries} entries · task {task}"
 }
