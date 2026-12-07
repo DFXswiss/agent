@@ -1,10 +1,11 @@
 """Inbox consumers of the operation area (ADR-039): verified `settings.workgroup` and `operation.result` events.
 
 The inbox checked E1-E5 (the author's right at `lh`: `wg:write` for settings, the author device assigned to the
-workgroup for results) and decrypted the event. The consumers check the body shape (`settings.parse`,
-`results.valid`) - a failure is refused and audited like every failed inbound check (`runner.inbound_rejected`,
-source `setting` / `event`) - and keep the event as received with the author's signing key from the verified log at
-`lh`. A duplicate that waits for its original finds a stored result at its next poll.
+workgroup for results) and decrypted the event. The consumers check the signed time of settings
+(`settings.signed_in_time`, `time_skew`) and the body shape (`settings.parse`, `results.valid`) - a failure is
+refused and audited like every failed inbound check (`runner.inbound_rejected`, source `setting` / `event`) - and keep
+the event as received with the author's signing key from the verified log at `lh`. A duplicate that waits for its
+original finds a stored result at its next poll.
 """
 
 from __future__ import annotations
@@ -41,6 +42,9 @@ async def _reject(context: Any, conn: AsyncConnection[Any], event: VerifiedEvent
 
 
 async def keep_settings(context: Any, conn: AsyncConnection[Any], event: VerifiedEvent) -> None:
+    if not settings.signed_in_time(event.header["ts"], event.received_at):
+        await _reject(context, conn, event, "setting", settings.TIME_SKEW)
+        return
     try:
         settings.parse(event.body)
     except settings.SettingsInvalid:

@@ -133,7 +133,7 @@ tests). The cutover to production is planned in [CUTOVER.md](CUTOVER.md); nothin
 |---|---|---|
 | Web E2EE depends on the delivered JavaScript | strict CSP, SRI on the start page, reproducible build with published hash; lazily loaded chunks carry no SRI yet | 04 §9, 06 §10.2, AUD-01 A-08 (KOR-04) |
 | PRF on real passkey providers | automated with the virtual authenticator only; real platforms open | [manual-checks/0.1.0.md](manual-checks/0.1.0.md), ADR-006 |
-| Anonymous rate limit per source address | behind a proxy: configure the trusted proxy (KOR-06); behind NAT one bucket per public address | [runbooks/hub-operation.md](runbooks/hub-operation.md) |
+| Anonymous rate limit per source (IPv4 address, IPv6 /64 network) | behind a proxy: configure the trusted proxy (KOR-06); behind NAT one bucket per public IPv4 address, and all clients of one IPv6 /64 share one bucket | [runbooks/hub-operation.md](runbooks/hub-operation.md) |
 | Loss of the platform root key | no rotation; re-keying is a new platform | [runbooks/platform-root-key.md](runbooks/platform-root-key.md) |
 | Hub state per process | one hub process per database | [03 §2](spec/03-api.md#2-configuration-of-the-hub-agent_hub_-fail-closed-like-agent_coreconfig) |
 | Permanently failing runner inbox consumer blocks its scope | operator procedure | [runbooks/runner-installation.md](runbooks/runner-installation.md), ADR-039 |
