@@ -1,6 +1,8 @@
 # ADR-083: Who speaks in a shared session
 
-Status: Accepted (2026-11-24)
+Status: Accepted (2026-11-24); amended by [ADR-628](628-github-identity-of-the-task-owner.md) (2026-12-04): GitHub
+operations act with an identity of the task or of the task owner, never with the instructing person's own account (the
+Context below describes the state before).
 
 - [KONZEPT](../KONZEPT.md): [§6](../KONZEPT.md#k-6), [Idee 36](../KONZEPT.md#k-idee-36), [Idee 37](../KONZEPT.md#k-idee-37), [Idee 46](../KONZEPT.md#k-idee-46), [A15](../KONZEPT.md#a-15)
 - Deviates from DESIGN.md: no
