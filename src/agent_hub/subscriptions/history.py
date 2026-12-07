@@ -33,7 +33,9 @@ change of the rule applies to every stored sample at the next read.
   read), only for the files of the devices' current snapshots (the files the page lists: a removed file counts in no
   point); labels by name. A token file's sample is its entry of `GET /v1/orgs/{org}/quotas` (`operator_entry`) at its
   time and, as that entry is computed at the time of the request (its fullest window and the release for Fable change
-  when a window resets), `later`: the entry from each later reset of its windows on.
+  when a window resets), `later`: the entry from each later reset of its windows on. These samples never leave the hub
+  (the summary sends figures only), so a user with up to `MAX_SUBSCRIPTIONS` (200) records needs no paging of them:
+  the `cursor` pages of the removed raw route (2026-12-04) went with it.
 """
 
 from __future__ import annotations

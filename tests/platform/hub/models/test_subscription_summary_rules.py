@@ -110,7 +110,7 @@ def test_the_query_brings_the_verdicts_the_names_and_the_span() -> None:
     [
         ({"skip": "not-an-id"}, "/skip"),
         ({"unloaded": ID.upper()}, "/unloaded"),
-        ({"skip": ",".join([ID] * 41)}, "/skip"),
+        ({"skip": ",".join([ID] * (summary.MAX_SUBSCRIPTIONS + 1))}, "/skip"),
         ({"names": ID}, "/names"),
         ({"names": f"{ID}:{'A' * 16}"}, "/names"),
         ({"names": f"x:{'a' * 16}"}, "/names"),

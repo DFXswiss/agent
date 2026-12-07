@@ -116,6 +116,36 @@ def test_a_log_is_uploaded_committed_and_read_by_the_members(checkpoints: Checkp
     assert "context" not in item
 
 
+def test_a_log_may_name_a_session_another_device_of_the_workgroup_runs(checkpoints: Checkpoints) -> None:
+    """Spec 16 section 18.6: a CI check runs on the controller's device under the session that created its pull request,
+    wherever that session runs; its log names that session, the uploading device stays its author. A checkpoint still
+    needs a session of the uploading device, and a log of a workgroup the device is not assigned to is refused."""
+    scene = checkpoints.scene
+    task, session = checkpoints.outbox.session(scene.other_device)
+    pending_log = checkpoints.seal_log(task, session)
+    refused_log = checkpoints.put(pending_log.object_id, 0, session, pending_log.chunks[0], kind="log")
+    assert error(refused_log) == (403, {"error": "forbidden"})  # the session registered no pull request
+    checkpoints.outbox.desk.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)"
+        " VALUES (%s, 1, %s, %s, %s, now())",
+        scene.wg,
+        "A" * 43,
+        task,
+        session,
+    )
+    log = checkpoints.logged(task, session)
+    assert read_log(checkpoints, task, log) == b"1 passed\n"
+    checkpoint = checkpoints.seal(task, session)
+    assert error(checkpoints.put(checkpoint.object_id, 0, session, checkpoint.chunks[0])) == (
+        403,
+        {"error": "forbidden"},
+    )
+    _task, outside = scene.start_session(scene.other_device, wg=scene.draft.default_wg)
+    pending = checkpoints.seal_log(task, outside)
+    refused = checkpoints.put(pending.object_id, 0, outside, pending.chunks[0], kind="log")
+    assert error(refused) == (403, {"error": "forbidden"})
+
+
 def test_the_read_routes_name_only_a_complete_log_of_the_task(checkpoints: Checkpoints) -> None:
     scene = checkpoints.scene
     task, session = checkpoints.outbox.session()

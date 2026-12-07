@@ -4,7 +4,7 @@ Status: Accepted (2026-11-26); §4 note 2026-12-04 (how much is left is the hub'
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
-- Summary: Who used how much of my subscriptions: the runner names the subscription record of each `usage` item, the hub keeps tokens per subscription, person, session and five minutes; the sub-page "Who used how much" of "My subscriptions" (`/subscriptions/usage`) and `subscriptions usage` show tokens, sessions and an estimated share of the quota per person for the running 5-hour window, the week or a chosen span; the owner sees everybody, everybody else their own use
+- Summary: Who used how much of my subscriptions: the runner names the subscription record of each `usage` item, the hub keeps tokens per subscription, person, session and five minutes; the sub-page "Who used how much" of "My subscriptions" (`/subscriptions/usage`) and `subscriptions usage` show tokens, sessions and an estimated share of the quota per person for the running 5-hour window, the week or a chosen span; the owner sees everybody, everybody else their own use; since 2026-12-04 also which subscription served each session, with every detail (section 5)
 
 Builds on [ADR-090](090-every-subscription-logged-in-centrally.md) (subscriptions as records, `use.orgs`, the
 readings), [ADR-091](091-subscriptions-at-a-glance.md) (the page "My subscriptions") and
@@ -30,8 +30,9 @@ The provider measures the quota per subscription only; nobody measures it per pe
 - The `usage` outbox item gains `subscription_id` (record ID or null), sent only to a hub whose device state has
   `subscriptions.api >= 2` (an older hub refuses unknown fields). The runner takes it from the session's access
   (`agent_runner.model.served`): a pool entry `sub-<id>` gives that record; a token file of the operator gives null (no
-  record); a session once provisioned from the pool whose binding ended gives null (its late usage is not the owner's
-  own); otherwise the owner's own subscription gives the ID of the cached primary record. Deltas of different
+  record); a session once provisioned from the pool whose binding ended gives the entry its stored access key names
+  (section 5, since 2026-12-04; before, and still for a session without a stored label, null: its late usage is not
+  the owner's own); otherwise the owner's own subscription gives the ID of the cached primary record. Deltas of different
   subscriptions are never merged into one item.
 - The hub (handler after the usage base handler) adds the item's requests and four token counts to
   `hub.subscription_usage` (migration 0042): one row per record, five-minute slot of the request time, person and
@@ -62,6 +63,13 @@ The provider measures the quota per subscription only; nobody measures it per pe
 - **Every person** sees their own use of other people's subscriptions: such a subscription is listed when the caller
   used it in the span, with the caller's row only and no total.
 - Organizations and admins see nothing more here. Numbers only.
+- Since 2026-12-04 (section 5) every reader of a task (`task:read`) also sees, per session of that task, which
+  subscription records served it - their IDs and owners and the session's figures on each -, also a record of another
+  person; the owner's task of that day sets this rule ("the task's readers see its sessions' subscription names and
+  figures; never a token or credential"). The name of a record stays sealed: a reader's client names only the reader's
+  own records and calls another person's "subscription of <owner>". The overview of this section is unchanged; its
+  per-session breakdown (`by_session`) lists only sessions of rows the caller already saw, and a task title only where
+  the caller reads the workgroup.
 
 ### 4. Where
 
@@ -78,6 +86,46 @@ The provider measures the quota per subscription only; nobody measures it per pe
   is left. "How much is left" - "net x% free", "usable now: x of y", the next release, when it is free again - is the
   hub's `GET /v1/me/subscriptions/summary`, shown alike by the page "My subscriptions" and `agent-platform subscriptions
   summary`; neither `estimated_percent` nor the windows of `subscriptions list` are added up into such a figure.
+
+### 5. Change 2026-12-04: which subscription served each session, with every detail
+
+The owner on 2026-12-04, on the overview that counted only per person and subscription: "das ist ein bug! sofort
+beheben lassen, ich will alle details wissen". `session show` of a main session showed `model_access: subscription`
+but no subscription, `task usage` only tokens per model, `subscriptions usage` only per subscription and person -
+although `hub.subscription_usage` keeps every row per session.
+
+- **Per session** (`agent_hub.subscriptions.sessions`): `GET /v1/sessions/{session}` and every session row of `GET
+  /v1/tasks/{task}/consumption` carry `subscriptions {access, current, served, unattributed_tokens}`: every record that
+  served the session, the latest use first, with owner, `primary`, first and last use (exact to five minutes),
+  requests, the four token counts, their sum and `token_share` of the session's tokens; `current` the record of the
+  latest use while the session's access is `subscription` and the session has not ended, else null (the access names
+  what it runs on instead);
+  `unattributed_tokens` the session's tokens no row holds. Right `task:read`: every reader of the task sees the record
+  IDs and figures, never a name or a token.
+- **Per person and session**: `GET /v1/me/subscriptions/usage` adds per person `by_session` (session and task ID,
+  `readable` with the `wg_id` and `org_id` (else null) when the caller reads the session's workgroup, first and last
+  use, requests and tokens;
+  at most 500, the latest first, `by_session_truncated`) and the filters `session` and `task`, which narrow the
+  breakdown and leave out people and subscriptions without such use; the figures stay those of the whole span.
+- **Names**: the hub has none. The agent tool and the web client name an own record as "My subscriptions" /
+  `subscriptions list` do (opened only when an own record served), another person's by its owner, and say `none` with
+  the access for a session on no subscription; `subscriptions usage` names the task's title where the user reads the
+  workgroup. `session show`, `task usage` and `subscriptions usage [--session] [--task]` show it all; the web shows it in
+  every session row of the tab "Consumption", on the session detail page and, below each person, the latest ten
+  sessions on the sub-page "Who used how much" (a fixed small list; the agent tool lists every one). The tab
+  "Sessions" of the task page shows no second copy: the tab "Consumption" is the usage view of the task's sessions
+  (06-web.md §12.3b, one presentation per piece of information). The web names a record, never shows its ID (E-19).
+- **Root cause of missing rows**: the runner took the record of a request from volatile state. The renewal drops the
+  pool binding of every session that is not live any more (`model.operator.prune`: suspended, stopped, failed), while
+  the journal can still hand over requests of that session; only `runner.operator_origin` was left, so those requests
+  were sent with `subscription_id: null` and the hub kept no row. The runner now names the pool entry from the label and
+  access key the last resolution stored (`runner.session.model_label`/`model_key`, runner migration
+  `0068_session_model_label`), which survive the binding, a pause and a restart; a session resolved before those
+  columns keeps the former rule. Rows lost before this change are not restored; `unattributed_tokens` shows them per
+  session. The record is still taken when a request is handed over, not when it was sent: a request of the pool period
+  handed over after the session moved to another access counts for the access it moved to (before: for none).
+- `hub.subscription_usage` gains an index on `session_id` (hub migration `0078_subscription_usage_session`), so the
+  session and task reads do not scan the table.
 
 ## Consequences
 

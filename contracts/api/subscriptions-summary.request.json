@@ -2,20 +2,20 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/subscriptions-summary.request.json",
   "title": "GET /v1/me/subscriptions/summary request",
-  "description": "query parameters (03-api.md section 4.8, ADR-091 sections 3b-3d): what only the owner knows of the own records, as the client found it - `skip` the IDs of the records that do not verify (ADR-082 section 9.14), `unloaded` the IDs of the records the client could not load now, `names` per record with a name `<id>:<key>` (`key`: the first 16 hex digits of the SHA-256 of the name in lower case), each a comma-separated list of at most 40 items; and, for the course, `since` (required with the course), `until` (default now, at most 92 days) and `step` (seconds, at least 300, at most 400 steps in the span).",
+  "description": "query parameters (03-api.md section 4.8, ADR-091 sections 3b-3d): what only the owner knows of the own records, as the client found it - `skip` the IDs of the records that do not verify (ADR-082 section 9.14), `unloaded` the IDs of the records the client could not load now, `names` per record with a name `<id>:<key>` (`key`: the first 16 hex digits of the SHA-256 of the name in lower case), each a comma-separated list of at most 200 items (`MAX_SUBSCRIPTIONS`; a record is in at most one of them, so the query stays below 11 KB); and, for the course, `since` (required with the course), `until` (default now, at most 92 days) and `step` (seconds, at least 300, at most 400 steps in the span).",
   "type": "object",
   "properties": {
     "skip": {
       "type": "string",
-      "pattern": "^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(,[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}){0,39})?$"
+      "pattern": "^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(,[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}){0,199})?$"
     },
     "unloaded": {
       "type": "string",
-      "pattern": "^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(,[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}){0,39})?$"
+      "pattern": "^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(,[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}){0,199})?$"
     },
     "names": {
       "type": "string",
-      "pattern": "^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:[0-9a-f]{16}(,[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:[0-9a-f]{16}){0,39})?$"
+      "pattern": "^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:[0-9a-f]{16}(,[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:[0-9a-f]{16}){0,199})?$"
     },
     "since": {
       "$ref": "../common.json#/$defs/time"

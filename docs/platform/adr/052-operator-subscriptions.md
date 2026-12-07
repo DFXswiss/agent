@@ -42,7 +42,9 @@ accordingly.
    explicit `subscription`: own subscription → **operator pool**. The pool applies only when the session's organization
    is listed and a file is usable; otherwise the next step follows as before, and an organization that is not listed
    sees no difference at all. No usable file: the start ends with `model_access_unavailable` as before (or falls
-   through to `platform` with `auto`).
+   through to `platform` with `auto`). Exception (ADR-320, change of 2026-12-04): the main session of a user's hosted
+   orchestrator in the user's private organization takes the pool of the first organization of that user the pool
+   serves, and only the pool (`agent_runner.model.hosted`).
 5. **Bound to the file, not to the value.** A session is bound to one file (table `runner.operator_binding`, file name
    only, kept across daemon restarts because the guest and its gateway keep running). The gateway lives in the guest
    VM and cannot read a host file, so "the gateway reads the current content for every upstream request" is realized

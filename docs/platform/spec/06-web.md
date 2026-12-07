@@ -126,7 +126,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/o/:org/tasks` | task overview: all tasks of the readable workgroups (§5.1a, KOR-32) | org:member |
 | `/o/:org/w/:wg` | task list + composer of a workgroup (§5.1) | wg:read |
 | `/o/:org/t/:task` | the task (§5.2b Details, default since 2026-12-02), tabs: Details, Claude Code (§5.2a, `?tab=terminal`), Chat (§5.2), Sessions, Pull requests (§5.6), Operations, Costs, Whiteboard, Audit | task:read |
-| `/o/:org/s/:session` | session detail: terminal (§5.5), chat of that session, children | task:read |
+| `/o/:org/s/:session` | session detail: terminal (§5.5), chat of that session, children; below its facts the Claude subscriptions that served it, each named as in §5.2c with its tokens, requests, share and first and last use, the one in use now, or "now on no subscription (<access>)" (`session.subscriptions`, ADR-103 §5) | task:read |
 | `/o/:org/whiteboard` and `/o/:org/w/:wg/whiteboard` | whiteboards (§6.1) | org:member / wg:read |
 | `/o/:org/members` | members and rights (§7.1) | org:member (edit: admin) |
 | `/o/:org/workgroups` | workgroups (§7.2) | org:member (edit: admin) |
@@ -138,7 +138,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/o/:org/audit` | audit (§9.2) | org:member (scope per `03-api.md` §4.11) |
 | `/o/:org/github` | company GitHub accounts of the organization (§8.1, KOR-47) | org:admin |
 | `/notifications` | notification center (§6.2) | user |
-| `/orchestrator` | the hosted orchestrator: progress while it is found, created and approved in the background, then its task page (ADR-320, 11-agent-access.md §11a) | user |
+| `/orchestrator` | the hosted orchestrator: its state as the hub computes it (`status`: starting with its step, paused with the reason, since when and when it continues, "Jetzt fortsetzen" where possible) while it is found, created, continued and approved in the background, then its task page (ADR-320 §1a, 11-agent-access.md §11a) | user |
 | `/settings` | account: passkeys, recovery code, language, model access, credentials, GitHub, quotas, connected agents (§3.6, §8, §8.3) | user |
 | `/subscriptions` | every subscription of the user with its readings (§4.0 "My subscriptions", ADR-091) | user |
 | `/subscriptions/usage` | who used how much of the user's subscriptions (§4.0 "Who used how much", ADR-103) | user |
@@ -529,7 +529,12 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   measured use of the window with its age or "no measurement", and a table (scrolling sideways on a phone): person
   (oneself "you", an agent as "Agent of …"), input, output, cache read, cache write, tokens in total, sessions, share
   of the tokens and "share of the quota (estimated)" (`≈ 30%`, "—" without a measurement), with a total line for an
-  own subscription used by several people. A note says that the share is an estimate (the provider measures per
+  own subscription used by several people. Below each person the same table lists the person's latest sessions on the
+  subscription (`subusage.session`, ADR-103 §5; at most ten, a fixed bound, and a line names how many more there are
+  and that the agent tool lists every one, and when the hub listed only the latest 500): session, first and last use,
+  the task's title where the user reads its workgroup (the titles of the shown tasks selected and loaded once for the
+  list; "a task you do not read", "task no longer known" otherwise), the four token counts, the total and the requests.
+  A note says that the share is an estimate (the provider measures per
   subscription only); for a chosen span that the provider measures no quota for it. Another person's subscription
   shows the user's own row only. Below, the usage through DFX access per person of the active organization (the
   `people` of `GET /v1/orgs/{org}/billing`, ADR-083 §2) and a link to the settings section "Credit and usage". Data:
@@ -996,7 +1001,13 @@ and with "Reload" (a failed re-read keeps the figures shown; a first read that f
 - **Per session, work VM, test run and job** (`consumption.breakdown`, windowed list `task.consumption`, one order
   newest first: a session by its creation, a work VM by its newest measurement, a test run and a job by its request,
   the key breaking a tie): role (main session or subagent and its level), model, state, runtime, USD equivalent,
-  tokens, comparison value, charges, CPU and memory per session; measured runtime, CPU and memory per work VM; per
+  tokens, comparison value, charges, CPU and memory per session, and the Claude subscriptions that served it
+  (`consumption.session.subscriptions`, ADR-103 §5): each named - an own record as "My subscriptions" names it (the
+  records are opened once, only when an own record served a session), another person's "Subscription of <person>",
+  never by its ID - with its tokens and the four counts, requests, its share of the session's tokens, its first and
+  last use and "(in use now)" for the current one;
+  "now on no subscription (<access>)" for a session on an API key, the platform or not started; the tokens no
+  subscription holds; "not reported by the hub" from an older hub; measured runtime, CPU and memory per work VM; per
   test run and per job requested at, waiting, run time, result and reserved size (cores, memory; "dedicated Mac" for a
   job of a Mac). When the hub cut the list (1000 rows) a line says so; the summary covers all.
 
@@ -1486,15 +1497,17 @@ one; login, source, scopes, signing key yes/no – never the token): "make prima
 `identity_id`), "disconnect", "add another account" (device flow or existing token) and the option "also create a
 signing key" (`signing_key:true`, outcome shown). The screen **GitHub** of an organization (`/o/:org/github`) lists
 its company accounts by metadata only – no browser opens them (key model KM-35): "Company account of <org> ·
-connected <date>". Admins connect one (`github.connect` with `org_id` to a device of the organization; the browser
-seals the answered body under a fresh epoch of the organization's credential key for its devices and stores it with
-`PUT /v1/github-identities/{id}`), reconnect, remove it and set or clear the organization's default. One whose newest
-version a revoked agent wrote (its header's author, ADR-082 §9.14) stays listed and says "not verifiable
-(author_not_writer)": the devices refuse it, so no task, workgroup default or organization default offers it (a
-default it already is can be cleared, and the workgroup settings and the task's GitHub account say the same), until an
-admin reconnects it. The workgroup
-settings offer the workgroup's default (company accounts of its organization; admins and writers). The composer offers
-"GitHub account" (Automatic, own accounts, company accounts of the task's organization; `github_identity` of
+connected <date>" (a GitHub App: below, ADR-681). A company account is a GitHub App of the organization's GitHub
+organization (ADR-681); a person's token is none, and the browser connects or reconnects no company account. Admins
+see instead how to register one – the agent-tool command `agent-platform github connect --org <org> --app-id <app_id>
+--private-key <file>` and a link to the setup guide (`docs/github-app-company-identity.md` on GitHub) – remove an
+account and set or clear the organization's default. One whose newest version a revoked agent wrote (its header's
+author, ADR-082 §9.14) stays listed and says "not verifiable (author_not_writer)": the devices refuse it, so no task,
+workgroup default or organization default offers it (a default it already is can be cleared, and the workgroup
+settings and the task's GitHub account say the same), until an admin connects it again with the agent tool (a GitHub
+App with its App ID and key, the operator's account as before).
+The workgroup settings offer the workgroup's default (company accounts of its organization; admins and writers). The
+composer offers "GitHub account" (Automatic, own accounts, company accounts of the task's organization; `github_identity` of
 `POST /v1/tasks`); the task header shows the task's account and lets a writer change or clear it. The operations tab
 shows "as <login>, triggered by <member>" (or "a company account of <org>", "another account"). `409 peer_outdated`
 reads "some devices of this organization must be updated first". A job re-seals own non-primary records under the
@@ -1508,10 +1521,19 @@ own account of the person who gives the instruction, and offers no company accou
 composer's "GitHub account" offer only company accounts enabled for the workgroup, none in a private organization,
 where a line says that commits, pushes, pull requests and comments always use the person's own account. The task
 header names the account that acts – the chosen one or, for "Automatic", the enabled workgroup or organization default,
-else "the own GitHub account of the person who gives the instruction" – and, for a company account, that it commits,
-signs and opens the pull requests and names that person as co-author. Each row of the pull-request list says which
+else "the own GitHub account of the person who gives the instruction" – and, for a company account, that it commits
+and opens the pull requests (GitHub signs a GitHub App's commits, ADR-681) and names that person as co-author. Each row of the pull-request list says which
 GitHub account opened it ("Opened by the GitHub account <login>", `opened_by` of `github.pull_status`). German and
 English.
+
+**A GitHub App as company account (ADR-681).** A company account whose metadata names a GitHub App (`app {app_id,
+slug}` of `GET /v1/me/github-identities`) is named in one line "GitHub App <slug>[bot] of <org> · connected <date>"
+on the screen **GitHub** of the organization, in the workgroup's default and in the composer's "GitHub account" (one
+presentation per page, section 12.3b: the kind and the bot are part of that label, not a second rendering). The task
+header, the operations tab and the session views name it by its bot login ("<slug>[bot], a company account of <org>").
+The browser cannot connect an App or replace its key: admins see for each App the command of the agent tool that gives
+it a new key, `agent-platform github connect --org <org> --app-id <app_id> --private-key <file> --identity <record>`;
+enabling it for workgroups, the default and "Remove" stay as for every company account. German and English.
 
 ### 8.2 Model access
 
@@ -1584,10 +1606,16 @@ device announced `subscriptions.parallel` (`subscriptionDevices().parallel`; oth
   written first (`PUT /v1/subscriptions/{id}`, `expected_version` 0, no token, `kind` `oauth_login`, with the mirror of
   the use), then `claude.login` goes out with `extended: true` and the subscription as plaintext `slot`; with a mailbox
   it is automatic and may carry `account`.
-- "Add several subscriptions" (`AddSeveral`, shown only with such a device): rows (label, address, own mailbox, new
-  account) and one choice of organizations for all; "Log them all in" starts every login at once
-  (`addSubscriptions`, one record, request and slot each) and shows the progress of each subscription in its row
-  (stages, the check for humans, link and code, done or failed; "again" restarts that row's login).
+- "Add several subscriptions" (`AddSeveral`, shown only with such a device): at most `MAX_BATCH` (200) rows (label,
+  address, own mailbox, new account) and one choice of organizations for all; "Log them all in" starts the logins one
+  after another, `START_SPACING_MS` (2 s: five requests a start with the row's first read, 150 a minute, a quarter of
+  the hub's limit per browser session) apart (`addSubscriptions`, one record, request and slot each; a start refused
+  for the rate waits its `Retry-After`, 1 s without one, and is tried again, three attempts in all), shows each row
+  as soon as its login started with the progress of that subscription (stages, the check for humans, link and code,
+  done or failed; "again" restarts that row's login) and starts no further login once the dialog is closed. The rows'
+  fallback reads together stay within 150 a minute (`watchRequest`, `tickEvery`; a read refused for the rate shows
+  "read failed" and is read again on the row's next tick); after finished rows the list is read again at most every
+  5 s, and at once when the dialog closes with such a read due.
 - **Check for humans** (`HumanCheck`): a `verify` response shows the newest picture of the login sandbox; the owner's
   click into it goes out as the follow-up `{click: {x, y}}` (fractions of the picture), "Sign in myself in my own
   browser" sends `{relay: true}`. The text says the owner does the check and the platform only carries the click. A

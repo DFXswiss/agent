@@ -11,7 +11,9 @@ and the agent tool show the same (ADR-091 section 3e). Replaces the route of SUB
 - New `api/subscriptions-summary.request.json` (`skip`, `unloaded`, `names`, `since`, `until`, `step`) and
   `api/subscriptions-summary.response.json`.
 - Removed: `GET /v1/me/subscriptions/history` (`subscriptions-history`) with `api/subscriptions-history.request.json` and
-  `api/subscriptions-history.response.json`: its only readers were the page and `subscriptions history` of the agent
+  `api/subscriptions-history.response.json` (with the `cursor` pages SUB-200 gave it for 200 subscriptions per user:
+  the summary sends figures only, one answer of 200 subscriptions over 90 days stays far below the 8 MiB of the
+  signed clients): its only readers were the page and `subscriptions history` of the agent
   tool, which both read the summary now. A client of an older release gets `404 not_found` for it.
 - Fixtures `fixtures/api/subscriptions-summary.response/valid/fixed-readings.json` (an answer of the hub for fixed
   readings, written and kept in step by the hub's test) and `tests/platform/hub/models/subscriptions-summary.shown.json` (what the

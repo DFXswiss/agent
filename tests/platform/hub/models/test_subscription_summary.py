@@ -17,17 +17,20 @@ import json
 import math
 import os
 import secrets
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+
+from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.monitoring.rollup import bucket_start
 from agent_hub.subscriptions.summary import name_key
+from agent_runner.sync.http import MAX_RESPONSE_BYTES
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_quotas import _subscription
-from tests.platform.hub.orgs.support import Actor, PlatformLog, insert_platform_entries
+from tests.platform.hub.orgs.support import Actor, PlatformLog, insert_platform_entries, new_id
 from tests.platform.hub.tasks.support import audit_rows
 from tests.platform.hub.usage.support import Meter, window
 
@@ -267,3 +270,44 @@ def test_the_summary_is_the_callers_own_and_needs_the_role_for_token_files(keys:
     # parameters first: no route declares them)
     gone = writer.browser.get("/v1/me/subscriptions/history", extensions={"contract": False})
     assert gone.status_code == 404, gone.text
+
+
+def test_two_hundred_subscriptions_over_90_days_fit_into_one_answer(keys: Keys) -> None:
+    """2026-12-04 (the limit of 200 subscriptions per user): 200 subscriptions measured for 90 days, read with the
+    longest range of the page (6-hour steps, the newest sample before the span and 360 in it) - the raw samples alone
+    would be far more than the 8 MiB a signed client accepts; the summary sends figures only, so its one answer stays
+    below that, with every subscription and every step of the course."""
+    meter = keys.bill.meter
+    writer = meter.scene.writer
+    ids = [new_id() for _ in range(200)]
+    for record in ids:
+        _record(meter, writer, record)
+    step = 21600
+    until = datetime.fromtimestamp((int(meter.hub.clock().timestamp()) // step + 1) * step, UTC)
+    since = until - timedelta(days=90)
+    windows = [
+        window("five_hour", 12.5, format_time(until + timedelta(hours=1))),
+        window("seven_day", 40, format_time(until + timedelta(days=3))),
+        window("weekly:opus", 3, format_time(until + timedelta(days=3))),
+        window("weekly:claude-fable-5-2", 61, format_time(until + timedelta(days=3))),
+    ]
+    reading = {"fetched_at": format_time(since), "device_id": meter.low.id, "unreadable": False, "windows": windows}
+    state = {"usable": True, "binding": "seven_day", "release": None}
+    meter.execute(
+        "INSERT INTO hub.subscription_sample (credential_id, owner_id, bucket, at, reading, state, fable_state)"
+        " SELECT c.id, c.owner_id, b, b, %s, %s, %s FROM hub.credential c CROSS JOIN generate_series(%s::timestamptz,"
+        " %s::timestamptz, interval '6 hours') b WHERE c.owner_id = %s AND c.kind = 'claude_subscription'",
+        Jsonb(reading),
+        Jsonb(state),
+        Jsonb(state),
+        since - timedelta(hours=6),
+        until - timedelta(hours=6),
+        writer.id,
+    )
+    response = _summary(writer, since=format_time(since), until=format_time(until), step=str(step))
+    assert response.status_code == 200, response.text
+    assert len(response.content) < MAX_RESPONSE_BYTES
+    general = response.json()["general"]
+    assert sorted(item["key"] for item in general["subscriptions"]) == sorted(ids)
+    [line] = general["history"]["lines"]
+    assert len(line["values"]) == 360

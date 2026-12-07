@@ -111,11 +111,14 @@ export class SubHub {
     content: unknown,
     extra: Partial<Row> & { author?: Awaited<ReturnType<typeof actor>>; key?: Secret } = {},
   ) {
-    const options: Parameters<typeof sealed>[1] = { id, kind: 'claude_subscription', body: content };
+    // a record written again gets the next version, as every write at the hub does (the web keeps an answer per
+    // listed version, `keptAnswers`)
+    const version = (this.rows.get(id)?.version ?? 0) + 1;
+    const options: Parameters<typeof sealed>[1] = { id, kind: 'claude_subscription', body: content, version };
     if (extra.author !== undefined) options.author = extra.author;
     if (extra.key !== undefined) options.key = extra.key;
     const record = await sealed(this.t, options);
-    this.rows.set(id, { primary: false, record, version: 1, reading: null, ...extra });
+    this.rows.set(id, { primary: false, record, version, reading: null, ...extra });
   }
 
   async opened(id: string): Promise<Record<string, unknown>> {
