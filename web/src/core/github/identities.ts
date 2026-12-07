@@ -110,9 +110,10 @@ export interface GithubEnablement {
 /** What a task of one workgroup may choose, as the hub computes it (`github_choice`, ADR-113, E-58). */
 export interface GithubChoice {
   readonly wgId: string;
-  /** The own records, then the company records enabled for the workgroup (none in a private organization). */
+  /** The own records (they count only for tasks the viewer owns, ADR-628), then the company records enabled for the
+   *  workgroup (none in a private organization). */
   readonly usable: readonly string[];
-  /** The record "Automatic" acts with; null: the person's own account. */
+  /** The record "Automatic" acts with; null: the task owner's own account (ADR-628). */
   readonly automatic: string | null;
 }
 

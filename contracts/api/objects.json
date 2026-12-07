@@ -2955,7 +2955,7 @@
     },
     "github_choice": {
       "type": "object",
-      "description": "the GitHub accounts a task of one workgroup may choose, computed by the hub (ADR-078 section 3, ADR-113, E-58): usable - the caller's own records, then the company records of the workgroup's organization enabled for it (none in a private organization), in list order; automatic - the record \"Automatic\" acts with (the workgroup's default, else the organization's, each only while enabled for the workgroup), null in a private organization or without such a default (the person's own account acts)",
+      "description": "the GitHub accounts a task of one workgroup may choose, computed by the hub (ADR-078 section 3, ADR-113, E-58): usable - the caller's own records (they count only for tasks the caller owns, ADR-628: PUT /v1/tasks/{task}/github-identity refuses them otherwise), then the company records of the workgroup's organization enabled for it (none in a private organization), in list order; automatic - the record \"Automatic\" acts with (the workgroup's default, else the organization's, each only while enabled for the workgroup), null in a private organization or without such a default (the task owner's own account acts, ADR-628)",
       "properties": {
         "wg_id": {
           "$ref": "../common.json#/$defs/uuid"
