@@ -538,6 +538,8 @@ TABLES = {
     "task_mode": ["task_id", "mode", "version", "chosen_by", "way", "changed_at", "driver"],
     "mode_driver": ["task_id", "mode", "step", "counters", "next_at", "updated_at", "wake_ref"],
     "mode_rate": ["identity", "window_start", "used"],
+    # 0072 (ADR-724): the closed tasks whose traces the device has not wiped yet
+    "task_wipe": ["task_id", "closed_at", "state", "reason", "attempts", "next_at"],
     "schema_version": ["version", "name", "checksum", "applied_at"],
 }
 OUTBOX_KINDS = [

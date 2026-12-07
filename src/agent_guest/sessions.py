@@ -50,7 +50,8 @@ SIGKILL: ``TimeoutStopSec=10s``), close the tmux session, ``stopping`` then ``st
 file of an ended session are removed by the cleanup job (``cleanup``, every minute, ADR-539) once the host holds its
 final state (an export after its end, ``saved``; a subagent at once, it has none): ``SAVED_GRACE_SECONDS`` (1 h) after
 that, under disk pressure (``DISK_PRESSURE_FREE_FRACTION``) already ``PRESSURE_SETTLE_SECONDS`` after it, oldest
-first; ``RETENTION_SECONDS`` (7 days) after its end in any case. ``stop(..., final=
+first; ``RETENTION_SECONDS`` (7 days) after its end in any case. ``purge`` (control action ``purge``, ADR-724)
+removes the same at once when the runner wipes the session's closed task. ``stop(..., final=
 "suspended")`` is the building block of GST-06's suspend; the session keeps its state (``idle``) until the stop ended,
 so the suspend is recorded in the session's root-only meta file (``"suspending": true``) until then, and a restarted
 control process finishes it as ``suspended`` (``reattach``; KOR-09, AUD-02 NA-03).
@@ -1333,6 +1334,18 @@ class SessionManager:
             with contextlib.suppress(OSError):
                 self._write_meta(session_id, {**meta, "stopped_at": now})
             return meta, now
+
+    def purge(self, session_id: str) -> bool:
+        """Remove what is left of the ended session at once (ADR-724: the runner wipes its closed task), whether or not
+        the host holds its final state - the host closed the task and keeps what it holds; ``StateError
+        state_conflict`` for a session that has not ended, ``not_found`` for an unknown one; False when its user could
+        not be removed (the runner asks again)."""
+        session = self.context.state.session(session_id)
+        if session is None:
+            raise StateError("not_found")
+        if session.state not in FINAL_STATES:
+            raise StateError("state_conflict")
+        return self._remove(session)
 
     def _remove(self, session: Session) -> bool:
         """Remove what is left of the ended ``session``; False when its user could not be removed (retried by the next
