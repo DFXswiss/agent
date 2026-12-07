@@ -4048,13 +4048,25 @@
               "type": "null"
             }
           ]
+        },
+        "handle": {
+          "type": "string",
+          "description": "the agent's handle computed by the hub: #<number> for a main agent, #<number>.<agent_path> for a subagent (ADR-095 section 1, rule E-58)",
+          "pattern": "^#[1-9][0-9]{0,15}(\\.[1-9][0-9]{0,8})*$"
+        },
+        "main_handle": {
+          "type": "string",
+          "description": "the handle of the agent's main agent, #<number> (equal to handle for a main agent)",
+          "pattern": "^#[1-9][0-9]{0,15}$"
         }
       },
       "required": [
         "task_id",
         "number",
         "agent_path",
-        "parent_session_id"
+        "parent_session_id",
+        "handle",
+        "main_handle"
       ],
       "additionalProperties": false
     },

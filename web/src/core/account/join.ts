@@ -32,7 +32,7 @@ import { isRecord } from '../registry';
 import type { AnonRequest } from './anon';
 import { displayName } from './genesis';
 import { memberProfile } from './member-profile';
-import type { Lookup } from './register';
+import { type Lookup, lookupInvite } from './register';
 
 /** A scope key of the package. */
 export interface PackageKey {
@@ -258,8 +258,7 @@ export async function refreshInvitation(
   code: string,
   platform: PlatformState | null,
 ): Promise<OrgInvitation> {
-  const raw = await anon('POST', '/v1/invites/lookup', { invite_id: invitation.inviteId });
-  if (!isRecord(raw)) fail('header_invalid');
+  const { raw } = await lookupInvite(anon, await inviteSecrets(parseCode(code)));
   const { entries, head } = logOf(raw);
   if (invitation.log !== null) await checkExtends(invitation.log.head, entries);
   return completeInvitation({ ...invitation, entries, head, log: null }, code, platform);

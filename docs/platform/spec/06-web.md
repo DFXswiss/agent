@@ -646,8 +646,9 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   rights profile, KOR-51), active/total subagents, "Rename" for writers, "Open task" and the agent tree on demand. Works on a phone (single column,
   controls ≥ 44 px).
 - **Audit** (§9.2): an actor `main_agent` / `subagent` reads "Main agent `<name> #42` on behalf of `<person>`" /
-  "Subagent `#42.1` of `<name> #42` on behalf of `<person>`" (`actors` of the response; the name when the task's
-  name is in the store, else the handle); the filter "On behalf of" (`on_behalf_of`).
+  "Subagent `#42.1` of `<name> #42` on behalf of `<person>`" (`actors` of the response with the handles the hub
+  computed, `handle` and `main_handle`, rule E-58; the name when the task's name is in the store, else the handle);
+  the filter "On behalf of" (`on_behalf_of`).
 
 ### 4.0b "Prozesse optimieren" (KOR-53, [ADR-097](../adr/097-process-analysis.md))
 
@@ -1661,9 +1662,11 @@ Without a switch by hand the VM stays on its version; a switch continues the ses
   last seen, agent version, assigned workgroups (chips bounded as in §7.1) or **"Whole organization"**, two capacity
   bars of one style, one under the other – memory ("229 of 488 GiB memory in use") and, when the runner reports its
   load, CPU ("CPU load 60 of 36 cores · limit 34": the 1-minute load and the bound up to which the device starts new
-  VMs, in cores) – the CPU bar red while the CPU is over its bound, the memory bar red while the hub names the really
-  free memory (or an older runner's VM slots) short (`capacity_reasons`, CAPACITY-STATE; the figures and both verdicts
-  are the hub's `memory_use` and `cpu_use`) – and under the memory bar the memory promised to the VMs and the VMs waiting in the device's queue
+  VMs, in cores; since Release 44 the load shown follows the admission's idle-core verdict - at most the bound while a
+  session still finds an idle core, over it when none is idle, 05-runner.md §3.4) – the CPU bar red while the CPU is
+  over its bound, the memory bar red while the hub names the really free memory (or an older runner's VM slots) short
+  (`capacity_reasons`, CAPACITY-STATE; the figures and both verdicts are the hub's `memory_use` and `cpu_use`) – and
+  under the memory bar the memory promised to the VMs and the VMs waiting in the device's queue
   ("16.4 of at most 56 GiB promised to VMs · Queue: 2 VM(s) with 16 GiB"; the queue only while VMs wait), so measured use
   and promise stand apart, the **capacity-low badge** when `capacity_low` (`03-api.md` §4.6.2) with what the hub found
   short (one "Capacity low: …" for the host - "CPU", "memory", "CPU and memory", "VM places" -, then "All VM places
@@ -2037,13 +2040,15 @@ stored credentials (§8.2) shows the record with its length.
 
 ### 9.2 Audit
 
-- `/o/:org/audit`: filters action, actor, workgroup, task, session, time; newest first; rows show actor display
+- `/o/:org/audit`: filters action, actor, workgroup, task, session, time; the hub applies every filter, the time
+  window too (`from`/`to`, both inclusive; rule E-58 – the client computes no filter of its own and shows the rows the
+  hub sends); newest first; rows show actor display
   name, action, result, target names (decrypted where available), link to the referenced event. Admin: "Verify chain"
   (`GET /v1/orgs/{org}/audit/verify`) with result.
 - Task tab Audit: same view filtered by task.
 - Volume (ADR-086 §1): the rows are a windowed list (lists `audit` and `task.audit`): 100 rows at first, 50 more per
   "show older" or loaded page, at most 200 rendered; "Load more" (hub cursor) appears when the window reaches the
-  loaded end, or alone while a time filter hides every loaded row. Task titles are pulled once per distinct task of
+  loaded end. Task titles are pulled once per distinct task of
   the loaded rows and read, like agent names, with one selector per list; rows are memoized and never subscribe to
   the store themselves.
 

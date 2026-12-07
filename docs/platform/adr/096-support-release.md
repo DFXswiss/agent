@@ -131,8 +131,8 @@ support person's prompt changes neither the reads nor the GitHub identity of the
   (`SUPPORT_KINDS`: `prompt`, `whiteboard.entry|edit|delete` in the workgroup scope) under its own ID and key – no new
   task (whose model access and connections would belong to nobody of the organization) and no workgroup settings
   (repository list, protected branches). E3 maps the author kind `support` to `user` for these kinds only
-  (`kind_not_allowed` otherwise, also for `support.info`); E5 checks the release at `lh`, the hub again at receipt with
-  its current roster. A member that is also support writes if its member right **or** the release allows it (org log
+  (`kind_not_allowed` otherwise, also for `support.info`); E5 checks the release at `lh`, the hub (and the runner for a
+  `prompt`) again at receipt with its current roster. A member that is also support writes if its member right **or** the release allows it (org log
   first, then roster). Readers take the author's key from the support authors of their platform log; the runner
   refreshes its platform log once before it refuses an unknown author (a prompt is never lost), the browser shows an
   event of a person granted after its last platform-log refresh with the next refresh. A prompt of support runs in the task with
@@ -169,7 +169,8 @@ support person's prompt changes neither the reads nor the GitHub identity of the
   so a browser accepts an event of a former support person at any `lh` while a write release is active; a hub
   colluding with that person could inject such events for browsers (unlike a removed member, who fails E5 at every
   later `lh`). The runner – the only reader that acts on events – accepts only the **current** roster for support
-  authors, so an injected prompt is never executed. Anchoring the platform head in the org log (KOR-55) closes this
+  authors and checks a prompt's author against the release in its verified head as well (E5 at receipt, like the
+  hub), so such a prompt is never executed. Anchoring the platform head in the org log (KOR-55) closes this
   for browsers as well. A person whose certification was renewed keeps the same identity keys, so its earlier events
   verify under the latest bound certification.
 - **Concurrency at the hub.** A batch reads the roster after locking the org row; a platform-log append that ends a

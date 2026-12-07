@@ -16,7 +16,8 @@ stays traceable internally), [Idee 46](../KONZEPT.md#k-idee-46) (consumption ass
 [E-19](../KONZEPT.md#e-19). Builds on ADR-070 (the acting user of a turn) and ADR-072 (a session continues).
 
 ## Context
-- Every prompt is a signed event; the runner verifies its author (signature, `wg:write` at `lh`) and, since ADR-070,
+- Every prompt is a signed event; the runner verifies its author (signature, `wg:write` at `lh` and, at receipt, in its
+  verified head) and, since ADR-070,
   stores it (`runner.prompt_event.author_id`), derives the **acting user** of each turn (`runner.session.turn_actor`)
   and stamps every operation request with it (`runner.operation.actor_id`). GitHub operations already use only the
   acting user's connection; without one they are held for that person (E2E-53).
@@ -29,8 +30,8 @@ stays traceable internally), [Idee 46](../KONZEPT.md#k-idee-46) (consumption ass
 ## Decision
 
 ### 1. The sender reaches the session outside the prompt text
-- **Source.** The person is the verified author of the prompt event (signature and `wg:write` at `lh`, 05-runner.md
-  §2.4) - never text. The name is that person's own `member.profile` (`display_name`, signed by the member, `ref` =
+- **Source.** The person is the verified author of the prompt event (signature and `wg:write` at `lh` and, at receipt, in
+  the runner's verified head, 05-runner.md §2.4) - never text. The name is that person's own `member.profile` (`display_name`, signed by the member, `ref` =
   author, ADR-039 store). A user's agent signs as the user (ADR-056); whether the hub received the prompt from the
   user's agent is the hub's attestation (audit `event.append` with `agent_id`, 04-crypto.md §7) and only adds the
   qualifier "through their agent" - the person stays the verified author.

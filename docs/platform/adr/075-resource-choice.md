@@ -119,6 +119,8 @@ counts as "no limit" (the behaviour before this ADR).
 > fixed reserve either: the admission starts new VMs while about 1-2 cores stay free for macOS, the runner and the
 > VMs' input and output (an eighth of the cores, at least 1, at most 2, `vm.capacity.host_cpu_ratio`);
 > `CPU_LOAD_MAX_PERCENT`, empty by default, replaces that rule when set. 05-runner.md §1.3, §1.3.1, §3.4, §3.8.
+> *Changed by Release 44, HOT-50 (05-runner.md §3.8): the admission goes by the cores really idle; a session needs 1
+> idle core, a work, browser, test or CI VM that core above the host's reserve and 1 more.*
 
 > **Addendum 5 (2026-11-27, HOT-32): look first, then place; small VMs, more of them.** Finding on the platform
 > device at about 10:00: every session of a workgroup ran in one VM of 4 vCPU and 8 GiB - the device ran without the
@@ -172,7 +174,9 @@ counts as "no limit" (the behaviour before this ADR).
 > - A subagent, a task with another working session there and a resume without a complete checkpoint keep the VM, and
 >   so does a session whose move found no VM (`capacity_exhausted` and the like): nothing running is refused. The
 >   placement names the reason (`stay=`) and the runner writes `runner.alert vm_placed_full`. *Changed by addendum 9:
->   a new subagent leaves the VM like a new task; only a resumed child keeps its own VM.*
+>   a new subagent leaves the VM like a new task; only a resumed child keeps its own VM.* *Changed by ADR-364
+>   addendum 1: only a resume tied to its own VM stays, with room for itself, else it waits (`vm_full`, `runner.alert
+>   vm_full_wait`); a new session leaves, also while its task works there, and is refused when its move finds no VM.*
 > - A move is logged `reason=moved from=<vm> via=<step>` and counted under `moved`.
 > - Not chosen: moving a working session (it would end running work), a second move mechanism beside the checkpoint
 >   restore, and a bound on sessions per VM (addendum 2).
@@ -227,14 +231,20 @@ counts as "no limit" (the behaviour before this ADR).
 >   is taken in that case before any other VM of an older golden (the fallback of addendum 8). The refused VM start
 >   leaves no hold in the device's VM start queue (VM-QUEUE): every placement that ends with a VM ends the task's hold,
 >   as no next attempt of the hub follows (also for a main session's stay of addendum 6 and the fallback of
->   addendum 8).
+>   addendum 8). *Changed by ADR-364 addendum 1: a VM below its memory reserve gets no start at all, so a new subagent
+>   that finds no other VM is refused with the code (`capacity_exhausted`, its parent learns the failed start; the hold
+>   in the start queue stays for the next attempt) instead of staying on its full parent VM; a parent's VM of an older
+>   golden or size is taken back only when it has room.*
 > - **Limit kept: a stalled start of a subagent is not set up again on another VM** (HOT-42, `Starter.restart`): its
 >   first instruction comes from the request that started it (`subagents.controller.amend`), which the runner keeps
 >   only for that start, so the child ends `agent_start_failed` as before and its parent may request a new one. The
 >   placement of its start follows this addendum; giving the second start the request again is a separate change.
+>   *Changed by ADR-364 addendum 1: the runner keeps the request until the child's agent started, so a stalled start
+>   of a new subagent is set up again on another VM like a main session's.*
 > - **A resumed child stays on its own VM** (`stay=subagent`): its conversation and workspace exist only there, as a
 >   child has no context checkpoint (ADR-072). This is the rule of every resume (it leaves its VM only with a complete
->   checkpoint), not an exception; giving children checkpoints is a separate decision.
+>   checkpoint), not an exception; giving children checkpoints is a separate decision. *Changed by ADR-364 addendum
+>   1: it resumes there only with room for itself, else it waits (`vm_full stay=subagent_resume`).*
 > - **The golden switch and `vm replace`** keep the hold `subagent` for a child on the VM that has not ended (it cannot
 >   move). Such a VM now drains: no new subagent is placed on it while another VM can be had, its children end with
 >   their turn, `subagent.stop`, their parent's end, the task's close or the runtime setting, and then the switch (or a
@@ -261,16 +271,21 @@ counts as "no limit" (the behaviour before this ADR).
 >   there.
 > - (a) A resume whose own VM is closed leaves it only with a complete checkpoint to continue from (the rule of the
 >   golden switch, ADR-093); without one it stays (`stay=checkpoint_due` …), because moving would lose work. A new main
->   session stays while another session of its task works there (`stay=task_active`).
+>   session stays while another session of its task works there (`stay=task_active`). *Changed by ADR-364 addendum 1:
+>   a new session has nothing on the VM and leaves it, also while its task works there; a resume tied to its closed VM
+>   starts there only with room for itself (`Room.takes_resume`) or for a new task, else it waits (`vm_full`).*
 > - (b) A subagent whose parent lives on the closed VM follows the same rule. Since addendum 9 a new subagent may
 >   leave its parent's VM, so it leaves a closed VM like any other session (`passed_over=<vm>:cordoned`); the closed
 >   check comes before the new-task rule of addendum 9, so a closed parent VM of an older golden is never its
 >   `capacity_exhausted` fallback. A resumed child keeps its own VM (`stay=subagent`), closed or not. The closed state
->   adds no rule of its own for subagents.
+>   adds no rule of its own for subagents. *Changed by ADR-364 addendum 1: the resumed child's stay is named
+>   `subagent_resume` and needs room for itself like every resume.*
 > - Nothing running is refused: a session that may leave but whose move finds no VM (`capacity_exhausted` and the like)
 >   stays on the closed VM as the last resort - a stopped one is restarted for it - and the placement says so
 >   (`stay=<code> cordoned=cordon|replace`). New tasks are refused instead (`capacity_exhausted`) and the hub places the
->   next attempt.
+>   next attempt. *Changed by ADR-364 addendum 1: only a resume takes its own closed VM back as the last resort, with
+>   room for itself or for a new task (a stopped one is restarted); without that room it waits (`vm_full`). A new
+>   session is refused with `capacity_exhausted` like a new task, and a closed stopped VM is not restarted for it.*
 > - The command touches no session: nothing is stopped, interrupted or failed; the VM drains and its idle stop follows
 >   as for every VM. The answer names the sessions on it now (`working`, `resting`, `children`).
 > - Kept in the runner store: the state survives a restart of the runner and ends with `vm uncordon` or by itself once

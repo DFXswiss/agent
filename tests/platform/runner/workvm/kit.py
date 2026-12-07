@@ -321,7 +321,8 @@ class FakeHelper:
         assert out is not None
         if command == "packfile":
             self.world.packed.append(args[0])
-            out.write_bytes(pack_tar({args[1]: b"\x89PNG"}))
+            answer = self.world.packfile
+            out.write_bytes(pack_tar({args[1]: b"\x89PNG"}) if answer is None else answer)
         else:
             out.write_bytes(self.pack)
         return ShellResult(0, b"", False)
@@ -511,6 +512,8 @@ class World:
     """Work VMs that answer no shell call (a killed VM)."""
     packed: list[str] = field(default_factory=list)
     """VM paths `workvm-job packfile` brought out of a VM."""
+    packfile: bytes | None = None
+    """The pack `workvm-job packfile` answers (None: the one requested file, as the real helper packs it)."""
     helper: FakeHelper = field(init=False)
     browser: FakeBrowser = field(init=False)
 

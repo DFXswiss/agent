@@ -5,7 +5,6 @@
   "loading": "Audit-Einträge werden geladen …",
   "failed": "Die Audit-Einträge konnten nicht geladen werden ({code}).",
   "empty": "Keine Audit-Einträge passen zu diesen Filtern.",
-  "more": "Weitere laden",
   "filter.action": "Aktion oder Gruppe",
   "filter.actor": "Akteur",
   "filter.wg": "Workgroup",
