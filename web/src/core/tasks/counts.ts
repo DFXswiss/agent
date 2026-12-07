@@ -2,7 +2,7 @@
 // (the start page's tiles, HOT-53: the same numbers there, here and in `task overview`) the number of tasks of the
 // readable
 // workgroups: of one organization from `GET /v1/orgs/{org}/tasks/counts`, of several from `GET /v1/me/tasks/counts`
-// leaving out the organizations not shown (`exclude_org`), which the hub counts (HOME-TOTALS, rule E-57). The hub filters of the list
+// leaving out the organizations not shown (`exclude_org`), which the hub counts (HOME-TOTALS, rule E-58). The hub filters of the list
 // apply (state, person, topic; one workgroup); each group of counters ignores its own filter, so a click on a counter
 // gives that many rows. The sealed filters (title search, "only mine", GitHub organisation and repository) narrow only
 // the list, never the counters.

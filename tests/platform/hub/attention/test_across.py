@@ -1,4 +1,4 @@
-"""U-HUB-attention (across orgs, HOME-TOTALS, rule E-57): `GET /v1/me/attention/summary` and `GET /v1/me/tasks/counts`
+"""U-HUB-attention (across orgs, HOME-TOTALS, rule E-58): `GET /v1/me/attention/summary` and `GET /v1/me/tasks/counts`
 sum the counters of every org the caller is an active member of, so the web client and the agent tool show the hub's
 numbers instead of adding them up (03-api.md section 4.6).
 

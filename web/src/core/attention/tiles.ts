@@ -15,7 +15,7 @@
 // - "Finished today" (`closed_since`, since local midnight) stands beside them and is not part of the sum: the tasks
 //   closed today, by a person, by the system (its pull requests ended) or by its agent.
 // - The numbers are those of every organization of the user, summed by the hub (`GET /v1/me/attention/summary`,
-//   HOME-TOTALS, rule E-57): the client shows them and adds nothing up.
+//   HOME-TOTALS, rule E-58): the client shows them and adds nothing up.
 // - A tile names the list that shows exactly its tasks of one organization (`tileList`): an open tile the list of its
 //   situation (`?situation=`), "Finished today" the closed tasks since local midnight.
 import { formatTime } from '../encoding/time';

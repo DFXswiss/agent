@@ -178,7 +178,7 @@ export interface AttentionSummary {
   readonly open_paused: number;
   readonly open_result: number;
   readonly open_todo: number;
-  /** Every open task, the sum of the situations – computed by the hub (HOME-TOTALS, rule E-57). */
+  /** Every open task, the sum of the situations – computed by the hub (HOME-TOTALS, rule E-58). */
   readonly open_total: number;
 }
 

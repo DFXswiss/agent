@@ -1,7 +1,7 @@
 # ADR-387: Done tasks are booked as completed by the system and shown as such
 
 Status: Accepted (2026-12-01)
-Changed 2026-12-04 (HOME-TOTALS, rule E-57 of the owner): the sum of the situations is the hub's `open_total`, and the tiles over every organization of the user are the hub's sums (`GET /v1/me/attention/summary`); the web client and the agent tool show them and no longer add them up (section 4).
+Changed 2026-12-04 (HOME-TOTALS, rule E-58 of the owner): the sum of the situations is the hub's `open_total`, and the tiles over every organization of the user are the hub's sums (`GET /v1/me/attention/summary`); the web client and the agent tool show them and no longer add them up (section 4).
 
 - [KONZEPT](../KONZEPT.md): [E-41](../KONZEPT.md#e-41), [E-21](../KONZEPT.md#e-21)
 - Deviates from DESIGN.md: no

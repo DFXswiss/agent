@@ -6,7 +6,7 @@
 // switch "By situation | By person" (section 4.0a) of the same overview. "Needs a decision" also counts the user's
 // subscriptions that need their owner (`requests`, 2026-12-01); the sum "open" counts only tasks.
 //
-// Every number is the hub's (`GET /v1/me/attention/summary`, HOME-TOTALS, rule E-57: the sums over the orgs,
+// Every number is the hub's (`GET /v1/me/attention/summary`, HOME-TOTALS, rule E-58: the sums over the orgs,
 // `open_total` and each org's counters); the overview shows them and adds nothing up but the subscriptions above.
 // They are loaded when shown, after every batch of `attention` frames of the shown org's live channel, after every
 // reconnect and every `OTHER_ORGS_MS` for the other orgs (the live channel runs for one org at a time, 03-api.md

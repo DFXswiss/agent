@@ -308,7 +308,7 @@ def _counts(account: Account, orgs: list[str], query: Dashboard) -> dict[str, An
     """The hub's counters of the listed organizations `orgs` for the hub filters: of one
     `GET /v1/orgs/{org}/tasks/counts`; several are every organization of the user (`_places` without `--org` and
     `--wg`), which `GET /v1/me/tasks/counts` counts without a filter, also beyond 100 organizations (HOME-TOTALS, rule
-    E-57: the tool adds nothing up); none lists no task and counts none."""
+    E-58: the tool adds nothing up); none lists no task and counts none."""
     if not orgs:
         return {
             "by_status": dict.fromkeys(tickets.STATUSES, 0),

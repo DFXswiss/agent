@@ -1,7 +1,7 @@
 # ADR-108: Task dashboard – every task the user reads, across organizations and workgroups, filtered, counted and sorted
 
 Status: Accepted (2026-11-26)
-Changed 2026-12-04 (HOME-TOTALS, rule E-57 of the owner: a business figure is computed once, by the hub): the counters over several organizations come from `GET /v1/me/tasks/counts`, which the hub counts over every organization of the user but the ones the client does not list (`exclude_org`, repeated); the web client and the agent tool no longer add up one answer per organization (sections 3 and 4, the Summary); the rejected alternative of one hub route over all organizations now covers only the task lists.
+Changed 2026-12-04 (HOME-TOTALS, rule E-58 of the owner: a business figure is computed once, by the hub): the counters over several organizations come from `GET /v1/me/tasks/counts`, which the hub counts over every organization of the user but the ones the client does not list (`exclude_org`, repeated); the web client and the agent tool no longer add up one answer per organization (sections 3 and 4, the Summary); the rejected alternative of one hub route over all organizations now covers only the task lists.
 
 - [KONZEPT](../KONZEPT.md): [E-41](../KONZEPT.md#e-41) (delivered with it, no rule of its own), [E-04](../KONZEPT.md#e-04), [E-21](../KONZEPT.md#e-21), [E-25](../KONZEPT.md#e-25), [E-26](../KONZEPT.md#e-26)
 - Deviates from DESIGN.md: no

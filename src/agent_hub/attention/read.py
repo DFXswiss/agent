@@ -22,7 +22,7 @@ active member with an unrevoked access; archived workgroups stay readable) - in 
   of the open tasks: `open_working`, `open_waiting` and `open_no_agent` (every open task in exactly one of them,
   `overview_counts`), and the situations of the open tasks: `open_answer`, `open_person`, `open_merge`,
   `open_decision`, `open_stuck`, `open_paused`, `open_result`, `open_todo` and `open_working` (every open task in
-  exactly one of them as well), and `open_total`, every open task (the sum of the situations; rule E-57: the hub
+  exactly one of them as well), and `open_total`, every open task (the sum of the situations; rule E-58: the hub
   computes it, its clients show it).
 - `summary_across` (`GET /v1/me/attention/summary`): the counters of `summary` for every org the caller is an active
   member of (`orgs`: each with its `org_id`, in the order of `GET /v1/me`, newest org first) and their sums (`total`) -

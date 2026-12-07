@@ -1,6 +1,6 @@
 """Routes of the attention area (03-api.md section 4.6, ADR-076): `GET /v1/orgs/{org}/attention`,
 `GET /v1/orgs/{org}/attention/summary` and `GET /v1/me/attention/summary` (the counters of every org of the caller and
-their sums, right `user`; rule E-57).
+their sums, right `user`; rule E-58).
 
 The two routes of an org need `org:member` (`404 not_found` for an unknown org, a malformed ID and a non-member
 alike); all three answer only records of the workgroups the caller reads (`agent_hub.attention.read`). Query values
@@ -124,6 +124,6 @@ def _summary_across(context: HubContext, user: UUID, since: datetime | None) -> 
 async def attention_summary_across(
     context: Context, principal: CurrentPrincipal, *, since: str | None = None
 ) -> dict[str, Any]:
-    """The counters of every org of the caller and their sums (`agent_hub.attention.read.summary_across`, E-57)."""
+    """The counters of every org of the caller and their sums (`agent_hub.attention.read.summary_across`, E-58)."""
     user = cast(UUID, principal.principal_id)
     return await asyncio.to_thread(_summary_across, context, user, parse_since(since))

@@ -2,6 +2,6 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/me-tasks-counts.response.json",
   "title": "GET /v1/me/tasks/counts response",
-  "description": "The counters of the task dashboard (ADR-108 section 1) in the form of GET /v1/orgs/{org}/tasks/counts, over the readable workgroups of every org the caller is an active member of (HOME-TOTALS, rule E-57: counted once by the hub).",
+  "description": "The counters of the task dashboard (ADR-108 section 1) in the form of GET /v1/orgs/{org}/tasks/counts, over the readable workgroups of every org the caller is an active member of (HOME-TOTALS, rule E-58: counted once by the hub).",
   "$ref": "objects.json#/$defs/task_counts"
 }

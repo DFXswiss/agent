@@ -377,7 +377,7 @@ overview with the list of its chosen tile, the composer, the subscriptions.
 
 - **One overview of all tasks** first, at the very top (`core/attention/tiles.ts`; the counting of
   contracts/changes/HOME-COUNTS.md): one set of tiles with one way of counting, over every organization of the user
-  as the hub sums them (`GET /v1/me/attention/summary`, HOME-TOTALS, rule E-57: the page shows the hub's `total`,
+  as the hub sums them (`GET /v1/me/attention/summary`, HOME-TOTALS, rule E-58: the page shows the hub's `total`,
   `open_total` and each org's counters and adds nothing up but the subscriptions of "Needs a decision") – one tile per
   situation instead of the collective tile "No agent"
   (HOT-53, [ADR-387](../adr/387-tasks-the-system-books-as-completed.md) §3; the owner on 2026-12-01: „dann muss es
@@ -794,7 +794,7 @@ tasks (HOT-53: the situations, the hub's `by_situation` and filter `situation`; 
 has no agent and counts as "No agent started"), then per status and per urgency
 (`GET /v1/orgs/{org}/tasks/counts` of one organization shown, `GET /v1/me/tasks/counts` of several – counted by the
 hub over every organization of the user but the unverified ones, which are not shown, `exclude_org`; HOME-TOTALS, rule
-E-57; under the hub filters of the list);
+E-58; under the hub filters of the list);
 a click on a
 counter sets that filter, a second click clears it (the tiles are also a filter of both task lists). They load
 again when a filter changes, when a row of the shown workgroups appears or changes its state, status or urgency, and

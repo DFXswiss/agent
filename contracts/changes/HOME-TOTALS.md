@@ -1,6 +1,6 @@
 # HOME-TOTALS – the counters over every organization, summed by the hub
 
-Additive contract changes (ADR-027 section 3). Rule E-57 of the owner (2026-12-04): a business figure is computed once,
+Additive contract changes (ADR-027 section 3). Rule E-58 of the owner (2026-12-04): a business figure is computed once,
 by the hub, and its clients show it. The start page's tiles, their sum "open" and the task dashboard's counters were
 summed by the web client and by the agent tool from one answer per organization; the hub sums them now.
 

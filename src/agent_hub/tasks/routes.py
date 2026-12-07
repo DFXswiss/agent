@@ -13,7 +13,7 @@ captures a task without an agent, `PUT /v1/tasks/{task}/fields` changes status, 
 HOT-53): the device reports what became of the pull requests its sessions opened, and the system books a task whose
 pull requests all ended as completed (`agent_hub.tasks.completion`). The counters of the task dashboard (ADR-108
 section 1) come per org (`GET /v1/orgs/{org}/tasks/counts`) and over every org of the caller but the ones it leaves
-out (`GET /v1/me/tasks/counts?exclude_org=…`, rule E-57: counted once by the hub).
+out (`GET /v1/me/tasks/counts?exclude_org=…`, rule E-58: counted once by the hub).
 """
 
 from __future__ import annotations
@@ -365,7 +365,7 @@ async def task_counts_across(
     situation: str | None = None,
 ) -> dict[str, Any]:
     """The counters of the task dashboard over the readable workgroups of every org of the caller except those
-    `exclude_org` names (the orgs a client does not show) - E-57: the hub counts them once instead of each client
+    `exclude_org` names (the orgs a client does not show) - E-58: the hub counts them once instead of each client
     summing one answer per org."""
     excluded = _excluded(exclude_org)
     if state is not None and state not in TASK_STATES:

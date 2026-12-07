@@ -3241,7 +3241,7 @@
         },
         "open_total": {
           "$ref": "../common.json#/$defs/count",
-          "description": "every open task: the sum of the nine situations (HOME-TOTALS, rule E-57: the hub computes it, clients show it)"
+          "description": "every open task: the sum of the nine situations (HOME-TOTALS, rule E-58: the hub computes it, clients show it)"
         }
       },
       "required": [

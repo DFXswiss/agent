@@ -1,5 +1,5 @@
 {
-  "description": "Endpoints of the counters over every organization of the user (03-api.md section 4.6, HOME-TOTALS, rule E-57): the start page's attention counters and the task dashboard's counters, summed by the hub.",
+  "description": "Endpoints of the counters over every organization of the user (03-api.md section 4.6, HOME-TOTALS, rule E-58): the start page's attention counters and the task dashboard's counters, summed by the hub.",
   "rights": [
     "user"
   ],
