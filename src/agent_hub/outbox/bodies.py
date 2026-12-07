@@ -606,7 +606,7 @@ class SessionReleaseBody(Strict):
 
 class ChildPromptBody(Strict):
     """`child_prompt` (ADR-631 section 7): an instruction of a child on another device than its parent, routed by the
-    parent's device or accepted by the child's device (`agent_hub.operations.remote`)."""
+    parent's device, or accepted or refused (with `code`) by the child's device (`agent_hub.operations.remote`)."""
 
     operation_id: Uuid7
     session_id: Uuid7

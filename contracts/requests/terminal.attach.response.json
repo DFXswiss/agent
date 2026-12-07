@@ -2,8 +2,31 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/requests/terminal.attach.response.json",
   "title": "device response body terminal.attach",
-  "description": "Plaintext body of a device response to terminal.attach (ADR-544). terminal: the session's pane is there; key (32 bytes, base64url without padding) encrypts the tunnel records of GET /v1/sessions/{session}/terminal/{request} (the hub relays them unopened), host_key is the session VM's SSH host key for these connections (the person's ssh accepts no other). done (final): the connection ended - closed (the person detached or closed the window, the pane ended, or an end of the tunnel went), refused (the hub's pairing named another session or no access), unpaired (no window joined in time), timeout (the request's twelve hours ran out), broken (a record did not open), unreachable (the hub could not be reached). Sealed to the requester like every response.",
+  "description": "Plaintext body of a device response to terminal.attach (ADR-544). terminal: the session's pane is there; key (32 bytes, base64url without padding) encrypts the tunnel records of GET /v1/sessions/{session}/terminal/{request} (the hub relays them unopened), host_key is the session VM's SSH host key for these connections (the person's ssh accepts no other). done (final): the connection ended - closed (the person detached or closed the window, the pane ended, or an end of the tunnel went), refused (the hub's pairing named another session or no access), unpaired (no window joined in time), timeout (the request's twelve hours ran out), broken (a record did not open), unreachable (the hub could not be reached). files (to a follow-up {session, files}, never final: a final response would end the whole chain and the connection with it): the paths the files have in the session's sandbox, in the order of the follow-up, typed into the pane by the window; a follow-up the device does not take is answered failed (forbidden for a connection without write access), also never final. Sealed to the requester like every response.",
   "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "step": {
+          "type": "string",
+          "const": "files"
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^/[A-Za-z0-9._/-]{1,1023}$"
+          },
+          "minItems": 1,
+          "maxItems": 10
+        }
+      },
+      "required": [
+        "step",
+        "paths"
+      ],
+      "additionalProperties": false
+    },
     {
       "type": "object",
       "properties": {

@@ -1894,6 +1894,27 @@
       "owner": "KOR-33"
     },
     {
+      "method": "GET",
+      "path": "/v1/device/pr-links/{wg}/{epoch}/{tag}",
+      "name": "device-pr-link",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {
+        "wg": "uuid",
+        "epoch": "q_epoch",
+        "tag": "b64u_32"
+      },
+      "request_kind": "query",
+      "request": "api/device-pr-link.request.json",
+      "response": "api/device-pr-link.response.json",
+      "read_resource": "device.pr_link",
+      "streaming": false,
+      "owner": "CI-02"
+    },
+    {
       "method": "POST",
       "path": "/v1/device/pr-outcomes",
       "name": "device-pr-outcomes-post",
@@ -4092,6 +4113,23 @@
       "request_kind": "body",
       "request": "api/device-ci-handovers-post.request.json",
       "response": "api/device-ci-handovers-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-631"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/ci-handovers/room",
+      "name": "device-ci-handovers-room",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:session"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-ci-handovers-room.request.json",
+      "response": "api/device-ci-handovers-room.response.json",
       "read_resource": null,
       "streaming": false,
       "owner": "ADR-631"

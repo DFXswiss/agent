@@ -30,8 +30,8 @@
    browser context trusting the doubles' test CA; the magic link is read over IMAP by the orchestrator
    (`POST /login/magic-link`, the password only in the reader's environment).
 6. **Login doubles setup**: mail double first (creates the runtime CA in the run's scratch), auth page with the same
-   CA directory, `--smtp` to the mail double and `--mail-from` with an `anthropic.com` address (the runner's IMAP
-   sender filter, RUN-13 decision 12). Runner: `AGENT_RUNNER_LOGIN_ARGV` = the login-CLI double with the absolute
+   CA directory, `--smtp` to the mail double and `--mail-from` with an address at exactly the domain
+   `mail.anthropic.com` (the runner's sender check, RUN-13 decision 12 and 05-runner §11.3). Runner: `AGENT_RUNNER_LOGIN_ARGV` = the login-CLI double with the absolute
    interpreter and `--ca-file`, `AGENT_RUNNER_LOGIN_AUTOMATION=on`, `SSL_CERT_FILE` = the CA. The E2E agent venv now
    installs the runner's `login` extra (`orchestrator/checkout.py`; marker includes the extras); its Chromium is the
    suite's (`PLAYWRIGHT_BROWSERS_PATH`, same revision 1255 for the Python and the Node Playwright).

@@ -42,8 +42,9 @@ exactly the names of its tree (`runner.golden.guest_changes`, empty for a golden
   answer. A guest before `VERIFICATION` knows neither `commits` (the list) of `github.push` nor `written` of
   `github.rebase` (FIX-03): `without_verification(answer)` leaves them out. A guest before `WAITING` knows no
   `waiting` in a `pending` operation answer (HOT-52): `without_waiting(answer)` leaves it out, and the pipeline never
-  answers such a guest's call early with it. `answer_for(db, vm_id, answer)` applies every older form the guest of the
-  VM needs.
+  answers such a guest's call early with it. A guest before `APP_LOGINS` refuses the bot login `<slug>[bot]` of a
+  company account's GitHub App in `github.list_identities` (ADR-681): `without_app_logins(answer)` leaves such an
+  identity out of the list. `answer_for(db, vm_id, answer)` applies every older form the guest of the VM needs.
 """
 
 from __future__ import annotations
@@ -131,7 +132,8 @@ def without_verification(answer: Mapping[str, Any]) -> dict[str, Any]:
 async def answer_for(db_or_conn: Any, vm_id: str | None, answer: Mapping[str, Any]) -> dict[str, Any]:
     """An operation answer in the form the guest of `vm_id` accepts (`older_answer` before `FORKS`,
     `without_resources` before `RESOURCES`, `without_verification` before `VERIFICATION`, `without_waiting` before
-    `WAITING`, `without_sha256` before `SHA256`, `without_move_codes` without `MOVES`)."""
+    `WAITING`, `without_sha256` before `SHA256`, `without_move_codes` without `MOVES`, `without_app_logins` before
+    `APP_LOGINS`)."""
     out = dict(answer)
     if not await current_guest(db_or_conn, vm_id, FORKS):
         out = older_answer(out)
@@ -145,6 +147,8 @@ async def answer_for(db_or_conn: Any, vm_id: str | None, answer: Mapping[str, An
         out = without_verification(out)
     if not await current_guest(db_or_conn, vm_id, SHA256):
         out = without_sha256(out)
+    if not await current_guest(db_or_conn, vm_id, APP_LOGINS):
+        out = without_app_logins(out)
     return out
 
 
@@ -204,6 +208,27 @@ def code_for(code: Any, *, forks: bool, moves: bool) -> Any:
 SHA256 = Change("SHA256-REPOS")
 """The guest change that knows the full object IDs of SHA-256 repositories (64 hex digits) in the `sha` fields of
 operation parameters and results, and in the expected blobs of an import of changes."""
+
+APP_LOGINS = Change("ADR-681")
+"""The guest change that knows the bot login `<slug>[bot]` of a company account's GitHub App in the result of
+`github.list_identities` (`contracts/changes/ADR-681.md`)."""
+BOT_SUFFIX = "[bot]"
+
+
+def without_app_logins(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer in the form a guest before `APP_LOGINS` accepts: `github.list_identities` without the
+    identities whose login is a bot's (a company account's GitHub App, ADR-681); `current` keeps its ID (an ID the old
+    contract accepts), every other answer stays as it is."""
+    out = dict(answer)
+    result = out.get("result")
+    listed = result.get("identities") if isinstance(result, dict) else None
+    if isinstance(result, dict) and isinstance(listed, list):
+        kept = [
+            item for item in listed if not (isinstance(item, dict) and str(item.get("login", "")).endswith(BOT_SUFFIX))
+        ]
+        out["result"] = {**result, "identities": kept}
+    return out
+
 
 SHA_FIELDS = frozenset(
     {
