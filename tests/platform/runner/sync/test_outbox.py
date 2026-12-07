@@ -313,7 +313,8 @@ def test_item_kinds_match_the_table_check() -> None:
     sql = (folder / "0001_runner.sql").read_text()
     table = sql.split("CREATE TABLE runner.outbox", 1)[1].split(");", 1)[0]
     # the newest form of the check: `runtime` was added by the billing migration (KOR-31), the items of the model
-    # fallback and the DFX key by KOR-50
+    # fallback and the DFX key by KOR-50, the answer to a release request and the instruction of a remote child by
+    # ADR-631
     marker = "ADD CONSTRAINT outbox_item_kind_check"
     newest = [path for path in sorted(folder.glob("*.sql")) if marker in path.read_text()][-1]
     widened = newest.read_text().split(marker, 1)[1]
@@ -324,6 +325,8 @@ def test_item_kinds_match_the_table_check() -> None:
         "dfx_key_issued",
         "dfx_key_usage",
         "session_wait",
+        "session_release",
+        "child_prompt",
         "job_memory",
     }
     for kind in ITEM_KINDS:

@@ -20,7 +20,7 @@ from agent_platform.githubapp import API_ENV
 from tests.platform.runner.credentials.kit import github_port
 from tests.platform.tool.test_githubapp import APP_ID, BOT, BOT_ID, SLUG, generate_keys, world
 
-from .support import RealHub, pair, person, run_ok
+from .support import RealHub, online, pair, person, run_ok
 from .test_identities_realhub import COMPANY, connect, device_reads
 
 _PORTS = itertools.count(4)
@@ -49,6 +49,7 @@ def test_a_github_app_as_company_account(
     device, _seq = real.fleet.platform_device()
     real.fleet.platform.post({"type": "org_platform_access", "org": org, "granted": True})
     run_ok(ada.tool, "device", "assign", "--wg", wg)
+    online(real, device)  # a connection goes to the device the hub prefers, an online one (#656)
     argv = ("github", "connect", "--org", org, "--app-id", str(APP_ID), "--private-key", str(key_file))
     env = {API_ENV: double.url}
     # an old runner never holds a record it cannot use

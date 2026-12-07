@@ -11,10 +11,12 @@ from collections.abc import Mapping
 
 from agent_hub.outbox import (
     handlers_audit,
+    handlers_child_prompt,
     handlers_event,
     handlers_job_memory,
     handlers_metrics,
     handlers_operation,
+    handlers_release,
     handlers_session,
     handlers_vm,
     handlers_wrap,
@@ -30,4 +32,6 @@ HANDLERS: Mapping[str, Handler] = {
     "job_memory": handlers_job_memory.handle,
     "audit": handlers_audit.handle,
     "wrap": handlers_wrap.handle,
+    "session_release": handlers_release.handle,
+    "child_prompt": handlers_child_prompt.handle,
 }
