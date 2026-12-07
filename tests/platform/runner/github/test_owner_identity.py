@@ -155,8 +155,11 @@ def test_only_a_persons_own_read_is_refused_without_the_alarm() -> None:
     assert (refused.code, refused.message) == ("identity_forbidden", identity.FORBIDDEN)
     assert identity.foreign_total(context, 0) == 0
     context.log = io.StringIO()
-    names = {"owner_id": ALICE, "task_id": "task-1", "session_id": "session-1"}
-    for stand_in in (keeper.Stand(BOB, **names), outcomes.Reader(BOB, **names)):
+    stand_ins = (
+        keeper.Stand(BOB, owner_id=ALICE, task_id="task-1", session_id="session-1"),
+        outcomes.Reader(BOB, owner_id=ALICE, task_id="task-1", session_id="session-1"),
+    )
+    for stand_in in stand_ins:
         assert identity.foreign(context, stand_in, "task").message == identity.FORBIDDEN
     lines = context.log.getvalue().splitlines()
     assert len(lines) == 2
