@@ -584,7 +584,8 @@ path is removed only after every running session moved over by itself.
   (`vnc.open` kind `mac`). Until the last step
   of P7 it also still holds the scope keys of its organizations and workgroups, for the functions that have not
   moved yet (section 4a); after P7 it holds no scope key and reads no session content in its process, except the
-  `mac.*` content of a dedicated Mac it controls (section 4a); what it can still take as a host is the residual
+  content of a dedicated Mac it controls (the commands, output and workspace of `mac.*` and the Mac's screen of
+  `vnc.open` kind `mac`, section 4a); what it can still take as a host is the residual
   below.
   Residual of the transition: a device that copied a person's `CK` or an organization's `cred` key before the strip
   can open the records sealed under it until that person's or organization's rotation is done (section 5), and an
@@ -815,7 +816,7 @@ path is removed only after every running session moved over by itself.
   (the credentials leave the runner devices with P6, the readable session content with P7 - with its last steps, when
   the read tools and the content of the operations have moved as well, and for the dedicated Macs with a step of
   their own after P7, section 4a);
-  [05-runner.md](../spec/05-runner.md) §1.3, §2.5b, §2.6, §6, §8, §10, §11, §12, §13, §16 and §17 describe today's state until their
+  [05-runner.md](../spec/05-runner.md) §1.3, §2.5a, §2.5b, §2.6, §6, §8, §10, §11, §12, §13, §16 and §17 describe today's state until their
   packages change them.
 - Model traffic of every platform session passes the central executor's host, from P4 the workspace transfers and,
   with option (a) of D-538-3, from P7 all session content (prompts, events, checkpoints): its bandwidth and
