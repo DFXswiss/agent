@@ -1215,6 +1215,12 @@ any repetition with that key is a duplicate. There is no
 way to repeat an operation on purpose inside its window; a repetition is possible once the window ended or the
 original released its slot (`failed`, `expired`), or with other content (e.g. another comment text).
 
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of
+> P7): for the sealed parameters of `workvm.*`, `test.run`, `browser.*` and `subagent.*` - for example the `purpose`
+> and the `prompt` of `subagent.request` and `subagent.instruct` - the session's guest makes the formal checks of
+> the column "Formal checks (runner)" against the same contract and hands the runner the outcome; the runner keeps
+> the checks on metadata (`session_id`, `model_id`, sizes, IDs).
+
 | Type | Params | Formal checks (runner) | Dedupe fields | Window | Result |
 |---|---|---|---|---|---|
 | `github.list_repositories` | `{}` | connection present | – | – | `{repositories:[{repo,default_branch,private,allowed}]}` |

@@ -1413,7 +1413,7 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
 5. **Run** (`area.py`, op `check`). A check starts only once the defect-free Review 1 comment of its head exists
    ([E-59](../KONZEPT.md#e-59), [ADR-655](../adr/655-full-suite-after-review-1.md); target of
    [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a, rule [E-62](../KONZEPT.md#e-62), last steps of P7: the
-   central executor, which runs `github.comment` and `github.bundle` from P4, gives the controller the `review`
+   central executor, which runs `github.comment` from P4, gives the controller the `review`
    answer): the controller asks the
    runner's `review` (repository, head SHA; a succeeded `github.comment` of this device whose result names the first
    run on that head and whose machine block names exactly that head) once per tick while a check of the head is queued

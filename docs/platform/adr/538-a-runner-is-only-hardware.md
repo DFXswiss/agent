@@ -216,7 +216,7 @@ sentence names devices of an organization itself, that sentence holds.
 - **Two more groups read session content in the runner process today, and D-538-3 places them as well** (section 9):
   - *The platform read tools* of a session (`get_task`, `get_task_messages`, `get_whiteboard` and the others, also
     across workgroups): the runner opens the events with the scope keys it holds (`queries/projection.py`,
-    `load_scope_key`, `open_event`) and hands the session the plaintext. From P7 the central executor, which holds the
+    `load_scope_key`, `open_event`) and hands the session the plaintext. With P7 the central executor, which holds the
     workgroup keys, answers them and seals the answer under the session key; the runner carries the request and the
     answer as opaque items. The read scope of ADR-089 does not change with it: the central executor applies it as
     the runner does today, including the condition that the session's device is assigned to the workgroup that is
@@ -253,7 +253,7 @@ sentence names devices of an organization itself, that sentence holds.
     - The `browser.action` event of every browser step (action, target, typed text - masked for a password field -,
       URL, title and the picture of the page; `workvm/browser.py` `_action_event`) is built by the runner and sealed
       under the workgroup key today. It is one more function that needs the workgroup key on the runner (the list
-      above): from P7 the browser VM's guest builds the record and hands it sealed, and the party D-538-3 names for the
+      above): with P7 the browser VM's guest builds the record and hands it sealed, and the party D-538-3 names for the
       session's events writes the event. The same holds for the `browser.state` event (device-authored, with the URL)
       and for the **live picture**: the runner reads every JPEG frame of the screencast from the browser VM and seals
       it under `k_frame`, derived from the workgroup key (`workvm/browser_live.py`, ADR-085 §6). From the same step
@@ -267,9 +267,9 @@ sentence names devices of an organization itself, that sentence holds.
       tunnel key is agreed between the person's client and the browser VM's guest, sealed to that guest's boot key,
       and the runner splices ciphertext. Kind `mac` (`mac/screen.py`) is part of the residual of the dedicated Macs
       below.
-    - The CI controller's hold of ADR-655 §4 asks the runner's `review` answer (`ci.area.Area.review`), which reads
-      the parameters and results of `github.comment` and `github.bundle`. From the same step the central executor,
-      which runs these operations from P4, answers `review` for the CI controller.
+    - The CI controller's hold of ADR-655 §4 asks the runner's `review` answer (`ci.area.Area.review`, `full_suite.reviewed`), which reads
+      the runner's records of `github.comment` (the comment's text and its `a38` result). From the same step the
+      central executor, which runs that operation from P4, answers `review` for the CI controller.
     - Task operations (`human.question`, `human.approval`, `person.request`, `task.complete`, `task.set_title`,
       `task.mode`) and the review operations `review.verdict` and `security.report` (executed on the runner without
       a credential, `reviews/executors.py`) act on no VM. Their text - also the summary, the evidence and the findings
@@ -285,8 +285,8 @@ sentence names devices of an organization itself, that sentence holds.
       ([17-dedicated-mac.md](../spec/17-dedicated-mac.md)); it is no VM, runs no guest and gets no boot key in P7.
       The commands a session runs there, their output, the mirrored workspace and the Mac's screen of `vnc.open`
       kind `mac` (with what a person types there) pass the runner process in plaintext. This is a named residual with an end of its own: a controller on the Mac that holds a key per order,
-      to which the session's guest seals, is a step after P7 that no package of this decision contains; it stays an
-      own entry of the open deviation in part D until the owner orders it.
+      to which the session's guest seals, is a step after P7 that no package of this decision contains; it stays
+      part of the open deviation in part D, with its own target there, until the owner orders it.
     Until these steps a stripped runner reads this content in its process: a residual of section 8.
   The sentence above ("can neither read nor use them") holds for a runner only when both groups have moved, and the
   open deviation of rule E-62 in part D ends only then, not with the first release of P7 - for the dedicated Macs
@@ -295,7 +295,11 @@ sentence names devices of an organization itself, that sentence holds.
   P7 the guest holds no scope key and gets the plaintext of its own workgroup from the runner. With P7 it holds, in
   memory and for the current boot only, the session keys of its own sessions; B4 changes accordingly and gets a note
   there.
-- **Organization and workgroup keys leave the runner devices (P7).** With the release of P7 the recipient rule of
+- **Organization and workgroup keys leave the runner devices (P7).** This is the last step of P7: it comes only
+  after every function of this section that needs the workgroup key has moved (the read tools, the events and
+  records, the frames, the logs, the attachments, the quote checks), so no step leaves the runner with a function
+  whose key it no longer holds; until then the runner keeps its scope keys and does what has not moved yet as today.
+  With that last step the recipient rule of
   section 5 extends to the scopes `org` and `wg`: among platform devices only the central executors are W2 recipients
   of them, wrappers apply it, recipients re-check it, and the hub refuses such wraps for other platform devices under
   W3 and deletes those it holds. The scheduler's `keys_pending` (ADR-075 §3, ADR-471 §2) judges a runner device of
@@ -534,7 +538,8 @@ path is removed only after every running session moved over by itself.
    The attachments of a prompt and the files of the window are opened and sealed to the guest by the party that
    seals the prompt, and the duplicate join of `test.run` and the formal checks of sealed parameters move with the
    other checks. P7 starts with the complete inventory of section 4a and is done only with these steps and an empty
-   inventory. The content of `mac.*` on a dedicated Mac is not part of P7 (section 4a).
+   inventory. Order: the recipient rule for `org` and `wg`, the rotation and the dropping of the runner's scope keys
+   come last, after every function that needs the workgroup key has moved (section 4a). The content of `mac.*` on a dedicated Mac is not part of P7 (section 4a).
 
 ### 8. Threat model
 
@@ -576,8 +581,10 @@ path is removed only after every running session moved over by itself.
   `subagent.*`), the text of the task operations and of `review.verdict` and `security.report`, the logs of test runs and work VM jobs, and that workspace mirror; the answers of
   the platform read tools only until the central executor serves them. Also after P7, until the step of section 4a
   for the dedicated Macs: the commands, output and workspace of `mac.*` on a Mac it controls and that Mac's screen
-  (`vnc.open` kind `mac`). It holds no scope key
-  for any of it after P7: it reads only what its own running sessions send through it.
+  (`vnc.open` kind `mac`). Until the last step
+  of P7 it also still holds the scope keys of its organizations and workgroups, for the functions that have not
+  moved yet (section 4a); after P7 it holds no scope key and reads only what its own running sessions send through
+  it.
   Residual of the transition: a device that copied a person's `CK` or an organization's `cred` key before the strip
   can open the records sealed under it until that person's or organization's rotation is done (section 5), and an
   organization or workgroup epoch it copied before P7 keeps opening the content sealed under it before that rotation
