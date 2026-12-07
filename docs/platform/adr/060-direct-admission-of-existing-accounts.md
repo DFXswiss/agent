@@ -61,7 +61,9 @@ Two facts shape the design:
    login to devices an unknown admin controls. Reading, writing and leaving work as for every member; sessions of the
    org use the org's own access (operator subscriptions, platform model access). Superseded for **platform devices** by
    [ADR-470](470-platform-key.md) (rule [E-50](../KONZEPT.md#e-50)): they receive every person's `CK` through the
-   platform key; this decision stays for the devices of organizations.
+   platform key; this decision stays for the devices of organizations. Target of
+   [ADR-538](538-a-runner-is-only-hardware.md) (rule [E-62](../KONZEPT.md#e-62), steps P5 and P6): among platform
+   devices only the central executors receive a person's `CK`; runner devices of the platform none.
 4. **Hub checks at append** (besides L1–L8): `pub` equals the subject's registered identity of an active user, the
    anchors are still valid (`log_admit`), the batch wraps the current org epoch and default-workgroup epoch for the
    subject (`log_admit`; other workgroup keys may follow by catch-up, §5.11). Audit `log.admit`; notification

@@ -11,8 +11,10 @@ section 4 `<area>/outbox.py:HANDLERS`, claimed as base handlers with `BASE_KINDS
   hub's receive time (`agent_hub.usage.budget`). Platform work is a session with `model_access = platform`; a session
   whose access is not reported yet counts when the cost is the provider's (`cost_basis = provider`, which only the
   platform's OpenRouter access reports, ADR-010), so a missing report cannot hide platform spend;
-- the `session` frame (row, newest transition and the counters as `usage`) is recorded for the org's browsers that may
-  read the workgroup, so task readers see the counters live.
+- the `session` frame (row, newest transition, the counters as `usage` and the task's totals of the chat's usage strip
+  as `task_usage`, `agent_hub.consumption.totals.usage_totals`, computed once per item) is recorded for the org's
+  browsers that may read the workgroup, so task readers see the counters and the strip's figures live without a
+  read of their own.
 
 Strict `origin_seq` order and the receipts of the outbox make every delta count exactly once (a replay is `replayed`
 and runs no handler).
@@ -52,8 +54,8 @@ from collections.abc import Mapping
 from typing import cast
 from uuid import UUID
 
+from agent_hub.consumption.totals import usage_totals
 from agent_hub.errors import HubError
-from agent_hub.notifications.rules import publish_rows
 from agent_hub.outbox.base import Handler, ItemContext, moment, session_on_device
 from agent_hub.outbox.bodies import QuotaBody, UsageBody
 from agent_hub.sessions import rows
@@ -127,7 +129,7 @@ def platform_work(model_access: str | None, cost_basis: str) -> bool:
 
 def handle_usage(item: ItemContext, body: UsageBody) -> None:
     """Add the delta to the session's counters and, for platform access, to the org's day (module docstring)."""
-    org_id, _wg, _task, session = session_on_device(item, body.session_id)
+    org_id, _wg, task, session = session_on_device(item, body.session_id)
     delta = body.delta
     item.connection.execute(
         UPSERT_COUNTER,
@@ -150,7 +152,9 @@ def handle_usage(item: ItemContext, body: UsageBody) -> None:
     if platform_work(access, body.cost_basis):
         item.connection.execute(UPSERT_DAILY, (org_id, utc_day(item.now), item.device, delta.cost_micro_usd))
     frame = rows.session_frame(item.connection, session)
-    item.effects.org_frame(org_id, "session", {**frame, "usage": rows.usage_json(item.connection, session)})
+    usage = rows.usage_json(item.connection, session)
+    totals = usage_totals(item.connection, task)
+    item.effects.org_frame(org_id, "session", {**frame, "usage": usage, "task_usage": totals})
 
 
 def handle_quota(item: ItemContext, body: QuotaBody) -> None:
@@ -162,17 +166,17 @@ def handle_quota(item: ItemContext, body: QuotaBody) -> None:
     if body.account_ref is not None:
         accounts.measured(item.connection, UUID(body.owner_id), subscription, body.account_ref, fetched)
     wanted = None if body.need is None else (body.need.cause, body.need.blocker)
-    notices = need.store(
-        item.connection,
-        owner=UUID(body.owner_id),
-        subscription=subscription,
-        need=wanted,
-        fetched_at=fetched,
-        device=item.device,
-        now=item.now,
+    item.notices.extend(
+        need.store(
+            item.connection,
+            owner=UUID(body.owner_id),
+            subscription=subscription,
+            need=wanted,
+            fetched_at=fetched,
+            device=item.device,
+            now=item.now,
+        )
     )
-    if notices:
-        item.after.append(lambda: publish_rows(notices))
     if body.subscription_id is not None:
         windows = None if body.unavailable else [entry.model_dump() for entry in body.windows]
         store_reading(

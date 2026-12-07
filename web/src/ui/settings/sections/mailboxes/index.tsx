@@ -21,6 +21,7 @@ export function LazyMailboxesSection() {
 
 export const section: SettingsSection = {
   id: 'mailboxes',
+  page: 'connections',
   order: 62,
   titleKey: 'mailboxes.title',
   Component: LazyMailboxesSection,

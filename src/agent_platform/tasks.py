@@ -4,8 +4,9 @@
 line and the comment when one is given (`answer_text`, the same text the web client sends).
 
 `task wait` blocks, reading the chat after a position as `task follow` does, until the task no longer works (`idle`,
-`closed`, `failed`, `waiting`) or its time is up, and answers once: state, reason, the last answer, the pull request
-addresses the task's sessions and operations named, `timed_out` and `next_after`.
+`closed`, `failed`, `waiting`) - an idle or waiting task with a prompt still in its queue still works - or its time
+is up, and answers once: state, reason, the last answer, the pull request addresses the task's sessions and operations
+named, `timed_out`, `prompt_pending` and `next_after`.
 
 Length (HOT-29): no command holds a whole chat. `task show` reads the newest `--limit` chat events (default
 `SHOW_DEFAULT`) from the end and names `next_before`, the `--before` of the older ones; `task wait` reads the chat page
@@ -78,7 +79,7 @@ from datetime import datetime
 from typing import Any, cast
 from urllib.parse import urlencode
 
-from agent_platform import attachments, tickets
+from agent_platform import attachments, customfields, tickets
 from agent_platform.account import Account, KeyRing
 from agent_platform.agentnames import agent_fields, read_names, task_names
 from agent_platform.diagnose import WAITING, task_next
@@ -89,7 +90,7 @@ from agent_platform.modes import mode_names, refusal
 from agent_platform.modes import view as mode_view
 from agent_platform.orgs import VM_ID, device_assign, find_org
 from agent_platform.reader import newest_events, scope_events, scope_pages, scope_seq
-from agent_platform.sessions import runtime_seconds
+from agent_platform.sessions import runtime_seconds, search_text
 from agent_platform.waiting import annotate
 from agent_platform.workvm import latest_runs
 from agent_runner.crypto.encoding import parse_time
@@ -105,6 +106,8 @@ FOLLOW_WAIT_MAX_S = 600
 WAIT_DEFAULT_S = 600
 WAIT_MAX_S = 3600
 SETTLED = ("idle", "closed", "failed", "waiting")
+WAITING_FOR_ANSWER = ("idle", "waiting")
+"""Settled states in which a prompt in the task's queue still starts work (`task_wait`)."""
 ANSWER_MAX = 4000
 # HOT-29: the newest chat events `task show` reads without `--limit`; the outputs read per page for the answer
 SHOW_DEFAULT = 200
@@ -497,9 +500,11 @@ def task_show(account: Account, task: str, limit: int | None = None, before: int
     agents = task_names(account, org, wg, task)
     sealed = tickets.newest_meta(metas).get(task, {})
     names = tickets.topics(account, org) if row.get("topic_id") else {}
+    topic = row.get("topic_id")
     ticket = {
         **tickets.row_fields(row, names),
         **{name: sealed.get(name) or None for name in ("description", "github_org", "github_repo")},
+        **tickets.custom_view(account, org, wg, task, str(topic) if topic else None),
     }
     return {
         "task": {**{key: row.get(key) for key in keys}, **agent_fields(agents, row), **ticket},
@@ -537,17 +542,22 @@ def _rows(account: Account, wg: str, query: dict[str, Any], extra: str = "") -> 
     return rows, answer.get("next_before")
 
 
+Refine = Callable[[list[dict[str, Any]]], list[dict[str, Any]]]
+
+
 def _scanned_rows(
-    account: Account, wg: str, keep: Callable[[dict[str, Any]], bool], extra: str
+    account: Account, wg: str, keep: Callable[[dict[str, Any]], bool], extra: str, refine: Refine | None = None
 ) -> tuple[list[Any], bool]:
-    """The newest tasks `keep` accepts, paged here (at most `LIST_LIMIT` tasks from at most `OPEN_PAGES` pages). The
-    flag is true when tasks were cut off or pages were left unread."""
+    """The newest tasks `keep` (one row) and `refine` (the kept rows of one page) accept, paged here (at most
+    `LIST_LIMIT` tasks from at most `OPEN_PAGES` pages). The flag is true when tasks were cut off or pages were left
+    unread."""
     found: list[Any] = []
     query: dict[str, Any] = {}
     before: Any = None
     for _page in range(OPEN_PAGES):
         rows, before = _rows(account, wg, query, extra)
-        found += [row for row in rows if isinstance(row, dict) and keep(row)]
+        kept = [row for row in rows if isinstance(row, dict) and keep(row)]
+        found += kept if refine is None else refine(kept)
         if len(found) >= LIST_LIMIT or not isinstance(before, str):
             break
         query = {"before": before}
@@ -573,24 +583,30 @@ class ListQuery:
         return self
 
 
-def _listed(account: Account, org: str, wg: str, query: ListQuery) -> tuple[list[dict[str, Any]], bool]:
+def _listed(account: Account, org: str, wg: str, query: ListQuery) -> tuple[list[dict[str, Any]], bool, dict[str, Any]]:
     """The task rows of one workgroup for `query` (at most `LIST_LIMIT`, in its order) with their titles, main agents
-    and ticket fields, and whether rows were cut off or pages left unread."""
+    and ticket fields, whether rows were cut off or pages left unread, and what "not unique" could check."""
     wanted = query.filters or tickets.Filters()
     extra = tickets.list_query(account, org, query.filters) + f"&order={query.order}"
     meta = tickets.ticket_meta(account, org, wg) if wanted.sealed() else None
+    custom = tickets.row_filter(account, org, query.filters, strict=True)
+    values = customfields.Values(account, org, wg, bulk=True) if custom is not None else None
     named = read_names(account, org, wg)
-    needle = query.search.strip().casefold()
+    # the one rule of a title search (ADR-455 section 2, as `task overview` and the web): NFKC, lower case, trimmed
+    needle = search_text(query.search)
 
     def keep(row: dict[str, Any]) -> bool:
         task = str(row.get("task_id"))
         is_open = query.state != "open" or row.get("state") != "closed"
         sealed = meta is None or wanted.matches(meta.get(task, {}))
-        return is_open and sealed and needle in named.titles.get(task, "").casefold()
+        return is_open and sealed and needle in search_text(named.titles.get(task, ""))
 
-    if query.state == "open" or meta is not None or needle:
+    def refine(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return cast(tickets.RowFilter, custom).keep(account, org, rows, cast(customfields.Values, values))
+
+    if query.state == "open" or meta is not None or custom is not None or needle:
         scan = extra + ("&state=closed" if query.state == "closed" else "")
-        rows, truncated = _scanned_rows(account, wg, keep, scan)
+        rows, truncated = _scanned_rows(account, wg, keep, scan, None if custom is None else refine)
     else:
         rows, before = _rows(account, wg, {"state": query.state} if query.state else {}, extra)
         truncated = isinstance(before, str)
@@ -610,17 +626,20 @@ def _listed(account: Account, org: str, wg: str, query: ListQuery) -> tuple[list
         for row in rows
         if isinstance(row, dict)
     ]
-    return tasks, truncated
+    # "not unique" answers how far it could check (`RowFilter.checked`), never a failure
+    checked = custom.checked() if custom is not None and wanted.not_unique else {}
+    return tasks, truncated, checked
 
 
 def task_list(account: Account, wg: str, query: ListQuery | None = None) -> dict[str, Any]:
     """The tasks of a workgroup with their verified titles, their main agents (`<name> #<number>`, ADR-095) and their
     ticket fields (ADR-107), filtered by the query (status, urgency, person and topic at the hub, GitHub organisation,
-    repository and the title search here on the opened events), in its order."""
+    repository and the title search here on the opened events), in its order; with "not unique" also `complete` and
+    `unchecked` (`tickets.RowFilter`)."""
     wanted = (query or ListQuery()).checked()
     org = find_org(account, _id(wg))
-    tasks, truncated = _listed(account, org, wg, wanted)
-    return {"org_id": org, "wg_id": wg, "tasks": tasks, "truncated": truncated}
+    tasks, truncated, checked = _listed(account, org, wg, wanted)
+    return {"org_id": org, "wg_id": wg, "tasks": tasks, "truncated": truncated, **checked}
 
 
 def task_follow(account: Account, task: str, after: int, wait: int) -> dict[str, Any]:
@@ -711,6 +730,12 @@ def task_wait(account: Account, task: str, timeout: int) -> dict[str, Any]:
     position for a later `task follow`. The answer is the text of the newest `session.output` (at most `ANSWER_MAX`
     characters), read from the end of the chat (`task_outputs`). `timed_out` is true when the time ran out while the
     task still worked.
+
+    A task that waits (`idle`, `waiting`) while a prompt is still in its queue (`task_queue`: routed to a live main
+    session and not delivered yet, also one whose withdrawal may still end too late) has not settled: its newest answer
+    belongs to an earlier prompt. The wait goes on; when the time runs out first, `prompt_pending` is true, so the
+    caller never takes the earlier answer for the answer to its prompt. A failed task keeps its undelivered prompts for
+    "Retry" (not in the queue): its state says so.
     """
     if not 0 <= timeout <= WAIT_MAX_S:
         raise PlatformError("invalid_argument")
@@ -727,7 +752,14 @@ def task_wait(account: Account, task: str, timeout: int) -> dict[str, Any]:
         for items in scope_pages(account, wg, query, after):
             after = max(after, _pulls(account, place, ring, items, pulls))
         row = _task_row(account, task)
-        settled = row.get("state") in SETTLED
+        pending = False
+        if row.get("state") in WAITING_FOR_ANSWER:
+            waiting = bool(task_queue(account, task)["prompts"])
+            # the row again after the queue: a prompt delivered between the two reads has left the queue and made the
+            # task `working` in the same hub transaction, so an empty queue and a waiting row mean the turn has ended
+            row = _task_row(account, task)
+            pending = waiting and row.get("state") in WAITING_FOR_ANSWER
+        settled = row.get("state") in SETTLED and not pending
         remaining = deadline - time.monotonic()
         if settled or remaining <= 0:
             break
@@ -742,6 +774,7 @@ def task_wait(account: Account, task: str, timeout: int) -> dict[str, Any]:
         "answer": None if answer is None else answer[:ANSWER_MAX],
         "pull_requests": pulls,
         "timed_out": not settled,
+        "prompt_pending": pending,
         "next_after": after,
     }
 

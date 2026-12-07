@@ -20,8 +20,9 @@ What the code does today:
 
 1. **New placements follow the room.** The scheduler (`agent_hub/scheduler/core.py`, ADR-471 rule E-50) orders the
    devices by the capacity warning `Capacity.low` (CPU load over the admission's bound, or less than 10 % of the RAM
-   above the reserve free, where `memory_free_mib` already subtracts the RAM of the work VMs waiting in the queue,
-   `agent_runner/vm/capacity.py`) and then by the free RAM. Open pull request #626 (ADR-626) replaces that order with
+   above the reserve free once the work VMs waiting in the queue have their RAM - `Capacity.host_free_mib`,
+   `memory_free_mib` less `memory_queued_mib` since CAPACITY-STATE, `agent_runner/vm/capacity.py`) and then by that
+   free RAM. Open pull request #626 (ADR-626) replaces that order with
    the CPU load relative to the bound plus a headroom step and counts the starts in flight. Either way a *new* task
    does not go to the busy device while another one has room.
 2. **Everything else of a task stays where its main session is.**
@@ -85,7 +86,8 @@ Both are derived from the current inputs of the hub only (no history; every hub 
 - A device **has room for a task** when it is one of the candidates `failover.sweep.target`
   (`agent_hub/failover/sweep.py:203`) judges for the task's main session (the scheduler's candidates with pin, keys
   and credit; each candidate is tested, not only the best one) **and** it is at least one headroom step of #626 below
-  its bound (until #626 is merged: `Capacity.low` is not set) **and** its `memory_free_mib` covers the task's work VMs
+  its bound (until #626 is merged: `Capacity.low` is not set) **and** its free RAM after its queue
+  (`Capacity.host_free_mib`: `memory_free_mib` less `memory_queued_mib`, CAPACITY-STATE) covers the task's work VMs
   at their sizes (the newest `mem_limit_bytes`
   samples of the task's work VMs) plus everything already booked on it.
 - **Booked** on a device is, across all workgroups, every open `release_requested` mark whose target it is (section

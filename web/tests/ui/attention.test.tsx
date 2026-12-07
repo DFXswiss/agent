@@ -506,7 +506,7 @@ describe('situation view', () => {
       t.client.on(`POST /v1/tasks/${task}/prompts`, () => ({ scope_seq: 9, session_id: 's9' }));
     mount(t, `/o/${t.org}?show=decision`);
     await waitFor(() => expect(screen.getAllByTestId('attention.item')).toHaveLength(3));
-    expect(within(entry('c')).getByTestId('attention.connect')).toHaveAttribute('href', '/settings');
+    expect(within(entry('c')).getByTestId('attention.connect')).toHaveAttribute('href', '/settings/connections');
     expect(within(entry('d')).getByTestId('attention.assign')).toHaveAttribute('href', `/o/${t.org}/devices`);
     expect(within(entry(E)).getByTestId('attention.credit')).toHaveTextContent('Credit has been requested from DFX');
     fireEvent.click(within(entry(E)).getByTestId('attention.continue'));
@@ -514,7 +514,7 @@ describe('situation view', () => {
     expect(await sent(t, E)).toEqual(['Continue.']);
     fireEvent.click(screen.getByTestId('overview.count.stuck'));
     await waitFor(() => expect(screen.getAllByTestId('attention.item')).toHaveLength(2));
-    expect(within(entry('m')).getByTestId('attention.model')).toHaveAttribute('href', '/settings');
+    expect(within(entry('m')).getByTestId('attention.model')).toHaveAttribute('href', '/subscriptions/access');
     fireEvent.click(within(entry(F)).getByTestId('attention.retry'));
     await waitFor(() => expect(within(entry(F)).getByTestId('attention.sent')).toBeInTheDocument());
     expect(await sent(t, F)).toEqual(['Build it']);
@@ -1159,16 +1159,19 @@ describe('badge and notifications', () => {
       org_id: t.org,
       wg_id: t.wg,
       task_id: 'q',
-      ref: 'needs_decision:question:2',
+      ref: null,
+      detail: { category: 'needs_decision', reason: 'question', occasion: 2 },
+      target: { kind: 'org', org: t.org },
       created_at: at(0),
       read_at: null,
     };
+    const blocked = { category: 'blocked', reason: 'no_capacity', occasion: 'wg' };
     render(
       wrap(
         t,
         <MemoryRouter>
           <NotificationText row={row} />
-          <NotificationText row={{ ...row, ref: 'blocked:no_capacity:wg' }} />
+          <NotificationText row={{ ...row, detail: blocked }} />
         </MemoryRouter>,
       ),
     );
@@ -1187,7 +1190,9 @@ describe('badge and notifications', () => {
       org_id: t.org,
       wg_id: t.wg,
       task_id: 'q',
-      ref: `subscription:platform:${until}`,
+      ref: null,
+      detail: { from: 'subscription', to: 'platform', until },
+      target: { kind: 'task', org: t.org, task: 'q' },
       created_at: at(0),
       read_at: null,
     };
@@ -1196,9 +1201,9 @@ describe('badge and notifications', () => {
         t,
         <MemoryRouter>
           <NotificationText row={row} />
-          <NotificationText row={{ ...row, ref: 'platform:api_key:' }} />
-          <NotificationText row={{ ...row, ref: 'operator:platform:' }} />
-          <NotificationText row={{ ...row, ref: 'broken' }} />
+          <NotificationText row={{ ...row, detail: { from: 'platform', to: 'api_key', until: null } }} />
+          <NotificationText row={{ ...row, detail: { from: 'operator', to: 'platform', until: null } }} />
+          <NotificationText row={{ ...row, detail: null }} />
         </MemoryRouter>,
       ),
     );

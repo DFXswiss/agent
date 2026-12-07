@@ -1,5 +1,5 @@
 // Subscriptions logged in side by side (KOR-73, ADR-100) against the real hub and the device double, which announces
-// `subscriptions.parallel`: on the page "My subscriptions" the owner adds two subscriptions at once – one with its own
+// `subscriptions.parallel`: on the page "Manage subscriptions" (ADR-642) the owner adds two subscriptions at once – one with its own
 // mailbox and the data of a new account (automatic), one with link and code – for the organization; each is written
 // first (no token, the use mirrored at the hub) and logged in by its own request with its own slot. The progress of each
 // shows in its row; the automatic one meets a check for humans: the picture shows, the owner's click reaches the device
@@ -26,9 +26,10 @@ test('two subscriptions log in side by side with progress, a check for humans an
   baseURL,
 }) => {
   const user = await freshUser(page, baseURL!);
-  await page.goto('/subscriptions');
+  // the forms to add subscriptions are on the page "Manage subscriptions" (ADR-642)
+  await page.goto('/subscriptions/manage');
   await page.getByTestId('login.submit').click();
-  await page.getByTestId('subscriptions.add-several').click();
+  await page.getByTestId('submanage.add-several').click();
   await page.getByTestId('subbatch.entry.0.name').fill('Seat one');
   await page.getByTestId('subbatch.entry.0.email').fill('seat-1@example.com');
   await page.getByTestId('subbatch.entry.0.mailbox.host').fill('imap.example.com');
@@ -118,7 +119,8 @@ test('two subscriptions log in side by side with progress, a check for humans an
   await expect(manualRow.getByTestId('subbatch.done')).toBeVisible();
   expect(await page.content()).not.toContain(PASSWORD);
   await page.getByTestId('subbatch.close').click();
-  // both are listed once, each in its category: the categories count them
+  // both are listed once on the overview, each in its category: the categories count them
+  await page.getByTestId('shell.subnav.subscriptions').click();
   await expect
     .poll(async () =>
       (await page.getByTestId('subscriptions.section.total').allTextContents()).reduce(
@@ -134,9 +136,9 @@ test('one subscription with its own mailbox and a new account is written first a
   baseURL,
 }) => {
   const user = await freshUser(page, baseURL!);
-  await page.goto('/subscriptions');
+  await page.goto('/subscriptions/manage');
   await page.getByTestId('login.submit').click();
-  await page.getByTestId('subscriptions.add').click();
+  await page.getByTestId('submanage.add').click();
   await page.getByTestId('subadd.name').fill('Seat three');
   await page.getByTestId('subadd.note').fill('for the reviews');
   await page.getByTestId('subadd.email').fill('seat-3@example.com');
@@ -168,7 +170,8 @@ test('one subscription with its own mailbox and a new account is written first a
   await answer(user.device, [{ body: { step: 'done', email: 'seat-3@example.com' }, final: true }], {
     request_id: started.request_id,
   });
-  // its use names an organization: it is in DFX Workspace, listed once
+  // its use names an organization: it is in DFX Workspace of the overview, listed once
+  await page.getByTestId('shell.subnav.subscriptions').click();
   await expect(page.getByTestId('subscriptions.section')).toHaveAttribute('data-category', 'workspace');
   await page.getByTestId('subscriptions.section.toggle').click();
   await expect(page.getByTestId('subscriptions.account')).toHaveCount(1);

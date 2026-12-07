@@ -1,7 +1,7 @@
 // E2E-46 (KOR-31, ADR-058, 12-billing.md): usage billing with prepaid credit over the whole chain. A private org on the
 // platform device gets a start credit and a price list; its first task is charged for tokens through the platform key
-// (`access: platform`) and for the VM runtime of the platform device, visible in the header, the settings section and
-// the task tab "Costs". A new price list version applies only to later charges. With the credit used up the idle
+// (`access: platform`) and for the VM runtime of the platform device, visible in the header, the page "Credit and
+// usage" (`/o/:org/billing`, ADR-642) and the task tab "Costs". A new price list version applies only to later charges. With the credit used up the idle
 // session is suspended with `credit_exhausted` and a new task waits with that reason; after a credit it starts and is
 // answered. T1 only (one device for hub, runner and VMs).
 import { readFileSync } from 'node:fs';

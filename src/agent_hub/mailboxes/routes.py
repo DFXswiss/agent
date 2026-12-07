@@ -36,7 +36,7 @@ from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.mailboxes import store
-from agent_hub.notifications.rules import Notification, publish_rows
+from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.orgs.routes import parse_id, user_id
 
 router = HubRouter()
@@ -78,9 +78,9 @@ def _path(text: str, *, write: bool = False) -> UUID:
     return found
 
 
-def _after(change: records.Change, owner: UUID, account: list[Notification]) -> None:
+async def _after(context: HubContext, change: records.Change, owner: UUID, account: list[Notification]) -> None:
     notices.hint_devices(change.devices, owner)
-    publish_rows(account)
+    await publish_rows_async(context, account)
 
 
 @router.get("/v1/me/mailboxes", auth="browser", right="user", read_resource="me.mailboxes")
@@ -116,7 +116,7 @@ async def put_mailbox(context: Context, principal: CurrentPrincipal, id: str, bo
         return change, account_change(connection, user, "credential_changed", now, target=KIND)
 
     change, account = await _in_transaction(context, work)
-    _after(change, user, account)
+    await _after(context, change, user, account)
     return {"version": change.version}
 
 
@@ -133,7 +133,7 @@ async def delete_mailbox(context: Context, principal: CurrentPrincipal, id: str)
         return change, account_change(connection, user, "credential_changed", now, target=KIND)
 
     change, account = await _in_transaction(context, work)
-    _after(change, user, account)
+    await _after(context, change, user, account)
     return {}
 
 

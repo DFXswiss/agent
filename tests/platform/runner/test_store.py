@@ -7,11 +7,17 @@ test server; the lifecycle test runs a real `initdb`/`pg_ctl` cluster under a te
 from __future__ import annotations
 
 import asyncio
+import fcntl
 import hashlib
+import os
+import re
 import shutil
+import socket
+import stat
 import sys
 import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import psycopg
@@ -24,21 +30,33 @@ from agent_cli.pg import PgError
 from agent_runner.errors import RunnerError
 from agent_runner.host import Host
 from agent_runner.identity import Device, generate_keys, load_identity, write_device, write_keys
+from agent_runner.store import cluster as cluster_module
 from agent_runner.store import migrate as migrate_module
 from agent_runner.store.cluster import (
+    AUTH_METHOD,
     DARWIN_WAL_SYNC_METHOD,
     DATABASE,
     FILES_PER_BACKEND,
+    HBA,
+    HBA_FILE,
+    PASSFILE,
+    ROLE,
     ClusterTools,
+    admits_without_password,
     device_tools,
     durable_wal_sync_method,
     ensure_connections,
+    ensure_device_cluster,
     ensure_durable,
     ensure_files,
+    reload_config,
+    require_password,
     restart_inherited,
     start_store,
     stop_store,
+    store_auth,
     store_exists,
+    store_password,
 )
 from agent_runner.store.migrate import (
     ADVISORY_LOCK,
@@ -1130,3 +1148,286 @@ def test_a_value_that_does_not_hold_is_store_not_durable(tmp_path: Path) -> None
         assert caught.value.code == "store_not_durable"
     finally:
         pg.stop_cluster(pg_dir)
+
+
+# --- authentication ---------------------------------------------------------------------------------------------
+
+
+def _logs_in(pg_dir: Path, user: str = ROLE, password: str | None = None) -> bool:
+    """Whether a login over 127.0.0.1 succeeds without the store's password file (with `password` when given)."""
+    extra = {} if password is None else {"password": password}
+    dsn = psycopg.conninfo.make_conninfo(
+        host="127.0.0.1",
+        port=(pg_dir / "port").read_text(encoding="utf-8"),
+        user=user,
+        dbname="postgres",
+        connect_timeout=5,
+        passfile=str(pg_dir / "absent"),
+        **extra,
+    )
+    try:
+        with psycopg.connect(dsn):
+            return True
+    except psycopg.OperationalError:
+        return False
+
+
+def _mode(path: Path) -> int:
+    return stat.S_IMODE(path.stat().st_mode)
+
+
+def test_a_new_store_accepts_only_its_role_with_the_password(tmp_path: Path) -> None:
+    """The device's own cluster is created with the password: no login over 127.0.0.1 without it or with another one,
+    none of another role (even with that role's own password); the DSN names the password file, never the password,
+    and no copy of the password stays beside it. A start of the existing cluster first gives a password file others may
+    read 0600 again."""
+    pg_dir = tmp_path / "pg"
+    try:
+        dsn = start_store(pg_dir)
+        info = psycopg.conninfo.conninfo_to_dict(dsn)
+        assert (info["passfile"], info["user"], info["dbname"]) == (str(pg_dir / PASSFILE), ROLE, DATABASE)
+        assert info["password"] == ""
+        assert (_mode(pg_dir), _mode(pg_dir / PASSFILE)) == (0o700, 0o600)
+        assert (pg_dir / "data" / HBA_FILE).read_text(encoding="utf-8") == HBA
+        assert store_auth(pg_dir, dsn) == AUTH_METHOD
+        hidden = [entry.name for entry in (*pg_dir.iterdir(), *(pg_dir / "data").iterdir()) if entry.name[0] == "."]
+        assert hidden == []
+        with psycopg.connect(dsn, autocommit=True) as conn:
+            row = conn.execute(
+                "SELECT rolpassword LIKE 'SCRAM-SHA-256$%%' FROM pg_authid WHERE rolname = %s", (ROLE,)
+            ).fetchone()
+            conn.execute("CREATE ROLE other LOGIN PASSWORD 'other-password'")
+        assert row == (True,)
+        assert _logs_in(pg_dir) is False
+        assert _logs_in(pg_dir, ROLE, "wrong") is False
+        assert _logs_in(pg_dir, "other", "other-password") is False
+        assert _logs_in(pg_dir, ROLE, store_password(pg_dir)) is True
+        stop_store(pg_dir)
+        assert start_store(pg_dir) == dsn
+        assert _logs_in(pg_dir) is False
+        # a password file others may read (libpq would ignore it) is 0600 again before the start's first login
+        stop_store(pg_dir)
+        (pg_dir / PASSFILE).chmod(0o644)
+        assert start_store(pg_dir) == dsn
+        assert (_mode(pg_dir / PASSFILE), store_auth(pg_dir, dsn)) == (0o600, AUTH_METHOD)
+        # a lost password file is never replaced by a new password the role does not know
+        (pg_dir / PASSFILE).unlink()
+        with pytest.raises(PgError, match="password"):  # the server asks for the password the start no longer has
+            ensure_device_cluster(pg_dir)
+        with pytest.raises(PgError, match="missing"):
+            store_password(pg_dir, create=False)
+        with pytest.raises(RunnerError) as caught:
+            start_store(pg_dir)
+        assert caught.value.code == "store_unavailable"
+        assert not (pg_dir / PASSFILE).exists()
+        assert _logs_in(pg_dir) is False
+    finally:
+        stop_store(pg_dir)
+
+
+def test_a_store_of_an_older_runner_needs_the_password_after_its_next_start(tmp_path: Path) -> None:
+    """A cluster of an older runner (`agent_cli.pg` with `--auth=trust`: any login over 127.0.0.1) keeps its data and
+    accepts only the role with its password after its next start - while it runs (a reload: an open connection stays),
+    again after a start that ended between the password and the rule or found a rule file that is not text, and after
+    a stop."""
+    pg_dir = tmp_path / "pg"
+    try:
+        admin = pg.ensure_cluster(pg_dir)
+        with psycopg.connect(pg.create_database(admin, DATABASE), autocommit=True) as conn:
+            conn.execute("CREATE TABLE kept (value text)")
+            conn.execute("INSERT INTO kept VALUES ('row')")
+        assert (_logs_in(pg_dir), store_auth(pg_dir, admin)) == (True, "none")
+        with psycopg.connect(admin) as open_before:
+            dsn = start_store(pg_dir)
+            assert open_before.execute("SELECT 1").fetchone() == (1,)  # reloaded, not restarted
+        assert (_logs_in(pg_dir), store_auth(pg_dir, dsn)) == (False, AUTH_METHOD)
+        with psycopg.connect(dsn) as conn:
+            assert conn.execute("SELECT value FROM kept").fetchall() == [("row",)]
+        (pg_dir / "data" / HBA_FILE).write_text("host all all 127.0.0.1/32 trust\n", encoding="utf-8")
+        reload_config(dsn)
+        assert (_logs_in(pg_dir), store_auth(pg_dir, dsn)) == (True, "none")
+        assert start_store(pg_dir) == dsn
+        assert (_logs_in(pg_dir), store_auth(pg_dir, dsn)) == (False, AUTH_METHOD)
+        # a rule file that is not text (here a comment) is not the rule either
+        (pg_dir / "data" / HBA_FILE).write_bytes(b"# \xff\nhost all all 127.0.0.1/32 trust\n")
+        assert start_store(pg_dir) == dsn
+        assert (pg_dir / "data" / HBA_FILE).read_text(encoding="utf-8") == HBA
+        assert (_logs_in(pg_dir), store_auth(pg_dir, dsn)) == (False, AUTH_METHOD)
+        stop_store(pg_dir)
+        assert start_store(pg_dir) == dsn
+        assert _logs_in(pg_dir) is False
+    finally:
+        stop_store(pg_dir)
+
+
+def test_a_rule_the_server_does_not_load_fails_the_start_and_the_next_start_loads_it(tmp_path: Path) -> None:
+    """When the server does not load the new rule (here: a reload that does nothing), the start fails instead of going
+    on while the old rule still admits every login; the file already holds the new rule, so the next start decides by
+    what the server admits and loads it (`doctor` then reports the store as it really is)."""
+    pg_dir = tmp_path / "pg"
+    admin = pg.ensure_cluster(pg_dir)
+    try:
+        with pytest.raises(PgError, match="did not load"):
+            require_password(pg_dir, admin, store_password(pg_dir), reload=lambda _dsn: None, wait_s=0.2)
+        # the rule file is the new one, the server still admits: `doctor` reports what the server admits
+        assert (pg_dir / "data" / HBA_FILE).read_text(encoding="utf-8") == HBA
+        assert (_logs_in(pg_dir), store_auth(pg_dir, admin)) == (True, "none")
+        start_store(pg_dir)
+        assert _logs_in(pg_dir) is False
+    finally:
+        pg.stop_cluster(pg_dir)
+
+
+def test_a_failure_that_is_not_the_password_question_decides_nothing(tmp_path: Path) -> None:
+    """Only the server's question for a password counts as refused: a server that does not answer (or has no free
+    connection, or is starting) fails the check, and with it the start, instead of passing for a refusal."""
+    pg_dir = tmp_path / "pg"
+    pg_dir.mkdir(mode=0o700)
+    with socket.socket() as unused:
+        unused.bind(("127.0.0.1", 0))
+        port = unused.getsockname()[1]
+    nowhere = f"host=127.0.0.1 port={port} user={ROLE} dbname=postgres"
+    with pytest.raises(PgError):
+        admits_without_password(pg_dir, nowhere)
+    assert store_auth(pg_dir, nowhere) == "unknown"
+    (pg_dir / "data").mkdir()
+    (pg_dir / "data" / HBA_FILE).write_text(HBA, encoding="utf-8")
+    with pytest.raises(PgError):
+        require_password(pg_dir, nowhere, "0" * 64)
+
+
+def test_a_password_in_the_environment_changes_no_login_to_the_store(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The store's logins use its password file whatever `PGPASSWORD` holds: another value does not keep the store
+    from starting, and the store's own value does not turn the question for a login without the password into a
+    login."""
+    pg_dir = tmp_path / "pg"
+    monkeypatch.setenv("PGPASSWORD", "another-password")
+    try:
+        dsn = start_store(pg_dir)
+        stop_store(pg_dir)
+        assert start_store(pg_dir) == dsn
+        monkeypatch.setenv("PGPASSWORD", store_password(pg_dir, create=False))
+        assert admits_without_password(pg_dir, dsn) is False
+        assert store_auth(pg_dir, dsn) == AUTH_METHOD
+        assert start_store(pg_dir) == dsn
+    finally:
+        stop_store(pg_dir)
+
+
+def test_a_start_waits_for_the_server_before_asking_it_about_the_password(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A server that another process is still starting answers no login yet: the start waits until it answers
+    (`agent_cli.pg.wait_ready`) before it asks whether the server admits the role without a password."""
+    pg_dir = tmp_path / "pg"
+    calls: list[str] = []
+    wait_ready = pg.wait_ready
+    probe = cluster_module.admits_without_password
+
+    def ready(dsn: str, timeout: float = 10.0) -> None:
+        calls.append("ready")
+        wait_ready(dsn, timeout)
+
+    def asked(where: Path, dsn: str) -> bool:
+        calls.append("asked")
+        return probe(where, dsn)
+
+    monkeypatch.setattr(pg, "wait_ready", ready)
+    monkeypatch.setattr(cluster_module, "admits_without_password", asked)
+    try:
+        ensure_device_cluster(pg_dir)
+        assert calls[:2] == ["ready", "asked"]
+    finally:
+        stop_store(pg_dir)
+
+
+def test_the_password_file_is_on_the_drive_before_it_is_used(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`store_password` hands out the password only after the file and its directory entry are written through:
+    `fsync` of the directory and of the file, the file through the drive's cache (`F_FULLFSYNC`) where the system
+    has it."""
+    pg_dir = tmp_path / "pg"
+    pg_dir.mkdir(mode=0o700)
+    synced: list[int] = []
+    full: list[tuple[int, int]] = []
+    real_fsync = os.fsync
+
+    def fsync(descriptor: int) -> None:
+        synced.append(os.fstat(descriptor).st_ino)
+        real_fsync(descriptor)
+
+    def fcntl_call(descriptor: int, operation: int, *_rest: object) -> int:
+        full.append((os.fstat(descriptor).st_ino, operation))
+        return 0
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    password = store_password(pg_dir)
+    passfile = pg_dir / PASSFILE
+    assert pg_dir.stat().st_ino in synced
+    synced.clear()
+    monkeypatch.setattr(fcntl, "F_FULLFSYNC", 51, raising=False)
+    monkeypatch.setattr(fcntl, "fcntl", fcntl_call)
+    assert store_password(pg_dir) == password
+    assert synced == [pg_dir.stat().st_ino]
+    assert full == [(passfile.stat().st_ino, 51)]
+    monkeypatch.delattr(fcntl, "F_FULLFSYNC")
+    synced.clear()
+    assert store_password(pg_dir) == password
+    assert synced == [pg_dir.stat().st_ino, passfile.stat().st_ino]
+
+
+def test_the_password_file(tmp_path: Path) -> None:
+    """Written once (0600, random, libpq's format; concurrent first starts read the same one) and read by every start;
+    a file others may read gets 0600 again (libpq would ignore it); a malformed file or a symbolic link is refused and
+    the start creates no cluster."""
+    pg_dir = tmp_path / "pg"
+    pg_dir.mkdir(mode=0o700)
+    with ThreadPoolExecutor(max_workers=8) as workers:
+        found = set(workers.map(lambda _n: store_password(pg_dir), range(8)))
+    assert len(found) == 1
+    password = found.pop()
+    path = pg_dir / PASSFILE
+    assert re.fullmatch("[0-9a-f]{64}", password)
+    assert path.read_text(encoding="utf-8") == f"*:*:*:{ROLE}:{password}\n"
+    assert [entry.name for entry in pg_dir.iterdir()] == [PASSFILE]
+    path.chmod(0o644)
+    assert store_password(pg_dir) == password
+    assert _mode(path) == 0o600
+    path.write_bytes(b"*:*:*:agent:\xff\n")  # not text
+    with pytest.raises(PgError, match="malformed"):
+        store_password(pg_dir)
+    path.write_text(f"*:*:*:{ROLE}:short\n", encoding="utf-8")
+    with pytest.raises(PgError, match="malformed"):
+        store_password(pg_dir)
+    with pytest.raises(RunnerError) as caught:
+        start_store(pg_dir)
+    assert caught.value.code == "store_unavailable"
+    path.unlink()
+    target = tmp_path / "elsewhere"
+    target.write_text(f"*:*:*:{ROLE}:{'0' * 64}\n", encoding="utf-8")
+    path.symlink_to(target)
+    with pytest.raises(OSError, match="symbolic links"):  # O_NOFOLLOW: ELOOP
+        store_password(pg_dir)
+    with pytest.raises(RunnerError) as caught:
+        start_store(pg_dir)
+    assert caught.value.code == "store_unavailable"
+    assert not (pg_dir / "data").exists()
+
+
+def test_a_failing_initdb_leaves_no_cluster_and_no_copy_of_the_password(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    initdb = tools / "initdb"
+    initdb.write_text("#!/bin/sh\necho 'initdb: cannot create the cluster' >&2\nexit 1\n", encoding="utf-8")
+    initdb.chmod(0o755)
+    monkeypatch.setenv("AGENT_PG_BIN", str(tools))
+    pg_dir = tmp_path / "pg"
+    with pytest.raises(PgError, match="initdb: cannot create the cluster"):
+        ensure_device_cluster(pg_dir)
+    assert [entry.name for entry in pg_dir.iterdir()] == [PASSFILE]
+    with pytest.raises(RunnerError) as caught:
+        start_store(pg_dir)
+    assert caught.value.code == "store_unavailable"

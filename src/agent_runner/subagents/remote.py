@@ -42,7 +42,8 @@ child's parent as its session and the operation as its `ref`, and its type is `s
 starting the child) or `subagent.instruct` for exactly that child.
 
 - `place` starts a listed child that is still `requested` with its request, as `start_child` does for a local child
-  (`controller.Subagents.specs`, so its amender takes it), and answers step `accepted` once the start ran.
+  (`controller.Subagents.specs`, so its amender takes it, kept until its agent started: `forget_started`), and answers
+  step `accepted` once the start ran.
 - `_deliver` gives the child the further instructions one per turn, under the child's lock, with the sender line of
   the parent (`turns.Turns.hand_over_waiting`), and answers step `accepted` for each, or step `refused` with the code
   of a hand-over that failed for good (a retryable failure is tried again at the next reconcile), or with
@@ -814,7 +815,7 @@ class Remote:
                 self.c.service.schedule_start(desired)
                 await asyncio.shield(self.c.service.tasks[item.session_id])
         finally:
-            self.c.specs.pop(item.session_id, None)
+            await self.c.forget_started(item.session_id)
         async with store_session(self.env.db) as conn:
             started = await records.get(conn, item.session_id)
         if started is None:

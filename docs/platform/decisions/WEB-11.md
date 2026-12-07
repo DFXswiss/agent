@@ -51,14 +51,16 @@ Whiteboards on three levels, history, notification center (06-web.md sections 1,
 11. **Unread count.** The bell starts from `unread_notifications` of `GET /v1/me`; a live row that is new and unread adds
     one, marking read subtracts, "Mark all read" sets 0. The adjusted count remembers the profile count it started from
     and wins while the profile reports the same number (a profile copy, e.g. after saving the language), a different
-    number from the hub replaces it.
+    number from the hub replaces it. Replaced on 2026-12-04 (rule E-58): the hub counts; the bell shows the `unread` of
+    the newest `notification` frame or read answer instead of adding and subtracting (06-web.md §6.2).
 12. **Live notifications of other orgs.** The hub sends a `notification` frame only on streams of its org; rows of other
     orgs appear in the center (list) and in the badge after the next `GET /v1/me`, not as toasts.
 13. **Texts.** Built client-side from the kind and names decrypted from verified events (`org.profile`, `wg.profile`,
     `member.profile`, `device.profile`, the task's `task.meta`); the names are pulled once per org/task (profiles
     shared with the task screens). Names not read yet are shown as "…" (subject: "Someone"), never as IDs. A whiteboard
     notification's level follows from the row (task → task, workgroup → workgroup, else org). Targets: the board, the
-    task, the org's members (invitation accepted, rotation required).
+    task, the org's members (invitation accepted, rotation required). Replaced on 2026-12-04 (rule E-58): level and
+    target are the hub's `target` (03-api.md §4.9, 06-web.md §6.2).
 14. **Clicks.** A click on an unread row or toast marks it read (`POST /v1/notifications/read {ids}`) and navigates; a
     failed mark does not block the navigation. Toasts: at most three, polite live region, 6 s, close button.
 15. **Diff.** Own Myers implementation on lines (`\n`; common prefix/suffix cut first), no dependency; deletions before

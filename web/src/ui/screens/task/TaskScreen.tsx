@@ -53,6 +53,7 @@ import { sessionVm } from '../../../core/tasks/placement';
 import { useDeviceNames } from '../devices/labels';
 import { placementText } from '../../task-tabs/sessions/SessionsTab';
 import '../../../core/i18n/lazy/operations';
+import '../../../core/i18n/lazy/tasks';
 
 /** Where the task's main session runs (nothing before it has a device). */
 function TaskPlacement({ row }: { readonly row: TaskRow }) {
@@ -275,7 +276,8 @@ export function TaskScreen() {
   useEffect(() => {
     void loadChat(app.tasks, task);
   }, [app, task]);
-  if (row !== null) return <TaskView row={row} />;
+  // one view per task: a link to another task starts with nothing of this one (drafts, editors, dialogs, links)
+  if (row !== null) return <TaskView key={row.task_id} row={row} />;
   if (load?.status === 'error') {
     return <LoadError code={load.code!} testId="task.error" retry={() => void loadChat(app.tasks, task)} />;
   }

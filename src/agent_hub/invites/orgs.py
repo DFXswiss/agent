@@ -16,8 +16,10 @@ the path; the log rules refuse a used (`invite_consumed`) or revoked (`invite_re
 
 The package is also deleted when the invitation is used (the `accept` of the orgs area) and when it expires (job
 `invites.expire_packages`, `agent_hub.invites.jobs`). Admins list the org's invitations newest first with the state
-`used` > `revoked` > `expired` > `open` (the precedence of the platform invitations, `agent_hub.platform.invites`):
-at most `MAX_LISTED`, or page by page with `before`/`limit` (ADR-086 section 2, `agent_hub.events.paging`).
+`used` > `revoked` > `expired` > `open` (the precedence of the platform invitations, `agent_hub.platform.invites`)
+and the inviter's `status` with `accepted_by` (`status_of`; the web client and the agent tool show it and compute
+none of their own): at most `MAX_LISTED`, or page by page with `before`/`limit` (ADR-086 section 2,
+`agent_hub.events.paging`).
 Audit: `invite.create`/`invite.revoke` (metadata only) next to the `log.<type>` rows of the log service.
 """
 
@@ -255,14 +257,47 @@ def _opened(connection: Connection, org_id: UUID, invite_ids: list[str]) -> dict
     return {str(target): cast(datetime, at) for target, at in rows}
 
 
+def status_of(
+    *,
+    used_at: datetime | None,
+    used_by: str | None,
+    revoked_at: datetime | None,
+    expires_at: datetime,
+    registered: bool,
+    member: str | None,
+    opened_at: datetime | None,
+    now: datetime,
+) -> tuple[str, str | None]:
+    """Where an org invitation stands for its inviter (KOR-36, ADR-073) and the member who joined with it.
+
+    The status, in this order of precedence: `revoked`; `expired` (also an accepted one once its expiry passed: the
+    inviter's list keeps an accepted invitation only until then); `accepted` (used by an `accept`; `accepted_by` = the
+    principal it admitted); `settled` (the account that registered with it is an active member now, admitted
+    directly, so it is no longer needed; `accepted_by` = that account); `registered` (an account was registered with
+    it, the join is missing); `opened` (its link was looked up); `open`. `member` is the registered account when it is
+    an active member of the org, else None. `accepted_by` is None for every other status."""
+    if revoked_at is not None:
+        return "revoked", None
+    if expires_at <= now:
+        return "expired", None
+    if used_at is not None:
+        return "accepted", used_by
+    if member is not None:
+        return "settled", member
+    if registered:
+        return "registered", None
+    return ("opened" if opened_at is not None else "open"), None
+
+
 def listing(
     connection: Connection, *, org_id: UUID, user: UUID, now: datetime, window: paging.Window
 ) -> dict[str, Any]:
     """The org's invitations, newest first (`created_at DESC, id DESC`): at most `MAX_LISTED` (`truncated: true` when
     cut), or one page of `window` with `next_before` (`agent_hub.events.paging`); with the time of the first lookup
-    (`opened_at`) and the account that registered with the invitation once it is an active member of the org
+    (`opened_at`), the account that registered with the invitation once it is an active member of the org
     (`registered_user`, ADR-073: an invitation of a person admitted directly is settled by the admitting client; no
-    other account is named)."""
+    other account is named) and the inviter's `status` with `accepted_by` (`status_of`, the one computation of it:
+    the web client and the agent tool show it)."""
     rights.require(connection, user, rights.ORG_ADMIN, org_id=org_id)
     clauses = ["org_id = %(org)s"]
     params: dict[str, Any] = {"org": org_id, "limit": window.limit + 1}
@@ -282,35 +317,50 @@ def listing(
         window.limit,
     )
     opened = _opened(connection, org_id, [str(row[0]) for row in rows])
-    invites = [
-        {
-            "invite_id": invite_id,
-            "kind": kind,
-            "state": state_of(used_at, revoked_at, expires_at, now),
-            "log_seq": log_seq,
-            "created_by": str(created_by),
-            "created_at": format_time(created_at),
-            "expires_at": format_time(expires_at),
-            "registered": registered_user is not None,
-            # only an account that is a member now (the settled case): the list names no other account
-            "registered_user": str(registered_user) if member else None,
-            "opened_at": _time(opened.get(invite_id)),
-            "used_at": _time(used_at),
-            "used_by": None if used_by is None else str(used_by),
-            "revoked_at": _time(revoked_at),
-        }
-        for (
-            invite_id,
-            kind,
-            log_seq,
-            created_by,
-            created_at,
-            expires_at,
-            registered_user,
-            used_at,
-            used_by,
-            revoked_at,
-            member,
-        ) in rows
-    ]
+    invites = []
+    for (
+        invite_id,
+        kind,
+        log_seq,
+        created_by,
+        created_at,
+        expires_at,
+        registered_user,
+        used_at,
+        used_by,
+        revoked_at,
+        member,
+    ) in rows:
+        # only an account that is a member now (the settled case): the list names no other account
+        named = str(registered_user) if member else None
+        used = None if used_by is None else str(used_by)
+        status, accepted_by = status_of(
+            used_at=used_at,
+            used_by=used,
+            revoked_at=revoked_at,
+            expires_at=expires_at,
+            registered=registered_user is not None,
+            member=named,
+            opened_at=opened.get(invite_id),
+            now=now,
+        )
+        invites.append(
+            {
+                "invite_id": invite_id,
+                "kind": kind,
+                "state": state_of(used_at, revoked_at, expires_at, now),
+                "status": status,
+                "accepted_by": accepted_by,
+                "log_seq": log_seq,
+                "created_by": str(created_by),
+                "created_at": format_time(created_at),
+                "expires_at": format_time(expires_at),
+                "registered": registered_user is not None,
+                "registered_user": named,
+                "opened_at": _time(opened.get(invite_id)),
+                "used_at": _time(used_at),
+                "used_by": used,
+                "revoked_at": _time(revoked_at),
+            }
+        )
     return {"invites": invites, **window.extra((rows[-1][4], rows[-1][0]) if more else None)}
