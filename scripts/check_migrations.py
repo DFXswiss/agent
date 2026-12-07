@@ -33,7 +33,9 @@ def problems(root: Path) -> tuple[int, list[str]]:
     A declaration without a series does not fit `parse_series`: the check would pass without checking anything. A
     series directory or file that cannot be read (missing rights, a directory named `*.sql`) is the rule `unreadable`
     of its series directory; a path that does not exist or is no directory is `directory <dir> is missing`. The
-    directory is told from an unreadable one with `stat()`, the same on every supported Python version.
+    directory is told from an unreadable one with `stat()`, the same on every supported Python version. A series
+    directory without any migration is `directory <dir> holds no migration`: a declaration that points at a wrong but
+    existing directory would otherwise pass without checking anything.
     """
     try:
         raw = (root / SERIES_PATH).read_bytes()
@@ -57,11 +59,15 @@ def problems(root: Path) -> tuple[int, list[str]]:
             found.append(f"{item.name}: directory {item.dir} is missing")
             continue
         try:
-            load(directory)
+            migrations = load(directory)
         except MigrationFileError as error:
             found.append(f"{item.name}: {error.rule}: {error.name}")
+            continue
         except OSError:
             found.append(f"{item.name}: unreadable: {item.dir}")
+            continue
+        if not migrations:
+            found.append(f"{item.name}: directory {item.dir} holds no migration")
     return len(series), found
 
 
