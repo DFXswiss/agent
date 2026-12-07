@@ -69,8 +69,8 @@ only when every check passed, and `error` "superseded by a newer head" when its 
 open (a superseded head whose checks had ended gets its final aggregate if GitHub had not taken it). That last word of
 a superseded head is posted again every tick until GitHub takes it (`leftovers`), so it does not stay `pending`: at
 most `LEFTOVER_KEEP_S` (1 h) and `LEFTOVER_MAX` (200) of them, and one GitHub refuses for good (`PERMANENT`: the
-commit is gone) is dropped (`ci.leftover_dropped reason=<expired|full|kind>`). Its link is the head's page, as for
-every status of a check.
+commit is gone, or the client refuses its text, ADR-657) is dropped (`ci.leftover_dropped
+reason=<expired|full|kind>`). Its link is the head's page, as for every status of a check.
 
 Every status of a check, the aggregate and the `error` on `agent/ci` start with the digest of the definition they
 belong to (`[<digest>] queued`, `definition.stamped`): the merge gate counts a `success` only under the digest of the
@@ -124,7 +124,7 @@ from agent_runner.ci.area import NOT_READY, Owner
 from agent_runner.ci.attribution import RELEASE_RULE, Attribution, Pulls, Refusal, attribute, release_attribution
 from agent_runner.ci.bounds import LINK_WAIT_S
 from agent_runner.ci.definition import PATH, Check, DefinitionError, parse, stamped, version_of
-from agent_runner.ci.github import GitHubUnavailable, Pull
+from agent_runner.ci.github import VENDOR_NAMES, GitHubUnavailable, Pull
 from agent_runner.ci.link import LinkDown, LinkRefused
 from agent_runner.ci.migrations import MigrationGate
 from agent_runner.ci.repos import CiConfig, Repository
@@ -269,8 +269,9 @@ posting a status to GitHub, which also ends at GitHub's permanent refusal (`PERM
 again."""
 LEFTOVER_MAX = 200
 """At most this many leftovers wait; a new one drops the oldest."""
-PERMANENT = frozenset({"not_found", "unprocessable", "gone"})
-"""Refusals of GitHub that a later post does not change (the commit is gone or the status is refused for good)."""
+PERMANENT = frozenset({"not_found", "unprocessable", "gone", VENDOR_NAMES})
+"""Refusals that a later post does not change (the commit is gone, GitHub refuses the status for good, or the client
+refuses its text, ADR-657)."""
 
 
 @dataclass(frozen=True)

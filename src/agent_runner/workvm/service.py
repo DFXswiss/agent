@@ -43,7 +43,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from agent_runner import admission
+from agent_runner import admission, spawner
 from agent_runner.billing import state as billing_state
 from agent_runner.errors import RunnerError
 from agent_runner.sessions.events import session_event
@@ -254,8 +254,9 @@ class SlowStartAlarm:
 
 
 def run_command(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
+    """`argv` through `agent_runner.spawner` (`posix_spawn`); a failure to run is a failed command."""
     try:
-        return subprocess.run(list(argv), capture_output=True, text=True, timeout=timeout, check=False)
+        return spawner.run(list(argv), capture_output=True, text=True, timeout=timeout, check=False)
     except (OSError, subprocess.TimeoutExpired):
         return subprocess.CompletedProcess(list(argv), 1, "", "")
 

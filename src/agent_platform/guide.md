@@ -331,7 +331,8 @@ agent-platform topic create --org <org_id> --name "Payments"
 agent-platform task overview --status todo --urgency high --order urgency
 agent-platform task overview --overview no-agent   # open tasks: working | waiting (a question) | no-agent
 # the task dashboard: every task you may read in all organizations (or --org / --wg), with the counters per status
-# and urgency (counts); the same filters, --search and --order work for task list --wg|--org
+# and urgency (counts, over several organizations summed by the hub); the same filters, --search and --order work
+# for task list --wg|--org
 ```
 
 **Reaching another person** (a question, an agreement, a hand-over): capture a task for that person; the platform
@@ -1099,6 +1100,7 @@ Where your user is needed (the situation view of the web client's home):
 
 ```sh
 agent-platform status --attention [--org <org_id>]        # counters, decisions with their questions, stuck tasks
+agent-platform status --overview [--org <org_id>]         # the start page's tiles and open_total, all organizations
 agent-platform task list --org <org_id> --state needs-decision [--mine]   # also blocked, working, done
 agent-platform task prompt --task <task_id> --text "Use PostgreSQL."      # answer a question
 agent-platform task prompt --task <task_id> --approve [--text "Go ahead."]  # or --decline
@@ -1109,6 +1111,12 @@ agent-platform task model-consent --task <task_id>                       # quota
 session waits only while no subscription it may use is usable). `needs_decision/quota_choice`: the
 owner's own subscription is used up until `wait_until`; `task model-consent` lets this task continue on DFX access
 (charged) at once, `settings set --fallback on` does so for every task of your user ("always").
+
+`status --overview` and the counts of `task overview` over several organizations are the hub's sums (rule E-58,
+contracts/changes/HOME-TOTALS.md): the numbers of the web client's start page and dashboard, never added up here;
+`task view apply` counts exactly the view's organizations and workgroups. `counts` is null while no single request
+can name them (more than 100 workgroups, or more than 100 organizations left out without a workgroup to name instead),
+as the web client's counters wait then.
 
 Answer or approve only what your user decided; never decide for them.
 

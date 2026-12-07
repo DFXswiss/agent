@@ -17,12 +17,12 @@ from typing import Any
 
 import pytest
 
-from agent_cli import pg
 from agent_runner import registry
 from agent_runner.errors import RunnerError
 from agent_runner.store import tasks
 from agent_runner.store.cluster import (
     ClusterTools,
+    cluster_running,
     device_tools,
     lock_path,
     stop_if_unused,
@@ -210,5 +210,5 @@ def test_the_watch_runs_until_the_daemon_stops_and_tools_without_a_probe_watch_n
     asyncio.run(tasks.run_watch(quiet))  # returns at once
     assert asyncio.run(tasks.check_once(quiet)) == "unwatched"
     assert "store-watch" in [spec.name for spec in registry.tasks()]
-    assert device_tools().running is pg.cluster_running
+    assert device_tools().running is cluster_running  # `pg_ctl status` through posix_spawn (test_spawner_call_sites)
     assert device_tools().own_server is True

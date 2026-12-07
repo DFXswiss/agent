@@ -1,7 +1,8 @@
 // U-WEB-core-attention-tiles: the one overview of all tasks on the start page (`core/attention/tiles.ts`, HOT-53: one
 // tile per situation) – every open task counts in exactly one tile, the sum of the open tiles is every open task,
-// "Finished today" (the tasks closed today, by whoever booked them) is no further share of it, a tile's list holds exactly the tasks the tile counts, and the numbers are summed over
-// every organization. The records cover every category and reason of contracts/enums/attention.json.
+// "Finished today" (the tasks closed today, by whoever booked them) is no further share of it, a tile's list holds exactly the tasks the tile counts, and the split of a tile
+// takes the hub's sums over every organization (HOME-TOTALS). The records cover every category and reason of
+// contracts/enums/attention.json.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -11,15 +12,19 @@ import {
   FIRST_TILE,
   isTile,
   OPEN_TILES,
-  openCount,
   TILE_FIELD,
   TILES,
-  tileCounts,
   tileList,
   tileSplit,
 } from '../../../src/core/attention/tiles';
 import { formatTime } from '../../../src/core/encoding/time';
-import { type AttentionRow, type AttentionSummary, inList, NO_FILTER } from '../../../src/core/store/slices/attention';
+import {
+  type AttentionAcross,
+  type AttentionRow,
+  type AttentionSummary,
+  inList,
+  NO_FILTER,
+} from '../../../src/core/store/slices/attention';
 import { WEB_DIR } from '../../helpers';
 import { at, record } from './rows';
 
@@ -60,6 +65,7 @@ function summaryOf(rows: readonly AttentionRow[], after: string): AttentionSumma
     open_paused: count((row) => row.situation === 'paused'),
     open_result: count((row) => row.situation === 'result'),
     open_todo: count((row) => row.situation === 'todo'),
+    open_total: count((row) => row.situation !== null),
   };
 }
 
@@ -86,53 +92,28 @@ describe('the one overview of all tasks', () => {
       expect(rows.filter((row) => tilesOf(row).includes(tile)).length).toBe(summary[TILE_FIELD[tile]]);
   });
 
-  it('sums to every open task, over every organization; "Finished today" is no share of it', () => {
-    const a = records('a', 3);
-    const b = records('b', 2);
-    const summaries = { a: summaryOf(a, at(1)), b: summaryOf(b, at(1)) };
-    const open = [...a, ...b].filter((row) => !(row.category === 'done' && row.reason === 'closed')).length;
-    const counts = tileCounts(['a', 'b', 'unknown'], summaries)!;
-    expect(counts.open).toBe(open);
-    expect(OPEN_TILES.reduce((total, tile) => total + counts[tile], 0)).toBe(counts.open);
-    expect(openCount(summaries.a) + openCount(summaries.b)).toBe(open);
-    // the situations split the three overviews of the hub
-    const sum = (field: keyof AttentionSummary) => summaries.a[field] + summaries.b[field];
-    expect(counts.answer + counts.person + counts.merge + counts.decision).toBe(sum('open_waiting'));
-    expect(counts.stuck + counts.paused + counts.result + counts.todo).toBe(sum('open_no_agent'));
-    expect(counts.working).toBe(sum('open_working'));
-    // "Finished today": the closed records since the bound, by whoever closed them
-    const closedToday = [...a, ...b].filter((row) => row.category === 'done' && row.reason === 'closed');
-    expect(counts.done).toBe(closedToday.filter((row) => row.since >= at(1)).length);
-    expect(counts.done).toBe(3);
-  });
-
-  it('splits a tile into the shown organization, whose tasks its list shows, and all of them', () => {
-    // the owner's case: 57 in the tile, 55 in the list, 2 in the private organization
+  it('splits a tile into the shown organization, whose tasks its list shows, and the hub total of all of them', () => {
+    // the owner's case: 57 in the tile, 55 in the list, 2 in the private organization (the hub sums, HOME-TOTALS)
     const base = summaryOf([], at(0));
-    const summaries = {
-      dfx: { ...base, open_stuck: 55, open_working: 3 },
-      private: { ...base, open_stuck: 2 },
+    const dfx = { ...base, open_stuck: 55, open_working: 3, open_total: 58 };
+    const own = { ...base, open_stuck: 2, open_total: 2 };
+    const across: AttentionAcross = {
+      total: { ...base, open_stuck: 57, open_working: 3, open_total: 60 },
+      orgs: [
+        { org_id: 'private', summary: own },
+        { org_id: 'dfx', summary: dfx },
+      ],
     };
-    const orgs = ['dfx', 'private', 'unknown'];
-    expect(tileSplit('stuck', 'dfx', orgs, summaries)).toEqual({ here: 55, total: 57 });
-    expect(tileCounts(orgs, summaries)!.stuck).toBe(tileSplit('stuck', 'dfx', orgs, summaries)!.total);
+    expect(tileSplit('stuck', 'dfx', across)).toEqual({ here: 55, total: 57 });
     // the same number where the other organizations count none of the tile
-    expect(tileSplit('working', 'dfx', orgs, summaries)).toEqual({ here: 3, total: 3 });
-    // the shown organization is counted once, also when the list of all names it
-    expect(tileSplit('stuck', 'private', ['private', 'dfx'], summaries)).toEqual({ here: 2, total: 57 });
-    // nothing to say while the shown organization's counters are unknown
-    expect(tileSplit('stuck', 'unknown', orgs, summaries)).toBeNull();
+    expect(tileSplit('working', 'dfx', across)).toEqual({ here: 3, total: 3 });
+    expect(tileSplit('stuck', 'private', across)).toEqual({ here: 2, total: 57 });
+    // nothing to say while the counters are unknown or name no shown organization
+    expect(tileSplit('stuck', 'unknown', across)).toBeNull();
+    expect(tileSplit('stuck', 'dfx', null)).toBeNull();
     // the subscriptions at the head of "Needs a decision" stand in the tile and in the list: both sides count them
-    const waiting = tileSplit('decision', 'dfx', orgs, summaries)!;
-    expect(tileSplit('decision', 'dfx', orgs, summaries, 1)).toEqual({
-      here: waiting.here + 1,
-      total: waiting.total + 1,
-    });
-  });
-
-  it('knows no number while no organization has counters', () => {
-    expect(tileCounts(['a'], {})).toBeNull();
-    expect(tileCounts([], {})).toBeNull();
+    const waiting = tileSplit('decision', 'dfx', across)!;
+    expect(tileSplit('decision', 'dfx', across, 1)).toEqual({ here: waiting.here + 1, total: waiting.total + 1 });
   });
 
   it('names the tiles, the first one and the list of each', () => {

@@ -51,6 +51,7 @@ from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 from typing import Any
 
+from agent_runner import spawner
 from agent_runner.errors import RunnerError
 
 LimactlRun = Callable[[Sequence[str], float], "subprocess.CompletedProcess[str]"]
@@ -173,14 +174,15 @@ def run_limactl(
     """Run `limactl ARGV` (list form, never a shell) with `timeout`; never raises for exit codes.
 
     `env` is the process environment (default: this process's); `limactl` is looked up on its `PATH`. A missing
-    binary answers 127, a timeout 124 (the child is killed), like `agent_runner.host.run_command`.
+    binary answers 127, a timeout 124 (the child is killed), like `agent_runner.host.run_command`. The start goes
+    through `agent_runner.spawner` (`posix_spawn`, never a `fork` of the runner).
     """
     environment = dict(os.environ if env is None else env)
     binary = shutil.which("limactl", path=environment.get("PATH", os.defpath))
     if binary is None:
         return subprocess.CompletedProcess(["limactl", *argv], EXIT_NOT_FOUND, "", _NOT_INSTALLED)
     try:
-        return subprocess.run(
+        return spawner.run(
             [binary, *argv],
             capture_output=True,
             text=True,

@@ -18,6 +18,7 @@ from .account_pool import select_lane_account
 from .ai_accounts import AccountError as AIAccountError
 from .ai_accounts import AIAccounts, load_ai_accounts, load_model_configuration
 from .conflict_mandate_config import ConflictWorker
+from .driver_ids import driver_ids
 from .conflict_mandate_github import (
     ConflictHeadRepositoryGone,
     ConflictTransientError,
@@ -186,6 +187,8 @@ _Context = Context
 class _RequestRuntime:
     git: Runner
     github: Runner
+    # The driver ids of drivers.json; a posted comment names none of them (ADR-657).
+    driver_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -309,7 +312,11 @@ def _preflight(
         account=account,
         vendor=vendor,
         binding=binding,
-        request=_RequestRuntime(git=account_runner, github=account_runner),
+        request=_RequestRuntime(
+            git=account_runner,
+            github=account_runner,
+            driver_ids=driver_ids(store.home),
+        ),
         driver=driver,
         ai=ai,
     )
@@ -1084,6 +1091,7 @@ def _finish_result(
             login=login,
             comment_id=ctx.request.comment_id,
             body=body,
+            driver_ids=request_runtime.driver_ids,
         )
     except ConflictTransientError:
         raise
@@ -1138,6 +1146,7 @@ def _finish_blocker(
                 login=login,
                 comment_id=ctx.request.comment_id,
                 body=body,
+                driver_ids=request_runtime.driver_ids,
             )
         except ConflictTransientError:
             raise
@@ -1534,6 +1543,7 @@ def _run_request(
     request_runtime = _RequestRuntime(
         git=_request_git_runner(runtime.request.git),
         github=runtime.request.github,
+        driver_ids=runtime.request.driver_ids,
     )
     ctx.git_runner = request_runtime.git
     try:
