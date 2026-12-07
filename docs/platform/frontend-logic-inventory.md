@@ -174,7 +174,7 @@ after M1.
 | Area | Pull request | State |
 |---|---|---|
 | Abos figures | #637 (task `01a24219-07a5`) | in progress elsewhere |
-| M1 Agent state, situation and next step | #644 | open |
+| M1 Agent state, situation and next step | #644 | done (merged) |
 | M2 Task and session facts | #661 | open; the session check of `hosted.ts` was removed by #649 |
 | M3 Usage, consumption, billing and prices | #645 | open |
 | M4 Subscription status and model access | - | planned after #637 (Abos) and #641 (model choice) |
@@ -184,7 +184,7 @@ after M1.
 | M8 GitHub accounts and device choice per purpose | #656 | open |
 | M9 Notifications | #658 | open |
 | M9 Community | #664 | open |
-| M10 Pull-request links | - | planned after #650 (links of a pull request) |
+| M10 Pull-request links | - | planned; #650 (links of a pull request) is merged |
 | M11 Audit filters | #653 | open |
 | M12 Placement, VM switch and main agent | #659 | open; the hosted orchestrator's next step was done by #649 (merged) |
 | M13 Working modes | #654 | open |
