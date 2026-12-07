@@ -117,8 +117,9 @@ for availability; whether they stay is that task's decision.
 
 ### 4. Placement: the device with the most free room
 
-The order of the candidates (ADR-075 §3, `agent_hub.scheduler.core.ranked`) keeps its first two keys - a device that
-would take the session only as a last resort (level 4) after all others, and a device whose inbox is still working through the
+The order of the candidates (ADR-075 §3, `agent_hub.scheduler.core.ranked`) keeps its first keys - a device that
+would take the session only as a last resort (level 4) after all others, a device whose work starts wait after one
+whose do not (`work_waits`, addendum of 2026-12-07), and a device whose inbox is still working through the
 workgroup's events (`catching_up`) after one that is not - and then puts the free room of the device first: a device without the capacity
 warning (`capacity_low`) before one with it, then the free RAM of the real host beyond
 its reserve less what the work VMs waiting in its queue will take (`Capacity.host_free_mib`: `memory_free_mib` less
@@ -193,3 +194,22 @@ updated or removed.
 ## Deviation from DESIGN.md
 
 None beyond ADR-001.
+
+## Addendum (2026-12-07): a device whose work starts wait goes after the others
+
+Observed on 2026-12-07: a newly added platform device got new tasks while four work VM requests of one of them in a
+row waited 15 minutes each at place 1 or 2 of its queue and ended with "No capacity for a work VM became free in
+time"; two other platform devices had room for work VMs at the same time. The order of section 4 judges the room of a
+device for a session (the capacity warning and the free RAM), not whether it can start the work VMs that run beside the
+session, and the admission of a work VM is stricter than that of a session for the CPU (05-runner.md §3.8).
+
+Decision: a device whose newest VM start queue (VM-QUEUE, 08-monitoring.md §4.2, `hub.device_vm_queue`; not stale)
+holds a work start that had waited longer than `WORK_WAIT_SECONDS` (60 s, the runner's `SLOW_QUEUE_SECONDS`) when the
+device sampled it counts with `work_waits` and goes after every other device with room, before a level-4 device
+(03-api.md §4.6.2). It only reorders: when every device with room waits, the order of section 4 decides and no
+session waits for it. It uses only what the hub already stores (no new field, no migration), the same for every hub
+process and after a restart; the age is taken at the device's own sample time. A chosen device and the rules of an
+organization's own devices are unchanged. It applies to every placement through the scheduler: a new task, a follow-up
+after a stop, the next attempt after a refusal and the move of a failed device (ADR-087). A session already on such a
+device stays there: ADR-631 moves a task off a device that is short of room and is the complete answer; this order
+holds until it is live.

@@ -373,7 +373,13 @@ candidate the choice is ignored (automatic). **Inbox catch-up:** a device whose 
 `kinds` (§6.1 `GET /v1/device/pull`) did not drain the workgroup's scope (`device_presence.inbox_drained`; empty
 after a connect until its next pull) is still catching up: a new prompt would wait there behind older events. It goes
 after every other device with room (levels 1-3) and before a level-4 device; when it is the only device with room it
-is chosen, without a waiting reason (the pull skips the epochs it never held, so the catch-up is short). Reasons
+is chosen, without a waiting reason (the pull skips the epochs it never held, so the catch-up is short). **Work VM
+queue** (until ADR-631 moves tasks off a device that is short of room, the complete answer): a device whose newest VM
+start queue (VM-QUEUE, `08-monitoring.md` §4.2; not stale) holds a work start that had waited longer than 60 s
+(`WORK_WAIT_SECONDS`, the runner's alarm bound `SLOW_QUEUE_SECONDS`) when the device sampled it cannot start a work VM
+now, and the session's work VMs would run there (`13-work-vm.md`). It goes after every other device with room (levels
+1-3), also after one still catching up, and before a level-4 device; when every device with room is such a device the order
+is the one above, without a waiting reason - the queue never keeps a session from being placed. Reasons
 while waiting and their category for the situation view:
 `capacity_exhausted`, `placement_full` (the chosen device or VM is full) and `wg_vm_limit` (no longer given; kept for
 tasks stored with it) →

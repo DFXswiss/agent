@@ -37,10 +37,17 @@ would not do, because the pull leaves out watched kinds and the epochs the devic
 
 Credit (KOR-31, ADR-062): while the org of the workgroup is exhausted (`agent_hub.billing.credit.exhausted`), its
 platform devices are `Candidate.unpaid`.
+
+Work VM queue (until ADR-631): a device whose newest VM start queue (VM-QUEUE, `agent_hub.monitoring.vm_queue.queues`,
+the table `hub.device_vm_queue` every hub process reads alike) is not stale and holds a work start that had waited
+longer than `WORK_WAIT_SECONDS` when the device sampled it counts with `Candidate.work_waits`. Both times are the
+device's own (the sample's `ts` and the entry's `since`), so no clock difference between device and hub decides it. A
+device that never reported a queue, or whose queue is stale, does not count with it: absence proves no wait.
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
@@ -49,6 +56,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.billing import credit
+from agent_hub.crypto.encoding import parse_time
 from agent_hub.platformjoin.sql import self_joined
 from agent_hub.scheduler.core import (
     NO_DEVICE,
@@ -56,6 +64,7 @@ from agent_hub.scheduler.core import (
     PLATFORM_ACCESS_REQUIRED,
     RUNNING,
     STOPPED,
+    WORK_WAIT_SECONDS,
     Candidate,
     Capacity,
     Decision,
@@ -156,11 +165,28 @@ def _rows(connection: Connection, wg_id: UUID | str, now: datetime, online_secon
     ).fetchall()
 
 
+def work_waits(queue: Mapping[str, Any] | None) -> bool:
+    """Whether a device's VM start queue (`agent_hub.monitoring.vm_queue.queues`, None: never reported) is not stale and
+    holds a work start that had waited longer than `WORK_WAIT_SECONDS` when the device sampled it (module docstring)."""
+    if queue is None or queue["stale"]:
+        return False
+    sampled = parse_time(queue["ts"])
+    return any(
+        entry["kind"] == "work" and (sampled - parse_time(entry["since"])).total_seconds() > WORK_WAIT_SECONDS
+        for entry in queue["entries"]
+    )
+
+
 def candidates(connection: Connection, wg_id: UUID | str, now: datetime, online_seconds: int) -> list[Candidate]:
-    """The active devices assigned to the workgroup with presence, capacity, VMs and pending sessions."""
+    """The active devices assigned to the workgroup with presence, capacity, VMs, pending sessions and whether their
+    work starts wait (`work_waits`)."""
+    # the monitoring reads import this module (`agent_hub.workgroups.read`): imported here, not at the top
+    from agent_hub.monitoring.vm_queue import queues  # noqa: PLC0415
+
     vms = _vms(connection, wg_id)
     found = _rows(connection, wg_id, now, online_seconds)
     unpaid = bool(found) and credit.exhausted(connection, found[0][9], now)
+    waiting = queues(connection, (row[0] for row in found), now)
     return [
         Candidate(
             device_id=str(row[0]),
@@ -173,6 +199,7 @@ def candidates(connection: Connection, wg_id: UUID | str, now: datetime, online_
             org_only=bool(row[6]),
             unpaid=unpaid and row[8] == "platform",
             catching_up=not row[10],
+            work_waits=work_waits(waiting.get(row[0])),
         )
         for row in found
     ]

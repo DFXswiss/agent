@@ -30,7 +30,14 @@ workgroup exists (the former `AGENT_HUB_VMS_PER_WG` is ignored): the free resour
   new prompt would wait behind older events) goes after every device with room (levels 1-3) and before the level-4
   devices. It is still chosen when no other device has room: no waiting reason is given for it, because the pull
   skips the epochs the device never held (`agent_hub.device.pull`) and its catch-up is short, while a waiting task
-  would only start later. Estimates:
+  would only start later. Before both, a device that cannot start a work VM now (`Candidate.work_waits`: its VM start
+  queue, VM-QUEUE, not stale, holds a work start that had waited longer than `WORK_WAIT_SECONDS` when the device
+  sampled it) goes after every other device with room (levels 1-3), also after one still catching up, and before the
+  level-4 devices: the session's work
+  VMs run on its device (13-work-vm.md), so they would wait there as well. It is still chosen when every device with
+  room is such a device, without a waiting reason - the order changes, never whether a session is placed. This holds
+  until ADR-631 moves tasks off a device that is short of room (the complete answer, which also covers the tasks
+  already there). Estimates:
   level 1 2500 ms, level 2 6500 ms, level 3 3000 ms with `pool_ready > 0` and 8000 ms without.
 - Nothing usable: `capacity_exhausted`, or `keys_pending` when only devices without the key had room;
   `credit_exhausted` when an online device was skipped for the credit (the task waits and is placed once credit is
@@ -69,6 +76,10 @@ workgroup does not start a VM on every device for a difference that would not ho
 device, not in fixed steps, so the best device and every device within one VM of it always rank alike."""
 NEW_VM_DISK_MIB = 20480
 """Free disk a new VM needs when the device reports `disk_free_mib` (the default `VM_DISK_GIB` of 20 GiB)."""
+WORK_WAIT_SECONDS = 60
+"""A work start that waited longer than this in a device's VM start queue shows that the device cannot start a work VM
+now (`Candidate.work_waits`): the runner's `SLOW_QUEUE_SECONDS`, after which it raises `runner.alert workvm_start_wait`,
+and ADR-631's bound of a short device."""
 DEVICE_OFFLINE = "device_offline"
 CAPACITY_EXHAUSTED = "capacity_exhausted"
 CREDIT_EXHAUSTED = "credit_exhausted"
@@ -357,6 +368,9 @@ class Candidate:
     catching_up: bool = False
     """The device's inbox is still catching up on the workgroup's scope (its last pull did not drain it): another
     device with room goes first."""
+    work_waits: bool = False
+    """The device's VM start queue holds a work start that waits longer than `WORK_WAIT_SECONDS` (module docstring):
+    another device with room goes first."""
 
     def considered(self) -> list[Vm]:
         """The VMs whose room counts, in the order pending sessions use it (running, other, stopped; then by ID)."""
@@ -431,6 +445,7 @@ def ranked(candidates: Iterable[Candidate]) -> list[tuple[Candidate, Fit]]:
         usable,
         key=lambda pair: (
             pair[1].level == LAST_RESORT,
+            pair[0].work_waits,
             pair[0].catching_up,
             pair[0].capacity.low,
             # whole session VMs less free RAM than the best device (ADR-471): within one VM the level decides
