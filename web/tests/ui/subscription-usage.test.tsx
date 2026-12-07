@@ -201,7 +201,16 @@ describe('who used how much', () => {
   it('lists the usage through DFX access per person and links to credit and usage', async () => {
     const t = await world();
     t.client.on(USAGE, () => ({ period: 'five_hour', subscriptions: [] }));
-    const people = [{ user_id: t.me.id, tokens_micro_usd: 1_500_000, runtime_micro_usd: 0, tokens: 10, runtime_ms: 0 }];
+    const people = [
+      {
+        user_id: t.me.id,
+        tokens_micro_usd: 1_500_000,
+        runtime_micro_usd: 0,
+        total_micro_usd: 1_500_000,
+        tokens: 10,
+        runtime_ms: 0,
+      },
+    ];
     const route = `GET /v1/orgs/${t.org}/billing`;
     // a refused billing read leaves the link only
     let billing: () => unknown = () => {

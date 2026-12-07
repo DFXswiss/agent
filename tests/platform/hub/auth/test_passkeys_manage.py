@@ -2,8 +2,8 @@
 (03-api.md section 4.1, 04-crypto.md section 5.6).
 
 A signed-in user adds a passkey (ceremony of kind `add_passkey`, finished by HUB-03's `register/finish`), logs in with
-it and uploads its slot; a passkey is removed with its slot and its sessions; the last one is refused
-(`last_passkey`); foreign, unknown and removed passkeys are `not_found`. Audit `auth.passkey_add|remove`.
+it and uploads its slot; a passkey is removed with its slot, its sessions and their open streams; the last one is
+refused (`last_passkey`); foreign, unknown and removed passkeys are `not_found`. Audit `auth.passkey_add|remove`.
 """
 
 from __future__ import annotations
@@ -18,8 +18,11 @@ from agent_hub.auth import passkeys_manage
 from agent_hub.errors import HubError
 from tests.platform.hub.auth.authenticator import Account, FakeBrowser, seed_invite
 from tests.platform.hub.conftest import HubHarness, SignedClient
+from tests.platform.hub.orgs.support import World
+from tests.platform.hub.stream.support import free_port, live_hub
 
 NO_CONTRACT = {"contract": False}
+LIVE_PORT_OFFSET = 19
 
 
 def rows(hub: HubHarness, query: str, *params: Any) -> list[tuple[Any, ...]]:
@@ -132,6 +135,37 @@ def test_remove_a_passkey(browser: FakeBrowser, account: Account, client: Signed
     assert (login.status_code, login.json()) == (400, {"error": "credential_invalid"})
     again = other.delete(f"/v1/passkeys/{b64url_encode(account.credential_id)}")
     assert (again.status_code, again.json()) == (404, {"error": "not_found"})
+
+
+def test_removing_a_passkey_ends_the_open_streams_of_its_sessions(
+    browser: FakeBrowser, account: Account, client: SignedClient
+) -> None:
+    hub = browser.hub
+    hub.clock.advance(1)
+    second = add_passkey(browser, client, account)
+    other = browser.client(browser.login(second))
+    world = World(hub)
+    org = world.public_org(world.user())
+    with hub.pool.connection() as connection:
+        connection.execute(
+            "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq) VALUES (%s, %s, 'user',"
+            " 'member', 0)",
+            (org.id, account.user_id),
+        )
+    assert client.key is not None
+    assert other.key is not None
+    with live_hub(hub, free_port(LIVE_PORT_OFFSET)) as live:
+        removed = live.stream(client.key, org=org.id, account="1")
+        kept = live.stream(other.key, org=org.id, account="1")
+        for stream in (removed, kept):
+            hello = stream.frame()
+            assert hello is not None
+            assert hello.event == "hello"
+        response = other.delete(f"/v1/passkeys/{b64url_encode(account.credential_id)}")
+        assert (response.status_code, response.json()) == (200, {})
+        # the stream of the removed passkey's session ends at once; the other session's stream stays open
+        assert removed.ended()
+        assert not kept.ended(0.2)
 
 
 def test_the_last_passkey_stays(browser: FakeBrowser, account: Account, client: SignedClient) -> None:

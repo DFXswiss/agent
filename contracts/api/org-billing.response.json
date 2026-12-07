@@ -35,12 +35,16 @@
             },
             "body": {
               "$ref": "objects.json#/$defs/price_list_body"
+            },
+            "customer": {
+              "$ref": "objects.json#/$defs/customer_prices"
             }
           },
           "required": [
             "version",
             "valid_from",
-            "body"
+            "body",
+            "customer"
           ],
           "additionalProperties": false
         },
@@ -126,6 +130,10 @@
           "runtime_micro_usd": {
             "$ref": "../common.json#/$defs/count"
           },
+          "total_micro_usd": {
+            "$ref": "../common.json#/$defs/count",
+            "description": "tokens_micro_usd + runtime_micro_usd"
+          },
           "tokens": {
             "$ref": "../common.json#/$defs/count"
           },
@@ -137,6 +145,7 @@
           "day",
           "tokens_micro_usd",
           "runtime_micro_usd",
+          "total_micro_usd",
           "tokens",
           "runtime_ms"
         ],
@@ -159,6 +168,10 @@
           "runtime_micro_usd": {
             "$ref": "../common.json#/$defs/count"
           },
+          "total_micro_usd": {
+            "$ref": "../common.json#/$defs/count",
+            "description": "tokens_micro_usd + runtime_micro_usd"
+          },
           "tokens": {
             "$ref": "../common.json#/$defs/count"
           },
@@ -170,6 +183,7 @@
           "wg_id",
           "tokens_micro_usd",
           "runtime_micro_usd",
+          "total_micro_usd",
           "tokens",
           "runtime_ms"
         ],
