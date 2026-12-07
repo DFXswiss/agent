@@ -180,6 +180,8 @@ def test_every_history_of_the_hub_series_ends_with_the_fresh_schema(tmp_path: Pa
 
     every = sorted(f"{item.stem}.sql" for item in files)
     reference = hub_snapshot([every], tmp_path / "ref")
+    # only the run time of `0083_prompt_steps_by_time` is left out (order.RUN_TIME_COLUMNS), its row is still compared
+    assert reference["rows:prompt_steps_by_time"] == [('{"only_row": true}',)]
     for index, history in enumerate(order.histories(files, _released(HUB))):
         found = order.differences(reference, hub_snapshot(history, tmp_path / f"h{index}"))
         assert found == [], (history[:-1], found[:20])

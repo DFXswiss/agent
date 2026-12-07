@@ -4,7 +4,8 @@ The login runs through the real request service in the process sandbox (headless
 auth-page double with a check for humans (`Scenario(fault="challenge")`); its screen is the VNC double, whose clicks
 are clicked into the sandbox's real page. With `vnc: true` the device answers `needs_human`; the owner's `vnc.open`
 gets the key and the one-time password; the agent tool's bridge (`agent_platform.vnc.bridge`) listens on the loopback
-and "opens the viewer" (the viewer double authenticates with the password and clicks into the box); the records go
+and "opens the viewer" (the viewer double authenticates with the password at the bridge, the bridge with the same
+password at the device's server, and the viewer clicks into the box); the records go
 through the hub's real relay in memory. The check passes, the connection ends (`ended`), the login goes on to `done`;
 the password reaches neither the log nor the hub, and a client without `vnc` never sees `needs_human`."""
 
@@ -75,8 +76,8 @@ def test_the_check_for_humans_is_taken_over_by_vnc_and_the_login_continues(
         offered = (await _bodies(run, vnc_id, "vnc"))[0]
         assert offered["step"] == "vnc"
 
-        def opener(port: int, password: str) -> str:
-            viewers.append(asyncio.ensure_future(view_and_click(port, password, *BOX, stay=True)))
+        def opener(port: int) -> str:  # the person types the password the tool printed
+            viewers.append(asyncio.ensure_future(view_and_click(port, offered["password"], *BOX, stay=True)))
             return "viewer-double"
 
         local = await bridge(

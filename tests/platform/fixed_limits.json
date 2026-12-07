@@ -552,8 +552,12 @@
   "src/agent_hub/subscriptions/sessions.py": {
    "SERVED_MAX": "answer"
   },
+  "src/agent_hub/subscriptions/shared.py": {
+   "MAX_SHARED": "open"
+  },
   "src/agent_hub/subscriptions/usage.py": {
-   "BY_SESSION_MAX": "page"
+   "BY_SESSION_MAX": "page",
+   "MAX_SESSIONS": "answer"
   },
   "src/agent_hub/support/routes.py": {
    "RELEASES_MAX": "page"
@@ -1720,9 +1724,12 @@
   },
   "contracts/api/objects.json": {
    "/$defs/github_choice/properties/usable/maxItems": "answer",
+   "/$defs/memory_use/properties/share/maximum": "integer",
+   "/$defs/cpu_use/anyOf/0/properties/share/maximum": "integer",
    "/$defs/metric_sample/properties/cpus/maximum": "integer",
    "/$defs/metric_sample/properties/mem_alarms/maxItems": "answer",
    "/$defs/psi_percent/anyOf/0/maximum": "integer",
+   "/$defs/fit_share/anyOf/0/maximum": "integer",
    "/$defs/task_row/properties/modes/maxItems": "answer",
    "/$defs/attestation_credential/properties/transports/maxItems": "answer",
    "/$defs/audit_agent/properties/number/maximum": "integer",
@@ -1742,6 +1749,11 @@
    "/$defs/subscription_reading/properties/windows/maxItems": "answer",
    "/$defs/session_subscriptions/properties/served/maxItems": "answer",
    "/$defs/session_subscriptions/properties/served/items/properties/token_share/maximum": "integer",
+   "/$defs/shared_subscription_reading/properties/windows/maxItems": "answer",
+   "/$defs/shared_subscription_row/properties/tasks/items/properties/sessions/maxItems": "answer",
+   "/$defs/shared_subscription_row/properties/tasks/maxItems": "answer",
+   "/$defs/shared_subscription_row/properties/via/properties/orgs/maxItems": "open",
+   "/$defs/shared_subscription_window_use/properties/token_share/maximum": "integer",
    "/$defs/task_row/properties/number/maximum": "integer",
    "/$defs/platform_epoch/maximum": "integer",
    "/$defs/customer_prices/properties/tokens/maxItems": "answer",
@@ -1820,6 +1832,7 @@
    "/properties/log/maxItems": "answer"
   },
   "contracts/api/platform-fleet.response.json": {
+   "/properties/devices/items/properties/cpu_share/anyOf/0/maximum": "integer",
    "/properties/devices/items/properties/org_ids/maxItems": "page",
    "/properties/devices/maxItems": "page",
    "/properties/orgs/maxItems": "page",
@@ -1859,6 +1872,7 @@
    "/properties/use/properties/orgs/maxItems": "open"
   },
   "contracts/api/subscriptions-list.response.json": {
+   "/properties/shared/maxItems": "open",
    "/properties/subscriptions/maxItems": "open"
   },
   "contracts/api/subscriptions-history.response.json": {
@@ -1866,6 +1880,8 @@
    "/properties/operator/items/properties/subscriptions/items/properties/samples/maxItems": "page",
    "/properties/operator/items/properties/subscriptions/maxItems": "answer",
    "/properties/operator/maxItems": "answer",
+   "/properties/shared/items/properties/samples/maxItems": "page",
+   "/properties/shared/maxItems": "open",
    "/properties/step/maximum": "integer",
    "/properties/subscriptions/items/properties/samples/maxItems": "page",
    "/properties/subscriptions/maxItems": "open"

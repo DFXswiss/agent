@@ -13,6 +13,18 @@ from agent_runner.failplace import PassAlarm
 from agent_runner.registry import TaskSpec
 from agent_runner.workvm import tasks
 
+ROUND = [
+    "volume_pass",
+    "guard_pass",
+    "browser_idle_pass",
+    "idle_pass",
+    "pressure_pass",
+    "slot_pass",
+    "sweep",
+    "pool_pass",
+]
+"""The passes of one round of the task `workvm`, in their order."""
+
 
 class FakeWorkVms:
     def __init__(self, stopping: asyncio.Event, passes: int) -> None:
@@ -39,6 +51,10 @@ class FakeWorkVms:
         assert left == ["wvm-left"]  # only what was live before the test runs were reconciled
         self.calls.append("reconcile")
         self.reconciled = True
+
+    async def volume_pass(self) -> bool:
+        self.calls.append("volume_pass")
+        return True
 
     async def guard_pass(self) -> list[str]:
         self.calls.append("guard_pass")
@@ -149,7 +165,7 @@ def test_reconcile_then_idle_passes_until_stopping(monkeypatch: pytest.MonkeyPat
         "left_over",
         "runs",
         "reconcile",
-        *["guard_pass", "browser_idle_pass", "idle_pass", "pressure_pass", "slot_pass", "sweep", "pool_pass"] * 3,
+        *ROUND * 3,
     ]
 
 
@@ -210,8 +226,48 @@ def test_a_reconciliation_left_unfinished_is_tried_again_each_round(monkeypatch:
     calls = asyncio.run(run())
     assert calls.count("reconcile") == 3
     tries = [index for index, call in enumerate(calls) if call == "reconcile"]
-    assert calls.index("guard_pass") == tries[1] + 1  # the retry comes first in its round
+    # the round's look at the volume comes first, then the retry (it reads that look)
+    assert calls[tries[1] - 2 : tries[1] + 2] == ["volume_pass", "left_over", "reconcile", "guard_pass"]
     assert calls.count("guard_pass") == 2
+
+
+def test_the_test_runs_wait_for_the_volume_and_the_vm_reconciliation_waits_for_them(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """HOT-25: `TestRuns.reconcile` answers None while the volume of the slot homes is away; each round asks again, and
+    the work VM reconciliation, which deletes the run VMs, runs only after it kept their logs."""
+    monkeypatch.setattr(tasks, "INTERVAL", 0.01)
+    answers = iter([None, None, 0])
+
+    class HeldRuns(FakeRuns):
+        async def reconcile(self) -> int | None:  # type: ignore[override]
+            self.workvms.calls.append("runs")
+            return next(answers)
+
+    monkeypatch.setattr(tasks, "runs_of", lambda context, workvms: HeldRuns(workvms))
+
+    async def run() -> list[str]:
+        stopping = asyncio.Event()
+        workvms = FakeWorkVms(stopping, passes=3)
+        monkeypatch.setattr(tasks, "workvms_for", lambda context: workvms)
+        await asyncio.wait_for(tasks.run_workvm(SimpleNamespace(stopping=stopping)), 5)
+        return workvms.calls
+
+    # the look at the volume comes first in every round: the retries read it (review 1 of HOT-25)
+    assert asyncio.run(run()) == [
+        "check_volume",
+        "left_over",
+        "runs",
+        "volume_pass",
+        "runs",
+        *ROUND[1:],
+        "volume_pass",
+        "runs",
+        "left_over",
+        "reconcile",
+        *ROUND[1:],
+        *ROUND,
+    ]
 
 
 def test_a_stop_during_the_wait_ends_the_task_without_another_pass(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -233,6 +289,7 @@ def test_a_stop_during_the_wait_ends_the_task_without_another_pass(monkeypatch: 
         "left_over",
         "runs",
         "reconcile",
+        "volume_pass",
         "guard_pass",
         "browser_idle_pass",
         "idle_pass",
@@ -274,5 +331,5 @@ def test_an_assigned_pool_entry_refills_at_once(monkeypatch: pytest.MonkeyPatch)
         "left_over",
         "runs",
         "reconcile",
-        *["guard_pass", "browser_idle_pass", "idle_pass", "pressure_pass", "slot_pass", "sweep", "pool_pass"] * 2,
+        *ROUND * 2,
     ]

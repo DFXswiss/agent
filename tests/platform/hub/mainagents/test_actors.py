@@ -6,13 +6,16 @@ the audit API filters by it, accepts a session as `actor` and names the agents o
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
 import pytest
 
 from agent_core.signing import sha256_hex
+from agent_hub.audit.agents import audit_agent, handles
 from agent_hub.audit.chain import AuditRow, AuditRowInvalid, append_audit, row_json, verify_chain, verify_rows
 from agent_hub.crypto.encoding import canonical, format_time
 from tests.platform.hub.conftest import uuid7
@@ -20,6 +23,7 @@ from tests.platform.hub.mainagents.support import NOT_CONTRACT
 from tests.platform.hub.operations.support import Ops
 
 SUBAGENT = "subagent.request"
+HANDLES = Path(__file__).resolve().parents[4] / "contracts/fixtures/api/org-audit.response/valid/agent-handles.json"
 
 
 def _register(ops: Ops, session: str, op_type: str = "github.comment", triggered_by: str | None = None) -> str:
@@ -125,18 +129,38 @@ def test_the_audit_api_names_the_agents_and_filters_by_person(ops: Ops) -> None:
     page = _page(ops, actor=main)
     assert {row["actor_id"] for row in page["rows"]} == {main}
     assert {row["actor_kind"] for row in page["rows"]} == {"main_agent"}
+    # the hub computes the handles (rule E-58): `#<number>` and `#<number>.<agent_path>`
+    main_handle = f"#{number}"
     assert page["actors"] == {
-        main: {"task_id": task, "number": number, "agent_path": None, "parent_session_id": None},
+        main: {
+            "task_id": task,
+            "number": number,
+            "agent_path": None,
+            "parent_session_id": None,
+            "handle": main_handle,
+            "main_handle": main_handle,
+        },
     }
     assert "on_behalf_of" not in page["rows"][0]  # the newest: on behalf of nobody
     assert page["rows"][1]["on_behalf_of"] == reader.id  # the start of the child
     for_writer = _page(ops, on_behalf_of=writer.id)
     assert [(row["actor_id"], row["target_id"]) for row in for_writer["rows"]] == [(child, by_child)]
     assert for_writer["actors"] == {
-        child: {"task_id": task, "number": number, "agent_path": "1", "parent_session_id": main},
+        child: {
+            "task_id": task,
+            "number": number,
+            "agent_path": "1",
+            "parent_session_id": main,
+            "handle": f"{main_handle}.1",
+            "main_handle": main_handle,
+        },
     }
+    grandchild = _register(ops, child, SUBAGENT)
+    _register(ops, grandchild)
+    deep = _page(ops, actor=grandchild)["actors"][grandchild]
+    assert (deep["agent_path"], deep["handle"], deep["main_handle"]) == ("1.1", f"{main_handle}.1.1", main_handle)
     both = _page(ops, task=task)
-    assert set(both["actors"]) == {main, child}
+    assert set(both["actors"]) == {main, child, grandchild}
     assert _page(ops, action="read")["actors"] == {}
     refused = ops.scene.reader.browser.get(
         f"/v1/orgs/{ops.desk.org}/audit", params={"on_behalf_of": "someone"}, extensions=NOT_CONTRACT
@@ -145,6 +169,20 @@ def test_the_audit_api_names_the_agents_and_filters_by_person(ops: Ops) -> None:
         400,
         {"error": "request_invalid", "detail": {"pointers": ["/on_behalf_of"]}},
     )
+
+
+def test_the_hub_produces_the_shared_fixture_of_handles() -> None:
+    """`contracts/fixtures/api/org-audit.response/valid/agent-handles.json` is what the hub answers for its agents: the
+    web client's test renders it and the agent tool's test prints it, with the same texts."""
+    page = json.loads(HANDLES.read_text(encoding="utf-8"))
+    for entry in page["actors"].values():
+        parent = entry["parent_session_id"]
+        made = audit_agent(
+            UUID(entry["task_id"]), entry["number"], entry["agent_path"], None if parent is None else UUID(parent)
+        )
+        assert made == entry
+    assert handles(7, None) == ("#7", "#7")
+    assert handles(7, "2.10") == ("#7.2.10", "#7")
 
 
 def test_a_row_without_a_person_keeps_its_former_hash(ops: Ops) -> None:

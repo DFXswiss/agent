@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -22,6 +23,8 @@ from agent_runner.crypto.recovery import generate_recovery_code, parse_recovery_
 from .conftest import Tool, wait_for
 from .fakes.account_views import grant_inviter, platform_entry, views
 from .hubfake import AgentRow, HubFake, User, now_ms_text
+
+FLEET = Path(__file__).parents[3] / "contracts/fixtures/api/platform-fleet.response/valid/figures.json"
 
 
 def passkey(credential: str) -> dict[str, Any]:
@@ -190,18 +193,47 @@ def test_platform_fleet(tool: Tool, hub: HubFake, account: User) -> None:
     hub.hooks[("GET", "/v1/platform/fleet")] = lambda body, request: (403, {"error": "forbidden"})
     assert tool.run("platform", "fleet")[1]["hub_error"] == "forbidden"
     device = {"device_id": uuid7(), "kind": "platform"}
-    answer = {"devices": [device, "x"], "vms": [{"vm_id": "vm-0a1b2c3d"}], "orgs": [], "vms_truncated": True}
+    summary = {"devices": 1, "online": 1, "vms": 1, "memory_alarms": 0}
+    lists = {"devices": [device, "x"], "vms": [{"vm_id": "vm-0a1b2c3d"}], "orgs": []}
+    answer = {**lists, "summary": summary, "vms_truncated": True}
     hub.hooks[("GET", "/v1/platform/fleet")] = lambda body, request: (200, answer)
     code, shown = tool.run("platform", "fleet")
     assert code == 0, shown
     shown.pop("ok", None)  # the tool's own success flag
-    assert shown == {"devices": [device], "vms": [{"vm_id": "vm-0a1b2c3d"}], "orgs": [], "vms_truncated": True}
+    assert shown == {
+        "devices": [device],
+        "vms": [{"vm_id": "vm-0a1b2c3d"}],
+        "orgs": [],
+        "summary": summary,
+        "vms_truncated": True,
+    }
     cut = {**answer, "devices_truncated": True, "orgs_truncated": True}
     hub.hooks[("GET", "/v1/platform/fleet")] = lambda body, request: (200, cut)
     shown = tool.run("platform", "fleet")[1]
     assert (shown["devices_truncated"], shown["orgs_truncated"]) == (True, True)
     hub.hooks[("GET", "/v1/platform/fleet")] = lambda body, request: (200, {"devices": {}})
     assert tool.run("platform", "fleet")[1]["error"] in ("response_invalid", "hub_refused")
+    # an answer without the hub's summary is refused
+    hub.hooks[("GET", "/v1/platform/fleet")] = lambda body, request: (200, lists)
+    assert tool.run("platform", "fleet")[1]["reason"] == "response_invalid"
+
+
+def test_platform_fleet_prints_the_figures_of_the_shared_fixture(tool: Tool, hub: HubFake, account: User) -> None:
+    """M6 (`contracts/fixtures/api/platform-fleet.response/valid/figures.json`, which the hub tests produce and the
+    web client renders): the tool prints the hub's group of every VM, the counts per group, the CPU share and the
+    summary of the whole platform as they came, and computes none of them."""
+    answer = json.loads(FLEET.read_text())
+    hub.hooks[("GET", "/v1/platform/fleet")] = lambda body, request: (200, answer)
+    shown = tool.run("platform", "fleet")[1]
+    assert shown["summary"] == answer["summary"] == {"devices": 3, "online": 2, "vms": 7, "memory_alarms": 1}
+    assert [vm["group"] for vm in shown["vms"]] == ["agent", "pool", "stopped", "broken", "work"]
+    device = shown["devices"][0]
+    assert (device["cpu_share"], device["group_counts"]) == (0.25, answer["devices"][0]["group_counts"])
+    assert shown["devices"] == answer["devices"]
+    # a VM's footprint over its RAM and the shares of its sample, the hub's as they came
+    vm = shown["vms"][0]
+    latest = vm["latest"]
+    assert (vm["memory_share"], latest["mem_share"], latest["guest_mem_available_share"]) == (0.5, 0.5, 0.125)
 
 
 def test_security_page(tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch) -> None:
