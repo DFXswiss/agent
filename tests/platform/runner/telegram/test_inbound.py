@@ -17,8 +17,8 @@ from agent_runner.sync.backoff import Backoff
 from agent_runner.telegram import bridge, inbound, store, texts
 from agent_runner.telegram.bot import Account, Bot
 
+from ..credentials.kit import ALICE
 from .support import (
-    ALICE,
     CHAT,
     EVENT,
     MAIN,
@@ -199,7 +199,8 @@ def test_an_uncertain_outcome_is_never_sent_again(store_dsn: str, monkeypatch: p
         assert rig.bot.sent == [(CHAT, texts.MAY_NOT_HAVE_ARRIVED)] * 4 + [(CHAT, texts.NOT_DELIVERED)]
         found = await updates(rig)
         assert [found[n][0] for n in range(1, 6)] == [store.UNCERTAIN] * 4 + [store.ANSWERED]
-        assert "deliver_error owner=" in rig.env.log() and "error=ValueError" in rig.env.log()
+        assert "deliver_error owner=" in rig.env.log()
+        assert "error=ValueError" in rig.env.log()
         assert (await row(rig)).update_offset == 6
 
     run(store_dsn, monkeypatch, body)
@@ -238,7 +239,8 @@ def test_a_paused_orchestrator_is_resumed_and_a_starting_one_awaited(
         rig.bot.updates = [message(1, "wake up")]
         assert await poll(rig) == bridge.HOLD_S
         assert delivery.resumed == [MAIN]
-        assert "resume owner=" in rig.env.log() and "outcome=resumed" in rig.env.log()
+        assert "resume owner=" in rig.env.log()
+        assert "outcome=resumed" in rig.env.log()
         assert await poll(rig) == bridge.HOLD_S  # resuming: kept, not resumed twice
         assert delivery.resumed == [MAIN]
         await rig.state(MAIN, "idle")
@@ -268,7 +270,8 @@ def test_an_ended_orchestrator_gets_the_fixed_text_and_nothing_starts(
         rig.bot.updates = [message(1, "are you there?")]
         assert await poll(rig) == 0.0
         assert rig.bot.sent == [(CHAT, texts.NOT_RUNNING)]
-        assert delivery.env.handed == [] and delivery.resumed == []
+        assert delivery.env.handed == []
+        assert delivery.resumed == []
         assert (await updates(rig))[1][0] == store.ANSWERED
 
     run(store_dsn, monkeypatch, body)
@@ -285,7 +288,8 @@ def test_fixed_texts_to_a_blocked_chat_and_a_revoked_token(store_dsn: str, monke
         rig.bot.updates = [media(1, "voice"), media(2, "photo")]
         assert await poll(rig) == 0.0
         assert (await row(rig)).blocked == 1
-        assert "fixed_text_failed owner=" in rig.env.log() and "kind=rate_limited" in rig.env.log()
+        assert "fixed_text_failed owner=" in rig.env.log()
+        assert "kind=rate_limited" in rig.env.log()
         rig.bot.scripted["sendMessage"] = [refusal(401, "Unauthorized")]
         rig.bot.updates = [media(3, "voice")]
         assert await poll(rig) == bridge.IDLE_S

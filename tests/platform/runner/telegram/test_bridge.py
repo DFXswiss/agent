@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -21,9 +21,8 @@ from agent_runner.sync.backoff import Backoff
 from agent_runner.sync.http import HubTransportError
 from agent_runner.telegram import bridge, linking, mirror, reconcile, store, tasks, texts
 
+from ..credentials.kit import ALICE, BOB
 from .support import (
-    ALICE,
-    BOB,
     BOB_MAIN,
     BOB_ORG,
     BOB_TASK,
@@ -145,7 +144,8 @@ def test_every_answer_of_telegram(store_dsn: str, monkeypatch: pytest.MonkeyPatc
         assert await poll(rig, wait=wait) == 8.0
         assert await poll(rig, wait=wait) == 16.0
         assert await poll(rig, wait=wait) == 0.0
-        assert (await row(rig)).state == "ok" and wait.failures == 0
+        assert (await row(rig)).state == "ok"
+        assert wait.failures == 0
         rig.bot.scripted[method] = [refusal(401, "Unauthorized")]
         assert await poll(rig, wait=wait) == bridge.IDLE_S
         assert (await row(rig)).state == "token_revoked"
@@ -168,7 +168,8 @@ def test_without_a_usable_record_nothing_is_polled(store_dsn: str, monkeypatch: 
         assert "record_unavailable" not in rig.env.log()
         await rig.record(bot_body(bot_id=OTHER_BOT_ID))  # the bot_id is not the token's prefix
         assert await poll(rig) == bridge.IDLE_S
-        assert "record_unavailable owner=" in rig.env.log() and "reason=invalid" in rig.env.log()
+        assert "record_unavailable owner=" in rig.env.log()
+        assert "reason=invalid" in rig.env.log()
         assert rig.telegram.requests == []
         assert TOKEN not in rig.env.log()
 
@@ -219,7 +220,8 @@ async def _retire(rig: Rig) -> None:
     rig.hub.status_refusals = [(403, {"error": "forbidden"})]
     assert await bridge.report(rig.context, ALICE)
     assert (await row(rig)).retired
-    assert "status_refused owner=" in rig.env.log() and "code=forbidden" in rig.env.log()
+    assert "status_refused owner=" in rig.env.log()
+    assert "code=forbidden" in rig.env.log()
     calls = len(rig.bot.calls)
     assert await poll(rig) == bridge.IDLE_S  # retired: nothing polled
     assert len(rig.bot.calls) == calls
@@ -248,8 +250,10 @@ def test_a_second_owners_bot_and_chats_are_never_served_with_the_first_owners_se
         assert await poll(rig, ALICE) == 0.0
         assert await poll(rig, BOB) == 0.0
         assert delivery.env.handed == [(MAIN, "from alice"), (BOB_MAIN, "from bob")]
-        assert (await row(rig, ALICE)).refused == 1 and (await row(rig, BOB)).refused == 1
-        assert rig.bot.calls.count("getUpdates") == 1 and other.calls.count("getUpdates") == 1
+        assert (await row(rig, ALICE)).refused == 1
+        assert (await row(rig, BOB)).refused == 1
+        assert rig.bot.calls.count("getUpdates") == 1
+        assert other.calls.count("getUpdates") == 1
         await rig.output("for alice only", "m1")
         await rig.output("for bob only", "m1", sid=BOB_MAIN)
         assert await mirror.mirror_once(rig.context, ALICE, 30.0, 2.0) == 2.0
@@ -287,10 +291,11 @@ def test_the_owners_tasks(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> No
         monkeypatch.setattr(found, "mirror_pass", mirror_pass)
         await rig.record()
         await rig.session()
-        await reconcile.step(SimpleNamespace(context=rig.context))
+        await reconcile.step(cast(Any, SimpleNamespace(context=rig.context)))
         await asyncio.wait_for(stop.wait(), 5)
         assert sorted(found.tasks) == [ALICE]
-        assert "pass_failed owner=" in rig.env.log() and "error=RuntimeError" in rig.env.log()
+        assert "pass_failed owner=" in rig.env.log()
+        assert "error=RuntimeError" in rig.env.log()
         assert ALICE in found.reported
         await found.align()  # unchanged: the running tasks stay
         assert len(found.tasks[ALICE]) == 2
@@ -385,9 +390,10 @@ def test_the_token_is_never_kept(store_dsn: str, monkeypatch: pytest.MonkeyPatch
         assert await bridge.report(rig.context, ALICE, force=True)
         kept: list[object] = [rig.env.log(), rig.hub.statuses, await rig.env.audits(), *rig.hub.requests]
         for table in ("telegram_poll", "telegram_update", "telegram_out", "telegram_notice"):
-            kept += await rig.rows(f"SELECT * FROM runner.{table}")  # noqa: S608 - the names above, no input
+            kept += await rig.rows(f"SELECT * FROM runner.{table}")
         dump = repr(kept)
-        assert TOKEN not in dump and TOKEN.split(":")[1] not in dump
+        assert TOKEN not in dump
+        assert TOKEN.split(":")[1] not in dump
         assert "confidential" not in dump
 
     run(store_dsn, monkeypatch, body)
@@ -406,7 +412,15 @@ def test_the_fixed_texts() -> None:
     """English, then German, in one message; within one Telegram message; no address, no host."""
     for text in texts.ALL:
         english, german = text.split("\n\n")
-        assert english and german and len(text) < 4096
-        assert "http" not in text and "://" not in text and "@" not in text and ".swiss" not in text
-    assert "Orchestrator" in texts.NOT_RUNNING and "end-to-end" in texts.NOTICE
-    assert BOT_ID and USER and TOKEN
+        assert english
+        assert german
+        assert len(text) < 4096
+        assert "http" not in text
+        assert "://" not in text
+        assert "@" not in text
+        assert ".swiss" not in text
+    assert "Orchestrator" in texts.NOT_RUNNING
+    assert "end-to-end" in texts.NOTICE
+    assert BOT_ID
+    assert USER
+    assert TOKEN

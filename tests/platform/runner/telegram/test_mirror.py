@@ -15,8 +15,8 @@ from agent_runner.telegram import bridge, mirror, store
 from agent_runner.telegram.bot import Revoked
 from agent_runner.telegram.client import split_text
 
+from ..credentials.kit import ALICE
 from .support import (
-    ALICE,
     CHAT,
     LINKED_AT,
     MAIN,
@@ -61,7 +61,9 @@ async def due_now(rig: Rig) -> None:
 LONG = "word " * 1000
 
 
-def test_every_assistant_text_once_in_order_without_tool_output(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_every_assistant_text_once_in_order_without_tool_output(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     async def body(rig: Rig) -> None:
         await ready(rig, TWO)
         await rig.output("first", "m1")
@@ -123,7 +125,8 @@ def test_a_failed_part_is_sent_again_and_a_sent_part_never(store_dsn: str, monke
         rig.bot.scripted["sendMessage"] = [NORMAL, refusal(502, "Bad Gateway")]
         assert await once(rig) == 2.0
         assert await out(rig) == {("m1", CHAT): (store.PENDING, 1, 1)}
-        assert "mirror_retry owner=" in rig.env.log() and "kind=server" in rig.env.log()
+        assert "mirror_retry owner=" in rig.env.log()
+        assert "kind=server" in rig.env.log()
         await due_now(rig)
         rig.bot.scripted["sendMessage"] = ["unreachable"]
         assert await once(rig) == 2.0
@@ -161,7 +164,8 @@ def test_a_blocked_chat_a_bad_request_and_a_revoked_token(store_dsn: str, monkey
         assert found[("m2", SECOND_CHAT)] == (store.SENT, 1, 0)
         async with rig.env.pool.connection() as conn:
             current = await store.poll(conn, ALICE)
-        assert current is not None and current.blocked == 1
+        assert current is not None
+        assert current.blocked == 1
         await rig.output("third", "m3", ts="2026-11-25T10:02:00.000Z")
         rig.bot.scripted["sendMessage"] = [refusal(401, "Unauthorized")]
         with pytest.raises(Revoked):

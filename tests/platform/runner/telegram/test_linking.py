@@ -21,8 +21,8 @@ from agent_runner.sessions.records import time_text
 from agent_runner.sync.backoff import Backoff
 from agent_runner.telegram import bot, bridge, linking, store, texts
 
-from ..credentials.kit import WALL, ck, make_record, seal_request
-from .support import ALICE, CHAT, LINKED_AT, USER, Rig, bot_body, guest, message, run
+from ..credentials.kit import ALICE, WALL, ck, make_record, seal_request
+from .support import CHAT, LINKED_AT, USER, Rig, bot_body, guest, message, run
 
 CODE = "ABCD2345"
 NEW_USER = 6001
@@ -119,7 +119,8 @@ def test_five_wrong_codes_end_the_request(store_dsn: str, monkeypatch: pytest.Mo
         assert set((await states(rig)).values()) == {store.REFUSED}
         async with rig.env.pool.connection() as conn:
             found = await store.poll(conn, ALICE)
-        assert found is not None and found.refused == 6
+        assert found is not None
+        assert found.refused == 6
         assert rig.bot.sent == []
 
     run(store_dsn, monkeypatch, body)
@@ -150,7 +151,8 @@ def test_without_an_open_request_nothing_is_linked(store_dsn: str, monkeypatch: 
         ]
         assert await poll(rig) == 0.0
         assert await states(rig) == {1: store.REFUSED, 2: store.ANSWERED}
-        assert rig.bot.sent == [] and rig.hub.bodies(request_id) == []
+        assert rig.bot.sent == []
+        assert rig.hub.bodies(request_id) == []
         assert rig.hub.records[(ALICE, bot.KIND)]["header"]["version"] == 1
 
     run(store_dsn, monkeypatch, body)
@@ -196,15 +198,18 @@ def test_the_record_write_and_its_failures(store_dsn: str, monkeypatch: pytest.M
         # three conflicts in a row
         hub.put_refusals = [(409, {"error": "version_conflict", "detail": {"expected": 3}})] * 3
         outcome, answers, log = await attempt(rig, 6002)
-        assert (outcome, answers) == (linking.FAILED, FAILED) and "code=version_conflict" in log
+        assert (outcome, answers) == (linking.FAILED, FAILED)
+        assert "code=version_conflict" in log
         # a refusal of the hub
         hub.put_refusals = [(400, {"error": "epoch_stale"})]
         outcome, answers, log = await attempt(rig, 6002)
-        assert (outcome, answers) == (linking.FAILED, FAILED) and "code=epoch_stale" in log
+        assert (outcome, answers) == (linking.FAILED, FAILED)
+        assert "code=epoch_stale" in log
         # an answer that names no version
         hub.put_refusals = [(200, {"version": "two"})]
         outcome, answers, log = await attempt(rig, 6002)
-        assert (outcome, answers) == (linking.FAILED, FAILED) and "code=response_invalid" in log
+        assert (outcome, answers) == (linking.FAILED, FAILED)
+        assert "code=response_invalid" in log
         # lost before the hub stored it, then after: sent again with the same bytes, one version
         hub.put_lost = ["before", "after"]
         assert (await attempt(rig, 6003))[:2] == (linking.LINKED, [{"step": "done"}])
@@ -212,7 +217,8 @@ def test_the_record_write_and_its_failures(store_dsn: str, monkeypatch: pytest.M
         # never reached the hub (enough losses also for a client that sends a request on a reused connection twice)
         hub.put_lost = ["before"] * 8
         outcome, answers, log = await attempt(rig, 6004)
-        assert (outcome, answers) == (linking.FAILED, FAILED) and "code=hub_unreachable" in log
+        assert (outcome, answers) == (linking.FAILED, FAILED)
+        assert "code=hub_unreachable" in log
         assert 6004 not in [a["user_id"] for a in accounts(rig)]
 
     run(store_dsn, monkeypatch, body)
@@ -290,7 +296,8 @@ def test_a_newer_request_keeps_its_place_when_the_older_one_ends() -> None:
         second = asyncio.create_task(linking.handle(newer))  # type: ignore[arg-type]
         await asyncio.sleep(0)
         current = linking.links(context)[ALICE]
-        assert current is not replaced and current.code_hash == linking.code_hash("WXYZ6789")
+        assert current is not replaced
+        assert current.code_hash == linking.code_hash("WXYZ6789")
         replaced.ended.set()
         await first
         assert linking.links(context)[ALICE] is current
