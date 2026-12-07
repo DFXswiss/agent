@@ -1,7 +1,7 @@
 # ADR-538: A runner device is only hardware – every credential function runs centrally
 
 Status: Accepted (2026-12-03; rule E-58 of the owner). Supersedes in part ADR-007, ADR-010, ADR-011, ADR-015,
-ADR-051, ADR-052, ADR-053, ADR-065, ADR-074, ADR-075, ADR-078 §7, ADR-081 §7, ADR-090 §2 and §4, ADR-092, ADR-099,
+ADR-051, ADR-052, ADR-053, ADR-065, ADR-079 (c), ADR-074, ADR-075, ADR-078 §7, ADR-081 §7, ADR-090 §2 and §4, ADR-092, ADR-099,
 ADR-100, ADR-110 §1, ADR-325 §6a, ADR-370, ADR-681, ADR-465 (the `login` part of the platform profile), ADR-470 §2 and §3 (who holds the platform key) and ADR-471 (who
 receives the organization keys); section 10 lists each part.
 
@@ -133,21 +133,31 @@ sentence names devices of an organization itself, that sentence holds.
 
 - What a runner carries for a session – prompts, results, journal records, checkpoints, workspace archives and
   snapshots – is sealed end to end between the guest of the VM and the party that reads it (the person's client, the
-  central executor), with the guest's key of the current boot and the key the central executor seals to that key.
-  That key is at most the current epoch of the workgroup key of the VM's own workgroup (a workgroup VM serves one
-  workgroup, ADR-075 §4) - never the organization key, never another workgroup's key, never an older epoch the
-  session does not need; where a session needs less (one session's content), the central executor seals a key per
-  session instead. The runner keeps no scope key of an organization or workgroup; it forwards opaque items and their
-  metadata (sizes, IDs, sequence numbers, times) and can neither read nor use them.
+  central executor), with the guest's key of the current boot (section 3, from P3) and a **session key**: a fresh key
+  per session that the central executor creates and seals to that boot key. The central executor reads what a session
+  needs from the workgroup's content with the workgroup key it holds and seals it under the session key; the guest
+  never receives an organization or workgroup key. The runner keeps no scope key of an organization or workgroup; it
+  forwards opaque items and their metadata (sizes, IDs, sequence numbers, times) and can neither read nor use them.
 - **Boundary B4** ([00-overview.md](../spec/00-overview.md) §3, [PLATFORM-DESIGN.md](../PLATFORM-DESIGN.md)): until
   P7 the guest holds no scope key and gets the plaintext of its own workgroup from the runner. With P7 it holds, in
-  memory and for the current boot only, the one workgroup key (or session key) above; B4 changes accordingly and gets
-  a note there.
+  memory and for the current boot only, the session keys of its own sessions; B4 changes accordingly and gets a note
+  there.
+- **Organization and workgroup keys leave the runner devices (P7).** With the release of P7 the recipient rule of
+  section 5 extends to the scopes `org` and `wg`: among platform devices only the central executors are W2 recipients
+  of them, wrappers apply it, recipients re-check it, and the hub refuses such wraps for other platform devices under
+  W3 and deletes those it holds. The scheduler's `keys_pending` (ADR-075 §3, ADR-471 §2) judges a runner device of
+  the platform by its session-key path (a VM whose guest reported a boot key) instead of by holding the workgroup key,
+  so sessions keep being placed on runner devices. The client of an admin of each organization with platform access
+  rotates every organization and workgroup key of that organization once (04-crypto.md §5.10), deciding it from the
+  root-signed central certificates and the verified logs, not from a list of the hub; so no epoch a runner device
+  copied protects anything sealed after P7. Residual: content sealed before that rotation under an epoch a runner
+  device copied stays readable for it (section 8).
 - **Where the central executor gets the organization keys.** It receives them exactly as a certified platform device
   receives them today: it joins every organization with platform access by itself
   ([ADR-471](471-platform-devices-serve-every-organization.md)) and gets the organization and workgroup keys over the
   existing wraps of the key holders (04-crypto.md §6.3) – possible because it is a device the platform log certifies
-  (section 1); no new key path and no new consent rule is added, and the hub stays blind. When P7 is done, the runner devices are no longer recipients of those wraps.
+  (section 1); no new key path and no new consent rule is added, and the hub stays blind. From P7 the runner devices
+  of the platform are no longer recipients of those wraps (above).
 - **Devices of an organization** (a customer's own hardware) are outside this section until open decision D-538-1 is
   taken: they keep their own organization keys as today, and the central executor never receives keys of an
   organization only because one of its own devices runs a session.
@@ -231,6 +241,12 @@ sentence names devices of an organization itself, that sentence holds.
     04-crypto.md §5.10 does when a device stops being eligible; the same release decides it from the root-signed
     central certificates and the verified log, not from a list of the hub. P6 counts as done for an organization when
     that rotation is done.
+  - **Operator's secrets re-issued.** A rotation re-encrypts the same token values, and the runner devices read the
+    operator's secrets in plaintext (files, operations). So the strip re-issues each at its provider and revokes the old
+    one: a new OpenRouter key and management key, a new operator GitHub token, a new login of every operator
+    subscription (the old token revoked), a new MDM credential and a new private key of the GitHub App "agent CI" (the
+    old key deleted at GitHub); the new values exist only as records of the central family. P6 counts as done when
+    they are re-issued. Persons' tokens that runner devices opened for operations are a residual (section 8).
   - Residual: until a person's or an organization's rotation is done, a runner device that copied that `CK` or that
     `cred` key before the strip can open the records sealed under it with its copy (section 8); no new secret is sealed
     for a key it holds.
@@ -288,40 +304,53 @@ path is removed only after every running session moved over by itself.
 4. **P3 central model relay**: on platform devices (devices of an organization keep their provisioning until D-538-1,
    section 6) new sessions and every renewal of a running session's provisioning get a relay grant
    (renewals happen anyway, 05-runner.md §10.2); a session keeps its old provisioning until then, so none loses model
-   access. The operator's secrets are imported as records; the pool serves from records only.
+   access. The guest's boot key (section 3) comes with this step. The operator's secrets are imported as records; the
+   pool serves from records only.
 5. **P4 operations**: `github.*`, `mail.find`, `dfx.debug`, `github.connect`, the MDM calls of the Mac controllers and
-   the GitHub calls of the CI controller run centrally.
+   the GitHub calls of the CI controller run centrally; from this step the workspace transfers of `github.checkout`
+   and `github.commit` are sealed between the central executor and the guest's boot key (section 4), never carried in
+   plaintext.
 6. **P5 central platform key** (section 5): the release that knows the central family is on the central executors and
    in the operator CLI; the operator certifies its first epoch and wraps it for the central executors only; `CK` are
    sealed for it, the operator secrets re-sealed, and every new secret goes to it. No device is decertified.
 7. **P6 strip**: the recipient rule and the hub deletions of section 5 are in force first; then the runner code of
    section 6 is removed, the settings are refused, `hardware_only` fails on anything left, the clients rotate every
-   person's `CK` once, and every existing runner device of the platform is stripped with the runbook (devices of an
-   organization: section 6, D-538-1)
+   person's `CK` once, the operator's secrets are re-issued at their providers (section 5), and every existing runner
+   device of the platform is stripped with the runbook (devices of an organization: section 6, D-538-1)
    ([runner-installation.md](../runbooks/runner-installation.md) "Strip an existing runner device").
-8. **P7 sealed content** (section 4a): the guest's boot key, the one workgroup key (or session key) sealed to it by
-   the central executor, boundary B4 changed accordingly, prompts, records, checkpoints and workspace transfers sealed between guest and reader; the runner drops
-   its scope keys of organizations and workgroups. Running sessions move at their next start or restore.
+8. **P7 sealed content** (section 4a): session keys sealed to the guest's boot key by the central executor, boundary B4
+   changed accordingly, prompts, records and checkpoints sealed between guest and reader; the recipient rule for the
+   scopes `org` and `wg`, the scheduler's `keys_pending` by the session-key path and the one-time rotation of every
+   organization and workgroup key; the runner drops its scope keys of organizations and workgroups. Running sessions
+   move at their next start or restore.
 
 ### 8. Threat model
 
-- *Compromised guest* (from P7): it reads what its workgroup's sessions read anyway, and with the key of section 4a
-  the content of its own workgroup sealed under that epoch - no other workgroup, no organization key, no credential
-  and no session grant of another VM; the key lives in memory for the boot. Before P7 the guest holds no key (B4).
+- *Compromised guest* (from P7): it reads what its own sessions read anyway, with their session keys (section 4a) -
+  no workgroup or organization key, no other session's content, no credential and no session grant of another VM;
+  the keys live in memory for the boot. Before P7 the guest holds no key (B4).
 - *Compromised device of an organization*: unchanged until D-538-1 (section 6): it holds what its organization's
   credentials and keys give it today, never the platform key (ADR-470).
 - *Compromised runner device* (of the platform): before, it could open every credential of the platform (ADR-470); after the strip it
   holds none at rest and no key, and nothing credential-related is addressed to its device key any more (section 5).
   Residual of the transition: a device that copied a person's `CK` or an organization's `cred` key before the strip
-  can open the records sealed under it until that person's or organization's rotation is done (section 5). Residual: a host controls its VMs (memory, disk) and can attack the sessions running on it while they
-  run, also by giving the central executor a key of its own instead of the guest's when the grant is sealed; Apple
-  virtualization offers no attestation that would close this. What it can take is the session grants of its own running
-  sessions and the content of those sessions (A7), never a provider credential, a token, a signing key or `CK`.
+  can open the records sealed under it until that person's or organization's rotation is done (section 5), and an
+  organization or workgroup epoch it copied before P7 keeps opening the content sealed under it before that rotation
+  (section 4a). The token values a runner device used or read before the strip (persons' GitHub tokens and
+  subscription tokens it opened for operations) stay valid at their providers until they expire or are re-issued; the
+  operator's secrets are re-issued at the strip (section 5), the persons' are a residual their owners can end by
+  connecting again. Residual: a host controls its VMs (memory, disk) and can attack the sessions running on it while
+  they run, also by giving the central executor a key of its own instead of the guest's boot key; Apple
+  virtualization offers no attestation that would close this. What it can take is the session grants and session keys
+  of its own running sessions and the content of those sessions (A7) - never a workgroup or organization key, a
+  provider credential, a token, a signing key or `CK`.
 - *Compromised central executor*: every credential of the platform and the session content of every organization with
   platform access (it holds their keys, section 4a) – what a compromised platform device can open today under ADR-470
   and ADR-471, now on one host the operator hardens instead of on every device. Organization devices stay outside
   (section 4a). Mitigation: decertification of the central executor (its certificate, a new epoch of the central
-  platform key and rotation of the organization keys by their holders), the hardening of its host and D-538-2.
+  platform key, rotation of the organization and workgroup keys by their holders and of every person's `CK` and every
+  organization's `cred` scope by the clients as in P6, and re-issue of the operator's secrets at their providers),
+  the hardening of its host and D-538-2.
 - *Hub application*: unchanged; it never holds the platform key, `CK` or a credential.
 - *Compromised hub host*: today it yields ciphertext only ([KONZEPT §5](../KONZEPT.md#k-5), ADR-003). A central
   executor on the hub host – as a process or in a service VM, which does not protect against the host's root – would
@@ -365,6 +394,8 @@ path is removed only after every running session moved over by itself.
 - [ADR-051](051-login-reads-the-terminal-screen.md): `claude setup-token` runs in the central executor; the reading of
   the screen stays as decided.
 - [ADR-065](065-github-existing-token.md): the existing token is checked and stored by the central executor.
+- [ADR-079](079-no-approval-as-precondition.md) decision (c): the operator pool is served by the central executor
+  from further subscriptions of the operator, not from `OPERATOR_SUBSCRIPTION_DIR` on a runner device.
 - [ADR-325](325-dedicated-mac.md) §6a: the operator's MDM connector runs in the central executor; the Mac controller
   asks it for the erase of its box (section 2).
 - [spec 16 §18](../spec/16-ci-runners.md) (decision D-4 of 2026-11-30): the GitHub App "agent CI" and its calls move
@@ -396,8 +427,8 @@ path is removed only after every running session moved over by itself.
 
 - The rule [E-58](../KONZEPT.md#e-58) is new, with an open deviation in [part D](../KONZEPT.md#d-offen) until P7
   (the credentials leave the runner devices with P6, the readable session content with P7);
-  [05-runner.md](../spec/05-runner.md) §1.3, §2.5b, §10, §11, §12 and §16 describe today's state until their packages
-  change them.
+  [05-runner.md](../spec/05-runner.md) §1.3, §2.5b, §2.6, §6, §10, §11, §12 and §16 describe today's state until their
+  packages change them.
 - Model traffic of every platform session passes the central executor's host: its bandwidth and availability become a
   limit of the platform (more than one central executor, section 1).
 - New platform devices need neither Claude Code nor Chromium once P6 is done; until then the existing install steps

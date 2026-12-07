@@ -420,6 +420,10 @@ verified platform log (§2.6). A device of an organization never runs the step.
 
 ### 2.6 Credential cache
 
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §6 (rule [E-58](../KONZEPT.md#e-58), step P6): a runner
+> device of the platform has no credential cache; the records are fetched and opened by the central executor. This
+> section describes the state built today.
+
 Records are fetched on `credentials` hint or when a session needs them, cached encrypted (`credential_cache`),
 decrypted only for the duration of use (gateway provisioning, GitHub call, quota poll). Deleted credentials
 (`404`) are purged from cache and from all guest gateways (`PUT …/credential` with access removed → session
@@ -1375,6 +1379,10 @@ Warm-pool path total target ≤ 3 s; clone path ≤ 8.5 s; both under the 10 s r
 Each transition carries the device timestamp; the hub stores its receive time.
 
 ### 6.2 Prompt delivery (follow-up)
+
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-58](../KONZEPT.md#e-58), step P7): the
+> runner of the platform no longer decrypts a prompt; it carries the prompt sealed between the reader and the guest's
+> session key. The steps below describe the state built today.
 
 1. Verify the prompt event; decrypt; `POST /v1/sessions/{id}/prompts` (hash registered first).
 2. Control: empty the input box by reading it – capture the pane and send `C-e C-u` ×3 per round, at most 20

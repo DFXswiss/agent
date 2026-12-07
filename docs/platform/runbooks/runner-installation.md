@@ -289,7 +289,11 @@ lose model access.
    - `agent-runner status` shows the hub connection, the pool and the sessions as before.
 6. Watch the device for a day (sessions start and answer, no `credential_missing` in the daemon log), then strip the
    next one.
-7. After the last device: follow the open rotations (ADR-538 §5): every person's `CK` (the P6 release of the browser
+7. After the last device, re-issue every operator secret the runner devices held at its provider and revoke the old
+   one (ADR-538 §5): a new OpenRouter key and management key, a new operator GitHub token, a new login of every
+   operator subscription (old token revoked), a new MDM credential and a new private key of the GitHub App "agent CI"
+   (old key deleted at GitHub); store the new values only as records of the central family with the operator CLI.
+8. Then follow the open rotations (ADR-538 §5): every person's `CK` (the P6 release of the browser
    and of the agent tool rotates it once, at the next unlock or start, without any list of the hub) and the `cred`
    scope of every organization with platform access with its company records (rotated once by the browser or agent
    tool of an admin of that organization). The hub's list of open rotations is a view for the operator only. The strip
