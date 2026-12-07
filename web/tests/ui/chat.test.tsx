@@ -42,6 +42,8 @@ async function taskPage(
     sessions: options.session === null ? [] : [{ session: sessionRow(t, options.session ?? {}), transitions: [] }],
   }));
   t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null, head: 0 }));
+  // the tab "Details" shows the task's links (ADR-455); a hub with the route needs no extra read of the task
+  t.client.on(`GET /v1/tasks/${TASK}/links`, () => ({ links: [] }));
   const search = options.search ?? '?tab=chat';
   const mounted = mount(t, [{ path: PAGE, element: <TaskScreen /> }], `/o/${t.org}/t/${TASK}${search}`, options.locale);
   await screen.findByTestId('task.screen');
