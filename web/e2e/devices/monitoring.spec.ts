@@ -140,8 +140,9 @@ test('shows device, VM and session with units, live values, charts and the capac
   await expect(table).toContainText('1.25 cores');
   await expect(charts.locator('[data-chart="network"]')).toContainText('Received');
   await expect(charts.getByTestId('monitoring.range.source')).toHaveText('Raw samples, one point per 15 s');
+  // the client asks for the range, the hub answers its window (30-minute steps from the rollups)
   const weekly = page.waitForRequest(
-    (request) => request.url().includes('/v1/monitoring/series') && request.url().includes('step=1800'),
+    (request) => request.url().includes('/v1/monitoring/series') && request.url().includes('range=7d'),
   );
   await charts.getByTestId('monitoring.range.7d').click();
   await weekly;

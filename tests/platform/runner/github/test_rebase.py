@@ -10,6 +10,7 @@ import base64
 import json
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
 
@@ -20,8 +21,9 @@ from agent_runner.github import access, commit, gitobj, rebase, signing
 from agent_runner.github.client import GitHubClient, GitHubError, GitHubSettings
 from agent_runner.github.executors import EXECUTORS
 from agent_runner.github.op_prechecks import PRECHECKS
-from agent_runner.operations import results
+from agent_runner.operations import checks, results
 from agent_runner.operations.extensions import CheckFailed, OperationContext, OperationFailed, PrecheckRequest
+from agent_runner.operations.settings import DEFAULTS, WorkgroupSettings
 
 FORK = "example-user/hello"
 UPSTREAM = "example-org/hello"
@@ -564,7 +566,13 @@ def test_a_message_that_is_no_text_is_refused() -> None:
 # -- the pre-check ---------------------------------------------------------------------------------------------------
 
 
-def precheck(git: Git, monkeypatch: pytest.MonkeyPatch, params: dict[str, Any], own: set[str]) -> Any:
+def precheck(
+    git: Git,
+    monkeypatch: pytest.MonkeyPatch,
+    params: dict[str, Any],
+    own: set[str],
+    settings: WorkgroupSettings = DEFAULTS,
+) -> Any:
     async def identity(_request: Any) -> dict[str, Any]:
         return ATTRIBUTION
 
@@ -589,7 +597,7 @@ def precheck(git: Git, monkeypatch: pytest.MonkeyPatch, params: dict[str, Any], 
         context=SimpleNamespace(pool="pool"),
         operation=SimpleNamespace(id="op"),  # type: ignore[arg-type]
         session=SimpleNamespace(task_id="t", wg_id="w"),  # type: ignore[arg-type]
-        settings=None,  # type: ignore[arg-type]
+        settings=settings,
         params={"repo": FORK, "branch": "feat", "onto": "develop", **params},
     )
     return asyncio.run(rebase.check(request))
@@ -640,6 +648,18 @@ def test_every_refusal_of_the_precheck(monkeypatch: pytest.MonkeyPatch, change: 
     assert failed.value.code == code
     if change == "no_onto":
         assert failed.value.message == rebase.NO_ONTO
+
+
+def test_the_upstream_is_on_the_repository_list_when_the_list_is_set(monkeypatch: pytest.MonkeyPatch) -> None:
+    # ADR-054: a non-empty list allows exactly its repositories - the fork's parent, given or not, is one of them
+    git, c = world()
+    only_fork = WorkgroupSettings(repositories=frozenset({FORK}), protected_branches=(), pr_draft_default=True)
+    for params in ({}, {"upstream": UPSTREAM}):
+        with pytest.raises(CheckFailed) as failed:
+            precheck(git, monkeypatch, params, {c["c2"]}, only_fork)
+        assert (failed.value.code, failed.value.message) == ("repo_not_allowed", checks.NOT_ALLOWED)
+    both = replace(only_fork, repositories=frozenset({FORK, UPSTREAM}))
+    assert precheck(git, monkeypatch, {}, {c["c2"]}, both).data["upstream"] == UPSTREAM
 
 
 def test_the_type_is_registered() -> None:

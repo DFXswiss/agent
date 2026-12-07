@@ -1,0 +1,52 @@
+{
+  "devices": [
+    {
+      "device_id": "01930014-0000-7000-8000-000000000014",
+      "kind": "platform",
+      "state": "active",
+      "online": true,
+      "last_seen_at": "2026-12-04T17:58:00.000Z",
+      "agent_version": "0.1.0",
+      "capacity": {
+        "vm_memory_budget_mib": 28672,
+        "vm_memory_used_mib": 16853,
+        "vm_slots_total": 3,
+        "vm_slots_free": 1,
+        "pool_ready": 0,
+        "cpus": 12,
+        "memory_free_mib": 11818,
+        "memory_measured_free_mib": 11818,
+        "memory_promised_mib": 16800,
+        "memory_promise_max_mib": 57344,
+        "memory_queued_mib": 16384,
+        "vms_queued": 2,
+        "cpu_load_pct": 17,
+        "cpu_load_max_pct": 92
+      },
+      "capacity_low": true,
+      "capacity_reasons": [
+        "queued"
+      ],
+      "memory_use": {
+        "used_mib": 16853,
+        "budget_mib": 28672,
+        "share": 0.5877859933035714,
+        "short": false,
+        "low_below_mib": 2867.2
+      },
+      "cpu_use": {
+        "load_pct": 17,
+        "bound_pct": 92,
+        "short": false,
+        "share": 0.17,
+        "cores": 12,
+        "load_cores": 2.04,
+        "bound_cores": 11.04
+      },
+      "session_limit": null,
+      "assigned_wgs": [
+        "01930002-0000-7000-8000-000000000002"
+      ]
+    }
+  ]
+}
