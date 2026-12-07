@@ -6,8 +6,9 @@ GitHub already knows the name (app names are unique on GitHub). The app's slug, 
 is always the one of GitHub's conversion answer, never derived from the name.
 
 The steps in the browser run in a session of the platform browser (ADR-085) of the repositories' fixed task, driven
-by the controller through the runner's CI area (`Browser`, ops `browser` of `area.py`); the steps at GitHub's API run
-in the controller (`AppApi`):
+by the controller through the runner's CI area (`Browser`, ops `browser` of `area.py`; the area acts only for the main
+session of a task the workgroup's settings name in `fixed_tasks`, ADR-670); the steps at GitHub's API run in the
+controller (`AppApi`):
 
 1. **Create** in the owning organisation through GitHub's app-manifest flow: open
    `https://github.com/organizations/<org>/settings/apps/new`, post the manifest (`manifest`) to it with a random

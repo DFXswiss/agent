@@ -1314,7 +1314,9 @@ Ordered by the client on 2026-11-27 ("mach du das mit browser use"): no person c
 
 1. **Create** in the organisation of the first repository through GitHub's app-manifest flow, in a session of the
    platform browser ([ADR-085](../adr/085-browser-as-platform-operation.md)) of the repository's fixed task, driven
-   by the controller over the runner's socket (op `browser`, only navigate, evaluate, click, snapshot, wait): open
+   by the controller over the runner's socket (op `browser`, only navigate, evaluate, click, snapshot, wait; only for
+   the open main session of a task that the workgroup's verified `settings.workgroup` names in `fixed_tasks` and that
+   the device runs, else `owner_not_fixed` - [ADR-670](../adr/670-fixed-task-in-the-workgroup-settings.md)): open
    `organizations/<org>/settings/apps/new`, post the manifest with a random `state`, confirm "Create GitHub App".
    Manifest: name "agent CI" (or `--name`, §18.4), webhook off, no events, `public` only when several organisations install it, and only
    the permission `organization_self_hosted_runners: write` – the right to register runners of the organisation,

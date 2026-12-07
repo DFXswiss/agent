@@ -1301,10 +1301,12 @@ repository the task's GitHub identity reaches, ADR-054), `protected_branches` pa
 `[]`: the platform protects no branch on its own, GitHub's branch protection of the repository applies, ADR-079 §3,
 interpretation A17), `pr_draft_default` (true), and optionally (KOR-51, ADR-094 §§5–6) `merge_criteria
 {passed_verdicts, verdict_profile, checks_green, github_approvals}` (defaults 0, `review`, false, 0: nothing beyond
-GitHub's own rules) and `separate_duties` (false). Repository-level checks: `repo` (and the upstream of `github.rebase`) in the
+GitHub's own rules) and `separate_duties` (false), and `fixed_tasks` (CI-04, ADR-670: repository → its fixed task,
+default none; the CI area drives the platform browser of `agent-ci setup` only for the main session of such a task,
+`16-ci-runners.md` §17.9). Repository-level checks: `repo` (and the upstream of `github.rebase`) in the
 allow-list when the list is not empty (`repo_not_allowed`) and accessible with the task's GitHub identity - the task
 owner's records, the owner's own connection only where the owner released it to the workgroup, never the person whose
-instruction started the turn (KONZEPT E-63, ADR-636, which replaces HOT-14's acting user here; `05-runner.md` §12 step
+instruction started the turn (KONZEPT E-64, ADR-636, which replaces HOT-14's acting user here; `05-runner.md` §12 step
 3; `github_not_connected`, `repo_not_accessible` - the latter is held with one next step, below). `github.list_repositories` marks every entry `allowed` when the
 list is empty. Retry: retryable failures (network, GitHub 5xx, 429, secondary rate limit) are retried
 by the runner inside the same operation: 3 attempts, delays 2 s, 8 s, 30 s (respecting `Retry-After`); then
