@@ -3,11 +3,12 @@
 // (`device_short`) and whether a cut turn is repeated there (`cut`, section 6) – metadata only
 // (`contracts/audit/task.moved.json`); the row's session is the released one, also when its end created no next
 // session (the target is then the stored one). Never for the source device, and none without a stored target when no
-// next session is created (03-api.md section 4.6.3, ADR-631 addendum item 4). The task page shows the newest move as a note ("Moved to <device>
-// because <device> had no room") while that released session is the task's current main session or the one right
-// before it (`movedHere`). The rows come from the
-// organization's audit filtered by the action and the task (`GET /v1/orgs/{org}/audit`), as the model switch line reads
-// its rows (`core/credentials/switches.ts`); a row whose detail does not have the contract's form is left out.
+// next session is created (03-api.md section 4.6.3, ADR-631 addendum item 4). The task page shows the newest move as a
+// note ("Moved to <device> because <device> had no room") while that released session is the task's current main
+// session, the session the current main session continues after a cut (`failover_of`), or the main session right
+// before it while the current one runs on the row's target (`movedHere`). The rows come from the organization's audit
+// filtered by the action and the task (`GET /v1/orgs/{org}/audit`), as the model switch line reads its rows
+// (`core/credentials/switches.ts`); a row whose detail does not have the contract's form is left out.
 import { type AuditRow, auditTarget, isUuid, NO_FILTERS, parseAuditPage } from '../monitoring/audit';
 import type { RequestsContext } from '../requests/client';
 import type { TasksState } from '../store/slices/tasks';
