@@ -430,20 +430,17 @@ def test_a_result_shows_its_type_by_its_shape() -> None:
 
 
 def test_the_result_shapes_are_the_contract_s() -> None:
-    """`records.RESULT_KEYS` follows `contracts/ops/objects.json`; no other result there has either shape."""
+    """`records.RESULT_KEYS` follows `contracts/ops/objects.json`; no other result there has any of these shapes."""
     objects = json.loads((CONTRACTS / "ops" / "objects.json").read_text(encoding="utf-8"))["$defs"]
     for op_type, (required, optional) in records.RESULT_KEYS.items():
         found = objects["result_" + op_type.replace(".", "_")]
         assert found["additionalProperties"] is False
         assert set(found["required"]) == set(required)
         assert set(found["properties"]) - set(found["required"]) == set(optional)
-    others = [
-        value
-        for name, value in objects.items()
-        if name.startswith("result_") and name not in {"result_github_commit", "result_github_rebase"}
-    ]
-    for required, _optional in records.RESULT_KEYS.values():
-        assert not any(required <= set(value.get("properties", {})) for value in others)
+    for op_type, (required, _optional) in records.RESULT_KEYS.items():
+        own = "result_" + op_type.replace(".", "_")
+        others = [value for name, value in objects.items() if name.startswith("result_") and name != own]
+        assert not any(required <= set(value.get("properties", {})) for value in others), op_type
 
 
 OTHER_TASK = "01930009-0000-7000-8000-0000000000aa"
@@ -564,6 +561,65 @@ def test_own_commits_ask_the_hub_only_for_a_commit_this_device_does_not_know(
         assert asked == [(TASK, records.TASK_COMMIT_TYPES)]
         answer.clear()  # the hub answers nothing (unreachable, refused): this device's own commits only
         assert await results.own_commits(None, env.pool, TASK, wg_id=WG, storage_key=key) == {"f" * 40}
+
+    run(rig, body)
+
+
+def pull_result(number: int, url: str | None = None, **extra: Any) -> dict[str, Any]:
+    """A `github.create_pull_request` result of the contract's shape (`result_github_create_pull_request`)."""
+    return {
+        "number": number,
+        "url": url or f"https://github.example/{REPO}/pull/{number}",
+        "id": 77,
+        "draft": True,
+        **extra,
+    }
+
+
+def test_task_pulls_on_this_device_and_from_the_hub(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-552 (`github.rerun`): the pull requests the task opened or found, here - succeeded, or a duplicate whose
+    original succeeded - and, with `hub`, those the hub registered for it on another device (the repository from the
+    signed result's URL)."""
+
+    async def body(env: Any) -> None:
+        kit_ = await setup(env)
+        sid = await kit_.session()
+        params = {"repo": "Example-Org/Example-Repo", "head": "feat", "base": "develop", "title": "T"}
+        opened = await kit_.request(sid, "github.create_pull_request", params)
+        found = await kit_.request(sid, "github.create_pull_request", {**params, "repo": "example-org/other"})
+        again = await kit_.request(sid, "github.create_pull_request", {**params, "repo": "example-org/third"})
+        lost = await kit_.request(sid, "github.create_pull_request", {**params, "repo": "example-org/fourth"})
+        failed = await kit_.request(sid, "github.create_pull_request", {**params, "repo": "example-org/fifth"})
+        unknown = uuid7()
+        async with env.pool.connection() as conn:
+            await records.update(conn, opened, state="succeeded", result=pull_result(5))
+            await records.update(conn, found, state="succeeded", result=pull_result(6, existing=True))
+            # a duplicate takes the original's pull request; one whose original is not known names none
+            await records.update(conn, again, state="duplicate", duplicate_of=found)
+            await records.update(conn, lost, state="duplicate", duplicate_of=unknown)
+            await records.update(conn, failed, state="failed", error_code="not_found")
+        remote = remote_result(kit_, 1, succeeded(pull_result(8, f"https://github.example/{REPO}/pull/8", fork="u/r")))
+        wrong_number = remote_result(kit_, 2, succeeded(pull_result(9, f"https://github.example/{REPO}/pull/10")))
+        not_a_pull = remote_result(kit_, 3, succeeded(pull_result(11, f"https://github.example/{REPO}/issues/11")))
+        await pull(env)
+        attested = [
+            records.Attested(op, "github.create_pull_request", await event_of(env, op))
+            for op in (remote, wrong_number, not_a_pull)
+        ]
+        asked: list[tuple[str, tuple[str, ...]]] = []
+
+        async def hub(_context: Any, task_id: str, types: Any) -> list[records.Attested]:
+            asked.append((task_id, tuple(types)))
+            return attested
+
+        monkeypatch.setattr(device_api, "succeeded_operations", hub)
+        key = env.sync.storage_key
+        here = {("example-org/example-repo", 5), ("example-org/other", 6), ("example-org/third", 6)}
+        assert await results.task_pulls(None, env.pool, TASK, wg_id=WG, storage_key=key) == here
+        assert asked == []
+        every = await results.task_pulls(None, env.pool, TASK, wg_id=WG, storage_key=key, hub=True)
+        assert every == here | {(REPO, 8)}
+        assert asked == [(TASK, ("github.create_pull_request",))]
 
     run(rig, body)
 
