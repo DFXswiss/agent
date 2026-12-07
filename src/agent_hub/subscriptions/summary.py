@@ -539,27 +539,74 @@ def released_at(rows: Sequence[Row], now: int, at: int) -> list[Row]:
     return found
 
 
+def moments_of(row: Row, now: int) -> set[int]:
+    """The moments in `(now, now + PREVIEW_MS]` at which the figure of one subscription can change: the resets of its
+    counted windows and, exhausted, its release."""
+    moments = [window.resets for window in counted_windows(() if row.reading is None else row.reading.windows)]
+    if row.usage is not None and row.usage.state == "exhausted":
+        moments.append(row.usage.release)
+    return {at for at in moments if at is not None and now < at <= now + PREVIEW_MS}
+
+
 def changes(rows: Sequence[Row], now: int) -> list[int]:
-    """The moments in `(now, now + PREVIEW_MS]` at which a figure can change: the resets of the counted windows and the
-    releases of the exhausted subscriptions, ascending, each once."""
+    """The moments in `(now, now + PREVIEW_MS]` at which a figure can change (`moments_of`), ascending, each once."""
     found: set[int] = set()
     for row in rows:
-        moments = [window.resets for window in counted_windows(() if row.reading is None else row.reading.windows)]
-        if row.usage is not None and row.usage.state == "exhausted":
-            moments.append(row.usage.release)
-        found.update(at for at in moments if at is not None and now < at <= now + PREVIEW_MS)
+        found.update(moments_of(row, now))
     return sorted(found)
+
+
+def preview_figure(row: Row, now: int, at: int) -> float | None:
+    """The figure of one subscription in its line's headline at `at` of the preview (`released_at`, `_part`)."""
+    return _part(released_at((row,), now, at)[0], at, is_view(row))[1]
+
+
+class _Lines:
+    """The headline of every category of the preview, kept per moment: a subscription's figure changes only at its own
+    moments (`moments_of`), so a moment recomputes only the subscriptions due then and the means of their categories -
+    each mean summed in the order of the rows, as `totals` sums it, so every value equals that of `line_totals`."""
+
+    def __init__(self, rows: Sequence[Row], now: int) -> None:
+        self.rows, self.now = rows, now
+        self.figures = [preview_figure(row, now, now) for row in rows]
+        self.members: dict[str, list[int]] = {}
+        for position, row in enumerate(rows):
+            self.members.setdefault(row.category, []).append(position)
+        self.means = {category: self._mean(category) for category in self.members}
+
+    def _mean(self, category: str) -> float | None:
+        figures = (self.figures[position] for position in self.members[category])
+        found = [figure for figure in figures if figure is not None]
+        return sum(found) / len(found) if found else None
+
+    def advance(self, due: Iterable[int], at: int) -> None:
+        """The subscriptions at the positions `due` at `at` (every other one keeps its figure)."""
+        touched = set()
+        for position in due:
+            self.figures[position] = preview_figure(self.rows[position], self.now, at)
+            touched.add(self.rows[position].category)
+        for category in touched:
+            self.means[category] = self._mean(category)
+
+    def point(self, lines: Sequence[tuple[str, str]]) -> list[float | None]:
+        return [self.means.get(category) if provider == PROVIDER else None for category, provider in lines]
 
 
 def preview(rows: Sequence[Row], lines: Sequence[tuple[str, str]], now: int) -> dict[str, Any]:
     """How every line recovers over the next 7 days without further use (module docstring)."""
     end = now + PREVIEW_MS
-    moments = [now, *(at for at in changes(rows, now) if at < end), end]
+    due: dict[int, list[int]] = {}
+    for position, row in enumerate(rows):
+        for at in moments_of(row, now):
+            due.setdefault(at, []).append(position)
+    moments = [now, *sorted(at for at in due if at < end), end]
+    current = _Lines(rows, now)
     x: list[int] = []
     values: list[list[float | None]] = [[] for _ in lines]
     for position, at in enumerate(moments):
-        found = line_totals(released_at(rows, now, at), at)
-        point = [found.get(line) for line in lines]
+        if position > 0:
+            current.advance(due.get(at, ()), at)
+        point = current.point(lines)
         inner = 0 < position < len(moments) - 1
         if inner and all(value == values[index][-1] for index, value in enumerate(point)):
             continue

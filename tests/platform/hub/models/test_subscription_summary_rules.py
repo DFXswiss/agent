@@ -5,6 +5,9 @@ with a real PostgreSQL is `test_subscription_summary.py`."""
 
 from __future__ import annotations
 
+import itertools
+import random
+import time
 from dataclasses import replace
 from datetime import timedelta
 from typing import Any
@@ -433,6 +436,66 @@ def test_the_preview_recovers_at_the_resets_and_releases() -> None:
     )
     assert steady["x"] == [summary.when(NOW), steady["to"]]
     assert steady["lines"][0]["milestones"] == [{"mark": mark, "at": summary.when(NOW)} for mark in summary.MARKS]
+
+
+def _many(count: int, seed: int) -> list[Row]:
+    """`count` subscriptions of every kind the preview meets, each with resets and a release of its own."""
+    chosen = random.Random(seed)
+    found = []
+    for index in range(count):
+        resets = [NOW + chosen.randrange(1, 9 * 24 * 60) * 60_000 for _ in range(3)]
+        windows = (
+            win("five_hour", chosen.choice([0, 37.5, 100]), resets[0]),
+            win("seven_day", chosen.uniform(0, 100), resets[1]),
+            win("weekly:fable", chosen.uniform(0, 100), resets[2]),
+            win("weekly:opus", 100, NOW + H),
+        )
+        state = chosen.choice(["usable", "usable", "exhausted", "other", None])
+        found.append(
+            row(
+                f"{index:04d}",
+                *(windows if chosen.random() > 0.1 else windows[3:]),
+                state=state,
+                release=NOW + chosen.randrange(-H, 8 * 24 * H) if state == "exhausted" else None,
+                category=chosen.choice([WORKSPACE, WORKSPACE, VIEW]),
+                verdict=chosen.choice([VERIFIED] * 8 + [UNVERIFIABLE, UNLOADED]),
+                unreadable=chosen.random() < 0.05,
+                read=chosen.random() > 0.05,
+            )
+        )
+    return found
+
+
+def _every_moment(rows: list[Row], lines: list[tuple[str, str]]) -> list[list[float | None]]:
+    """The values of the lines at every moment of the preview, each computed from all rows anew (`line_totals`)."""
+    end = NOW + summary.PREVIEW_MS
+    moments = [NOW, *(at for at in summary.changes(rows, NOW) if at < end), end]
+    return [[summary.line_totals(summary.released_at(rows, NOW, at), at).get(line) for line in lines] for at in moments]
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_the_preview_kept_per_moment_equals_every_moment_computed_anew(seed: int) -> None:
+    rows = _many(60, seed)
+    lines = [(WORKSPACE, "claude"), (VIEW, "claude"), (WORKSPACE, "other")]
+    for fable in (False, True):
+        shown = summary.for_fable(rows, fable)
+        found = summary.preview(shown, lines, NOW)
+        expected = _every_moment(shown, lines)
+        # the points the preview keeps are exactly those of the values computed anew at every moment, bit for bit
+        points = [list(point) for point in zip(*(line["values"] for line in found["lines"]), strict=True)]
+        kept = [expected[0], *(point for previous, point in itertools.pairwise(expected[:-1]) if point != previous)]
+        assert points == [*kept, expected[-1]]
+        assert found["lines"][2]["values"] == [None] * len(found["x"])
+
+
+@pytest.mark.timing  # it bounds the time of the figures of 200 subscriptions (CONTRIBUTING: `timing`)
+def test_the_figures_of_200_subscriptions_take_little_time() -> None:
+    rows = _many(MAX_SUBSCRIPTIONS, 7)
+    assert len(summary.changes(rows, NOW)) > 2 * MAX_SUBSCRIPTIONS
+    now = summary.EPOCH + timedelta(milliseconds=NOW)
+    started = time.perf_counter()
+    summary.compute(summary.Inputs(rows, None), summary.checked({}, now), now)
+    assert time.perf_counter() - started < 0.5
 
 
 # --- course ---
