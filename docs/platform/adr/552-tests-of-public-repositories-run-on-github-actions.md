@@ -96,8 +96,8 @@ reconciles when any of these workflows completes (`workflow_run`).
   legacy shards, twelve platform shards with the PostgreSQL server of the hub tests, the guest tests, the static gate
   and the quick web checks. Every test job has at most 9 minutes (the legacy shards and `timing` at most 7), the
   `scope` jobs before the shards at most 3 and the jobs after them at most 2, so every job stays under ten minutes. Waiting for a runner is not bounded
-  by a time limit: a full run of one head starts about 24 jobs (2 scope jobs, 12 platform shards, guest, combine, 4
-  legacy shards, timing, pytest, static, web), and GitHub runs at most as
+  by a time limit: a full run of one head starts about 26 jobs (2 `review 1` jobs, 2 scope jobs, 12 platform shards,
+  guest, combine, 4 legacy shards, timing, pytest, static, web), and GitHub runs at most as
   many jobs of an organization at the same time as its plan allows (GitHub's usage limits name, for standard runners,
   for example 20 on Free and 60 on Team). Several heads at once therefore queue on a small plan; the run then takes
   longer than ten minutes although no job does. The shard counts are the lever: fewer shards mean fewer parallel jobs
