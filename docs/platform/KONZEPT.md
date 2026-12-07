@@ -816,7 +816,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** gebaut – [ADR-090](adr/090-every-subscription-logged-in-centrally.md) (KOR-69): mehrere
   Anmeldungen je Inhaber und Messung, Verwendung je Abo und Umzug von den Token-Dateien; die Ansicht in der
   Oberfläche: [ADR-091](adr/091-subscriptions-at-a-glance.md) (KOR-68); Anmeldung auf der Seite „Meine Abos“ („Abo
-  hinzufügen“, „Jetzt anmelden“) und Verwaltung im Abschnitt „Claude-Abos“ der Einstellungen.
+  hinzufügen“, „Jetzt anmelden“) und Verwaltung im Abschnitt „Claude-Abos“ der Einstellungen. **Geschärft durch
+  [E-58](#e-58)** (2026-12-03): Anmeldung, Messung und Erneuerung laufen beim zentralen Ausführungsdienst der
+  Plattform, nie auf einem Runner-Gerät ([ADR-538](adr/538-a-runner-is-only-hardware.md)).
 
 <a id="e-32"></a>
 
@@ -1264,6 +1266,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Zuweisung durch einen Admin ([ADR-471](adr/471-platform-devices-serve-every-organization.md)); der
   Plattform-Schlüssel ([ADR-470](adr/470-platform-key.md)) gibt jedem Plattform-Gerät die Zugangsdaten jeder Person
   ohne Handgriff; jede Stelle, die heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
+  **Geschärft durch [E-58](#e-58)** (2026-12-03): „zentral“ heisst beim zentralen Ausführungsdienst der Plattform,
+  nie auf einem Runner-Gerät; „auf jedem Gerät verfügbar“ heisst, dass jede Sitzung auf jedem Gerät nutzen kann, was
+  sie braucht, nicht, dass jedes Gerät die Zugangsdaten hält
+  ([ADR-538](adr/538-a-runner-is-only-hardware.md)).
 
 <a id="e-51"></a>
 
@@ -1906,4 +1912,5 @@ Stand 2026-12-04. Was hier steht, widerspricht dem gebauten Stand noch und wird 
 | [E-50](#e-50) Konten der Organisation hängen am eintragenden Agenten | Ein Firmen-Datensatz (GitHub-Konto mit Signierschlüssel; seit [ADR-681](adr/681-github-app-company-identity.md) die GitHub App der Organisation mit ihrem privaten Schlüssel) gilt nur, solange sein Verfasser ein aktiver Admin oder dessen nicht widerrufener Agent ist ([spec/04-crypto.md](spec/04-crypto.md) §4.4, [ADR-078](adr/078-github-identities.md), `src/agent_runner/credentials/identities.py` `_author_key`). Ersetzt eine neue Kopplung den Agenten ([ADR-082](adr/082-agent-own-identity.md) §3, [ADR-320](adr/320-hosted-orchestrator.md) §1), werden alle diese Konten auf jedem Gerät ungültig (so am 2026-12-02) | Paket in Arbeit (beliebig viele Orchestratoren je Person, nichts ersetzt einen anderen Agenten) |
 | [E-55](#e-55) Ein Kontomodell | Nur der Passkey meldet im Browser an, ein Passkey ohne PRF wird abgewiesen ([E-12](#e-12)); es gibt weder E-Mail noch Passwort; ein Schlüssel meldet nur über das Agenten-Werkzeug an; ob ein Konto einen aktiven Passkey hat, unterscheidet heute Konten von Menschen und Konten eines Agenten allein (Wiederherstellung zu einem neuen Agenten, Ersetzen des Hauptorchestrators, alte Bestätigungsform; [ADR-071](adr/071-agent-own-account.md) §4, [ADR-082](adr/082-agent-own-identity.md) §9.10) | AUTH-02 … AUTH-08 ([ADR-563](adr/563-one-account-model.md) §16) |
 | [E-58](#e-58) Ein Runner ist nur Hardware | Der Runner-Dienst auf jedem Gerät hält den Plattform-Schlüssel und die `CK` aller Personen, öffnet jede Zugangsdaten-Aufzeichnung, gibt Modell-Zugangsdaten im Klartext an das Gateway der VM, meldet Claude-Abos an (Setup-Token über Claude Code auf dem Gerät, Postfach-Automation mit Chromium), erneuert und misst sie, führt jede GitHub-, Postfach- und `dfx.debug`-Operation mit Zugangsdaten aus und liest Dateien des Betreibers (`OPERATOR_SUBSCRIPTION_DIR`, `OPERATOR_GITHUB_TOKEN_FILE`, `OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE`); er hält die Schlüssel der Organisationen und öffnet damit Prompts und Sitzungsdaten, die er nur weiterleiten soll | [ADR-538](adr/538-a-runner-is-only-hardware.md), Pakete P1–P7 |
+| [E-58](#e-58) Geräte einer Organisation | Ausnahme bis zum Entscheid: Geräte einer Organisation (eigene Hardware eines Kunden, auch der eigene Mac von [ADR-074](adr/074-own-device-without-terminal.md)) behalten auch nach P6 die `cred`-Schlüssel, die sie mit der Zustimmung von [ADR-060](adr/060-direct-admission-of-existing-accounts.md) bekommen, die Zugangsdaten-Funktionen, die sie heute ausführen, und die Programme dafür ([ADR-538](adr/538-a-runner-is-only-hardware.md) §6) | Entscheid D-538-1 des Auftraggebers ([ADR-538](adr/538-a-runner-is-only-hardware.md) §9), dann Paket |
 | Ideen 27–47, §16 | Stand je Idee in [spec/01-requirements.md](spec/01-requirements.md) Block R-16 | dort genannt |

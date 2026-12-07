@@ -268,6 +268,10 @@ platform device reads every user's credentials, active or not. This is the **nam
 owner on 2026-12-04 and not redesigned now. It does not extend to the identity: no platform device, hub or key of the
 operator ever holds an identity or a slot key.
 
+Target of [ADR-538](538-a-runner-is-only-hardware.md) (rule [E-58](../KONZEPT.md#e-58)): from step P6 the exception
+narrows to the central executors of the platform - only they hold a platform key and a user's `CK`; runner devices
+hold none. This section describes the state built today.
+
 ### 13. Threat model and its limits
 
 | Attacker | Protection | Residual risk |

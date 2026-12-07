@@ -288,11 +288,13 @@ lose model access.
    device that copied a `CK` earlier could still open records sealed under that old `CK`.
 
 **An own Mac installed from the package** ([05 §16](../spec/05-runner.md#16-own-device-installation-without-a-terminal),
-ADR-074) has no settings to remove, but its installer put Claude Code into the package (`<payload>/host/claude-code-*`,
-linked from `<payload>/host/bin/claude`, which is on the daemon's `PATH`). The package release of step P6 no longer
-carries the `claude-code` entry in its signed manifest and its update removes both paths; until that update, delete
-them as the administrator (`sudo rm -rf <payload>/host/claude-code-* <payload>/host/bin/claude`) and check `doctor`
-as in step 5.
+ADR-074) is a device of an organization: it is the recorded exception of ADR-538 §6 and is not stripped in P6. Once
+the owner has decided D-538-1 (ADR-538 §9), the package release of that decision no longer carries the `claude-code`
+entry in its signed manifest and its update removes Claude Code from the package (`<payload>/host/claude-code-*`,
+linked from `<payload>/host/bin/claude`, which is on the daemon's `PATH`); it has no settings to remove. Until that
+update, a Claude Code that is no longer needed there can be deleted as the administrator (`sudo rm -rf
+<payload>/host/claude-code-* <payload>/host/bin/claude`); check `doctor` as in step 5, where `hardware_only` keeps
+warning on a device of an organization.
 
 Way back: none for the credentials – they are central now. Do not install a release before P6 again: it would hold
 and ask for credentials. If the device misbehaves, install the service of the current release again (§3) and compare

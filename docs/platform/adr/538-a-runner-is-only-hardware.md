@@ -184,7 +184,7 @@ request, `adr/README.md`.)
     `cred` scope under W2 ([04-crypto.md](../spec/04-crypto.md) §6.3) and of any platform-key wrap (ADR-470 §2, the
     central family of this section). Wrappers apply this (the root signature of the central certificate checked by
     the wrapper), recipients re-check it, and the hub refuses such a wrap for any other platform device under W3.
-    Devices of an organization keep W2 as today (section 4a, D-538-1).
+    Devices of an organization are the recorded exception of section 6 until D-538-1 is decided.
   - **Hub.** The hub deletes every `cred` wrap and platform-key wrap (`platform_key_wrap`) addressed to a platform
     device without a central certificate, deletes the sealed `CK` rows (`platform_cred_wrap`, sealed to an epoch's
     `kem`, not to a device) of every epoch of the platform key of ADR-470 once the central family holds a row for the
@@ -211,10 +211,18 @@ request, `adr/README.md`.)
   `GITHUB_APP_SLUG`, `DFX_KEY_MAX_HEADROOM_USD`, `DFX_KEY_MAX_PER_ORG`, `MODEL_UPSTREAM_ANTHROPIC`,
   `MODEL_UPSTREAM_OPENROUTER`, `GITHUB_API_URL`, `GITHUB_WEB_URL` (after P3 and P4 the runner calls no provider and no
   GitHub API). They become settings of the central executor.
-- Removed from the runner: the `login` area, the quota, renewal and DFX key issuer tasks, the credential cache, the
-  platform-key sync, the GitHub, mail and `dfx.debug` executors with credentials, the `login` extra in the install
-  profile, the download of Claude Code for the host (`install/hosttools.py`) and the `claude-code` entry of the signed
-  manifest of the own-device package (ADR-074), whose update removes the copy it installed. A store migration deletes
+- **Devices of an organization** (a customer's own hardware, including the own Mac of ADR-074) are a recorded
+  exception until open decision D-538-1 is taken: the rule E-58 covers them as well, but how a customer's credentials
+  reach central work without handing that customer's keys to DFX's central executor (section 4a) is the owner's
+  decision. Until then they keep the `cred` wraps they receive with the consent of ADR-060, the credential functions
+  they run today and the host programs these need; the deletions, refused settings and removals below and the failure
+  of `hardware_only` apply to platform devices only, and on a device of an organization `hardware_only` keeps warning.
+  The exception is an open deviation in [KONZEPT part D](../KONZEPT.md#d-offen) and ends with the decision.
+- Removed from the runner of a platform device: the `login` area, the quota, renewal and DFX key issuer tasks, the
+  credential cache, the platform-key sync, the GitHub, mail and `dfx.debug` executors with credentials, the `login`
+  extra in the install profile and the download of Claude Code for the host (`install/hosttools.py`); the
+  `claude-code` entry of the signed manifest of the own-device package (ADR-074), whose update removes the copy it
+  installed, goes with the decision of D-538-1. A store migration deletes
   every row of the credential tables (`credential_cache`, `github_identity_cache`, `github_minted`,
   `subscription_cache`, `subscription_renewal`, `operator_binding`, `operator_origin`, `operator_github_user`,
   `mailbox_seen`, `access_limit`, `dfx_key`, `dfx_key_issued`) and the scope keys of the scopes `cred` and `platform` at
@@ -246,7 +254,8 @@ path is removed only after every running session moved over by itself.
    sealed for it, the operator secrets re-sealed, and every new secret goes to it. No device is decertified.
 7. **P6 strip**: the recipient rule and the hub deletions of section 5 are in force first; then the runner code of
    section 6 is removed, the settings are refused, `hardware_only` fails on anything left, the clients rotate every
-   person's `CK` once, and every existing runner device is stripped with the runbook
+   person's `CK` once, and every existing runner device of the platform is stripped with the runbook (devices of an
+   organization: section 6, D-538-1)
    ([runner-installation.md](../runbooks/runner-installation.md) "Strip an existing runner device").
 8. **P7 sealed content** (section 4a): the guest's boot key, the organization keys sealed to it by the central
    executor, prompts, records, checkpoints and workspace transfers sealed between guest and reader; the runner drops
@@ -275,10 +284,16 @@ path is removed only after every running session moved over by itself.
 
 ### 9. Open decisions
 
-- **D-538-1** Model traffic of organization devices: (a) the central relay as for platform devices, or (b) the provider
-  credential sealed end to end to the guest gateway of the organization device (the runner carries it and cannot open
-  it), so the content of the customer's sessions does not pass DFX's central executor. Recommendation: (b) for
-  organization devices, because their purpose is that the content stays on the customer's hardware.
+- **D-538-1** Organization devices (a customer's own hardware): how rule E-58 applies to them. Model traffic: (a) the
+  central relay as for platform devices, or (b) the provider credential sealed end to end to the guest gateway of the
+  organization device (the runner carries it and cannot open it), so the content of the customer's sessions does not
+  pass DFX's central executor. Credential wraps and credential operations (section 6, recorded exception until this
+  decision): (a) the central executor receives the customer's credentials with the consent of ADR-060 and runs these
+  functions for the customer's sessions, so the organization device is stripped like a platform device; or (b) a
+  central executor that the customer operates on its own hardware, never a runner device, with the same recipient
+  rule. Recommendation: (b) for both, because the purpose of an organization device is that the content and the
+  credentials stay with the customer; it keeps E-58 (no runner device holds a credential) without handing the
+  customer's keys to DFX.
 - **D-538-2** Where the central executor runs: (a) a process under its own account on the hub host, (b) a service VM
   on the hub host, or (c) a host of its own that the platform operates (neither the hub host nor a runner device).
   Recommendation: (c), because with (a) or (b) a compromised hub host would reach every credential and every

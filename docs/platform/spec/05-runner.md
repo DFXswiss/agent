@@ -129,6 +129,16 @@ in an older `runner.env` they are ignored, never `config_invalid`, and the start
 (`runner.config.ignored name=<NAME> reason=fixed_limit_removed`). The device admission (§3.8) decides by free RAM,
 CPU and disk.
 
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §6 (rule [E-58](../KONZEPT.md#e-58), step P6): the
+> credential settings in the table below (`OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE`,
+> `DFX_KEY_MAX_HEADROOM_USD`, `DFX_KEY_MAX_PER_ORG`, `OPERATOR_SUBSCRIPTION_DIR`, `OPERATOR_SUBSCRIPTION_ORGS`,
+> `OPERATOR_GITHUB_TOKEN_FILE`, `OPERATOR_GITHUB_USERS`, `OPERATOR_GITHUB_ORG`, `LOGIN_ARGV`,
+> `SUBSCRIPTION_LOGIN_ARGV`, `LOGIN_AUTOMATION`, `LOGIN_SANDBOX`, `CLAUDE_TOKEN_URL`, `CLAUDE_OAUTH_CLIENT_ID`,
+> `ANTHROPIC_USAGE_URL`, `GITHUB_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_APP_SLUG`, `MODEL_UPSTREAM_ANTHROPIC`,
+> `MODEL_UPSTREAM_OPENROUTER`, `GITHUB_API_URL`, `GITHUB_WEB_URL`) become settings of the central executor and are
+> refused on a runner device with `config_invalid <NAME>`; the platform install profile no longer installs the `login`
+> extra or sets `LOGIN_AUTOMATION`. The table describes the state built today.
+
 | Name | Default | Notes |
 |---|---|---|
 | `HOME` | `~/.local/share/agent-runner` | 0700 |
@@ -2778,6 +2788,12 @@ like on every device, §3.2), `GOLDEN_TEMPLATE` of the
 payload, `LOGIN_AUTOMATION=off`, `VM_PREFIX=dfx-` (`TEST_MODE=1` only for a test build whose hub is loopback HTTP).
 No `GUEST_OPERATOR_ROOT`: an own device is an org device, so the operator's root in its guest VMs is off (§1.3,
 ADR-465 addendum); the package offers no way to change a setting, and an update writes the plist again.
+
+> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §6 and §9 (rule [E-58](../KONZEPT.md#e-58)): an own
+> device is a device of an organization and the recorded exception of ADR-538 §6 until open decision D-538-1 is taken;
+> with that decision the root helper no longer installs Claude Code for the host, the signed manifest no longer
+> carries the `claude-code` entry and the update removes the copy installed before. This section describes the state
+> built today.
 
 A verified `remove` of the device in every org whose log it holds is persisted as `device_removed` (§2.2 step 4,
 `assignments/teardown.py`; `status` prints `removed`); the maintenance daemon then removes the installation by itself.
