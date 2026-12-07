@@ -271,7 +271,8 @@ def test_a_request_withdrawn_after_it_got_its_slot_fails_once_its_start_ended(wo
 def test_a_request_of_a_gated_task_takes_nothing_and_holds_no_one_back(world: World) -> None:
     """Review 1 of #671 at 3bdc3e4a, B1: while a cut decision of its task runs (the gate, `Moves.gated`) a request
     takes nothing - not even a free slot, and it does not go past the queue - and a request of another task behind
-    it is not held back (`_turn`). Once the gate opens and the queue is woken (`wake`) it gets its VM."""
+    it is not held back (`_turn`). Once the gate opens and the queue is woken (`wake`) it gets its VM. Its wait is
+    logged as held, not as a wait for its turn."""
     world.settings = dataclasses.replace(world.settings, slots=2)
     working(world, (SESSION, TASK), (OTHER, TASK_B))
 
@@ -290,6 +291,7 @@ def test_a_request_of_a_gated_task_takes_nothing_and_holds_no_one_back(world: Wo
         return found
 
     assert world.run(body) == [1, [], True, True, []]
+    assert next(line.split(" reason=")[1] for line in world.logs if "admission_wait" in line) == "held"
 
 
 def test_a_request_of_a_leaving_session_ends_device_short(world: World) -> None:
