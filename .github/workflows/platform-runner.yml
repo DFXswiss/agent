@@ -3,9 +3,9 @@
 # of tests/platform run in shards on ubuntu, each with four xdist workers; the Linux-only guest tests run in the
 # reusable workflow platform-guest-linux.yml; `combine` merges their coverage and holds the 100 % gate of
 # .coveragerc-platform. Lint and types: platform-static.yml; the web client: platform-web.yml. Every job stays under
-# ten minutes (shards, docs and guest at most 9, scope and review 1 3, combine 2). On a pull request the tests wait for
-# the job `review 1` (ADR-692): it passes only once the defect-free Review 1 comment of the head exists, and
-# platform-review-hold re-runs a held run then; `combine` fails while the run is held, it is never skipped.
+# ten minutes (shards, docs and guest at most 9, scope, plan and review 1 at most 3 or 4, combine 2). On a pull request
+# the tests wait for the job `review 1` (ADR-692): it passes only once the defect-free Review 1 comment of the head
+# exists, and platform-review-hold re-runs a held run then; `combine` fails while the run is held, it is never skipped.
 # No job waits for a build job: each shard builds the OPAQUE binding (native/opaque) itself from a cached wheel; the
 # docs job needs no binding (no top-level test of tests/platform imports it).
 #
@@ -15,10 +15,18 @@
 # causes with the job token starts no workflow run, so the matrix cannot wait for it). To spare the 20 concurrent jobs
 # the organization shares, `scope` reads the pull request's file list: a pull request that changes only Markdown files
 # runs one job with the top-level tests of tests/platform (the documentation, hygiene and rule checks) and the test
-# files (test_*.py) of tests/platform that name a changed file, instead of the twelve shards and the guest tests; when
+# files (test_*.py) of tests/platform that name a changed file, instead of the platform shards and the guest tests; when
 # a product module (src, scripts, deploy/monitoring), a test helper or conftest.py names a changed file, more than 15
-# test files name the changed files, or any other file changed, everything runs. A push to develop always runs
+# test files name the changed files, or any other file changed, the code path runs. A push to develop always runs
 # everything.
+#
+# On the code path of a pull request `plan` (scripts/ci_plan.py over scripts/affected_tests.py, #621) narrows the run to
+# the tests its change touches: the tests of the changed packages and every test that uses a changed module directly or
+# through other modules, the top-level tests always, in as few shards as they need; it gates the coverage of the modules
+# it changed, each of which must be in the run's coverage data, and runs the Linux guest tests only when the guest, the
+# images or what uses them changed (else they are skipped, held or not). A change it cannot classify, and every push,
+# runs all twelve shards, the guest tests and the whole gate. Like `scope`, `plan` reads only the change and tests
+# nothing, so a held run starts it too.
 #
 # A fork's pull request runs here on GitHub-hosted runners, with the read-only token of `permissions` below and no
 # secret: nothing in this workflow reads one. A run GitHub holds for approval is approved by the guard only after its
@@ -65,7 +73,7 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
         run: |
           # every file, also the old name of a renamed one; a failed read, an empty list or a list GitHub cut short (it
-          # lists at most 3000 files) runs everything
+          # lists at most 3000 files) takes the code path
           code=true
           readers=""
           if [ -n "$PR" ] && files=$(gh api "repos/$REPO/pulls/$PR/files" --paginate \
@@ -83,7 +91,7 @@ jobs:
               # every Python file of tests/platform and of the product (the Makefile's PY_PATHS: src, scripts,
               # deploy/monitoring) that names a changed Markdown file; a product module, a test helper or conftest.py
               # among them (whose callers' tests need not name the file), or more than 15 test files (a document many
-              # tests cite, which one job could not finish), runs the shards instead
+              # tests cite, which one job could not finish), takes the code path instead
               named=$(
                 while IFS= read -r file; do
                   grep -rlF --include='*.py' -e "$(basename "$file")" tests/platform src scripts deploy/monitoring || true
@@ -99,7 +107,34 @@ jobs:
           fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "readers=$readers" >> "$GITHUB_OUTPUT"
-          echo "the whole suite runs: $code; tests that name a changed file: ${readers:-none}"
+          echo "the code path (plan) runs: $code; tests that name a changed file: ${readers:-none}"
+
+  plan:
+    # what the code path tests (scripts/ci_plan.py platform): on a pull request what its change touches, else
+    # everything; it reads only the change, so a held run starts it like `scope`
+    needs: scope
+    if: needs.scope.outputs.code != 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    outputs:
+      targets: ${{ steps.plan.outputs.targets }}
+      shards: ${{ steps.plan.outputs.shards }}
+      shard_list: ${{ steps.plan.outputs.shard_list }}
+      cover: ${{ steps.plan.outputs.cover }}
+      guest_linux: ${{ steps.plan.outputs.guest_linux }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: python scripts/ci_plan.py platform >> "$GITHUB_OUTPUT"
 
   review-1:
     # ADR-692: the decision runs from the sources of the default branch, never from the pull request; a push to
@@ -137,16 +172,17 @@ jobs:
     # GitHub's runners are slower than the 4-CPU measurement of six shards (4.2 to 7 minutes of tests per shard, 36 in
     # all, plus about 2.5 minutes of setup): with twelve shards several jobs passed 7 minutes on 4 December. The limit is
     # 9 minutes, under ten; the measured seconds per test file go to the job summary (scripts/pytest_shard.py) so the
-    # shard count can be lowered to what the measurements allow. A run held for Review 1 skips the shards.
-    needs: [review-1, scope]
+    # shard count can be lowered to what the measurements allow. A run held for Review 1 skips the shards. A pull
+    # request runs the targets of `plan` in its shard count, a push all of tests/platform in twelve.
+    needs: [review-1, scope, plan]
     if: needs.scope.outputs.code != 'false'
-    name: platform tests ${{ matrix.shard }}/12
+    name: platform tests ${{ matrix.shard }}/${{ needs.plan.outputs.shards }}
     runs-on: ubuntu-latest
     timeout-minutes: 9
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+        shard: ${{ fromJSON(needs.plan.outputs.shard_list) }}
     services:
       # The hub tests (tests/platform/hub) need a PostgreSQL server; throwaway, the password is a constant of this
       # container only. The runner tests start ephemeral clusters of their own (initdb).
@@ -163,8 +199,9 @@ jobs:
           --health-retries 20
     env:
       AGENT_HUB_TEST_POSTGRES: postgresql://postgres:postgres@127.0.0.1:55432/postgres
-      PYTEST_SHARD: ${{ matrix.shard }}/12
+      PYTEST_SHARD: ${{ matrix.shard }}/${{ needs.plan.outputs.shards }}
       PYTEST_SHARD_REPORT: shard-times.json
+      TARGETS: ${{ needs.plan.outputs.targets }}
       PYTHONPATH: scripts
       COVERAGE_FILE: .coverage.shard${{ matrix.shard }}
     steps:
@@ -207,7 +244,7 @@ jobs:
       - run: >-
           coverage run --rcfile=.coveragerc-platform -m pytest -c tests/platform/pytest.ini
           --confcutdir=tests/platform --import-mode=importlib -p pytest_shard -n 4
-          -m "not linux and not live" tests/platform
+          -m "not linux and not live" $TARGETS
       # the measured seconds per test file, also of a shard that ran out of time, on the public run page
       - name: Seconds per test file
         if: always()
@@ -223,9 +260,10 @@ jobs:
           if-no-files-found: error
 
   guest-linux:
-    # held: it fails at once instead of being skipped (ADR-692); documentation alone skips it
-    needs: [review-1, scope]
-    if: ${{ !cancelled() && needs.scope.outputs.code != 'false' }}
+    # held: it fails at once instead of being skipped (ADR-692); documentation alone skips it, and so does a code change
+    # `plan` answered `false` for (a failed `plan` answers nothing, and then it runs)
+    needs: [review-1, scope, plan]
+    if: ${{ !cancelled() && needs.scope.outputs.code != 'false' && needs.plan.outputs.guest_linux != 'false' }}
     uses: ./.github/workflows/platform-guest-linux.yml
     with:
       held: ${{ needs.review-1.result != 'success' }}
@@ -290,12 +328,15 @@ jobs:
             -m "not linux and not live" tests/platform/test_*.py $READERS
 
   combine:
-    # The required check: the whole suite with its 100 % coverage gate, or for documentation alone the docs job. It
-    # runs also when a job before it did not pass, and then fails: a held or failed run never leaves it skipped.
-    needs: [review-1, scope, runner, guest-linux, docs]
+    # The required check: the selected tests with the gate of the changed modules, the whole suite with the whole gate,
+    # or for documentation alone the docs job. It runs also when a job before it did not pass, and then fails: a held or
+    # failed run never leaves it skipped.
+    needs: [review-1, scope, plan, runner, guest-linux, docs]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 2
+    env:
+      COVER: ${{ needs.plan.outputs.cover }}
     steps:
       - name: The run is not held for Review 1
         if: needs.review-1.result != 'success'
@@ -312,10 +353,14 @@ jobs:
         run: |
           echo "docs: ${{ needs.docs.result }}"
           exit 1
-      - name: Every shard and the guest tests passed
-        if: needs.scope.outputs.code != 'false' && (needs.runner.result != 'success' || needs.guest-linux.result != 'success')
+      - name: The plan, every shard and the guest tests passed (a skip of the guest tests only where plan left them out)
+        if: >-
+          needs.scope.outputs.code != 'false' && (needs.plan.result != 'success' || needs.runner.result != 'success'
+          || (needs.guest-linux.result != 'success'
+          && (needs.guest-linux.result != 'skipped' || needs.plan.outputs.guest_linux != 'false')))
         run: |
-          echo "runner: ${{ needs.runner.result }}, guest-linux: ${{ needs.guest-linux.result }}"
+          echo "plan: ${{ needs.plan.result }}, runner: ${{ needs.runner.result }}"
+          echo "guest-linux: ${{ needs.guest-linux.result }} (selected: ${{ needs.plan.outputs.guest_linux }})"
           exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: needs.scope.outputs.code != 'false'
@@ -334,5 +379,14 @@ jobs:
           merge-multiple: true
       - run: coverage combine --rcfile=.coveragerc-platform .
         if: needs.scope.outputs.code != 'false'
-      - run: coverage report --rcfile=.coveragerc-platform
+      # the whole gate on a push and for a change the selection cannot narrow (COVER empty); on a pull request the gate
+      # of the modules it changed (`none`: it changed none), each of which must be in the data of this run: a changed
+      # module the data does not name fails here instead of dropping out of the report
+      - name: Every changed module is in the coverage data
         if: needs.scope.outputs.code != 'false'
+        run: python scripts/ci_plan.py measured
+      - name: Coverage gate
+        if: needs.scope.outputs.code != 'false'
+        run: |
+          if [ "$COVER" = none ]; then echo "the pull request changed no platform module: nothing to gate"; exit 0; fi
+          coverage report --rcfile=.coveragerc-platform ${COVER:+--include="$COVER"}

@@ -2077,6 +2077,7 @@ def _readiness_for_head(
             cwd=worktree,
             env=env,
             clear_ambient_github=True,
+            inherit_environment=worker.check_execution is not None,
         )
     if completed.returncode != 0:
         raise CoordinatorError(

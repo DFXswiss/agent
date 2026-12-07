@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from agent_runner import admission as admission_module
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink import cursor
 from agent_runner.vm import lifecycle, records
@@ -298,6 +299,107 @@ def test_newer_golden_replaces_a_stopped_vm(harness: Harness) -> None:
     assert ("vm.golden_replaced", {"vm_id": stopped.id, "golden_version": "g2"}) in harness.logs
 
 
+def golden_just_ready(harness: Harness) -> tuple[Any, Any]:
+    """Release 44 (2026-12-02 02:02 UTC): a new golden just became ready, the pool is empty, stopped VMs of two
+    workgroups still have the old golden."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    first = stop_vm_of(harness)
+    other = stop_vm_of(harness, wg=WG_B)
+    harness.sql("UPDATE runner.golden SET state = 'retired'")
+    harness.add_golden("g2", minute=5)
+    return first, other
+
+
+def busy_cpu(manager: VmManager, busy: int | None) -> list[float]:
+    """The host's 1-minute load is over its bound for the first `busy` checks (None: all of them), as after a golden
+    build; `sleep` records the waits instead of sleeping."""
+    checks = iter(range(10**6))
+    slept: list[float] = []
+
+    async def cpu_ok(kind: str = "session") -> bool:
+        return busy is not None and next(checks) >= busy
+
+    async def cpu_load() -> float:
+        return 1.37
+
+    async def sleep(seconds: float) -> None:
+        slept.append(seconds)
+
+    manager.env.admission.cpu_ok = cpu_ok  # type: ignore[method-assign]
+    manager.env.admission.cpu_load = cpu_load
+    manager.env.sleep = sleep
+    return slept
+
+
+def test_a_start_after_a_golden_build_waits_for_the_passing_cpu_peak(harness: Harness) -> None:
+    """Release 44: in the 30 s after the golden build three starts were refused `capacity_exhausted` (\"Devices fully
+    used\") with two-thirds of the RAM free - the 1-minute load of the build was over its bound. The start replacing a
+    stopped VM of the old golden now checks again for up to `SLOT_WAIT_S`; it starts once the load fell, and every
+    refusal on the way names its numbers."""
+    first, other = golden_just_ready(harness)
+
+    async def body(manager: VmManager) -> Any:
+        slept = busy_cpu(manager, 3)
+        return await manager.ensure_vm(ORG, WG_A), slept
+
+    row, slept = harness.run(body)
+    assert (row.golden_version, slept) == ("g2", [lifecycle.SLOT_WAIT_STEP_S] * 3)
+    states = {r["id"]: r["state"] for r in harness.vms()}
+    assert (states[first.id], states[other.id], states[row.id]) == ("deleted", "stopped", "running")
+    refused = [fields for name, fields in harness.logs if name == "vm.slot_refused"]
+    assert refused == [{"wg_id": WG_A, "reason": "cpu", "load_pct": 137, "max_pct": 100, "source": "load"}] * 3
+    assert [fields["waited_s"] for name, fields in harness.logs if name == "vm.slot_wait"] == [0, 2, 4]
+    failed = [fields["reason"] for name, fields in harness.logs if name == "vm.golden_replace_failed"]
+    assert failed == ["cpu"] * 3  # each check is a new choice outside the lock; the stopped VM is never restarted
+    assert not [fields for name, fields in harness.logs if name == "vm.placement" and "code" in fields]  # no refusal
+
+
+def test_the_wait_for_a_passing_peak_leaves_the_workgroup_lock_free(harness: Harness) -> None:
+    """Review of Release 44: a start waiting for a passing CPU peak must not hold its workgroup's lock - the
+    workgroup's resumes and starts on a VM with room would wait behind it for up to `SLOT_WAIT_S` each."""
+    golden_just_ready(harness)
+
+    async def body(manager: VmManager) -> Any:
+        busy_cpu(manager, 2)
+        locked: list[bool] = []
+
+        async def sleep(seconds: float) -> None:
+            locked.append(manager.lock(WG_A).locked())
+
+        manager.env.sleep = sleep
+        row = await manager.ensure_vm(ORG, WG_A)
+        return row, locked
+
+    row, locked = harness.run(body)
+    assert (row.golden_version, locked) == ("g2", [False, False])
+
+
+def test_a_lasting_cpu_shortage_refuses_the_start_once_with_its_reason(harness: Harness) -> None:
+    """The load stays over its bound past `SLOT_WAIT_S`: the replacement is refused with the reason, the restart of the
+    old golden is not tried against the same refusal (it needs the same slot), the stopped VM stays as it is, and the
+    placement names the reason (`detail=cpu`)."""
+    first, _other = golden_just_ready(harness)
+
+    async def body(manager: VmManager) -> Any:
+        slept = busy_cpu(manager, None)
+        harness.fake.calls.clear()  # the starts of the setup are not the subject
+        with pytest.raises(RunnerError) as caught:
+            await manager.ensure_vm(ORG, WG_A)
+        return caught.value, slept
+
+    error, slept = harness.run(body)
+    assert (error.code, error.name) == ("capacity_exhausted", "cpu")
+    assert sum(slept) == lifecycle.SLOT_WAIT_S
+    assert ("vm.golden_replace_failed", {"vm_id": first.id, "code": "capacity_exhausted", "reason": "cpu"}) in (
+        harness.logs
+    )
+    assert not [argv for argv, _ in harness.fake.calls if argv[0] == "start" and argv[-1] == first.lima_name]
+    placement = [fields for name, fields in harness.logs if name == "vm.placement"][-1]
+    assert (placement["reason"], placement["code"], placement["detail"]) == ("refused", "capacity_exhausted", "cpu")
+    assert {r["id"]: r["golden_version"] for r in harness.vms() if r["state"] == "stopped"}[first.id] == GOLDEN
+
+
 def test_suspended_session_keeps_the_old_golden(harness: Harness) -> None:
     """A stopped VM of an older golden whose session may not move (suspended without a checkpoint) stays for that
     session: a new task gets a VM of the newest golden, the session's own preference restarts the old VM."""
@@ -401,28 +503,29 @@ def test_room_is_given_back_outside_the_devices_lock(harness: Harness, yielding:
     """Owner, 2026-12-03: the device's one admission lock is shared with every work VM start, so what gives room back
     to a workgroup VM - idle work VMs stopped, a pool VM deleted, another workgroup's VM stopped - runs outside it; a
     work VM start never waits for a `limactl stop` of another VM. Red before: the stops ran under the lock. The slot is
-    reserved meanwhile (`admission.pending`), so a work VM woken by the freed room does not take it."""
+    reserved meanwhile (`admission.pending`), so a work VM woken by the freed room does not take it, and its boot core
+    is booked already (review 2 of c789f2e0): a start judged meanwhile counts it, and it is booked once."""
     harness.add_golden()
     harness.physical_mib = 32768 + 8400
     harness.settings = settings(pool_size=0)
     harness.other = Usage(vms=1, memory_mib=8192, yielding_vms=int(yielding), yielding_mib=8192 * yielding)
 
     async def body(manager: VmManager) -> list[Any]:
-        seen: list[tuple[bool, bool, int]] = []
+        seen: list[tuple[bool, bool, int, int]] = []
         reclaim = manager.env.reclaim
+        admission = manager.env.admission
 
         async def watched(need_mib: int) -> int:
-            seen.append(
-                (manager.env.admission.lock.locked(), manager.room_lock.locked(), manager.env.admission.pending())
-            )
+            locks = (admission.lock.locked(), manager.room_lock.locked())
+            seen.append((*locks, admission.pending(), len(admission.starts)))
             return await reclaim(need_mib)
 
         manager.env.reclaim = watched
         row = await manager.ensure_vm(ORG, WG_A)
-        return [row.state, seen, await manager.env.admission.waiting(), manager.reserved]
+        return [row.state, seen, await admission.waiting(), manager.reserved, len(admission.starts)]
 
     # not under the device's lock, under the workgroup VMs' own `room_lock` (two never pick the same victim)
-    assert harness.run(body) == ["running", [(False, True, 8192 + 208)], {}, 0]
+    assert harness.run(body) == ["running", [(False, True, 8192 + 208, 1)], {}, 0, 1]
     assert ("vm.slot_from_work_vms", {"released_mib": 8192}) in harness.logs
 
 
@@ -432,16 +535,66 @@ def test_a_cancelled_claim_gives_its_reservation_back(harness: Harness) -> None:
     harness.add_golden()
     harness.settings = settings(pool_size=0)
 
-    async def body(manager: VmManager) -> int:
-        async def cancelled(_kind: str) -> None:
+    async def body(manager: VmManager) -> tuple[int, list[float]]:
+        async def cancelled(_kind: str, **_options: Any) -> None:
             raise asyncio.CancelledError
 
         manager.env.admission.started = cancelled  # type: ignore[method-assign,assignment]
         with pytest.raises(asyncio.CancelledError):
             await manager.ensure_vm(ORG, WG_A)
-        return manager.reserved
+        return manager.reserved, manager.env.admission.starts
 
-    assert harness.run(body) == 0
+    # the boot core booked with the slot goes back with it (review 2 of c789f2e0)
+    assert harness.run(body) == (0, [])
+
+
+def test_a_claim_cancelled_while_its_start_ends_the_hold_leaves_no_core_and_no_admission(harness: Harness) -> None:
+    """Review 2 of 70b85912: a start cancelled while `Admission.started` ends the task's hold (its mirror write) gives
+    back the core booked at the boot, not only the claim's, and is not counted as admitted for the estimate."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+
+    async def body(manager: VmManager) -> tuple[int, list[float], int]:
+        admission = manager.env.admission
+        admitted = len(admission.admitted)
+
+        async def cancelled(_kind: str) -> None:
+            raise asyncio.CancelledError
+
+        admission.placed = cancelled  # type: ignore[method-assign,assignment]
+        with pytest.raises(asyncio.CancelledError):
+            await manager.ensure_vm(ORG, WG_A)
+        return manager.reserved, admission.starts, len(admission.admitted) - admitted
+
+    assert harness.run(body) == (0, [], 0)
+
+
+def test_the_boot_core_counts_from_the_boot_also_after_a_long_give_back(harness: Harness) -> None:
+    """Review 1 of 733aaeb3: giving room back (a `limactl stop`, the wait for `room_lock`) can take longer than
+    `START_S`. The core booked at the claim counts while room is given back, and the boot books it anew, so it still
+    counts while the VM boots - exactly once."""
+    harness.add_golden()
+    harness.physical_mib = 32768 + 8400
+    harness.settings = settings(pool_size=0)
+    harness.other = Usage(vms=1, memory_mib=8192, yielding_vms=1, yielding_mib=8192)
+
+    async def body(manager: VmManager) -> list[Any]:
+        admission = manager.env.admission
+        clock, late = admission.clock, [0.0]
+        admission.clock = lambda: clock() + late[0]
+        reclaim = manager.env.reclaim
+        during: list[float] = []
+
+        async def slow(need_mib: int) -> int:
+            during.append(admission.starting())
+            late[0] = admission_module.START_S + 1  # the give-back outlasts the booking of the claim
+            return await reclaim(need_mib)
+
+        manager.env.reclaim = slow
+        await manager.ensure_vm(ORG, WG_A)
+        return [during, admission.starting(), len(admission.starts)]
+
+    assert harness.run(body) == [[admission_module.START_CORES], admission_module.START_CORES, 1]
 
 
 def test_a_workgroup_vm_nothing_gives_way_for_is_refused_after_the_look_outside_the_lock(harness: Harness) -> None:

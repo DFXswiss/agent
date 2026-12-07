@@ -9,8 +9,9 @@ The control process (root) reads everything itself; nothing here runs inside a s
   1-minute load of ``/proc/loadavg``. A missing or malformed source fails the call (``503 unavailable``): the runner
   then reports the VM's probe as failed instead of a made-up value. Memory pressure inside the VM (08-monitoring.md
   section 1.1), each field only when its source has it: ``mem_free_bytes`` and ``swap_total_bytes`` of
-  ``/proc/meminfo``, ``mem_psi_<some|full>_avg<10|60>`` of ``/proc/pressure/memory`` (PSI) and ``oom_kills``
-  (``oom_kill`` of ``/proc/vmstat``).
+  ``/proc/meminfo``, ``swap_used_bytes`` (``SwapTotal - SwapFree``, the swap limit of the room check, ADR-364
+  addendum 1), ``mem_psi_<some|full>_avg<10|60>`` of ``/proc/pressure/memory`` (PSI) and ``oom_kills`` (``oom_kill``
+  of ``/proc/vmstat``). A missing or malformed source leaves its fields out and never fails the call.
 * Session: the cgroup v2 directory of its unit ``system.slice/agent-session-<id>.service`` (``sandbox/unit.py``):
   ``cpu.stat usage_usec``, ``memory.current``, ``memory.max`` (``max`` -> null), ``memory.events oom_kill``,
   ``pids.current`` and the summed ``rbytes``/``wbytes`` of ``io.stat``. Without the unit (not started yet, suspended,
@@ -176,14 +177,22 @@ def _digits(value: str) -> bool:
 
 
 def parse_memory_extra(text: str) -> dict[str, int]:
-    """``mem_free_bytes`` (``MemFree``) and ``swap_total_bytes`` (``SwapTotal``) of ``/proc/meminfo``, those present."""
+    """``mem_free_bytes`` (``MemFree``) and ``swap_total_bytes`` (``SwapTotal``) of ``/proc/meminfo``, those present,
+    and ``swap_used_bytes`` (``SwapTotal - SwapFree``) when both swap lines are."""
     names = {"MemFree": "mem_free_bytes", "SwapTotal": "swap_total_bytes"}
     found: dict[str, int] = {}
+    swap_free: int | None = None
     for line in text.splitlines():
         name, _, rest = line.partition(":")
         parts = rest.split()
-        if name in names and len(parts) == 2 and _digits(parts[0]) and parts[1] == "kB":
+        if len(parts) != 2 or not _digits(parts[0]) or parts[1] != "kB":
+            continue
+        if name in names:
             found[names[name]] = _count(int(parts[0]) * 1024)
+        elif name == "SwapFree":
+            swap_free = _count(int(parts[0]) * 1024)
+    if "swap_total_bytes" in found and swap_free is not None:
+        found["swap_used_bytes"] = max(found["swap_total_bytes"] - swap_free, 0)
     return found
 
 

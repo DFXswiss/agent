@@ -44,6 +44,7 @@ export const LABEL_DEDUPE = 'dedupe\0';
 export const LABEL_RECOVERY_PROOF = 'recovery-proof\0';
 export const LABEL_ENROLL = 'enroll\0';
 export const LABEL_INVITE_REGISTER = 'invite-register\0';
+export const LABEL_INVITE_LOOKUP = 'invite-lookup\0';
 // Identity proof, account code and invited user ID (ADR-060).
 export const LABEL_INVITE_IDENTITY = 'invite-identity\0';
 export const LABEL_ACCOUNT_CODE = 'account-code\0';

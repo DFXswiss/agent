@@ -235,7 +235,8 @@ Rules:
   from the `guest-ci` VM (`limactl copy`) and combined with path mapping before the report.
 - E2E Python coverage (hub/runner processes under E2E) is collected for information only and is not part of
   the gate; the gate must be reached by unit/integration tests.
-- Enforcement: the CI jobs of §8 fail below 100 %; `make platform-ci` fails locally; the A38 local CI report
+- Enforcement: the CI jobs of §8 fail below 100 % (on a pull request over the platform modules it changed, on `develop`
+  over everything); `make platform-ci` fails locally; the A38 local CI report
   (`.github/a38.json` style) lists the platform jobs, so the PR guard cannot mark a PR ready without them.
 
 ### 3.1 Volume gate (KOR-35, ADR-086 §4)
@@ -431,38 +432,51 @@ release pull request `develop` -> `main` and every run while `platform-review-ho
 
 The organization shares 20 concurrent GitHub-hosted jobs (Free plan) with its other repositories, so a pull request
 starts only the jobs that decide something about it: `platform-static` and `platform-web` only for changes of their
-paths; `platform-runner` for every pull request into `develop`, drafts included, because its `combine` is a required
+paths (those of `platform-web` are what the web client's checks read: `web/`, `contracts/`, `tests/vectors/`, the
+agent guide `src/agent_platform/guide.md` and the workflow); `platform-runner` for every pull request into `develop`, drafts included, because its `combine` is a required
 check of the pull-request lifecycle for that target branch (`.github/pr-guard.json`: `conditional_workflows` with
 `base_branches` `develop`, since the workflow runs for no other target) and the guard marks no such pull request ready
 without it (the ready event
 the guard causes with the job token would start no run), but for a change of Markdown files alone only one job with
 the top-level tests of `tests/platform` and the test files (`test_*.py`) of `tests/platform` that name a changed file
-(on 4 December this held for 388 of the 463 Markdown files under `docs/platform`) instead of the twelve shards
+(on 4 December this held for 388 of the 463 Markdown files under `docs/platform`) instead of the platform shards
 and the guest tests; when a product module (`src/`, `scripts/`, `deploy/monitoring/`), a test helper or a
 `conftest.py` of `tests/platform` names a changed file (the tests that reach it through them need not name it, for
 example `deploy/monitoring/agent_monitoring/patch.py` and `deploy/monitoring/textfile-dir.md`,
 `runner/github/comment_texts.py` and `examples/a38-review-comments.md`, or `guest/sessions/conftest.py` and
 `images/harness/RULES.md`), more
 than 15 test files name the changed files (a document many tests cite, such as a `README.md` or `03-api.md`), or any
-other file changed, also a JSON file under `docs/`, the whole suite runs;
+other file changed, also a JSON file under `docs/`, the code path runs;
 and the legacy suite of `test` only when a file outside the platform areas of ADR-001, `scripts/pytest_shard.py`, a
 file of the platform areas the legacy run loads (`tests/platform/conftest.py` and its imports
 `tests/platform/threadcheck.py`, `src/agent_runner/__init__.py` and `src/agent_runner/bulkio.py`) or a workflow file
 changed (`tests/test_a38_policy_manifest.py` compares every workflow's jobs with `.github/a38.json`; its required check
 `pytest` passes without the suite otherwise, and a cancelled run starts no `pytest` job). Both workflows read the pull request's file list, old
-names of renamed files included, and run everything when the list cannot be read, is empty or is shorter than the
-pull request's count of changed files (GitHub lists at most 3000). `develop` runs everything on
+names of renamed files included, and run the legacy suite (`test`) or take the code path (`platform-runner`) when the
+list cannot be read, is empty or is shorter than the pull request's count of changed files (GitHub lists at most 3000). `develop` runs everything on
 every push. A fork's pull request runs `test` and `platform-runner` on GitHub-hosted runners with a read-only token
 and no secret; a run GitHub holds for approval (the repository's setting for outside contributors) is approved by the
 guard only after its review gate.
+
+On the code path a pull request runs only the platform tests its change touches (job `plan` of `platform-runner.yml`,
+`scripts/ci_plan.py` over `plan` of `scripts/affected_tests.py`, #621): the tests of the changed packages, every test
+that uses a changed module directly or through other modules (read from the `import` statements), the top-level tests
+always, in as few shards as they need; the 100 % gate covers the platform modules it changed and those its changed
+tests import, and each of them must be in the coverage data of the run (`scripts/ci_plan.py measured`), so a changed
+module is never left out of the gate (coverage a test change lowers elsewhere shows on the push to `develop`, owner's
+decision of 2026-12-04); the Linux guest tests run when the guest, the images or what uses them changed and are
+skipped otherwise, held or not. Anything the selection does not know (build files, configuration, workflows), and a
+change of the scripts that decide the run (the shard plugin and the selection itself), runs all twelve shards, the
+guest tests and the whole gate. `plan` reads only the change and tests nothing, so like `scope` it
+passes in a held run. A push to `develop` runs every suite in full.
 
 | Workflow | Trigger | Jobs |
 |---|---|---|
 | `platform-static.yml` | PR to `develop` that changes `src/`, `scripts/`, `deploy/monitoring/`, `tests/platform/`, `native/` (mypy reads the stub of the OPAQUE binding), `pyproject.toml`, `Makefile`, `.agent/migrations.json` or the workflow; push to `develop` | `static`: ubuntu-latest, on a PR first the step `review 1`, then Python 3.12, `pip install -q -e ".[platform,platform-test,login]"`, `make PYTHON=python3 platform-lint platform-types` (ruff, the migration series check `scripts/check_migrations.py`, mypy); the required A38 job `platform-static` of `.github/a38.json` runs the same commands |
 | `platform-review-hold.yml` | every comment created or edited on an issue or PR (the job runs only for a review comment on a PR), twice an hour, manual (no `workflow_run`: every run leaves a check run on the head of the release PR) | `release`: checks out the default branch only and runs `scripts/review_hold.py release`, which re-runs the held runs of a head once its defect-free Review 1 comment exists (ADR-692); no concurrency group, and a pull request that fails to release is a warning, not a failure |
-| `platform-runner.yml` | every PR to `develop`, drafts included; push to `develop` | `review-1`: the step `review 1` on a PR; `scope`: reads the file list of the pull request, finds the test files that name a changed Markdown file and decides whether the whole suite runs; `docs` (Markdown files alone, at most 15 such test files): the top-level tests of `tests/platform` and those test files, with the hub's `postgres:16`, without coverage, 9 minutes; `runner`: twelve shards (9 minutes each) of `tests/platform` on ubuntu-latest, four xdist workers each, service `postgres:16` (port 55432, `AGENT_HUB_TEST_POSTGRES`) for the hub tests, ephemeral PG clusters for the runner tests, Node 24 with `npm ci --prefix contracts` for the contract harness, the OPAQUE binding `native/opaque` built in each shard (wheel cached under the hash of `native/opaque`, so no job waits for a build job), Chromium for the mailbox suites, `.coveragerc-platform`, uploads `.coverage.*`; `guest-linux` (the reusable `platform-guest-linux.yml`); `combine` (the required check): runs unless cancelled and fails while the run is held or a job it needs did not pass; for Markdown files alone passes when `docs` passed, otherwise downloads all coverage artefacts, combines with path mapping, enforces 100 %. macOS is not needed: the macOS code paths run on Linux with injected tools |
+| `platform-runner.yml` | every PR to `develop`, drafts included; push to `develop` | `review-1`: the step `review 1` on a PR; `scope`: reads the file list of the pull request, finds the test files that name a changed Markdown file and decides between `docs` and the code path (`plan`, the shards and the guest tests); `docs` (Markdown files alone, at most 15 such test files): the top-level tests of `tests/platform` and those test files, with the hub's `postgres:16`, without coverage, 9 minutes; `plan` (the code path, not held, 4 minutes): what the run tests (`scripts/ci_plan.py platform`: on a PR the selection above, else everything); `runner`: on a push twelve shards of `tests/platform`, on a PR the targets of `plan` in its shard count (9 minutes each), on ubuntu-latest, four xdist workers each, service `postgres:16` (port 55432, `AGENT_HUB_TEST_POSTGRES`) for the hub tests, ephemeral PG clusters for the runner tests, Node 24 with `npm ci --prefix contracts` for the contract harness, the OPAQUE binding `native/opaque` built in each shard (wheel cached under the hash of `native/opaque`, so no job waits for a build job), Chromium for the mailbox suites, `.coveragerc-platform`, uploads `.coverage.*`; `guest-linux` (the reusable `platform-guest-linux.yml`; skipped for a code change `plan` leaves it out of); `combine` (the required check): runs unless cancelled and fails while the run is held or a job it needs did not pass (a `guest-linux` that `plan` left out may be skipped); for Markdown files alone passes when `docs` passed, otherwise downloads all coverage artefacts, combines with path mapping, checks that every changed module is in the data (`scripts/ci_plan.py measured`) and enforces 100 % (on a PR over the modules `plan` names in `cover`, on a push and for a change the selection cannot narrow over everything). macOS is not needed: the macOS code paths run on Linux with injected tools |
 | `platform-guest-linux.yml` | `workflow_call` from `platform-runner.yml`, manual | `guest-linux`: ubuntu-24.04, fails at once with the input `held` (ADR-692), root via sudo, Landlock/systemd/nftables tests (marker `linux`), uploads `.coverage.linux.*` |
-| `platform-web.yml` | PR to `develop` that changes `web/`, `contracts/` or the workflow; push to `develop` | `web`: on a PR first the step `review 1`, then Node 24, `npm ci`, `npm run build:check`, `npm run lint`, `npm run typecheck`, `npm run test:coverage` (Vitest thresholds), `npm run build` |
+| `platform-web.yml` | PR to `develop` that changes `web/`, `contracts/`, `tests/vectors/`, `src/agent_platform/guide.md` or the workflow; push to `develop` | `web`: on a PR first the step `review 1`, then Node 24, `npm ci`, `npm run build:check`, `npm run lint`, `npm run typecheck`, `npm run test:coverage` (Vitest thresholds), `npm run build` |
 | `platform-web-e2e.yml` | nightly on `develop`, manual on any branch | `e2e`: service `postgres:16` for the real hub, `npm run test:coverage`, `npx playwright install --with-deps chromium`, `npm run test:e2e` (merged monocart gate and volume gate in the global teardown); far longer than ten minutes, so never started by a pull request or a push |
 | `test.yml` | every PR, push to `develop` and `main` | `review-1`: the step `review 1` on a PR; `scope`: reads the file list of the pull request and decides whether the legacy suite runs; `shard`: four shards of the legacy suite with coverage (7 minutes each); `timing`: the tests marked `timing` without coverage (7 minutes; fails at once while the run is held); `pytest`: combines the coverage and checks `fail_under` (the check the pull-request lifecycle requires; fails while the run is held) |
 
