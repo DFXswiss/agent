@@ -244,6 +244,27 @@ def root_key() -> str:
     return ROOT_KEY
 
 
+@pytest.fixture
+def no_fork(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Every process start of the test must go through `posix_spawn` (`agent_runner.spawner`): `os.fork` and the
+    fork-and-exec of `subprocess` fail with `AssertionError("fork")`, and the returned list names the program of every
+    `os.posix_spawn` in order."""
+    started: list[str] = []
+    real = os.posix_spawn
+
+    def refuse(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("fork")
+
+    def spy(path: Any, argv: Any, env: Any, **kwargs: Any) -> int:
+        started.append(os.fsdecode(path))
+        return real(path, argv, env, **kwargs)
+
+    monkeypatch.setattr(subprocess, "_fork_exec", refuse)
+    monkeypatch.setattr(os, "fork", refuse)
+    monkeypatch.setattr(os, "posix_spawn", spy)
+    return started
+
+
 @pytest.fixture(autouse=True)
 def _no_terminal_left_attached() -> Iterator[None]:
     """`agent_runner.terminal.attached` is process state: every test starts and ends without an attached terminal."""
