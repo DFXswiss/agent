@@ -1,7 +1,8 @@
 """The situation view of the agent tool (KOR-39, ADR-076 section 7; twin of the web client's home, 06-web.md section
 4.0): `status --attention [--org ORG]`, `task list --org ORG --state needs-decision|blocked|working|done|waiting|
 no-agent [--mine] [--limit N]` and `status --overview [--org ORG]` (the start page's three numbers of the open tasks:
-working, waiting for a person, no agent; contracts/changes/HOME-COUNTS.md).
+working, waiting for a person, no agent; contracts/changes/HOME-COUNTS.md - with its tiles, the situations, and
+`open_total`, summed over the user's orgs by the hub, `GET /v1/me/attention/summary`, contracts/changes/HOME-TOTALS.md).
 
 The hub derives one attention record per task (`GET /v1/orgs/{org}/attention`, paged with `next_before`, and
 `/attention/summary`); the tool adds what only the client can read: the task titles (`task.meta`), the workgroup and
@@ -200,11 +201,17 @@ def _overview(answer: dict[str, Any]) -> dict[str, int] | None:
     return {OVERVIEW_NAMES[key]: answer[key] for key in OVERVIEW_KEYS}
 
 
-def _situations(answer: dict[str, Any]) -> dict[str, int] | None:
-    """The situations of the open tasks of a summary (HOT-53), None from a hub of an older release."""
-    if not all(type(answer.get(f"open_{name}")) is int for name in SITUATIONS):
-        return None
-    return {name: answer[f"open_{name}"] for name in SITUATIONS}
+def _numbers(answer: object) -> dict[str, Any]:
+    """The start page's numbers of one summary of the hub: the three of the overview, the situations (HOT-53) and
+    `open_total`, every open task (HOME-TOTALS) - shown as the hub counted them, never added up here."""
+    keys = (*OVERVIEW_KEYS, *(f"open_{name}" for name in SITUATIONS), "open_total")
+    if not isinstance(answer, dict) or not all(type(answer.get(key)) is int for key in keys):
+        raise PlatformError("hub_refused", reason="response_invalid")
+    return {
+        **{OVERVIEW_NAMES[key]: answer[key] for key in OVERVIEW_KEYS},
+        "situations": {name: answer[f"open_{name}"] for name in SITUATIONS},
+        "open_total": answer["open_total"],
+    }
 
 
 def task_list(account: Account, org: str, state: str, *, mine: bool, limit: int) -> dict[str, Any]:
@@ -242,37 +249,39 @@ def _status_of(account: Account, org: str) -> dict[str, Any]:
     }
 
 
+def _across(account: Account) -> tuple[object, list[tuple[str, object]]]:
+    """The hub's counters over every org of the user (`GET /v1/me/attention/summary`, HOME-TOTALS): their sums and
+    `(org_id, summary)` of each org."""
+    answer = account.call("GET", "/v1/me/attention/summary")
+    entries = answer.get("orgs")
+    if not isinstance(entries, list) or not all(isinstance(entry, dict) for entry in entries):
+        raise PlatformError("hub_refused", reason="response_invalid")
+    each = [(entry.get("org_id"), entry.get("summary")) for entry in entries]
+    if not all(isinstance(found, str) and is_uuid7(found) for found, _summary in each):
+        raise PlatformError("hub_refused", reason="response_invalid")
+    return answer.get("total"), [(cast(str, found), summary) for found, summary in each]
+
+
 def overview(account: Account, org: str | None) -> dict[str, Any]:
-    """The start page's three numbers of the open tasks (`working`, `waiting`, `no_agent`) and its tiles, the situations
-    (HOT-53: `situations`, while every org's hub counts them): summed over every org of the user (or one org), with the
-    numbers of each org. The hub assigns every open task to exactly one of the three and one situation."""
+    """The start page's three numbers of the open tasks (`working`, `waiting`, `no_agent`), its tiles, the situations
+    (HOT-53), and `open_total`, every open task: over every org of the user as the hub sums them (or of one org), with
+    the numbers of each org. The hub assigns every open task to exactly one of the three and one situation and computes
+    every sum (rule E-58); the tool prints them."""
+    total: object
     if org is not None:
-        orgs = [_org(account, org)]
+        found = _org(account, org)
+        total = account.call("GET", f"/v1/orgs/{segment(found)}/attention/summary")
+        orgs: list[tuple[str, object]] = [(found, total)]
     else:
-        orgs = [str(item.get("org_id")) for item in account.me().get("orgs", [])]
-    total = dict.fromkeys(OVERVIEW_NAMES.values(), 0)
-    situations: dict[str, int] | None = dict.fromkeys(SITUATIONS, 0)
-    each = []
-    for found in orgs:
-        reader = Reader(account, found)
-        counters = reader.counters()
-        numbers = _overview(counters)
-        if numbers is None:
-            raise PlatformError("hub_refused", reason="response_invalid")
-        for name, count in numbers.items():
-            total[name] += count
-        entry: dict[str, Any] = {"org_id": found, "name": reader.names.org, **numbers}
-        split = _situations(counters)
-        if split is None or situations is None:
-            situations = None
-        else:
-            entry["situations"] = split
-            situations = {name: situations[name] + split[name] for name in SITUATIONS}
-        each.append(entry)
-    answer: dict[str, Any] = {"overview": total, "orgs": each}
-    if situations is not None:
-        answer["situations"] = situations
-    return answer
+        total, orgs = _across(account)
+    numbers = _numbers(total)
+    each = [{"org_id": found, "name": account.names(found).org, **_numbers(summary)} for found, summary in orgs]
+    return {
+        "overview": {name: numbers[name] for name in OVERVIEW_NAMES.values()},
+        "situations": numbers["situations"],
+        "open_total": numbers["open_total"],
+        "orgs": each,
+    }
 
 
 def status(account: Account, org: str | None) -> dict[str, Any]:
