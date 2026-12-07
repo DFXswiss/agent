@@ -37,7 +37,9 @@ Everything the tool uses is verified like a browser verifies it:
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+import contextlib
+import copy
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, cast
 from urllib.parse import urlencode
@@ -185,6 +187,11 @@ class Account:
     _logs: dict[str, VerifiedLog] = field(default_factory=dict)
     _learned: KeyRing = field(default_factory=dict)
     _former: dict[str, bytes] | None = None
+    _reads: dict[str, dict[str, Any]] | None = None
+    """The answers of `GET` requests within `cached_reads` (None: every request goes to the hub)."""
+    before_write: bool = False
+    """Within `fresh_reads`: the reads are the re-read right before a write, so a hub that refuses to read a kind of
+    ADR-455 (`request_invalid`) is `hub_outdated`, never "no data" a write would build on."""
 
     @classmethod
     def open(cls, home: Home, platform_root: str | None = None) -> Account:
@@ -314,7 +321,48 @@ class Account:
         return found
 
     def call(self, method: str, path: str, body: object | None = None) -> dict[str, Any]:
-        return self.client.call(method, path, body)
+        if self._reads is None:
+            return self.client.call(method, path, body)
+        if method != "GET":
+            self._reads.clear()  # a read after a write must see it
+            return self.client.call(method, path, body)
+        if path not in self._reads:
+            self._reads[path] = self.client.call(method, path, body)
+        return copy.deepcopy(self._reads[path])
+
+    @staticmethod
+    def reading(work: Callable[[Account, Any, Any], dict[str, Any]]) -> Callable[[Account, Any, Any], dict[str, Any]]:
+        """A command's work (`commands.Work`) run within `cached_reads`."""
+
+        def run(account: Account, args: Any, context: Any) -> dict[str, Any]:
+            with account.cached_reads():
+                return work(account, args, context)
+
+        return run
+
+    @contextlib.contextmanager
+    def cached_reads(self) -> Iterator[None]:
+        """Within one command of the task lists and views: each `GET` goes to the hub once, a repetition is answered
+        from its first answer, so reading the same source for several workgroups or steps stays within the hub's rate
+        limit. A write empties the cache (a read after it must see it). Never around a command that polls."""
+        outer = self._reads
+        self._reads = {} if outer is None else outer
+        try:
+            yield
+        finally:
+            self._reads = outer
+
+    @contextlib.contextmanager
+    def fresh_reads(self) -> Iterator[None]:
+        """Within `cached_reads`, the reads that must reach the hub: the re-read right before a write (the newest
+        definitions or values another writer may have changed since the command's first read). Their answers neither
+        come from the cache nor go into it; the cache is kept for the reads after it."""
+        outer, writing = self._reads, self.before_write
+        self._reads, self.before_write = None, True
+        try:
+            yield
+        finally:
+            self._reads, self.before_write = outer, writing
 
     def upgrade(self, path: str) -> tuple[str, dict[str, str]]:
         """The WebSocket URL and signed upgrade headers of `path` (`AgentClient.upgrade`)."""

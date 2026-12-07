@@ -24,7 +24,8 @@ open).
 - `github default set (--org | --wg) (--identity | --none)`: `PUT /v1/github-defaults/{scope}/{scope_id}`.
 - `github enable --identity (--wg ... | --none)`: `PUT /v1/github-identities/{id}/workgroups`, the complete list of
   the workgroups a company account is enabled for (ADR-113; admins of its organization). `github accounts` prints the
-  enablement (null from a hub before ADR-113).
+  enablement (null from a hub before ADR-113) and, per workgroup, the records a task there may choose and the one
+  "Automatic" acts with (`choices`, as the hub computed them, E-58; the tool computes neither).
 - `task github-identity --task (--identity | --none)`: `PUT /v1/tasks/{task}/github-identity`. A `409 peer_outdated`
   of a choice or default names the devices to update (`devices`, `agent_platform.hub`).
 - Company accounts (`github connect --org`, `store_company`): a company account is a GitHub App (`github connect --org
@@ -75,9 +76,9 @@ from agent_platform.account import Account, unverified
 from agent_platform.batch import make_wrap
 from agent_platform.commands import Context, Tree
 from agent_platform.credentials import SOURCES, revocable, valid_github
-from agent_platform.devicereq import Keys, device_keys
+from agent_platform.devicereq import REQUEST, Keys, device_keys, for_purpose
 from agent_platform.errors import PlatformError
-from agent_platform.eventio import rows_of, uuid_argument
+from agent_platform.eventio import uuid_argument
 from agent_platform.hub import segment
 from agent_platform.reader import excluded
 from agent_platform.resign import Resigner
@@ -182,25 +183,55 @@ def _enabled(item: object) -> dict[str, Any]:
     return {"identity_id": item["identity_id"], "wg_id": item["wg_id"]}
 
 
-def _listed(account: Account) -> tuple[list[Meta], list[dict[str, Any]], list[dict[str, Any]] | None]:
-    """`GET /v1/me/github-identities`: the identities, the defaults and the enablement (None from a hub before
-    ADR-113); `response_invalid` when malformed."""
+def _workgroup_choice(item: object) -> dict[str, Any]:
+    """One `github_choice` of the hub as it is printed (`response_invalid` when malformed)."""
+    if (
+        not isinstance(item, dict)
+        or not isinstance(item.get("wg_id"), str)
+        or not isinstance(item.get("usable"), list)
+        or not all(isinstance(value, str) for value in item["usable"])
+        or not isinstance(item.get("automatic", 0), str | None)
+    ):
+        raise unverified("response_invalid")
+    return {"wg_id": item["wg_id"], "usable": item["usable"], "automatic": item["automatic"]}
+
+
+@dataclass(frozen=True)
+class Listed:
+    """`GET /v1/me/github-identities` as the tool reads it."""
+
+    identities: list[Meta]
+    defaults: list[dict[str, Any]]
+    enablement: list[dict[str, Any]] | None
+    """None from a hub before ADR-113."""
+    choices: list[dict[str, Any]]
+    """Per workgroup the records a task may choose and the one "Automatic" acts with, as the hub computed them
+    (E-58)."""
+
+
+def _listed(account: Account) -> Listed:
+    """`GET /v1/me/github-identities` (`response_invalid` when malformed)."""
     answer = account.call("GET", "/v1/me/github-identities")
-    if not isinstance(answer.get("identities"), list) or not isinstance(answer.get("defaults"), list):
+    if (
+        not isinstance(answer.get("identities"), list)
+        or not isinstance(answer.get("defaults"), list)
+        or not isinstance(answer.get("choices"), list)
+    ):
         raise unverified("response_invalid")
     identities = [_meta(item if isinstance(item, dict) else {}) for item in answer["identities"]]
     defaults = [_default(item if isinstance(item, dict) else {}) for item in answer["defaults"]]
+    choices = [_workgroup_choice(item) for item in answer["choices"]]
     if "enablement" not in answer:
-        return identities, defaults, None
+        return Listed(identities, defaults, None, choices)
     if not isinstance(answer["enablement"], list):
         raise unverified("response_invalid")
-    return identities, defaults, [_enabled(item) for item in answer["enablement"]]
+    return Listed(identities, defaults, [_enabled(item) for item in answer["enablement"]], choices)
 
 
 def list_identities(account: Account) -> tuple[list[Meta], list[dict[str, Any]]]:
     """`GET /v1/me/github-identities`: the identities and the defaults (`response_invalid` when malformed)."""
-    identities, defaults, _enablement = _listed(account)
-    return identities, defaults
+    listed = _listed(account)
+    return listed.identities, listed.defaults
 
 
 def fetch_identity(account: Account, identity: str) -> dict[str, Any] | None:
@@ -337,18 +368,19 @@ def _entry(
 
 def github_accounts(account: Account) -> dict[str, Any]:
     """`github accounts` (module docstring)."""
-    identities, defaults, enablement = _listed(account)
-    keys = account.cred_keys() if any(meta.owner_kind == USER for meta in identities) else {}
+    listed = _listed(account)
+    keys = account.cred_keys() if any(meta.owner_kind == USER for meta in listed.identities) else {}
     resigner = Resigner(account)  # reads the logs only for a record a former author wrote
     revoked = cache(lambda: revoked_agents([log.state for log in account.user_logs()]))
     entries = [
-        _entry(account, meta, keys=keys, resigner=resigner, revoked=revoked, enablement=enablement)
-        for meta in identities
+        _entry(account, meta, keys=keys, resigner=resigner, revoked=revoked, enablement=listed.enablement)
+        for meta in listed.identities
     ]
     return {
         "identities": [entry for entry in entries if entry is not None],
-        "defaults": defaults,
-        "enablement": enablement,
+        "defaults": listed.defaults,
+        "enablement": listed.enablement,
+        "choices": listed.choices,
     }
 
 
@@ -448,23 +480,19 @@ def set_task_identity(account: Account, task: str, identity: str | None) -> dict
 # --- company accounts ---
 
 
-def org_device(account: Account, org: str, device: str | None) -> tuple[str, Keys]:
-    """The device for a company account's `github.connect`: one of `GET /v1/me/devices` listed for `org` (the named
-    one, else online first) that the org's verified log entitles to the user's `CK`; only an admin may ask."""
+def org_device(account: Account, org: str, device: str | None, purpose: str = REQUEST) -> tuple[str, Keys]:
+    """The device for a company account's `github.connect`: the named one of `GET /v1/me/devices` listed for `org`,
+    else the one the hub prefers for the purpose among the devices of `org` (`devicereq.for_purpose`), that the org's
+    verified log entitles to the user's `CK` (the tool's zero-trust check); only an admin may ask."""
     log = account.org_log(uuid_argument(org))
     if not log.state.is_admin(account.user_id):
         raise PlatformError("not_admin")
     readers = cred_readers([log.state], account.user_id, excluded(account, log)) - {account.user_id}
-    wanted = None if device is None else uuid_argument(device)
-    rows = [
-        row
-        for row in rows_of(account.call("GET", "/v1/me/devices"), "devices")
-        if row.get("org_id") == org and row.get("device_id") in readers and wanted in (None, row["device_id"])
-    ]
-    if not rows:
+    rows, preferred = for_purpose(account, purpose, org=org)
+    chosen = preferred if device is None else uuid_argument(device)
+    listed = {row.get("device_id") for row in rows}  # the hub lists the devices of `org` only
+    if chosen is None or chosen not in listed or chosen not in readers:
         raise PlatformError("no_device")
-    rows.sort(key=lambda row: (row.get("online") is not True, row["device_id"]))
-    chosen = str(rows[0]["device_id"])
     found = log.state.principals[chosen]
     return chosen, (b64u_decode(found.kem, 32), b64u_decode(found.sig, 32))
 

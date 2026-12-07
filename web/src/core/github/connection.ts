@@ -13,12 +13,14 @@
 // - `disconnectGithub`: `DELETE /v1/me/credentials/github` (a missing record, `404`, counts as done); a revocable token
 //   is revoked at GitHub by the devices; any other (the operator's account, a transferred token) stays valid there and
 //   the UI says so and links the settings page.
-// - `connectDevices`: the devices a `github.connect` request may go to. If `GET /v1/me/devices` is empty (a fresh
-//   private org), the device auto-assignment of the first task (`ensureDevice`, 03-api.md section 4.6.1 step 1) runs
-//   for the default workgroup of the active org first. Devices the verified logs do not confirm are left out; online
-//   devices of the default workgroup come first and the first online one is preselected. Each choice says whether the
-//   device runs a GitHub sign-in (`deviceFlow`, KOR-65: it announced `github.device_flow` or `github.operator`, or it
-//   is an older runner that announces no GitHub ways at all).
+// - `connectDevices`: the devices a device request of a purpose may go to (`github.connect`, a login, a check), in the
+//   order the hub chooses for the purpose (`GET /v1/me/devices?purpose=…&wg=<default workgroup>`, 03-api.md section
+//   4.1, E-58: the devices that serve the purpose, online ones, those of the default workgroup first), the hub's
+//   preferred device preselected. If the list is empty (a fresh private org), the device auto-assignment of the first
+//   task (`ensureDevice`, 03-api.md section 4.6.1 step 1) runs for the default workgroup of the active org first. The
+//   browser keeps only its own check: devices the verified logs do not confirm are left out, and so is the
+//   preselection of such a device. Each choice carries what the device can serve (`can`, KOR-65: e.g. a GitHub
+//   sign-in, which the hub computes from the announced features, an older runner without GitHub ways included).
 // - `githubWays`: whether any eligible device runs a GitHub sign-in (null while unknown: no device yet) – "Connect
 //   GitHub" is offered only then; otherwise only the existing token (no dead button, rule E-05).
 // - `startConnect`: the sealed `github.connect` request (`core/requests`); with a token (the second way of KOR-25,
@@ -45,10 +47,12 @@ import { ensureDevice } from '../tasks/send';
 import type { TasksContext } from '../tasks/pull';
 import { type App, isGithubBody, REQUEST_FAILED, type SigningOutcome, type Source, TOKEN_RE } from '../requests/bodies';
 import {
+  type Capability,
   deviceKeys,
-  type EligibleDevice,
+  devicesFor,
   eligibleDevices,
   prepareRequest,
+  type Purpose,
   type PreparedRequest,
   RequestError,
   type RequestsContext,
@@ -63,11 +67,10 @@ export const KIND = 'github';
 export const REVOCABLE_PREFIXES = ['ghu_', 'gho_'] as const;
 /** A classic token reaching every repository of the account, pre-filled at GitHub (scopes `repo`, `workflow`). */
 export const TOKEN_URL = 'https://github.com/settings/tokens/new?scopes=repo,workflow&description=agent.dfx.swiss';
-/** Feature tokens of `GET /v1/me/devices` (KOR-65). */
-export const WAYS_FEATURE = 'github.ways';
-export const SIGN_IN_FEATURES: readonly string[] = ['github.device_flow', 'github.operator'];
+/** The device runs a GitHub sign-in (`can` of `GET /v1/me/devices`, KOR-65: the hub computes it from its features). */
+export const SIGN_IN: Capability = 'github_sign_in';
 /** The device runs the OAuth App's sign-in, whose token reaches every repository of the account. */
-export const OAUTH_FEATURE = 'github.oauth_app';
+export const OAUTH_APP: Capability = 'github_oauth_app';
 /** Where the user revokes the app authorization (06-web.md section 8.1). */
 export const GITHUB_SETTINGS_URL = 'https://github.com/settings/applications';
 
@@ -198,22 +201,15 @@ export interface DeviceChoice {
   readonly online: boolean;
   /** Assigned to the default workgroup of the active org. */
   readonly defaultWg: boolean;
-  /** The device runs a GitHub sign-in (module comment). */
-  readonly deviceFlow: boolean;
-  /** The device runs the OAuth App's sign-in (`github.oauth_app`, KOR-65). */
-  readonly oauthApp: boolean;
+  /** What the device can serve, as the hub computes it (`can`, module comment). */
+  readonly can: readonly Capability[];
 }
 
-/** Whether a device item announces a GitHub sign-in, or announces no GitHub ways at all (an older runner). */
-export function offersSignIn(item: EligibleDevice): boolean {
-  const features = item.features ?? [];
-  return !features.includes(WAYS_FEATURE) || features.some((feature) => SIGN_IN_FEATURES.includes(feature));
-}
-
-/** Whether any eligible device runs a GitHub sign-in; null while no device is known (module comment). */
+/** Whether any eligible device runs a GitHub sign-in (the hub's `can`); null while no device is known (module
+ *  comment). */
 export async function githubWays(context: RequestsContext): Promise<boolean | null> {
   const listed = await eligibleDevices(context);
-  return listed.length === 0 ? null : listed.some(offersSignIn);
+  return listed.length === 0 ? null : listed.some((item) => item.can.includes(SIGN_IN));
 }
 
 /** The active org and its default workgroup (from `GET /v1/me`). */
@@ -226,37 +222,33 @@ export function defaultWorkgroup(store: Store): { readonly org: string; readonly
     : null;
 }
 
-/** The devices for a request and the preselected one (module comment). */
+/** The devices for a request of `purpose` in the hub's order and the device the hub prefers (module comment). */
 export async function connectDevices(
   context: TasksContext,
+  purpose: Purpose = 'request',
 ): Promise<{ readonly devices: readonly DeviceChoice[]; readonly preselected: string | null }> {
-  let listedDevices = await eligibleDevices(context);
   const home = defaultWorkgroup(context.store);
-  if (listedDevices.length === 0 && home !== null) {
+  const scope = home !== null ? { wg: home.wg } : {};
+  let listed = await devicesFor(context, purpose, scope);
+  if (listed.devices.length === 0 && home !== null) {
     await ensureDevice(context, home.org, home.wg);
-    listedDevices = await eligibleDevices(context);
+    listed = await devicesFor(context, purpose, scope);
   }
-  const byDevice = new Map<string, DeviceChoice>();
-  for (const item of listedDevices) {
-    if (deviceKeys(context.store, item.device_id) === null) continue;
-    const known = byDevice.get(item.device_id);
-    const inDefault = home !== null && item.org_id === home.org && item.wg_ids.includes(home.wg);
-    byDevice.set(item.device_id, {
+  const devices: DeviceChoice[] = [];
+  // one choice per device (its rows of several organizations come together); the keys from the verified logs only
+  for (const item of listed.devices) {
+    if (devices.some((known) => known.device === item.device_id) || deviceKeys(context.store, item.device_id) === null)
+      continue;
+    devices.push({
       device: item.device_id,
       kind: item.kind,
-      online: item.online || (known?.online ?? false),
-      defaultWg: inDefault || (known?.defaultWg ?? false),
-      deviceFlow: offersSignIn(item) || (known?.deviceFlow ?? false),
-      oauthApp: (item.features ?? []).includes(OAUTH_FEATURE) || (known?.oauthApp ?? false),
+      online: item.online,
+      defaultWg: item.in_wg === true,
+      can: item.can,
     });
   }
-  const devices = [...byDevice.values()].sort(
-    (a, b) =>
-      Number(b.online) - Number(a.online) ||
-      Number(b.defaultWg) - Number(a.defaultWg) ||
-      Number(a.device > b.device) - Number(a.device < b.device),
-  );
-  return { devices, preselected: devices.find((item) => item.online)?.device ?? null };
+  const preselected = devices.some((item) => item.device === listed.preferred) ? listed.preferred : null;
+  return { devices, preselected };
 }
 
 /** The pasted token without surrounding white space, or null when it cannot be a token (module comment). */

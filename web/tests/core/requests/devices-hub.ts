@@ -1,0 +1,86 @@
+// The hub's answer of `GET /v1/me/devices` in the test doubles (03-api.md section 4.1, E-58): every row names what its
+// device `can`, and with the query `purpose` the rows come in the hub's order with its `preferred` device – the rule of
+// `agent_hub.requests.purposes`, which `devices-hub.test.ts` holds against the answer the hub's own test produces
+// (`contracts/fixtures/api/me-devices.response/valid/purpose.json`). A row that names `can` and an answer that names
+// `preferred` are kept as the test wrote them; a malformed answer is passed on unchanged.
+import { isRecord } from '../../../src/core/registry';
+
+type Row = Record<string, unknown>;
+
+/** What a device with these announced features can serve (`purposes.can`). */
+export function capabilities(features: readonly unknown[]): string[] {
+  const announced = new Set(features);
+  const logins = announced.has('subscriptions');
+  const served: [string, boolean][] = [
+    [
+      'github_sign_in',
+      !announced.has('github.ways') || announced.has('github.device_flow') || announced.has('github.operator'),
+    ],
+    ['github_oauth_app', announced.has('github.oauth_app')],
+    ['subscription_login', logins],
+    ['subscription_parallel', logins && announced.has('subscriptions.parallel')],
+    ['subscription_screen', logins && announced.has('subscriptions.parallel') && announced.has('vnc')],
+  ];
+  return served.filter(([, yes]) => yes).map(([name]) => name);
+}
+
+/** The rows for a purpose in the hub's order and its preferred device (`purposes.choose`). */
+export function choose(
+  rows: readonly Row[],
+  purpose: string,
+  scope: { readonly org?: string | null; readonly wg?: string | null; readonly first?: string | null },
+): { devices: Row[]; preferred: string | null } {
+  const { org = null, wg = null, first = null } = scope;
+  const kept = rows.filter((row) => org === null || row.org_id === org);
+  const inWg = new Set(
+    kept.filter((row) => wg !== null && (row.wg_ids as unknown[]).includes(wg)).map((row) => row.device_id),
+  );
+  const serves = (row: Row): boolean => {
+    if (purpose === 'request') return true;
+    if (purpose === 'pull_status') return row.device_id === first || inWg.has(row.device_id);
+    return (row.can as string[]).includes(purpose);
+  };
+  const key = (row: Row): (boolean | string)[] => [
+    row.device_id !== first,
+    !serves(row),
+    row.online !== true,
+    !inWg.has(row.device_id),
+    String(row.device_id),
+  ];
+  const compare = (a: Row, b: Row): number => {
+    const [left, right] = [key(a), key(b)];
+    for (let index = 0; index < left.length; index += 1) {
+      if (left[index]! < right[index]!) return -1;
+      if (left[index]! > right[index]!) return 1;
+    }
+    return 0;
+  };
+  const ordered = [...kept]
+    .sort(compare)
+    .map((row) => (wg === null ? row : { ...row, in_wg: inWg.has(row.device_id) }));
+  const found = ordered.find((row) => serves(row) && (purpose === 'pull_status' || row.online === true));
+  return { devices: ordered, preferred: found === undefined ? null : String(found.device_id) };
+}
+
+/** The answer as the hub sends it for `target` (module comment); `taskDevices` names the device of a task's main
+ *  session. */
+export function hubDevices(
+  answer: unknown,
+  target: string,
+  taskDevices: Readonly<Record<string, string>> = {},
+): unknown {
+  if (!isRecord(answer) || !Array.isArray(answer.devices) || !answer.devices.every(isRecord)) return answer;
+  const rows = (answer.devices as Row[]).map((row) =>
+    'can' in row ? row : { ...row, can: capabilities(Array.isArray(row.features) ? row.features : []) },
+  );
+  const query = new URLSearchParams(target.split('?')[1] ?? '');
+  const purpose = query.get('purpose');
+  if (purpose === null) return { ...answer, devices: rows };
+  const task = query.get('task');
+  const chosen = choose(rows, purpose, {
+    org: query.get('org'),
+    wg: query.get('wg'),
+    first: task === null ? null : (taskDevices[task] ?? null),
+  });
+  return 'preferred' in answer ? { ...answer, devices: chosen.devices } : { ...answer, ...chosen };
+}

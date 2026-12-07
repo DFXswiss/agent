@@ -1,0 +1,35 @@
+{
+  "name": "Security-Liste",
+  "shared": true,
+  "mode": "table",
+  "filters": {
+    "fields": {
+      "0193f1a0-0000-7000-8000-000000000500": {
+        "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      }
+    }
+  },
+  "columns": [
+    "number",
+    "field:0193f1a0-0000-7000-8000-000000000002",
+    "github_repo",
+    "title",
+    "assignee",
+    "status",
+    "labels",
+    "workgroup",
+    "created",
+    "activity",
+    "urgency",
+    "topic",
+    "github_org"
+  ],
+  "sort": {
+    "column": "field:0193f1a0-0000-7000-8000-000000000002",
+    "direction": "asc"
+  },
+  "widths": {
+    "title": 320,
+    "field:0193f1a0-0000-7000-8000-000000000002": 90
+  }
+}

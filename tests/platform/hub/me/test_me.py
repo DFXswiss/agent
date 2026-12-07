@@ -20,7 +20,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.kdf import kek_from_recovery_code
 from agent_hub.crypto.keys import ed25519_seed, x25519_private_raw
 from agent_hub.crypto.recovery import generate_recovery_code, recovery_id
-from tests.platform.hub.auth.authenticator import Account, FakeBrowser, seed_invite
+from tests.platform.hub.auth.authenticator import Account, FakeBrowser, point_of, seed_invite
 from tests.platform.hub.conftest import HubHarness, SignedClient, uuid7
 
 NO_CONTRACT = {"contract": False}
@@ -230,13 +230,16 @@ def test_a_malformed_slot_is_refused(client: SignedClient, slot: str) -> None:
     assert (response.status_code, response.json()) == (400, {"error": "request_invalid"})
 
 
-def finished_recovery(hub: HubHarness, account: Account, *, passkey: bool = True, proof: bool = False) -> None:
+def finished_recovery(browser: FakeBrowser, account: Account, *, passkey: bool = True, proof: bool = False) -> Account:
     """A recovery ceremony of the account, used one second later than the recovery slot was written, and the passkey
-    its finish added (HUB-11 creates it in `recovery/finish` and `register/finish` uses it). `passkey=False`: a finish
-    that added nothing; `proof=True`: the proof ceremony of `recovery/begin` (with `hub_value`) instead."""
+    its finish added (HUB-11 creates it in `recovery/finish` and `register/finish` uses it); the account with that
+    passkey, so a test signs in with it. `passkey=False`: a finish that added nothing (the account as it was);
+    `proof=True`: the proof ceremony of `recovery/begin` (with `hub_value`) instead."""
+    hub = browser.hub
     hub.clock.advance(1)
     now = hub.clock()
     user = uuid.UUID(account.user_id)
+    added = account
     with hub.pool.connection() as connection:
         connection.execute(
             "INSERT INTO hub.ceremony (id, kind, challenge, user_id, hub_value, created_at, expires_at, used_at)"
@@ -244,12 +247,24 @@ def finished_recovery(hub: HubHarness, account: Account, *, passkey: bool = True
             (uuid7(now), bytes(32), user, bytes(32) if proof else None, now, now + timedelta(seconds=300), now),
         )
         if passkey:
+            created = browser.authenticator.create(
+                {"user": {"id": b64url_encode(user.bytes)}, "challenge": b64url_encode(bytes(32))}
+            )
+            credential_id = b64url_decode(created["id"]) or b""
+            public_key = point_of(browser.authenticator.credentials[credential_id].private_key)
             connection.execute(
                 "INSERT INTO hub.passkey (credential_id, user_id, public_key, sign_count, transports, created_at,"
                 " last_used_at) VALUES (%s, %s, %s, 0, '{}', %s, %s)",
-                (secrets.token_bytes(16), user, b"\x04" + bytes(64), now, now),
+                (credential_id, user, public_key, now, now),
             )
+            added = Account(account.user_id, credential_id, account.identity, account.recovery_code, account.cred_key)
     hub.clock.advance(1)
+    return added
+
+
+def recovered_client(browser: FakeBrowser, account: Account, **ceremony: bool) -> SignedClient:
+    """A browser session signed in with the passkey of a further `finished_recovery`."""
+    return browser.client(browser.login(finished_recovery(browser, account, **ceremony)))
 
 
 def test_the_recovery_slot_is_replaced_once_after_a_recovery(
@@ -259,26 +274,47 @@ def test_the_recovery_slot_is_replaced_once_after_a_recovery(
     code = generate_recovery_code()
     bundle = seal_bundle(kek_from_recovery_code(code), account.user_id, RECOVERY_SLOT, account.identity)
     body = {"bundle_ct": bundle, "new_recovery_id": recovery_id(code)}
-    finished_recovery(hub, account)
-    response = client.put("/v1/me/bundles/recovery", json=body)
+    recovered = recovered_client(browser, account)
+    response = recovered.put("/v1/me/bundles/recovery", json=body)
     assert (response.status_code, response.json()) == (200, {})
     assert rows(hub, "SELECT recovery_id FROM hub.user_identity") == [(recovery_id(code),)]
-    assert client.get("/v1/me/bundles/recovery").json() == {"bundle_ct": bundle}
+    assert recovered.get("/v1/me/bundles/recovery").json() == {"bundle_ct": bundle}
     # One replacement per finished recovery.
-    again = client.put("/v1/me/bundles/recovery", json=body)
+    again = recovered.put("/v1/me/bundles/recovery", json=body)
     assert (again.status_code, again.json()) == (403, {"error": "forbidden"})
-    # A further recovery allows the next one; the own current recovery ID is no conflict.
-    finished_recovery(hub, account)
-    assert client.put("/v1/me/bundles/recovery", json=body).status_code == 200
+    # A further recovery allows the next one, to the session of its own passkey only; the own current recovery ID
+    # is no conflict.
+    newer = recovered_client(browser, account)
+    for other in (client, recovered):
+        refused = other.put("/v1/me/bundles/recovery", json=body)
+        assert (refused.status_code, refused.json()) == (403, {"error": "forbidden"})
+    assert newer.put("/v1/me/bundles/recovery", json=body).status_code == 200
+
+
+def test_the_replacement_after_a_recovery_belongs_to_the_session_of_its_passkey(
+    browser: FakeBrowser, account: Account, client: SignedClient
+) -> None:
+    """A session that signed in with another passkey of the user, before or after the recovery, needs an assertion;
+    the session of the passkey the recovery added still has its one replacement afterwards."""
+    hub = browser.hub
+    recovered = finished_recovery(browser, account)
+    later = browser.client(browser.login(account))
+    body = {"bundle_ct": b64url_encode(bytes(40)), "new_recovery_id": recovery_id(generate_recovery_code())}
+    for other in (client, later):
+        refused = other.put("/v1/me/bundles/recovery", json=body)
+        assert (refused.status_code, refused.json()) == (403, {"error": "forbidden"})
+    assert rows(hub, "SELECT recovery_id FROM hub.user_identity") == [(recovery_id(account.recovery_code),)]
+    response = browser.client(browser.login(recovered)).put("/v1/me/bundles/recovery", json=body)
+    assert (response.status_code, response.json()) == (200, {})
 
 
 @pytest.mark.parametrize("ceremony", [{"passkey": False}, {"proof": True}], ids=["nothing-added", "proof-ceremony"])
 def test_only_a_finished_recovery_allows_the_replacement(
-    browser: FakeBrowser, account: Account, client: SignedClient, ceremony: dict[str, bool]
+    browser: FakeBrowser, account: Account, ceremony: dict[str, bool]
 ) -> None:
     """KOR-01 (review of A-14): a recovery ceremony whose finish added no passkey, or the proof ceremony, is no
     finished recovery."""
-    finished_recovery(browser.hub, account, **ceremony)
+    client = recovered_client(browser, account, **ceremony)
     body = {"bundle_ct": b64url_encode(bytes(40)), "new_recovery_id": recovery_id(generate_recovery_code())}
     response = client.put("/v1/me/bundles/recovery", json=body)
     assert (response.status_code, response.json()) == (403, {"error": "forbidden"})
@@ -303,11 +339,9 @@ def test_the_recovery_slot_needs_a_new_recovery_id(client: SignedClient) -> None
     )
 
 
-def test_a_recovery_id_of_another_user_is_a_conflict(
-    browser: FakeBrowser, account: Account, client: SignedClient
-) -> None:
+def test_a_recovery_id_of_another_user_is_a_conflict(browser: FakeBrowser, account: Account) -> None:
     other = browser.register(seed_invite(browser.hub))
-    finished_recovery(browser.hub, account)
+    client = recovered_client(browser, account)
     body = {"bundle_ct": b64url_encode(bytes(40)), "new_recovery_id": recovery_id(other.recovery_code)}
     response = client.put("/v1/me/bundles/recovery", json=body)
     assert (response.status_code, response.json()) == (409, {"error": "id_conflict"})
