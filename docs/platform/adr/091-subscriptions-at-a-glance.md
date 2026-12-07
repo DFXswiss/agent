@@ -22,7 +22,9 @@ form of the page "Subscriptions" of the local dashboard: one line per provider w
 the used share; opened, the 5-hour window, the week, the week per model and every account with its own bar and the age
 of its measurement; below a table with every column; "detailed" and "sort by used". Everything is measured centrally
 (ADR-090 §4); nothing runs on the user's computer. The subscriptions that platform devices still read from the
-operator's token files are not records and appear only in `GET /v1/orgs/{org}/quotas`.
+operator's token files are not records and appear only in `GET /v1/orgs/{org}/quotas` (target of
+[ADR-538](538-a-runner-is-only-hardware.md), rule [E-62](../KONZEPT.md#e-62): the token files become further
+subscriptions of the operator, records measured by the central executor, and end with the strip, P6).
 
 ## Decision
 

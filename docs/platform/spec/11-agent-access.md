@@ -427,7 +427,11 @@ only, the tool asks for a page that is too large for its signed client again wit
 agent's credentials are usable on every platform device without a step per device - also in an organization that
 admitted the user with `admit` (ADR-060's consent rule stays for devices of organizations). Planned next step
 (ADR-470 §6 b): the tool's upkeep seals the user's current `CK` for the newest usable epoch whenever no platform device
-holds it yet (the user as wrapper; the certificate verified against the platform root of `state.json`).
+holds it yet (the user as wrapper; the certificate verified against the platform root of `state.json`). Target of
+ADR-538 (rule E-62): only the central executor of the platform opens the user's `CK`, runner devices of the platform
+none (devices of an organization: ADR-538 §6, D-538-1); from step
+P5 the seal of the planned next step goes to the central platform key (04-crypto.md §4.15), and the P6 release of the
+tool rotates the user's `CK` once (ADR-538 §5); this paragraph describes the state built today.
 
 The browser's background jobs (06-web.md §11 jobs 3-5) run around the commands (`agent_platform/upkeep.py`): before
 every command that writes into an org or stores a credential, the owed pending rotations of every org of the user that

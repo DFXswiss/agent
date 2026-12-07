@@ -13,7 +13,10 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from agent_runner.admission import SESSION, requesting
+from agent_runner.errors import RunnerError
 from agent_runner.vm.lifecycle import Bond, VmManager
 from agent_runner.vm.room import Room
 
@@ -139,9 +142,11 @@ def test_a_subagent_whose_parent_vm_has_room_stays_there(harness: Harness) -> No
     assert "from" not in line
 
 
-def test_with_no_other_vm_a_subagent_stays_on_its_full_parent_vm_and_the_stay_is_logged(harness: Harness) -> None:
-    """HOT-48: a running session is never refused. No further VM fits on the host: the subagent stays on its parent's
-    full VM with the code as the reason, logged, alerted and counted as `preferred`."""
+def test_with_no_other_vm_a_subagent_is_refused_and_never_packed_onto_its_full_parent_vm(harness: Harness) -> None:
+    """ADR-364 addendum 1 over HOT-48: no further VM fits on the host and the parent's VM is below its reserve - the new
+    subagent is refused with the code (its parent learns the failed start) instead of being packed onto the full VM
+    (2026-12-02: session VMs packed down to 340-520 MiB available, then `guest_unreachable`). The refusal names the
+    task in the start queue."""
     harness.add_golden()
     harness.settings = settings(pool_size=0)
     parent, child, task = family(harness)
@@ -153,22 +158,17 @@ def test_with_no_other_vm_a_subagent_stays_on_its_full_parent_vm_and_the_stay_is
         set_state(harness, parent, "working")
         rooms[vm.id] = FULL
         harness.physical_mib = ONE_SLOT
-        placed = await start_child(manager, child, task, vm.id)
-        return vm, placed, dict(manager.env.placements), held(manager, task)
+        with pytest.raises(RunnerError) as caught:
+            await start_child(manager, child, task, vm.id)
+        return vm, caught.value, held(manager, task)
 
-    vm, placed, counted, hold = harness.run(body)
-    assert placed.id == vm.id
-    assert hold is None  # refused a new VM, but placed: no next attempt comes, the start queue keeps no hold
-    assert sessions(harness)[child] == (vm.id, "vm_assigning")
+    vm, error, hold = harness.run(body)
+    assert (error.code, error.name) == ("capacity_exhausted", "memory")
+    assert hold is not None  # refused: the hub's next attempt comes, the start queue keeps the task's hold
+    assert sessions(harness)[child][0] != vm.id
     line = placements(harness)[-1]
-    assert (line["reason"], line["stay"], line["fits"], line["passed_over"]) == (
-        "preferred", "capacity_exhausted", "no", f"{vm.id}:full",
-    )  # fmt: skip
-    assert "from" not in line
-    assert counted == {"new_vm": 1, "preferred": 1}
-    assert alerts(harness) == [
-        {"vm_id": vm.id, "wg_id": WG_A, "stay": "capacity_exhausted", "session_id": child, **FULL.fields()}
-    ]
+    assert (line["reason"], line["code"], line["passed_over"]) == ("refused", "capacity_exhausted", f"{vm.id}:full")
+    assert alerts(harness) == []
 
 
 def test_a_subagent_passes_over_its_parent_vm_of_an_older_golden_a_resumed_child_does_not(harness: Harness) -> None:
@@ -291,8 +291,9 @@ def test_without_a_new_vm_a_subagent_takes_another_outdated_vm_when_its_parent_v
     )  # fmt: skip
 
 
-def test_without_a_new_vm_a_subagent_stays_on_its_parent_vm_of_an_older_size(harness: Harness) -> None:
-    """A parent's VM passed over for its size is measured only for the stay, when no VM of the current size fits."""
+def test_without_a_new_vm_a_subagent_takes_its_parent_vm_of_an_older_size_only_with_room(harness: Harness) -> None:
+    """A parent's VM passed over for its size is measured only when no VM of the current size can be had: with room the
+    subagent stays there (ADR-075 addendum 9), below its reserve it is refused (ADR-364 addendum 1)."""
     harness.add_golden()
     harness.settings = settings(pool_size=0)
     parent, child, task = family(harness)
@@ -301,18 +302,62 @@ def test_without_a_new_vm_a_subagent_stays_on_its_parent_vm_of_an_older_size(har
     harness.settings = settings(pool_size=0, **LARGER)
     harness.physical_mib = ONE_SLOT  # no room for a VM of the larger size
 
-    async def body(manager: VmManager) -> Any:
+    async def full(manager: VmManager) -> Any:
         seen = measured(manager, {old.id: FULL})
+        with pytest.raises(RunnerError) as caught:
+            await start_child(manager, child, task, old.id)
+        return caught.value.code, seen
+
+    assert harness.run(full) == ("capacity_exhausted", [old.id])
+    assert placements(harness)[-1]["reason"] == "refused"
+
+    async def roomy(manager: VmManager) -> Any:
+        seen = measured(manager, {old.id: ROOM})
         return await start_child(manager, child, task, old.id), seen
 
-    placed, seen = harness.run(body)
+    placed, seen = harness.run(roomy)
     assert placed.id == old.id
     assert seen == [old.id]
     line = placements(harness)[-1]
     assert (line["reason"], line["stay"], line["fits"], line["passed_over"]) == (
-        "preferred", "capacity_exhausted", "no", f"{old.id}:size",
+        "preferred", "capacity_exhausted", "yes", f"{old.id}:size",
     )  # fmt: skip
-    assert alerts(harness)[-1]["stay"] == "capacity_exhausted"
+
+
+def test_without_a_new_vm_a_later_preference_of_an_older_size_with_room_takes_the_subagent(harness: Harness) -> None:
+    """Review of the size fallback: every preferred VM passed over for its size is tried in order, not only the first
+    one left - the hub's `vm_id_pref` (full) comes first, the parent's VM (room) second; both of the older size, no VM
+    of the current size fits."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    parent, child, task = family(harness)
+    other = new_session(harness)
+    rooms: dict[str, Room] = {}
+
+    async def make(manager: VmManager) -> Any:
+        measured(manager, rooms)
+        first = await manager.ensure_vm(ORG, WG_A, session_id=other)
+        rooms[first.id] = FULL
+        second = await manager.ensure_vm(ORG, WG_A, session_id=parent)
+        return first.id, second.id
+
+    pref, own = harness.run(make)
+    assert pref != own
+    set_state(harness, parent, "working")
+    harness.settings = settings(pool_size=0, **LARGER)
+    harness.physical_mib = ONE_SLOT  # no room for a VM of the larger size
+
+    async def body(manager: VmManager) -> Any:
+        seen = measured(manager, {pref: FULL})
+        bond = Bond(child, task, 1)
+        placed = await manager.ensure_vm(ORG, WG_A, session_id=child, prefer=[pref, own], bond=bond, task_id=task)
+        return placed.id, seen
+
+    placed, seen = harness.run(body)
+    assert placed == own
+    assert seen == [pref, own]
+    line = placements(harness)[-1]
+    assert (line["reason"], line["stay"], line["fits"]) == ("preferred", "capacity_exhausted", "yes")
 
 
 def test_a_subagent_passes_over_its_parent_vm_of_an_older_size(harness: Harness) -> None:
