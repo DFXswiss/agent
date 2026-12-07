@@ -5,6 +5,17 @@
   "wg_id": "01930002-0000-7000-8000-000000000002",
   "task_id": "01930003-0000-7000-8000-000000000003",
   "ref": "platform:subscription:",
+  "detail": {
+    "from": "platform",
+    "to": "subscription",
+    "until": null
+  },
+  "target": {
+    "kind": "task",
+    "org": "01930001-0000-7000-8000-000000000001",
+    "task": "01930003-0000-7000-8000-000000000003"
+  },
   "created_at": "2026-11-21T12:00:00.000Z",
-  "read_at": null
+  "read_at": null,
+  "unread": 1
 }

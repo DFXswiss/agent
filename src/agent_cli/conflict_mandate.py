@@ -112,6 +112,7 @@ from .lane import record_lane_run
 from .runtime import run_argv as default_run_argv
 from .skills import has_skill
 from .store import Store, StoreError
+from . import object_ids
 
 
 WORKER_LOCK_PREFIX = "conflicts-worker:"
@@ -562,8 +563,8 @@ def _pull_fields(pull: dict[str, Any]) -> tuple[str, str, str, str, str, object]
     )
     if any(not isinstance(value, str) or not value for value in values):
         raise ConflictTransientError("pull request branch fields are unreadable")
-    if not re.fullmatch(r"[0-9a-f]{40}", str(values[1]).lower()) or not re.fullmatch(
-        r"[0-9a-f]{40}", str(values[4]).lower()
+    if not object_ids.FULL_RE.fullmatch(str(values[1]).lower()) or not object_ids.FULL_RE.fullmatch(
+        str(values[4]).lower()
     ):
         raise ConflictTransientError("pull request commit ids are unreadable")
     mergeable = pull.get("mergeable")

@@ -36,7 +36,8 @@ CATEGORIES: dict[str, str] = {
     "the task, session and operation metadata (ADR-076)",
     "audit": "Audit and read-log rows (actor, action, target IDs, result)",
     "credentials": "Credential metadata (owner, owner kind user/org, kind, version, epoch, times, primary mark); "
-    "default GitHub identities (record ID) of organizations and workgroups; the use mirror of a shared Claude "
+    "default GitHub identities (record ID) of organizations and workgroups; the App ID and slug of a company record "
+    "that holds a GitHub App (ADR-681); the use mirror of a shared Claude "
     "subscription (organizations, operator pool; ADR-090)",
     "settings": "User settings (model access preference, model choice, locale, fallback of the model access)",
     "community": "Community metadata (14-community.md section 2.3, ADR-069): message IDs, authors, sequence numbers, "
@@ -146,6 +147,7 @@ agent_profile: profiles | scope:code scope_id:uuid org_id:uuid name:code operati
   updated_at:time
 github_default: credentials | scope:code scope_id:uuid identity_id:uuid set_by:uuid set_at:time
 github_enablement: credentials | identity_id:uuid wg_id:uuid set_by:uuid set_at:time
+github_app: credentials | identity_id:uuid app_id:number slug:code set_by:uuid set_at:time
 hosted_orchestrator: agents | user_id:uuid task_id:uuid created_at:time
 identity_bundle: ciphertext | user_id:uuid@ids slot:code@auth ct:bytes updated_at:time@auth
 invite: logs | id:code scope:code kind:code org_id:uuid log_seq:number created_by:uuid created_at:time
@@ -194,6 +196,8 @@ support_person: support | user_id:uuid active:flag name:operator changed_at:time
 support_release: support | wg_id:uuid org_id:uuid access:code granted_seq:number granted_at:time
 pr_link: contexts | wg_id:uuid@ids epoch:number tag:code task_id:uuid@ids session_id:uuid@ids created_at:time
   sealed:code@ciphertext linked_by:uuid@ids outcome:code outcome_at:time outcome_seen_at:time
+pr_involvement: contexts | id:uuid@ids wg_id:uuid@ids epoch:number tag:code task_id:uuid@ids session_id:uuid@ids
+  user_id:uuid@ids role:code sealed:code@ciphertext at:time created_at:time
 principal: ids | id:uuid kind:code created_at:time disabled_at:time
 quota_snapshot: metrics | owner_id:uuid window:code used_percent:number resets_at:time severity:code
   fetched_at:time device_id:uuid

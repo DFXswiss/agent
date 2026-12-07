@@ -6,8 +6,10 @@ from __future__ import annotations
 
 import uuid
 from typing import Any
+from uuid import UUID
 
-from agent_hub.notifications import signals
+from agent_hub.notifications import rules, signals
+from agent_hub.push import store
 from agent_hub.stream import publish
 from tests.platform.hub.conftest import HubHarness, contracts_registry
 from tests.platform.hub.device.support import Fleet
@@ -45,6 +47,47 @@ def _session(
     return task, session
 
 
+def test_each_frame_carries_the_recipients_unread_count(
+    board: Board, bound: None, published: publish.MemoryPublisher
+) -> None:
+    """The count of a frame is the hub's count when its row was read for the frame: it grows with every unread row
+    and starts again after the recipient read them (rule E-58: the bell does not count itself)."""
+    scene = board.scene
+    for expected in (1, 2):
+        board.posted(scene.writer, board.entry(scene.writer), notify=[True])
+        signals.wait()
+        assert [item.data["unread"] for item in _frames(published, "notification")[-2:]] == [expected, expected]
+    assert scene.reader.browser.post("/v1/notifications/read", json={"all": True}).json() == {"unread": 0}
+    board.posted(scene.writer, board.entry(scene.writer), notify=[True])
+    signals.wait()
+    frames = {str(item.audience.id): item.data["unread"] for item in _frames(published, "notification")[-2:]}
+    assert frames == {scene.reader.id: 1, scene.admin.id: 3}
+
+
+def test_the_count_of_a_frame_is_read_after_the_commit(
+    board: Board, published: publish.MemoryPublisher, hub: HubHarness
+) -> None:
+    """One connection writes a row while another marks every row read: the frame's count is read after the commit,
+    so the last frame carries what `GET /v1/me` says, not the count the writing transaction saw."""
+    reader = board.scene.reader
+    insert = (
+        "INSERT INTO hub.notification (id, recipient_id, kind, org_id, created_at)"
+        f" VALUES (%s, %s, 'task.idle', %s, %s) RETURNING {rules.COLUMNS}"
+    )
+    with hub.pool.connection() as connection:
+        connection.execute(insert, (new_id(), reader.id, board.scene.org, hub.clock()))
+    with hub.pool.connection() as writing, writing.transaction():
+        found = writing.execute(insert, (new_id(), reader.id, board.scene.org, hub.clock())).fetchone()
+        assert found is not None
+        written = rules.row(found)
+        assert store.unread(writing, UUID(reader.id)) == 2  # what the writing transaction sees
+        # meanwhile the reader marks every row read (the row being written is not committed yet)
+        assert reader.browser.post("/v1/notifications/read", json={"all": True}).json() == {"unread": 0}
+    rules.publish_rows([written], hub.pool)
+    (frame,) = _frames(published, "notification")
+    assert frame.data["unread"] == 1 == reader.browser.get("/v1/me").json()["unread_notifications"]
+
+
 def test_a_workgroup_entry_notifies_its_readers_and_pings_its_sessions(
     board: Board, bound: None, published: publish.MemoryPublisher, hub: HubHarness
 ) -> None:
@@ -70,6 +113,8 @@ def test_a_workgroup_entry_notifies_its_readers_and_pings_its_sessions(
     frames = _frames(published, "notification")
     assert sorted(str(item.audience.id) for item in frames) == sorted([scene.admin.id, scene.reader.id])
     assert all(item.audience.kind == "user" and item.data["ref"] == ref for item in frames)
+    # each frame carries its recipient's unread count (the bell shows it as it is): one unread row each
+    assert [item.data["unread"] for item in frames] == [1, 1]
     hints = _frames(published, "ping")
     assert sorted(str(item.audience.id) for item in hints) == sorted([scene.device.id, scene.other_device.id])
     assert all(

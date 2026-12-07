@@ -15,6 +15,10 @@ depends on what refused and on the kind of token (`client.token_kind`, from GitH
 - `403` naming that the organisation forbids "personal access token (classic)": `new_token` with a pre-filled
   fine-grained token for the owner (`fine_grained_url`);
 - `403` "Resource not accessible by ..." (the token lacks the right, typically at the first write): as a `404`;
+- `404` (or `403` "Resource not accessible by integration") with an installation token of a company account's GitHub
+  App (`client.company_app`, ADR-681 section 2), and a repository that App is not installed on when its token is
+  minted (`app.NotInstalled`, mapped by the pipeline): `install_app` with `<web>/apps/<company slug>/installations/new`
+  (`install_step`), the next step "install the App on the repository";
 - `404` with a GitHub App token: `connect` when the OAuth App is set up (one device flow reaches every repository),
   else `install_app` (`<web>/apps/<slug>/installations/new`) when the App's URL name is set, else `new_token`
   (`classic_url`);
@@ -130,9 +134,17 @@ def _approval_url(client: GitHubClient) -> str:
     return f"{client.web_url}/settings/applications"
 
 
+def install_step(web_url: str, slug: str, repo: str) -> dict[str, str]:
+    """`install_app` for the GitHub App of a company account (ADR-681 section 2): the App `slug` is not installed on
+    `repo` (or its installation lacks the right), and installing it there is the next step."""
+    return {"action": "install_app", "owner": repo.split("/", 1)[0], "url": f"{web_url}/apps/{slug}/installations/new"}
+
+
 def _missing(client: GitHubClient, repo: str, owner: str) -> dict[str, str]:
     """The step for a repository the token does not see (`404`)."""
     web = client.web_url
+    if client.company_app is not None:
+        return install_step(web, client.company_app, repo)
     if client.token_kind == "github_app":
         if client.oauth_client_id is None and client.app_slug is not None:
             return {"action": "install_app", "owner": owner, "url": f"{web}/apps/{client.app_slug}/installations/new"}

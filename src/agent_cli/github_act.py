@@ -17,6 +17,7 @@ from .runtime import Completed
 from .store import Store
 from .text_sanitize import redact_terminal_interleaved_secret
 from .timestamps import parse_utc_timestamp
+from . import object_ids
 
 Runner = Callable[[list[str]], Completed]
 
@@ -49,7 +50,7 @@ _COMMENT_URL_RE = re.compile(
     r"#issuecomment-(\d+)$"
 )
 # Full commit SHA for optional review.post commit_id (exact-head APPROVE binding).
-_FULL_SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
+_FULL_SHA_RE = object_ids.FULL_ANY_CASE_RE
 
 
 class _GhError(Exception):
@@ -859,12 +860,12 @@ def _login(runner: Runner) -> str | None:
 
 
 def _optional_full_sha(payload: dict[str, Any], key: str) -> str | None:
-    """Return a validated 40-hex commit SHA, or None when the field is absent/null."""
+    """Return a validated 40- or 64-hex commit SHA, or None when the field is absent/null."""
     if key not in payload or payload[key] is None:
         return None
     raw = payload[key]
     if not isinstance(raw, str) or not _FULL_SHA_RE.fullmatch(raw):
-        raise _GhError(f"{key} must be a full 40-hex commit SHA")
+        raise _GhError(f"{key} must be a full 40- or 64-hex commit SHA")
     return raw
 
 

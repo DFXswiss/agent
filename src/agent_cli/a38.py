@@ -54,6 +54,7 @@ from .local_ci import (
     parse_comment,
     render_block,
 )
+from . import object_ids
 
 SCHEMA_ID = "a38/v1"
 STANDARD_ID = "A38"
@@ -508,7 +509,7 @@ def verify_report(
         return {
             "ok": False,
             "status": "fail",
-            "reasons": ["expected head must be a 40-character lowercase hex SHA"],
+            "reasons": ["expected head must be a 40- or 64-character lowercase hex SHA"],
         }
     if not isinstance(private, bool):
         return {"ok": False, "status": "fail", "reasons": ["expected private must be a boolean"]}
@@ -625,19 +626,19 @@ def _head_sha(repo_path: Path, *, run: RunFn) -> str:
         raise A38Error((completed.stderr or completed.stdout or "git rev-parse failed").strip())
     head = completed.stdout.strip().lower()
     if HEAD_RE.match(head) is None:
-        raise A38Error("HEAD is not a 40-character hex SHA")
+        raise A38Error("HEAD is not a 40- or 64-character hex SHA")
     return head
 
 
 def _ensure_commit_exists(repo_path: Path, sha: str, *, run: RunFn) -> str:
     if HEAD_RE.match(sha.lower()) is None:
-        raise A38Error("base-sha must be a 40-character hex SHA")
+        raise A38Error("base-sha must be a 40- or 64-character hex SHA")
     completed = _git(repo_path, "rev-parse", "--verify", f"{sha}^{{commit}}", run=run)
     if completed.returncode != 0:
         raise A38Error("base-sha is not an existing commit")
     resolved = completed.stdout.strip().lower()
     if HEAD_RE.match(resolved) is None:
-        raise A38Error("base-sha did not resolve to a 40-character hex SHA")
+        raise A38Error("base-sha did not resolve to a 40- or 64-character hex SHA")
     return resolved
 
 
@@ -1039,7 +1040,7 @@ def _span_negated(folded: str, start: int, end: int) -> bool:
 def _sha_line_ok(line: str, sha: str) -> bool:
     folded = _expand_negation_words(line.casefold())
     expected = sha.casefold()
-    found = re.findall(r"[0-9a-f]{40}", folded)
+    found = object_ids.find_full(folded)
     if found != [expected]:
         return False
     at = folded.find(expected)
@@ -2187,7 +2188,7 @@ def local_ci_revision(
     explicit = source_env.get(LOCAL_CI_REVISION_ENV)
     if explicit is not None and HEAD_RE.fullmatch(explicit) is None:
         raise A38Error(
-            f"{LOCAL_CI_REVISION_ENV} must be a 40-character lowercase hexadecimal commit SHA"
+            f"{LOCAL_CI_REVISION_ENV} must be a 40- or 64-character lowercase hexadecimal commit SHA"
         )
 
     # Only this exact layout qualifies. Do not walk parents or the working directory:
@@ -2316,7 +2317,7 @@ def ensure_local_ci_cli_satisfies_pin(
             "checkout, or Git could not report its HEAD, so the report would be written by an "
             "unknown CLI version. Install the "
             "CLI from a Git checkout at or after "
-            f"{pin_text}, or set {LOCAL_CI_REVISION_ENV} to its 40-character commit SHA."
+            f"{pin_text}, or set {LOCAL_CI_REVISION_ENV} to its 40- or 64-character commit SHA."
         )
     if root is None:
         # Without a checkout there is no ancestry to measure, so a declaration can only be
@@ -2446,7 +2447,7 @@ def build_parser() -> argparse.ArgumentParser:
     verify_p.add_argument("--policy", required=True, help="Path to trusted policy JSON")
     verify_p.add_argument("--file", required=True, help="Path to comment or report file")
     verify_p.add_argument("--repo", required=True, help="Expected owner/name")
-    verify_p.add_argument("--head", required=True, help="Expected 40-character head SHA")
+    verify_p.add_argument("--head", required=True, help="Expected 40- or 64-character head SHA")
     verify_p.add_argument("--private", action="store_true", help="Expect private=true")
     verify_p.add_argument("--public", action="store_true", help="Expect private=false")
     verify_p.set_defaults(func=_cmd_verify)
