@@ -641,6 +641,7 @@ test('a member sees the subscription another member released for the organizatio
 }) => {
   // ADR-754: the owner releases a further subscription for the organization; a member of that organization sees it on
   // "My subscriptions" under the organization, named by the owner's member name, without anything to change
+  test.setTimeout(180_000); // two users with passkeys, a login started and withdrawn
   const origin = baseURL!;
   await addAuthenticator(page);
   const device = await newDevice();
