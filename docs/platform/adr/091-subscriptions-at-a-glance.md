@@ -45,12 +45,12 @@ subscriptions of the operator, records measured by the central executor, and end
    new table, and the files are being replaced by records.
 2. **Providers are drivers.** Rows are grouped by provider; a provider is one entry of a list (display name per ID,
    `claude` and `openai` today) and an unknown ID shows itself, so a further provider needs no change of the view.
-3. **Figures: what is left, by the existing parts.** Nothing is computed a second time; the page and its card put the
-   existing parts together:
-   - **What is left** (`freePercent` of `web/src/core/credentials/quotas.ts`, shared by the page, the card and the
-     settings sections "My own subscription" and "Model access and quotas"; since
-     [ADR-642](642-every-view-in-one-place.md), 2026-12-04, the card and "My own subscription" are gone, the page and
-     "Model access and quotas" share it): E-30 asks for the remaining quota, so
+3. **Figures: what is left, by one rule.** Nothing is computed a second time: every share and figure of the page is
+   the hub's (`free_percent` and `account_free` of `agent_hub.subscriptions.summary`, §3e, 2026-12-04; until then the
+   page and its card put `freePercent` of `web/src/core/credentials/quotas.ts` together in the browser). The browser
+   keeps `freePercent` only for "Model access and quotas", by the same rule (since
+   [ADR-642](642-every-view-in-one-place.md), 2026-12-04, the card and "My own subscription" are gone):
+   - **What is left**: E-30 asks for the remaining quota, so
      every figure – shares, bars, the table – is what is LEFT of a window ("82% free"): 100 % less the used share, never
      below 0 %; a window whose reset has passed is free again (as the pool's load of the local dashboard counts it).
      Bars are filled as far as something is left and coloured by it – amber at 30 % left or less, red at 10 % or less.

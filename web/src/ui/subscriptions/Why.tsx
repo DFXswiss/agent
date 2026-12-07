@@ -188,7 +188,7 @@ export function WhyAccount({
 }
 
 /** The (i) of "x% free" of one counted window of a subscription: 100 % less the used share, at least 0 %, free again
- *  once its reset passed (`freePercent`); a factor of the subscription's figure. */
+ *  once its reset passed (the hub's `free` of the factor); a factor of the subscription's figure. */
 export function WhyWindow({
   entry,
   factor,

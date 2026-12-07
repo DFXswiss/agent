@@ -415,9 +415,9 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   link "Go to your AI subscriptions" to the page `/subscriptions`, the one place of the subscriptions in the app
   ([E-61](../KONZEPT.md#e-61), [ADR-642](../adr/642-every-view-in-one-place.md); until then a card here repeated its
   first two levels). The page shows every subscription of the user, measured centrally, showing everywhere what is
-  LEFT ("82% free": 100 % less the used share, at least 0 %, a window whose reset has passed free again –
-  `freePercent` of `core/credentials/quotas.ts`, the same for the operator's subscriptions of "Model access and
-  quotas") – in three levels
+  LEFT ("82% free": 100 % less the used share, at least 0 %, a window whose reset has passed free again – the hub's
+  figures of `GET /v1/me/subscriptions/summary`, ADR-091 §3e; "Model access and quotas" uses the same rule in the
+  browser, `freePercent` of `core/credentials/quotas.ts`) – in three levels
   (ADR-091 §3, 2026-11-30: "ganz oben total nutzbar, zum beispiel 10 Abos, netto 30% noch frei / dann klick ich drauf
   und ich sehe die info pro abo / dann klick ich drauf und ich sehe die details mit 5h und 7d aufschlüsselung"):
   1. per category (below) ONE line, and per provider inside a category with several: how many subscriptions ("10 subscriptions", "1 subscription"), "net 30% free" with a bar –
@@ -1889,8 +1889,8 @@ there).
   subscription" with the own subscription's last observed limit when there is one (shown here only; its windows are
   on "My subscriptions"), then "The organization's subscriptions" (the operator's pool) when the organization may use them (label, state, what is left
   of the binding window or "quota not readable", release or "used up until", last observed limit) and whether DFX
-  access over OpenRouter is available. Shares are what is left, as on the page "My subscriptions" (`freePercent`,
-  ADR-091 §3).
+  access over OpenRouter is available. Shares are what is left (`freePercent`), by the same rule as the hub's figures
+  of the page "My subscriptions" (ADR-091 §3 and §3e).
 - **Anthropic API key:** paste field (password type), stored as `anthropic_api_key` credential (encrypt with `CK`,
   `PUT /v1/me/credentials/anthropic_api_key`); optional "Check key" device request `credential.check`.
 - Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) (rule [E-62](../KONZEPT.md#e-62), step P2): the
