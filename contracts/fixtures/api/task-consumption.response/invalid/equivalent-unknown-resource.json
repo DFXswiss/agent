@@ -13,6 +13,8 @@
     "cache_write_tokens": 0,
     "thinking_tokens": 0,
     "tokens": 0,
+    "cache_tokens": 0,
+    "context_share": null,
     "value_micro_usd": 0,
     "value_bases": [],
     "charged_micro_usd": 0,
@@ -38,5 +40,22 @@
   },
   "models": [],
   "sessions": [],
-  "workvms": []
+  "workvms": [],
+  "sizes": {
+    "standard": {
+      "cpus": 4,
+      "memory_mib": 8192,
+      "disk_gib": 50
+    },
+    "large": {
+      "cpus": 8,
+      "memory_mib": 16384,
+      "disk_gib": 100
+    },
+    "xlarge": {
+      "cpus": 16,
+      "memory_mib": 32768,
+      "disk_gib": 200
+    }
+  }
 }

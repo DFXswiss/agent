@@ -18,6 +18,15 @@
       "capacity_reasons": [
         "disk"
       ],
+      "memory_use": {
+        "used_mib": 16853,
+        "budget_mib": 28672,
+        "share": 0.5877859933035714,
+        "short": false,
+        "low_below_mib": 2867.2
+      },
+      "cpu_use": null,
+      "session_limit": null,
       "assigned_wgs": []
     }
   ]

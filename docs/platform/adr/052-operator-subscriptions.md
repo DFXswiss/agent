@@ -5,6 +5,7 @@ Status: Accepted (2026-11-23); amended by ADR-079 (2026-11-24): the organization
 platform-log refresh without a restart; an entry of the log wins over the environment); `OPERATOR_SUBSCRIPTION_ORGS`
 remains for the move only, and `OPERATOR_SUBSCRIPTION_DIR` alone is a valid configuration. Points 2 and 7 below read
 accordingly.
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the token files are replaced by further subscriptions of the operator with `use: pool`.
 
 - [KONZEPT](../KONZEPT.md): §4
 - Deviates from DESIGN.md: no

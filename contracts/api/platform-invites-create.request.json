@@ -2,29 +2,62 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/platform-invites-create.request.json",
   "title": "POST /v1/platform/invites request",
-  "description": "Body of POST /v1/platform/invites (03-api.md section 4.2).",
-  "type": "object",
-  "properties": {
-    "invite_id": {
-      "$ref": "../common.json#/$defs/invite_id"
+  "description": "Body of POST /v1/platform/invites (03-api.md section 4.2): the validity in whole hours (the hub sets the expiry by its own clock), or the absolute expiry clients before that sent; exactly one of them.",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "invite_id": {
+          "$ref": "../common.json#/$defs/invite_id"
+        },
+        "pk_inv": {
+          "$ref": "../common.json#/$defs/b64u_32",
+          "description": "public key of sk_inv of the code (ADR-043)"
+        },
+        "kind": {
+          "type": "string",
+          "const": "user"
+        },
+        "hours": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 720
+        }
+      },
+      "required": [
+        "invite_id",
+        "pk_inv",
+        "kind",
+        "hours"
+      ],
+      "additionalProperties": false
     },
-    "pk_inv": {
-      "$ref": "../common.json#/$defs/b64u_32",
-      "description": "public key of sk_inv of the code (ADR-043)"
-    },
-    "kind": {
-      "type": "string",
-      "const": "user"
-    },
-    "expires_at": {
-      "$ref": "../common.json#/$defs/time"
+    {
+      "type": "object",
+      "properties": {
+        "invite_id": {
+          "$ref": "../common.json#/$defs/invite_id"
+        },
+        "pk_inv": {
+          "$ref": "../common.json#/$defs/b64u_32",
+          "description": "public key of sk_inv of the code (ADR-043)"
+        },
+        "kind": {
+          "type": "string",
+          "const": "user"
+        },
+        "expires_at": {
+          "$ref": "../common.json#/$defs/time",
+          "description": "the absolute expiry of clients before the hub set it (kept for them)"
+        }
+      },
+      "required": [
+        "invite_id",
+        "pk_inv",
+        "kind",
+        "expires_at"
+      ],
+      "additionalProperties": false
     }
-  },
-  "required": [
-    "invite_id",
-    "pk_inv",
-    "kind",
-    "expires_at"
-  ],
-  "additionalProperties": false
+  ]
 }

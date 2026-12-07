@@ -12,7 +12,7 @@ import { PageUser } from '../helpers/user.ts';
 const PASSWORD = 'not a real mailbox password';
 
 async function mailboxes(page: Page): Promise<void> {
-  await page.goto('/settings');
+  await page.goto('/settings/connections');
   await page.getByTestId('login.submit').click();
   await expect(page.getByTestId('mailboxes.section')).toBeVisible();
   await expect(page.getByTestId('mailboxes.empty')).toBeVisible();

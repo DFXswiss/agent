@@ -257,8 +257,9 @@ was certified again with new keys). `log.json` → `excluded` gives the expected
   (`author_not_writer`), E3 (`kind_not_allowed`), kind header rules
   (`header_invalid`), E8 (`size_exceeded`), E4 (`signature_invalid`), E5 at `lh` (`author_not_writer`; never into an
   archived workgroup), E7 if the
-  reader knows the session's device; hub additionally E5 at receipt, E6 (`epoch_stale`, previous epoch within 600 s
-  after `rotated_at` if the author can read the scope now and is not excluded), E7 (`author_not_writer`).
+  reader knows the session's device; E5 again in the verified head (`check_right_at_head`: the hub at receipt, the
+  runner for a `prompt` it keeps); hub additionally E6 (`epoch_stale`, previous epoch within 600 s after `rotated_at`
+  if the author can read the scope now and is not excluded), E7 (`author_not_writer`).
   An agent author (ADR-082) counts as a user for E3, has its user's rights for E5, and its `member.profile` `ref` is
   its user.
 
