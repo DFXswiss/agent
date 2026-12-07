@@ -576,6 +576,18 @@
       "session_key": "-Uay56yCRSqph9Ncxl8mSNW_dR6pQncmSWmjAgzksFRMZ7N2ZDPrGSIuEw8lvGpXlwkscJoop6KMt-Ry2OSj0A",
       "state": "ByU-em2Fdb7YRoRnvAKa-zA7PnCprtg3mMxlv68RHQmCXv6ayeXz_YP2H7w26HW14Yu2UAWzAdb6-TdcT89PN0i45K05TOzbIMunnII9PKlr9R9uIzmY02pVtw6IAGHqJHLLd_5z23pvfi9fJ3-S3j12Mtpy_QY2VYkH2RtOIw4KYUREm817ljzoPQLvZ_KSVEyQqX3jhfZSud7CWW1_AUi45K05TOzbIMunnII9PKlr9R9uIzmY02pVtw6IAGHq"
     },
+    "nfd": {
+      "login": {
+        "export_key": "apHtkgVGmIxjCevlUZ1TdyvU_tgW7GLjnarNnIsLANDP8ZYBE60U_BDFqOoUJ5Y1XdFN-mHEBtV3LKvAbf1BPQ",
+        "ke3": "AKoWAK50LQEpFiDej4VX14N4S47XzHoBlDlCEQ1Z9NSJCs8CDWwhtuL9TQOlH5rUw_bpKzdJDKoz72X_Vz4hAA",
+        "session_key": "-Uay56yCRSqph9Ncxl8mSNW_dR6pQncmSWmjAgzksFRMZ7N2ZDPrGSIuEw8lvGpXlwkscJoop6KMt-Ry2OSj0A"
+      },
+      "password": "Grüne Wiese am See, 7 Birken und 1 Uhu",
+      "registration": {
+        "export_key": "apHtkgVGmIxjCevlUZ1TdyvU_tgW7GLjnarNnIsLANDP8ZYBE60U_BDFqOoUJ5Y1XdFN-mHEBtV3LKvAbf1BPQ",
+        "record": "Iq5MlUmWZy3R92onGG0e2an4x5jOfhizOR8wn_XmZXzsWG48ztlwhVzWtE3d89e3bgI2fhyMb3PCAqzHdIX2N5G1W0ugAnl1SyEVkDC0Nl9575C_YwgHAzLiyWOhIDK1VMJuAcPCXgxeS09UrW0v26HLKrcoz3bWbTl4Vm63PLobUpZARYfW8VYw53UCyPK5qthE784tnf4JZWBYoxfEslfuh-Ih6GmaIal_ZoJQizarpCQKcubz3g6PdZgTjVyO"
+      }
+    },
     "password": "Grüne Wiese am See, 7 Birken und 1 Uhu",
     "registration": {
       "export_key": "apHtkgVGmIxjCevlUZ1TdyvU_tgW7GLjnarNnIsLANDP8ZYBE60U_BDFqOoUJ5Y1XdFN-mHEBtV3LKvAbf1BPQ",

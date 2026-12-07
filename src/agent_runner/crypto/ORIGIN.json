@@ -219,7 +219,7 @@
     {
       "adaptations": [],
       "copy": "src/agent_runner/crypto/methods/vectors.py",
-      "sha256": "6fb85fa60a893b01ecca3dd16b9641c0a677e932ebd9812da82db5a3a74d871d",
+      "sha256": "1aebd1c13e815617557ada3e9f9a67b91c4d968f834a86eca4b39ae8049f5ba3",
       "source": "src/agent_hub/methods/vectors.py"
     },
     {
@@ -403,8 +403,8 @@
     },
     {
       "copy": "tests/platform/runner/crypto/test_method_vectors.py",
-      "copy_sha256": "0ef087e37d0eeaf195d2b637b94835cbe87dcd5e8728cbb62298db0665bee2c8",
-      "sha256": "7fe3df422042054a473a2bce98cd5902cebee25dc94698581b11f1ee3358ee66",
+      "copy_sha256": "f665d4fd257beeda8dc1a9decd8beee69bfe69bc6b4c0306dafa55542dc1c98a",
+      "sha256": "1ec9e2a52ff1951869731f0c518a8544fb54a507f393b1dd17ea4391aaeb3495",
       "source": "tests/platform/hub/crypto/test_method_vectors.py"
     },
     {

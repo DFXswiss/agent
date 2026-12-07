@@ -21,6 +21,7 @@ refuses a vector whose code differs.
 from __future__ import annotations
 
 import json
+import unicodedata
 from collections.abc import Callable
 from typing import Any
 
@@ -267,6 +268,32 @@ REFUSED_HANDLES = (
 )
 
 
+def _decomposed(registration: Json, login: Json, client_identity: bytes) -> Json:
+    """The password in its decomposed form (NFD, not NFC): the recorded registration finish (same seed) and the recorded
+    login finish give the same record, `KE3`, session key and export key, because the password enters as its NFC form
+    (spec-deviations, section 4.17)."""
+    password = unicodedata.normalize("NFD", PASSWORD)
+    state, response, seed = (_b(registration[k]) for k in ("state", "response", "finish_seed"))
+    registered = opaque.client_registration_finish(state, password, response, client_identity, seed)
+    logged_in = opaque.client_login_finish(_b(login["state"]), password, _b(login["ke2"]), client_identity)
+    vector = {
+        "password": password,
+        "registration": {"record": _e(registered.record), "export_key": _e(registered.export_key)},
+        "login": {
+            "ke3": _e(logged_in.ke3),
+            "session_key": _e(logged_in.session_key),
+            "export_key": _e(logged_in.export_key),
+        },
+    }
+    same = vector["registration"] == {
+        "record": registration["record"],
+        "export_key": registration["export_key"],
+    } and vector["login"] == {k: login[k] for k in ("ke3", "session_key", "export_key")}
+    if password == PASSWORD or not same:
+        raise RuntimeError("vector password nfd: the decomposed spelling does not give the recorded messages and keys")
+    return vector
+
+
 def build_opaque() -> Json:
     """The OPAQUE profile with fixed randomness (section 4.17), its derivations (section 3) and the handles."""
     setup_seed = fixed("opaque/setup")
@@ -276,6 +303,7 @@ def build_opaque() -> Json:
     registration, record, export_key = _register(setup, "password", PASSWORD, password_identity)
     identifier = opaque.record_identifier(registration["record_id"])
     login = _login(setup, "password", PASSWORD, client_identity=password_identity, record=record, identifier=identifier)
+    nfd = _decomposed(registration, login, password_identity)
     pp_identity = opaque.passphrase_identity(CREDENTIAL_ID)
     pp_registration, pp_record, pp_export = _register(setup, "passphrase", PASSPHRASE, pp_identity)
     pp_identifier = opaque.record_identifier(pp_registration["record_id"])
@@ -346,6 +374,7 @@ def build_opaque() -> Json:
             "client_identity": _e(password_identity),
             "registration": registration,
             "login": login,
+            "nfd": nfd,
             "user_id": USER,
             "kek": _e(kek_pw),
             "bundle": pw_slot,

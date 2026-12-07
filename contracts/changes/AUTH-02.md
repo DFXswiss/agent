@@ -26,7 +26,9 @@ copied to `agent_runner.crypto.methods.vectors`; consumed by `web/src/core/crypt
 
 ## Deliberate choices (recorded in `docs/platform/spec-deviations.md` against 04-crypto.md section 4.17)
 - Password input: a password or passphrase enters OPAQUE as the UTF-8 bytes of its Unicode NFC form, in all three
-  implementations (vector `opaque.json#login_password_not_nfc_equal`); an empty text or a lone surrogate is
+  implementations: the decomposed (NFD) spelling of the password gives the recorded record, `KE3`, session key and
+  export key (vector `opaque.json#password.nfd`), while a password that is not NFC-equal fails (vector
+  `opaque.json#login_password_not_nfc_equal`); an empty text or a lone surrogate is
   `header_invalid` in every client step (vectors `opaque.json#<step>_empty_password` and
   `opaque.json#<step>_lone_surrogate_password`).
 - Fake answer: the `KE2` for an unknown identity is deterministic per identity under the setup only in its OPRF part

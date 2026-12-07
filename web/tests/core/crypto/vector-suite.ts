@@ -916,6 +916,27 @@ const POSITIVE: Record<string, (data: Any) => Promise<void>> = {
     same(opaque.normalizeHandle(data.password.handle_text), data.password.handle, 'password handle');
     await opaqueLogin(data, 'password');
     await opaqueLogin(data, 'passphrase');
+    // the decomposed spelling of the password finishes the recorded login alike: the password enters as its NFC form
+    // (the registration side of `nfd` needs the seeded finish of the binding; the browser library takes no seed)
+    const nfd = data.password.nfd;
+    same(nfd.password === data.password.password, false, 'nfd password differs');
+    same(nfd.password.normalize('NFC'), data.password.password, 'nfd password is the same text');
+    const login = data.password.login;
+    const decomposed = await opaque.finishLogin(
+      login.state,
+      nfd.password,
+      b(login.ke2),
+      fromUtf8(b(data.password.client_identity)),
+    );
+    same(
+      {
+        ke3: b64uEncode(decomposed.ke3),
+        session_key: decomposed.sessionKey.reveal(b64uEncode),
+        export_key: decomposed.exportKey.reveal(b64uEncode),
+      },
+      nfd.login,
+      'nfd login',
+    );
     const fake = data.fake;
     same(
       await refusal('client_login_finish', {

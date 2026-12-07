@@ -7,6 +7,7 @@ from __future__ import annotations
 import hashlib
 import hmac as std_hmac
 import json
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -117,6 +118,42 @@ def test_registration_and_login_reproduce(which: str) -> None:
     aad = P + b"bundle\x00" + user + b"\x00" + slot["slot"].encode()
     plaintext = AESGCM(B(part["kek"])).decrypt(raw[:12], raw[12:], aad)
     assert json.loads(plaintext)["v"] == 1
+
+
+def test_the_decomposed_password_gives_the_recorded_registration_and_login() -> None:
+    """Section 4.17 and spec-deviations: the password enters as its NFC form, so its decomposed spelling (`nfd`)
+    finishes the recorded registration (same seed) and login with the same record, `KE3`, session and export keys."""
+    part = OPAQUE["password"]
+    nfd, reg, login, identity = part["nfd"], part["registration"], part["login"], B(part["client_identity"])
+    assert nfd["password"] != part["password"]
+    assert unicodedata.normalize("NFC", nfd["password"]) == part["password"]
+    done = opaque.client_registration_finish(
+        B(reg["state"]), nfd["password"], B(reg["response"]), identity, B(reg["finish_seed"])
+    )
+    assert {"record": b64u_encode(done.record), "export_key": b64u_encode(done.export_key)} == nfd["registration"]
+    assert nfd["registration"] == {"record": reg["record"], "export_key": reg["export_key"]}
+    client = opaque.client_login_finish(B(login["state"]), nfd["password"], B(login["ke2"]), identity)
+    shown = {
+        "ke3": b64u_encode(client.ke3),
+        "session_key": b64u_encode(client.session_key),
+        "export_key": b64u_encode(client.export_key),
+    }
+    assert shown == nfd["login"] == {k: login[k] for k in ("ke3", "session_key", "export_key")}
+
+
+def test_the_generator_refuses_a_decomposed_password_that_differs(monkeypatch: pytest.MonkeyPatch) -> None:
+    original = opaque.client_login_finish
+
+    def other_keys(*args: Any) -> opaque.LoggedIn:
+        """Only the login with the decomposed spelling gets another session key."""
+        done = original(*args)
+        if unicodedata.is_normalized("NFC", args[1]):
+            return done
+        return opaque.LoggedIn(done.ke3, bytes(64), done.export_key)
+
+    monkeypatch.setattr(opaque, "client_login_finish", other_keys)
+    with pytest.raises(RuntimeError, match="decomposed spelling"):
+        method_vectors.build_opaque()
 
 
 def test_fake_answer_and_bind() -> None:
