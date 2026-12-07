@@ -632,7 +632,8 @@ def sign_in(client: TestClient, code: str) -> None:
 
 
 def pair_device(client: TestClient, code: str, device_id: str, name: str = "laptop") -> str:
-    challenge = "challenge-" + device_id.replace("-", "")[:16]
+    # The whole device ID: a prepare refuses a challenge that is already in use, also by a device of the same test.
+    challenge = "challenge-" + device_id.replace("-", "")
     prep = client.post(
         "/pair/prepare",
         json={"device_id": device_id, "challenge": challenge, "device_name": name},

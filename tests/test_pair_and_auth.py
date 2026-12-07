@@ -296,7 +296,10 @@ def test_pair_token_is_one_shot(hub: TestClient) -> None:
     assert token
     again = hub.get(
         "/pair/wait",
-        params={"device_id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa09", "challenge": "challenge-aaaaaaaaaaaaaaaa"},
+        params={
+            "device_id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaa09",
+            "challenge": "challenge-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa09",
+        },
     )
     assert again.status_code == 200
     assert again.json()["status"] == "pending"
