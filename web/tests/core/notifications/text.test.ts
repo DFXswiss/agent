@@ -35,18 +35,27 @@ const NONE = { org: null, wg: null, task: null, subject: null, agent: null };
 type Detail = NotificationRow['detail'];
 
 describe('notificationMessage', () => {
-  it('names the level of a whiteboard entry', () => {
-    expect(notificationMessage(notification('n1'), NAMES, FALLBACK)).toEqual({
-      key: 'notifications.text.whiteboard.org',
-      params: { org: 'Acme' },
-    });
-    expect(notificationMessage(notification('n1', { wg_id: WG }), NAMES, FALLBACK)).toEqual({
+  it('names the level of a whiteboard entry from the hub target', () => {
+    const board = (overrides: Partial<NotificationRow>) =>
+      notificationMessage(notification('n1', overrides), NAMES, FALLBACK);
+    expect(board({})).toEqual({ key: 'notifications.text.whiteboard.org', params: { org: 'Acme' } });
+    expect(board({ wg_id: WG, target: { kind: 'board', level: 'workgroup', org: ORG, wg: WG } })).toEqual({
       key: 'notifications.text.whiteboard.workgroup',
       params: { wg: 'Research', org: 'Acme' },
     });
-    expect(notificationMessage(notification('n1', { wg_id: WG, task_id: TASK }), NAMES, FALLBACK)).toEqual({
-      key: 'notifications.text.whiteboard.task',
-      params: { task: 'Fix the build', org: 'Acme' },
+    expect(
+      board({ wg_id: WG, task_id: TASK, target: { kind: 'board', level: 'task', org: ORG, wg: WG, task: TASK } }),
+    ).toEqual({ key: 'notifications.text.whiteboard.task', params: { task: 'Fix the build', org: 'Acme' } });
+    // the row's IDs decide nothing: a task without a workgroup is the org's board when the hub says so
+    expect(board({ task_id: TASK })).toEqual({ key: 'notifications.text.whiteboard.org', params: { org: 'Acme' } });
+    expect(board({ wg_id: WG, task_id: TASK })).toEqual({
+      key: 'notifications.text.whiteboard.org',
+      params: { org: 'Acme' },
+    });
+    // a target that is no board names no level
+    expect(board({ wg_id: WG, target: { kind: 'org', org: ORG } })).toEqual({
+      key: 'notifications.text.whiteboard.org',
+      params: { org: 'Acme' },
     });
   });
 

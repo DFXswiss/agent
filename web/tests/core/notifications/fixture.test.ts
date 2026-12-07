@@ -58,7 +58,9 @@ describe('the shared fixture of every kind', () => {
   it('renders the sentence from the detail and the route from the target, without the reference', () => {
     for (const [index, row] of rows.entries()) {
       const [, key, route] = EXPECTED[index]!;
-      const blind = { ...row, ref: null };
+      // neither the reference nor the row's workgroup and task decide the sentence or the route (the whiteboard
+      // level is the hub's target)
+      const blind = { ...row, ref: null, wg_id: null, task_id: null };
       expect([notificationMessage(blind, NAMES, NAMES).key, notificationTarget(blind)]).toEqual([key, route]);
     }
   });

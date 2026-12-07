@@ -152,10 +152,13 @@ export function notificationMessage(row: NotificationRow, names: Names, fallback
       const known = AGENT_ACTIONS.includes(action) ? action : 'unknown';
       return { key: `notifications.text.agent.${known}`, params: { agent } };
     }
-    case 'whiteboard.entry':
-      if (row.task_id !== null) return { key: 'notifications.text.whiteboard.task', params: { task, org } };
-      if (row.wg_id !== null) return { key: 'notifications.text.whiteboard.workgroup', params: { wg, org } };
+    case 'whiteboard.entry': {
+      // the level is the hub's (its board target, rule E-58); the client derives none from the row's IDs
+      const level = row.target.kind === 'board' ? row.target.level : undefined;
+      if (level === 'task') return { key: 'notifications.text.whiteboard.task', params: { task, org } };
+      if (level === 'workgroup') return { key: 'notifications.text.whiteboard.workgroup', params: { wg, org } };
       return { key: 'notifications.text.whiteboard.org', params: { org } };
+    }
     case 'task.idle':
       return { key: 'notifications.text.task.idle', params: { task, org } };
     case 'task.failed':

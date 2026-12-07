@@ -59,7 +59,8 @@ Whiteboards on three levels, history, notification center (06-web.md sections 1,
     `member.profile`, `device.profile`, the task's `task.meta`); the names are pulled once per org/task (profiles
     shared with the task screens). Names not read yet are shown as "…" (subject: "Someone"), never as IDs. A whiteboard
     notification's level follows from the row (task → task, workgroup → workgroup, else org). Targets: the board, the
-    task, the org's members (invitation accepted, rotation required).
+    task, the org's members (invitation accepted, rotation required). Replaced on 2026-12-04 (rule E-58): level and
+    target are the hub's `target` (03-api.md §4.9, 06-web.md §6.2).
 14. **Clicks.** A click on an unread row or toast marks it read (`POST /v1/notifications/read {ids}`) and navigates; a
     failed mark does not block the navigation. Toasts: at most three, polite live region, 6 s, close button.
 15. **Diff.** Own Myers implementation on lines (`\n`; common prefix/suffix cut first), no dependency; deletions before
