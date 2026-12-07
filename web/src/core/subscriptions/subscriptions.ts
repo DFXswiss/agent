@@ -161,6 +161,8 @@ export interface SharedTask {
 export interface SharedUse {
   readonly windows: readonly WindowUse[];
   readonly tasks: readonly SharedTask[];
+  /** The hub's bound of sessions left some of the user's tasks out (`tasks_truncated`; ADR-086 section 2). */
+  readonly tasksTruncated: boolean;
   /** The hub listed only the most recently changed of them (`shared_truncated`, its bound; ADR-086 section 2): the
    *  user's sessions may use more than the page counts. */
   readonly truncated: boolean;
@@ -380,7 +382,7 @@ export function sharedRows(body: unknown): SubscriptionRow[] {
         changedAt: null,
         need: null,
         mailbox: false,
-        shared: { windows, tasks, truncated },
+        shared: { windows, tasks, tasksTruncated: item.tasks_truncated === true, truncated },
       },
     ];
   });

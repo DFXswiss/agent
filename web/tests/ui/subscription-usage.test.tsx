@@ -137,13 +137,10 @@ describe('who used how much', () => {
     expect(within(theirs!).getByTestId('subusage.estimated')).toHaveTextContent('—');
   });
 
-  it('names a subscription the sessions may use by its label, never by its owner (ADR-703)', async () => {
+  it('names another owner’s further subscription by its ID, never by its owner, also one the list does not hold (ADR-703)', async () => {
     const t = await world();
-    const mine = { since: iso(NOW), until: iso(NOW), measured: null, requests: 0, tokens: 0, sessions: 0,
-      token_share: 0, estimated_percent: null }; // prettier-ignore
-    const shared = { id: OTHER, via: { pool: true, orgs: [] }, reading: null, state: null, fable_state: null,
-      mine: { five_hour: mine, week: mine }, tasks: [] }; // prettier-ignore
-    t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [], shared: [shared] }));
+    // the list holds no `shared` (cut by its bound, or no longer shared): the heading still names no owner
+    t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [] }));
     const foreign = entry(t, { subscription_id: OTHER, owner_id: OWNER, own: false, total: null });
     t.client.on(USAGE, () => ({ period: 'five_hour', subscriptions: [foreign] }));
     open(t);

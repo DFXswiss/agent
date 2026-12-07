@@ -86,7 +86,7 @@ FIRST = "start"
 """The `cursor` of the first page (module docstring)."""
 CURSOR_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 PAGE_RECORDS = 20
-"""Own records read from the store at a time while a page is filled."""
+"""Records (own and shared, ADR-703) read from the store at a time while a page is filled."""
 _IDS = "(%(ids)s::uuid[] IS NULL OR {column} = ANY(%(ids)s::uuid[]))"
 """Only the records of `ids` (a page's), or every record of the owner (`ids` None)."""
 

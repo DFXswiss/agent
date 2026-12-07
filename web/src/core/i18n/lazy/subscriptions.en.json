@@ -156,6 +156,7 @@
   "mine.window": "{window}: {tokens} tokens · sessions: {sessions} · {share} of the tokens",
   "mine.estimated": "≈ {p} of the quota (estimated)",
   "mine.tasks": "Your tasks on it (running week):",
-  "mine.none": "Not used by any of your tasks in the running week.",
-  "mine.task.sessions": "sessions: {n}"
+  "mine.none": "Not used by any of your tasks you can open in the running week.",
+  "mine.task.sessions": "sessions: {n}",
+  "mine.tasks.truncated": "Only your newest 100 sessions on it are listed."
 }

@@ -45,12 +45,13 @@ export function useTexts() {
   // one that does not verify is never named by what it claims (ADR-082 section 9.14); another owner's subscription is
   // never named by its owner (ADR-703): a sentence with its whole ID (`names.id.value`, ADR-073), so the (i) of a total
   // and the labels of its bars tell several of them apart; its line shows the sentence with the ID as a second line
-  // (`NoName`)
+  // (`NoName`); `sharedName` names every further subscription of another owner so, also one the list does not hold
+  const sharedName = (id: string): string => `${t('subscriptions.shared.name')} (${t('names.id.value', { id })})`;
   const rowName = (row: SubscriptionRow): string =>
     unverifiable(row)
       ? t('subscriptions.unverifiable.name')
       : row.source === 'shared'
-        ? `${t('subscriptions.shared.name')} (${t('names.id.value', { id: row.key })})`
+        ? sharedName(row.key)
         : (row.name ?? (row.primary ? t('subscriptions.own') : (row.email ?? t('subscriptions.unnamed'))));
   /** A share left as text: "82% free". */
   const freeText = (free: number): string => t('subscriptions.free', { p: percent(free) });
@@ -61,7 +62,7 @@ export function useTexts() {
     const parts = ageParts(at, now);
     return t(`subscriptions.since.${parts.unit}`, { n: parts.value });
   };
-  return { t, locale, clock, until, release, age, windowName, rowName, freeText, netText, since };
+  return { t, locale, clock, until, release, age, windowName, rowName, sharedName, freeText, netText, since };
 }
 
 /** "usable" or "not usable" and when: the text of the one figure of a subscription. One only to look at (`only`,

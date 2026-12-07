@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from agent_hub.crypto.encoding import b64u_encode, format_time
-from agent_hub.subscriptions import history, shared
+from agent_hub.subscriptions import history, shared, usage
 from tests.platform.hub.orgs.support import Actor, PlatformLog, insert_platform_entries, new_id
 from tests.platform.hub.usage.support import Meter, window
 from tests.platform.hub.usage.test_subscription_usage import COUNTS, _prompts, _push, _reading, _record, _use
@@ -159,8 +159,33 @@ def test_a_shared_subscription_with_its_reading_state_and_the_callers_use(meter:
     last_at = {use["session_id"]: use["last_at"] for use in mine["by_session"]}
     assert [item["last_used_at"] for item in row["tasks"]] == [last_at[session], last_at[older]]
     assert {item["org_id"] for item in row["tasks"]} == {meter.desk.org}
+    assert row["tasks_truncated"] is False
     # the owner lists it as an own subscription with its device, nobody else learns about the owner
     assert "owner_id" not in row
+
+
+def test_the_tasks_name_only_readable_ones_and_say_when_the_bound_cut_them(
+    meter: Meter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`tasks` of a shared row: past `MAX_SESSIONS` sessions `tasks_truncated` (ADR-086 section 2); a task of a
+    workgroup the caller does not read (left, or never read: `wg_access` none) is not named, its use still counts in
+    `mine` (as `readable` of `by_session`, ADR-103 section 5)."""
+    writer, reader = meter.scene.writer, meter.scene.reader
+    meter.subscribe(reader)
+    shared = _record(meter, reader, primary=False)
+    _use(meter, shared, reader, orgs=[meter.desk.org])
+    for _ in range(2):
+        _task, session = meter.session("subscription")  # a task of `writer`: the use is the writer's
+        assert _push(meter, session, shared) == ("ok", None)
+    [row] = _shared(writer)
+    assert (len(row["tasks"]), row["tasks_truncated"]) == (2, False)
+    monkeypatch.setattr(usage, "MAX_SESSIONS", 1)
+    [row] = _shared(writer)
+    assert (len(row["tasks"]), row["tasks_truncated"]) == (1, True)
+    monkeypatch.setattr(usage.rights, "wg_access", lambda _connection, _wg, _caller: None)
+    [row] = _shared(writer)
+    assert (row["tasks"], row["tasks_truncated"]) == ([], True)
+    assert row["mine"]["week"]["sessions"] == 2  # the use still counts
 
 
 def test_a_shared_subscription_without_use_or_reading(meter: Meter) -> None:

@@ -515,6 +515,9 @@ function Mine({ use }: { readonly use: SharedUse }) {
           </ul>
         </>
       )}
+      {use.tasksTruncated && (
+        <span data-testid="subscriptions.account.mine.truncated">{t('subscriptions.mine.tasks.truncated')}</span>
+      )}
     </div>
   );
 }

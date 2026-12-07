@@ -1508,7 +1508,10 @@ describe('the page', () => {
     const both = {
       subscriptions: [item(1, { reading: measured([win('five_hour', 0, NOW + 3600_000)]), state: state(true, null) })],
       shared: [
-        shared(70, [{ task_id: task, org_id: t.org, sessions: [id(81), id(82)], last_used_at: FRESH }]),
+        {
+          ...shared(70, [{ task_id: task, org_id: t.org, sessions: [id(81), id(82)], last_used_at: FRESH }]),
+          tasks_truncated: true,
+        },
         shared(71, []),
       ],
     };
@@ -1553,11 +1556,16 @@ describe('the page', () => {
     // the task link of the pull requests: its title once the task is read
     expect(line).toHaveTextContent('Task: Loading the task… · sessions: 2');
     expect(within(line).getByRole('link')).toHaveAttribute('href', `/o/${t.org}/t/${task}`);
+    // the hub's bound of sessions cut its tasks: said below them
+    expect(pooled.getByTestId('subscriptions.account.mine.truncated')).toHaveTextContent(
+      'Only your newest 100 sessions on it are listed.',
+    );
     toggle(account(id(71)), true);
     expect(fact(id(71), 'use')).toBe('1 org(s)');
     expect(within(account(id(71))).getByTestId('subscriptions.account.mine.none')).toHaveTextContent(
-      'Not used by any of your tasks in the running week.',
+      'Not used by any of your tasks you can open in the running week.',
     );
+    expect(within(account(id(71))).queryByTestId('subscriptions.account.mine.truncated')).toBeNull();
     expect(screen.queryByTestId('subscriptions.shared.truncated')).toBeNull();
     cleanup();
     // only shared ones: no own list above them; the hub's bound left some out, and the page says so

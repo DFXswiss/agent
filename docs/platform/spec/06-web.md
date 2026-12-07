@@ -451,8 +451,9 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   (`shared`, ADR-703: the operator's pool, an organization's share), named by a sentence ("Shared
   subscription") with their ID as a small second line (ADR-073 `NoName`), never by their owner, counted in the totals of "DFX Workspace" and listed apart below
   the own ones under "Used by your tasks, owned by others", their third level with the user's own use per running
-  window (tokens, sessions, share of the tokens, estimated share of the quota) and the user's tasks on them, each a
-  link to its page (at most the 100 most recently changed; when the hub's bound left some out, a note under them says
+  window (tokens, sessions, share of the tokens, estimated share of the quota) and the user's tasks on them that the user
+  can open, each a link to its page (a note below them when the hub listed only the newest 100 sessions) (at most the
+  100 most recently changed; when the hub's bound left some out, a note under them says
   so); refreshed every minute. Every account names the source of its
   reading (device or token file); a closed provider line one of whose counted headline readings is older than 60
   minutes is marked old. Without any subscription the card leads to "Add subscription". The card links the page
@@ -531,8 +532,9 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   rule as the page: the unlocked user, the overview once the user's subscriptions are read. Only the sub-page reads the
   usage, and only while it is open; it loads lazily. The period is the running 5-hour window, the running week or a
   span of days the user chooses (at most 92; an invalid span is refused before any request). Per subscription a
-  heading (an own one by its name as in the list, one of other owners the user's sessions may use as in the list,
-  "Shared subscription" with its ID as a second line - ADR-703 -, any other person's as "Subscription of <name>"), the
+  heading (an own one by its name as in the list, a further one of another owner as the list names the shared ones,
+  "Shared subscription" with its ID as a second line - ADR-703 §6, also one the list does not hold -, another person's
+  own one as "Subscription of <name>"), the
   span, the
   measured use of the window with its age or "no measurement", and a table (scrolling sideways on a phone): person
   (oneself "you", an agent as "Agent of …"), input, output, cache read, cache write, tokens in total, sessions, share
@@ -1211,9 +1213,9 @@ and with "Reload" (a failed re-read keeps the figures shown; a first read that f
   the key breaking a tie): role (main session or subagent and its level), model, state, runtime, USD equivalent,
   tokens, comparison value, charges, CPU and memory per session, and the Claude subscriptions that served it
   (`consumption.session.subscriptions`, ADR-103 §5): each named - an own record as "My subscriptions" names it (the
-  records are opened once, only when an own record served a session), one of other owners the user's sessions may use
-  as "My subscriptions" names it, "Shared subscription (ID: …)" (ADR-703; only the list is read for it, no record
-  opened), any other person's "Subscription of <person>", never by its ID - with its tokens and the four counts, requests, its share of the session's tokens, its first and
+  records are opened once, only when an own record served a session), a further one of another owner as "My
+  subscriptions" names the shared ones, "Shared subscription (ID: …)" (ADR-703 §6, by its `primary` flag, no list
+  read), another person's own one "Subscription of <person>", never by its ID - with its tokens and the four counts, requests, its share of the session's tokens, its first and
   last use and "(in use now)" for the current one;
   "now on no subscription (<access>)" for a session on an API key, the platform or not started; the tokens no
   subscription holds; "not reported by the hub" from an older hub; measured runtime, CPU and memory per work VM; per

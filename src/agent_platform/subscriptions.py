@@ -65,15 +65,15 @@ measure only). The token is created on the device and never printed here.
   /v1/me/subscriptions/usage` - per subscription the span, the measured window, the total (own subscriptions only) and
   per person requests, tokens (input, output, cache read, cache write), sessions, `token_share` and
   `estimated_percent` (an estimate, `estimate` says why); `you` marks the caller. Own subscriptions carry `name` and
-  `email` as `list` shows them; another owner's subscription lists only the caller's row and is named by `owner_id`,
-  but one of `shared` of `list` by its `label` there, without `owner_id` (ADR-703).
+  `email` as `list` shows them; another owner's subscription lists only the caller's row; a further one is named by its
+  `label` as `shared` of `list` names those, without `owner_id` (ADR-703), another person's primary one by `owner_id`.
   `dfx_access` names the command with the consumption per person through DFX access (`billing`, ADR-083). Per person
   `by_session` (ADR-103 section 5): every session with its task, first and last use, requests and tokens, and the
   task's `title` where the user reads its workgroup (`readable`; opened like `task list`), else null; `--session` and
   `--task` keep only the use of that session or of that task's sessions (the figures stay those of the whole span).
 - `session_served` (ADR-103 section 5, for `session show` and `task usage`): the subscriptions that served a session,
-  each named as the user may read it (`OwnNames`: an own record as `list` names it, another person's by `owner_id`,
-  one of `shared` of `list` by its `label` there, without `owner_id`, ADR-703),
+  each named as the user may read it (`OwnNames`: an own record as `list` names it; `foreign_label`: another owner's
+  further one by its `label`, without `owner_id`, ADR-703, another person's primary one by `owner_id`),
   `now` the one in use now or `none` beside the session's `access`, and `unattributed_tokens`.
 
 Side by side, with an own mailbox and registration (KOR-73, ADR-100; rule E-33), only with a device that announced
@@ -276,6 +276,7 @@ def _shared_meta(item: object) -> dict[str, Any]:
         or not (item.get("reading") is None or isinstance(item.get("reading"), dict))
         or not isinstance(item.get("mine"), dict)
         or not isinstance(item.get("tasks"), list)
+        or not isinstance(item.get("tasks_truncated", False), bool)
     ):
         raise unverified("response_invalid")
     return item
@@ -286,16 +287,11 @@ def listing(account: Account) -> tuple[list[dict[str, Any]], list[dict[str, Any]
     may use (ADR-703; none from an older hub) - and whether the hub's bound left some of them out
     (`shared_truncated`); `response_invalid` when malformed."""
     answer = account.call("GET", "/v1/me/subscriptions")
-    shared, truncated = _shared_part(answer)
-    return [_meta(item) for item in rows_of(answer, "subscriptions")], shared, truncated
-
-
-def _shared_part(answer: dict[str, Any]) -> tuple[list[dict[str, Any]], bool]:
-    """`shared` and `shared_truncated` of `GET /v1/me/subscriptions` (ADR-703; none and false from an older hub)."""
     shared, truncated = answer.get("shared", []), answer.get("shared_truncated", False)
     if not isinstance(shared, list) or not isinstance(truncated, bool):
         raise unverified("response_invalid")
-    return [_shared_meta(item) for item in shared], truncated
+    own = [_meta(item) for item in rows_of(answer, "subscriptions")]
+    return own, [_shared_meta(item) for item in shared], truncated
 
 
 def listed(account: Account) -> list[dict[str, Any]]:
@@ -454,6 +450,8 @@ def _shared_entry(item: dict[str, Any]) -> dict[str, Any]:
         "state": item.get("state"),
         "mine": item["mine"],
         "tasks": item["tasks"],
+        # the hub's bound of sessions left some out (ADR-086 section 2); false from an older hub
+        "tasks_truncated": item.get("tasks_truncated", False),
     }
 
 
@@ -1051,48 +1049,39 @@ def _list(account: Account, _args: Any, _context: Context) -> dict[str, Any]:
 # --- who used how much (ADR-103) ---
 
 
+def foreign_label(shown: dict[str, Any]) -> dict[str, Any]:
+    """`shown` of another owner's record (`subscription_id`, `owner_id`, `primary`): a further one - the user's sessions
+    may use it only as one of `shared`, also when `list` does not hold it (cut by its bound, or no longer shared) - is
+    named by its `label` as `list` names those, never by its owner (no `owner_id`, ADR-703); another person's primary
+    record keeps its `owner_id` (ADR-103 section 3)."""
+    if shown["primary"]:
+        return shown
+    kept = {key: value for key, value in shown.items() if key != "owner_id"}
+    return {**kept, "label": shared_label(shown["subscription_id"])}
+
+
 class OwnNames:
-    """The user's own records as `list` names them, opened once and only when an own record is named; and the IDs of
-    `shared` of `list` (ADR-703), read once and only when another owner's record is named."""
+    """The user's own records as `list` names them, opened once and only when an own record is named."""
 
     def __init__(self, account: Account) -> None:
         self.account = account
         self.found: dict[str, dict[str, Any]] | None = None
-        self.others: set[str] | None = None
 
     def get(self, record_id: str) -> dict[str, Any]:
         if self.found is None:
-            listed = overview(self.account)
-            self.found = {item["id"]: item for item in listed["subscriptions"]}
-            self.others = {item["id"] for item in listed["shared"]}
+            self.found = {item["id"]: item for item in overview(self.account)["subscriptions"]}
         return self.found.get(record_id, {})
 
-    def shared(self, record_id: str) -> bool:
-        """Whether another owner's record is one of `shared` of `list` (only that part of the list is read: the own
-        records stay unopened)."""
-        if self.others is None:
-            listed = _shared_part(self.account.call("GET", "/v1/me/subscriptions"))[0]
-            self.others = {item["id"] for item in listed}
-        return record_id in self.others
-
-    def label(self, shown: dict[str, Any]) -> dict[str, Any]:
-        """`shown` of another owner's record: one of `shared` of `list` is named by its `label` there, never by its
-        owner (no `owner_id`, ADR-703); any other (a primary record of another person) keeps its `owner_id`."""
-        if not self.shared(shown["subscription_id"]):
-            return shown
-        kept = {key: value for key, value in shown.items() if key != "owner_id"}
-        return {**kept, "label": shared_label(shown["subscription_id"])}
-
     def named(self, entry: dict[str, Any]) -> dict[str, Any]:
-        """`entry` (a record's `subscription_id` and `owner_id`) with `own` and the `name` the user may read: an own
-        record's name as `list` shows it (one that does not verify with its `status` and `code`), another person's
-        record none (its owner names it; one of `shared` by its label, `label`)."""
+        """`entry` (a record's `subscription_id`, `owner_id` and `primary`) with `own` and the `name` the user may read:
+        an own record's name as `list` shows it (one that does not verify with its `status` and `code`), another
+        person's record none (`foreign_label`)."""
         own = entry["owner_id"] == self.account.user_id
         found = self.get(entry["subscription_id"]) if own else {}
         shown = {**entry, "own": own, "name": found.get("name")}
         if found.get("status") == "unverifiable":
             shown.update({key: found[key] for key in ("status", "code") if key in found})
-        return shown if own else self.label(shown)
+        return shown if own else foreign_label(shown)
 
 
 SERVED_TEXTS = ("subscription_id", "owner_id", "first_at", "last_at")
@@ -1248,7 +1237,7 @@ def usage_overview(
             # a record that does not verify says so here too, with its code and repair (ADR-082 section 9.14)
             row.update({key: named[key] for key in ("status", "code", "next") if key in named})
         # a subscription of `shared` is named by its label of `list`, never by its owner (ADR-703)
-        found.append(row if entry["own"] else names.label(row))
+        found.append(row if entry["own"] else foreign_label(row))
     result: dict[str, Any] = {
         "period": period,
         "subscriptions": found,

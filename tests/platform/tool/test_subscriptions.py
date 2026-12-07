@@ -272,7 +272,14 @@ def test_list_shows_the_subscriptions_of_other_owners_apart(tool: Tool, hub: Hub
     assert (second["mine"]["five_hour"]["tokens"], second["mine"]["five_hour"]["estimated_percent"]) == (4000, 20.0)
     assert len(second["tasks"]) == 1
     assert (third["measured_at"], third["state"], third["tasks"]) == (None, None, [])
+    assert (second["tasks_truncated"], third["tasks_truncated"]) == (False, False)  # an older hub sends none
     assert not {"owner_id", "name", "email"} & set(second)
+    # the hub's bound of sessions cut the tasks (ADR-086 section 2): said per subscription
+    state_of(hub).shared = [{**_shared_row(pooled, None, pool=True), "tasks_truncated": True}]
+    assert tool.run("subscriptions", "list")[1]["shared"][0]["tasks_truncated"] is True
+    state_of(hub).shared = [_shared_row(pooled, measured, pool=True, mine=4000),
+        _shared_row(org_share, {**measured, "windows": [{**measured["windows"][0], "used_percent": 20.0}]}, pool=False),
+        _shared_row(unread, None, pool=False)]  # fmt: skip
     # only shared ones: no own record is opened
     del state_of(hub).records[own]
     assert [item["id"] for item in tool.run("subscriptions", "list")[1]["shared"]] == [org_share, pooled, unread]
@@ -288,6 +295,7 @@ def test_list_shows_the_subscriptions_of_other_owners_apart(tool: Tool, hub: Hub
         {"subscriptions": [], "shared": {}},
         {"subscriptions": [], "shared": [{"id": pooled}]},
         {"subscriptions": [], "shared": [], "shared_truncated": "no"},
+        {"subscriptions": [], "shared": [{**_shared_row(pooled, None, pool=True), "tasks_truncated": "no"}]},
     ):
         state_of(hub).raw_list = broken
         assert tool.run("subscriptions", "list")[1]["reason"] == "response_invalid"
@@ -525,11 +533,12 @@ def test_usage_shows_who_used_how_much(tool: Tool, hub: HubFake, account: User) 
 
 
 def test_usage_names_a_shared_subscription_by_its_label(tool: Tool, hub: HubFake, account: User) -> None:
-    """ADR-703: a subscription of `shared` of `list` is named by its label there, never by its owner - with and
-    without own subscriptions in the answer; nothing is listed when nothing was used."""
+    """ADR-703: another owner's further subscription is named by its label as `list` names the shared ones, never by
+    its owner - also one `list` does not hold (cut by its bound, or no longer shared), with and without own
+    subscriptions in the answer; nothing is listed when nothing was used."""
     span = {"since": "2026-11-26T10:00:00.000Z", "until": "2026-11-26T13:00:00.000Z"}
     pooled = uuid7()
-    state_of(hub).shared = [_shared_row(pooled, None, pool=True)]
+    state_of(hub).shared = []  # the list does not hold it
     entry = {"subscription_id": pooled, "owner_id": uuid7(), "primary": False, "own": False, **span,
              "measured": None, "total": None, "people": [_person(account.id, 5, 0.5, None)]}  # fmt: skip
     state_of(hub).usage = {"period": "five_hour", "subscriptions": [entry]}

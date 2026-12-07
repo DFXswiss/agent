@@ -109,14 +109,16 @@ although `hub.subscription_usage` keeps every row per session.
   breakdown and leave out people and subscriptions without such use; the figures stay those of the whole span.
 - **Names**: the hub has none. The agent tool and the web client name an own record as "My subscriptions" /
   `subscriptions list` do (opened only when an own record served), another person's by its owner (amended by
-  [ADR-703](703-subscriptions-my-tasks-may-use.md): one of `shared` of `GET /v1/me/subscriptions` by its ID, never by
-  its owner), and say `none` with
+  [ADR-703](703-subscriptions-my-tasks-may-use.md) §6: another owner's further record by its ID, never by its owner;
+  another person's primary one stays named by its owner), and say `none` with
   the access for a session on no subscription; `subscriptions usage` names the task's title where the user reads the
   workgroup. `session show`, `task usage` and `subscriptions usage [--session] [--task]` show it all; the web shows it in
   every session row of the tab "Consumption", on the session detail page and, below each person, the latest ten
   sessions on the sub-page "Who used how much" (a fixed small list; the agent tool lists every one). The tab
   "Sessions" of the task page shows no second copy: the tab "Consumption" is the usage view of the task's sessions
-  (06-web.md §12.3b, one presentation per piece of information). The web names a record, never shows its ID (E-19).
+  (06-web.md §12.3b, one presentation per piece of information). The web names a record, never shows its ID (E-19);
+  amended by [ADR-703](703-subscriptions-my-tasks-may-use.md) §6: another owner's further record is "Shared
+  subscription" with its ID, never its owner.
 - **Root cause of missing rows**: the runner took the record of a request from volatile state. The renewal drops the
   pool binding of every session that is not live any more (`model.operator.prune`: suspended, stopped, failed), while
   the journal can still hand over requests of that session; only `runner.operator_origin` was left, so those requests

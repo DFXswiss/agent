@@ -38,7 +38,9 @@ The user decided (2026-12-03):
    there - the rule the runner applies to the sealed use (ADR-090 §3). The hub knows only the mirror. The runner's check
    (`Pool.allowed` / `Pool.allows` of `agent_runner.model.operator`) has another job: on one device it decides whether
    one session may bind one opened record, by the sealed use and the device's own fallback list of organizations,
-   neither of which the hub has; so the hub cannot call it. A mirror that
+   neither of which the hub has; so the hub cannot call it. The hub's own selection by the mirror for the devices
+   (`store.SHARED` / `shared_for`) has another job too: which records a device fetches, by the device's organizations
+   and its key eligibility, ordered by ID, with no role check of the pool's owner. A mirror that
    claims more than the sealed use lists a subscription the runner then refuses. Nothing is listed that no session of
    the caller could use: no primary record of another person, no record "measure only", no use of another
    organization. The user's model access setting (`own` first, fallbacks) is not part of the scope: it decides the
@@ -55,7 +57,9 @@ The user decided (2026-12-03):
    (ADR-081 §6), `mine` - per running window (`five_hour`, `week`, as ADR-103 §2 defines them) the caller's own
    requests, tokens, sessions, share of the tokens and estimated share of the quota (zero without use) - and `tasks`,
    the caller's tasks (with their organization, for the link) and their sessions on it in the running week, the newest
-   use first. No owner ID, no name, no note, no address, no device, nothing of other people but the measured
+   use first - only tasks whose workgroup the caller reads (as `readable` of ADR-103 §5: a task of a workgroup the
+   caller left is not named, its use still counts in `mine`), at most 100 sessions with `tasks_truncated` when that
+   bound left some out (ADR-086 §2; the page notes it below the tasks). No owner ID, no name, no note, no address, no device, nothing of other people but the measured
    percentage of the whole subscription, which the provider reports for everybody together. The record itself
    (`GET /v1/subscriptions/{id}`) stays the owner's: the sealed name and use are never opened by anyone else.
 3. **The history counts them.** `GET /v1/me/subscriptions/history` gives the samples of the same subscriptions as
@@ -69,13 +73,16 @@ The user decided (2026-12-03):
    subscription and, on the page, the user's use per window and the tasks, each the task link of the pull requests
    (`TaskLink`: its verified title, a link to its page). Nothing is shown twice (06-web.md §12.3b).
 5. **Agent tool.** `subscriptions list` gives `shared` beside `subscriptions` (label, use, the last reading as for an
-   own one without the device, state, `mine`, `tasks`); `subscriptions usage` names a subscription of `shared` by the
-   same label and leaves its `owner_id` out, and so do `session show` and `task usage` for the subscriptions that
-   served a session (ADR-103 §5); the page's sub-page "Who used how much" names it like the page, "Shared
-   subscription" with its ID as a second line (its rows come from the same list), and so does the web's list of the
-   subscriptions that served a session (tab "Consumption", session detail: "Shared subscription (ID: …)", reading only
-   the list for it); another person's own subscription there (a task of theirs the user wrote in) stays named by its
-   owner, as ADR-103 §3 decided; `subscriptions history` counts them in `workspace`, as the page.
+   own one without the device, state, `mine`, `tasks`, `tasks_truncated`); `subscriptions history` counts them in
+   `workspace`, as the page.
+6. **Named the same everywhere.** A further record of another owner can serve the user's sessions only as one of
+   `shared`, so wherever such a record appears - `subscriptions usage`, `session show` and `task usage` (ADR-103 §5),
+   the page's sub-page "Who used how much", the web's list of the subscriptions that served a session (tab
+   "Consumption", session detail) - it is named by its ID (the tool's label without `owner_id`; on the web "Shared
+   subscription" with its ID), never by its owner, also when the list does not hold it (cut by its bound, or no longer
+   shared). The clients decide this from the record's `primary` flag alone, without reading the list. Another person's
+   own (primary) subscription there (a task of theirs the user wrote in) stays named by its owner, as ADR-103 §3
+   decided.
 
 ## Consequences
 
@@ -88,7 +95,7 @@ The user decided (2026-12-03):
 - An older hub sends no `shared`: the page and the tool show the own subscriptions only, as before.
 - The answer of `GET /v1/me/subscriptions/usage` (ADR-103) keeps its `owner_id` of a subscription the caller used: its
   contract requires it and older clients read it. That is no new information (ADR-103 §3 gave it before this decision);
-  the page and the tool show a subscription of `shared` by its ID (the tool's label, the page's second line).
+  the page and the tool show every further subscription of another owner by its ID (§6).
 
 ## Alternatives considered
 

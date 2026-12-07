@@ -1,6 +1,7 @@
 // U-WEB-consumption (ADR-103 section 5, the owner's bug of 2026-12-04): every session row of the tab "Consumption"
 // names the Claude subscriptions that served it - an own record as "My subscriptions" names it (opened in the browser,
-// only when an own record served a session), another person's as "Subscription of <person>" - with its tokens, its
+// only when an own record served a session), another owner's further one as "Shared subscription (ID: …)" (ADR-703),
+// another person's own one as "Subscription of <person>" - with its tokens, its
 // share of the session's tokens, its first and last use and the one in use now; a session on no subscription says so
 // with its access; the tokens no subscription holds; an older hub's answer says "not reported".
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
@@ -46,11 +47,10 @@ function body(main: unknown, child: unknown): Record<string, unknown> {
   return { ...found, sessions: rows };
 }
 
-async function world(answer: (t: CredWorld) => unknown, shared: unknown[] = []): Promise<CredWorld> {
+async function world(answer: (t: CredWorld) => unknown): Promise<CredWorld> {
   const t = await credWorld();
   setPhase(t.store, 'unlocked');
   t.client.on('GET /v1/me/subscriptions', () => ({
-    shared,
     subscriptions: [
       {
         id: SUB,
@@ -102,8 +102,8 @@ describe('the subscriptions of every session', () => {
     );
     expect(line(MAIN)).not.toHaveTextContent(SUB);
     expect(line(MAIN)).toHaveAttribute('data-current', SUB);
-    expect(line(MAIN)).toHaveTextContent('Subscription of');
-    expect(line(MAIN)).toHaveTextContent('2,000 tokens (30%;');
+    // another owner's further subscription: by its ID, never by its owner (ADR-703)
+    expect(line(MAIN)).toHaveTextContent(`Shared subscription (ID: ${OTHER}): 2,000 tokens (30%;`);
     expect(line(MAIN)).toHaveTextContent('500 tokens without a subscription');
     expect(line(MAIN)).not.toHaveTextContent('now on no subscription');
     expect(line(CHILD)).toHaveTextContent(
@@ -122,13 +122,11 @@ describe('the subscriptions of every session', () => {
     await waitFor(() => expect(line(MAIN)).toHaveTextContent('now on no subscription (API key)'));
     expect(line(MAIN)).not.toHaveTextContent('in use now');
     expect(line(CHILD)).toHaveTextContent('Subscriptions: not reported by the hub');
-    // the list is read for `shared` only (ADR-703); no own record is opened
-    await waitFor(() => expect(t.client.of('GET /v1/me/subscriptions')).toHaveLength(1));
-    expect(line(MAIN)).toHaveTextContent('Subscription of');
-    expect(t.client.of(`GET /v1/subscriptions/${SUB}`)).toHaveLength(0);
+    expect(line(MAIN)).toHaveTextContent(`Shared subscription (ID: ${OTHER})`);
+    expect(t.client.of('GET /v1/me/subscriptions')).toHaveLength(0);
   });
 
-  it('opens the own records once an own record served, after a read of `shared` only', async () => {
+  it('opens the own records once an own record served', async () => {
     let own = false;
     const t = await world((w) =>
       body(
@@ -141,35 +139,31 @@ describe('the subscriptions of every session', () => {
         undefined,
       ),
     );
-    await waitFor(() => expect(line(MAIN)).toHaveTextContent('Subscription of'));
-    expect(t.client.of(`GET /v1/subscriptions/${SUB}`)).toHaveLength(0);
+    await waitFor(() => expect(line(MAIN)).toHaveTextContent(`Shared subscription (ID: ${OTHER})`));
+    expect(t.client.of('GET /v1/me/subscriptions')).toHaveLength(0);
     own = true;
     fireEvent.click(screen.getByTestId('consumption.reload'));
     await waitFor(() => expect(line(MAIN)).toHaveTextContent('Team: 10 tokens'));
     expect(t.client.of(`GET /v1/subscriptions/${SUB}`)).toHaveLength(1);
-    expect(t.client.of('GET /v1/me/subscriptions')).toHaveLength(2);
   });
 
-  it('names a subscription of other owners the sessions may use by its ID, never by its owner (ADR-703)', async () => {
+  it('names another owner’s further subscription by its ID, never by its owner, and another person’s own one by them', async () => {
     const PRIMARY = '0190f000-0000-7000-8000-000000000603';
-    const pooled = { id: OTHER, via: { pool: true, orgs: [] }, reading: null, mine: {}, tasks: [] };
-    const t = await world(
-      () =>
-        body(
-          {
-            access: 'subscription',
-            current: null,
-            served: [served(OTHER, STRANGER, 10, 0.5), served(PRIMARY, STRANGER, 10, 0.5, true)],
-            unattributed_tokens: 0,
-          },
-          undefined,
-        ),
-      [pooled],
+    await world(() =>
+      body(
+        {
+          access: 'subscription',
+          current: null,
+          served: [served(OTHER, STRANGER, 10, 0.5), served(PRIMARY, STRANGER, 10, 0.5, true)],
+          unattributed_tokens: 0,
+        },
+        undefined,
+      ),
     );
+    // ADR-703: also one the list does not hold (cut by its bound, or no longer shared); ADR-103 section 3: the owner's
     await waitFor(() => expect(line(MAIN)).toHaveTextContent(`Shared subscription (ID: ${OTHER})`));
-    // another person's primary record is never shared: named by its owner
     expect(line(MAIN)).toHaveTextContent('Subscription of');
-    expect(t.client.of(`GET /v1/subscriptions/${SUB}`)).toHaveLength(0);
+    expect(line(MAIN)).not.toHaveTextContent(PRIMARY);
   });
 
   it('names an own record it cannot read "subscription" and a session that never started', async () => {
