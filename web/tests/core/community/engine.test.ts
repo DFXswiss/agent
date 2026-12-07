@@ -745,6 +745,18 @@ describe('read position, deletion and moderation', () => {
     expect(await A.engine.mutes()).toEqual([{ user: bot.id, mutedAt: T0 }]);
     await A.engine.setMuted(b.id, false);
     expect(await A.engine.mutes()).toEqual([]);
+    // the person is a member when any of its IDs joined: a mute through the user's ID while only its agent joined is
+    // stored and listed on the agent's row; the stored mute of a moderator's person binds nobody and is not listed
+    const c = await hub.user();
+    const solo = await agentOf(c);
+    await A.engine.setMuted(c.id, true);
+    expect(await A.engine.mutes()).toEqual([{ user: solo.id, mutedAt: T0 }]);
+    hub.moderators.add(c.id);
+    expect(await A.engine.mutes()).toEqual([]);
+    hub.moderators.delete(c.id);
+    expect(await A.engine.mutes()).toEqual([{ user: solo.id, mutedAt: T0 }]);
+    await A.engine.setMuted(c.id, false);
+    expect(await A.engine.mutes()).toEqual([]);
     hub.answer.set('GET /v1/community/mutes', () => ({ mutes: [null, { user: 1 }, { user: 'x', muted_at: 5 }] }));
     expect(await A.engine.mutes()).toEqual([{ user: 'x', mutedAt: 0 }]);
     hub.answer.set('GET /v1/community/mutes', () => ({ mutes: [{ user: 'y', muted_at: 'bad' }] }));

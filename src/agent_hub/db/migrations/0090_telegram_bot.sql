@@ -1,4 +1,4 @@
--- 0088_telegram_bot: the user's own Telegram bot for the hosted orchestrator (ADR-706; 02-data-model.md section 2.7).
+-- 0090_telegram_bot: the user's own Telegram bot for the hosted orchestrator (ADR-706; 02-data-model.md section 2.7).
 --
 -- The bot token is one credential record of the kind `telegram_bot` per user, sealed under the user's credential key
 -- `CK` like every record: the hub stores ciphertext and never sees the token, a person's Telegram ID or a text. The

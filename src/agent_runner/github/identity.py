@@ -16,7 +16,9 @@ rule `agent-runner-github-identity-foreign`) with the log line `runner.alert git
 task_id= session_id= source=`; also in the rounds of the branch keeper and the outcome reads, whose stand-in
 operations act for the task. Only a person's own read on their own device (`pull_status.Reader`, `own_read`) is
 refused without the alarm. A choice stored before ADR-628 that names a writer's own account stays stored; every step
-of that task is refused and alerted until the owner chooses again. The executors refuse the same at the opening
+of that task is refused and alerted until a writer of the task chooses again on the task page - a child session's
+choice, which comes before the task's and which no endpoint changes, until that session ends (ADR-628,
+Consequences). The executors refuse the same at the opening
 (`ops.identity_body`), so data written by an older pre-check never reaches another person's token.
 
 **Usable** (`usable`): for an operation of a task in organization O and workgroup W, an identity record is usable by H

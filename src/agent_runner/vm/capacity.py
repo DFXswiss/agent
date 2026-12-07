@@ -134,6 +134,13 @@ class Capacity:
         over its bound. Which of them it is, the hub names from the heartbeat's counters (module docstring)."""
         return self.cpu_short or self.budget_mib == 0 or self.room_mib < self.budget_mib * LOW_FRACTION
 
+    @property
+    def measured_short(self) -> bool:
+        """True when the host itself is short of memory: less than 10 % of the RAM above the reserve is really free
+        (`measured_free_mib`, whatever the promise) - the hub's `memory` reason of the capacity warning. A new session
+        then joins no running VM either (`vm.lifecycle.VmManager._host_gate`, ADR-626 addendum of 2026-12-07)."""
+        return self.budget_mib == 0 or self.measured_free_mib < self.budget_mib * LOW_FRACTION
+
     def fits(self, need_mib: int, *, now: bool = False) -> bool:
         """Whether a new VM of `need_mib` (memory plus host share) fits; `now`: without what other areas yield."""
         return (self.room_now_mib if now else self.room_mib) >= need_mib

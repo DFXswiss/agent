@@ -17,7 +17,8 @@ against a bare clone. Every rule names what the component is built or loaded fro
   transitively, the first-party modules it imports (`agent_cli`, `agent_guest`, ...) - every file of the
   `agent_runner` packages it loads and the data the other packages it loads declare (`[tool.setuptools.package-data]`:
   what an installed package can read; the guest's `contract_changes/`, not its journal's `schema.sql`), the files of
-  its tree it reads while it runs (`RUNNER_TREE_FILES`: the work VM template), and
+  its tree it reads while it runs (`RUNNER_TREE_FILES`: the work VM template and the work image sources its source
+  tag is made of, with the pins of `RUNNER_PINS`), and
   what `pyproject.toml` installs for it (base dependencies, the device's extras, scripts, package data).
 - `runner_migrations` (base as `runner`): the migration files (`.sql`) below `src/agent_runner/store/migrations/` the
   release commit has and its base does not have the same - the new daemon applies them when it starts, and an older
@@ -170,11 +171,19 @@ RUNNER_MIGRATIONS = "src/agent_runner/store/migrations"
 RUNNER_PACKAGE = "agent_runner"
 CLOSURES = {"runner": RUNNER_PACKAGE, "operator_cli": "agent_platform"}
 """Components that are a program: what it can import decides (the runner daemon, the operator's `agent-platform`)."""
-RUNNER_TREE_FILES = ("images/workvm.yaml",)
-"""Files of its own tree the daemon reads while it runs: the work VM template its slots clone from
-(`workvm/service.py` `default_template`). The pins (`images/versions.json`) are read only by the `doctor` and
-`image build` commands, never by the daemon: a pin change alone restarts no runner (a Claude Code pin moves
-`login/setup_token.py` `CHECKED_VERSION` with it, which is a runner change)."""
+RUNNER_TREE_FILES = ("images/workvm.yaml", "images/workvm", "images/no-auto-updates-check.sh")
+"""Files of its own tree the daemon reads while it runs, all through its work VM service: the template its slots
+clone from (`workvm/service.py` `default_template`) and the work image sources it computes its own source tag from
+(`workvm/image.py` `own_tag`: `SOURCE_FILES`, `SOURCE_DIR`), which it compares with the ready image
+(`workvm_image_outdated`). A daemon kept on the old tree beside a work image built from the new one would call that
+image outdated, so a change of these files switches the runner (on a device with work VMs: `runner_update.py`
+`plan`)."""
+RUNNER_PINS_FILE = "images/versions.json"
+RUNNER_PINS = ("node", "node_tarball_url", "node_tarball_sha256")
+"""The pins the daemon's source tag takes in (`workvm/image.py` `SOURCE_PINS`): only a change of one of them counts
+for the runner. The other pins are read by the `doctor` and `image build` commands alone, never by the daemon: such a
+pin change restarts no runner (a Claude Code pin moves `login/setup_token.py` `CHECKED_VERSION` with it, which is a
+runner change)."""
 BUNDLE_SKIP = frozenset({"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"})
 PYPROJECT = "pyproject.toml"
 
@@ -221,6 +230,27 @@ def in_own_device(path: str) -> bool:
 
 
 # -- pyproject.toml: only the parts a component installs ------------------------------------------------------------
+
+
+def _parts_changed(repo: Repo, name: str, base: str, to: str, extras: Sequence[str]) -> list[str]:
+    """The files a component counts only in part, where that part changed: `pyproject.toml` (what it installs for the
+    component) and, for the runner, the pins (`RUNNER_PINS`)."""
+    hits = []
+    if _pyproject_changed(repo, name, base, to, extras):
+        hits.append(PYPROJECT)
+    if name == "runner" and _runner_pins(repo, base) != _runner_pins(repo, to):
+        hits.append(RUNNER_PINS_FILE)
+    return hits
+
+
+def _runner_pins(repo: Repo, sha: str) -> object:
+    """The pins of `sha` the daemon reads (`RUNNER_PINS`); an unreadable file is compared as text: any change counts."""
+    text = repo.text(sha, RUNNER_PINS_FILE)
+    try:
+        found = json.loads(text or "")
+        return {key: found.get(key) for key in RUNNER_PINS}
+    except (ValueError, AttributeError):
+        return ("unreadable", text)
 
 
 def _pyproject_part(text: str | None, keys: Callable[[dict[str, Any]], object]) -> object:
@@ -452,8 +482,7 @@ def classify(repo: Repo, to: str, bases: dict[str, str | None], extras: Sequence
                 or (name == "runner_migrations" and path in migrations)
             )
         ]
-        if PYPROJECT in paths and _pyproject_changed(repo, name, base, to, extras):
-            hits.append(PYPROJECT)
+        hits += _parts_changed(repo, name, base, to, extras)
         decisions[name] = Decision(bool(hits), base, hits)
     return decisions
 
@@ -526,7 +555,8 @@ def _belongs(name: str, path: str, closure: Closure | None, golden: Sequence[Clo
     if name in ("golden", "workvm") and in_image_build(path):
         return True
     if closure is not None:  # the runner daemon and the operator CLI: what the program loads
-        return (name == "runner" and path in RUNNER_TREE_FILES) or _loads(path, closure)
+        tree = name == "runner" and not hidden(path) and any(under(path, top) for top in RUNNER_TREE_FILES)
+        return tree or _loads(path, closure)
     if name == "golden" and any(under(path, top) for top in TOOL_PARTS):
         return not hidden(path) and any(_loads(path, program) for program in golden)  # `GOLDEN_PROGRAMS`
     rules: dict[str, Callable[[str], bool]] = {
