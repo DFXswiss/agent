@@ -600,6 +600,143 @@ def test_the_course_has_a_gap_where_nothing_was_measured() -> None:
     assert summary.fresh(None, since, NOW) is False
 
 
+def test_a_step_that_starts_after_now_has_no_value() -> None:
+    step = 15 * 60_000
+    course = Course(records={ID: [_sample(NOW - 60_000, 40)]}, files={})
+    span = history.Query(
+        parse_time(summary.when(NOW - 2 * step) or ""), parse_time(summary.when(NOW + 3 * step) or ""), 900
+    )
+    found = summary.course_charts(course, [row(ID)], [(WORKSPACE, "claude")], span, NOW)[False]
+    # the step that holds now (it starts at now) counts, the ones after it are null
+    assert found["lines"][0]["values"] == [None, 60.0, 60.0, None, None]
+
+
+def _course_of(rows: list[Row], seed: int, since: int, step: int, steps: int) -> Course:
+    """Samples of every record and of two token files over the span: readings with resets and releases inside it."""
+    chosen = random.Random(seed)
+    records: dict[str, list[RecordSample]] = {}
+    for item in rows:
+        samples = []
+        for _ in range(chosen.randrange(0, 6)):
+            at = since + chosen.randrange(0, steps * step)
+            resets = [at + chosen.randrange(1, 8 * step) for _ in range(3)]
+            state = chosen.choice(
+                [Usage("usable", None, None), Usage("exhausted", None, at + chosen.randrange(1, 6 * step))]
+            )
+            reading = Reading(
+                at,
+                chosen.random() < 0.05,
+                (
+                    win("five_hour", chosen.uniform(0, 100), resets[0]),
+                    win("seven_day", chosen.uniform(0, 100), resets[1]),
+                    win("weekly:fable", chosen.uniform(0, 100), resets[2]),
+                ),
+            )
+            samples.append(RecordSample(at, reading, state, state))
+        records[item.key] = sorted(samples, key=lambda sample: sample.at)
+    files = {}
+    for label in ("seat-a", "seat-b"):
+        at = since + chosen.randrange(0, steps * step)
+        later = ((at + 3 * step, entry(label, used_percent=10)), (at + 9 * step, entry(label, state="exhausted")))
+        files[label] = [FileSample(at, entry(label, used_percent=70, fetched_at=summary.when(at)), later)]
+    return Course(records, files)
+
+
+def _course_anew(
+    course: Course, rows: list[Row], lines: list[tuple[str, str]], span: history.Query, now: int
+) -> dict[bool, list[list[float | None]]]:
+    """The values of every line and step, each step computed from all rows anew (`line_totals`)."""
+    found = summary.sources(course, rows)
+    until, step = summary.ms_of(span.until), span.step * 1000
+    values: dict[bool, list[list[float | None]]] = {fable: [[] for _ in lines] for fable in (False, True)}
+    start = summary.ms_of(span.since)
+    while start < until:
+        at = min(start + step, now)
+        samples = [source.before(at) for source in found]
+        then = [summary.measured(item, sample, at) for item, sample in zip(rows, samples, strict=True)]
+        measuring = {
+            (item.category, "claude")
+            for item, sample in zip(rows, samples, strict=True)
+            if start <= now and summary.fresh(summary._measurement(sample), start, at)
+        }
+        for fable, made in values.items():
+            totals = summary.line_totals(summary.for_fable(then, fable), at)
+            for index, line in enumerate(lines):
+                made[index].append(totals.get(line) if line in measuring else None)
+        start += step
+    return values
+
+
+def test_the_figure_of_the_course_is_the_one_of_the_headline() -> None:
+    # every kind of row (other states, unverifiable, unread, unreadable, exhausted) at moments around its resets
+    for item in _many(80, 11):
+        for at in (NOW, NOW + 3 * H, NOW + 30 * H, NOW + 9 * 24 * H):
+            for shown in (summary.for_fable([item], False)[0], summary.for_fable([item], True)[0]):
+                assert summary.part_free(shown, at) == summary._part(shown, at, summary.is_view(shown))[1]
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_the_course_kept_per_row_equals_every_step_computed_anew(seed: int) -> None:
+    rows = [item for item in _many(40, seed) if item.verdict != UNVERIFIABLE]
+    rows += [summary.file_row(entry("seat-a")), replace(row("named"), name=summary.name_key("Seat-B"))]
+    step = 1800
+    since = NOW - 40 * step * 1000
+    course = _course_of(rows, seed, since, step * 1000, 40)
+    span = history.Query(
+        parse_time(summary.when(since) or ""), parse_time(summary.when(NOW + 2 * step * 1000) or ""), step
+    )
+    lines = [(WORKSPACE, "claude"), (VIEW, "claude"), (WORKSPACE, "other")]
+    charts = summary.course_charts(course, rows, lines, span, NOW)
+    expected = _course_anew(course, rows, lines, span, NOW)
+    for fable in (False, True):
+        # bit for bit the values of the totals computed anew at every step
+        assert [line["values"] for line in charts[fable]["lines"]] == expected[fable]
+    assert any(value is not None for value in expected[False][0])
+
+
+@pytest.mark.timing  # it bounds the time of the course of 200 subscriptions over 90 days (CONTRIBUTING: `timing`)
+def test_the_course_of_200_subscriptions_over_90_days_takes_little_time() -> None:
+    rows = _many(MAX_SUBSCRIPTIONS, 3)
+    step = 21_600
+    since = NOW - 360 * step * 1000
+    chosen = random.Random(3)
+    # a reading every 6 hours of every subscription, each with resets of its own
+    records = {
+        item.key: [
+            RecordSample(
+                at,
+                Reading(
+                    at,
+                    False,
+                    (
+                        win("five_hour", chosen.uniform(0, 100), at + 5 * H),
+                        win("seven_day", chosen.uniform(0, 100), at + 100 * H),
+                    ),
+                ),
+                Usage("usable", None, None),
+                Usage("usable", None, None),
+            )
+            for at in range(since, NOW, step * 1000)
+        ]
+        for item in rows
+    }
+    now = summary.EPOCH + timedelta(milliseconds=NOW)
+    query = summary.checked(
+        {
+            "since": summary.when(since - step * 1000) or "",
+            "until": summary.when(NOW) or "",
+            "step": str(step),
+            "ahead": str(90 * 86_400),
+        },
+        now,
+    )
+    started = time.perf_counter()
+    found = summary.compute(summary.Inputs(rows, Course(records, {})), query, now)
+    elapsed = time.perf_counter() - started
+    assert len(found["general"]["history"]["x"]) == 361
+    assert elapsed < 1.5
+
+
 def test_a_token_file_stored_without_a_fable_part_counts_without_one() -> None:
     """A sample an older hub stored has no Fable part (`fable_floor` leaves it as it is): no state and no window for
     Fable, as the page counted it, never an error."""

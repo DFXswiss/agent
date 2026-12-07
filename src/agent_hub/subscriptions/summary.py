@@ -393,14 +393,21 @@ def uncounted(windows: Iterable[Window]) -> list[Window]:
 
 
 def window_product(windows: Iterable[Window], now: int) -> float | None:
-    """The product of the shares left of the binding windows in percent, None without a counted window."""
-    found = factors(windows, now)
-    if not found:
+    """The product of the shares left of the binding windows in percent, None without a counted window: the factors of
+    `factors`, multiplied in their order, without building them (the course asks for it for every row and step)."""
+    counted = counted_windows(windows)
+    if not counted:
         return None
+    frees = [free_percent(window.used, window.resets, now) for window in counted]
+    week: int | None = None
+    # ordered week before the week of Fable: on a tie the later one, the week of Fable, binds (`factors`)
+    for index, window in enumerate(counted):
+        if _is_week(window.window) and (week is None or frees[index] <= frees[week]):
+            week = index
     product = 1.0
-    for factor in found:
-        if factor.binds:
-            product *= factor.free / 100
+    for index, window in enumerate(counted):
+        if not _is_week(window.window) or index == week:
+            product *= frees[index] / 100
     return product * 100
 
 
@@ -460,6 +467,22 @@ def _part(row: Row, now: int, view: bool) -> tuple[str | None, float | None, int
         return "unreadable", None, None
     figure = account_free(row, now)
     return ("no-figure", None, None) if figure is None else (None, figure.free, row.reading.at)
+
+
+def part_free(row: Row, now: int) -> float | None:
+    """A subscription's figure in the headline of its own category, None when it is left out: `_part` without the
+    reason and the time, and `account_free` without the time it names (the course needs only the figure)."""
+    if unverifiable(row) or row.reading is None or row.reading.unreadable:
+        return None
+    state = None if row.usage is None else row.usage.state
+    if state == "exhausted":
+        return 0.0
+    if state is None:
+        return None
+    product = window_product(row.reading.windows, now)
+    if product is None:
+        return None
+    return product if state == "usable" else 0.0
 
 
 def totals(members: Sequence[Row], now: int, view: bool) -> dict[str, Any]:
@@ -801,13 +824,64 @@ def _measurement(sample: Sample | None) -> Sample | None:
     return sample
 
 
+def thresholds(sample: Sample) -> list[int]:
+    """The times at which a row measured by `sample` can change its figure, ascending: the resets of its windows, the
+    releases of its states and, for a token file, the starts of its later entries and their own resets and releases.
+    Between two of them the figure stays the same (`free_percent`, `state_at` and `entry_at` compare with them only)."""
+    found: set[int] = set()
+
+    def add(windows: Iterable[Window] | None, usages: Iterable[Usage | None]) -> None:
+        found.update(window.resets for window in windows or () if window.resets is not None)
+        found.update(usage.release for usage in usages if usage is not None and usage.release is not None)
+
+    if isinstance(sample, RecordSample):
+        add(sample.reading.windows, (sample.usage, sample.fable_usage))
+        return sorted(found)
+    for start, entry in ((sample.at, sample.entry), *sample.later):
+        found.add(start)
+        file = file_row(entry)
+        add(None if file.reading is None else file.reading.windows, (file.usage, file.fable_usage))
+        add(file.fable_windows, ())
+    return sorted(found)
+
+
+class _Figures:
+    """The figure of every row at a step's end (`_part` of the row as its sample measured it, `measured`), computed
+    once per row, variant and stretch between two `thresholds` of its sample: the course of 400 steps needs a figure
+    again only where a window reset, a release passed or a token file's entry changed."""
+
+    def __init__(self, rows: Sequence[Row]) -> None:
+        self.rows = rows
+        self.kept: dict[tuple[int, bool], tuple[int, int, float | None]] = {}
+        self.marks: dict[int, list[int]] = {}
+
+    def at(self, index: int, sample: Sample | None, at: int, fable: bool) -> float | None:
+        if sample is None:
+            return None
+        marks = self.marks.get(id(sample))
+        if marks is None:
+            marks = self.marks[id(sample)] = thresholds(sample)
+        passed = bisect_left(marks, at + 1)
+        kept = self.kept.get((index, fable))
+        if kept is not None and kept[0] == id(sample) and kept[1] == passed:
+            return kept[2]
+        figure = part_free(for_fable([measured(self.rows[index], sample, at)], fable)[0], at)
+        self.kept[(index, fable)] = (id(sample), passed, figure)
+        return figure
+
+
 def course_charts(
     course: Course, rows: Sequence[Row], lines: Sequence[tuple[str, str]], span: history.Query, now: int
 ) -> dict[bool, dict[str, Any]]:
     """Per line and step the total at the step's end (module docstring), with the switch "Fable" off (`False`) and on
     (`True`); `rows` without the ones that do not verify. Every row's measurement of a step is looked up once (by
-    bisection) and serves both."""
+    bisection) and serves both; a line's total is the mean of its rows' figures in the order of the rows, as `totals`
+    sums it (`_Figures`). A step that starts after now has no value."""
     found = sources(course, rows)
+    figures = _Figures(rows)
+    members: dict[str, list[int]] = {}
+    for index, row in enumerate(rows):
+        members.setdefault(row.category, []).append(index)
     until, step = ms_of(span.until), span.step * 1000
     x: list[str | None] = []
     values: dict[bool, list[list[float | None]]] = {fable: [[] for _ in lines] for fable in (False, True)}
@@ -815,17 +889,24 @@ def course_charts(
     while start < until:
         at = min(start + step, now)
         samples = [source.before(at) for source in found]
-        then = [measured(row, sample, at) for row, sample in zip(rows, samples, strict=True)]
-        measuring = {
-            (row.category, PROVIDER)
-            for row, sample in zip(rows, samples, strict=True)
-            if fresh(_measurement(sample), start, at)
-        }
+        measuring = (
+            set()
+            if start > now
+            else {
+                (row.category, PROVIDER)
+                for row, sample in zip(rows, samples, strict=True)
+                if fresh(_measurement(sample), start, at)
+            }
+        )
         x.append(when(start))
         for fable, made in values.items():
-            totals_then = line_totals(for_fable(then, fable), at)
             for index, line in enumerate(lines):
-                made[index].append(totals_then.get(line) if line in measuring else None)
+                if line not in measuring:
+                    made[index].append(None)
+                    continue
+                parts = (figures.at(member, samples[member], at, fable) for member in members.get(line[0], ()))
+                counted = [part for part in parts if part is not None]
+                made[index].append(sum(counted) / len(counted) if counted else None)
         start += step
     return {
         fable: {

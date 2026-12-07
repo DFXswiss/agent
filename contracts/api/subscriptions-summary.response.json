@@ -638,7 +638,7 @@
     },
     "preview": {
       "type": "object",
-      "description": "per line (category and provider) its value from `from` (now) to `to` (7 days later) if nothing more is used: `x` now, every moment at which a line changes, the end; `values` one per point (null: no figure); `milestones` the first point with at least 50, 75 and 100 % (null: not within the 7 days), null for a line without a figure",
+      "description": "per line (category and provider) its value from `from` (now) to `to` (`from` + the length of the preview: 7 days for `preview`, the chart's range for `ahead`) if nothing more is used: `x` now, every moment at which a line changes, the end; `values` one per point (null: no figure); `milestones` the first point with at least 50, 75 and 100 % (null: not within the preview), null for a line without a figure",
       "properties": {
         "from": {
           "$ref": "../common.json#/$defs/time"
