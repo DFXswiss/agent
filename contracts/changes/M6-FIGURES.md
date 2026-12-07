@@ -18,7 +18,8 @@ web client and the agent tool refuse an answer without them (the old form, see t
   `{capacity_low, memory_alarms, unassigned}`, counted over everything the member sees and before the session cap.
   The web client no longer reads `GET /v1/sessions/{id}` per session to find its VM.
 - `monitoring-series.request`: `range` (`15m`, `1h`, `6h`, `24h`, `7d`, `30d`, `90d`) instead of `from`/`to`/`step`
-  (still accepted, not together with `range`), and the metrics `net_rx_rate`/`net_tx_rate`;
+  (still accepted, all three together and never with `range`: a `oneOf` of the two forms), and the metrics
+  `net_rx_rate`/`net_tx_rate`;
   `monitoring-series.response` gains `from`, `to`, `step`, `rollup`.
 - `platform-fleet.response`: each VM gains `group`, each device `cpu_share` and `group_counts`, the answer `summary`
   `{devices, online, vms, memory_alarms}`, counted over the whole platform before any cap.
@@ -32,6 +33,7 @@ web client and the agent tool refuse an answer without them (the old form, see t
   `monitoring-overview.response/invalid/without-summary.json`, `session-without-vm.json` and
   `sample-without-rates.json`, `platform-fleet.response/invalid/without-groups-and-summary.json`,
   `monitoring-series.response/invalid/without-window.json`, `monitoring-series.request/invalid/range-unknown.json`,
-  `ws/sse/metrics/invalid/sample-without-rates.json`.
+  `without-range-or-window.json`, `range-with-window.json` and `from-without-to-and-step.json` (neither form, both
+  forms, an incomplete window), `ws/sse/metrics/invalid/sample-without-rates.json`.
 
 Roll-out: hub first, then the web client and the agent tool (they need the new fields). Runners are not touched.
