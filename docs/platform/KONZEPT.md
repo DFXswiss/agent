@@ -819,7 +819,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** gebaut – [ADR-090](adr/090-every-subscription-logged-in-centrally.md) (KOR-69): mehrere
   Anmeldungen je Inhaber und Messung, Verwendung je Abo und Umzug von den Token-Dateien; die Ansicht in der
   Oberfläche: [ADR-091](adr/091-subscriptions-at-a-glance.md) (KOR-68); Anmeldung auf der Seite „Meine Abos“ („Abo
-  hinzufügen“, „Jetzt anmelden“) und Verwaltung im Abschnitt „Claude-Abos“ der Einstellungen.
+  hinzufügen“, „Jetzt anmelden“) und Verwaltung im Abschnitt „Claude-Abos“ der Einstellungen. **Geändert durch
+  [E-58](#e-58)** (2026-12-04): „Abo hinzufügen“ und die Verwaltung stehen auf der Seite „Abos verwalten“
+  (`/subscriptions/manage`) der Kategorie „KI-Abos“; „Meine Abos“ verlinkt dorthin und behält „Jetzt anmelden“ für ein
+  Abo, das eine Anmeldung braucht ([ADR-642](adr/642-every-view-in-one-place.md) §3, §6).
 
 <a id="e-32"></a>
 

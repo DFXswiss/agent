@@ -3,6 +3,7 @@
 // runner device in T1 and T2), the connect flows (device flow and an existing token, KOR-25) and the workgroup
 // allow-list in the browser, and the hub's operation records.
 import { expect, type Locator, type Page } from '@playwright/test';
+import { navTo } from './nav.ts';
 import type { Orchestrator } from './orchestrator.ts';
 import { uuid } from './platform.ts';
 
@@ -128,10 +129,11 @@ export function tokenWorld(
   };
 }
 
-/** The settings screen with its GitHub section loaded (the header link: client-side, the unlock stays). */
+/** The page "Connections" of the account with its GitHub section loaded (the header link and the sub-navigation:
+ *  client-side, the unlock stays; ADR-642). */
 export async function openGitHubSettings(page: Page): Promise<Locator> {
-  await page.getByTestId('shell.settings').click();
-  await expect(page).toHaveURL(/\/settings$/);
+  await navTo(page, 'settings-connections');
+  await expect(page).toHaveURL(/\/settings\/connections$/);
   const section = page.getByTestId('github.state');
   await expect(section).toBeVisible({ timeout: 30_000 });
   return section;
