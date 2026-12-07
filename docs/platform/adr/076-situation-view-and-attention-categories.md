@@ -1,6 +1,7 @@
 # ADR-076: The situation view – every task in one attention category the hub derives from metadata
 
 Status: Accepted (2026-11-24)
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §3 - with the last steps of P7 the text of `human.question` and `human.approval` is sealed by the guest under the session key and written by the party open decision D-538-3 names for the session's events, which also checks its length; the runner sees only the type and the IDs (§4a). Until then this decision holds as written.
 Changed 2026-12-02 by [ADR-484](484-cloud-task-window.md): the local session of E-47 is removed, and with it the attention rule for a local main session (rule 4).
 Changed 2026-12-04 (HOME-TOTALS, rule E-58 of the owner: a business figure is computed once, by the hub): the summary carries `open_total`, and `GET /v1/me/attention/summary` gives the counters of every org of the caller with their sums; clients show them and add nothing up (section 4).
 

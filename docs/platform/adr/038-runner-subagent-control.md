@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-11-22); partly superseded by ADR-088 (2026-11-25): the one-shot end, the runtime and the single
 ping are superseded by ADR-088
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the initial prompt, the final text and the forwarded reads - with the last steps of P7 the purpose, the prompt and the child's final text are sealed between the parent's guest and the child's guest, so the runner no longer builds the prompt or reads the final text from its outbox, and the central executor answers the forwarded reads and seals the answer under the session key (§4a). Until then this decision holds as written.
 
 - [KONZEPT](../KONZEPT.md): §13
 - Deviates from DESIGN.md: no

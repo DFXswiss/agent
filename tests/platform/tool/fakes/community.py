@@ -8,9 +8,11 @@
   (holder, not muted; open, unwrapped requests of others that did not reject the caller), `POST
   /v1/community/requests/wraps` (holder; signed wraps of the current epoch; gone, wrapped or rejecting requests
   skipped), `POST /v1/community/request/reject`, `POST /v1/community/wraps` (rule C1);
-- messages: `GET /v1/community/messages` (`before`/`after`/`limit`, authors' keys of the rows that are not deleted),
-  `POST /v1/community/messages` (member, not muted, holder, `author` = caller, current epoch, author signature;
-  idempotent by ID), `DELETE /v1/community/messages/{id}` (author or moderator), `PUT /v1/community/read`;
+- messages: `GET /v1/community/messages` (`before`/`after`/`limit`, authors' keys of the rows that are not deleted,
+  the reader's `actions` per row by the hub's own `store.actions` and the reader's figures), `POST
+  /v1/community/messages` (member, not muted, holder, `author` = caller, current epoch, author signature; idempotent by
+  ID), `DELETE /v1/community/messages/{id}` (author or moderator; with the figures), `PUT /v1/community/read` (the
+  figures after the move);
 - moderation: `GET /v1/community/mutes`, `PUT`/`DELETE /v1/community/mutes/{user}` (moderators; a moderator cannot be
   muted). Moderators are granted by the test (`Community.moderators`), as the operator does.
 """
@@ -21,6 +23,7 @@ from dataclasses import dataclass, field
 from typing import Any, cast
 
 from agent_hub.community import crypto as reference
+from agent_hub.community import store as hub_store
 from agent_hub.crypto.encoding import canonical
 from agent_hub.crypto.errors import CryptoError
 from agent_runner.crypto.encoding import b64u_encode
@@ -66,27 +69,44 @@ class Routes:
     def holder(self, user: str) -> bool:
         return self.data.epoch is not None and user in self.data.wraps
 
+    def muted(self, user: str) -> bool:
+        """The user is muted; a moderator never is, whatever is stored (`agent_hub.community.store.is_muted`)."""
+        row = self.data.members.get(user)
+        return row is not None and row["muted"] is not None and user not in self.data.moderators
+
     # --- state ---
+
+    def figures(self, user: str) -> Json:
+        """The reader's figures as `agent_hub.community.store.reader` counts them."""
+        row = self.data.members.get(user)
+        last_read = 0 if row is None else row["last_read"]
+        unread = [m for m in self.data.messages if m["seq"] > last_read and m["author"] != user]
+        return {
+            "unread": len([m for m in unread if m["deleted"] is None]),
+            "head_seq": len(self.data.messages),
+            "last_read_seq": last_read,
+            "posted": any(m["author"] == user for m in self.data.messages),
+        }
 
     def get(self, request: Request, body: Any) -> tuple[int, Any]:
         user = cast(str, request.user)
         row = self.data.members.get(user)
         pending = self.data.requests.get(user)
         wrapped = None if pending is None else pending["wrapped"]
-        unread = [m for m in self.data.messages if m["seq"] > (row or {}).get("last_read", 0) and m["author"] != user]
+        figures = self.figures(user)
         return 200, {
             "epoch": None if self.data.epoch is None else {"epoch": self.data.epoch, "key_check": self.data.key_check},
             "wrap": self.data.wraps.get(user),
             "request": None if pending is None else {"id": pending["id"], "wrapped": wrapped},
             "member": {
                 "joined": row is not None,
-                "muted": row is not None and row["muted"] is not None,
-                "posted": any(m["author"] == user for m in self.data.messages),
-                "last_read_seq": 0 if row is None else row["last_read"],
+                "muted": self.muted(user),
+                "posted": figures["posted"],
+                "last_read_seq": figures["last_read_seq"],
             },
             "moderator": user in self.data.moderators,
-            "unread": len([m for m in unread if m["deleted"] is None]),
-            "head_seq": len(self.data.messages),
+            "unread": figures["unread"],
+            "head_seq": figures["head_seq"],
             "limits": {"text_chars": 2000, "name_chars": 64, "burst": 5, "refill_seconds": 6},
         }
 
@@ -144,7 +164,7 @@ class Routes:
         user = cast(str, request.user)
         if not self.holder(user):
             return 409, {"error": "community_no_key"}
-        if self.data.members[user]["muted"] is not None:
+        if self.muted(user):
             return 403, {"error": "forbidden"}
         limit = int(request.query.get("limit", REQUESTS))
         found = [
@@ -231,20 +251,34 @@ class Routes:
             rows = older[:limit]
             following = str(rows[-1]["seq"]) if len(older) > limit else None
         authors = {m["author"] for m in rows if m["deleted"] is None}
+        user = cast(str, request.user)
+        moderator = user in self.data.moderators
         return 200, {
-            "messages": [dict(m) for m in rows],
+            "messages": [
+                {
+                    **m,
+                    "actions": hub_store.actions(
+                        m["deleted"],
+                        own=m["author"] == user,  # the fake has no own-identity agents
+                        moderator=moderator,
+                        author_moderator=m["author"] in self.data.moderators,
+                    ),
+                }
+                for m in rows
+            ],
             "authors": {
                 a: {"sig_pub": b64u_encode(self.sig_public(a)), "moderator": a in self.data.moderators} for a in authors
             },
             "next_before": following,
+            **self.figures(user),
         }
 
     def post(self, request: Request, body: Json) -> tuple[int, Any]:  # noqa: PLR0911
         found = self.member(request)
         if isinstance(found[0], int):
             return found
-        user, row = found
-        if row["muted"] is not None:
+        user, _row = found
+        if self.muted(user):
             return 403, {"error": "community_muted"}
         if not self.holder(user):
             return 409, {"error": "community_no_key"}
@@ -287,22 +321,23 @@ class Routes:
             else:
                 return 403, {"error": "forbidden"}
             stored["message"] = None
-        return 200, {"deleted": stored["deleted"]}
+        return 200, {"deleted": stored["deleted"], **self.figures(user)}
 
     def read(self, request: Request, body: Json) -> tuple[int, Any]:
         found = self.member(request)
         if isinstance(found[0], int):
             return found
-        row = found[1]
+        user, row = found
         row["last_read"] = max(row["last_read"], min(body["seq"], len(self.data.messages)))
-        return 200, {"last_read_seq": row["last_read"]}
+        return 200, self.figures(user)
 
     # --- moderation ---
 
     def mutes(self, request: Request, body: Any) -> tuple[int, Any]:
         if request.user not in self.data.moderators:
             return 403, {"error": "forbidden"}
-        rows = [{"user": u, "muted_at": row["muted"]} for u, row in self.data.members.items() if row["muted"]]
+        # the stored mutes that bind (`agent_hub.community.store.mutes`): not the one of a moderator
+        rows = [{"user": u, "muted_at": row["muted"]} for u, row in self.data.members.items() if self.muted(u)]
         return 200, {"mutes": rows}
 
     def mute(self, request: Request, body: Any, user: str) -> tuple[int, Any]:

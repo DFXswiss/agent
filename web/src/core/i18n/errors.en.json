@@ -241,7 +241,7 @@
   },
   "identity_forbidden": {
     "title": "This GitHub account cannot be used here",
-    "body": "Only your own accounts and the company accounts of this organization can be chosen for its tasks.",
+    "body": "Only the task owner's own accounts and the company accounts of this organization enabled for the workgroup can be chosen for a task.",
     "action": "Choose another account or Automatic."
   },
   "identity_unavailable": {

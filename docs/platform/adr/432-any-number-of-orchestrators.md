@@ -112,8 +112,41 @@ not by "the" orchestrator). The re-sign of ADR-082 §9.5 runs only after an expl
 
 ### 7. Several hosted orchestrators
 "Orchestrator" in the web lists the person's orchestrators on the platform (create a new one, open, close) instead of
-opening exactly one; `hub.hosted_orchestrator` is keyed by the task, not by the user. Built in a second step after
-§1-§6, which end the outages.
+opening exactly one; the hosted orchestrators are kept by task, not by user. Built in a second step after
+§1-§6, which end the outages; built as follows:
+
+- **Hub.** `hub.hosted_orchestrator_task` has one row per task (primary key `task_id`, an index on `user_id`;
+  migration `0088_hosted_orchestrator_tasks`) and a `number`: at the creation, under the user's lock, the smallest
+  number that no open hosted orchestrator of the user holds (a closed one's number is free again; each existing row is
+  copied with the number 1). The migration is additive: the table of 0053 (`hub.hosted_orchestrator`, one row per
+  user) stays and the hub keeps it naming the user's newest hosted orchestrator, so the previous hub code runs on the
+  new schema during a rollout (one open hosted orchestrator per user, as before). The hub reads both tables; a row only
+  the previous code wrote is listed with the number it will get and is taken over at the user's next creation. While
+  both releases run, the previous code knows only the newest one of a user (profile lock, pairing without the extra
+  gesture and the pause rule apply on its instances to that one); a later migration may drop the old table once no
+  hub of the previous release runs, and copies the rows that were not taken over yet first. `POST /v1/tasks` with
+  `orchestrator: true` keeps its checks (the user's private organization, never captured, an analysis or local; the
+  creations of one user are serialised by the user's lock) but
+  no longer refuses a second one: `409 id_conflict` for an open one goes, every creation adds a row. The profile lock,
+  the pairing without the extra gesture and the pause rule work per task as before.
+- **`GET /v1/me/orchestrator`** keeps its route and read audit and adds `orchestrators`: every hosted orchestrator of
+  the user whose task is not closed, newest first (at most 100; a longer list adds `truncated: true`), each with its
+  number, its task, its newest main session (state, device) and that session's newest orchestrator agent (state,
+  `last_used_at`). `orchestrator` stays and names the first of the list, so a web client of the previous release,
+  which reads only that member, still opens the newest open one (or creates one more when there is none). Additive: no
+  new route, no new read action.
+- **Closing one is closing its task** (`POST /v1/tasks/{task}/close`, the task's normal close): its session ends and
+  its agent is revoked (`session_ended`, §4); the user's other hosted orchestrators, their sessions and agents stay as
+  they are. The closed task keeps its row (its profile stays fixed) and leaves the list.
+- **Web.** "Orchestrator" shows the list (the default name from the number - "Orchestrator", "Orchestrator 2", ... -
+  the sealed title where it differs, state, device, created; a hint when the list was cut; the last use of each one's
+  agent stands only in the settings list "Connected agents", ADR-642) with "New orchestrator",
+  "Open" and "Close" per entry; opening the page reads the list and does nothing else. "New orchestrator" creates one
+  more, with the numbered default name as its sealed title (the number the hub will give it, read from the list just
+  before: titles are end-to-end encrypted and the hub never reads them, so the hub decides the number and the list
+  names the entry by it), and runs the start of ADR-320 §1 for it; "Open" runs the same start for that one task (a
+  session that ended gets the first prompt again, a session without an active agent is approved) and then opens it;
+  "Close" asks first and closes only that task. Nothing is created, paired or revoked without the person's click.
 
 ### 8. Threat model (changes to `11-agent-access.md` §9)
 - "Agent pairs an agent of its own, or two orchestrators at once": two at once is now allowed; what limits pairing is
