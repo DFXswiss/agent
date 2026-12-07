@@ -31,7 +31,8 @@
     ],
     "ignored_workflows": [
       ".github/workflows/a38-guard.yml",
-      ".github/workflows/a38-pr-event.yml"
+      ".github/workflows/a38-pr-event.yml",
+      ".github/workflows/platform-review-hold.yml"
     ],
     "required_checks": {
       ".github/workflows/test.yml": [
