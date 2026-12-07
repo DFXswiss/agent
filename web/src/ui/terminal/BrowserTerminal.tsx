@@ -5,11 +5,16 @@
 // stream is stored. The screen and the connection are joined by `session.ts` (keys only for a person the hub granted
 // `write`, the size of the screen is the size of the pty). The line above the screen says what is going on and, when
 // the connection ended, why; "Connect again" starts a new connection of the same view (the slot of the device
-// request, so it replaces the former one), "Close" ends it. Escape is a key of the terminal, not of the view.
-import { useEffect, useMemo, useRef, useState } from 'react';
+// request, so it replaces the former one), "Close" ends it. It is a modal dialog with the focus handling of every
+// other (`a11y/focus.ts`, as `responsive/Sheet.tsx` uses it: focus on its first control when it opens and back on the
+// opener when it closes, Tab kept inside, Escape closes) - but not `Sheet` itself, whose job is a white sheet or card
+// with a title around a form, and whose Escape would take the key from the terminal: inside the screen every key is
+// the program's, and Shift+Escape is the keyboard way from the screen to the view's controls.
+import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { uuid7 } from '../../core/encoding/ids';
 import type { I18n } from '../../core/i18n';
 import { attach, type AttachState, type TunnelSocket } from '../../core/terminal/attach';
+import { trapKey, useInitialFocus } from '../a11y/focus';
 import { useI18n } from '../i18n';
 import { useReason } from '../settings/sections/github/reason';
 import { useAppEnv } from '../shell/context';
@@ -53,10 +58,14 @@ export default function BrowserTerminal({ session, device, onClose }: BrowserTer
   const { app, origin } = useAppEnv();
   const { t } = useI18n();
   const reason = useReason();
+  const box = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
+  const closing = useRef<HTMLButtonElement>(null);
   const view = useMemo(() => uuid7(), []);
   const [state, setState] = useState<AttachState>({ step: 'requesting' });
   const [round, setRound] = useState(0);
+  // focus on the view's first control when it opens, back on "Open in browser" when it closes
+  useInitialFocus(box);
 
   useEffect(() => {
     const env = {
@@ -67,16 +76,23 @@ export default function BrowserTerminal({ session, device, onClose }: BrowserTer
     };
     const start: Parameters<typeof terminalSession>[1] = (size, handlers) =>
       attach(env, { session, device, window: view, ...size }, handlers);
-    return terminalSession(host.current!, start, setState).dispose;
+    return terminalSession(host.current!, start, setState, () => closing.current!.focus()).dispose;
   }, [app, origin, session, device, view, round]);
 
   const ended = state.step === 'ended';
+  // outside the screen the view is a dialog like every other (`a11y/focus.ts`): Tab stays inside, Escape closes;
+  // inside the screen every key is the terminal's (Shift+Escape leaves it, `session.ts`)
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>): void => {
+    if (!host.current!.contains(event.target as Node)) trapKey(event, box.current!, onClose);
+  };
   return (
     <div
+      ref={box}
       className="fixed inset-0 z-50 flex flex-col bg-[#1e1e1e] text-gray-100"
       role="dialog"
       aria-modal="true"
       aria-label={t('terminal.title')}
+      onKeyDown={onKeyDown}
       data-testid="terminal.view"
       data-step={state.step}
       data-reason={ended ? state.reason : ''}
@@ -91,12 +107,12 @@ export default function BrowserTerminal({ session, device, onClose }: BrowserTer
             {t('terminal.reconnect')}
           </button>
         )}
-        <button type="button" className={BUTTON} onClick={onClose} data-testid="terminal.close">
+        <button ref={closing} type="button" className={BUTTON} onClick={onClose} data-testid="terminal.close">
           {t('terminal.close')}
         </button>
       </header>
       <p className="px-3 py-1 text-xs text-gray-200" data-testid="terminal.encrypted">
-        {t('terminal.encrypted')}
+        {t('terminal.encrypted')} {t('terminal.keys')}
       </p>
       <div
         ref={host}

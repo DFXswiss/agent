@@ -4,6 +4,7 @@
   "close": "Close",
   "reconnect": "Connect again",
   "encrypted": "End-to-end encrypted: the key is made in this browser and never leaves it, the hub only passes on encrypted bytes, and nothing is stored.",
+  "keys": "In the terminal every key goes to Claude Code; Shift+Esc leaves the terminal for these controls.",
   "screen": "Terminal of Claude Code",
   "state.requesting": "Asking the session's device…",
   "state.connecting": "Setting up the encrypted connection…",

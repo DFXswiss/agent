@@ -4,6 +4,7 @@
   "close": "Schliessen",
   "reconnect": "Neu verbinden",
   "encrypted": "Ende-zu-Ende verschlüsselt: der Schlüssel entsteht in diesem Browser und verlässt ihn nie, der Hub leitet nur verschlüsselte Bytes weiter, gespeichert wird nichts.",
+  "keys": "Im Terminal geht jede Taste an Claude Code; Umschalt+Esc verlässt das Terminal zu diesen Bedienelementen.",
   "screen": "Terminal von Claude Code",
   "state.requesting": "Das Gerät der Session wird gefragt …",
   "state.connecting": "Die verschlüsselte Verbindung wird aufgebaut …",

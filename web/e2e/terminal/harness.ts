@@ -52,6 +52,7 @@ document.addEventListener('terminal-grant', (event) => {
       body.dataset.access = state.step === 'attached' ? state.access : '';
       body.dataset.reason = state.step === 'ended' ? state.reason : '';
     },
+    () => undefined, // the page has no controls to leave the screen for
   );
   const { terminal } = screen;
   const show = (): void => {

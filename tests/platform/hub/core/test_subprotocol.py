@@ -62,6 +62,9 @@ def test_an_upgrade_without_the_offer_is_unchanged() -> None:
         (f"{SUBPROTOCOL}, {auth()}, {auth()}",),  # two auth items
         (f"{SUBPROTOCOL}, {AUTH_PREFIX}",),  # empty
         (f"{SUBPROTOCOL}, {AUTH_PREFIX}@@@",),  # not base64url
+        (f"{SUBPROTOCOL}, {AUTH_PREFIX}@@{auth()[len(AUTH_PREFIX) :]}",),  # a valid item with foreign characters
+        (f"{SUBPROTOCOL}, {auth()}==",),  # a valid item with padding
+        (f"{SUBPROTOCOL}, {auth()[:-1]}+",),  # the standard alphabet
         (f"{SUBPROTOCOL}, {AUTH_PREFIX}A",),  # a length base64 cannot have
         (f"{SUBPROTOCOL}, {auth(VALUES[:3])}",),  # three lines
         (f"{SUBPROTOCOL}, {auth([*VALUES[:3], ''])}",),  # an empty line

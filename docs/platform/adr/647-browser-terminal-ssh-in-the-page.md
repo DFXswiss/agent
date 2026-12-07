@@ -59,7 +59,12 @@ Decision for the change of [E-56](../KONZEPT.md#e-56) of 2026-12-04. (Numbered a
    "Connect again" starts a new one. A person the hub refuses at the start is refused before the upgrade is accepted,
    which a browser cannot tell from a hub it does not reach: the view says both in one text (`not_joined`); `refused`
    is the hub closing an open tunnel at its recheck. A failure of the device request is said in the texts every device
-   request flow uses (`useReason`). Once the tunnel is paired the page reads the device request no more. Scrolling, selecting and copying are tmux's and xterm's own, as in a local
+   request flow uses (`useReason`). Once the tunnel is paired the page reads the device request no more. The view is
+   a modal dialog with the focus handling of every other (`web/src/ui/a11y/focus.ts`): focus in on opening and back
+   on closing, Tab kept inside, Escape on its controls closes it. Inside the screen every key is the program's;
+   Shift+Escape is the one key the program does not get: the keyboard way from the screen to the view's controls.
+   It is not the sheet of the other dialogs (`responsive/Sheet.tsx`), whose Escape would take the key from the
+   terminal. Scrolling, selecting and copying are tmux's and xterm's own, as in a local
    terminal.
 7. **Nothing is stored.** The stream exists in the records of the tunnel and in xterm's buffer in the page's memory;
    neither the page, the hub, the runner nor the guest writes it anywhere ([E-46](../KONZEPT.md#e-46) as clarified

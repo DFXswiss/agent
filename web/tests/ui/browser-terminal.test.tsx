@@ -54,6 +54,11 @@ const xterm = vi.hoisted(() => {
     focus() {
       this.focused += 1;
     }
+    /** The view's own key rule: false for a key the program must not get. */
+    keys: (event: { key: string; shiftKey: boolean; type: string }) => boolean = () => true;
+    attachCustomKeyEventHandler(handler: (event: { key: string; shiftKey: boolean; type: string }) => boolean) {
+      this.keys = handler;
+    }
     dispose() {
       this.disposed = true;
     }
@@ -220,6 +225,39 @@ describe('the terminal view', () => {
     expect(screen.queryByTestId('terminal.view')).toBeNull();
     expect([socket.closed, terminal.disposed, terminal.typed, terminal.reported]).toEqual([true, true, [], []]);
     expect(screen.getByTestId('terminal.open')).toBeInTheDocument();
+  });
+
+  it('is a dialog at the keyboard: focus in and back, Tab kept inside, Escape closes, the screen keeps its keys', async () => {
+    const made = await scene();
+    const opener = screen.getByTestId('terminal.open');
+    opener.focus();
+    const { terminal } = await attached(made);
+    const close = screen.getByTestId('terminal.close');
+    // the terminal's keys: everything goes to the program but Shift+Escape, which leaves the screen for the controls
+    expect(terminal.keys({ key: 'Escape', shiftKey: false, type: 'keydown' })).toBe(true);
+    expect(terminal.keys({ key: 'Tab', shiftKey: true, type: 'keydown' })).toBe(true);
+    (document.activeElement as HTMLElement).blur();
+    expect(terminal.keys({ key: 'Escape', shiftKey: true, type: 'keyup' })).toBe(false);
+    expect(document.activeElement).not.toBe(close);
+    expect(terminal.keys({ key: 'Escape', shiftKey: true, type: 'keydown' })).toBe(false);
+    expect(document.activeElement).toBe(close);
+    expect(screen.getByTestId('terminal.encrypted')).toHaveTextContent('Shift+Esc leaves the terminal');
+    // Tab stays inside the view; a key inside the screen is not the view's
+    fireEvent.keyDown(close, { key: 'Tab' });
+    expect(document.activeElement).toBe(close);
+    fireEvent.keyDown(screen.getByTestId('terminal.screen'), { key: 'Escape' });
+    expect(view()).toBeInTheDocument();
+    // Escape on the controls closes the view and gives the focus back to the button that opened it
+    fireEvent.keyDown(close, { key: 'Escape' });
+    expect(screen.queryByTestId('terminal.view')).toBeNull();
+    expect(document.activeElement).toBe(screen.getByTestId('terminal.open'));
+  });
+
+  it('opens with the focus on its first control', async () => {
+    await scene();
+    fireEvent.click(screen.getByTestId('terminal.open'));
+    await waitFor(() => expect(view()).toBeInTheDocument());
+    expect(document.activeElement).toBe(screen.getByTestId('terminal.close'));
   });
 
   it('lets a reader watch without input', async () => {

@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import re
 from collections.abc import Awaitable, Callable
 
 from starlette.types import Message, Scope, Send
@@ -33,6 +34,7 @@ from agent_hub.errors import HubError
 SUBPROTOCOL = "agent-tunnel-v1"
 AUTH_PREFIX = "agent-auth."
 HEADER = b"sec-websocket-protocol"
+ENCODED_RE = re.compile(r"[A-Za-z0-9_-]+")
 MAX_AUTH = 512
 """The longest `agent-auth.` item taken (the four values are about 230 characters)."""
 
@@ -48,7 +50,8 @@ def offered(scope: Scope) -> list[str]:
 
 def _values(item: str) -> list[bytes]:
     encoded = item[len(AUTH_PREFIX) :]
-    if len(item) > MAX_AUTH or not encoded:
+    # strict: only the unpadded base64url alphabet (the decoder alone would drop foreign characters and take padding)
+    if len(item) > MAX_AUTH or ENCODED_RE.fullmatch(encoded) is None:
         raise HubError("signature_missing")
     try:
         raw = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4))

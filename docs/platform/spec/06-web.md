@@ -1431,7 +1431,11 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   before it accepts the upgrade, which a browser cannot tell from a hub it does not reach; `host_key`; `lost`), the
   technical ends of SSH and the tunnel in one text with the code, and a failure code of the device request or a code of
   the hub (`no_terminal`, `timeout`, `request_failed`, ...) in the texts of every device request flow (`useReason`,
-  `requests.failure.*`). It offers "Connect again"; "Close" ends the connection. Once the tunnel is paired the page
+  `requests.failure.*`). It offers "Connect again"; "Close" ends the connection. At the keyboard the view is a
+  modal dialog with the focus handling of §12.3 (`a11y/focus.ts`: focus on its first control when it opens and back on
+  "Open in browser" when it closes, Tab kept inside, Escape on its controls closes it); inside the screen every key
+  is the program's, also Tab and Escape, and Shift+Escape alone leaves the screen for the view's controls (the view
+  says so). Once the tunnel is paired the page
   reads the device request no more. Texts: the lazy catalog `terminal`.
 - Terminal: `@xterm/xterm`, cursor hidden; selection + copy allowed. Size from the asciicast header (`cols`/`rows`, 160 × 48 by
   default); `addon-fit` scales the font to the container width; on narrow screens the terminal scrolls horizontally
