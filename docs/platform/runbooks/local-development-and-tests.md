@@ -12,11 +12,11 @@ branch of it.
 ```bash
 uv venv --python 3.12 .venv && . .venv/bin/activate
 pip install -e ".[platform,hub,platform-test]"   # agent-hub, agent-runner, agent-guest, agent-platform, doubles
-make native-opaque                               # the OPAQUE binding native/opaque; needs Rust 1.83 or later
+make native-opaque                               # the OPAQUE binding native/opaque; needs Rust 1.85 or later
 cd web && npm ci && cd ..                        # Node version in web/.nvmrc
 ```
 
-`make native-opaque` builds the repository's own OPAQUE binding with the Rust toolchain (1.83 or later, the
+`make native-opaque` builds the repository's own OPAQUE binding with the Rust toolchain (1.85 or later, the
 `rust-version` of `native/opaque/Cargo.toml`; for example through `rustup`) and installs it into the active
 environment; without it the crypto tests of the hub and the runner copy fail on `import agent_opaque`, and so do
 `make platform-test` and `make platform-ci`. Run it again after a change below `native/opaque` (see

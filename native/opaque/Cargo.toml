@@ -4,7 +4,7 @@
 name = "agent-opaque"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.83"
+rust-version = "1.85"
 license = "MIT"
 publish = false
 description = "OPAQUE-3DH (RFC 9807) of agent.dfx.swiss: ristretto255, SHA-512, Argon2id, through opaque-ke."

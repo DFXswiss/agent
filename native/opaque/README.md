@@ -25,7 +25,7 @@ integrity hash in `web/package-lock.json`. Both run the shared vectors `contract
 ## Building
 
 The binding is a distribution of its own; `pip install .` of the repository root (the legacy `Dockerfile`) does not
-build it. It needs a Rust toolchain (1.83 or later) and is installed from this directory, never from a package index:
+build it. It needs a Rust toolchain (1.85 or later) and is installed from this directory, never from a package index:
 
 ```sh
 make native-opaque              # = python -m pip install ./native/opaque

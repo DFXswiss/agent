@@ -171,7 +171,7 @@ src/agent_hub/                 new hub package (no import from agent_core.app, d
 web/                           Vite project (package.json, src/core, src/ui, tests, e2e unit)
 contracts/                     JSON Schemas, enums/ (closed lists), vectors/, tools/make_vectors.py
 native/                        the repository's own native bindings: opaque/ (PyO3/maturin binding of opaque-ke,
-                               04-crypto.md section 1; built with `make native-opaque`, Rust 1.83 or later)
+                               04-crypto.md section 1; built with `make native-opaque`, Rust 1.85 or later)
 e2e/platform/                  cross-repo E2E: orchestrator (Python), Playwright specs (TS)
 docs/platform/                 README.md (entry), PLATFORM-DESIGN.md, spec/ + adr/ (same in both repos), decisions/,
                                acceptance/, runbooks/, manual-checks/, spec-deviations.md
