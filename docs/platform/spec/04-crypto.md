@@ -173,12 +173,14 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
 | `device.profile` (`ref` = device) | org | user | org admin |
 | `member.name` (`ref` = a user of the org or a user invitation of its log at `lh`; an admin-given name, ADR-073) | org | user | org admin |
 | `topic.profile` (`ref` = the topic ID, a UUIDv7; `wg`, `task` empty; a topic of captured tasks, ADR-107 §3) | org | user | org member |
+| `topic.fields` / `label.profile` / `view.profile` (`ref` = the topic, label or view ID, a UUIDv7; `wg`, `task` empty; custom fields of a topic, labels and saved views of the organization, ADR-455 §§2, 3, 6) | org | user | org member |
 | `whiteboard.entry` / `whiteboard.edit` / `whiteboard.delete` (org level, `ref` = entry) | org | user | org admin |
 | `whiteboard.entry` / `.edit` / `.delete` (wg level: `task=""`; task level: `task` set) | wg | user | wg write |
 | `settings.workgroup` | wg | user | wg write |
 | `rules.org` (`wg`, `task`, `session`, `ref` empty; the rules of the organization, ADR-478 §2) | org | user | org admin |
 | `rules.workgroup` (`wg` = `scope_id`; `task`, `session`, `ref` empty; the rules of the workgroup, ADR-478 §2) | wg | user | wg write |
 | `task.meta` | wg | user or device | user: wg write; device: assigned to wg (only as result of `task.set_title`, or of `person.request` for the task it captures, ADR-351) |
+| `task.fields` (`task` set, `session` and `ref` empty; the custom field values and labels of a task, ADR-455 §2) | wg | user | wg write |
 | `task.agent_name` (`task` set; the name of the task's main agent, ADR-095) | wg | user | wg write |
 | `prompt` | wg | user | wg write |
 | `session.input` (`task` and `session` set, `ref` empty; a text message of the starter of a local session, ADR-308; removed by ADR-484: readers still check stored ones, the hub takes no new one) | wg | user | wg write |
@@ -737,7 +739,8 @@ existing `CK` is wrapped for the org's devices by catch-up (W2).
    again (`DELETE /v1/passkeys/{id}` with its own session) and the recovery begins anew with the same code, which
    nothing has replaced (KOR-22). (ADR-563 §9, AUTH-06: the new passkey is kept without PRF and gets a passphrase;
    instead of a passkey the recovery may add a password or an access key, §5.14.6.) A **new recovery code MUST be
-   generated** and the recovery slot replaced. Unlocking with the
+   generated** and the recovery slot replaced, by the session signed in with the new passkey (without an assertion
+   only that session, once). Unlocking with the
    recovery code during normal login (§5.4) does not rotate it; a signed-in user can replace it at any time after a
    fresh passkey assertion (`03-api.md` §4.1, `06-web.md` §3.2, KOR-01).
 4. Loss of all passkeys and the recovery code: the identity is lost; an admin removes the member and
@@ -1057,6 +1060,7 @@ needs a `write` release at `lh` (hub: also at receipt); a member that is also su
 | Working modes (ADR-098, KOR-75; `hub.task_mode`): the names and catalogue versions of the modes of a task, on or off, who chose them (`chosen_by`), how (`web`, `tool`, `sentence`, `inherited`), the `task.mode` operation and the originating task, who changed them when and why (`person`, `session`, `chooser_left`); the driver state as metadata (step name, counters, times). The quote of a sentence never reaches the hub (sealed in `operation.params`); settings only sealed under the workgroup key (`settings_sealed`) | the device state `task_modes`, the task row, audit `task.mode_on`/`task.mode_off`, revocation when the chooser loses write access |
 | Support (ADR-096): which users hold the role `support` and the display names the operator set for them, which workgroups are released to support with which access since when and by whom, the first access of a person per release, every read and write of a support person as audit metadata | rights, notifications, the organization's audit |
 | Platform key (ADR-470): the certificates of its epochs (X25519 public key, platform-log `seq`, root signature), which platform device holds a wrap of which epoch and who wrapped it, which user's `CK` epoch is sealed for which platform epoch and by whom; the wraps themselves are HPKE ciphertext | delivery to the platform devices, change notices |
+| Captured tasks as tickets (ADR-107, ADR-455): a task's status, urgency, person (user ID) and topic ID; links between two tasks of one organization (`hub.task_link`: link ID, the two task IDs, the kind `relates`/`blocks`/`duplicates`, who created it and when) and their audit rows on both tasks; that a task came from a bulk import (`imported` in its `task.create` row). Titles, descriptions, repositories, topic and label names, custom field definitions and values, labels of a task and saved views stay sealed (`task.meta`, `topic.profile`, `topic.fields`, `task.fields`, `label.profile`, `view.profile`) | filters, counters and order of the dashboard at the hub; links shown on both tasks without a scan; the task history |
 | Community metadata of `14-community.md` §2.3 (message IDs, authors, times, sizes, tombstones, key epochs and checks, key requests, members, read positions, mutes, moderators) | community (ADR-069); names and texts are ciphertext under the community key |
 
 Not visible: everything listed as confidential in `00-overview.md` §3, invitation and recovery codes, PRF

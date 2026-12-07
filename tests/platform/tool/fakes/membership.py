@@ -160,6 +160,7 @@ def install(hub: HubFake) -> None:
                 "agent_version": "1.0.0",
                 "capacity": CAPACITY,
                 "capacity_low": False,
+                "capacity_reasons": [],
                 "assigned_wgs": org_state.device_wgs(p.id),
                 "assigned_org": org_state.org_assigned(p.id),
                 "vms": state.vms.get(p.id, []),

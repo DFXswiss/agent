@@ -74,6 +74,9 @@
           "capacity_low": {
             "type": "boolean"
           },
+          "capacity_reasons": {
+            "$ref": "../common.json#/$defs/capacity_reasons"
+          },
           "name_hint": {
             "$ref": "../common.json#/$defs/device_name_hint"
           },

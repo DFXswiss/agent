@@ -4,6 +4,7 @@ test file; without `PYTEST_SHARD` every test runs, an invalid value stops the ru
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -87,3 +88,48 @@ def test_parse(value: str, parsed: tuple[int, int]) -> None:
 def test_an_invalid_value_stops_the_run(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
     with pytest.raises(shard.ShardError):
         run(monkeypatch, value)
+
+
+def test_the_report_sums_the_seconds_per_file_and_keeps_them_after_every_file(tmp_path: Path) -> None:
+    path = tmp_path / "times.json"
+    report = shard.Report(str(path), "2/12")
+
+    def written() -> object:
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    report.pytest_runtest_logreport(SimpleNamespace(nodeid="tests/test_a.py::x", duration=1.25))
+    report.pytest_runtest_logreport(SimpleNamespace(nodeid="tests/test_a.py::y", duration=2.0))
+    assert not path.exists()  # nothing finished yet
+    report.pytest_runtest_logreport(SimpleNamespace(nodeid="tests/test_b.py::z", duration=0.5))
+    # test_a.py finished: a run killed now still leaves it
+    assert written() == {"shard": "2/12", "files": {"tests/test_a.py": 3.2}}
+    report.pytest_sessionfinish()
+    assert written() == {"shard": "2/12", "files": {"tests/test_a.py": 3.2, "tests/test_b.py": 0.5}}
+
+
+class PluginManager:
+    def __init__(self) -> None:
+        self.registered: list[tuple[object, str]] = []
+
+    def register(self, plugin: object, name: str) -> None:
+        self.registered.append((plugin, name))
+
+
+@pytest.mark.parametrize(
+    ("report", "worker", "registered"), [("", False, 0), ("r.json", True, 0), ("r.json", False, 1)]
+)
+def test_only_the_controlling_process_reports(
+    monkeypatch: pytest.MonkeyPatch, report: str, worker: bool, registered: int
+) -> None:
+    monkeypatch.setenv(shard.REPORT_VARIABLE, report)
+    monkeypatch.setenv(shard.VARIABLE, "3/12")
+    config = SimpleNamespace(pluginmanager=PluginManager())
+    if worker:
+        config.workerinput = {}
+    shard.pytest_configure(config)
+    assert len(config.pluginmanager.registered) == registered
+    if registered:
+        plugin, name = config.pluginmanager.registered[0]
+        assert name == "pytest_shard_report"
+        assert isinstance(plugin, shard.Report)
+        assert plugin.shard == "3/12"
