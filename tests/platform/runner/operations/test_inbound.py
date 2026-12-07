@@ -623,8 +623,8 @@ def pull_result(number: int, url: str | None = None, **extra: Any) -> dict[str, 
 
 def test_task_pulls_on_this_device_and_from_the_hub(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """ADR-552 (`github.rerun`): the pull requests the task opened or found, here - succeeded, or a duplicate whose
-    original succeeded - and, with `hub`, those the hub registered for it on another device (the repository from the
-    signed result's URL)."""
+    original with its dedupe tag succeeded - and, with `hub`, those the hub registered for it on another device (the
+    repository from the signed result's URL)."""
 
     async def body(env: Any) -> None:
         kit_ = await setup(env)
@@ -638,9 +638,9 @@ def test_task_pulls_on_this_device_and_from_the_hub(rig: Rig, monkeypatch: pytes
         unknown = uuid7()
         async with env.pool.connection() as conn:
             await records.update(conn, opened, state="succeeded", result=pull_result(5))
-            await records.update(conn, found, state="succeeded", result=pull_result(6, existing=True))
-            # a duplicate takes the original's pull request; one whose original is not known names none
-            await records.update(conn, again, state="duplicate", duplicate_of=found)
+            await records.update(conn, found, state="succeeded", result=pull_result(6, existing=True), dedupe_tag=TAG)
+            # a duplicate takes its tagged original's pull request; one whose original is not known names none
+            await records.update(conn, again, state="duplicate", duplicate_of=found, dedupe_tag=TAG)
             await records.update(conn, lost, state="duplicate", duplicate_of=unknown)
             await records.update(conn, failed, state="failed", error_code="not_found")
         remote = remote_result(kit_, 1, succeeded(pull_result(8, f"https://github.example/{REPO}/pull/8", fork="u/r")))
@@ -665,6 +665,47 @@ def test_task_pulls_on_this_device_and_from_the_hub(rig: Rig, monkeypatch: pytes
         every = await results.task_pulls(None, env.pool, TASK, wg_id=WG, storage_key=key, hub=True)
         assert every == here | {(REPO, 8)}
         assert asked == [(TASK, ("github.create_pull_request",))]
+
+    run(rig, body)
+
+
+def test_a_duplicate_s_original_counts_for_task_pulls_only_with_the_duplicate_s_tag(rig: Rig) -> None:
+    """#592 for `task_pulls`: a duplicate's original names the task's pull request only when it carries the dedupe
+    tag of the duplicate (local row or stored result event, in the duplicate's workgroup), as in the pipeline."""
+
+    async def body(env: Any) -> None:
+        kit_ = await setup(env)
+        sid = await kit_.session()
+        params = {"head": "feat", "base": "develop", "title": "T"}
+
+        async def request(repo: str) -> str:
+            return await kit_.request(sid, "github.create_pull_request", {**params, "repo": repo})
+
+        tagged, untagged = await request("example-org/a"), await request("example-org/b")
+        same, other, bare = (
+            await request("example-org/a"),
+            await request("example-org/b"),
+            await request("example-org/a"),
+        )
+        remote_same, remote_other = await request("example-org/c"), await request("example-org/d")
+        stored_same = remote_result(kit_, 1, {**succeeded(pull_result(7)), "dedupe_tag": TAG}, task=OTHER_TASK)
+        stored_other = remote_result(kit_, 2, {**succeeded(pull_result(8)), "dedupe_tag": OTHER_TAG}, task=OTHER_TASK)
+        await pull(env)
+        async with env.pool.connection() as conn:
+            # originals of another task (dedupe spans the workgroup): only the duplicates belong to this task
+            for op, number, tag in ((tagged, 5, TAG), (untagged, 6, OTHER_TAG)):
+                await records.update(conn, op, state="succeeded", result=pull_result(number), dedupe_tag=tag)
+                await conn.execute("UPDATE runner.operation SET task_id = %s WHERE id = %s", (OTHER_TASK, op))
+            # a duplicate whose original carries its tag, one whose original carries another, one without a tag
+            await records.update(conn, same, state="duplicate", duplicate_of=tagged, dedupe_tag=TAG)
+            await records.update(conn, other, state="duplicate", duplicate_of=untagged, dedupe_tag=TAG)
+            await records.update(conn, bare, state="duplicate", duplicate_of=tagged)
+            # the same for an original that ran on another device (its stored `operation.result`)
+            await records.update(conn, remote_same, state="duplicate", duplicate_of=stored_same, dedupe_tag=TAG)
+            await records.update(conn, remote_other, state="duplicate", duplicate_of=stored_other, dedupe_tag=TAG)
+        key = env.sync.storage_key
+        found = await results.task_pulls(None, env.pool, TASK, wg_id=WG, storage_key=key)
+        assert found == {("example-org/a", 5), ("example-org/c", 7)}
 
     run(rig, body)
 
