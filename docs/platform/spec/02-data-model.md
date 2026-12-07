@@ -137,6 +137,8 @@ all ended, or its own agent; NULL while it is open and for a task closed before 
 `task_completed_by`: set only while `closed`; every path that leaves `closed` clears it). `pr_link.outcome` text NULL
 (`merged`, `closed`), `pr_link.outcome_at` (GitHub's time of it) and `pr_link.outcome_seen_at` (the hub's time of the
 device's report) record what became of a pull request a task opened (check `pr_link_outcome`: all three or none).
+The hub serves `outcome` and `outcome_at` on every link row and counts a task's links on its row (`pr_links`, and
+`pr_open` = those whose `outcome` is NULL; contracts/changes/PR-LINKS.md); nothing of it is stored twice.
 
 The "no PR" mark (contracts/changes/DRAFT-PR.md, migration `0066_pr_missing`): `session.draft_missing_since` timestamptz
 NULL is the first change of a repository the session's task made without a pull request its guest knew, as the device
