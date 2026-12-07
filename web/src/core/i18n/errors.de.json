@@ -555,9 +555,9 @@
     "action": "Warte oder lass die Plattform automatisch ein Gerät wählen."
   },
   "placement_invalid": {
-    "title": "VM nicht verfügbar",
-    "body": "Diese VM läuft auf dem gewählten Gerät nicht mehr für die Workgroup.",
-    "action": "Wähle eine andere VM oder „Beliebige VM“."
+    "title": "Auswahl nicht verfügbar",
+    "body": "Die gewählte VM läuft auf diesem Gerät nicht mehr für die Workgroup, oder ein Plattformbetreiber hat das Gerät für neue Sessions geschlossen.",
+    "action": "Wähle ein anderes Gerät oder eine andere VM, oder lass die Plattform automatisch ein Gerät wählen."
   },
   "placement_offline": {
     "title": "Gewähltes Gerät ist offline",

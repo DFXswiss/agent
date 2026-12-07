@@ -2,8 +2,12 @@
 
 - `check(connection, wg, device, vm)`: a chosen device must be a candidate of the workgroup (assigned to it directly or
   through the organization, an active member of the org, `device.state = active`): else `403 placement_forbidden`;
-  nobody chooses a device that is not assigned to the workgroup. A chosen VM must be a live VM (`hub.vm`, state not
-  `deleted`) of that workgroup on that device: else `409 placement_invalid`.
+  nobody chooses a device that is not assigned to the workgroup. A device a platform operator closed for new sessions
+  (`device.placement_paused_at`, ADR-075 addendum 11) cannot be chosen: `409 placement_invalid` with the
+  pointer of `device_id`. A chosen VM must be a live VM (`hub.vm`, state not `deleted`) of that workgroup on that
+  device: else `409 placement_invalid` with the pointer of `vm_id`. A choice stored before the device was closed stays
+  (the default and the task's choice): the scheduler counts the closed device as offline, so the task waits as for a
+  chosen device that is offline (`placement_offline`).
 - `for_new_task(connection, wg, requested)`: the choice of `POST /v1/tasks` (checked), else the workgroup default while
   it still holds (a default whose device is no longer a candidate is ignored, one whose VM is gone counts as the device
   alone), else None (automatic).
@@ -43,6 +47,14 @@ def is_candidate(connection: Connection, wg_id: UUID | str, device_id: UUID | st
     return row is not None
 
 
+def is_paused(connection: Connection, device_id: UUID | str) -> bool:
+    """A platform operator closed the device for new sessions (`agent_hub.platform.pause`)."""
+    row = connection.execute(
+        "SELECT 1 FROM hub.device WHERE id = %s AND placement_paused_at IS NOT NULL", (device_id,)
+    ).fetchone()
+    return row is not None
+
+
 def is_live_vm(connection: Connection, wg_id: UUID | str, device_id: UUID | str, vm_id: str) -> bool:
     """`vm_id` is a live VM of the workgroup on the device."""
     row = connection.execute(
@@ -56,6 +68,8 @@ def check(connection: Connection, wg_id: UUID, device_id: UUID, vm_id: str | Non
     """A choice that holds (module docstring); `pointer` names the object in the request."""
     if not is_candidate(connection, wg_id, device_id):
         raise HubError("placement_forbidden", detail={"pointers": [f"{pointer}/device_id"]})
+    if is_paused(connection, device_id):
+        raise HubError("placement_invalid", detail={"pointers": [f"{pointer}/device_id"]})
     if vm_id is not None and not is_live_vm(connection, wg_id, device_id, vm_id):
         raise HubError("placement_invalid", detail={"pointers": [f"{pointer}/vm_id"]})
     return Pin(str(device_id), vm_id)
