@@ -132,6 +132,14 @@ describe('batched writes', () => {
     expect(statuses()).toEqual([[2, 'verified']]);
   });
 
+  it('stamps an entry with the clock when it arrived and keeps that time when it is read again', async () => {
+    vi.mocked(reader.read).mockImplementationOnce(async (entry) => entry);
+    await reader.ingest(ORG, SCOPE, [stored(1)]);
+    clock.advance(60_000);
+    await reader.retry(ORG);
+    expect(store.getState().events[SCOPE]!.entries.get(1)).toMatchObject({ status: 'verified', arrivedAt: 1000 });
+  });
+
   it('uses the system clock by default', async () => {
     vi.useFakeTimers();
     try {
