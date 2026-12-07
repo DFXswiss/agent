@@ -96,12 +96,14 @@ def test_no_exception_of_the_telegram_code_holds_a_canary(
     owner_id = uuid.UUID(bot.user.id)
 
     def stray_row(connection: Connection) -> None:
-        # a further record of the owner whose mirror row would break `owner_id UNIQUE`, not the bot's constraint
+        # a further record of the owner (a copy of the stored row, so every column check holds, as a non-primary
+        # record of a kind that allows several) whose mirror row breaks `owner_id UNIQUE`, not the bot's constraint
         stray = uuid7()
         connection.execute(
             "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-            " created_at, is_primary) VALUES (%s, %s, 'github', 1, 1, '{}', '\\x00', '\\x00', %s, %s, false)",
-            (stray, bot.user.id, bot.hub.clock(), bot.hub.clock()),
+            " created_at, is_primary) SELECT %s, owner_id, 'github', version, epoch, header_text, ct, sig, updated_at,"
+            " created_at, false FROM hub.credential WHERE id = %s",
+            (stray, record_id),
         )
         store.mirror(connection, uuid.UUID(stray), owner_id, BOT_ID + 7)
 
