@@ -1,7 +1,7 @@
 // U-WEB-ui-members (screens), ADR-060: "Add an existing account" on the member screen – an account found by its code
 // or picked from the admin's invitees, role and workgroups, the admission and its refusals – and the user's own account
 // code in the settings, in jsdom against the admission world of tests/core/org/admit-world.ts.
-import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { formatAccountCode } from '../../src/core/crypto/identity';
 import { HubError } from '../../src/core/net/signedFetch';
@@ -207,5 +207,28 @@ describe('own account code', () => {
     expect(await screen.findByTestId('passkeys.account-code')).toBeInTheDocument();
     act(() => setIdentity(w.store, null));
     await waitFor(() => expect(screen.queryByTestId('passkeys.account-code')).toBeNull());
+  });
+
+  it('sets nothing when the code is computed or fails after the section was left', async () => {
+    const { w } = await world();
+    const subtle = globalThis.crypto.subtle;
+    const digest = subtle.digest.bind(subtle);
+    for (const fails of [false, true]) {
+      let release: () => void = () => undefined;
+      // the digest of the account code is held until the section is gone
+      const held = vi.spyOn(subtle, 'digest').mockImplementationOnce(async (algorithm, data) => {
+        await new Promise<void>((resolve) => (release = resolve));
+        if (fails) throw new Error('digest refused');
+        return digest(algorithm, data);
+      });
+      const { router } = mount(w, [{ path: '/s', element: <AccountCode /> }], '/s');
+      expect(held).toHaveBeenCalled();
+      await act(async () => router.navigate('/elsewhere'));
+      expect(screen.getByTestId('elsewhere')).toBeInTheDocument();
+      await act(async () => release());
+      expect(screen.queryByTestId('passkeys.account-code')).toBeNull();
+      held.mockRestore();
+      cleanup();
+    }
   });
 });
