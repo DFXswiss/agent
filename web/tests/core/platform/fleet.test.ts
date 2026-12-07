@@ -1,17 +1,13 @@
 // U-WEB-core-platform-fleet: the platform overview of devices and VMs (06-web.md section 7.6) – the admin right from the
-// verified platform log, the parsing of `GET /v1/platform/fleet`, the groups of a device's VMs, the network rate across
-// reads, the names an admin decrypts itself and the shares only between values that fit together.
+// verified platform log, the parsing of `GET /v1/platform/fleet` with the hub's groups, counts, CPU shares and summary,
+// and the names an admin decrypts itself.
 import { describe, expect, it } from 'vitest';
+import figures from '../../../../contracts/fixtures/api/platform-fleet.response/valid/figures.json';
 import { VerifiedPlatformLog } from '../../../src/core/log/platform';
 import { pairKey } from '../../../src/core/log/state';
 import { netRates } from '../../../src/core/monitoring/overview';
 import { HubError } from '../../../src/core/net/signedFetch';
 import {
-  carryFleet,
-  cpuShare,
-  type FleetDevice,
-  groupCounts,
-  groupOf,
   groupsOf,
   isPlatformAdmin,
   type KnownNames,
@@ -25,7 +21,7 @@ import { selectKnownNames } from '../../../src/core/platform/fleet-names';
 import { putEvents } from '../../../src/core/store/slices/events';
 import { orgWorld } from '../org/world';
 import { names as putNames } from '../../ui/org-world';
-import { DEVICE, deviceJson, ORG, sample, vmJson } from './fleet-fixtures';
+import { DEVICE, deviceJson, FLEET_SUMMARY, NO_GROUPS, ORG, vmJson } from './fleet-fixtures';
 
 const OTHER_DEVICE = '01930014-0000-7000-8000-000000000015';
 const PRIVATE = '01930001-0000-7000-8000-000000000002';
@@ -34,15 +30,25 @@ const OWNER = '01930003-0000-7000-8000-000000000001';
 const STRANGER = '01930003-0000-7000-8000-000000000002';
 
 const body = (): Record<string, unknown> => ({
-  devices: [deviceJson(), deviceJson({ device_id: OTHER_DEVICE, kind: 'org', owner_org: ORG, latest: null })],
+  devices: [
+    deviceJson({ group_counts: { agent: 1, pool: 1, work: 1, ci: 1, stopped: 2, broken: 1 } }),
+    deviceJson({
+      device_id: OTHER_DEVICE,
+      kind: 'org',
+      owner_org: ORG,
+      latest: null,
+      cpu_share: null,
+      group_counts: { ...NO_GROUPS, agent: 1 },
+    }),
+  ],
   vms: [
     vmJson('vm-00000001'),
-    vmJson('vm-00000002', { kind: 'pool', org_id: null, wg_id: null, sessions: 0, state: 'pool' }),
-    vmJson('wvm-00000003', { kind: 'work', sessions: null, session_id: OWNER }),
-    vmJson('wvm-00000004', { kind: 'work', state: 'stopped', sessions: null, session_id: OWNER }),
-    vmJson('vm-00000005', { state: 'stopped', broken: true }),
-    vmJson('vm-00000006', { state: 'stopping' }),
-    vmJson('vm-00000007', { kind: 'ci' }),
+    vmJson('vm-00000002', { kind: 'pool', org_id: null, wg_id: null, sessions: 0, state: 'pool', group: 'pool' }),
+    vmJson('wvm-00000003', { kind: 'work', sessions: null, session_id: OWNER, group: 'work' }),
+    vmJson('wvm-00000004', { kind: 'work', state: 'stopped', sessions: null, session_id: OWNER, group: 'stopped' }),
+    vmJson('vm-00000005', { state: 'stopped', broken: true, group: 'broken' }),
+    vmJson('vm-00000006', { state: 'stopping', group: 'stopped' }),
+    vmJson('vm-00000007', { kind: 'ci', group: 'ci' }),
     vmJson('vm-00000008', { device_id: OTHER_DEVICE }),
   ],
   orgs: [
@@ -51,6 +57,7 @@ const body = (): Record<string, unknown> => ({
     { org_id: TEAM, private: false, owner_id: null },
     { org_id: '01930001-0000-7000-8000-000000000009', private: true, owner_id: null },
   ],
+  summary: FLEET_SUMMARY,
 });
 
 describe('the platform admin right', () => {
@@ -88,6 +95,11 @@ describe('parseFleet', () => {
       deviceJson({ capacity: {} }),
       deviceJson({ capacity_low: null }),
       deviceJson({ latest: { ts: 'x' } }),
+      deviceJson({ memory_use: null }),
+      deviceJson({ cpu_share: 1.5 }),
+      deviceJson({ cpu_share: undefined }),
+      deviceJson({ group_counts: { ...NO_GROUPS, ci: -1 } }),
+      deviceJson({ group_counts: null }),
     );
     (raw.vms as unknown[]).push(
       7,
@@ -105,16 +117,19 @@ describe('parseFleet', () => {
       vmJson('vm-x', { size: { cpus: 1, memory_bytes: -1, disk_bytes: 1 } }),
       vmJson('vm-x', { size: { cpus: 1, memory_bytes: 1, disk_bytes: 1.5 } }),
       vmJson('vm-x', { latest: { ts: 'x' } }),
+      vmJson('vm-x', { group: 'other' }),
+      vmJson('vm-x', { group: undefined }),
     );
     (raw.orgs as unknown[]).push(null, { org_id: 1, private: true, owner_id: null }, { org_id: ORG, private: 'x' });
     (raw.orgs as unknown[]).push({ org_id: ORG, private: true, owner_id: 1 });
     const fleet = parseFleet(raw);
     expect(fleet.devices.map((item) => item.device_id)).toEqual([DEVICE, OTHER_DEVICE]);
-    expect(fleet.devices[0]).toMatchObject({ name_hint: 'Mac Studio M5 Ultra', previous: null, stale: false });
-    expect(fleet.devices[1]!.stale).toBe(true); // no sample
+    expect(fleet.devices[0]).toMatchObject({ name_hint: 'Mac Studio M5 Ultra', cpu_share: 1.5 / 24, stale: false });
+    expect(fleet.devices[1]).toMatchObject({ stale: true, cpu_share: null }); // no sample
     expect(fleet.vms).toHaveLength(8);
-    expect(fleet.vms[0]).toMatchObject({ kind: 'agent', previous: null, size: { cpus: 4 } });
+    expect(fleet.vms[0]).toMatchObject({ kind: 'agent', group: 'agent', size: { cpus: 4 } });
     expect(fleet.orgs).toHaveLength(4);
+    expect(fleet.summary).toEqual(FLEET_SUMMARY);
     expect(fleet.devices_truncated).toBeUndefined();
     const cut = parseFleet({ ...body(), devices_truncated: true, vms_truncated: true, orgs_truncated: true });
     expect([cut.devices_truncated, cut.vms_truncated, cut.orgs_truncated]).toEqual([true, true, true]);
@@ -125,10 +140,44 @@ describe('parseFleet', () => {
     expect(parseFleet({ ...body(), vms: [vmJson('vm-1', { latest: null })] }).vms[0]!.stale).toBe(true);
   });
 
-  it('refuses a malformed body', () => {
-    for (const bad of [null, [], { devices: [], vms: [] }, { devices: {}, vms: [], orgs: [] }]) {
-      expect(() => parseFleet(bad)).toThrow(HubError);
+  it('refuses a malformed body, also one without the hub’s summary', () => {
+    const lists = { devices: [], vms: [], orgs: [] };
+    for (const bad of [
+      null,
+      [],
+      { devices: [], vms: [], summary: FLEET_SUMMARY },
+      { devices: {}, vms: [], orgs: [], summary: FLEET_SUMMARY },
+      lists,
+      { ...lists, summary: { ...FLEET_SUMMARY, devices: -1 } },
+      { ...lists, summary: { ...FLEET_SUMMARY, online: '1' } },
+      { ...lists, summary: { ...FLEET_SUMMARY, vms: 1.5 } },
+      { ...lists, summary: { ...FLEET_SUMMARY, memory_alarms: null } },
+    ]) {
+      expect(() => parseFleet(bad), JSON.stringify(bad)).toThrow(HubError);
     }
+  });
+
+  it('takes the hub’s figures of the shared fixture as they came', () => {
+    // contracts/fixtures/api/platform-fleet.response/valid/figures.json: the hub tests produce it, the agent tool
+    // prints it
+    const fleet = parseFleet(figures);
+    expect(fleet.summary).toEqual({ devices: 3, online: 2, vms: 7, memory_alarms: 1 });
+    expect(fleet.vms.map((item) => item.group)).toEqual(['agent', 'pool', 'stopped', 'broken', 'work']);
+    const device = fleet.devices[0]!;
+    expect(device).toMatchObject({ cpu_share: 0.25, capacity_reasons: ['cpu'] });
+    expect(netRates(device)).toEqual({ rx: 1000, tx: 2000 });
+    expect(device.latest).toMatchObject({ mem_share: 0.25, disk_share: 0.25, guest_mem_available_share: null });
+    const vm = fleet.vms[0]!;
+    expect(vm.memory_share).toBe(0.5);
+    expect(vm.latest).toMatchObject({ mem_share: 0.5, disk_share: 0.25, guest_mem_available_share: 0.125 });
+    expect(groupsOf(fleet, device).map((entry) => [entry.group, entry.count, entry.vms.length])).toEqual([
+      ['agent', 1, 1],
+      ['pool', 1, 1],
+      ['work', 1, 1],
+      ['ci', 0, 0],
+      ['stopped', 1, 1],
+      ['broken', 1, 1],
+    ]);
   });
 
   it('is read with GET /v1/platform/fleet', async () => {
@@ -145,41 +194,19 @@ describe('parseFleet', () => {
 });
 
 describe('groups', () => {
-  it('sorts the VMs of a device into agent, pool, work, CI, stopped and set aside', () => {
+  it('shows the VMs of a device in the groups the hub gave them, with the hub’s counts', () => {
     const fleet = parseFleet(body());
-    const groups = groupsOf(fleet, DEVICE);
-    expect(groups.map((entry) => [entry.group, entry.vms.map((item) => item.vm_id)])).toEqual([
-      ['agent', ['vm-00000001']],
-      ['pool', ['vm-00000002']],
-      ['work', ['wvm-00000003']],
-      ['ci', ['vm-00000007']],
-      ['stopped', ['wvm-00000004', 'vm-00000006']],
-      ['broken', ['vm-00000005']],
+    const groups = groupsOf(fleet, fleet.devices[0]!);
+    expect(groups.map((entry) => [entry.group, entry.count, entry.vms.map((item) => item.vm_id)])).toEqual([
+      ['agent', 1, ['vm-00000001']],
+      ['pool', 1, ['vm-00000002']],
+      ['work', 1, ['wvm-00000003']],
+      ['ci', 1, ['vm-00000007']],
+      ['stopped', 2, ['wvm-00000004', 'vm-00000006']],
+      ['broken', 1, ['vm-00000005']],
     ]);
-    expect(groupCounts(fleet, OTHER_DEVICE)).toEqual({ agent: 1, pool: 0, work: 0, ci: 0, stopped: 0, broken: 0 });
-    expect(groupOf({ ...fleet.vms[0]!, state: 'deleting' })).toBe('stopped');
-  });
-});
-
-describe('carryFleet', () => {
-  it('keeps the sample before the newest one for the network rate', () => {
-    const first = parseFleet(body());
-    expect(carryFleet(null, first)).toBe(first);
-    const later = sample('2026-12-01T10:00:15.000Z', { net_rx_bytes: 16_000, net_tx_bytes: 2000 });
-    const raw = body();
-    (raw.devices as Record<string, unknown>[])[0]!.latest = later;
-    (raw.vms as Record<string, unknown>[])[0]!.latest = later;
-    const second = carryFleet(first, parseFleet(raw));
-    expect(netRates(second.devices[0]!)).toEqual({ rx: 1000, tx: 0 });
-    expect(netRates(second.vms[0]!)).toEqual({ rx: 1000, tx: 0 });
-    // the same sample again keeps the earlier one; an older or missing one starts over
-    const third = carryFleet(second, parseFleet(raw));
-    expect(third.devices[0]!.previous).toEqual(first.devices[0]!.latest);
-    const older = carryFleet(second, first);
-    expect(older.devices[0]!.previous).toBeNull();
-    expect(older.devices[1]!.previous).toBeNull(); // no sample
-    const unknown = carryFleet(first, { ...first, devices: [{ ...first.devices[0]!, device_id: 'new' }] });
-    expect(unknown.devices[0]!.previous).toBeNull();
+    expect(groupsOf(fleet, fleet.devices[1]!).map((entry) => entry.count)).toEqual([1, 0, 0, 0, 0, 0]);
+    expect(fleet.devices[0]!.device_id).toBe(DEVICE);
   });
 });
 
@@ -248,25 +275,5 @@ describe('names', () => {
     expect(named.workgroups.get(w.org)).toBe('Research');
     expect(named.orgs.get(w.org)).toBe('DFX');
     expect(selectKnownNames([])(w.store.getState())).toBe(NO_NAMES);
-  });
-});
-
-describe('shares', () => {
-  const fleet = parseFleet(body());
-  const device = fleet.devices[0]!;
-
-  it('gives the CPU share of the device CPUs only when both are known and fit together', () => {
-    expect(cpuShare(device)).toBe(1.5 / 24);
-    const { cpus: _cpus, ...without } = device.capacity;
-    const withCpus = (cpus: number | undefined, ratio: number | null): FleetDevice => ({
-      ...device,
-      capacity: cpus === undefined ? without : { ...without, cpus },
-      latest: device.latest === null ? null : { ...device.latest, cpu_ratio: ratio },
-    });
-    expect(cpuShare(withCpus(undefined, 1))).toBeNull();
-    expect(cpuShare(withCpus(0, 1))).toBeNull();
-    expect(cpuShare(withCpus(4, null))).toBeNull();
-    expect(cpuShare(withCpus(4, 5))).toBeNull();
-    expect(cpuShare(fleet.devices[1]!)).toBeNull();
   });
 });

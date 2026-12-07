@@ -288,12 +288,7 @@ describe('the preview as long as the range of the chart', () => {
   });
 
   it('reads one step more than the range and drops it again without a preview', () => {
-    expect(leadRange({ id: '5h', seconds: 18_000, step: 300, rollup: true })).toEqual({
-      id: '5h',
-      seconds: 18_300,
-      step: 300,
-      rollup: true,
-    });
+    expect(leadRange({ id: '5h', seconds: 18_000, step: 300 })).toEqual({ id: '5h', seconds: 18_300, step: 300 });
     const chart = { x: [1, 2, 3], series: [{ metric: WORK, values: [null, 20, 30] }] };
     expect(withoutLead(chart)).toEqual({ x: [2, 3], series: [{ metric: WORK, values: [20, 30] }] });
   });

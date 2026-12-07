@@ -1,0 +1,5 @@
+{
+  "entity_kind": "vm",
+  "entity_id": "vm-0a1b2c3d",
+  "metric": "cpu_ratio"
+}

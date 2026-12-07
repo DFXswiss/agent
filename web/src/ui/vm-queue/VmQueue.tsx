@@ -2,11 +2,10 @@
 // per kind that has waiting starts - kind, number waiting, enqueued from - to, longest wait - and per row its entries on
 // a click (task, requested size, reason, waiting since). Without a report the queue reads "not available", never empty;
 // an empty report reads "nobody waiting". The measurement time and its age are shown; ages count on the shared second
-// clock of the monitoring.
+// clock of the monitoring, and the report is greyed once that clock is past the hub's `stale_at`.
 import '../../core/i18n/lazy/vmqueue';
 import { useState } from 'react';
 import { formatClock, localTimeZone } from '../../core/i18n';
-import { STALE_MS } from '../../core/monitoring/overview';
 import { type DeviceQueue, type QueueEntry, type QueueGroup, queueGroups } from '../../core/platform/vm-queue';
 import { useI18n } from '../i18n';
 import { useSecond } from '../screens/monitoring/clock';
@@ -59,7 +58,7 @@ function Report(props: {
       <p className="flex flex-wrap items-center gap-2 text-sm" data-testid={`${props.testId}-measured`}>
         <span>{t('vmqueue.measured', { time: clock(measured) })}</span>
         <FreshnessNote
-          freshness={{ stale: props.queue.stale || ageMs > STALE_MS, ageMs }}
+          freshness={{ stale: props.queue.stale || props.now > Date.parse(props.queue.stale_at), ageMs }}
           testId={`${props.testId}-age`}
         />
       </p>

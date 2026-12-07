@@ -87,8 +87,9 @@ describe('VmQueue', () => {
     expect(screen.getByTestId('queue-empty').textContent).toBe('nobody waiting');
   });
 
-  it('greys a stale report with its age, counted every second', () => {
-    show({ queue: parseQueue(queueFixture({ ts: '2026-12-02T11:59:00.000Z' })) }); // 60 s old: still fresh
+  it("greys a report once the clock is past the hub's stale_at, its age counted every second", () => {
+    // 60 s old, the hub's stale_at is now: still fresh
+    show({ queue: parseQueue(queueFixture({ ts: '2026-12-02T11:59:00.000Z', stale_at: '2026-12-02T12:00:00.000Z' })) });
     expect(screen.getByTestId('queue-age').dataset.stale).toBe('false');
     act(() => {
       vi.advanceTimersByTime(2000);
