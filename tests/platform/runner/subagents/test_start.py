@@ -218,6 +218,11 @@ def test_a_resumed_child_keeps_its_requested_model(rig: Rig) -> None:
         listed = wire(replace(main, model_id_pref=main_row.model_id, model_required=True))
         senv.desired = {"sessions": [listed]}
         assert await gateways.required_week(senv, main_row) == main_row.model_id
+        # the task's model changed while the session still finishes its turn on its former model: that model is no
+        # required one, so its family's week does not count (ADR-641 sections 3 and 6)
+        other = "claude-fable-5-2" if main_row.model_id != "claude-fable-5-2" else "claude-opus-5-5"
+        senv.desired = {"sessions": [wire(replace(main, model_id_pref=other, model_required=True))]}
+        assert await gateways.required_week(senv, main_row) is None
 
     run(rig, body)
 

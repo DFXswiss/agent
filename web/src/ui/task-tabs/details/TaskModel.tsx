@@ -1,12 +1,12 @@
 // The model of a task on the tab "Details" (ADR-641 sections 1, 3 and 7; 06-web.md section 5.2b): the model chosen for
-// the task ("Default (settings)" when none is chosen) with its reason when no access offers it now, and the model the
-// task's main session runs on (`session_row.model_id`; "No main session yet" before one exists). Labels come from the
-// hub's list of the organization (`GET /v1/orgs/{org}/models`); a model the list does not name shows Claude Code's name
-// of its ID. Only the task's owner (`task_row.owner_id`), while a writer of the workgroup and the task is open, may
+// the task ("Default (settings)" when none is chosen) with its reason when no access offers it now. The model the
+// task's main session runs on is shown once, in the head of its conversation (`claude-items`, rule E-61 of ADR-642),
+// not here. Labels come from the hub's list of the organization (`GET /v1/orgs/{org}/models`); a model the list does
+// not name shows Claude Code's name of its ID. Only the task's owner (`task_row.owner_id`), while a writer of the workgroup and the task is open, may
 // "Change" it with the picker of the form "New task" (`ModelChoice`), saved with `PUT /v1/tasks/{task}/model`
 // ("Default (settings)" clears it): the list describes the caller's own accesses and default, and the task runs on its
 // owner's accesses (the hub answers anyone else `403 forbidden`). For the same reason only the owner sees why the
-// chosen model is not offered now; everyone else sees both models read-only. The form says that a change applies from
+// chosen model is not offered now; everyone else sees the model read-only. The form says that a change applies from
 // the agent's next turn. A list that cannot be read is said with "Reload"; a refused change in the words of the error
 // catalog.
 import { useId, useState } from 'react';
@@ -32,11 +32,6 @@ export function TaskModel({ row, writer }: { readonly row: TaskRow; readonly wri
   const list = models.status === 'ready' ? models.list : null;
   const text = useModelText();
   const chosen = typeof row.model_id === 'string' ? row.model_id : null;
-  const running = useStore(
-    (state) =>
-      row.main_session_id === null ? null : (state.tasks.sessions[row.main_session_id]?.row.model_id ?? null),
-    app.store,
-  );
   // the list describes the caller's own accesses and the task runs on its owner's: only the owner changes the model
   // and sees why a model is not offered now (module comment)
   const owner = useStore((state) => state.me.userId, app.store) === row.owner_id;
@@ -68,7 +63,7 @@ export function TaskModel({ row, writer }: { readonly row: TaskRow; readonly wri
       <h2 id={heading} className="font-semibold">
         {t('model.task.heading')}
       </h2>
-      <dl className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-2">
+      <dl className="grid grid-cols-1 gap-2 text-sm">
         <div className="flex min-w-0 flex-col">
           <dt className="text-xs text-gray-600">{t('model.task.chosen')}</dt>
           <dd className="break-words" data-testid="task.model.chosen" data-model={chosen ?? ''}>
@@ -78,12 +73,6 @@ export function TaskModel({ row, writer }: { readonly row: TaskRow; readonly wri
                 {` – ${why}`}
               </span>
             )}
-          </dd>
-        </div>
-        <div className="flex min-w-0 flex-col">
-          <dt className="text-xs text-gray-600">{t('model.task.running')}</dt>
-          <dd className="break-words" data-testid="task.model.running" data-model={running ?? ''}>
-            {running === null ? t('model.task.running.none') : name(running)}
           </dd>
         </div>
       </dl>

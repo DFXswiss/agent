@@ -89,8 +89,6 @@
   "task.wait.open": "Das Kontingent für dieses Modell ist erschöpft: Der Task wartet, bis es wieder frei ist.",
   "task.heading": "Modell",
   "task.chosen": "Modell des Tasks",
-  "task.running": "Die Hauptsitzung läuft auf",
-  "task.running.none": "Noch keine Hauptsitzung",
   "task.change": "Ändern",
   "task.save": "Speichern",
   "task.cancel": "Abbrechen",

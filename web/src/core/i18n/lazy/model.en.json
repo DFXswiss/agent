@@ -89,8 +89,6 @@
   "task.wait.open": "The quota for this model is used up: the task waits until it is free again.",
   "task.heading": "Model",
   "task.chosen": "Model of the task",
-  "task.running": "The main session runs on",
-  "task.running.none": "No main session yet",
   "task.change": "Change",
   "task.save": "Save",
   "task.cancel": "Cancel",

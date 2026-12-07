@@ -1,4 +1,4 @@
-"""The checks of a task's model (KONZEPT E-61, ADR-641 sections 1 and 2), apart from `agent_hub.models.choice` so that
+"""The checks of a task's model (KONZEPT E-62, ADR-641 sections 1 and 2), apart from `agent_hub.models.choice` so that
 the task service can use them without importing the writes that need the task service.
 
 - `check(catalog, model_id)`: a chosen model must be one the catalog allows for some access kind (the union of

@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-12-04)
 
-- [KONZEPT](../KONZEPT.md): [E-61](../KONZEPT.md#e-61), [E-56](../KONZEPT.md#e-56), [E-50](../KONZEPT.md#e-50), [E-30](../KONZEPT.md#e-30)
+- [KONZEPT](../KONZEPT.md): [E-62](../KONZEPT.md#e-62), [E-56](../KONZEPT.md#e-56), [E-50](../KONZEPT.md#e-50), [E-30](../KONZEPT.md#e-30)
 - Deviates from DESIGN.md: no
 - Summary: a task carries the model a person chose for it (`task.model_id`, null = the person's default
   `settings.model_id`). It is chosen when the task is created (web form, `task create`, `task start`, `window new
@@ -11,7 +11,7 @@ Status: Accepted (2026-12-04)
   `GET /v1/orgs/{org}/models`, built from the model catalog and the caller's accesses with their quota states: per model
   and access whether it is offered now and why not. Quota and billing follow the model.
 
-Decision for [E-61](../KONZEPT.md#e-61). (Numbered after its pull request, `adr/README.md`.)
+Decision for [E-62](../KONZEPT.md#e-62). (Numbered after its pull request, `adr/README.md`.)
 
 ## Context
 - A person's model is a setting of the person (`PUT /v1/me/settings {model_access, model_id}`, `user_settings`), sent to

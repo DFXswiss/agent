@@ -282,21 +282,21 @@ describe('the model on the tab Details', () => {
   }
 
   const chosen = () => screen.getByTestId('task.model.chosen');
-  const running = () => screen.getByTestId('task.model.running');
 
-  it("shows the task's model and the model of its main session with the hub's labels", async () => {
+  it("shows the task's model with the hub's label, and the session's model only in the head of the conversation", async () => {
     await details({ task: { model_id: 'claude-opus-5-5' }, session: { model_id: 'claude-fable-5-2' } });
     const section = screen.getByTestId('task.model');
     expect(section).toHaveAccessibleName('Model');
     await waitFor(() => expect(chosen()).toHaveTextContent('Opus 5.5'));
     expect(chosen()).toHaveAttribute('data-model', 'claude-opus-5-5');
     expect(screen.queryByTestId('task.model.chosen.reason')).toBeNull();
-    expect(running()).toHaveTextContent('Fable 5.2');
+    // the model the main session runs on has its one place in the head of the conversation (rule E-61, ADR-642)
+    expect(screen.queryByTestId('task.model.running')).toBeNull();
     expect(
       within(section)
         .getAllByRole('term')
         .map((node) => node.textContent),
-    ).toEqual(['Model of the task', 'The main session runs on']);
+    ).toEqual(['Model of the task']);
     // shown once on the page
     expect(screen.getAllByTestId('task.model')).toHaveLength(1);
   });
@@ -306,31 +306,20 @@ describe('the model on the tab Details', () => {
     await waitFor(() =>
       expect(screen.getByTestId('task.model.chosen.reason')).toHaveTextContent(`quota used up until ${clock(UNTIL)}`),
     );
-    // Claude Code's name of an ID the list does not name
-    expect(running()).toHaveTextContent('Opus 4.8');
     cleanup();
     await details({
       task: { model_id: 'gpt-x' },
       session: null,
       models: () => Promise.reject(new HubError('unavailable', 503)),
     });
+    // Claude Code's name of an ID the list does not name
     expect(chosen()).toHaveTextContent('gpt-x');
-    expect(running()).toHaveTextContent('No main session yet');
   });
 
-  it('says "Default (settings)" and no session model for a task without them', async () => {
+  it('says "Default (settings)" for a task without a model of its own', async () => {
     await details({ task: { main_session_id: null } });
     expect(chosen()).toHaveTextContent('Default (settings)');
     expect(chosen()).toHaveAttribute('data-model', '');
-    expect(running()).toHaveTextContent('No main session yet');
-    expect(running()).toHaveAttribute('data-model', '');
-    cleanup();
-    // a session that names no model yet, and one the store does not hold
-    await details({ session: { model_id: null } });
-    expect(running()).toHaveTextContent('No main session yet');
-    cleanup();
-    await details({ task: { main_session_id: '0190f000-0000-7000-8000-0000000000a9' } });
-    expect(running()).toHaveTextContent('No main session yet');
   });
 
   it('lets a writer change and clear the model from the next turn', async () => {
@@ -410,7 +399,7 @@ describe('the model on the tab Details', () => {
     expect(await screen.findByTestId('task.model.select')).toBeInTheDocument();
   });
 
-  it("shows a writer who is not the task's owner both models read-only, without the owner's reasons", async () => {
+  it("shows a writer who is not the task's owner the model read-only, without the owner's reasons", async () => {
     const t = await details({
       task: { owner_id: '0190f000-0000-7000-8000-0000000000c9', model_id: 'claude-fable-5-2' },
       session: { model_id: 'claude-opus-5-5' },
@@ -418,7 +407,6 @@ describe('the model on the tab Details', () => {
     // a writer of the workgroup, still: the list is read and names the models
     expect(screen.getByTestId('task.details')).toHaveAttribute('data-writer', 'true');
     await waitFor(() => expect(chosen()).toHaveTextContent('Fable 5.2'));
-    expect(running()).toHaveTextContent('Opus 5.5');
     // the list describes the viewer's accesses, not the owner's: no reason, no picker
     expect(screen.queryByTestId('task.model.chosen.reason')).toBeNull();
     expect(screen.queryByTestId('task.model.change')).toBeNull();
@@ -441,7 +429,6 @@ describe('the model on the tab Details', () => {
     await details({ locale: 'de', task: { model_id: 'claude-sonnet-4-6' }, session: { model_id: null } });
     expect(screen.getByTestId('task.model')).toHaveAccessibleName('Modell');
     await waitFor(() => expect(chosen()).toHaveTextContent('Sonnet 4.6 – Kontingent erschöpft'));
-    expect(running()).toHaveTextContent('Noch keine Hauptsitzung');
     fireEvent.click(screen.getByTestId('task.model.change'));
     expect(await screen.findByTestId('task.model.next-turn')).toHaveTextContent(
       'Eine Änderung gilt ab der nächsten Runde des Agenten',
