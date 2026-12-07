@@ -1,4 +1,4 @@
-"""Rows of the Telegram bridge (`store/migrations/0072_telegram.sql`): IDs, offsets, states and counters only.
+"""Rows of the Telegram bridge (`store/migrations/0074_telegram.sql`): IDs, offsets, states and counters only.
 
 Every function takes the caller's connection; none keeps a token or a text.
 """

@@ -3312,7 +3312,7 @@ closed list of kinds (`unreachable`, `bad_request` 400, `unauthorized` 401, `for
 URL or the token (the `httpx` loggers are held at WARNING). Hermetic tests use a double of the Bot API with every
 answer form.
 
-**Bridge** (`agent_runner.telegram`, runner migration `0072_telegram`, tables `runner.telegram_poll`,
+**Bridge** (`agent_runner.telegram`, runner migration `0074_telegram`, tables `runner.telegram_poll`,
 `runner.telegram_update`, `runner.telegram_out` and `runner.telegram_notice`, 02-data-model.md §4), aligned by the
 reconcile step 9 (§2.2) and every 5 s by the daemon task `telegram`; per owner two asyncio tasks, the poller and the
 mirror; no blocking call runs on the runner's event loop and no network wait inside a transaction:
