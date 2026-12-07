@@ -234,10 +234,18 @@ describe('OrchestratorScreen', () => {
     fireEvent.click(await screen.findByTestId('hosted.new'));
     expect(screen.getByTestId('hosted.progress')).toHaveAttribute('data-step', 'create');
     await act(async () => sending.reject(new HubError('unavailable', 0)));
-    mocks.startHosted.mockImplementationOnce(() => new Promise(() => undefined));
+    // the retry cannot read the hub's list and fails before any step: the next one still asks the hub
+    mocks.startHosted.mockRejectedValueOnce(new HubError('unavailable', 0));
     fireEvent.click(await screen.findByTestId('hosted.retry'));
     expect(mocks.startHosted.mock.calls.at(-1)![1]).toBe(NEW);
     expect(mocks.startHosted.mock.calls.at(-1)![3]).toBe(true);
+    await waitFor(() => expect(mocks.startHosted).toHaveBeenCalledTimes(2));
+    mocks.startHosted.mockImplementationOnce(() => new Promise(() => undefined));
+    fireEvent.click(await screen.findByTestId('hosted.retry'));
+    expect(mocks.startHosted).toHaveBeenCalledTimes(3);
+    expect(mocks.startHosted.mock.calls.at(-1)![1]).toBe(NEW);
+    expect(mocks.startHosted.mock.calls.at(-1)![3]).toBe(true);
+    expect(screen.getByTestId('hosted.progress')).toHaveAttribute('data-step', 'create');
   });
 
   it('reports nothing of a start that ends after the page was left', async () => {

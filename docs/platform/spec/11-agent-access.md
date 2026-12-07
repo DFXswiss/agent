@@ -658,8 +658,10 @@ computes it (ADR-320 §1a: "Orchestrator wird gestartet …" only while it start
    `until` of a quota pause, `resumable`, `prompt_waiting`; `agent_hub.agents.hosted.status`); a longer list adds `truncated: true` and the page says that
    only the newest 100 are shown. `number` is the smallest number no other open hosted orchestrator of the user held
    at its creation; the page names the entry by it ("Orchestrator", "Orchestrator 2", ...) and shows the sealed title
-   below it where it differs. `orchestrator` is the first entry or null (for a web client before ADR-432 §7). The page shows per entry the task's title, its state, the session's device and the agent's last
-   use, with **Open** and **Close**, and the button **New orchestrator**.
+   below it where it differs. `orchestrator` is the first entry or null (for a web client before ADR-432 §7). The page
+   shows per entry the task's title, its state, the session's device and when it was created, with **Open** and
+   **Close**, and the button **New orchestrator**; the last use of each one's agent stands only in the settings list
+   "Connected agents" (§5.3, ADR-642).
 2. **New orchestrator**: `POST /v1/tasks` in the default workgroup of the user's private organization (the verified
    log, `privateOf`) with a fixed first prompt and `orchestrator: true`. The hub stores one more row of
    `hub.hosted_orchestrator_task` (one per task, with its number; `hub.hosted_orchestrator` names the newest one for the

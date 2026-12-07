@@ -124,8 +124,9 @@ opening exactly one; the hosted orchestrators are kept by task, not by user. Bui
   the previous code wrote is listed with the number it will get and is taken over at the user's next creation. While
   both releases run, the previous code knows only the newest one of a user (profile lock, pairing without the extra
   gesture and the pause rule apply on its instances to that one); a later migration may drop the old table once no
-  hub of the previous release runs, and copies the rows that were not taken over yet first. `POST /v1/tasks` with `orchestrator: true` keeps its checks (the user's private
-  organization, never captured, an analysis or local; the creations of one user are serialised by the user's lock) but
+  hub of the previous release runs, and copies the rows that were not taken over yet first. `POST /v1/tasks` with
+  `orchestrator: true` keeps its checks (the user's private organization, never captured, an analysis or local; the
+  creations of one user are serialised by the user's lock) but
   no longer refuses a second one: `409 id_conflict` for an open one goes, every creation adds a row. The profile lock,
   the pairing without the extra gesture and the pause rule work per task as before.
 - **`GET /v1/me/orchestrator`** keeps its route and read audit and adds `orchestrators`: every hosted orchestrator of

@@ -202,7 +202,9 @@ export function OrchestratorScreen() {
       // a start runs until it ends or the page is left ("Back to the list" is offered once it ended or is held);
       // `unsure`: the creation of `target` failed, so the start first asks the hub whether it stored the task
       const current = () => live.current;
-      setStart({ target, step: target === null ? 'create' : 'find', status: null, held: null, failed: null });
+      // an unsure start stays at `create` until the hub was asked, so a retry that fails before that asks again
+      const step = target === null || unsure ? 'create' : 'find';
+      setStart({ target, step, status: null, held: null, failed: null });
       const env = {
         tasks: app.tasks,
         confirm: { ...app.tasks, prefs: app.prefs },
