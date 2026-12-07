@@ -88,9 +88,21 @@ def getservbyname(name: str, proto: str) -> int:
     return SERVICES[name]
 
 
-def guarded(info: str = PF_INFO, rules: str = PF_RULES) -> dict[str, str]:
-    """The `outputs` of `Runs` for pf: its state and the rules of the screen anchor."""
-    return {"/sbin/pfctl -s info": info, "/sbin/pfctl -a com.apple/agent-mac.screen -s rules": rules}
+MAIN_RULES = 'scrub-anchor "com.apple/*" all fragment reassemble\nanchor "com.apple/*" all\n'  # macOS /etc/pf.conf
+CHILDREN = "  com.apple/000.agent-mac.screen\n  com.apple/250.ApplicationFirewall\n"
+
+
+def guarded(
+    info: str = PF_INFO, rules: str = PF_RULES, main: str = MAIN_RULES, children: str = CHILDREN
+) -> dict[str, str]:
+    """The `outputs` of `Runs` for pf: its state, the rules of the screen anchor, the main ruleset and the children of
+    `com.apple`."""
+    return {
+        "/sbin/pfctl -s info": info,
+        "/sbin/pfctl -a com.apple/000.agent-mac.screen -s rules": rules,
+        "/sbin/pfctl -s rules": main,
+        "/sbin/pfctl -a com.apple -s Anchors": children,
+    }
 
 
 def listening(*addresses: str, state: str = "LISTEN", proto: str = "tcp4") -> str:
@@ -196,6 +208,14 @@ def test_the_probe_reports_a_screen_sharing_listener_off_the_loopback(
         (guarded(rules=PF_RULES.replace("= net-assistant", "= 3284")), False),  # a port missing
         (guarded(rules=PF_RULES.replace("= net-assistant", "= unknown-name")), False),  # a name of no port
         (guarded(rules=PF_RULES.replace("on ! lo0", "on en0")), False),  # not every interface
+        # pf does not apply the anchor: no hook in the main ruleset, a `pass quick` before it, another anchor first,
+        # or an anchor of Apple evaluated before it.
+        (guarded(main='scrub-anchor "com.apple/*" all fragment reassemble\n'), False),
+        (guarded(main="pass in quick all\n" + MAIN_RULES), False),
+        (guarded(main='anchor "other" all\n' + MAIN_RULES), False),
+        (guarded(main=MAIN_RULES + "pass in quick all\n"), True),  # a `pass quick` after the hook
+        (guarded(children="  com.apple/000.agent-mac\n  com.apple/000.agent-mac.screen\n"), False),
+        (guarded(children=""), False),
     ],
 )
 def test_the_probe_counts_a_listener_on_every_address_as_local_only_behind_the_anchor(
@@ -279,7 +299,7 @@ def test_the_screen_starts_for_the_allocations_account_with_the_one_time_passwor
         "-bool",
         "yes",
     ]
-    assert anchor == ["/sbin/pfctl", "-a", "com.apple/agent-mac.screen", "-f", "-"]
+    assert anchor == ["/sbin/pfctl", "-a", "com.apple/000.agent-mac.screen", "-f", "-"]
     assert rules == "block drop in quick on ! lo0 proto { tcp udp } from any to any port { 5900 3283 }\n"
     assert enable == ["/sbin/pfctl", "-E"]
     assert argv[0] == mac.KICKSTART
@@ -322,6 +342,8 @@ def test_the_screen_starts_on_every_address_behind_the_anchor_once_its_listener_
         "/usr/sbin/netstat",
         "/sbin/pfctl",
         "/sbin/pfctl",
+        "/sbin/pfctl",
+        "/sbin/pfctl",
     ]
 
 
@@ -353,6 +375,17 @@ START = ["/usr/bin/defaults", "/sbin/pfctl", "/sbin/pfctl", "kickstart"]
             {"stdout": listening("*.5900"), "outputs": guarded(rules="")},
             "screen sharing not on loopback only",
             [*START, "/usr/sbin/netstat", "/sbin/pfctl", "/sbin/pfctl", "kickstart off"],
+        ),
+        # The anchor loaded but not applied by pf (no hook in the main ruleset): switched off again.
+        (
+            {"stdout": listening("*.5900"), "outputs": guarded(main="")},
+            "screen sharing not on loopback only",
+            [*START, "/usr/sbin/netstat", *["/sbin/pfctl"] * 3, "kickstart off"],
+        ),
+        (
+            {"stdout": listening("*.5900"), "outputs": guarded(children="  com.apple/250.ApplicationFirewall\n")},
+            "screen sharing not on loopback only",
+            [*START, "/usr/sbin/netstat", *["/sbin/pfctl"] * 4, "kickstart off"],
         ),
         # No listener on the port after every look: switched off again.
         (

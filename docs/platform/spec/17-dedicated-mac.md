@@ -75,10 +75,13 @@ physical Mac mini of a stock of boxes the operator released for it. This chapter
   `com.apple.RemoteManagement` and the screen anchor, then Screen Sharing for the account, on the box's loopback only:
   when the start fails, or `netstat` then shows no listener on port 5900 within 10 looks a second apart, a listener on
   port 5900 on another address while the anchor is not in force, or a check cannot run, Screen Sharing is switched off
-  again and the command fails), `screen-stop`. The screen anchor is the pf anchor `com.apple/agent-mac.screen` (pf
-  enabled with `pfctl -E`, the anchor dropping TCP and UDP ports 5900 and 3283 on every interface but `lo0`); it is in
-  force when `pfctl -s info` says enabled and the anchor holds the drop rule for each port, so the screen stays on the
-  loopback whichever address macOS binds its listener to. The anchor and the enabled pf last only until a restart,
+  again and the command fails), `screen-stop`. The screen anchor is the pf anchor `com.apple/000.agent-mac.screen`
+  (pf enabled with `pfctl -E`, the anchor dropping TCP and UDP ports 5900 and 3283 on every interface but `lo0`); it
+  is in force when `pfctl -s info` says enabled, the anchor holds the drop rule for each port, the main ruleset
+  (`pfctl -s rules`) has `anchor "com.apple/*"` as its first anchor and no `pass … quick` before it, and the anchor is
+  the first child of `com.apple` (`pfctl -a com.apple -s Anchors`; `000.` sorts before Apple's own children) - the
+  checks of the work VMs' pf boundary (13-work-vm.md 6.2) -, so the screen stays on the loopback whichever address
+  macOS binds its listener to. The anchor and the enabled pf last only until a restart,
   while Screen Sharing stays switched on across one: the bootstrap package's LaunchDaemon
   `swiss.dfx.agent-mac.screen-off` (`RunAtLoad`) runs `agent-mac screen-stop` at every boot, so a box never comes up
   with Screen Sharing on; the owner opens the screen again with a new `vnc.open`.

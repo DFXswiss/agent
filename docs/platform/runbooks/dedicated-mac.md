@@ -37,7 +37,7 @@ agent-runner mac add --name mini-01 --host 192.0.2.2 --serial <serial> --model "
   --cpus 10 --memory-gib 32 --disk-gib 1024 --erase mdm --ecid 0x1A2B3C4D5E6F
 agent-runner mac ready mini-01 --host-key SHA256:...   # checks host key, generation, accounts, /workspace, helper,
                                                        # Screen Sharing on the loopback only (or behind the anchor
-                                                       # com.apple/agent-mac.screen)
+                                                       # com.apple/000.agent-mac.screen)
 agent-runner mac list
 agent-runner mac devices            # the MDM's devices and the box of the stock with each serial
 ```

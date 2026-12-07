@@ -216,8 +216,9 @@ The box becomes `free` only when all of these hold, else it stays `failed` with 
 - no account but `agentctl` and Apple's own exists, `/workspace` does not exist, and the helper answers its
   `selftest`;
 - no listener of Screen Sharing (port 5900) is bound to an address other than the box's loopback, unless the box's
-  pf anchor `com.apple/agent-mac.screen` is in force (pf enabled, ports 5900 and 3283 dropped on every interface but
-  `lo0`).
+  pf anchor `com.apple/000.agent-mac.screen` is in force (pf enabled, ports 5900 and 3283 dropped on every interface
+  but `lo0`, the anchor applied: the main ruleset evaluates `com.apple/*` first and before any `pass quick`, and the
+  anchor is the first child of `com.apple`).
 
 ### 8. Network of a box
 Like a work VM, a box reaches the internet only through the controller's Cloudflare tunnel, never with the site's
