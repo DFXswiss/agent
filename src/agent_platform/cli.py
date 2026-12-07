@@ -426,7 +426,9 @@ def cmd_task_list(account: Account, args: argparse.Namespace, context: Context) 
     if args.mine or (args.by_person and (args.org is not None or args.group_by)):
         raise PlatformError("invalid_argument")
     listed = _task_list(account, args, query)
-    how = grouping.grouping(account, [str(listed.get("org_id"))], args.group_by, args.topic)
+    # `--org` answers with the resolved organizations of the dashboard, `--wg` with the org of its workgroup
+    orgs_of = [str(org) for org in listed.get("organizations") or [listed["org_id"]]]
+    how = grouping.grouping(account, orgs_of, args.group_by, args.topic)
     return grouping.grouped(account, listed, how)
 
 

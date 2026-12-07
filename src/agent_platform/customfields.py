@@ -90,13 +90,22 @@ def posted(account: Account, event: Mapping[str, Any]) -> int:
 
 
 def new_kind_events(account: Account, scope: str, query: dict[str, str]) -> list[Any]:
-    """`scope_events` of a kind of ADR-455: an older hub refuses to read it (`request_invalid`), which means none."""
+    """`scope_events` of a kind of ADR-455: an older hub refuses to read it (`request_invalid`), which means none on a
+    read alone; on the re-read right before a write (`Account.fresh_reads`) it is `hub_outdated` instead."""
     try:
         return scope_events(account, scope, query)
     except PlatformError as error:
-        if error.fields.get("hub_error") == "request_invalid":
-            return []
-        raise
+        empty: list[Any] = []
+        return _no_kind(account, error, empty)
+
+
+def _no_kind[T](account: Account, error: PlatformError, empty: T) -> T:
+    """`empty` for an older hub's `request_invalid` on a read alone; `hub_outdated` before a write; else `error`."""
+    if error.fields.get("hub_error") != "request_invalid":
+        raise error
+    if account.before_write:
+        raise outdated() from None
+    return empty
 
 
 def folded(text: str) -> str:
@@ -562,10 +571,8 @@ class Values:
     def _page(self, query: dict[str, str], before: int | None) -> Tail:
         try:
             return newest_events(self.account, self.wg, query, VALUES_PAGE, before)
-        except PlatformError as error:
-            if error.fields.get("hub_error") == "request_invalid":  # an older hub: no such kind
-                return Tail([], None)
-            raise
+        except PlatformError as error:  # an older hub: no such kind (`hub_outdated` before a write)
+            return _no_kind(self.account, error, Tail([], None))
 
     def _one(self, task: str, strict: bool = False) -> Stored:
         """The task's newest `task.fields` (hub filter `task`). With `strict` (a few tasks asked, not `bulk`: `task

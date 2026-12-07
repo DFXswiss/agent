@@ -893,5 +893,5 @@ def test_checks_the_parser_guards(monkeypatch: pytest.MonkeyPatch) -> None:
     label = {"ref": L1, "author": "u1", "body": {"name": "a", "archived": False}}
     monkeypatch.setattr(labels, "_opened", lambda *_args: [label])
     with pytest.raises(PlatformError) as error:
-        labels.label_edit(None, ORG, "a", color="teal")  # type: ignore[arg-type]
+        labels.label_edit(Account.__new__(Account), ORG, "a", color="teal")
     assert _reason(error) == "color_invalid"

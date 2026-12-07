@@ -126,8 +126,10 @@ def label_list(account: Account, org: str) -> dict[str, Any]:
 
 
 def label_create(account: Account, org: str, name: str, color: str | None = None) -> dict[str, Any]:
-    """`label create`: a new label of the organization."""
-    found = labels(account, uuid_argument(org))
+    """`label create`: a new label of the organization. The names are read past the command's read cache right before
+    the write (`Account.fresh_reads`), so a label another writer created meanwhile is `label_taken`."""
+    with account.fresh_reads():
+        found = labels(account, uuid_argument(org))
     return _post(account, org, uuid7(), {"name": _checked_name(found, name), "color": color, "archived": False})
 
 
@@ -143,7 +145,8 @@ def label_edit(
     """`label edit`: a new name or color, archived or back (`color ''` removes the color)."""
     if name is None and color is None and archived is None:
         raise invalid("nothing_to_change")
-    opened = _opened(account, uuid_argument(org))
+    with account.fresh_reads():  # the newest labels right before the write, past the command's read cache
+        opened = _opened(account, uuid_argument(org))
     found = newest_labels(opened)
     label = resolve(found, ref)
     if label in unusable(opened):

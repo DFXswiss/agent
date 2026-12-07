@@ -173,6 +173,9 @@ class Account:
     _former: dict[str, bytes] | None = None
     _reads: dict[str, dict[str, Any]] | None = None
     """The answers of `GET` requests within `cached_reads` (None: every request goes to the hub)."""
+    before_write: bool = False
+    """Within `fresh_reads`: the reads are the re-read right before a write, so a hub that refuses to read a kind of
+    ADR-455 (`request_invalid`) is `hub_outdated`, never "no data" a write would build on."""
 
     @classmethod
     def open(cls, home: Home, platform_root: str | None = None) -> Account:
@@ -338,12 +341,12 @@ class Account:
         """Within `cached_reads`, the reads that must reach the hub: the re-read right before a write (the newest
         definitions or values another writer may have changed since the command's first read). Their answers neither
         come from the cache nor go into it; the cache is kept for the reads after it."""
-        outer = self._reads
-        self._reads = None
+        outer, writing = self._reads, self.before_write
+        self._reads, self.before_write = None, True
         try:
             yield
         finally:
-            self._reads = outer
+            self._reads, self.before_write = outer, writing
 
     def upgrade(self, path: str) -> tuple[str, dict[str, str]]:
         """The WebSocket URL and signed upgrade headers of `path` (`AgentClient.upgrade`)."""

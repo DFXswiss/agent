@@ -263,9 +263,12 @@ def test_values_are_read_only_as_far_as_needed(monkeypatch: pytest.MonkeyPatch) 
         raise PlatformError("hub_refused", hub_error="request_invalid", status=400)
 
     monkeypatch.setattr(cf, "newest_events", older)
-    old = cf.Values(SimpleNamespace(keys=lambda _org: {}), "org", "wg")  # type: ignore[arg-type]
+    old = cf.Values(SimpleNamespace(keys=lambda _org: {}, before_write=False), "org", "wg")  # type: ignore[arg-type]
     assert old.of([TA]) == {TA: cf.EMPTY}
     assert old.of([TA, TB, TC]) == {TA: cf.EMPTY, TB: cf.EMPTY, TC: cf.EMPTY}
+    # the re-read before a write: `hub_outdated`, never "no values" a write would build on
+    writing = cf.Values(SimpleNamespace(keys=lambda _org: {}, before_write=True), "org", "wg")  # type: ignore[arg-type]
+    _refused("hub_outdated", writing.of, [TA])
 
     def failing(*_args: Any, **_kwargs: Any) -> Tail:
         raise PlatformError("hub_unreachable")
@@ -572,14 +575,33 @@ def test_an_older_hub_refuses_the_new_kinds(monkeypatch: pytest.MonkeyPatch) -> 
         raise PlatformError("hub_refused", hub_error="request_invalid", status=400)
 
     monkeypatch.setattr(cf, "scope_events", unknown_kind)
-    assert cf.new_kind_events(None, "s", {"kinds": cf.FIELDS_KIND}) == []  # type: ignore[arg-type]
+    reader = SimpleNamespace(before_write=False)
+    assert cf.new_kind_events(reader, "s", {"kinds": cf.FIELDS_KIND}) == []  # type: ignore[arg-type]
+    # the re-read right before a write never takes the refusal for "no data": the write would build on nothing
+    writer = SimpleNamespace(before_write=True)
+    with pytest.raises(PlatformError) as error:
+        cf.new_kind_events(writer, "s", {"kinds": cf.FIELDS_KIND})  # type: ignore[arg-type]
+    assert error.value.to_json()["reason"] == "hub_outdated"
+
+    def unknown_values(*_args: Any) -> Any:
+        raise PlatformError("hub_refused", hub_error="request_invalid", status=400)
+
+    monkeypatch.setattr(cf, "newest_events", unknown_values)
+    values = cf.Values.__new__(cf.Values)
+    values.account = reader  # type: ignore[assignment]
+    values.wg = "w"
+    assert values._page({"kinds": cf.VALUES_KIND}, None).items == []
+    values.account = writer  # type: ignore[assignment]
+    with pytest.raises(PlatformError) as error:
+        values._page({"kinds": cf.VALUES_KIND}, None)
+    assert error.value.to_json()["reason"] == "hub_outdated"
 
     def failing(_account: Any, _scope: str, _query: Any) -> list[Any]:
         raise PlatformError("hub_unreachable")
 
     monkeypatch.setattr(cf, "scope_events", failing)
     with pytest.raises(PlatformError) as error:
-        cf.new_kind_events(None, "s", {"kinds": cf.FIELDS_KIND})  # type: ignore[arg-type]
+        cf.new_kind_events(reader, "s", {"kinds": cf.FIELDS_KIND})  # type: ignore[arg-type]
     assert error.value.code == "hub_unreachable"
 
 
@@ -614,9 +636,21 @@ def test_labels_without_a_hub() -> None:
 
 
 def test_a_locked_label_is_not_changed(monkeypatch: pytest.MonkeyPatch) -> None:
-    newest = [{"ref": L1, "body": {"name": "security"}}, {"ref": L1, "locked": True}]
-    monkeypatch.setattr(labels, "_opened", lambda *_args: newest)
-    _refused("label_locked", lambda: labels.label_edit(None, uuid7(), "security", color="red"))  # type: ignore[arg-type]
+    newest: list[dict[str, Any]] = [{"ref": L1, "body": {"name": "security"}}, {"ref": L1, "locked": True}]
+    account = Account.__new__(Account)
+    reads: list[bool] = []
+
+    def opened(*_args: Any) -> list[dict[str, Any]]:
+        reads.append(account.before_write)
+        return newest
+
+    monkeypatch.setattr(labels, "_opened", opened)
+    _refused("label_locked", lambda: labels.label_edit(account, uuid7(), "security", color="red"))
+    # create and edit read the labels again right before the write, past the command's read cache
+    monkeypatch.setattr(labels, "_post", lambda *_args: {})
+    labels.label_create(account, uuid7(), "ops")
+    assert reads == [True, True]
+    assert not account.before_write
 
 
 # a definition another client wrote that the contract allows, but this tool's writer would refuse

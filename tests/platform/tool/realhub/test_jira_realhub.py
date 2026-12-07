@@ -873,6 +873,9 @@ def test_grouped_lists_and_views(real: RealHub) -> None:
     assert set(by_label[0][2]) == {fix, loose}
     by_phase = grouped("task", "list", "--wg", wg, "--topic", topic, "--group-by", "field:Phase")
     assert by_phase == [("Analysis", 1, [analysis]), ("Fix", 1, [fix]), ("No value", 1, [loose])]
+    # the org dashboard groups by a field of its topic as well
+    by_org_phase = grouped("task", "list", "--org", org, "--topic", topic, "--group-by", "field:Phase")
+    assert by_org_phase == by_phase
     by_urgency = grouped("task", "overview", "--org", org, "--group-by", "urgency")
     assert [(name, count) for name, count, _rows in by_urgency] == [("urgent", 1), ("normal", 3)]
     by_person = grouped("task", "list", "--org", org, "--group-by", "assignee")
