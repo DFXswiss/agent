@@ -234,6 +234,19 @@ def test_the_plan_of_a_pull_request(tmp_path: Path) -> None:
     assert unknown == {"targets": ["tests/platform"], "shards": SCRIPT.SHARDS, "cover": [], "guest_linux": True}
 
 
+def test_a_module_a_changed_test_gates_gets_the_tests_a_change_of_it_would_get(tmp_path: Path) -> None:
+    root = tree(tmp_path)
+    _graph(root)
+    (root / "tests/platform/guest/test_selftest.py").write_text("from agent_guest.sandbox import selftest\n")
+    (root / "tests/platform/hub/test_routes.py").write_text("from agent_hub.area import routes\n")
+    SCRIPT.importers.cache_clear()
+    SCRIPT._readers.cache_clear()
+    # loaded by its name elsewhere (`agent_doubles.probe` names it): the tests of that module too
+    assert "tests/platform/atk" in SCRIPT.affected(["tests/platform/guest/test_selftest.py"], root)
+    # an area its package's registry loads by its name: the tests that use the registry too
+    assert "tests/platform/tool/realhub" in SCRIPT.affected(["tests/platform/hub/test_routes.py"], root)
+
+
 def test_a_change_the_selection_cannot_classify_runs_everything(tmp_path: Path) -> None:
     root = tree(tmp_path)
     _graph(root)

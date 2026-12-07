@@ -414,15 +414,17 @@ def affected(paths: Iterable[str], root: Path = REPO_ROOT) -> list[str]:
     """The pytest targets of `paths`, without a target inside another, the top-level tests included."""
     paths = list(paths)
     wanted: set[str] = {str(path.relative_to(root)) for path in sorted((root / TESTS).glob("test_*.py"))}
+    # a module a changed test gates (`_cover`) is measured by the same tests as a change of that module would select
     tested = _tested(paths, root)
-    for path in [*paths, *tested]:
+    gated = [*paths, *tested]
+    for path in gated:
         wanted.update(target(root, path))
-    readers = references(paths, root)
+    readers = references(gated, root)
     for path in readers:
         wanted.update(_reader_targets(root, path))
-    # everything that uses a changed module, a module a changed test gates, a registry that loads the changed area by
-    # its name, a module that names a changed file, or a module next to changed test data - and so the tests of those
-    reached = [*paths, *tested, *_registries(paths, root), *readers, *_neighbours(paths, root)]
+    # everything that uses a changed or gated module, a registry that loads its area by its name, a module that names
+    # a changed file, or a module next to changed test data - and so the tests of those
+    reached = [*gated, *_registries(gated, root), *readers, *_neighbours(paths, root)]
     for path in dependents([path for path in reached if path.endswith(".py")], root):
         wanted.update(_dependent_targets(root, path))
     if TESTS in wanted:
