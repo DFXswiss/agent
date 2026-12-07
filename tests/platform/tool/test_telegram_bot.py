@@ -23,6 +23,8 @@ from agent_platform.account import Account
 from agent_platform.commands import Context
 from agent_platform.errors import PlatformError
 from agent_runner.crypto.agent import CROCKFORD32
+from agent_runner.crypto.credential import new_header, seal_credential
+from agent_runner.crypto.encoding import body_json
 from agent_runner.crypto.ids import uuid7
 
 from .conftest import Tool, make_tool, pair_user
@@ -61,13 +63,28 @@ def account_row(user_id: int) -> dict[str, Any]:
     return {"user_id": user_id, "chat_id": user_id, "linked_at": LINKED_AT}
 
 
-def with_accounts(tool: Tool, *users: int) -> None:
-    """The record as the device leaves it after links: the accounts added, the next version."""
+def with_accounts(tool: Tool, hub: HubFake, device: str, *users: int) -> None:
+    """The record as the device leaves it after links (`agent_runner.telegram.linking.add_account`): the accounts added,
+    the next version under the newest `CK`, authored and signed by the device that answered the link, stored as the
+    hub stores the device's write (`PUT /v1/device/credentials/{owner}/telegram_bot`)."""
     with opened_account(tool) as account:
-        _record, body = credentials.read_record(account, telegrambot.KIND)
+        record, body = credentials.read_record(account, telegrambot.KIND)
+        assert record is not None
         assert body is not None
         new = {**body, "accounts": [*body["accounts"], *(account_row(user) for user in users)]}
-        credentials.put_record(account, telegrambot.KIND, new, plain=lambda: {"bot_id": body["bot_id"]})
+        epoch, key = account.cred_key()
+        version = int(record["header"]["version"]) + 1
+        header = new_header(
+            id=record["header"]["id"],
+            owner=account.user_id,
+            kind=telegrambot.KIND,
+            version=version,
+            epoch=epoch,
+            author=device,
+            ts=LINKED_AT,
+        )
+        sealed = seal_credential(key, header, body_json(new), hub.platform_devices[device].sig)
+    hub.credentials[(account.user_id, telegrambot.KIND)] = {"record": sealed, "version": version}
 
 
 def no_token_anywhere(hub: HubFake, *documents: object) -> None:
@@ -82,6 +99,7 @@ def no_token_anywhere(hub: HubFake, *documents: object) -> None:
 def test_connect_seals_the_bot_and_status_shows_it_without_the_token(
     tool: Tool, hub: HubFake, account: User, capfd: pytest.CaptureFixture[str]
 ) -> None:
+    _org, _wg, device = assign_device(tool, hub, account)
     assert tool.run("telegram", "status")[1] == {"ok": True, "bot": None, "state": None}
     code, done = connect(tool, "--confirm-notice")
     assert code == 0, done
@@ -113,7 +131,8 @@ def test_connect_seals_the_bot_and_status_shows_it_without_the_token(
     assert body["token"] == TOKEN
     assert credentials.valid_body(telegrambot.KIND, body)
     # a new connect replaces the stored record (its accounts as well), as the web does
-    with_accounts(tool, 555)
+    with_accounts(tool, hub, device, 555)
+    assert [row["user_id"] for row in tool.run("telegram", "status")[1]["bot"]["accounts"]] == [555]
     report = {"state": "ok", "state_at": LINKED_AT, "refused": 2, "blocked": 1}
     fake.state(hub).reports[account.id] = report
     # the same bot again keeps the reported state (the hub's mirror row is unchanged)
@@ -296,12 +315,16 @@ def test_status_shows_the_reported_state_as_it_is(tool: Tool, hub: HubFake, acco
 
 
 def test_unlink_writes_the_next_version_without_the_account(tool: Tool, hub: HubFake, account: User) -> None:
+    _org, _wg, device = assign_device(tool, hub, account)
     assert tool.run("telegram", "unlink", "555")[1]["reason"] == "no_telegram_bot"
     assert connect(tool, "--confirm-notice")[0] == 0
-    with_accounts(tool, 555, 777)
+    with_accounts(tool, hub, device, 555, 777)
+    # the device that linked the accounts wrote the version the user's agent opens and builds on
+    assert hub.credentials[(account.id, telegrambot.KIND)]["record"]["header"]["author"] == device
     code, done = tool.run("telegram", "unlink", "555")
     assert code == 0, done
     assert (done["version"], done["unlinked"]) == (3, 555)
+    assert hub.credentials[(account.id, telegrambot.KIND)]["record"]["header"]["author"] != device
     assert [row["user_id"] for row in tool.run("telegram", "status")[1]["bot"]["accounts"]] == [777]
     assert tool.run("telegram", "unlink", "555")[1]["reason"] == "account_not_linked"
     for bad in ("0", "abc", str(2**53)):
@@ -313,8 +336,9 @@ def test_unlink_builds_again_on_a_record_that_changed_meanwhile(
     tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A link the device wrote between the read and the write is never lost."""
+    _org, _wg, device = assign_device(tool, hub, account)
     assert connect(tool, "--confirm-notice")[0] == 0
-    with_accounts(tool, 555)
+    with_accounts(tool, hub, device, 555)
     real = credentials.read_record
     linked = iter((888, 999))
 
@@ -322,7 +346,7 @@ def test_unlink_builds_again_on_a_record_that_changed_meanwhile(
         found = real(account_, kind)
         user = next(linked, None)
         if user is not None:  # the device links an account right after this read
-            with_accounts(tool, user)
+            with_accounts(tool, hub, device, user)
         return found
 
     monkeypatch.setattr(telegrambot, "read_record", racing)
@@ -475,7 +499,7 @@ def test_link_needs_the_bot_room_and_the_hosted_orchestrator_on_a_known_device(
     hosted(hub, account, uuid7())  # a device the verified logs do not name
     assert tool.run("telegram", "link")[1]["reason"] == "device_not_assigned"
     hosted(hub, account, device)
-    with_accounts(tool, *range(1, credentials.MAX_TELEGRAM_ACCOUNTS + 1))
+    with_accounts(tool, hub, device, *range(1, credentials.MAX_TELEGRAM_ACCOUNTS + 1))
     assert tool.run("telegram", "link")[1]["reason"] == "accounts_full"
     assert relay_of(hub).requests == {}
 

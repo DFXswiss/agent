@@ -332,10 +332,27 @@ def valid_body(kind: str, body: object) -> bool:
 # --- records ---
 
 
+def author_key(account: Account, author: object) -> bytes | None:
+    """The signing key of a record's author by the reader's rule of ADR-082 section 9.5, as the web client's
+    `authorKey`: the user, the actor, any other active agent of the user that no verified log revokes (ADR-432) or a
+    device the verified logs entitle to the user's `CK` (`devicereq.device_keys`); None for anybody else. A record of a
+    replaced agent is re-signed by the rotation of `CK` (`credkey`)."""
+    if isinstance(author, str) and author in (account.user_id, account.actor):
+        return account.key_of(author)
+    sibling = account.sibling_key(author)
+    if sibling is not None:
+        return sibling
+    from agent_platform.devicereq import device_keys  # noqa: PLC0415 - devicereq imports this module
+
+    found = device_keys(account, author) if isinstance(author, str) else None
+    return None if found is None else found[1]
+
+
 def read_record(account: Account, kind: str) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-    """`(stored record, its body)`: the body only when the user or this agent (the actor) authored it and a verified
-    `CK` opens it - the reader's rule of ADR-082 section 9.5; a record a former agent wrote is opened again once the
-    rotation of `CK` re-signed it (section 9.14), so nothing it wrote is kept or shown before."""
+    """`(stored record, its body)`: the body only when a writer the reader's rule admits authored it (`author_key`: the
+    user, this agent, another active agent of the user or a device entitled to the user's `CK`, such as the device that
+    linked a Telegram account) and a verified `CK` opens it - ADR-082 section 9.5; a record a former agent wrote is
+    opened again once the rotation of `CK` re-signed it (section 9.14), so nothing it wrote is kept or shown before."""
     try:
         answer = account.call("GET", f"/v1/me/credentials/{kind}")
     except PlatformError as error:
@@ -347,11 +364,10 @@ def read_record(account: Account, kind: str) -> tuple[dict[str, Any] | None, dic
         raise unverified("response_invalid")
     found = record.get("header")
     writer = found.get("author") if isinstance(found, dict) else None
-    sibling = account.sibling_key(writer)  # any other active agent of the user is a writer too (ADR-432)
-    if writer not in (account.user_id, account.actor) and sibling is None:
-        return record, None
     try:
-        author = account.key_of(str(writer)) if sibling is None else sibling
+        author = author_key(account, writer)
+        if author is None:
+            return record, None
         header = verify_credential(record, author)
         key = account.cred_keys()[int(str(header["epoch"]))]
         body = parse_json(open_credential(key, record, author))
