@@ -92,9 +92,9 @@ describe('the parts of a bar chart', () => {
     expect(barRange(0, 7200, 3600)).toEqual([0, 10_800]);
     expect(xRange(undefined, 0, 7200, 3600)).toEqual([0, 10_800]);
     expect(xRange(undefined, 0, 7200)).toEqual([0, 7200]);
-    expect(xRange({ from: 0, caption: '', short: '', now: '', mark: '', top: 100, span: [1, 2] }, 0, 7200, 3600)).toEqual(
-      [1, 2],
-    );
+    // a preview's span wins
+    const preview = { from: 0, caption: '', short: '', now: '', mark: '', top: 100, span: [1, 2] as const };
+    expect(xRange(preview, 0, 7200, 3600)).toEqual([1, 2]);
     // in the right half of a bar the nearest point is the next bar's: the bar it is in counts
     expect(barIndex(DATA.x, 3000, 1)).toBe(0);
     expect(barIndex(DATA.x, 3600, 0)).toBe(1);

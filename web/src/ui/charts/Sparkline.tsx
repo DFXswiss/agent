@@ -98,26 +98,34 @@ export function Sparkline(props: ChartProps & { readonly emptyLabel: string }) {
     .map((value, index) => `${props.labels[index]}: ${value === null ? props.emptyLabel : props.format(value)}`)
     .join(' · ');
   const label = props.preview === undefined ? values : `${values} (${props.preview.now}) · ${props.preview.caption}`;
+  if (props.bars !== undefined) {
+    // a bar chart (`bars.ts`): a rectangle per bar of every series, side by side
+    return (
+      <div className="flex items-center gap-2" data-testid="monitoring.chart.sparkline">
+        <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} width={WIDTH} height={HEIGHT} role="img" aria-label={label}>
+          {series.flatMap((item, index) =>
+            sparkBars(item.values, max, WIDTH, HEIGHT).map((bar) => (
+              <rect
+                key={`${item.metric}:${bar.x}`}
+                x={bar.x}
+                y={bar.y}
+                width={bar.width}
+                height={bar.height}
+                fill={colorOf(index)}
+                data-part="bar"
+              />
+            )),
+          )}
+        </svg>
+        <span className="text-sm tabular-nums">{label}</span>
+      </div>
+    );
+  }
   const ahead = props.preview === undefined ? null : sparkAhead(props.data, props.preview, max);
   return (
     <div className="flex items-center gap-2" data-testid="monitoring.chart.sparkline">
       <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} width={WIDTH} height={HEIGHT} role="img" aria-label={label}>
-        {props.bars !== undefined
-          ? // a bar chart (`bars.ts`): a rectangle per bar of every series, side by side
-            series.flatMap((item, index) =>
-              sparkBars(item.values, max, WIDTH, HEIGHT).map((bar) => (
-                <rect
-                  key={`${item.metric}:${bar.x}`}
-                  x={bar.x}
-                  y={bar.y}
-                  width={bar.width}
-                  height={bar.height}
-                  fill={colorOf(index)}
-                  data-part="bar"
-                />
-              )),
-            )
-          : ahead === null
+        {ahead === null
           ? series.map((item, index) => (
               <path
                 key={item.metric}

@@ -79,9 +79,7 @@ def test_the_span_of_a_range_and_the_hours_of_the_hub(tool: Tool, hub: HubFake, 
 
 
 @pytest.mark.usefixtures("zone")
-def test_the_hours_of_the_local_zone(
-    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_the_hours_of_the_local_zone(tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch) -> None:
     state = state_of(hub)
     now = int(NOW.timestamp() * 1000)
     for name, minute in (("UTC", 0), ("Asia/Kolkata", 30), ("Asia/Kathmandu", 15), ("America/St_Johns", 30)):
@@ -105,7 +103,7 @@ def test_the_start_of_an_hour() -> None:
 @pytest.mark.parametrize(
     "answer",
     [
-        ["noise"],
+        {},
         {"hours": "noise"},
         {"hours": ["noise"]},
         {"hours": [{"start": "noon", "tokens": 1}]},

@@ -157,13 +157,12 @@ test('the token use per hour: a bar per hour below "net free", its value under t
   const hours = page.getByTestId('subscriptions.hours');
   await expect(hours.getByTestId('monitoring.chart')).toContainText('Token use per hour');
   // below the course of "net free", whose range it follows
-  const below = await page
-    .getByTestId('subscriptions.history')
-    .evaluate(
-      (chart) =>
-        chart.compareDocumentPosition(document.querySelector('[data-testid="subscriptions.hours"]')!) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    );
+  const history = page.getByTestId('subscriptions.history');
+  const below = await history.evaluate(
+    (chart) =>
+      chart.compareDocumentPosition(document.querySelector('[data-testid="subscriptions.hours"]')!) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  );
   expect(below).toBeTruthy();
   await expect(hours).toHaveAttribute('data-range', '24h');
   if (!info.project.name.startsWith('mobile')) {

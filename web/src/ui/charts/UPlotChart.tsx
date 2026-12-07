@@ -135,12 +135,7 @@ export const tickSpace = (label: string, measure: (text: string) => number, rati
 
 /** The time axis: the preview's `span` when it has one (`ChartPreview`), in a bar chart up to the end of the last bar
  *  (`barRange`), else the first to the last point. */
-export const xRange = (
-  preview: ChartProps['preview'],
-  min: number,
-  max: number,
-  bars?: number,
-): [number, number] => {
+export const xRange = (preview: ChartProps['preview'], min: number, max: number, bars?: number): [number, number] => {
   if (preview?.span !== undefined) return [preview.span[0], preview.span[1]];
   return bars === undefined ? [min, max] : barRange(min, max, bars);
 };

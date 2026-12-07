@@ -32,8 +32,9 @@ function useHours(range: HistoryRange) {
   const [round, setRound] = useState(0);
   useEffect(() => {
     let live = true;
-    const read = () =>
-      loadHours(app.tasks, range, app.tasks.now()).then(
+    const read = () => {
+      const at = app.tasks.now();
+      return loadHours(app.tasks, range, at).then(
         (hours) => {
           if (!live) return;
           setFound({ range: range.id, hours });
@@ -41,6 +42,7 @@ function useHours(range: HistoryRange) {
         },
         (failure: unknown) => live && setError(requestErrorCode(failure)),
       );
+    };
     void read();
     const timer = setInterval(() => void read(), REFRESH_MS);
     return () => {

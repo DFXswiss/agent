@@ -126,7 +126,12 @@ describe('the token use per hour', () => {
     const rows = within(section).getAllByTestId('monitoring.chart.table.row');
     expect(rows).toHaveLength(25);
     const value = (row: HTMLElement | undefined) => row!.querySelector('td')!.textContent;
-    expect([value(rows.at(-1)), value(rows.at(-2)), value(rows.at(-3)), value(rows[0])]).toEqual(['1,250', '0', '37', '0']);
+    expect([value(rows.at(-1)), value(rows.at(-2)), value(rows.at(-3)), value(rows[0])]).toEqual([
+      '1,250',
+      '0',
+      '37',
+      '0',
+    ]);
     // each hour named by its start with the date and its end, in the viewer's zone
     expect(rows.at(-1)!.querySelector('th')).toHaveTextContent(/^\d\d\/\d\d, \d\d:\d\d–\d\d:\d\d$/);
     // the range switch of the course: the bars follow it
