@@ -233,13 +233,14 @@ export async function sealPrLink(
   return b64uEncode(await aead.sealBlob(bodyKey, padded, aad, nonce));
 }
 
-/** `{repo, number}` of a sealed body whose recomputed tag is `binding.tag`; refusals as in the header comment. */
-export async function openPrLink(
+/** `{repo, number, adopted}` of a sealed body whose recomputed tag is `binding.tag` (twin of `open_pr_link_body`);
+ * `adopted` is true for a pull request the session adopted (CI-02). Refusals as in the header comment. */
+export async function openPrLinkBody(
   bodyKey: CryptoKey,
   linkKey: CryptoKey,
   binding: PrLinkBinding,
   sealed: unknown,
-): Promise<{ repo: string; number: number }> {
+): Promise<{ repo: string; number: number; adopted: boolean }> {
   const aad = prLinkBodyAad(binding);
   const blob = b64uDecode(sealed, PR_LINK_SEALED_BYTES);
   const padded = await aead.openBlob(bodyKey, blob, aad);
@@ -256,5 +257,16 @@ export async function openPrLink(
   ) {
     fail('header_invalid');
   }
-  return { repo: repo as string, number: number as number };
+  return { repo: repo as string, number: number as number, adopted };
+}
+
+/** `{repo, number}` of a sealed body whose recomputed tag is `binding.tag` (`openPrLinkBody` without `adopted`). */
+export async function openPrLink(
+  bodyKey: CryptoKey,
+  linkKey: CryptoKey,
+  binding: PrLinkBinding,
+  sealed: unknown,
+): Promise<{ repo: string; number: number }> {
+  const { repo, number } = await openPrLinkBody(bodyKey, linkKey, binding, sealed);
+  return { repo, number };
 }

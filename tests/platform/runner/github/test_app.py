@@ -208,11 +208,12 @@ def test_an_app_form_that_does_not_fit_is_none(fields: dict[str, Any]) -> None:
 
 
 def test_the_app_form_is_read_as_the_contract_states_it() -> None:
-    """Every valid case of the App form of `contracts/credentials/github.json` is an App and every invalid one is none
-    (the cases the contract test checks against the schema, `tests/platform/contracts/app_form.py`)."""
+    """Every valid case of the App form of `contracts/credentials/github.json` is an App and every invalid one - the
+    built cases and the generated mutations, each of which the schema refuses (`tests/platform/contracts/
+    test_github_app_form.py`) - is none (`tests/platform/contracts/app_form.py`)."""
     for name, case in app_form.VALID.items():
         assert app.app_of(case) is not None, name
-    for name, case in app_form.INVALID.items():
+    for name, case in app_form.every_invalid().items():
         assert app.app_of(case) is None, name
 
 
