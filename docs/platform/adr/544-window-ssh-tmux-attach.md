@@ -1,6 +1,7 @@
 # ADR-544: The window of a cloud task is a real tmux attach over OpenSSH to the session's pane, relayed through the hub
 
 Status: Accepted (2026-12-03); stacked on the E-52 change of ADR-484 (pull request #505)
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): "Files into the window" - with P7 the files are fetched, opened and sealed to the session's guest like the attachments of a prompt, and the runner device carries ciphertext (§4a). The SSH stream of the window stays end to end between the person and the VM. Until then this decision holds as written.
 
 - [KONZEPT](../KONZEPT.md): [E-56](../KONZEPT.md#e-56), [E-51](../KONZEPT.md#e-51), [E-52](../KONZEPT.md#e-52), [E-46](../KONZEPT.md#e-46), [E-49](../KONZEPT.md#e-49), [E-50](../KONZEPT.md#e-50), [§10](../KONZEPT.md#k-10)
 - Deviates from DESIGN.md: no

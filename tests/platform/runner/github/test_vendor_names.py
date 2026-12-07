@@ -75,6 +75,7 @@ def test_a_vendor_or_model_name_is_found(text: str) -> None:
         "Erster Review mit Review session 01a24262-6d40-7bac-aa53-f04673e75547",
         "The opuscule is a fabled sonnets collection.",  # longer words are other words
         "The disk uses a GPT partition table.",  # the bare letters are no model
+        "A mis" + "anthro" + "pic remark.",  # a name glued after a letter is part of another word
         "Merge develop into feature/payments",
         "Co-authored-by: Ada Lovelace <ada@example.com>",  # a person who instructed the task
         "No defects.",
@@ -97,6 +98,18 @@ def test_other_text_passes(text: str) -> None:
         C[:2] + chr(0x430) + C[3:],  # Cyrillic a
         "".join(chr(ord(char) + 0xFEE0) for char in C),  # full-width letters
         OP[0] + chr(0x3C1) + OP[2:],  # Greek rho
+        C[:1] + chr(0x4CF) + C[2:],  # Cyrillic palochka for l
+        C[:1] + chr(0x142) + C[2:],  # Latin l with stroke
+        C[:3] + chr(0x3C5) + C[4:],  # Greek upsilon for u
+        C[:5] + chr(0x3B5),  # Greek epsilon for e
+        chr(0x455) + S[1:],  # Cyrillic dze for s
+        chr(0x405) + S[1:],  # its capital
+        S[:2].upper() + chr(0x39D) + S[3:].upper(),  # Greek capital Nu
+        H[:2] + chr(0x131) + H[3:],  # Latin dotless i
+        chr(0x39C) + "is" + "tral",  # Greek capital Mu
+        "MIS" + chr(0x3A4) + "RAL",  # Greek capital Tau
+        "G" + chr(0x395) + "MINI",  # Greek capital Epsilon
+        chr(0x3A7) + "AI",  # Greek capital Chi
     ],
 )
 def test_a_disguised_name_is_found(text: str) -> None:
@@ -226,6 +239,13 @@ WRITES = [
     ("POST", f"/repos/{REPO}/labels", {"name": f"{C.lower()}-made"}),
     ("PATCH", f"/repos/{REPO}/milestones/2", {"description": f"Planned with {A}"}),
     ("POST", "/graphql", {"query": "mutation", "variables": {"body": f"{C}"}}),
+    ("POST", "/graphql", {"query": f'mutation {{ x(body: "By {C}") }}', "variables": {}}),
+    ("POST", "/graphql", {"query": "mutation", "variables": {"input": {"clientMutationId": f"{OP.lower()}-1"}}}),
+    ("PUT", f"/repos/{REPO}/issues/7/labels", {"labels": [f"{H}"]}),
+    ("PUT", f"/repos/{REPO}/pulls/7/reviews/3", {"body": f"Reviewed by {OP}"}),
+    ("PUT", f"/repos/{REPO}/pulls/7/reviews/3/dismissals", {"message": f"Dismissed by {C}"}),
+    ("POST", f"/repos/{REPO}/pulls/7/reviews/3/events", {"body": f"Submitted by {S}", "event": "COMMENT"}),
+    ("PATCH", f"/repos/{REPO}", {"description": f"Built with {A}"}),
 ]
 
 
@@ -267,6 +287,12 @@ def test_graphql_node_ids_are_no_text() -> None:
     assert found[0] == "variables"
     assert vendor_names.is_id("identity") is False
     assert vendor_names.is_id(7) is False
+    # a free text named like an ID is judged, and so is the query itself
+    assert vendor_names.is_id("clientMutationId") is False
+    assert vendor_names.is_id("client_mutation_id") is False
+    found = vendor_names.outgoing("POST", "/graphql", {"query": f"# {C}\nmutation", "variables": {"id": node}})
+    assert found is not None
+    assert found[0] == "query"
 
 
 SOURCES = Path(__file__).resolve().parents[4] / "src" / "agent_runner"
@@ -486,7 +512,27 @@ def test_a_co_author_trailer_is_judged_with_the_message_before_any_upload() -> N
     with pytest.raises(CheckFailed) as failed:
         commit.trailers("Fix the parser.", [{"name": f"{C.lower()}-bot", "email": "2+x@users.noreply.github.com"}])
     assert (failed.value.code, failed.value.pointers) == ("params_invalid", ["/params/co_authors"])
-    assert str(failed.value.message).startswith("vendor_names=")
+    message = str(failed.value.message)
+    assert message.startswith("vendor_names=ai_name,ai_co_author: the co-author trailer of ")
+    assert f"{C.lower()}-bot" in message  # the login that reads as a name, so the session knows the cause
+    assert "commit without that person in co_authors" in message
+    assert len(message) <= vendor_names.LIMIT
+    assert all(" " <= char <= "~" for char in message)
+
+
+def test_a_company_commit_whose_acting_person_reads_as_a_name_points_at_the_identity() -> None:
+    """The platform names the acting person of a company account's commit by itself: the session sent no
+    `co_authors`, so the refusal points at the identity it can change and names only the login that breaks the rule."""
+    people = [
+        {"name": "ada", "email": "1+ada@users.noreply.github.com"},
+        {"name": f"{C.lower()}tte", "email": "2+x@users.noreply.github.com"},
+    ]
+    with pytest.raises(CheckFailed) as failed:
+        commit.trailers("Fix the parser.", people, listed=False)
+    assert (failed.value.code, failed.value.pointers) == ("params_invalid", ["/params/github_identity"])
+    message = str(failed.value.message)
+    assert f"the co-author trailer of {C.lower()}tte would name AI" in message
+    assert "github_identity" in message
 
 
 def test_the_wiring_of_the_pre_checks() -> None:

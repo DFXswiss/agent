@@ -1,0 +1,19 @@
+{
+  "description": "Endpoint of the package SUB-HOURS: the tokens per hour of the usage overview, from which the bar chart \"Token use per hour\" of \"My subscriptions\" is drawn.",
+  "rights": [
+    "user"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/me/subscriptions/usage/hours",
+      "rights": [
+        "user"
+      ],
+      "section": "4.8"
+    }
+  ]
+}

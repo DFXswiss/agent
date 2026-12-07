@@ -3,8 +3,10 @@
 The operator chooses the ids of ``drivers.json``, so one may name a vendor or a
 model of AI, and a lane output, an evidence text or an error message may quote
 one. Every text agent_cli posts to GitHub - the activities ``github_act``
-executes and the comments of the conflicts worker - reads ``<driver>`` for each
-of them.
+executes and the comments of the conflicts worker - reads ``[driver]`` for each
+of them, in whatever case the text writes the id. The placeholder is plain
+text: GitHub drops an unknown HTML tag such as ``<driver>`` when it renders a
+comment, and the word would be missing.
 """
 
 from __future__ import annotations
@@ -18,7 +20,7 @@ from .ai_accounts import load_driver_configuration
 from .drivers import DRIVERS_FILE
 from .store import StoreError
 
-PLACEHOLDER = "<driver>"
+PLACEHOLDER = "[driver]"
 
 
 def driver_ids(home: Path) -> tuple[str, ...]:
@@ -45,8 +47,9 @@ def driver_ids(home: Path) -> tuple[str, ...]:
 def without_driver_ids(ids: Iterable[str], text: str) -> str:
     """``text`` with every id of ``ids`` that stands apart from letters and digits replaced.
 
-    One pass with the longer ids first, so an id inside another one cannot split
-    it, and a placeholder already written is never matched again.
+    Case does not matter: a text may quote an id in another case than the file
+    writes it. One pass with the longer ids first, so an id inside another one
+    cannot split it, and a placeholder already written is never matched again.
     """
     names = sorted({name for name in ids if name}, key=len, reverse=True)
     if not names:
@@ -54,6 +57,7 @@ def without_driver_ids(ids: Iterable[str], text: str) -> str:
     pattern = re.compile(
         r"(?<![A-Za-z0-9])(?:"
         + "|".join(re.escape(name) for name in names)
-        + r")(?![A-Za-z0-9])"
+        + r")(?![A-Za-z0-9])",
+        re.IGNORECASE,
     )
     return pattern.sub(PLACEHOLDER, text)
