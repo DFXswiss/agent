@@ -866,17 +866,25 @@ describe('loading, saving and deleting', () => {
     await deleteView(t.context, t.org, { ...BODY, id: V1, author: me });
     expect(await sent(3)).toEqual({ ...WRITTEN, name: 'Mine', deleted: true });
     expect(await rejects(() => patchView(t.context, t.org, V1, { name: '' }))).toBe('request_invalid');
+    // an earlier view's title filter is written again as its search when it has none, and dropped beside one
+    const titled = (filters: Record<string, unknown>) => ({ ...WRITTEN, name: 'Mine', filters });
+    putEvents(t.store, t.org, [entry(t, 3, V1, me, titled({ ...WRITTEN.filters, title: 'keys' }))]);
+    await patchView(t.context, t.org, V1, { shared: true });
+    expect(await sent(4)).toEqual({ ...titled({ ...WRITTEN.filters, search: 'keys' }), shared: true });
+    putEvents(t.store, t.org, [entry(t, 4, V1, me, titled({ ...WRITTEN.filters, title: 'keys', search: 'sec' }))]);
+    await deleteView(t.context, t.org, { ...BODY, id: V1, author: me });
+    expect(await sent(5)).toEqual({ ...titled({ ...WRITTEN.filters, search: 'sec' }), deleted: true });
     // a newest body beyond the contract (a key of a newer client, a flag of another type): locked, as the agent tool
     // locks it – nothing of it is dropped or sealed again unchecked
     for (const [seq, stored] of [
-      [3, { ...WRITTEN, name: 'Mine', future: { kept: true } }],
-      [4, { ...WRITTEN, name: 'Mine', shared: 'yes' }],
+      [5, { ...WRITTEN, name: 'Mine', future: { kept: true } }],
+      [6, { ...WRITTEN, name: 'Mine', shared: 'yes' }],
     ] as const) {
       putEvents(t.store, t.org, [entry(t, seq, V1, me, stored)]);
       expect(await rejects(() => patchView(t.context, t.org, V1, { name: 'Again' }))).toBe('view_locked');
       expect(await rejects(() => deleteView(t.context, t.org, { ...BODY, id: V1, author: me }))).toBe('view_locked');
     }
-    expect(t.client.of('POST /v1/events')).toHaveLength(4);
+    expect(t.client.of('POST /v1/events')).toHaveLength(6);
   });
 
   it('names the owner by the first event of a view also when this browser cannot open it', async () => {

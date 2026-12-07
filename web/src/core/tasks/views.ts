@@ -546,11 +546,22 @@ export async function patchView(
     if (name === null) throw new SendError('request_invalid');
     if (name !== undefined && renamed(view.name, name)) nameFree(state, org, name, id);
     return {
-      ...raw,
+      ...searchForTitle(raw),
       ...(name !== undefined && { name }),
       ...(patch.shared !== undefined && { shared: patch.shared }),
     };
   });
+}
+
+/**
+ * The stored body (which fits the contract whole) as written again: an earlier view's `title` filter becomes its search
+ * when it has none and is dropped beside one, as the agent tool writes it – no client writes `title` (ADR-455 section 6).
+ */
+function searchForTitle(raw: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  const filters = raw.filters as Readonly<Record<string, unknown>>;
+  if (!('title' in filters)) return { ...raw };
+  const { title, ...rest } = filters;
+  return { ...raw, filters: 'search' in rest ? rest : { ...rest, search: title } };
 }
 
 /** The body as written: the fields of `ViewBody`, the contract's filters and an order always (the default one). */
@@ -575,7 +586,7 @@ function viewBody(view: ViewBody) {
   };
 }
 
-/** Deletes the own view (its newest body as stored with `deleted: true`). */
+/** Deletes the own view (its newest body as stored, `searchForTitle`, with `deleted: true`). */
 export function deleteView(context: TasksContext, org: string, view: SavedView): Promise<void> {
-  return writeOwnView(context, org, view.id, (_view, raw) => ({ ...raw, deleted: true }));
+  return writeOwnView(context, org, view.id, (_view, raw) => ({ ...searchForTitle(raw), deleted: true }));
 }
