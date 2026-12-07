@@ -39,7 +39,9 @@ request, `adr/README.md`.)
   - executes every operation and device request that needs a credential: all `github.*` operations with the
     connection's token and the identity's signing key (`github/`), GitHub connect by device flow (`github/device_flow.py`),
     `mail.find` (`mail/`), `dfx.debug` (`dfxdebug/`), `credential.check` and `mailbox.check` (`login/requests.py`), the
-    revocation at GitHub (`github/revoke.py`) and the branch keeper's GitHub reads (`github/keeper.py`).
+    revocation at GitHub (`github/revoke.py`) and the branch keeper's GitHub reads (`github/keeper.py`);
+  - on a Mac controller, calls the MDM's API with the operator's credential through the connector `MAC_MDM_COMMAND`
+    (`mac/mdm.py`, `mac/service.py`, `agent-runner mac devices`; ADR-325 §6a).
 - The hub application is blind by design ([ADR-003](003-zero-knowledge-hub.md), [§5](../KONZEPT.md#k-5)): it must not
   take these functions over in its own process.
 
@@ -239,7 +241,8 @@ sentence names devices of an organization itself, that sentence holds.
   of `hardware_only` apply to platform devices only, and on a device of an organization `hardware_only` keeps warning.
   The exception is an open deviation in [KONZEPT part D](../KONZEPT.md#d-offen) and ends with the decision.
 - Removed from the runner of a platform device: the `login` area, the quota, renewal and DFX key issuer tasks, the
-  credential cache, the platform-key sync, the GitHub, mail and `dfx.debug` executors with credentials, the `login`
+  credential cache, the platform-key sync, the GitHub, mail and `dfx.debug` executors with credentials, the MDM client
+  of the Mac controller (`mac/mdm.py` `CommandMdm`, the command `agent-runner mac devices`), the `login`
   extra in the install profile and the download of Claude Code for the host (`install/hosttools.py`); the
   `claude-code` entry of the signed manifest of the own-device package (ADR-074), whose update removes the copy it
   installed, goes with the decision of D-538-1. A store migration deletes
@@ -271,7 +274,8 @@ path is removed only after every running session moved over by itself.
    section 6) new sessions and every renewal of a running session's provisioning get a relay grant
    (renewals happen anyway, 05-runner.md §10.2); a session keeps its old provisioning until then, so none loses model
    access. The operator's secrets are imported as records; the pool serves from records only.
-5. **P4 operations**: `github.*`, `mail.find`, `dfx.debug` and `github.connect` run centrally.
+5. **P4 operations**: `github.*`, `mail.find`, `dfx.debug`, `github.connect` and the MDM calls of the Mac controllers
+   run centrally.
 6. **P5 central platform key** (section 5): the release that knows the central family is on the central executors and
    in the operator CLI; the operator certifies its first epoch and wraps it for the central executors only; `CK` are
    sealed for it, the operator secrets re-sealed, and every new secret goes to it. No device is decertified.

@@ -160,7 +160,10 @@ physical Mac mini of a stock of boxes the operator released for it. This chapter
 - Billing (ADR-062, 12-billing.md §4): every assigned Mac is metered to the second as `vm_kind` `mac`, price-list size
   `mac`; a task Mac is shared by the task's holding sessions, a session Mac belongs to its session. Erase time is not
   billed.
-- Operator: `agent-runner mac key|add|ready|erase|restore|retire|list|devices` (`agent_runner.mac.cli`).
+- Operator: `agent-runner mac key|add|ready|erase|restore|retire|list|devices` (`agent_runner.mac.cli`). Target of
+  [ADR-538](../adr/538-a-runner-is-only-hardware.md) (rule [E-58](../KONZEPT.md#e-58), step P4): `devices` and the
+  MDM part of `erase` call the MDM through the central executor, which holds the connector and the operator's MDM
+  credential; the controller's command only asks it. This line describes the state built today.
 
 ## 10. What production needs
 - Mac minis (M6) for the stock, each cabled to its controller (a free Thunderbolt/USB-C port per box; a second USB-C

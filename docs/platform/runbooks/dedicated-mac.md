@@ -32,6 +32,8 @@ agent-runner mac list
 agent-runner mac devices            # the MDM's devices and the box of the stock with each serial
 ```
 `--ecid` (the box's ECID as `cfgutil --format JSON list` shows it in DFU mode) cables the box for the emergency path.
+`mac devices` calls the MDM through the connector of §5 today; from ADR-538 P4 it asks the central executor instead
+(legacy path until then, §5).
 
 ## 5. MDM connector
 **Legacy path until ADR-538 P4** (rule [E-58](../KONZEPT.md#e-58)): the connector calls the MDM with the operator's
