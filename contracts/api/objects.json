@@ -1844,7 +1844,8 @@
                 "bundle_replaced",
                 "invite_created",
                 "device_request",
-                "agent_paired_remote"
+                "agent_paired_remote",
+                "passkey_added"
               ]
             },
             "agent": {
