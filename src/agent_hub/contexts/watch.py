@@ -48,8 +48,8 @@ itself. It decides centrally **who** watches what and keeps the result:
   reports the conflict again with its next tick) or `told` (this conflict was told already, nothing kept).
 - **Closed tasks** are never reopened by the watch: their links are not assigned and a report of one is `found:
   false`. The conflict stays visible where the last report left it (`watch` of the link) and in `pr list`/`pr show`,
-  which read the pull request's state themselves; a person who writes into the task reopens it as always, and its next
-  session is told.
+  which read a stored state the hub no longer calls current (older than `CURRENT_S`, `watches`) fresh through a
+  device; a person who writes into the task reopens it as always, and its next session is told.
 - **Once per conflict**: a notice is kept only for a `conflict_key` that was not told for the link (`told_key`); a
   report of a told session ends the link's waiting notice; a report that settles the state otherwise (`clean`, or the
   pull request `merged` or `closed`) drops it, while `checking` (pending data, or a link the device could not read
