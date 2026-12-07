@@ -18,10 +18,11 @@ RestartSec=1s
 # When the whole VM runs out of memory the kernel kills a session's process, not the process every session's hooks
 # and tools depend on (a shortage of the whole VM must not end every session's control path at once).
 OOMScoreAdjust=-900
-# Its own bound, so the protection never turns a growth of this unit into kills of sessions: the unit (with the tmux
-# server, also -900) holds about 50 MB on a fresh VM and the alert agent-runner-guest-memory-high fires above 300 MB
-# for both services; above this cap the kernel ends this unit's largest process and Restart=always brings it back,
-# while the sessions' calls wait for it (apisock.RECONNECT_SECONDS).
+# Its own bound, so the protection never turns a growth of this unit into kills of sessions: it holds about 50 MB on a
+# fresh VM and the alert agent-runner-guest-memory-high fires above 300 MB for both services. A kill at the cap stops
+# the whole unit (OOMPolicy=stop) and Restart=always starts it again while the sessions' calls wait for it
+# (apisock.RECONNECT_SECONDS). The tmux server runs in a scope of its own (agent_guest/tmux.py), so sessions survive
+# that restart; it inherits -900 without a cap of its own, its panes keep tmux's default 2000 lines each.
 MemoryMax=2G
 NoNewPrivileges=yes
 UMask=0077
