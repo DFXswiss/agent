@@ -8,7 +8,6 @@ import {
   attentionGroup,
   type AttentionRow,
   before,
-  CATEGORIES,
   type Category,
   FRAME_MS,
   flushAttention,
@@ -24,14 +23,10 @@ import {
   isSummary,
   type ListKind,
   matches,
-  type Overview,
-  OVERVIEW_CATEGORIES,
   OVERVIEW_LIST,
-  overviewOf,
   OVERVIEWS,
   putSummary,
   situationKind,
-  situationOf,
   SITUATIONS,
   queueAttention,
   staleRow,
@@ -68,8 +63,21 @@ describe('validation', () => {
       { updated_at: 'x' },
       { wait_until: 'soon' },
       { wait_until: 5 },
+      // the fields the hub derives (contracts/changes/ATTENTION-STATE.md): a word the vocabulary does not have
+      { agent_state: 'thinking' },
+      { since_kind: 'later' },
+      { overview: 'open' },
+      { situation: 'closed' },
+      { next_action: 'merge' },
+      { waits_for: '' },
     ])
       expect(isAttentionRow({ ...record('t'), ...bad })).toBe(false);
+    // the old form without them is refused: the client never derives them itself
+    const { agent_state: _state, since_kind: _since, ...old } = record('t');
+    expect(isAttentionRow(old)).toBe(false);
+    expect(isAttentionRow(record('t', { overview: null, situation: null, next_action: null, waits_for: 'u' }))).toBe(
+      true,
+    );
     expect(isAttentionRow(null)).toBe(false);
     expect(isCategory('done')).toBe(true);
     expect(isCategory('idle')).toBe(false);
@@ -247,28 +255,13 @@ describe('groups', () => {
 });
 
 describe('the overview of the open tasks', () => {
-  it('puts every record of an open task into exactly one number and a closed one into none', () => {
-    const cases: [Partial<AttentionRow>, Overview | null][] = [
-      [{ category: 'working', reason: 'working' }, 'working'],
-      [{ category: 'working', reason: 'queued' }, 'working'],
-      [{ category: 'blocked', reason: 'quota_wait' }, 'no_agent'],
-      [{ category: 'needs_decision', reason: 'question' }, 'waiting'],
-      [{ category: 'needs_decision', reason: 'approval' }, 'waiting'],
-      [{ category: 'needs_decision', reason: 'device_missing' }, 'waiting'],
-      [{ category: 'blocked', reason: 'session_failed' }, 'no_agent'],
-      [{ category: 'done', reason: 'idle' }, 'no_agent'],
-      // a reason a later release adds stays in its category's number
-      [{ category: 'done', reason: 'captured' }, 'no_agent'],
-      [{ category: 'done', reason: 'closed' }, null],
-      [{ category: 'archived', reason: 'idle' }, null],
-    ];
-    for (const [fields, expected] of cases) expect(overviewOf(record('t', fields))).toBe(expected);
-    // the categories split into the three numbers without overlap
-    const owners = OVERVIEWS.flatMap((name) => OVERVIEW_CATEGORIES[name]);
-    expect([...owners].sort()).toEqual([...CATEGORIES].sort());
+  it('puts a record into the number the hub names on it (contracts/changes/ATTENTION-STATE.md)', () => {
+    expect(OVERVIEWS).toEqual(['working', 'waiting', 'no_agent']);
     expect(OVERVIEW_LIST).toEqual({ working: 'working', waiting: 'needs_decision', no_agent: 'no_agent' });
-    expect(inList('no_agent', record('t', { category: 'blocked' }))).toBe(true);
+    expect(inList('no_agent', record('t', { category: 'blocked', reason: 'session_failed' }))).toBe(true);
     expect(inList('no_agent', record('t', { category: 'done', reason: 'closed' }))).toBe(false);
+    // the hub's `overview` decides, never the client's reading of the category
+    expect(inList('no_agent', record('t', { category: 'blocked', overview: 'working' }))).toBe(false);
     expect(inList('blocked', record('t', { category: 'blocked' }))).toBe(true);
   });
 
@@ -307,10 +300,9 @@ describe('the overview of the open tasks', () => {
       category: 'no_agent',
       filter: mine,
       rows: [
-        record('a', { category: 'blocked', reason: 'session_failed', since: at(2) }),
-        record('b', { category: 'done', reason: 'idle', since: at(1) }),
+        record('a', { category: 'blocked', reason: 'session_failed', since: at(2), waits_for: 'me' }),
+        record('b', { category: 'done', reason: 'idle', since: at(1), waits_for: 'other' }),
       ],
-      owners: { a: 'me', b: 'other' },
       nextBefore: null,
       first: true,
     });
@@ -320,39 +312,13 @@ describe('the overview of the open tasks', () => {
 });
 
 describe('the situations of the open tasks (HOT-53)', () => {
-  it('lie each in one overview and cover every open record once', () => {
-    const overview = {
-      answer: 'waiting',
-      person: 'waiting',
-      merge: 'waiting',
-      decision: 'waiting',
-      stuck: 'no_agent',
-      paused: 'no_agent',
-      result: 'no_agent',
-      todo: 'no_agent',
-      working: 'working',
-    } as const;
-    for (const category of CATEGORIES)
-      for (const reason of [
-        'question',
-        'assigned',
-        'merge',
-        'credit_empty',
-        'session_failed',
-        'quota_wait',
-        'idle',
-        'unstarted',
-        'queued',
-        'closed',
-      ]) {
-        const row = record('t', { category, reason });
-        const situation = situationOf(row);
-        if (overviewOf(row) === null) expect(situation).toBeNull();
-        else expect(overview[situation!]).toBe(overviewOf(row));
-        expect(SITUATIONS.filter((name) => inList(situationKind(name), row))).toEqual(
-          situation === null ? [] : [situation],
-        );
-      }
+  it('put a record into the list of the situation the hub names on it, a closed one into none', () => {
+    for (const situation of SITUATIONS) {
+      const row = record('t', { situation });
+      expect(SITUATIONS.filter((name) => inList(situationKind(name), row))).toEqual([situation]);
+    }
+    const closed = record('t', { category: 'done', reason: 'closed' });
+    expect(SITUATIONS.filter((name) => inList(situationKind(name), closed))).toEqual([]);
   });
 
   it('keep the order of their category and the closed list newest first', () => {
@@ -402,23 +368,19 @@ describe('narrowed groups', () => {
     expect(attentionGroup(store.getState().attention, 'o', 'needs_decision').code).toBeNull();
   });
 
-  it('match a record by category, known owner and the bound', () => {
+  it('match a record by category, the person the hub says it waits for and the bound', () => {
     const store = createStore();
     const mine = narrowed(store, 'needs_decision', MINE);
     const today = narrowed(store, 'done', TODAY);
-    expect(matches(mine, record('a'), { a: 'me' })).toBe(true);
-    expect(matches(mine, record('a'), { a: 'other' })).toBe(false);
-    expect(matches(mine, record('a'), {})).toBe(false);
-    expect(matches(mine, record('a', { category: 'blocked' }), { a: 'me' })).toBe(false);
-    // a task captured for another person waits for that person, not for its owner (ADR-351)
-    const assigned = (person: string) => record('p', { reason: 'assigned', ref_kind: 'user', ref_id: person });
-    expect(matches(mine, assigned('me'), { p: 'other' })).toBe(true);
-    expect(matches(mine, assigned('other'), { p: 'me' })).toBe(false);
-    expect(matches(today, record('d', { category: 'done', since: at(2) }), {})).toBe(true);
-    expect(matches(today, record('d', { category: 'done', since: at(1) }), {})).toBe(false);
+    expect(matches(mine, record('a', { waits_for: 'me' }))).toBe(true);
+    expect(matches(mine, record('a', { waits_for: 'other' }))).toBe(false);
+    expect(matches(mine, record('a', { waits_for: null }))).toBe(false);
+    expect(matches(mine, record('a', { category: 'blocked', waits_for: 'me' }))).toBe(false);
+    expect(matches(today, record('d', { category: 'done', since: at(2) }))).toBe(true);
+    expect(matches(today, record('d', { category: 'done', since: at(1) }))).toBe(false);
   });
 
-  it('page with the owners of their tasks and take in changed records only when they match', () => {
+  it('page and take in changed records only when they match', () => {
     const store = createStore();
     setActiveOrg(store, 'o');
     const change = (row: AttentionRow) => {
@@ -429,31 +391,21 @@ describe('narrowed groups', () => {
       org: 'o',
       category: 'needs_decision',
       filter: MINE,
-      rows: [record('a', { since: at(1) })],
-      owners: { a: 'me' },
+      rows: [record('a', { since: at(1), waits_for: 'me' })],
       nextBefore: null,
       first: true,
     });
     page(store, 'blocked', [record('b', { category: 'blocked' }), record('c', { category: 'blocked' })]);
-    groupPage(store, {
-      org: 'o',
-      category: 'blocked',
-      rows: [],
-      owners: { b: 'me', c: 'other' },
-      nextBefore: null,
-      first: false,
-    });
     groupPage(store, { org: 'o', category: 'done', filter: TODAY, rows: [], nextBefore: null, first: true });
     expect(narrowed(store, 'needs_decision', MINE).ids).toEqual(['a']);
-    expect(store.getState().attention.owners).toEqual({ a: 'me', b: 'me', c: 'other' });
-    // a task of the user's that comes to need a decision enters; one of another owner does not
-    change(record('b', { since: at(2), updated_at: at(2) }));
-    change(record('c', { since: at(3), updated_at: at(3) }));
+    // a task that comes to wait for the user enters; one that waits for another person does not
+    change(record('b', { since: at(2), updated_at: at(2), waits_for: 'me' }));
+    change(record('c', { since: at(3), updated_at: at(3), waits_for: 'other' }));
     change(record('u', { since: at(4), updated_at: at(4) }));
     expect(narrowed(store, 'needs_decision', MINE).ids).toEqual(['a', 'b']);
     expect(ids(store, 'needs_decision')).toEqual([]);
     // a decision answered leaves the narrowed group
-    change(record('a', { category: 'working', since: at(5), updated_at: at(5) }));
+    change(record('a', { category: 'working', reason: 'working', since: at(5), updated_at: at(5), waits_for: 'me' }));
     expect(narrowed(store, 'needs_decision', MINE).ids).toEqual(['b']);
     // "today": only records finished at or after the bound
     change(record('b', { category: 'done', since: at(6), updated_at: at(6) }));

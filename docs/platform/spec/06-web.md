@@ -125,7 +125,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/o/:org` | home: first-task composer (§4) and recent tasks of the default workgroup | org:member |
 | `/o/:org/tasks` | task overview: all tasks of the readable workgroups (§5.1a, KOR-32) | org:member |
 | `/o/:org/w/:wg` | task list + composer of a workgroup (§5.1) | wg:read |
-| `/o/:org/t/:task` | the task (§5.2b Details, default since 2026-12-02), tabs: Details, Claude Code (§5.2a, `?tab=terminal`), Chat (§5.2), Sessions, Pull requests (§5.6), Operations, Costs, Whiteboard, Audit | task:read |
+| `/o/:org/t/:task` | the task (§5.2b Details, default since 2026-12-02), tabs: Details, Claude Code (§5.2a, `?tab=terminal`), Chat (§5.2), Sessions, Pull requests (§5.6), CI (§5.6a, `?tab=ci`), Operations, Costs, Whiteboard, Audit | task:read |
 | `/o/:org/s/:session` | session detail: terminal (§5.5), chat of that session, children; below its facts the Claude subscriptions that served it, each named as in §5.2c with its tokens, requests, share and first and last use, the one in use now, or "now on no subscription (<access>)" (`session.subscriptions`, ADR-103 §5) | task:read |
 | `/o/:org/whiteboard` and `/o/:org/w/:wg/whiteboard` | whiteboards (§6.1) | org:member / wg:read |
 | `/o/:org/members` | members and rights (§7.1) | org:member (edit: admin) |
@@ -503,18 +503,22 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   navigation entry "Subscriptions" ("Abos") for every signed-in user, right below Orchestrator in the sidebar and the
   navigation row, on phones under "More" (`screens/subscriptions/nav.ts`), marked as the current page also on its
   sub-page "Who used how much" (`nested`); the settings keep their link to it.
-  **Preview of the next 7 days** (ADR-091 §3d, 2026-12-02): the chart "Net free over time" at the top of the page
-  (ADR-091 §3c) has next to its range switch the switch "Preview next 7 days", on by default. On, the chart continues
-  right of a line "now" over the next 168 hours on the same linear time axis, on a light background with the caption
-  "Preview · without further use": each line dashed and as steps (one step at each reset of a counted window and each
+  **Preview** (ADR-091 §3d, 2026-12-02, "now" in the middle since 2026-12-04): the chart "Net free over time" at the
+  top of the page (ADR-091 §3c) has next to its range switch the switch "Preview as long as the range" ("Vorschau
+  gleich lang wie der Zeitraum"), on by default. On, the time axis is exactly `[now − R, now + R]` for the chosen range
+  R – the course of the last R left of a line "now" in the middle, reaching the left end (the chart reads one step
+  more, the one that holds `now − R`), the preview over the next R right of it (also beyond 7 days for 30 and 90
+  days), moving with the page's clock and with ticks that never overlap –, on a light
+  background with the caption "Preview · without further use": each line dashed and as steps (one step at each reset of a counted window and each
   release of an exhausted subscription), a dot where it reaches 100 % – the page's own total (`sections`) at each later
   time if nothing more is used, following "Fable" and the categories as the list does; its value at "now" is the
   figure the list shows. One sentence above the chart explains it; below the chart, per line, when it reaches 50 %,
-  75 % and 100 % free ("from 14:05 (in 1 h 30 min)" as a release is written, "already now", "not within 7 days"). The
-  tooltip, the legend and the data table mark the foreseen values ("· preview", now "· now"); a phone's sparkline draws
-  the preview the same way, labelled with each line's value at "now" (the figure the list shows) and the caption. Off,
-  the chart is the course alone. Computed in the browser (`core/subscriptions/preview.ts`), no route of its own; the
-  agent tool's `subscriptions history --preview` gives the same.
+  75 % and 100 % free within the next 7 days, whatever the range ("from 14:05 (in 1 h 30 min)" as a release is
+  written, "already now", "not within 7 days"). The tooltip, the legend and the data table mark the foreseen values
+  ("· preview", now "· now"); a phone's sparkline draws the preview the same way, labelled with each line's value at
+  "now" (the figure the list shows) and the caption. Off, the chart is the course alone, "now" at its right end. Computed in the browser (`core/subscriptions/preview.ts`), no
+  route of its own; the agent tool's `subscriptions history --preview` gives the same rule over the 7 days of the
+  milestones.
 - **Who used how much** (KOR-75, [ADR-103](../adr/103-subscription-usage-per-person.md)): the sub-page
   `/subscriptions/usage` of the page `/subscriptions` (2026-12-02: the section below the categories made the page too
   long), linked below the page's heading ("Who used how much"); a link "Back to My subscriptions" leads back. The same
@@ -548,45 +552,46 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   tree (`GET /v1/tasks/{task}`): main agent, subagents indented below the agent they report to, each with its state (at
   most 100 shown, the rest counted).
 - **One state per card** (2026-12-01: „es steht "niemand arbeitet daran" und gleichzeitig "in Arbeit" ???“): an
-  entry, and a main agent of "By person" (§4.0a), shows exactly one state of its agent, in one vocabulary derived from
-  the real data (`core/attention/agent-state.ts`): the task's attention record, the state of its main session and the
-  task row – never the ticket status of ADR-107. The entry shows neither the ticket status, nor the task's state
-  badge, nor "Main agent: …".
+  entry, and a main agent of "By person" (§4.0a), shows exactly one state of its agent, in one vocabulary. The hub
+  derives the word from the task's attention record (`agent_state` of the `attention_row`,
+  `agent_hub.attention.derive.AGENT_STATES`; 03-api.md §4.6.0, contracts/changes/ATTENTION-STATE.md) – never from the
+  ticket status of ADR-107 – and the client shows it in its words (`core/attention/agent-state.ts`) and derives none.
+  The entry shows neither the ticket status, nor the task's state badge, nor "Main agent: …".
 
-  | State | English | Deutsch | When |
+  | State | English | Deutsch | When (the hub's record) |
   |---|---|---|---|
-  | `working` | Agent is working | Agent arbeitet | only while a session works: `working/working` while the main session is unknown or `working`; `working/operation`, `working/subagents` |
-  | `result` | Result ready – waiting for you | Ergebnis liegt vor – wartet auf dich | `done/idle`; a `working` record whose main session is already `idle`, `stopping` or `stopped` |
+  | `working` | Agent is working | Agent arbeitet | `working/working`, `working/operation`, `working/subagents`, `working/github_wait` |
+  | `result` | Result ready – waiting for you | Ergebnis liegt vor – wartet auf dich | `done/idle` |
   | `question` | Question for you | Frage an dich | every `needs_decision` record except `assigned` and `merge` |
   | `merge` | Waiting for the merge | Wartet auf Merge | `needs_decision/merge`: the task's own pull request waits for its merge (HOT-53) |
   | `assigned` | Waiting for the assigned person | Wartet auf die zugewiesene Person | `needs_decision/assigned`; with the person's name where the directory knows it: "Waiting for Ada" / "Wartet auf Ada" (HOT-53) |
-  | `starting` | Starting | Startet | `working/queued`, `working/starting`, a main session in a start state |
-  | `failed` | Failed | Fehlgeschlagen | every `blocked` record except `quota_wait`, a failed main session |
-  | `paused` | Paused | Pausiert | `blocked/quota_wait` (waiting for model quota, continues by itself), a suspended main session |
-  | `closed` | Closed | Abgeschlossen | a closed task; `done/closed` while the row is not open again (a reopened row overtakes it) |
-  | `none` | No agent started | Kein Agent gestartet | a task without a main session (E-41): the hub's `done/unstarted` (HOT-53), from an older hub `done/idle` |
+  | `starting` | Starting | Startet | `working/queued`, `working/starting` |
+  | `failed` | Failed | Fehlgeschlagen | every `blocked` record except `quota_wait` |
+  | `paused` | Paused | Pausiert | `blocked/quota_wait` (waiting for model quota, continues by itself; a stored `working/quota_wait` of before 2026-12-01 as well) |
+  | `closed` | Closed | Abgeschlossen | `done/closed` |
+  | `none` | No agent started | Kein Agent gestartet | `done/unstarted`: a task without a main session (E-41, HOT-53) |
 
-  Without a record (or with a category the release does not know) the main session's state decides, then the task
-  row's. Beside the word, after " · ", the reason in plain words (ADR-076 §1 table, `quota_wait` / `quota_choice` with
+  Without a record (the hub derives one for every task; until its backfill reached a task) no state word is shown.
+  Beside the word, after " · ", the reason in plain words (ADR-076 §1 table, `quota_wait` / `quota_choice` with
   their time; the words of the states themselves are this table's) only where it says more than the word ("Failed ·
   The computer is not reachable", "Question for you · The agent asks for your approval"); `question`, `assigned`,
-  `idle`, `closed`, `working`, `starting` and an unknown reason add nothing. The line after it follows the state word,
-  never the tile the card stands in: "Running for 5 min" (`working`), "Starting for …", "Waiting for …" (`question`,
+  `idle`, `closed`, `working`, `starting` and an unknown reason add nothing. The line after it follows the state word
+  (the hub's `since_kind`), never the tile the card stands in: "Running for 5 min" (`working`), "Starting for …", "Waiting for …" (`question`,
   `assigned`), "Failed for …" (`failed`), "Paused for …", "Finished 14:05" (`result`, `closed`), "Captured 14:05"
   (`none`); the subagents only while the agent works. Each tile of the start page holds the tasks of one situation
   (HOT-53, the table above), and its words are those of its cards: "Stuck" holds the cards "Failed", "Paused" the cards
   "Paused", "No agent started" the cards "No agent started", "Waiting for the merge" the cards "Waiting for the merge",
-  "Result ready" the cards "Result ready – waiting for you"; "Running" holds "Agent is working" and "Starting" (and a
-  card whose session already ended its turn before the record followed), "Waiting for an answer" and "Needs a
-  decision" the cards "Question for you" (with the reason beside it), "With a person" the cards "Waiting for …".
+  "Result ready" the cards "Result ready – waiting for you"; "Running" holds "Agent is working" and "Starting",
+  "Waiting for an answer" and "Needs a decision" the cards "Question for you" (with the reason beside it), "With a
+  person" the cards "Waiting for …". A card belongs to a tile's list by the `situation` the hub names on its record, to
+  "No agent" by its `overview`, and to "Waiting for me" by the person it `waits_for`; the client derives none of them.
 - **The same word everywhere**: the rows of the task lists (§5.1, §5.1a) show this word as their state badge ("Result
-  ready – waiting for you", never "Ready"): from the task's attention record and main session where the browser holds
-  them, else from what the list's overview filter says of the row (`overviewHint`: a row listed under "Needs a
-  decision" reads "Question for you" or, captured for a person, "Waiting for the assigned person"; under "Running" a row
-  still waiting for a computer or starting reads "Starting"; under "No agent" never "Starting"), else from the row; the
-  head of a task and its tab "Details" (§5.2b) show the same line as the card. The ticket status of ADR-107 is a
+  ready – waiting for you", never "Ready"): every row of `GET /v1/workgroups/{wg}/tasks` carries its record
+  (`attention`), which live `attention` frames keep current; the head of a task and its tab "Details" (§5.2b) show the
+  same line as the card. The ticket status of ADR-107 is a
   person's bookkeeping and always carries its name: "Ticket: Begun" in a row, "Ticket status" in the fields of a task.
-- **Act without opening the task** (the next step, never only an explanation, E-05): `question` shows the agent's
+- **Act without opening the task** (the next step, never only an explanation, E-05; which step a record offers is the
+  hub's `next_action`, and a waiting task's step in the countdown panel §4.4 the row's `waiting_action`): `question` shows the agent's
   question (the sealed `operation.params` opened in the browser) with an answer field (sends a follow-up prompt);
   `approval` shows the question with "Approve" / "Decline" and an optional comment (a prompt starting with
   `Approved.` / `Declined.`, ADR-076 §8); `connection_missing` starts the GitHub connection (§8.1);
@@ -930,17 +935,19 @@ The task itself as a ticket: everything the platform knows about the task as an 
 sessions (`ui/task-tabs/details/`). Since the owner's decision of 2026-12-02 ("nein, ich will dass es der default der
 plattform so macht"; ADR-105 addendum, KONZEPT E-43) it is the first tab and opens for the plain link of a task – a
 link without `tab` or with an unknown one, wherever it comes from: the app's own links and the push notification give
-the plain link, a link pasted from outside resolves the same, and a commit status gives the link its CI configuration
-names (its documented example is now the plain task link `/o/<org id>/t/{task_id}`, which opens "Details"; the old
-example `/tasks/{task_id}` was no route of the client, ADR-105 addendum);
+the plain link, a link pasted from outside resolves the same, and a commit status that is not one of a check - the
+error of a CI definition that does not fit, or every status while the runner takes no CI reports - gives the link its
+CI configuration names (its documented example is now the plain task link `/o/<org id>/t/{task_id}`, which opens
+"Details"; the old example `/tasks/{task_id}` was no route of the client, ADR-105 addendum); the statuses of a head's
+checks link to its CI page instead (§5.6a "One head");
 the UI health report names it `task.details`. "Claude Code" (§5.2a) and Chat follow it. The task list links here
 (a row of §5.1 and §5.1a opens `?tab=details`); every link with a `tab` keeps opening that tab.
 
 - **About this task** (`task.details.summary`): number (`#<number>`, "–" from a hub before KOR-52), title, workgroup
   ("Workgroup without a name" until its name is known), the one state of the task's agent – the line of the start
   page's card (§4.0 "One state per card": "Result ready – waiting for you", "Agent is working", "Failed · …", "No agent
-  started", …, from the task's attention record: `attention` of `GET /v1/tasks/{task}`, then the `attention` frames;
-  before it arrives the main session and the row decide), the same line as in the head of the task –, created by (the
+  started", …, the hub's `agent_state` of the task's attention record: `attention` of `GET /v1/tasks/{task}`, then the
+  `attention` frames; no state is shown until the hub's record arrives), the same line as in the head of the task –, created by (the
   signed author, KOR-04) and when, the last change (the later of the last activity and the last state change), and the
   total of the task's charges as a link
   to the tab Costs (`GET /v1/tasks/{task}/charges`, read again when the task changes its state and after a reconnect;
@@ -1202,7 +1209,20 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   repository (a fork) says that "Fix conflicts" is not available.
 - **Fix conflicts** (users with `task:write`, only for a conflict in the same repository) posts the fixed platform
   instruction v1 (`core/pulls/instruction.ts`, equal to `agent_platform/pulls.py`) as an ordinary prompt to the
-  linked task (`POST /v1/tasks/{task}/prompts`), so the task's own conversation resumes (ADR-072).
+  linked task (`POST /v1/tasks/{task}/prompts`), so the task's own conversation resumes (ADR-072). After the send it
+  records the person's request as the task's `asked` involvement (`POST /v1/workgroups/{wg}/pr-involvement`, ADR-650);
+  a refusal of that record never fails the send.
+- **Who worked on it** (ADR-650, `ui/pulls/Involved.tsx`, `core/pulls/involvement.ts`): in every row, on request,
+  every task and session that took part in the pull request (`GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}`
+  under every epoch the browser holds, rows and links opened and bound like links): one row per task (at most 100) with
+  its title (the row's own task as "The linked task", its title stands in the row already) and one line naming each
+  session that took part (and every main session) with kind, model and roles with their times - "Review 1", "Review 2"
+  per reviewing session, "Pushed after a review" - then a person's entries and how many further sessions of the task
+  took no part ("N more sessions of the task took no part"). Rows and links that do not verify are counted, never
+  shown; a list the hub cut, or more than 100 tasks, says so; a failed read can be repeated. "Who worked on a pull request?" of the workgroup
+  view shows the same for any pasted address, also of a pull request without a link, and says when no task or session
+  of this workgroup worked on it (the tool's `pr show` reads every workgroup the person may read), or that the hub does
+  not record it yet (every read answered `404`).
 - **Feedback.** "Conflicts fixed, branch updated (merge commit …)" once the task's verified operation events hold a
   succeeded `github.push` to the pull request's head branch of a commit made by `github.commit` with `merge: true`
   (`core/pulls/fixed.ts`); the state is then read again until it shows the merge commit as head.
@@ -1225,7 +1245,39 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   `pulls.conflict`, `pulls.github`, `pulls.task`, `pulls.fix`, `pulls.fix.sent`, `pulls.recheck`, `pulls.fixed`,
   `pulls.fork`, `pulls.connect`, `pulls.unlink`, `pulls.unavailable`, `pulls.more`, `pulls.link.input`,
   `pulls.link.task`, `pulls.link.submit`, `pulls.link.created`, `pulls.link.exists`, `pulls.link.invalid`,
-  `pulls.list`, `task.pulls`, `attention.pull`, `attention.pulls.more`, `attention.fix-conflicts`.
+  `pulls.list`, `task.pulls`, `attention.pull`, `attention.pulls.more`, `attention.fix-conflicts`; ADR-650:
+  `pulls.involved.open`, `pulls.involved` (`pulls.involved.task` with `data-task`, `pulls.involved.own`,
+  `pulls.involved.task-link`, `pulls.involved.line`, `pulls.involved.none` with `data-older`,
+  `pulls.involved.truncated`, `pulls.involved.unverified`), `pulls.involved.loading`, `pulls.involved.error`,
+  `pulls.involved.lookup` (`.input`, `.submit`, `.invalid`).
+
+### 5.6a CI (`/o/:org/t/:task?tab=ci`, one head: `?tab=ci&run=<run>`, [ADR-691](../adr/691-ci-check-page.md))
+
+- **What.** The checks of `.agent/ci.json` that the platform's own CI ran for the task's pull request heads
+  (spec 16 §18.1): one block per head (run), newest first, with repository, number and the first 12 characters of the
+  commit, the run's state (red as soon as one check is red, green only when every check passed, else in progress) and
+  when it was queued; per check its name, state ("Waiting for Review 1", queued, running, passed, failed, timed out,
+  cancelled, error, superseded) with the reason, exit code and test counts, start, duration and "Open log" once it
+  ended (the log viewer of §5.2, text only, one page at a time). There is no live log: a running check shows "After
+  the end".
+- **Source.** The verified, decrypted `ci.check` events of the task (`core/ci/checks.ts`): the newest four pages of the
+  kind for the task (with `ref` = the run for one head) are read when the tab opens, the live channel adds the rest. A
+  body that does not follow `body_ci_check` is left out; a later body of a run that names another head is left out.
+- **One head.** `?tab=ci&run=<run>` (a UUIDv7; anything else is ignored) shows that run alone with "All runs of this
+  task"; the CI controller gives this address to every status of the head's checks (`agent/ci` and each
+  `agent/<name>`). An unknown run says so. A restarted
+  controller follows a head again under a new run: the list shows the newest run of each head by the same device (a
+  run of another device never replaces one), and an older run reached by its address - its pages are read together
+  with the task's newest - says it was replaced and links to the newest (`ci.run.replaced`, `ci.run.newest`).
+- **Untrusted content.** Repository, check name, commit and codes are checked against the contract's patterns and
+  closed lists; everything is rendered as text, nothing from a pull request becomes markup or a link.
+- **Volume** (ADR-086): the runs are a windowed list (`task.ci`, 20 rows per move, at most 100 rendered); the checks
+  of one run are at most 20. The view type of the UI health report is `task.ci` (`contracts/enums/ui-views.json`); the
+  volume gate measures the tab and the list (`e2e/volume/task-tabs.spec.ts`, one run per round of the volume task).
+- Test IDs: `task.ci` (`data-status`), `ci.runs`, `ci.run` (`data-run`, `data-state`), `ci.run.head`, `ci.run.state`,
+  `ci.run.open`, `ci.run.replaced`, `ci.run.newest`, `ci.all`, `ci.check` (`data-check`, `data-state`, `data-failed`), `ci.check.state`,
+  `ci.check.reason`, `ci.check.exit`, `ci.check.summary`, `ci.check.started`, `ci.check.duration`, `ci.check.log`,
+  `ci.loading`, `ci.empty`, `ci.failed` (the shared `LoadError` of §12.6 with its "Try again").
 
 ## 6. Whiteboards and notifications
 
@@ -1254,19 +1306,24 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
 
 ### 6.2 Notifications
 
-- Bell with unread badge (from `GET /v1/me.unread_notifications`, updated by SSE `notification`).
-- Center (`/notifications`): newest first, content-free texts built client-side from kind + decrypted target names
+- Bell with unread badge: the hub's count (rule E-58) – `unread_notifications` of `GET /v1/me`, then the `unread` of
+  each SSE `notification` frame and of the answer of `POST /v1/notifications/read`, the latest of them; the client
+  counts nothing itself.
+- Center (`/notifications`): newest first, content-free texts built client-side from kind, the hub's `detail` (the
+  hub splits the reference once, 03-api.md §4.9; the client reads no `ref`) and decrypted target names
   ("New whiteboard entry in workgroup X", "Task Y is waiting for you", "Task Y failed", "Z accepted the invitation",
   and, for rows of the retired kind `rotation.required` that the hub no longer creates (ADR-058 §3), the neutral
   "Access in X is being updated"; `task.attention`: "Task Y needs your decision" / "Task Y is stuck" with the reason
-  from `ref`, KOR-39; `device.needed` to admins: "Workgroup X in Y needs a computer – assign one", to the devices
+  from the detail, KOR-39; `device.needed` to admins: "Workgroup X in Y needs a computer – assign one", to the devices
   screen; `operator.request` to operators, account level: "Organization <id> has used up its credit and requests
   more" / "… waits for access to the platform's computers", ADR-079; `model.switched` to the task's owner: "Task Y:
-  model switched: own subscription → DFX access over OpenRouter (own subscription used up until 14:05)" from `ref` =
-  `<from>:<to>:<until or empty>` (access values `subscription` – "own subscription" / "eigenes Abo" –, `operator` –
-  "organization's subscription" / "Abo der Organisation" –, `api_key`, `platform`; a malformed ref: "Task Y: model switched"), to the task, ADR-081 §5); click
-  marks read and navigates
-  (`task.attention`: to the situation view entry); "Mark all read".
+  model switched: own subscription → DFX access over OpenRouter (own subscription used up until 14:05)" from the
+  detail `{from,to,until}` (access values `subscription` – "own subscription" / "eigenes Abo" –, `operator` –
+  "organization's subscription" / "Abo der Organisation" –, `api_key`, `platform`; without a detail: "Task Y: model
+  switched"), to the task, ADR-081 §5); click marks read and navigates to the route of the hub's `target`
+  (`task.attention`: to the situation view entry); only a support person who is no member of the row's organization
+  (membership as the client verified it from the signed log) opens the support area instead – the one check that stays
+  in the client; "Mark all read".
   The rows are a windowed list (ADR-086 §1): 100 rows at first, 50 more per "show older" or loaded page, at most 200
   rendered; older pages come from the hub (`before` cursor) only through "Load more", offered when the window reaches the
   loaded end. The names of all rows come from one selector of the list.
