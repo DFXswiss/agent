@@ -91,8 +91,9 @@ the reasons for waiting, the refusal path (level 4, `refused`), the keys rule (`
 are unchanged, and the result still follows from the inputs alone (no clock, no randomness).
 
 So among the devices that are not the last resort and not catching up, level 1 never wins on a device over its CPU
-bound while another such device is under its own, and when every such device is over its bound the least loaded one
-takes the session. Keys 1 and 2 stay first on purpose (the catch-up rule is kept unchanged): a device that is catching
+bound while another such device is under its own. When every such device is over its bound, the CPU step still
+applies among them: the device with the most headroom (the least over its own bound) and every device within 20 points
+of it rank alike, and among those the RAM and the level decide. Keys 1 and 2 stay first on purpose (the catch-up rule is kept unchanged): a device that is catching
 up goes after every device with room that is not, also one over its CPU bound, and is still chosen when no other device
 has room; that window ends with the device's next pull after it connects.
 

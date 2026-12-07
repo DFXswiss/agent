@@ -452,8 +452,10 @@ CPU_TABLE: list[tuple[str, list[Candidate], str]] = [
     ("starts without cores add nothing", [busy(A, 90, vm="running", starting=40, cpus=None), busy(B, 75)], A),
     ("a device without a load report counts as on its bound", [busy(A, None, vm="running"), busy(B, 80)], A),
     ("a device without a load report after one with a step more", [busy(A, None, vm="running"), busy(B, 70)], B),
-    # every device over its bound: the one least over
+    # every device over its bound: the one least over its own bound, a step ahead of the others
     ("all over: the least over", [busy(A, 140, vm="running"), busy(B, 99), busy(C, 120, bound=92, cpus=12)], B),
+    # every device over its bound and within one step: the CPU step ties them, the level decides
+    ("all over within one step: the running VM wins", [busy(A, 99, vm="running"), busy(B, 96)], A),
     # the CPU over its bound ranks after a device short of memory
     (
         "CPU over before memory short",
