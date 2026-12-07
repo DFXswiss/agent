@@ -594,6 +594,18 @@ def test_a_title_longer_than_title_max_is_a_warning() -> None:
     assert taskimport.report(plain[0], F1)["warnings"] == []
 
 
+def test_a_title_max_below_one_is_refused(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
+    """`--title-max 0` (or less) is refused before any row is read against the topic (`title_max_invalid`)."""
+    monkeypatch.setattr(taskimport, "find_org", lambda *_args: ORG)
+    monkeypatch.setattr(tickets, "topics", lambda *_args: {TOPIC: {}})
+    path = tmp_path / "tasks.csv"
+    path.write_text("title\nA\n", encoding="utf-8")
+    for title_max in (0, -3):
+        with pytest.raises(PlatformError) as error:
+            taskimport.task_import(None, WG, TOPIC, str(path), taskimport.Options(title_max=title_max))  # type: ignore[arg-type]
+        assert _reason(error) == "title_max_invalid"
+
+
 def test_import_people_and_labels() -> None:
     known = Known([])
     assert taskimport.person(known, " ") is None  # type: ignore[arg-type]
