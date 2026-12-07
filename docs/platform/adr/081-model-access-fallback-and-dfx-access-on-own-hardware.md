@@ -5,6 +5,7 @@ exhaustion moves running sessions, blocks survive a restart, the operator's subs
 §3 (case "own hardware + DFX access" is reachable and is booked from the provider's figures) and ADR-076 §1 (two new
 attention reasons). §8 added 2026-11-30 (HOT-39): no own subscription of an account that is already an organization's
 subscription.
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §7: the DFX key issuer and its management key are central.
 
 - [KONZEPT](../KONZEPT.md): [§4 Punkt 4](../KONZEPT.md#k-4-b4), [§6 Punkt 2](../KONZEPT.md#k-6-b2), [Idee 45](../KONZEPT.md#k-idee-45), [Idee 46](../KONZEPT.md#k-idee-46), [E-02](../KONZEPT.md#e-02), [E-04](../KONZEPT.md#e-04), [E-05](../KONZEPT.md#e-05), [E-07](../KONZEPT.md#e-07), [E-11](../KONZEPT.md#e-11), [E-19](../KONZEPT.md#e-19), [A4](../KONZEPT.md#a-4)
 - Deviates from DESIGN.md: no
@@ -215,7 +216,8 @@ Reconcile step `model_fallback` (after `billing`, on every desired state and eve
   (until the latest reset of its full windows, or by its latest limit). `GET /v1/me/subscriptions` names the same state
   for every subscription record of the caller (`state {usable, binding, release}`), always over the windows its
   reading shows (for the own subscription those of the newest measuring device, with its latest limit), so the page "My
-  subscriptions" and its card count "usable now" and the next release by the rule of this summary. Shares are shown as
+  subscriptions" counts "usable now" and the next release by the rule of this summary (its card on the home page is
+  gone since [ADR-642](642-every-view-in-one-place.md), 2026-12-04). Shares are shown as
   what is left (100 % less the used share; a window whose reset has passed is free again) in the settings sections and
   on that page alike.
 - The runner sends the new fields and items only to a hub whose device state carries `model_fallback: {api: 1}`;

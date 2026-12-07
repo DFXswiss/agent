@@ -1,6 +1,7 @@
 # ADR-015: GitHub App, device flow, REST only (KONZEPT §9)
 
 Status: Accepted (2026-11-21)
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the device flow and every GitHub REST call run in the central executor for sessions on platform devices; devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): §9
 - Deviates from DESIGN.md: yes (§19.1, github-accounts)
@@ -39,6 +40,11 @@ second way and an access refusal is held with one next step ([ADR-077](077-githu
 acts with the GitHub identity chosen for it, its session or task, or the default of its workgroup or organization,
 else the own primary account of the human whose instruction it follows, else the operator's account – only among the
 identities that human may use. A user may connect several accounts; organizations may hold company accounts.
+
+## Addendum (2026-12-04, ADR-552)
+`github.get_job_logs` and `github.rerun` read the logs of GitHub Actions jobs and re-run runs: the App's repository
+permissions add Actions "Read and write" (an App without it gets the access refusal of ADR-077 with its next step). The
+OAuth App's scope `repo` covers both.
 
 ## Alternatives considered
 OAuth App with `repo` scope (too broad), web flow via hub callback (token at hub), `git` CLI on host (executes repository-controlled config), fine-grained PATs pasted by users (poor UX, manual expiry).

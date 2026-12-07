@@ -1,7 +1,8 @@
 // Values with units for the monitoring screen (06-web.md section 9.1, 08-monitoring.md section 6): bytes in binary
 // units (KiB, MiB, …), rates per second, CPU in cores (`cpu_ratio` 1.0 = one core, 02-data-model.md section 2.8),
 // shares as percent, durations in the two largest units. Numbers follow the active locale (Intl); unit symbols are the
-// same in every locale, words (e.g. "cores") come from the message catalog.
+// same in every locale, words (e.g. "cores") come from the message catalog. Only formatting: every share is the hub's
+// (`agent_hub.monitoring.read.share`).
 import type { Locale } from '../i18n/locale';
 
 const BYTE_UNITS = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'] as const;
@@ -54,14 +55,4 @@ export function formatDuration(seconds: number): string {
     else if (parts.length > 0) break;
   }
   return parts.length === 0 ? '0 s' : parts.join(' ');
-}
-
-/**
- * `used / limit`, null without a positive limit and when `used` exceeds `limit`: a share is shown only between values
- * that fit together (08-monitoring.md section 1). A VM's memory is its host footprint, which may lie a little above the
- * configured RAM (the VM process' own overhead); a share above 100 % of such a pair would compare different things.
- */
-export function share(used: number | null, limit: number | null): number | null {
-  if (used === null || limit === null || limit <= 0 || used > limit) return null;
-  return used / limit;
 }

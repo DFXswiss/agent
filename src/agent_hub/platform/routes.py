@@ -33,13 +33,14 @@ from agent_hub import signals
 from agent_hub.agents import orchestrator
 from agent_hub.agents.keys import key_id_of as agent_key_id
 from agent_hub.agents.notify import account_change
+from agent_hub.auth.fields import B64u64
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.events import paging
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.invites import lookup as invite_lookup
-from agent_hub.notifications.rules import Notification, publish_rows
+from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.platform import enrollments, fleet, invites
 from agent_hub.platform import log as platform_log
 from agent_hub.scheduler import waiting as scheduler_waiting
@@ -69,10 +70,13 @@ class AppendRequest(Closed):
 
 
 class CreateInviteRequest(Closed):
+    """`hours` (the hub sets the expiry from its own clock) or, from clients before that, `expires_at`: exactly one."""
+
     invite_id: StrictStr = Field(pattern=INVITE_ID_PATTERN)
     pk_inv: StrictStr = Field(pattern=KEY_PATTERN)
     kind: Literal["user"]
-    expires_at: StrictStr = Field(pattern=TIME_PATTERN)
+    hours: StrictInt | None = Field(default=None, ge=1, le=invites.MAX_HOURS)
+    expires_at: StrictStr | None = Field(default=None, pattern=TIME_PATTERN)
 
 
 class EmptyRequest(Closed):
@@ -81,6 +85,7 @@ class EmptyRequest(Closed):
 
 class LookupRequest(Closed):
     invite_id: StrictStr = Field(pattern=INVITE_ID_PATTERN)
+    lookup_sig: B64u64 | None = None
 
 
 async def in_transaction[T](context: HubContext, work: Callable[[Any], T]) -> T:
@@ -115,7 +120,7 @@ async def append_log(body: AppendRequest, context: Context) -> dict[str, Any]:
     for user, agent in result.revoked:
         close_keys(user, [agent_key_id(agent)])
     orchestrator.publish_hints(list(result.hints))
-    publish_rows(result.notices)
+    await publish_rows_async(context, result.notices)
     return {"head": result.head.to_json()}
 
 
@@ -184,16 +189,24 @@ async def create_invite(body: CreateInviteRequest, context: Context, principal: 
     now = context.clock()
     user = user_of(principal)
 
-    def work(connection: Any) -> list[Notification]:
-        if not invites.create(
-            connection, user, body.invite_id, pk_inv=body.pk_inv, expires_text=body.expires_at, now=now
-        ):
-            return []
+    def work(connection: Any) -> tuple[list[Notification], str]:
+        created = invites.create(
+            connection,
+            user,
+            body.invite_id,
+            pk_inv=body.pk_inv,
+            expires_text=body.expires_at,
+            hours=body.hours,
+            now=now,
+        )
+        if not created.new:
+            return [], created.expires_at
         # an agent created a platform invitation: the user is told (KOR-24)
-        return account_change(connection, user, "invite_created", now, target="platform")
+        return account_change(connection, user, "invite_created", now, target="platform"), created.expires_at
 
-    publish_rows(await in_transaction(context, work))
-    return {}
+    rows, expires_at = await in_transaction(context, work)
+    await publish_rows_async(context, rows)
+    return {"expires_at": expires_at}
 
 
 @router.get("/v1/platform/invites", auth="browser", right="platform:inviter", read_resource="platform.invites")
@@ -225,4 +238,4 @@ async def get_fleet(context: Context, principal: CurrentPrincipal) -> dict[str, 
 @router.post("/v1/invites/lookup", auth="anon", right="anon")
 async def lookup_invite(body: LookupRequest, context: Context) -> dict[str, Any]:
     now = context.clock()
-    return await in_transaction(context, lambda c: invite_lookup.lookup(c, body.invite_id, now))
+    return await in_transaction(context, lambda c: invite_lookup.lookup(c, body.invite_id, now, body.lookup_sig))

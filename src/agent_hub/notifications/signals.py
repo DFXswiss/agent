@@ -82,7 +82,7 @@ def _whiteboard(entry_id: UUID, event_id: UUID) -> Work:
                 return
             rows = rules.whiteboard_rows(connection, entry_id)
             hints = pings.ping_hints(connection, entry_id)
-        rules.publish_rows(rows)
+        rules.publish_rows(rows, context.pool)
         for device, body in hints:
             hint(device, "ping", body)
 
@@ -93,7 +93,7 @@ def _rows(produce: Callable[[Any, Any], list[rules.Notification]]) -> Work:
     def work(context: Any) -> None:
         with transaction(context.pool) as connection:
             rows = produce(connection, context.clock())
-        rules.publish_rows(rows)
+        rules.publish_rows(rows, context.pool)
 
     return work
 
@@ -105,7 +105,7 @@ def _reply(ref: str, rows_of: Callable[[Any], list[rules.Notification]]) -> Work
         with transaction(context.pool) as connection:
             rows = rows_of(connection)
             hints = pings.asker_hints(connection, ref)
-        rules.publish_rows(rows)
+        rules.publish_rows(rows, context.pool)
         for device, body in hints:
             hint(device, "ping", body)
 
@@ -165,7 +165,7 @@ def _offline(device: UUID) -> Work:
             if not presence.is_online(connection, device, now, context.config.device_online_seconds):
                 pending = prompts.device_pending(connection, device, gate=context.config.capacity_move)
                 rows = rules.waiting_rule(connection, pending, now)
-        rules.publish_rows(rows)
+        rules.publish_rows(rows, context.pool)
 
     return work
 

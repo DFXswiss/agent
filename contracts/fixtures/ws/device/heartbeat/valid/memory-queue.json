@@ -1,0 +1,24 @@
+{
+  "type": "heartbeat",
+  "capacity": {
+    "vm_memory_budget_mib": 28672,
+    "vm_memory_used_mib": 16853,
+    "vm_slots_total": 3,
+    "vm_slots_free": 1,
+    "pool_ready": 0,
+    "cpus": 12,
+    "memory_total_mib": 32768,
+    "vms_running": 2,
+    "work_vms_running": 2,
+    "memory_free_mib": 11818,
+    "memory_measured_free_mib": 11818,
+    "memory_promised_mib": 16800,
+    "memory_promise_max_mib": 57344,
+    "memory_queued_mib": 16384,
+    "vms_queued": 2,
+    "cpu_load_pct": 17,
+    "cpu_load_max_pct": 92
+  },
+  "sessions": [],
+  "vms": []
+}

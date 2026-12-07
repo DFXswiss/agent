@@ -22,6 +22,7 @@ from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.http.context import Context
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
+from agent_hub.notifications.rules import publish_rows_async
 from agent_hub.outbox.bodies import OutboxRequest
 from agent_hub.outbox.chains import chains
 from agent_hub.outbox.pacing import pacer_of
@@ -59,4 +60,5 @@ async def post_outbox(context: Context, principal: ActiveDevice, body: OutboxReq
 
     outcome = await asyncio.to_thread(run)
     await asyncio.to_thread(outcome.flush)
+    await publish_rows_async(context, outcome.notices)
     return outcome.answer()

@@ -27,7 +27,8 @@
       },
       "accesses": [],
       "passes_on": true,
-      "test": true
+      "test": true,
+      "needs_all": []
     }
   ]
 }

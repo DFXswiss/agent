@@ -206,8 +206,18 @@ def test_event_kinds_table(contracts: Contracts) -> None:
         # devices pull every kind but the watched kinds and the admin-given names (ADR-073: the sessions name members
         # from their own profiles; 13-work-vm.md section 13.6: the watched kinds)
         # support.info: ADR-096; topic.profile: ADR-107 (sessions need no topic names); ci.check: ADR-691 (the CI page
-        # of the web reads it, no device)
-        not_pulled = {"browser.action", "member.name", "support.info", "topic.profile", "ci.check"}
+        # of the web reads it, no device); the ticket kinds: ADR-455 (runners never receive them)
+        not_pulled = {
+            "browser.action",
+            "member.name",
+            "support.info",
+            "topic.profile",
+            "ci.check",
+            "topic.fields",
+            "label.profile",
+            "view.profile",
+            "task.fields",
+        }
         assert row["device_pull"] is (row["kind"] not in not_pulled), row
         assert row["body"] == f"events/{row['kind']}.json"
         assert row["body"] in contracts.schemas
@@ -353,9 +363,17 @@ def test_outbox_metric_samples_extend_the_row(contracts: Contracts) -> None:
     sample = defs(contracts, "outbox/objects.json")["metric_sample"]
     row = defs(contracts, "api/objects.json")["metric_sample"]
     # `session_id`: work VM samples only (KOR-29), optional in the schema; `vm_queue`: device samples only, not a column
-    # of the row - the hub keeps the newest queue per device apart (VM-QUEUE, `hub.device_vm_queue`)
-    assert set(sample["properties"]) == set(row["properties"]) | {"entity_kind", "entity_id", "session_id", "vm_queue"}
-    assert sample["required"] == ["entity_kind", "entity_id", *row["required"]]
+    # of the row - the hub keeps the newest queue per device apart (VM-QUEUE, `hub.device_vm_queue`); the network rates
+    # and the figures of the row are the hub's, computed when it reads a sample (`agent_hub.monitoring.read.net_rates`,
+    # `share`, `stale_at`), never reported
+    rates = {"net_rx_rate", "net_tx_rate", "mem_share", "disk_share", "guest_mem_available_share", "stale_at"}
+    assert set(sample["properties"]) == set(row["properties"]) - rates | {
+        "entity_kind",
+        "entity_id",
+        "session_id",
+        "vm_queue",
+    }
+    assert sample["required"] == ["entity_kind", "entity_id", *(name for name in row["required"] if name not in rates)]
 
 
 # ------------------------------------------------------------------------------------------------ bodies, logs

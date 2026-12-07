@@ -21,13 +21,13 @@ import {
 import { setLog } from '../../../src/core/store/slices/orgs';
 import { pullStatus } from '../../../src/core/pulls/state';
 import { noteResponse } from '../../../src/core/store/slices/requests';
-import { putSession, putTasks, type TaskRow } from '../../../src/core/store/slices/tasks';
 import { actor, type Actor } from '../log/world';
-import { sessionRow, taskRow, taskWorld, type TaskWorld } from '../tasks/world';
+import { taskWorld, type TaskWorld } from '../tasks/world';
 
 const TASK = '0190f000-0000-7000-8000-000000000001';
 const OTHER = '0190f000-0000-7000-8000-000000000002';
 const SHA = 'a'.repeat(40);
+const UNKNOWN = '0190f000-0000-7000-8000-0000000000ff';
 
 type World = TaskWorld & { device: Actor; second: Actor };
 
@@ -58,7 +58,7 @@ async function world(answer: (body: Record<string, unknown>) => Answer = (body) 
     devices: [
       listed(second.id, false),
       listed(device.id, true),
-      listed('0190f000-0000-7000-8000-0000000000ff', true),
+      listed(UNKNOWN, false), // a device the verified logs do not know
       listed(device.id, true, 'other-org'),
       listed(device.id, true, t.org, ['other-wg']),
     ],
@@ -170,24 +170,19 @@ async function settled(w: TaskWorld, keys: readonly string[]) {
 afterEach(() => vi.useRealTimers());
 
 describe('pickDevice', () => {
-  it("takes the task's device, else an online device of the workgroup, else refuses", async () => {
+  it("takes the device the hub prefers (the task's device first) when the verified logs confirm it", async () => {
     const { w } = await world();
-    putTasks(w.store, [taskRow(w, { task_id: TASK }) as TaskRow]);
-    putSession(w.store, sessionRow(w, { device_id: w.second.id }) as never, [], 0);
+    const asked = () => w.client.of('GET /v1/me/devices').at(-1)!.target;
+    w.client.taskDevices[TASK] = w.second.id; // the device of the task's main session, offline
     expect(await pickDevice(w.context, target(w))).toBe(w.second.id);
-    putSession(w.store, sessionRow(w, { device_id: '0190f000-0000-7000-8000-0000000000ee' }) as never, [], 0);
-    expect(await pickDevice(w.context, target(w))).toBe(w.device.id);
-    putTasks(w.store, [taskRow(w, { task_id: OTHER, main_session_id: null }) as TaskRow]);
+    expect(asked()).toBe(`/v1/me/devices?purpose=pull_status&wg=${w.wg}&task=${TASK}`);
+    // a task without a device: an online device of the workgroup
     expect(await pickDevice(w.context, target(w, OTHER))).toBe(w.device.id);
-    expect(await pickDevice(w.context, target(w, '0190f000-0000-7000-8000-000000000009'))).toBe(w.device.id);
-    const lost = '0190f000-0000-7000-8000-000000000003';
-    putTasks(w.store, [
-      taskRow(w, { task_id: lost, main_session_id: '0190f000-0000-7000-8000-0000000000a9' }) as TaskRow,
-    ]);
-    expect(await pickDevice(w.context, target(w, lost))).toBe(w.device.id);
     expect(await pickDevice(w.context, target(w, null))).toBe(w.device.id);
-    putSession(w.store, sessionRow(w, { device_id: null }) as never, [], 0);
-    expect(await pickDevice(w.context, target(w))).toBe(w.device.id);
+    expect(asked()).toBe(`/v1/me/devices?purpose=pull_status&wg=${w.wg}`);
+    // the hub prefers a device the verified logs do not confirm: none is used
+    w.client.taskDevices[TASK] = UNKNOWN;
+    await expect(pickDevice(w.context, target(w))).rejects.toMatchObject({ code: 'device_not_assigned' });
     await expect(pickDevice(w.context, { ...target(w), wg: 'nowhere' })).rejects.toMatchObject({
       code: 'device_not_assigned',
     });

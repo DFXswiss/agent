@@ -84,8 +84,9 @@ account, whatever its methods. §9.14 (company GitHub accounts) amended by
   orchestrator is in that log: `remove{subject: previous}` + one `rotate` per element of R + the wraps of the new
   epochs for every remaining reader, then (b) `agent_add{by: user}` + wraps of every epoch the browser holds of every
   scope the user reads, to the new agent – and `cred_wraps`: every epoch of the user's `CK` the browser holds, wrapped
-  to the agent. The hub checks every batch with the ordinary batch rules (`check_batch`, W3 with `wrapped_by` = the
-  user) and stores the confirmation, the replacement and all batches in **one transaction**: either the new agent is
+  to the agent. The hub refuses an entry that `POST /v1/orgs/{org}/log` refuses (`invite`, `invite_revoke`, a device
+  `accept`; `400 request_invalid` at `/batches/{i}/entries/{j}`, HUB-05), checks every batch with the ordinary batch
+  rules (`check_batch`, W3 with `wrapped_by` = the user) and stores the confirmation, the replacement and all batches in **one transaction**: either the new agent is
   in every log with its keys and the previous one is out of every log with its scopes rotated, or nothing changed.
 - **The agent's anchor: its user's public keys, bound to `r`.** Instead of the identity the browser seals the user's
   **public** identity keys and the certificate the same way the identity was sealed (`k` from `r`, HPKE to the
@@ -248,7 +249,8 @@ ADR-071 §3; the recovering agent then holds the identity again.
    consent this way - it joins again with its own invitation. The hub accepts `trust` only while every active device of
    the organization announced `log.trust` (`409 peer_outdated`, as for `log.support`). A certified platform device can
    also receive the key through the platform key (ADR-470), but only once a certified platform device that is a
-   credential reader of the user has sealed it for the platform key. When a device can receive the key in neither way, `github.request_connection` and an operation that needs the user's own connection answer `identity_unavailable` at
+   credential reader of the user has sealed it for the platform key (target of ADR-538, rule E-62, steps P5 and P6:
+   among platform devices only the central executors receive it, through the central platform key). When a device can receive the key in neither way, `github.request_connection` and an operation that needs the user's own connection answer `identity_unavailable` at
    once and name this confirmation (command and web path) as the repair (`identity.NOT_READER`).
 
    *Rejected: automatic re-anchoring.* A first fix let any later `agent_add` of the user in that log anchor the
