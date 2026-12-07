@@ -31,6 +31,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from agent_cli.keys import request_text, response_text
 from agent_hub.attention.derive import OVERVIEW, overview_of, served
+from agent_hub.invites import orgs as invite_orgs
 from agent_hub.requests import purposes
 from agent_platform.batch import build_batch, make_wrap
 from agent_runner.crypto import agent as agent_crypto
@@ -38,7 +39,7 @@ from agent_runner.crypto import enroll
 from agent_runner.crypto import identity as identity_format
 from agent_runner.crypto import invite as invite_format
 from agent_runner.crypto.credential import verify_credential
-from agent_runner.crypto.encoding import b64u_decode, b64u_encode, body_json, format_time
+from agent_runner.crypto.encoding import b64u_decode, b64u_encode, body_json, format_time, parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.event import new_header, seal_event
 from agent_runner.crypto.ids import uuid7
@@ -541,6 +542,7 @@ class HubFake:
             ("GET", r"/v1/workgroups/(?P<wg>[0-9a-f-]+)/placement", self.r_placement_get),
             ("PUT", r"/v1/workgroups/(?P<wg>[0-9a-f-]+)/placement", self.r_placement_put),
             ("GET", r"/v1/tasks/(?P<task>[0-9a-f-]+)", self.r_task),
+            ("GET", r"/v1/tasks/(?P<task>[0-9a-f-]+)/queue", self.r_task_queue),
             ("POST", r"/v1/tasks", self.r_task_create),
             ("POST", r"/v1/tasks/(?P<task>[0-9a-f-]+)/prompts", self.r_task_prompt),
             ("GET", r"/v1/workgroups/(?P<wg>[0-9a-f-]+)/tasks", self.r_wg_tasks),
@@ -803,30 +805,68 @@ class HubFake:
         result = check_batch(found.log, [body["entry"]], [], wrapped_by=cast(str, request.user))
         found.log = result.log
         invite_id = body["entry"]["body"]["invite_id"]
-        self.invites[invite_id] = {"org": org, "package_ct": body["package_ct"], "registered": False, "opened_at": None}
+        self.invites[invite_id] = {
+            "org": org,
+            "package_ct": body["package_ct"],
+            "registered": False,
+            "opened_at": None,
+            "pk_inv": body["entry"]["body"]["pk_inv"],
+        }
         return 200, {"invite_id": invite_id, "seq": result.log.head.seq}
 
     def r_invites(self, request: Request, body: Any, org: str) -> tuple[int, Any]:
-        """The hub's list (only the fields the tool reads besides the ID; `opened_at` from the first lookup)."""
-        if not self.orgs[org].log.state.is_admin(cast(str, request.user)):
+        """The hub's list (the fields the tool reads besides the ID; `opened_at` from the first lookup), newest first,
+        with the hub's own `status_of`: used once the log holds the accept (the hub marks `used_at`/`used_by` in that
+        append; a test may set `used`/`used_by` for a hub ahead of the log), revoked with the log's `invite_revoke`,
+        `registered_user` only while it is an active member."""
+        state = self.orgs[org].log.state
+        if not state.is_admin(cast(str, request.user)):
             return 403, {"error": "forbidden"}
-        rows = [
-            {
-                "invite_id": invite_id,
-                "state": found.get("state", "open"),
-                "registered": found["registered"],
-                "registered_user": found.get("registered_user"),
-                "opened_at": found["opened_at"],
-            }
-            for invite_id, found in self.invites.items()
-            if found["org"] == org
-        ]
+        now = datetime.now(UTC)
+        joined: dict[int | None, str] = {p.joined_seq: p.id for p in state.principals.values()}
+        rows = []
+        for invite_id, found in reversed(self.invites.items()):
+            inv = state.invites.get(invite_id)
+            if found["org"] != org or inv is None:
+                continue
+            accepted = inv.accepted_seq is not None or found.get("used", False)
+            used_by = found.get("used_by", joined.get(inv.accepted_seq)) if accepted else None
+            registered = found.get("registered_user")
+            member = registered if isinstance(registered, str) and state.member(registered) is not None else None
+            opened = found["opened_at"]
+            status, accepted_by = invite_orgs.status_of(
+                used_at=now if accepted else None,
+                used_by=used_by,
+                revoked_at=now if inv.revoked_seq is not None else None,
+                expires_at=parse_time(inv.expires),
+                registered=found["registered"],
+                member=member,
+                opened_at=None if opened is None else parse_time(opened),
+                now=now,
+            )
+            rows.append(
+                {
+                    "invite_id": invite_id,
+                    "kind": inv.kind,
+                    "status": status,
+                    "accepted_by": accepted_by,
+                    "registered": found["registered"],
+                    "registered_user": member,
+                    "opened_at": opened,
+                }
+            )
         return 200, {"invites": rows}
 
     def r_lookup(self, request: Request, body: Json) -> tuple[int, Any]:
+        """As the hub: an org invitation needs the proof of its code `lookup_sig`; a sent proof is always checked."""
         found = self.invites.get(body["invite_id"])
         if found is None:
             return 404, {"error": "invite_unknown"}
+        if found.get("scope") != "platform" or "lookup_sig" in body:
+            try:
+                invite_format.verify_lookup(b64u_decode(found["pk_inv"]), body["invite_id"], body.get("lookup_sig"))
+            except CryptoError:
+                return 404, {"error": "invite_unknown"}
         if found.get("scope") == "platform":
             expires = now_ms_text(timedelta(hours=1))
             return 200, {"kind": "user", "scope": "platform", "expires_at": expires, "registered": found["registered"]}
@@ -931,6 +971,12 @@ class HubFake:
     def r_task(self, request: Request, body: Any, task: str) -> tuple[int, Any]:
         found = self.tasks.get(task)
         return (404, {"error": "not_found"}) if found is None else (200, found)
+
+    def r_task_queue(self, request: Request, body: Any, task: str) -> tuple[int, Any]:
+        """`GET /v1/tasks/{task}/queue`: nothing waiting (a test that needs prompts sets a hook)."""
+        if task not in self.tasks:
+            return 404, {"error": "not_found"}
+        return 200, {"prompts": [], "withdrawals": []}
 
     # --- tasks (the checks of agent_hub/tasks/service.py that the tool's tests rely on) ---
 

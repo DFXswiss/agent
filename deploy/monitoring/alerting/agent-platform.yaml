@@ -66,6 +66,12 @@
 # operator deletes its instance (runner log line runner.alert vm_broken names
 # it).
 #
+# agent-runner-admission-wait (warning, 0m). A request waited more than two
+# minutes in the device's admission: agent_runner_admission_wait_seconds of a
+# kind (session, work, ci) is over 120. The runner log line
+# runner.workvm admission_wait (or runner.vm.slot_refused) names the reason
+# and its numbers (Release 44).
+#
 # agent-hub-database-per-task (warning, 30m). The hub database is larger than
 # 50 MiB per active task (agent_hub_database_bytes_per_active_task of the hub's
 # own textfile agent_hub.prom, HOT-37). What a task really needs - its
@@ -97,7 +103,9 @@
 # for that (agent_runner_device_self_restarts_total{reason}, kept in its store
 # across restarts, so the next daemon reports it even when the exhausted one
 # could no longer write its metrics): one of them rose within 15 minutes. A
-# minute of refusals of a limit of its own process (threads, open_files) ends
+# round above 4 GiB of process memory counts as refused for memory. A
+# minute of refusals of a limit of its own process (threads, open_files,
+# memory) ends
 # the runner with exit 75 and launchd starts it again (log lines runner.alert
 # pass_failing area=selfcheck and runner.alert self_restart); threads_in_system,
 # open_files_in_system and processes are limits outside the process and only
@@ -167,6 +175,13 @@
 # runner.alert workvm_boundary and the audit runner.alert (target kind
 # workvm_boundary, target the first problem) name the problems.
 #
+# agent-runner-workvm-volume (critical, 2m). The volume of the work VM slot
+# homes does not hang at its mount point (HOT-25): agent_runner_workvm_volume_ok
+# is 0. The runner tries to mount it back every 10 s, so the rule waits two
+# minutes; then no work VM starts on the device until a person mounts it. The
+# runner log lines runner.alert workvm_volume and volume_remount_failed and the
+# audit runner.alert (target kind workvm_volume) name the problem.
+#
 # agent-runner-guest-memory-high (warning, 15m). The two guest
 # services of a VM (agent-guest-control, agent-guest-api) hold more than
 # 300 MB together (agent_runner_vm_guest_service_memory_bytes, HOT-55); a
@@ -188,6 +203,22 @@
 # about 20 minutes after such a start, long before the limit. The runner log
 # line runner.alert threads_high names the count; a restart of the daemon
 # buys time, the cause is in the code.
+#
+# agent-runner-memory-high (critical, 15m). The runner daemon process costs
+# more than 2 GiB of memory (agent_runner_process_memory_bytes: its physical
+# footprint on macOS, its resident size on Linux) for 15 minutes. A fresh
+# daemon holds about 400 MiB. On 2026-12-04 a daemon grew
+# to 5.8 GiB within 2 h 38 min; every fork of it and every full garbage
+# collection stalled its event loop for 1.5 to 2.2 s, and operations of
+# sessions stayed pending for a quarter of an hour. Above 4 GiB for a minute
+# the daemon restarts itself (reason memory of agent-runner-self-check-failed).
+#
+# agent-runner-loop-stalls (critical, 5m). The runner's event loop stalled for
+# more than one second more than 25 times within 5 minutes
+# (increase of agent_runner_device_loop_stalls_total), for 5 minutes. On
+# 2026-12-04 a runner of 5.8 GiB stalled 329 times in 25 minutes. The runner
+# log lines runner.alert loop_stalled name the blocking frames; a stall is
+# fixed in the code, a restart only helps when the process is too large.
 #
 # agent-runner-github-quota-low (warning, 0m). Less than 20 % of a GitHub
 # account's request quota is left (agent_runner_github_rate_remaining over
@@ -869,14 +900,15 @@ groups:
             agent_runner_device_self_check_failures_total or
             agent_runner_device_self_restarts_total rose within the last 15
             minutes: the runner's own check (every 15 s) was refused by the
-            system, and after one minute of refusals of a limit of its own
-            process (threads, open_files) the runner ended itself with exit 75
+            system or found the process above 4 GiB of memory, and
+            after one minute of refusals of a limit of its own process
+            (threads, open_files, memory) the runner ended itself with exit 75
             so that launchd starts it again. The restarts are kept
             in the runner's store, so the alert also sees a restart of a
             process that could no longer write its metrics. The runner log
             lines runner.alert pass_failing area=selfcheck and self_restart
             name the reason (threads, threads_in_system, open_files,
-            open_files_in_system, processes); threads_in_system,
+            open_files_in_system, processes, memory); threads_in_system,
             open_files_in_system and processes are limits outside the process
             and only raise this alert.
         data:
@@ -968,6 +1000,60 @@ groups:
               expression: B
               conditions:
                 - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-runner-admission-wait
+        title: Agent runner requests wait for admission
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 0m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: A request waits more than two minutes for the admission of a runner device
+          description: >-
+            agent_runner_admission_wait_seconds of a kind is over 120: a
+            session, work, browser, test or CI VM waits for the device's
+            admission. The runner log lines runner.workvm admission_wait and
+            runner.vm.slot_refused name the reason (cpu, memory, disk, turn,
+            queue, slot) and its numbers; agent-runner status shows the waits.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server, kind) (agent_runner_admission_wait_seconds)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [120] }
                   operator: { type: and }
                   query: { params: [C] }
                   reducer: { type: last, params: [] }
@@ -1359,6 +1445,62 @@ groups:
                   reducer: { type: last, params: [] }
                   type: query
 
+      - uid: agent-runner-workvm-volume
+        title: Agent work VM volume not mounted
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 2m
+        labels:
+          severity: critical
+          component: agent-platform
+        annotations:
+          summary: The volume of the work VM slot homes of a runner device is not mounted
+          description: >-
+            agent_runner_workvm_volume_ok is 0: the APFS volume AgentWorkVM does
+            not hang at /var/agent-workvm (HOT-25) and the runner could not mount
+            it back. The device starts no work VM until it is back. The runner
+            log lines runner.alert workvm_volume and runner.workvm
+            volume_remount_failed name the problem; agent-runner doctor fails
+            workvm_volume. Remedy: agent-runner workvm install as root (it writes
+            the runner's mount rule); a locked volume needs a person to unlock it.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server) (1 - agent_runner_workvm_volume_ok)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
       - uid: agent-runner-guest-memory-high
         title: Agent guest services use much memory
         condition: C
@@ -1517,6 +1659,118 @@ groups:
               expression: B
               conditions:
                 - evaluator: { type: gt, params: [2048] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-runner-memory-high
+        title: Agent runner holds too much memory
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 15m
+        labels:
+          severity: critical
+          component: agent-platform
+        annotations:
+          summary: The runner daemon costs more than 2 GiB of memory
+          description: >-
+            agent_runner_process_memory_bytes (physical footprint on macOS,
+            resident size on Linux) is above 2 GiB for 15 minutes.
+            A fresh daemon holds about 400 MiB. A large process stalls the
+            runner's event loop on every fork and every full garbage
+            collection, and operations of sessions stay pending. Above 4 GiB
+            for a minute the runner restarts itself (runner.alert self_restart
+            reason=memory, at most three times an hour); the cause is in the
+            code.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server) (agent_runner_process_memory_bytes)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [2147483648] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-runner-loop-stalls
+        title: Agent runner event loop stalls often
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 5m
+        labels:
+          severity: critical
+          component: agent-platform
+        annotations:
+          summary: The runner's event loop stalled more than 25 times within 5 minutes
+          description: >-
+            increase(agent_runner_device_loop_stalls_total[5m]) is above 25
+            (more than five stalls above one second a minute) for 5 minutes.
+            Every request of every session waits during a stall. The runner
+            log lines runner.alert loop_stalled name the frames that blocked
+            the loop; look at agent_runner_process_memory_bytes as well (a
+            large process stalls on every fork).
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                sum by (server) (increase(agent_runner_device_loop_stalls_total[5m]))
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [25] }
                   operator: { type: and }
                   query: { params: [C] }
                   reducer: { type: last, params: [] }

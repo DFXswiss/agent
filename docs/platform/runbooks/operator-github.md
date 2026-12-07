@@ -1,5 +1,16 @@
 # The operator's GitHub account on a platform device
 
+**Central procedure (rule [E-62](../KONZEPT.md#e-62), [ADR-538](../adr/538-a-runner-is-only-hardware.md)).** The
+operator's GitHub token does not belong on a runner device. Its place is the platform: the operator connects the
+account once as a GitHub identity – with an existing token ([ADR-065](../adr/065-github-existing-token.md)) or the
+device flow – as the operator's own record, or as a company record of the operator organization
+([ADR-078](../adr/078-github-identities.md)). The record is sealed and every operation with it runs in the central
+executor. No token file and no setting exists on any device.
+
+Everything below is the **legacy path** of the devices installed before the strip of ADR-538 (a device installed from
+the release of step P6 on refuses it); until the central executor runs GitHub operations (ADR-538 P4) it stays as it
+is. Remove it with [runner-installation.md §7](runner-installation.md#7-strip-an-existing-runner-device).
+
 The operator connects GitHub at once with a token of the operator's own GitHub account: "Connect GitHub" in the
 settings answers "Connected as …" (the account's login) without a device code (ADR-053, 05-runner.md §11.4). Every
 other user keeps the device flow of the GitHub App (ADR-015) or an existing token of their own (ADR-065). Only
@@ -14,7 +25,8 @@ was stored for someone else before.
 
 The token reaches as far as the account. Use a dedicated account for AI work with access to the needed repositories
 only, and a token with the rights the operations need (classic token: scope `repo`; fine-grained token: contents,
-pull requests and issues read/write, metadata read on the selected repositories). A commit that changes
+pull requests, issues and actions read/write, metadata read on the selected repositories; actions for the job logs
+and re-runs of `github.get_job_logs` and `github.rerun`). A commit that changes
 `.github/workflows/` can only be pushed with the scope `workflow` (fine-grained: "Workflows" read/write); without it
 such a push fails at GitHub. Granting it lets agents change CI: decide per account. A fine-grained token reaches only
 repositories of the account's owner or its organizations, not repositories where the account is only a collaborator

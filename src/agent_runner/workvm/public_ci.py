@@ -35,7 +35,8 @@ from typing import Any
 MESSAGE = (
     "{repo} is public: its tests and checks run on GitHub Actions, never in a work VM of the platform. Push the head,"
     " wait for the checks of the pull request with github.get_checks and name that result as evidence (a review"
-    " verdict takes the check run's URL); A38 needs no local CI report for a public repository."
+    " verdict takes the check run's URL); read the logs of failed jobs with github.get_job_logs and re-run a run of"
+    " your pull request with github.rerun. A38 needs no local CI report for a public repository."
 )
 """The sentence of every refusal (printable ASCII, at most 1024 characters with any repository name)."""
 MESSAGE_LIMIT = 1024

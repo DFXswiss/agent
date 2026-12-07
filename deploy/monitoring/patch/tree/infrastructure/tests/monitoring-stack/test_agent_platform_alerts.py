@@ -35,6 +35,7 @@ UIDS = [
     "agent-runner-workvm-steps-failing",
     "agent-runner-self-check-failed",
     "agent-runner-agent-start-timeout",
+    "agent-runner-admission-wait",
     "agent-runner-reads-slow",
     "agent-runner-outbox-rejected",
     "agent-runner-subscription-unmeasurable",
@@ -42,9 +43,12 @@ UIDS = [
     "agent-runner-vm-memory",
     "agent-runner-vm-disk-low",
     "agent-runner-workvm-boundary",
+    "agent-runner-workvm-volume",
     "agent-runner-guest-memory-high",
     "agent-runner-guest-memory-growing",
     "agent-runner-threads-high",
+    "agent-runner-memory-high",
+    "agent-runner-loop-stalls",
     "agent-runner-github-quota-low",
 ]
 

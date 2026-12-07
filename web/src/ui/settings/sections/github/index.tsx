@@ -170,4 +170,10 @@ export function GithubSection() {
   );
 }
 
-export const section: SettingsSection = { id: 'github', order: 50, titleKey: 'github.title', Component: GithubSection };
+export const section: SettingsSection = {
+  id: 'github',
+  page: 'connections',
+  order: 50,
+  titleKey: 'github.title',
+  Component: GithubSection,
+};

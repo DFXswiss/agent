@@ -145,13 +145,13 @@
   },
   "capacity_exhausted": {
     "en": {
-      "title": "Devices fully used",
-      "body": "No execution device has enough free memory or CPU right now – the task starts as soon as there is room.",
+      "title": "Waiting for a free device",
+      "body": "No execution device could start the session just now (memory, CPU or disk busy) – the platform starts the task again as soon as there is room.",
       "action": "No action needed."
     },
     "de": {
-      "title": "Geräte ausgelastet",
-      "body": "Kein Ausführungsgerät hat gerade genug freien Arbeitsspeicher oder CPU – der Task startet, sobald wieder Platz ist.",
+      "title": "Wartet auf ein freies Gerät",
+      "body": "Kein Ausführungsgerät konnte die Sitzung gerade starten (Arbeitsspeicher, CPU oder Platte belegt) – die Plattform startet den Task erneut, sobald wieder Platz ist.",
       "action": "Keine Aktion nötig."
     }
   },
@@ -987,24 +987,24 @@
     "en": {
       "title": "No model access",
       "body": "No usable model access is configured for this task.",
-      "action": "Add model access in the settings."
+      "action": "Add model access under “AI subscriptions › Model access”."
     },
     "de": {
       "title": "Kein Modellzugang",
       "body": "Für diesen Task ist kein nutzbarer Modellzugang eingerichtet.",
-      "action": "Richte in den Einstellungen einen Modellzugang ein."
+      "action": "Richte unter „KI-Abos › Modellzugang“ einen Modellzugang ein."
     }
   },
   "model_not_allowed": {
     "en": {
       "title": "Model not allowed",
       "body": "The chosen model is not allowed for this access kind.",
-      "action": "Choose another model in the settings."
+      "action": "Choose another model under “AI subscriptions › Model access”."
     },
     "de": {
       "title": "Modell nicht erlaubt",
       "body": "Das gewählte Modell ist für diese Zugangsart nicht erlaubt.",
-      "action": "Wähle in den Einstellungen ein anderes Modell."
+      "action": "Wähle unter „KI-Abos › Modellzugang“ ein anderes Modell."
     }
   },
   "model_quota_exhausted": {

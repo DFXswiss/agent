@@ -109,6 +109,42 @@ def test_recovery_registers_a_new_passkey_and_replaces_the_code(browser: FakeBro
     assert notices == [("agent.account_change", None, f"recovery_finished::{credential['id']}")]
 
 
+def test_a_session_of_the_earlier_passkey_needs_an_assertion_after_a_recovery(
+    browser: FakeBrowser, account: Account
+) -> None:
+    """The replacement without assertion that a recovery opens belongs to the session of the passkey this recovery
+    registered; a session signed in earlier with another passkey of the user stays refused and leaves it open."""
+    hub = browser.hub
+    earlier = browser.client(browser.login(account))
+    hub.clock.advance(60)
+    started = begin(hub, account.recovery_code).json()
+    identity = open_bundle(
+        kek_from_recovery_code(account.recovery_code), account.user_id, RECOVERY_SLOT, started["bundle_ct"]
+    )
+    finished = hub.anon.post("/v1/recovery/finish", json=proof_body(account, started, identity))
+    assert finished.status_code == 200, finished.text
+    credential = browser.authenticator.create(finished.json()["options"])
+    registered = hub.anon.post(
+        "/v1/passkeys/register/finish", json={"ceremony_id": finished.json()["ceremony_id"], "credential": credential}
+    )
+    assert registered.status_code == 200, registered.text
+    hub.clock.advance(1)
+    code = generate_recovery_code()
+    body = {
+        "bundle_ct": seal_bundle(kek_from_recovery_code(code), account.user_id, RECOVERY_SLOT, identity),
+        "new_recovery_id": recovery_id(code),
+    }
+    refused = earlier.put("/v1/me/bundles/recovery", json=body)
+    assert (refused.status_code, refused.json()) == (403, {"error": "forbidden"})
+    assert begin(hub, account.recovery_code).status_code == 200
+    new_account = Account(
+        account.user_id, b64url_decode(credential["id"]) or b"", identity, account.recovery_code, account.cred_key
+    )
+    put = browser.client(browser.login(new_account)).put("/v1/me/bundles/recovery", json=body)
+    assert (put.status_code, put.json()) == (200, {})
+    assert begin(hub, code).status_code == 200
+
+
 def test_wrong_proof_is_refused_once_and_allows_no_replacement(browser: FakeBrowser, account: Account) -> None:
     hub = browser.hub
     hub.clock.advance(60)
