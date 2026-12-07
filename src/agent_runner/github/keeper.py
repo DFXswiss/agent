@@ -1073,6 +1073,14 @@ async def _client_data(
     return operation, found.data(), settings
 
 
+async def owner_writes(context: Any, conn: Any, session: LocalSession) -> bool:
+    """The task owner, whose identities the keeper's rounds and the moved-target check use (ADR-628), still writes in
+    the session's workgroup (`acting.still_acting`); a session without a known owner counts as writing here, because
+    the identity resolution refuses it anyway (`identity.OWNER_UNKNOWN`)."""
+    owner = session.owner_id
+    return owner is None or await acting.still_acting(context, conn, session.id, owner) is not None
+
+
 async def keep(deliverer: Any, item: Candidate) -> str | None:
     """One candidate (module docstring, "One round"); the outcome acted on, None for nothing new or for a notice-only
     outcome (conflict, behind, findings) whose notice could not be handed over yet (log `keeper pending`)."""
@@ -1083,15 +1091,14 @@ async def keep(deliverer: Any, item: Candidate) -> str | None:
         session = await records.get(conn, item.session_id)
         actor = None if session is None else await acting.turn_actor(conn, item.session_id)
         acts = None if session is None else await acting.still_acting(env.context, conn, item.session_id, actor)
-        owner = None if session is None else session.owner_id
-        owner_acts = await acting.still_acting(env.context, conn, item.session_id, owner)
+        owner_acts = session is not None and await owner_writes(env.context, conn, session)
     if session is None or session.state not in ACTIVE:
         return None
     if actor is None:
         raise Skip("no_actor")
     if acts is None:
         raise Skip("actor_gone")  # that person no longer writes in the session's workgroup
-    if owner_acts is None and owner is not None:
+    if not owner_acts:
         raise Skip("owner_gone")  # the task owner, whose identities the round uses, no longer writes there (ADR-628)
     operation, data, settings = await _client_data(env, session, actor)
     if not settings.allows(item.repo):

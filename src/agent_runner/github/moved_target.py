@@ -591,8 +591,8 @@ async def _github(deliverer: Any, session: LocalSession, items: list[keeper.Cand
     async with env.transaction() as conn:
         actor = await acting.still_acting(env.context, conn, session.id, await acting.turn_actor(conn, session.id))
         # the keeper's identity is the task owner's (ADR-628): the owner must still write in the workgroup as well
-        owner = await acting.still_acting(env.context, conn, session.id, session.owner_id)
-    if actor is None or (owner is None and session.owner_id is not None):
+        owner_writes = await keeper.owner_writes(env.context, conn, session)
+    if actor is None or not owner_writes:
         return UNKNOWN, ""
     caller = quota.CALLER.set(("keeper", session.id))
     try:
