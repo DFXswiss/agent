@@ -250,15 +250,16 @@ export function OrchestratorScreen() {
     const timer = setInterval(() => {
       loadHosted(app.tasks.client).then(
         (found) => {
+          // a read that ends after the held start did (page left, back to the list, gone on) changes nothing
           if (!active) return;
           const entry = found.entries.find((item) => item.taskId === target);
           if (entry === undefined) {
             // closed elsewhere, or no longer among the listed ones: nothing is left to follow
-            setStart((last) => (last === null ? last : { ...last, held: null, failed: 'unavailable' }));
+            setStart((last) => ({ ...last!, held: null, failed: 'unavailable' }));
             return;
           }
           if (goesOn(held, entry.status)) begin(target);
-          else setStart((last) => (last === null ? last : { ...last, held: { ...held, held: entry.status } }));
+          else setStart((last) => ({ ...last!, held: { ...held, held: entry.status } }));
         },
         () => undefined, // a failed read changes nothing: the next one follows
       );

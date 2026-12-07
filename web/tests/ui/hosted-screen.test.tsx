@@ -209,6 +209,28 @@ describe('OrchestratorScreen', () => {
     expect(mocks.loadHosted.mock.calls.length).toBe(reads);
   });
 
+  it('ignores a read of a held start that ends after "Back to the list"', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    mocks.startHosted.mockResolvedValueOnce({ held: QUOTA, resumed: false });
+    let answer: (value: unknown) => void = () => undefined;
+    mocks.loadHosted
+      .mockResolvedValueOnce(list(entry())) // the list the page opens with
+      .mockImplementationOnce(() => new Promise((resolve) => (answer = resolve))); // the read still under way
+    await show('en');
+    await waitFor(() => expect(screen.getByTestId('hosted.held')).toBeVisible());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(HELD_POLL_MS);
+    });
+    expect(mocks.loadHosted).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByTestId('hosted.back'));
+    await waitFor(() => expect(screen.getByTestId('hosted.list')).toBeVisible());
+    // the late answer no longer lists the orchestrator: the list stays, no start comes back with an error
+    await act(async () => answer(list()));
+    expect(screen.getByTestId('hosted.list')).toBeVisible();
+    expect(screen.queryByTestId('hosted.error')).toBeNull();
+    expect(mocks.startHosted).toHaveBeenCalledTimes(1);
+  });
+
   it('offers "Continue now" when the resume prompt was sent and the pause stays, and continues on a click', async () => {
     const stays = status({ resumable: true });
     mocks.startHosted.mockResolvedValueOnce({ held: stays, resumed: true });
