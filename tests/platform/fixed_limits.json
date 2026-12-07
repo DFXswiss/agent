@@ -1259,6 +1259,13 @@
    "MAX_FRAME_BYTES": "size",
    "MAX_LIST_ITEMS": "page"
   },
+  "src/agent_runner/telegram/client.py": {
+   "MAX_BODY_BYTES": "size",
+   "MAX_DESCRIPTION_CHARS": "size",
+   "MAX_POLL_TIMEOUT_S": "time",
+   "MAX_RETRY_AFTER_S": "time",
+   "TEXT_MAX_UNITS": "external"
+  },
   "src/agent_runner/vm/cli.py": {
    "MAX_PORT": "integer"
   },
