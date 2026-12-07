@@ -303,6 +303,8 @@ warum? Ein Unteragent wird ja auch ganz normal als Claude Code gestartet." Pull 
 ## What this changes in earlier decisions
 - **[E-51](../KONZEPT.md#e-51) / ADR-484**: the window is no longer a text log with an input line but Claude Code's own
   terminal; `window new` asks for no text; `window log` stays. The local session's cleanup of `window install` stays.
+  Since the change of 2026-12-04 (item 5), ADR-484 decision 2 no longer holds in one point: `window install` also
+  installs and registers the handler of the button "tmux starten" (ADR-484 has the change note).
 - **[E-46](../KONZEPT.md#e-46)**: unchanged; its clarification of 2026-12-04 allows the live transmission of terminal
   text that is stored nowhere, so E-56 needs no exception. Storing or recording stays forbidden.
 - **ADR-106**: its relay and records also carry terminal tunnels.
@@ -340,10 +342,17 @@ connection ended before the key exchange.
 ## Rollout
 Hub first (migration `0077_terminal_attach`: the request kind; the routes; `start`; the counting of typed turns and
 the watchdog), then the runners (feature `terminal`, the handler, `typed_prompt`) and the next guest golden (the helper,
-its sudo rule), then the agent tool (`agent-platform` on the person's Mac; `window install` once more is not needed,
-the desktop program keeps calling `window new`). An older runner does not announce `terminal`: the window says so and
+its sudo rule), then the agent tool (`agent-platform` on the person's Mac; `window install` once more is not needed
+for the window, the desktop program keeps calling `window new`; the button of the change of 2026-12-04 needs it, see
+below). An older runner does not announce `terminal`: the window says so and
 waits. Files into the window: the runners first (feature `terminal.files`, the follow-up), then the agent tool; with a
 runner that does not announce it, the window passes every key on unchanged, as before.
+
+Change of 2026-12-04 (every session, the button): the hub first (`client_side` without the depth check) and the
+runners (`readable` without the depth check, the wake of a suspended subagent, runner migration
+`0072_subagent_result_message`), then the web client (the button) and the agent tool (`window open --session`,
+`window url`). For the button, `agent-platform window install` is needed once more on every Mac, also on one that ran
+it before: it registers the handler; until then the page names that command after a click.
 
 ## Alternatives considered
 - **Our own screen stream (pull request #537)**: a terminal renderer and a key protocol of our own - what the owner
