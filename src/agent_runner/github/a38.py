@@ -6,15 +6,16 @@ A session that posts a review comment for the A38 guard (`docs/a38.md`) asks for
 the guard would count the comment once it is posted by this account now. Only then is it posted; otherwise the
 operation fails `params_invalid` with the guard's reasons and nothing is posted.
 
-- `check(ctx, client, repo, number, body)`: reads the posting account (`GET /user`), then runs `check_comment` in a
+- `check(ctx, client, repo, number, body)`: reads the posting account (`GET /user`; for a company account's GitHub
+  App the bot user's account ID of its record, `poster_id`, ADR-681 section 5), then runs `check_comment` in a
   worker thread (the guard's code is synchronous) with `GuardApi`, which answers the guard's `request` and `paginate`
   through the operation's GitHub client on the runner's event loop. Durations of every step from the moment the
   operation reached the runner (`Operation.created_at`, "comment text ready") are kept in `Checked.timings` and the
   result's `a38.timings_ms`, and logged as `runner.github a38_review ...` also when the check refuses.
 - A GitHub failure the guard would read as "unavailable" stays a failure of the operation where a retry may succeed
   (`Transient`: network, 5xx, rate limits), so the pipeline retries it instead of reporting a wrong reason.
-- An account that cannot be read (an installation token has no `/user`) fails closed: `upstream_error` with
-  `NO_ACCOUNT`.
+- An account that cannot be read (an installation token without a known bot user has no `/user`) fails closed:
+  `upstream_error` with `NO_ACCOUNT`.
 """
 
 from __future__ import annotations
@@ -119,6 +120,10 @@ def refusal(reasons: list[str], check_ms: int) -> str:
 
 
 async def poster_id(client: GitHubClient) -> int:
+    """The posting account: the bot user of a company account's App from its record (`client.bot_id`, ADR-681 section
+    5: an installation token has no `/user`), else `GET /user`."""
+    if client.bot_id is not None:
+        return client.bot_id
     try:
         answer = await client.request("GET", "/user")
     except GitHubError as error:

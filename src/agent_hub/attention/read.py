@@ -48,7 +48,7 @@ from agent_hub.attention.derive import (
     situation_of,
     situation_reasons,
 )
-from agent_hub.attention.store import ROW_COLUMNS, ROW_FIELDS, attention_json
+from agent_hub.attention.store import ROW_COLUMNS, ROW_WIDTH, attention_json
 from agent_hub.device.tasks import decode_cursor, encode_cursor
 from agent_hub.sessions import rows
 
@@ -56,7 +56,7 @@ Connection = psycopg.Connection[Any]
 LIST_DEFAULT = 50
 LIST_MAX = 100
 DONE_WINDOW = timedelta(hours=24)
-_ROW_WIDTH = len(ROW_FIELDS)
+_ROW_WIDTH = ROW_WIDTH
 """The attention columns come first, so a wider task row (more task columns of other packages) cannot shift them."""
 
 

@@ -8,6 +8,9 @@ curses program in its pane that stands in for Claude Code's TUI.
 Shown: the screen arrives, every key arrives, a resize reaches the program, a detach (`Ctrl-b d`) ends the connection
 and the program goes on, a second connection attaches again, a reader sees the screen but its keys are not taken and
 its size does not count, a person without a right on the task is refused by the hub and nothing is started in the VM.
+A screenshot dragged into the window (ADR-544 section "Files into the window") goes through the window's own pseudo
+terminal and the filter of its keys, the hub's attachment routes and a follow-up of the connection's request to the
+device, and reaches the program in the pane as the path of a byte-identical file in the session's workspace.
 The time from a key to its echo is measured through this path and written to `terminal-latency.json` in the test's
 directory (printed as well).
 
@@ -44,13 +47,19 @@ from typing import Any
 
 import pytest
 
+from agent_guest import files as guest_files
 from agent_hub.crypto.ids import uuid7
-from agent_platform import terminal
+from agent_platform import attachments, ptyrelay, terminal, windowfiles
 from agent_platform.wsclient import connect as tool_connect
+from agent_runner.crypto import attachment as runner_attachment
+from agent_runner.prompts import attachments as prompt_attachments
+from agent_runner.prompts.attachments import AttachmentFetcher, workspace_name
+from agent_runner.requests.service import FollowUp, Incoming
 from agent_runner.sync.ws import websocket_connect
 from agent_runner.terminal import requests as device_end
 from agent_runner.vnc.tunnel import new_key
 from tests.platform.hub.conftest import HubHarness, SigningKey
+from tests.platform.hub.contexts.support import WK
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.orgs.support import Actor, World
 from tests.platform.hub.stream.support import LiveHub, signed_headers
@@ -58,10 +67,15 @@ from tests.platform.hub.stream.support import LiveHub, signed_headers
 SRC = Path(__file__).resolve().parents[4] / "src"
 NEEDED = ("sshd", "ssh", "ssh-keygen", "tmux")
 REAL = sys.platform.startswith("linux") and os.geteuid() == 0 and all(shutil.which(name) for name in NEEDED)
-pytestmark = [pytest.mark.linux, pytest.mark.skipif(not REAL, reason="needs root, sshd, ssh, ssh-keygen and tmux")]
+pytestmark = [
+    pytest.mark.linux,
+    pytest.mark.timing,  # it asserts a bound on the time from a key to its echo (CONTRIBUTING: `timing`)
+    pytest.mark.skipif(not REAL, reason="needs root, sshd, ssh, ssh-keygen and tmux"),
+]
 
 TUI = r"""
-import curses, sys
+import curses, os, sys
+KEYS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "keys.txt")
 def main(window):
     curses.raw()
     window.keypad(True)
@@ -76,6 +90,8 @@ def main(window):
         if key == curses.KEY_RESIZE:
             continue
         typed.append(chr(key) if 32 <= key < 127 else f"<{key}>")
+        with open(KEYS, "w") as written:  # every key the program took, for the test to compare in full
+            written.write("".join(typed))
 curses.wrapper(main)
 """
 
@@ -239,6 +255,8 @@ class Signer:
 
 
 def _flow(desk: Desk, live: LiveHub, request_id: str) -> Any:
+    """The device's flow of the request; its follow-ups are handed over in `follow_ups` (by the request service in a
+    device) and their answers kept in `answers` as `(follow-up ID, body, final)`."""
     client = SimpleNamespace(
         signer=Signer(_key(desk.scene.device, desk), live),
         origin=SimpleNamespace(ws_base_url=f"ws://127.0.0.1:{live.port}"),
@@ -247,16 +265,33 @@ def _flow(desk: Desk, live: LiveHub, request_id: str) -> Any:
     async def sleep(seconds: float) -> None:
         await asyncio.sleep(seconds)
 
+    follow_ups: list[FollowUp] = []
+    answers: list[tuple[str, dict[str, Any], bool]] = []
+
+    async def wait_follow_up(seconds: float) -> FollowUp | None:
+        end = time.monotonic() + seconds
+        while not follow_ups and time.monotonic() < end:
+            await asyncio.sleep(0.02)
+        return follow_ups.pop(0) if follow_ups else None
+
+    async def respond(body: dict[str, Any], *, final: bool = False, to: FollowUp | None = None) -> None:
+        assert to is not None  # `serve` answers only the follow-ups; the handler answers the root
+        answers.append((to.request.id, dict(body), final))
+
     return SimpleNamespace(
         id=request_id,
         service=SimpleNamespace(sync=SimpleNamespace(client=client)),
         remaining=lambda: 600.0,
         context=SimpleNamespace(log=io.StringIO()),
         sleep=sleep,
+        follow_ups=follow_ups,
+        answers=answers,
+        wait_follow_up=wait_follow_up,
+        respond=respond,
     )
 
 
-def _options(guest: Guest) -> device_end.TerminalOptions:
+def _options(guest: Guest, **changes: Any) -> device_end.TerminalOptions:
     async def spawn(_context: Any, _vm: str, argv: Any) -> Any:
         return await asyncio.create_subprocess_exec(
             str(guest.wrapper),
@@ -266,14 +301,23 @@ def _options(guest: Guest) -> device_end.TerminalOptions:
             stderr=asyncio.subprocess.DEVNULL,
         )
 
-    return device_end.TerminalOptions(pair_wait=20, connect=websocket_connect, spawn=spawn)
+    return device_end.TerminalOptions(pair_wait=20, connect=websocket_connect, spawn=spawn, **changes)
 
 
 def _connect(
-    desk: Desk, live: LiveHub, guest: Guest, *, person: Actor, driver: Driver, directory: Path
+    desk: Desk,
+    live: LiveHub,
+    guest: Guest,
+    *,
+    person: Actor,
+    driver: Any,
+    directory: Path,
+    opts: device_end.TerminalOptions | None = None,
+    flows: list[Any] | None = None,
 ) -> tuple[terminal.Joined, str, str]:
     """One connection: the request of `person`, the host key and the files of the tool, then the device end and the
-    tool's bridge side by side, until both ended; `(the tool's end, the device's reason, request ID)`."""
+    tool's bridge side by side, until both ended; `(the tool's end, the device's reason, request ID)`. The device's
+    flow goes into `flows` when given (a test hands follow-ups to it)."""
     private, public = terminal.new_key()
     window = str(uuid7())
     request_id = _request(desk, person, guest.session, window, public)
@@ -286,11 +330,13 @@ def _connect(
     path = f"/v1/sessions/{guest.session}/terminal/{request_id}"
     headers = signed_headers(_key(person), live.clock, path)
 
+    flow = _flow(desk, live, request_id)
+    if flows is not None:
+        flows.append(flow)
+
     async def both() -> tuple[terminal.Joined, str]:
         device = asyncio.ensure_future(
-            device_end.serve(
-                _flow(desk, live, request_id), guest.session, "vm", public_key=public, key=key, opts=_options(guest)
-            )
+            device_end.serve(flow, guest.session, "vm", public_key=public, key=key, opts=opts or _options(guest))
         )
         await asyncio.sleep(0.2)
         joined = await terminal.bridge(
@@ -388,6 +434,198 @@ def test_the_window_is_a_real_tmux_attach_over_ssh(
     if out:
         Path(out).write_text(json.dumps(report), encoding="utf-8")
     assert report["median_ms"] < 1000
+
+
+PNG = b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 64
+
+
+def _escaped(path: Path) -> str:
+    """The path as macOS Terminal types a dropped file: every space escaped by a backslash."""
+    return str(path).replace(" ", "\\ ")
+
+
+@dataclass
+class Dragger:
+    """The person at the window (ADR-544 section "Files into the window"): the window's own pseudo terminal around
+    `ssh` (`ptyrelay.Relay`) with the filter of the keys (`windowfiles.Filter`) in a terminal of 30 x 100; the person
+    drags `shot` into it (macOS Terminal types the escaped path as a bracketed paste), then detaches."""
+
+    shot: Path
+    place: Callable[[list[str]], list[str]]
+    screen: bytearray = field(default_factory=bytearray)
+    said: list[str] = field(default_factory=list)
+    thread: threading.Thread | None = None
+    relay: ptyrelay.Relay | None = None
+    far: int = -1
+
+    def start(self, argv: list[str]) -> None:
+        self.far, near = pty.openpty()
+        fcntl.ioctl(near, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
+        keys = windowfiles.Filter(self.place)
+
+        def popen(line: list[str], **streams: Any) -> Any:
+            return subprocess.Popen(line, env={**os.environ, "TERM": "xterm-256color"}, **streams)
+
+        self.relay = ptyrelay.Relay(argv, keys.feed, stdin=near, stdout=near, popen=popen)
+
+        def say(line: str) -> None:
+            self.said.append(line)
+            assert self.relay is not None
+            self.relay.say(line)
+
+        keys.say = say
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    def _read(self, seconds: float, until: Callable[[], bool]) -> None:
+        end = time.monotonic() + seconds
+        while time.monotonic() < end and not until():
+            ready, _, _ = select.select([self.far], [], [], 0.02)
+            if ready:
+                try:
+                    chunk = os.read(self.far, 65536)
+                except OSError:
+                    return
+                self.screen += chunk
+
+    def _run(self) -> None:
+        self._read(8, lambda: "size=" in plain(self.screen))
+        paste = windowfiles.PASTE_START + (_escaped(self.shot) + " ").encode() + windowfiles.PASTE_END
+        os.write(self.far, paste)
+        self._read(30, lambda: any(line.startswith("Put ") for line in self.said))
+        self._read(1.5, lambda: False)  # the path reaches the program in the pane
+        os.write(self.far, b"\x02d")
+        self._read(10, lambda: "[detached" in plain(self.screen))
+
+
+class Browser:
+    """The person's signed calls to the real hub, in the form the agent tool's `Account.call` has (so the tool's own
+    upload, `agent_platform.attachments.send`, runs against the real hub's attachment routes)."""
+
+    def __init__(self, actor: Actor) -> None:
+        self.actor = actor
+
+    def call(self, method: str, path: str, body: Any = None) -> Any:
+        answer = self.actor.browser.request(method, path, json=body)
+        assert answer.status_code == 200, answer.text
+        return answer.json()
+
+
+class DeviceHub:
+    """The device's signed client of the real hub in the form `AttachmentFetcher` uses (`await request(GET, path)`)."""
+
+    def __init__(self, client: Any) -> None:
+        self.client = client
+
+    async def request(self, method: str, target: str) -> Any:
+        answer = await asyncio.to_thread(self.client.request, method, target)
+        assert answer.status_code == 200, answer.text
+        return answer.json()
+
+
+@dataclass
+class Files:
+    """The two ends of files into the window against the real hub. Real: the tool's upload
+    (`agent_platform.attachments.send`), the hub's attachment and device-request routes, the device end's
+    `files`/`_placed`, the runner's `AttachmentFetcher` (fetch, check, open), its tar (`attachments.archive`) and the
+    guest's file import (`agent_guest.files.import_tar`). Stood in for: the session lookup and key load of
+    `Deliverer.place_files` (its runner database; `tests/platform/runner/prompts/test_window_files.py`), the request
+    service's hand-off of the follow-up to the flow of its root (`tests/platform/runner/requests`), and the reading
+    of the device's answer (`windowfiles.Place` against the hub double, `tests/platform/tool/test_windowfiles.py`)."""
+
+    desk: Desk
+    guest: Guest
+    flows: list[Any] = field(default_factory=list)
+
+    @property
+    def workspace(self) -> Path:
+        """The session's workspace on this machine (in the VM `/srv/sessions/<session>/work`)."""
+        return self.guest.root / "session" / "work"
+
+    def upload(self, path: str) -> dict[str, object]:
+        """The window's upload of one file: sealed under the workgroup's key (the function `attachments.seal` calls),
+        then the tool's own chunk upload and commit."""
+        object_id = str(uuid7())
+        ref, chunks = runner_attachment.seal_attachment(
+            WK, object_id=object_id, name=os.path.basename(path), media_type="image/png", epoch=1,
+            data=Path(path).read_bytes(), salt=os.urandom(32),
+        )  # fmt: skip
+        person: Any = Browser(self.desk.scene.writer)
+        attachments.send(person, self.desk.scene.wg, [(ref, object_id, chunks)])
+        return ref
+
+    def window_place(self, paths: list[str]) -> list[str]:
+        """The upload, the follow-up of the connection's own request, and the device's answer (the request service
+        of a device hands the follow-up to the flow of its root)."""
+        writer, device = self.desk.scene.writer, self.desk.scene.device
+        (flow,) = self.flows
+        body = {"session": self.guest.session, "files": [self.upload(path) for path in paths]}
+        envelope = self.desk.request(writer, device, "terminal.attach", follows=flow.id, body=body)
+        assert self.desk.send(writer, envelope).status_code == 200  # the hub takes it while the connection lasts
+        request_id = str(envelope["header"]["id"])
+        flow.follow_ups.append(
+            FollowUp(Incoming(request_id, writer.id, "terminal.attach", flow.id, 0.0, body, b"", writer.id))
+        )
+        end = time.monotonic() + 20
+        while not flow.answers and time.monotonic() < end:
+            time.sleep(0.05)
+        ((_id, answer, final),) = flow.answers
+        assert not final
+        assert answer["step"] == "files", answer
+        return list(answer["paths"])
+
+    async def device_place(self, _context: Any, session: str, directory: str, refs: Any) -> list[str]:
+        """`Deliverer.place_files` without its database: fetched from the hub as the device, checked and opened with
+        the workgroup's key, put into the session's workspace by the guest's import; their paths."""
+        assert session == self.guest.session
+        self.workspace.mkdir(parents=True, exist_ok=True)
+        hub = DeviceHub(self.desk.client(self.desk.scene.device))
+        files = await AttachmentFetcher(lambda: hub).files(refs, {1: WK})
+        with await asyncio.to_thread(prompt_attachments.archive, files) as tar:
+            where: Any = SimpleNamespace(workspace=str(self.workspace), uid=os.getuid())  # the guest's session
+            await asyncio.to_thread(guest_files.import_tar, where, directory, tar, replace=True)
+        names = [workspace_name(number, str(ref["name"])) for number, (ref, _data) in enumerate(files, 1)]
+        return [str(self.workspace / directory / name) for name in names]
+
+
+def test_a_dragged_png_reaches_the_pane_as_a_path_in_the_vm(
+    hub: HubHarness, live: LiveHub, desk: Desk, guest: Guest, tmp_path: Path
+) -> None:
+    """A screenshot dragged into the window: the window uploads it as a sealed attachment of the task's workgroup (the
+    hub's real routes), names it in a follow-up of its own `terminal.attach` request (the hub takes it while the
+    connection lasts), the device fetches it from the hub, opens it and puts it into the session's workspace, and the
+    program in the pane gets the path the file has in the VM - not the Mac path; the file there is byte-identical."""
+    _task, session = desk.scene.start_session(desk.scene.device)
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.session SET id = %s WHERE id = %s", (guest.session, session))
+    mac = tmp_path / "mac" / "TemporaryItems"
+    mac.mkdir(parents=True)
+    shot = mac / "Bildschirmfoto 2026-12-04 um 10.15.00.png"
+    shot.write_bytes(PNG)
+    files = Files(desk, guest)
+    dragger = Dragger(shot, files.window_place)
+    joined, reason, request_id = _connect(
+        desk, live, guest, person=desk.scene.writer, driver=dragger, directory=tmp_path / "keys",
+        opts=_options(guest, place=files.device_place), flows=files.flows,
+    )  # fmt: skip
+    flows = files.flows
+    assert dragger.relay is not None
+    assert dragger.relay.wait(10) == 0  # detached
+    assert (joined.access, reason) == ("write", "closed")
+    vm_path = (
+        files.workspace
+        / f"attachments/window-{flows[0].answers[0][0]}"
+        / ("1-Bildschirmfoto_2026-12-04_um_10.15.00.png")
+    )
+    assert vm_path.read_bytes() == PNG  # byte-identical in the session's workspace
+    typed = (guest.root / "keys.txt").read_text(encoding="utf-8")
+    assert typed == f"{vm_path} "  # the program in the pane got the VM path, not the Mac path
+    assert str(shot) not in typed
+    assert dragger.said[-1] == f"Put {shot.name} into the session."
+    assert "files_placed count=1" in flows[0].context.log.getvalue()
+    committed = desk.world.rows("SELECT count(*) FROM hub.attachment_object WHERE state = 'complete'")
+    assert committed[0][0] == 1
+    assert desk.state(request_id) in ("pending", "delivered")  # the follow-up's answer ended nothing at the hub
 
 
 ESCAPES = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[()][0-9A-Za-z]|\x1b[=>78]")

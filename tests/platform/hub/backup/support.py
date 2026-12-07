@@ -307,6 +307,12 @@ class Estate:
                 (company, wg, writer.id, now),
             ),
             (
+                # the company identity holds a GitHub App (ADR-681)
+                "INSERT INTO hub.github_app (identity_id, app_id, slug, set_by, set_at) VALUES (%s, 4242, 'acme-bot',"
+                " %s, %s)",
+                (company, writer.id, now),
+            ),
+            (
                 # an own rights profile of the org (ADR-094)
                 "INSERT INTO hub.agent_profile (scope, scope_id, org_id, name, operations, reads, updated_by,"
                 " updated_at) VALUES ('org', %s, %s, 'triage', %s, 'task', %s, %s)",
@@ -641,6 +647,21 @@ class Estate:
                 "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)"
                 " VALUES (%s, 1, 'tag', %s, %s, %s)",
                 (wg, self.task, self.session, now),
+            ),
+            # who took part in it (ADR-650)
+            (
+                "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at,"
+                " created_at) VALUES (%s, %s, 1, %s, %s, %s, 'pushed', %s, %s, %s)",
+                (
+                    "01930033-0000-7000-8000-0000000006a0",
+                    wg,
+                    "T" * 42 + "Q",
+                    self.task,
+                    self.session,
+                    "S" * 378 + "Q",
+                    now,
+                    now,
+                ),
             ),
             # an attachment of a prompt (ATT-01, ADR-109)
             (

@@ -6,7 +6,8 @@ from __future__ import annotations
 import json
 import time
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 from orchestrator.config import RunConfig
@@ -38,6 +39,9 @@ case "$1" in
     ;;
   keychain)
     "$AGENT_PLATFORM_SECURITY" find-generic-password -s "Claude Code-credentials" -w || exit $?
+    ;;
+  github)
+    printf '{"api":"%s"}\n' "$AGENT_PLATFORM_GITHUB_API_URL"
     ;;
   *)
     echo "not json"
@@ -248,6 +252,43 @@ def test_an_own_device_file_gives_the_computer_the_device_seam(ctx: Context, tmp
         "keys": "",
         "other": "",
     }
+
+
+def test_the_tool_reaches_github_at_the_run_s_double(ctx: Context) -> None:
+    """`github connect --app-id` (ADR-681) asks GitHub itself: the run's GitHub double, when it runs."""
+    assert finished(ctx, start(ctx, {"args": ["github"]}))["result"] == {"api": ""}
+    ctx.doubles["github"] = cast(Any, SimpleNamespace(url="http://127.0.0.1:9/github"))
+    assert finished(ctx, start(ctx, {"args": ["github"]}))["result"] == {"api": "http://127.0.0.1:9/github"}
+
+
+def test_a_file_of_the_computer_s_user(ctx: Context, tmp_path: Path) -> None:
+    """E2E-60: the private key file of the GitHub App the admin registers, readable by that user only."""
+    status, answer = call(ctx, "POST", "/agent-tool/file", {"home": "ada", "name": "app.pem", "text": "key\n"})
+    path = tmp_path / "agent-tool" / "ada" / "files" / "app.pem"
+    assert (status, answer) == (200, {"path": str(path)})
+    assert path.read_text() == "key\n"
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert path.parent.stat().st_mode & 0o777 == 0o700
+    # the same name is written again (a new key of the App)
+    assert call(ctx, "POST", "/agent-tool/file", {"home": "ada", "name": "app.pem", "text": "new\n"})[0] == 200
+    assert path.read_text() == "new\n"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        [],
+        {"name": "app.pem"},
+        {"name": "app.pem", "text": 5},
+        {"name": "../app.pem", "text": "k"},
+        {"name": ".hidden", "text": "k"},
+        {"name": 7, "text": "k"},
+        {"name": "app.pem", "text": "k", "home": "a b"},
+    ],
+)
+def test_file_refuses_bad_bodies(ctx: Context, body: Any) -> None:
+    status, answer = call(ctx, "POST", "/agent-tool/file", body)
+    assert (status, answer["error"]) == (400, "invalid")
 
 
 def test_an_unknown_run_is_not_found(ctx: Context) -> None:
