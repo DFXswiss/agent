@@ -539,12 +539,12 @@ def test_a_suspended_session_is_resumed_for_the_notice(store_dsn: str, start_git
         await state(r, sid, "suspended")
         deliverer.answer = "not_resumed"
         # suspended: never merged over (the workspace may be gone), and the notice waits while it cannot be resumed
-        assert await keeper.keep(deliverer, item(sid)) == keeper.BEHIND
+        assert await keeper.keep(deliverer, item(sid)) is None  # behind, pending: nothing acted on yet
         assert files.prompts == []
         assert await keeper.keep(deliverer, item(sid)) is None
         assert deliverer.resumed == [sid, sid]
         deliverer.answer = RESUMED  # the resumer turns it idle again in production; here it stays as it is
-        assert await keeper.keep(deliverer, item(sid)) is None
+        assert await keeper.keep(deliverer, item(sid)) == keeper.BEHIND  # handed over late: acted on now
         assert len(files.prompts) == 1
         async with r.ok.env.pool.connection() as conn:
             cur = await conn.execute("SELECT notified_at IS NOT NULL FROM runner.branch_keeper")
@@ -870,7 +870,7 @@ def test_a_notice_handed_over_later_names_the_collision_again(
         sid, deliverer = await ready(r)
         await state(r, sid, "suspended")
         deliverer.answer = "not_resumed"
-        assert await keeper.keep(deliverer, item(sid)) == keeper.BEHIND  # never renamed over a suspended session
+        assert await keeper.keep(deliverer, item(sid)) is None  # pending: never renamed over a suspended session
         assert files.prompts == []
         recall, deferred = keeper.recall, credit.deferred
         monkeypatch.setattr(keeper, "recall", no_recall)
@@ -881,7 +881,7 @@ def test_a_notice_handed_over_later_names_the_collision_again(
         monkeypatch.setattr(keeper, "recall", recall)
         monkeypatch.setattr(credit, "deferred", deferred)
         deliverer.answer = RESUMED
-        assert await keeper.keep(deliverer, item(sid)) is None
+        assert await keeper.keep(deliverer, item(sid)) == keeper.BEHIND  # handed over late: acted on now
         [(_to, _id, text, _line)] = files.prompts
         assert "did not merge" in text
         assert "rename it to 0003_mine.sql" in text
@@ -1082,7 +1082,7 @@ def test_a_notice_the_branch_caught_up_with_by_itself_is_not_handed_over(
         sid, deliverer = await ready(r)
         await state(r, sid, "suspended")
         deliverer.answer = "not_resumed"
-        assert await keeper.keep(deliverer, item(sid)) == keeper.BEHIND
+        assert await keeper.keep(deliverer, item(sid)) is None  # behind, pending
         repo(github).refs["refs/heads/feature"] = repo(github).refs["refs/heads/main"]  # merged by the session
         deliverer.answer = RESUMED
         assert await keeper.keep(deliverer, item(sid)) is None
