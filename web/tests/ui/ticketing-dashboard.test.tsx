@@ -1000,7 +1000,7 @@ describe('the dashboard of ADR-455', () => {
       screen.getAllByTestId('tasks.active-filters.item').map((node) => node.firstElementChild!.textContent);
     expect(items()).toHaveLength(5);
     expect(item(fieldColumn(FIELD)).firstElementChild).toHaveTextContent('ID: “sec”');
-    expect(item(fieldColumn(FLAG)).firstElementChild).toHaveTextContent(/^Flag: \S/);
+    expect(item(fieldColumn(FLAG)).firstElementChild).toHaveTextContent(/^Flag: Empty$/);
     expect(item('number').firstElementChild).toHaveTextContent('#: 2 – …');
     expect(item('created').firstElementChild).toHaveTextContent('Created: 2026-11-01 – …');
     expect(item('activity').firstElementChild).toHaveTextContent('… – 2999-12-31');
