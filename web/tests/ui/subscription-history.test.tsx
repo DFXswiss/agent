@@ -121,7 +121,7 @@ describe('the course of "net free"', () => {
     expect(section.compareDocumentPosition(categories) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(t.client.of(HISTORY)[0]!.target).toBe(
       `/v1/me/subscriptions/history?since=${encodeURIComponent(iso(DAY.from))}` +
-        `&until=${encodeURIComponent(iso(DAY.to))}&step=300`,
+        `&until=${encodeURIComponent(iso(DAY.to))}&step=300&cursor=start`,
     );
     // the course alone (the switch "Preview next 7 days" off): 288 steps
     fireEvent.click(within(section).getByTestId('subscriptions.preview.switch'));

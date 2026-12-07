@@ -59,7 +59,15 @@ Small decisions of the gateway/MCP package (05-runner.md §10.2–§10.5, §4.2,
 13. Response: status and body unchanged, chunks of at most 64 KiB via `read1`; headers except hop-by-hop,
     `content-length`, `cache-control`, `date`, `server`, `set-cookie`; repeated headers are joined with `, `.
     An upstream that breaks mid-stream breaks the client stream too (no clean end-of-stream that would hide the
-    failure); a client that hangs up closes the upstream. Both still write the usage record.
+    failure); when a client hangs up on a `platform` answer, the gateway reads the rest of it for its usage and cost
+    in the connection's own thread (or the timed-out handler's), as if the client still read it, then closes it, so
+    the request is charged against the budget: the provider finishes that answer instead of stopping it, and the
+    organization pays what a reading client would. The request keeps its model-request slot of decision 25 until its
+    answer ended, also while the rest is read on, so these reads count against the same limit as every open model
+    request and leave hooks and MCP their handler slots. A read on holds its connection or the timed-out handler no
+    longer than a client that reads the answer to its end. When the session stops meanwhile (stopping it ends its
+    client), the control process still takes the `usage` record (GST-01 decision 10). On other access kinds a hang-up
+    closes the upstream. Both still write the usage record.
 14. Usage: SSE `message_start` (usage, `provider`) and `message_delta` (cumulative usage, `cost`,
     `output_tokens_details.thinking_tokens`), JSON `usage`/`provider`; events over 1 MiB and JSON bodies over 16 MiB
     are not parsed (forwarded anyway). `request_id` from `request-id`, `x-request-id` or `x-generation-id`, else
@@ -101,8 +109,12 @@ Small decisions of the gateway/MCP package (05-runner.md §10.2–§10.5, §4.2,
 24. Bodies with OpenRouter routing fields (`models`, `provider`, `route`, `transforms`, `preset`) are refused with
     `400 invalid_request_error`: they could make the provider serve a model or provider other than the checked one.
     Claude Code does not send them.
-25. At most 32 model requests wait for their upstream at a time (`529 overloaded_error` beyond, Claude Code retries),
-    so hooks and MCP always keep 32 of the 64 handler slots (GST-01 decision 11).
+25. At most as many model requests as half the handler slots are open at a time (`529 overloaded_error` beyond,
+    Claude Code retries), so hooks and MCP always keep half the handler slots (GST-01 decision 11). The counts are
+    measured on the VM since HOT-42 (`capacity.model_requests`; 32 of 64 before it). A request holds its slot from
+    the check until its answer ended, also while the rest is read on (decision 13); a streaming answer holds a
+    connection as well, and there are as many slots as connections, so only handlers that timed out can use up the
+    slots.
 26. `auth_header` must fit the access kind (`x-api-key` only for `api_key`, `authorization: Bearer …` otherwise).
     Session headers named in `Connection` and header values containing CR/LF (obsolete folding) are not forwarded.
     The SSE parser scans the buffer once per chunk. `tools/call` params with keys other than `name`, `arguments`,
@@ -115,14 +127,18 @@ Small decisions of the gateway/MCP package (05-runner.md §10.2–§10.5, §4.2,
       belongs to GST-07, which adds the remaining tools and the call accounting.
     - MCP waits of 20 s (route 35 s) against "handlers time out after 10 s" of 05 §5.1: 03 §12 sets 20/30 s for MCP
       waits explicitly and GST-01 decision 11 resolved the conflict in favour of route-specific limits.
-    - Budget overrun by parallel requests and cost of streams that end before `message_delta` are not charged in the
-      guest: the budget is a daily organization limit maintained by the runner from the usage records (RUN-12); the
-      guest check only stops further requests once the limit is known to be reached.
+    - Budget overrun by parallel requests is not charged in the guest: the budget is a daily organization limit
+      maintained by the runner from the usage records (RUN-12); the guest check only stops further requests once the
+      limit is known to be reached. A `platform` stream the session stops reading is read to its end for its
+      `message_delta` (decision 13), so its cost is charged. The cost stays unknown only when the upstream breaks
+      before `message_delta` or when a body is dropped without being sent or closed (the backstop of KOR-02 decision
+      14, which the router does not reach: it sends or closes every body).
     - Other HTTP methods (`PATCH`, `OPTIONS`) under `/model` get `404 {"error":"not_found"}` from `http.server` without
       `guest.error`: adding methods to the shared handler would change GST-01's behaviour for every route.
     - Usage of a response that is never iterated (handler timeout after the headers, client gone before the first
-      byte): the generator's `finally` does not run, the record is missing and the connection is closed by garbage
-      collection. Rare; the runner still sees the transcript.
+      byte): superseded by KOR-02 decision 14. The relay is closed by the router (`routing.close_body`: in the
+      connection's thread, or in the timed-out handler's thread before it frees its slot), so the record is written
+      and a `platform` answer is read to its end for its cost (decision 13).
     - Ownership: `routing.py` (`do_HEAD`) and two lines of GST-01's `test_server.py` are the smallest possible changes
       outside the owned paths; the call of `sessions.credential_provisioned` is the interface GST-05 published for this
       package.

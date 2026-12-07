@@ -697,8 +697,13 @@ const POSITIVE: Record<string, (data: Any) => Promise<void>> = {
     for (const body of bodies.bodies) {
       const binding = prLinkBinding(body);
       same(fromUtf8(context.prLinkBodyAad(binding)), body.aad, `pr-link body AAD ${body.repo}`);
-      same(fromUtf8(context.prLinkBodyText(body.repo, body.number)), body.plaintext, `pr-link body ${body.repo}`);
-      const link = { ...binding, repo: body.repo, number: body.number };
+      const adopted = body.adopted === true;
+      same(
+        fromUtf8(context.prLinkBodyText(body.repo, body.number, adopted)),
+        body.plaintext,
+        `pr-link body ${body.repo}`,
+      );
+      const link = { ...binding, repo: body.repo, number: body.number, adopted };
       same(await context.sealPrLink(bodyKey, link, b(body.nonce)), body.sealed, `sealed pr-link ${body.repo}`);
       same(
         await context.openPrLink(bodyKey, linkKey, binding, body.sealed),

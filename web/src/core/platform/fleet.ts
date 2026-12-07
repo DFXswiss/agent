@@ -13,7 +13,6 @@
 // VMs (reserved for 16-ci-runners.md, no runner reports them yet), stopped VMs and the VMs set aside after a failed
 // restart (`broken`). The hub also counts them per device (`group_counts`), gives each device its CPU share
 // (`cpu_share`) and sums up the whole platform before any cap (`summary`); the client computes none of them.
-import type { PlatformState } from '../log/platform';
 import { isSample, type MetricSample } from '../monitoring/overview';
 import { HubError, type SignedClient } from '../net/signedFetch';
 import { type Capacity, type CapacityFigures, capacityFigures, count, isCapacity } from '../org/capacity';
@@ -22,13 +21,8 @@ import { isRecord } from '../registry';
 
 type Client = Pick<SignedClient, 'request'>;
 
-/** The platform roles that make a platform admin. */
-export const ADMIN_ROLES = ['operator', 'inviter'] as const;
-
-/** The user is a platform admin as the verified platform log says (false while it is not verified). */
-export function isPlatformAdmin(platform: PlatformState | null, userId: string | null): boolean {
-  return platform !== null && userId !== null && ADMIN_ROLES.some((role) => platform.hasRole(userId, role));
-}
+/** The platform admin right (`admin.ts`, kept apart from this module for the first load). */
+export { ADMIN_ROLES, isPlatformAdmin } from './admin';
 
 /** The groups of a device's VMs, in display order. */
 export const GROUPS = ['agent', 'pool', 'work', 'ci', 'stopped', 'broken'] as const;

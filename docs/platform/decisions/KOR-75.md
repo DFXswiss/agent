@@ -35,7 +35,9 @@ D8 decided, D7 and D9 open – neither is touched by this package, no access is 
 - The operation pipeline (05-runner.md §12): driver steps are recorded with `operations.records.insert` in state
   `received` and go through checks, registration, audit, execution and result like a session's request.
 - The acting user (`credentials.acting`, ADR-083): the stamped `actor_id` is whose instruction is quoted, the hub's
-  `triggered_by` is the chooser; prompts are opened with `prompts.verify.open_text`.
+  `triggered_by` is the chooser; prompts are opened with `prompts.verify.open_text`. A driver steps and wakes only
+  while the device's verified log still gives the chooser `wg:write` (`acting.still_acting`); until the hub's
+  `chooser_left` switch-off arrives the mode is held.
 - Request amenders (`sessions.extensions`) for the harness line, as the profiles area does.
 - Device-state sections, signals (`log.appended`, bound context of `device.signals`), `Effects`, the audit chain,
   `rights.can`/`require`, `task_for_write`, `audit.recorder.unchanged`.
