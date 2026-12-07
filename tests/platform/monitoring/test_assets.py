@@ -179,6 +179,7 @@ SPEC_RULES = {
     "agent-runner-vm-memory": "5m",  # 08 section 1.1
     "agent-runner-vm-disk-low": "5m",  # ADR-539: the guest frees space itself first
     "agent-runner-workvm-boundary": "0m",  # HOT-57: the runner checks every minute itself
+    "agent-runner-workvm-volume": "2m",  # HOT-25: the runner tries to mount it back every 10 s first
     "agent-runner-guest-memory-high": "15m",  # HOT-55
     "agent-runner-guest-memory-growing": "30m",  # HOT-55: the lowest value of an hour against two hours earlier
     "agent-runner-threads-high": "5m",  # 2026-12-02: the thread leak of the runner daemon
@@ -347,6 +348,8 @@ def test_rule_expressions_follow_the_sketches_of_section_5() -> None:
     assert evaluator("agent-runner-workvm-unresponsive") == {"type": "gt", "params": [0]}
     assert expr("agent-runner-workvm-boundary") == "max by (server) (1 - agent_runner_workvm_boundary_ok)"
     assert evaluator("agent-runner-workvm-boundary") == {"type": "gt", "params": [0]}
+    assert expr("agent-runner-workvm-volume") == "max by (server) (1 - agent_runner_workvm_volume_ok)"
+    assert evaluator("agent-runner-workvm-volume") == {"type": "gt", "params": [0]}
     assert expr("agent-runner-guest-memory-high") == "sum by (server, vm) (agent_runner_vm_guest_service_memory_bytes)"
     assert evaluator("agent-runner-guest-memory-high") == {"type": "gt", "params": [300000000]}
     assert "[1h:1m] offset 2h" in expr("agent-runner-guest-memory-growing")

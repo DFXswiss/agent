@@ -208,21 +208,24 @@ async def task_pulls(
 ) -> set[tuple[str, int]]:
     """The pull requests of the task as `(repo in lower case, number)` (`github.rerun`, ADR-552): every pull request a
     `github.create_pull_request` of the task opened or found open (`existing`, the pull request a person or another
-    device opened) on this device - a succeeded operation, or a duplicate whose original succeeded (`original_outcome`)
-    - and, with `hub`, those of its operations the hub registered on another device of the workgroup (a session that
-    moved devices; the repository from the pull request's `url` of the signed result, `_attested_results`). A hub that
-    does not answer adds nothing (fail closed)."""
+    device opened) on this device - a succeeded operation, or a duplicate whose original of its workgroup with its
+    dedupe tag succeeded (`original_outcome`) - and, with `hub`, those of its operations the hub registered on another
+    device of the workgroup (a session that moved devices; the repository from the pull request's `url` of the signed
+    result, `_attested_results`). A hub that does not answer adds nothing (fail closed)."""
     found: set[tuple[str, int]] = set()
     async with store_session(pool) as conn:
         cur = await conn.execute(
-            "SELECT params->>'repo', state, result, duplicate_of::text FROM runner.operation WHERE task_id = %s"
-            " AND type = %s AND (state = 'succeeded' OR (state = 'duplicate' AND duplicate_of IS NOT NULL))",
+            "SELECT params->>'repo', state, result, duplicate_of::text, wg_id::text, dedupe_tag FROM runner.operation"
+            " WHERE task_id = %s AND type = %s"
+            " AND (state = 'succeeded' OR (state = 'duplicate' AND duplicate_of IS NOT NULL))",
             (task_id, PULL_TYPE),
         )
-        for repo, state, stored, duplicate_of in await cur.fetchall():
+        for repo, state, stored, duplicate_of, row_wg, tag in await cur.fetchall():
             result = stored
             if state == "duplicate":
-                original = await original_outcome(conn, storage_key, duplicate_of, wg_id=wg_id, op_type=PULL_TYPE)
+                # the same rule as the pipeline's (`_original`): the original counts only in the duplicate's workgroup
+                # and with its dedupe tag, so it is the request the hub matched, never another one it names
+                original = await original_outcome(conn, storage_key, duplicate_of, wg_id=row_wg, tag=tag)
                 result = None if original is None else original.result
             number = None if result is None else result.get("number")
             if type(number) is int:

@@ -19,7 +19,7 @@
 - `invite`: an unused invitation the log revokes gets `revoked_at` (the receipt time; an earlier one stays) and loses
   its package, by its `invite_revoke` or by the `remove` or demotion of its creator (`agent_hub.log.verify`); this is
   the only writer of an org invitation's revocation (`agent_hub.invites.orgs` writes none; hub migration
-  `0085_invite_creator_ended` marked the rows stored before the creator rule the same way);
+  `0088_invite_creator_ended` marked the rows stored before the creator rule the same way);
 - `support_release`: the active release of each workgroup to support (ADR-096, `agent_hub.support.store`).
 
 The incremental path (`agent_hub.orgs.append`) and the rebuild (`rebuild_org`) both fold `project_entry` over the

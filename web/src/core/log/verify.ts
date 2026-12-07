@@ -30,20 +30,25 @@
 //    `agent_add` (ADR-082 sections 1 and 9): L4 with `by == subject` checks `sig` under `body.pub.sig` (the agent is
 //    not yet a principal; L8 does not apply), with `by == user` under the user's key. L5 (`log_agent`): `user` an
 //    active user member, `by` the user or the agent, the subject never a principal (except the same agent coming
-//    back with its own `gen` and keys after it was removed together with its user), `cert` valid under the user's key,
-//    `gen` above the generation of every other agent of the user in the log. An active agent of the user with a lower
-//    generation is replaced: removed at the same `seq`. The `agent` member of `genesis`/`accept` (only for a user)
-//    adds the agent by the same rule; the entry's `sig` is then made by the agent's key.
+//    back with its own `gen` and keys after it was removed together with its user), `cert` valid under the user's key.
+//    Without `alongside`: `gen` above the generation of every other agent of the user in the log, and every active
+//    agent of the user is replaced (removed at the same `seq`). With `alongside: true` (ADR-432): `gen` differs
+//    from every other agent's of the user and is above that of every agent added without `alongside`; no other agent
+//    is touched. The `agent` member of `genesis`/`accept` (only for a user) adds the agent by the same rule; the
+//    entry's `sig` is then made by the agent's key. A certificate of the current form (`v: 2`) is valid only with
+//    `alongside`, one of the form of ADR-082 (`v: 1`) in both forms. An entry the agent writes itself (`by ==
+//    subject`, or the `agent` member) with `alongside` needs a `gen` above that of every agent of the user in the log.
 //    Every right of an agent author resolves through `OrgState.acting`; "self" rules (leaving, self-demotion) compare
-//    `acting(by)` with the subject. `remove` of a user removes its active agent at the same `seq`.
+//    `acting(by)` with the subject. `remove` of a user removes all its active agents at the same `seq`.
 //    Support (ADR-096): `support_grant {wg, access}` by an active admin or a user with effective `write` on the
 //    workgroup (`OrgState.canRelease`, an agent with its user's rights), the workgroup writable and the access
 //    different from the active release; `support_revoke {wg}` by the same principals while a release is active
 //    (archived workgroups included). Both `log_rights` otherwise. The revocation owes the rotation of the workgroup
 //    (`rotation.lost`).
-//    `trust {subject}` (ADR-082 section 9.1 as amended): the user, or its active agent (`acting(by) == subject`),
-//    confirms its membership explicitly; `anchor` becomes the signer, except that the user's own confirmation stays
-//    (a later `trust` by an agent changes nothing); `log_rights` otherwise. Nothing else anchors.
+//    `trust {subject}` (ADR-082 section 9.1 as amended): the user, or any of its active agents (`acting(by) ==
+//    subject`), confirms its membership explicitly; the signer joins the user's `anchors` (each signer once), except
+//    that the user's own confirmation already covers everything (a later `trust` by an agent changes nothing);
+//    `log_rights` otherwise. Nothing else anchors. With several agents (ADR-432) each signer counts on its own.
 // Platform devices (ADR-471, E-50): a `device_assign_org` with `by == device` by a device that was never a principal
 // of the org, or that joined it by itself and has lost that assignment since (`device_unassign_org`, also the one an
 // admin client sends when the org lost platform access; an admin's `remove` keeps it out for good, an admin's
@@ -69,7 +74,7 @@ import {
   succeeds,
 } from './entries';
 import type { PlatformState } from './platform';
-import { verifyCert } from '../crypto/agent';
+import { CERT_VERSION_REPLACING, CERT_VERSIONS, verifyCert } from '../crypto/agent';
 import { b64uDecode } from '../encoding/b64u';
 import type { AgentMember } from './entries';
 import {
@@ -121,17 +126,33 @@ interface NewAgent {
   readonly pub: { kem: string; sig: string };
   readonly gen: number;
   readonly cert: string;
+  /** ADR-432: added next to the user's other agents. */
+  readonly alongside: boolean;
+  /** The entry is written by the agent itself (`agent_add` with `by == subject`, or the `agent` member). */
+  readonly byAgent: boolean;
 }
 
 const memberOf = (body: Body): AgentMember | undefined => body.agent as AgentMember | undefined;
 
+/** The certificate holds: the current form (`v: 2`, ADR-432) only where the agent is added `alongside`, the form of
+ *  ADR-082 (`v: 1`) in either form of the entry. */
 const certValid = (userSig: string, agent: NewAgent): Promise<boolean> =>
-  succeeds(() => verifyCert(b64uDecode(userSig), agent.cert, { ...agent, agent: agent.id }));
+  succeeds(() =>
+    verifyCert(
+      b64uDecode(userSig),
+      agent.cert,
+      { ...agent, agent: agent.id },
+      agent.alongside ? CERT_VERSIONS : [CERT_VERSION_REPLACING],
+    ),
+  );
 
 /**
  * L5 of a new agent (`log_agent`) and the state with it: the user is an active user member, the subject is new (or
- * the same agent returning after its user rejoined), the certificate holds and the generation is higher than that of
- * every other agent of the user; an active agent of the user is replaced (removed at this `seq`).
+ * the same agent returning after its user rejoined) and the certificate holds. Without `alongside` the generation is
+ * higher than that of every other agent of the user and every active agent of the user is replaced (removed at this
+ * `seq`); with it (ADR-432) the generation differs from every other agent's and is higher than that of every agent
+ * of the user added without `alongside`, and no other agent is touched. An agent that writes the entry itself adds
+ * itself `alongside` only above the generation of every agent of the user in the log; below, only the user adds it.
  */
 async function addAgent(state: OrgState, agent: NewAgent, seq: number): Promise<OrgState> {
   const user = state.member(agent.user);
@@ -144,16 +165,15 @@ async function addAgent(state: OrgState, agent: NewAgent, seq: number): Promise<
       former.kem === agent.pub.kem &&
       former.sig === agent.pub.sig);
   const others = state.agentsOf(agent.user).filter((other) => other.id !== agent.id);
-  const valid =
-    user !== null &&
-    user.kind === USER &&
-    returning &&
-    others.every((other) => agent.gen > other.gen!) &&
-    (await certValid(user.sig, agent));
+  const ordered =
+    agent.alongside && !agent.byAgent
+      ? others.every((other) => agent.gen !== other.gen && (other.alongside || agent.gen > other.gen!))
+      : others.every((other) => agent.gen > other.gen!);
+  const valid = user !== null && user.kind === USER && returning && ordered && (await certValid(user.sig, agent));
   if (!valid) fail('log_agent');
-  const replaced = state.activeAgent(agent.user);
+  const replaced = agent.alongside ? [] : state.activeAgents(agent.user);
   let principals = state.principals;
-  if (replaced !== null) principals = withEntry(principals, replaced.id, { ...replaced, removedSeq: seq });
+  for (const found of replaced) principals = withEntry(principals, found.id, { ...found, removedSeq: seq });
   principals = withEntry(principals, agent.id, {
     ...PLAIN,
     id: agent.id,
@@ -167,9 +187,11 @@ async function addAgent(state: OrgState, agent: NewAgent, seq: number): Promise<
     consented: true,
     parent: agent.user,
     gen: agent.gen,
+    alongside: agent.alongside,
   });
   const after = state.with({ principals });
-  return replaced === null ? after : owe(after, requiredSet(state, after, replaced.id), agent.user);
+  const owed = new Set(replaced.flatMap((found) => [...requiredSet(state, after, found.id)]));
+  return owed.size === 0 ? after : owe(after, owed, agent.user);
 }
 
 /** The rotation of `scopes` is owed by `user`, who removed or replaced its agent (ADR-082 section 4). */
@@ -188,26 +210,40 @@ function agentAdd(state: OrgState, body: Body, seq: number): Promise<OrgState> {
     pub: body.pub as { kem: string; sig: string },
     gen: body.gen as number,
     cert: body.cert as string,
+    alongside: body.alongside === true,
+    byAgent: body.by === body.subject,
   };
   return addAgent(state, agent, seq);
 }
 
 /**
- * `trust {subject}`: the user, or its active agent acting for it, confirms the user's membership in this org (ADR-082
- * section 9.1 as amended); `anchor` becomes the signer, but the user's own confirmation stays: an agent that is still
- * active here although it is superseded elsewhere cannot withdraw it. The clients write it only after the person
- * confirmed the org by name; an `agent_add`, a re-pairing or a clean-up never anchors.
+ * `trust {subject}`: the user, or one of its active agents acting for it, confirms the user's membership in this org
+ * (ADR-082 section 9.1 as amended); the signer joins the user's `anchors`. The user's own confirmation covers
+ * everything, so nothing changes after it: an agent that is still active here although it is superseded elsewhere
+ * cannot add to it. With several agents (ADR-432) each signer's confirmation counts on its own, so revoking one of them
+ * later does not withdraw the confirmation of another. The clients write it only after the person confirmed the org
+ * by name; an `agent_add`, a re-pairing or a clean-up never anchors.
  */
 function trust(state: OrgState, body: Body): OrgState {
   const subject = body.subject as string;
+  const by = body.by as string;
   const member = state.member(subject);
-  rights(member !== null && member.kind === USER && state.acting(body.by as string) === subject);
-  if (member!.anchor === subject) return state;
-  return state.with({ principals: withEntry(state.principals, subject, { ...member!, anchor: body.by as string }) });
+  rights(member !== null && member.kind === USER && state.acting(by) === subject);
+  const { anchors } = member!;
+  if (anchors.includes(subject) || anchors.includes(by)) return state;
+  return state.with({ principals: withEntry(state.principals, subject, { ...member!, anchors: [...anchors, by] }) });
 }
 
 /** The agent of the `agent` member of a user's `genesis`/`accept`. */
-const joiningAgent = (body: Body, member: AgentMember): NewAgent => ({ ...member, user: body.subject as string });
+const joiningAgent = (body: Body, member: AgentMember): NewAgent => ({
+  id: member.id,
+  pub: member.pub,
+  gen: member.gen,
+  cert: member.cert,
+  user: body.subject as string,
+  alongside: member.alongside === true,
+  byAgent: true, // the agent's key signs the entry
+});
 
 async function genesis(body: Body, entry: Body, founder: string): Promise<OrgState> {
   const pub = body.pub as { kem: string; sig: string };
@@ -613,9 +649,8 @@ function remove(state: OrgState, body: Body, seq: number): OrgState {
   // an agent removed by its user, the user's agent or itself is revoked in every log (`wraps.revokedAgents`)
   const byOwner = found.parent !== null && acting === found.parent;
   let principals = withEntry(state.principals, subject, { ...found, removedSeq: seq, removedByOwner: byOwner });
-  // "with its user" (ADR-082 section 9.2): the agent may come back when the user rejoins
-  const agent = state.activeAgent(subject);
-  if (agent !== null)
+  // "with its user" (ADR-082 section 9.2), every one of them (ADR-432): an agent may come back when the user rejoins
+  for (const agent of state.activeAgents(subject))
     principals = withEntry(principals, agent.id, { ...agent, removedSeq: seq, removedWithUser: true });
   let after = state.with({
     principals,

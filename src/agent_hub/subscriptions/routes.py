@@ -2,7 +2,7 @@
 
 | Route | Right |
 |---|---|
-| `GET /v1/me/subscriptions` | `user`: every own subscription with its newest reading and state (`store.rows_for`) |
+| `GET /v1/me/subscriptions` | `user`: own subscriptions with reading and state (`store.rows_for`), `shared` (ADR-703) |
 | `GET /v1/me/subscriptions/usage` | `user`: who used how much of the own subscriptions (`usage.answer`, ADR-103) |
 | `GET /v1/me/subscriptions/history` | `user`: the course of the readings ("net free", `history.answer`, ADR-091 §3c) |
 | `GET /v1/subscriptions/{id}` | `user`: an own subscription record |
@@ -126,7 +126,15 @@ def _primary(connection: Any, record_id: UUID) -> bool:
 async def get_subscriptions(context: Context, principal: CurrentPrincipal) -> dict[str, Any]:
     user = user_id(principal)
     now = context.clock()
-    return {"subscriptions": await _in_transaction(context, lambda c: store.rows_for(c, user, now))}
+
+    def work(connection: Any) -> dict[str, Any]:
+        platform = platform_state(connection, context.config.platform_root_key)
+        return {
+            "subscriptions": store.rows_for(connection, user, now),
+            **usage.shared_rows(connection, user, now, platform),
+        }
+
+    return await _in_transaction(context, work)
 
 
 @router.get("/v1/me/subscriptions/usage", auth="browser", right="user", read_resource="me.subscriptions.usage")
