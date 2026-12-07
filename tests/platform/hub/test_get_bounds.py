@@ -40,6 +40,7 @@ BOUNDS: dict[str, str] = {
     "/v1/config": "structural: the hub configuration",
     "/v1/device-requests/{id}": "structural: one request and its responses until it ends (15 min)",
     "/v1/device/contexts/{object}": "structural: one manifest",
+    "/v1/device/pr-links/{wg}/{epoch}/{tag}": ONE,
     "/v1/device/contexts/{object}/chunks/{index}": "structural: one chunk (at most CHUNK_CT_BYTES)",
     # ATT-01, ADR-109 section 3
     "/v1/device/attachments/{object}/chunks/{index}": "structural: one chunk of an attachment (at most 1 MiB + 28 B)",
@@ -52,7 +53,7 @@ BOUNDS: dict[str, str] = {
         " (administrative set, complete by design: the device needs every one of them)"
     ),
     "/v1/device/github-identities/{id}": ONE,
-    "/v1/device/subscriptions": "capped:40",
+    "/v1/device/subscriptions": "capped:200",  # agent_hub.credentials.records.MAX_SUBSCRIPTIONS
     "/v1/device/subscriptions/{id}": ONE,
     "/v1/device/mailboxes": "capped:200",  # KOR-74, ADR-099 section 2
     "/v1/device/personal-rules/{owner}": ONE,  # ADR-478 section 3: the owner's record of one workgroup
@@ -97,16 +98,17 @@ BOUNDS: dict[str, str] = {
     ),
     "/v1/me/invitees": "capped:1000",
     "/v1/me/quotas": "structural: one row per quota window",
-    "/v1/me/subscriptions": "capped:40",
+    "/v1/me/subscriptions": "capped:200",  # agent_hub.credentials.records.MAX_SUBSCRIPTIONS
     "/v1/me/subscriptions/usage": (
-        "structural: one entry per own subscription (at most 40) and per other person's subscription the caller used,"
+        "structural: one entry per own subscription (at most 200) and per other person's subscription the caller used,"
         " one row per person, over a span of at most 92 days"
     ),
     "/v1/me/subscriptions/history": (
-        "structural: per own subscription (at most 40) and per granted token file one sample per step, at most 400"
-        " steps plus the newest sample before the span (SUB-HISTORY)"
+        "structural: per own subscription (at most 200) and per granted token file one sample per step, at most 400"
+        " steps plus the newest sample before the span (SUB-HISTORY); with `cursor` pages of at most 4 MiB"
+        " (history.PAGE_BYTES)"
     ),
-    "/v1/me/mailboxes": "capped:100",
+    "/v1/me/mailboxes": "capped:200",  # agent_hub.credentials.records.MAX_MAILBOXES
     "/v1/me/personal-rules": "capped:200",  # agent_hub.credentials.records.MAX_PERSONAL_RULES (ADR-478)
     "/v1/me/push-subscriptions": "capped:20",  # agent_hub.push.store.PER_USER (ADR-456)
     "/v1/push/key": ONE,

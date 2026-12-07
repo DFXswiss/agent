@@ -425,7 +425,6 @@ describe('suggestions and people', () => {
       t.store.update('githubIdentities', (state) => ({
         ...state,
         identities: [{ status: 'verified', account: { login: 'Zed' } }, { status: 'locked' }] as never,
-        knownLogins: { company: 'acme' },
       })),
     );
     mount(t, `/o/${t.org}/capture`, captureRoutes(t, [t.wg, research]));
@@ -436,7 +435,7 @@ describe('suggestions and people', () => {
       [...document.getElementById(input.getAttribute('list')!)!.querySelectorAll('option')].map((node) => node.value);
     // the workgroups' lists (the second one's read failed), sorted
     await waitFor(() => expect(values(repo)).toEqual(['acme/web', 'dfxswiss/agent']));
-    // the verified account, the company login and the repositories' owners
+    // the verified account and the repositories' owners
     expect(values(org)).toEqual(['acme', 'dfxswiss', 'Zed']);
   });
 
