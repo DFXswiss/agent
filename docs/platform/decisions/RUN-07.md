@@ -98,7 +98,11 @@ Small decisions of the package that runs every `request_operation` through "regi
 28. The notifier runs only after the answer reached the guest (or could not be routed), at most once per operation
     and daemon. Answer delivery: up to 3 attempts (1 s, 2 s); a guest refusal (unknown or answered pending call) ends the
     attempts; unanswered final operations younger than 15 min are retried by the next scans. A guest rejection is
-    never answered again (the guest already returned `rejected`).
+    never answered again (the guest already returned `rejected`). Amended 2026-12-04 (`operations/pipeline.py`, step
+    7): an answer no agent can take any more - the VM does not run, the session ended or moved - is not tried and ends
+    at once (`answer_undeliverable`); against a running VM whose guest stays unreachable the rounds end after
+    `ANSWER_GIVE_UP_S`, or at once when that time would fall beyond the last scan of the 15 min
+    (`answer_abandoned`). Both count as answered, so the notifier also runs after them.
 29. `Pipeline.answer` / `wait_answer` give the current outcome of an operation for `get_operation` (RUN-08, which owns
     the `platform.query` handler and the read scope).
 
