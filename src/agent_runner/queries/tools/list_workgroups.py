@@ -5,9 +5,10 @@ workgroup the session may read (`ReadScope.readable`: owner and instructing huma
 otherwise (no new field, so older guests keep validating the result). Names are figures: a process analysis
 (`rights.FiguresOnly`) sees the same access.
 
-Organization level: the owner must be an active member. Archived workgroups are left out (they take no tasks; one is
-still readable by its ID). The default workgroup comes first, the others by name. Names come from the verified
-`wg.profile` events.
+Organization level (`ReadScope.require_org`): the owner must be an active member, and so must a known instructing
+human (a support person of a released workgroup is not, ADR-096). Archived workgroups are left out (they take no
+tasks; one is still readable by its ID). The default workgroup comes first, the others by name. Names come from the
+verified `wg.profile` events.
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ async def list_workgroups(call: QueryCall) -> QueryOutcome:
     async def read() -> QueryOutcome:
         common.arguments(call, frozenset())
         scope = common.scope_of(call)
+        scope.require_org()
         state = scope.state
         found = []
         async with common.store(call.context) as (conn, key):

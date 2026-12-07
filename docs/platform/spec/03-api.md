@@ -1270,18 +1270,25 @@ as `workvm.call` and are not reads (no `platform.read`, no read audit).
 Read scope (ADR-089): a session reads what both the task owner and the instructing human of the read's turn may
 read, evaluated on the verified membership log at call time (`agent_runner.queries.rights`). The instructing human
 (the turn's acting user; for a child the acting user of the instruction it accepted last) is captured when the
-`platform.query` record is journaled and handed to the tool with the call. Own org (workgroup names, members, org
-whiteboard) and own workgroup (tasks, messages, whiteboards, operations; the owner's explicit access). Another
-workgroup W is readable when the instructing human is known, the owner and that human both have effective access to
-W (explicit, or an admin's inherited read; archived W included) and this device is assigned to W (directly or
-through the organization); otherwise `forbidden` "This turn has instructions of several people (or none), so only
-this workgroup can be read. Ask one person to give the instruction." (human unknown, every other W alike),
-`not_found` "There is no such workgroup you can read." (the people may not read W, or W does not exist) or
-`unavailable` naming W and that an admin can assign the device to it or to the organization. An instructing human
-who is no longer an active member with access to the own workgroup makes every read `forbidden`. Content is taken
-only from events sealed in the checked workgroup's scope, so a hub naming a wrong workgroup for a task cannot widen a
-read. `get_operation` and `list_operations` stay with the own task; credentials stay out of reach. Writes stay in
-the own workgroup and task; a task owner who lost write access turns `request_operation` into `denied`. The audit
+`platform.query` record is journaled and handed to the tool with the call. Own org (workgroup names, members of
+either `list_members` scope, org whiteboard; a known instructing human must be an active user of the org as well,
+otherwise `forbidden` "The person whose instruction this session works on is no member of this organization, so only
+this workgroup can be read." - a support person of a released workgroup, ADR-096; while the own workgroup is released
+to support, an unknown instructing human gets the `forbidden` of an unknown human below; `get_context` then shows the
+org, the workgroup and the task owner by their IDs instead of their names; the context block of the session's start
+keeps them as of that start, `support.info` names them as of the release or its last update, ADR-089 §1, ADR-096 §4)
+and own workgroup (tasks, messages, whiteboards, operations; the owner's explicit access). Another workgroup W is
+readable when the instructing human is known, the owner and that human both have effective access to W (explicit,
+or an admin's inherited read; archived W included) and this device is assigned to W (directly or through the
+organization); otherwise `forbidden`
+"This turn has instructions of several people (or none), so only this workgroup can be read. Ask one person to give
+the instruction." (human unknown, every other W alike), `not_found` "There is no such workgroup you can read." (the
+people may not read W, or W does not exist) or `unavailable` naming W and that an admin can assign the device to it or
+to the organization. An instructing human who is no longer an active member with access to the own workgroup (nor a
+support person while it is released to support, ADR-096) makes every read `forbidden`. Content is taken only from
+events sealed in the checked workgroup's scope, so a hub naming a wrong workgroup for a task cannot widen a read.
+`get_operation` and `list_operations` stay with the own task; credentials stay out of reach. Writes stay in the own
+workgroup and task; a task owner who lost write access turns `request_operation` into `denied`. The audit
 detail of every `read.session.<tool>` has `read_wg_id` (the workgroup read, null on the organization level) and
 `triggered_by` (the instructing human, null when unknown).
 
@@ -1440,6 +1447,8 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
 | `person.request` | `{person,title,text,urgency?}` | `person` a user ID, title 1–120 chars single line, text 1–4000 chars; main sessions only (as `human.question`); the registration carries `person_request` `{task_id,assignee_id,urgency?,meta_event}` (the task's `task.meta` sealed by the device); the hub refuses `params_invalid` without it, for the session's own person or for anybody who is no active member or does not read the workgroup (ADR-351) | – | – | `{task_id}` – the hub captured the task for the person when it accepted (`request_task_id`); the person is notified, each answer on its whiteboard and its close ping the session (`whiteboard.entry`, level `task`, `ref` = entry or task) |
 | `mail.find` (KOR-74, ADR-099 §4) | `{mailbox, from?, subject?, since?, until?, folder?, limit?, body?, id?, wait_seconds?}` | `mailbox` the name or ID of a mailbox released to the session's workgroup; `from`/`subject` 1–200 printable ASCII without `"` and `\`; `folder` `inbox`/`spam`/`all` (default); `limit` 1–20 (5); `id` `<folder>:<uid>`; `wait_seconds` 0–300 (0) | – | – | `{mailbox:{id,name,email}, messages:[{id,folder,from,to,subject,date,size,text?,links?,text_truncated?}], waited_seconds, timed_out}` – executed by the device over IMAP without a VM; waits for a matching mail that arrived at or after `since` (default two minutes before the request); `not_found` names the released mailboxes; read only |
 | `dfx.debug` (DBG-01, ADR-110 §4) | `{table, select, where?, groupBy?, orderBy?, limit, offset?}` | the DTO of the DFX API's `POST /support/debug`: `table` `^[a-z_][a-z0-9_]{0,63}$`; `select` 1–100 items (`column`, `jsonb` with `jsonbPath`, `aggregate`); `where` a tree of `leaf`/`and`/`or`/`not` (depth ≤ 5, ≤ 50 leaves); `groupBy`/`orderBy` ≤ 20; `limit` 1–10000; `offset` 0–1000000; only the task owner's own instructions, with the owner's `dfx_debug` sign-in released to the session's workgroup | – | – | `{table, keys, rows, rows_total, truncated}` – executed by the device without a VM, read only (no `poll`); refusals of the endpoint as `params_invalid`, `limit_exceeded`, `upstream_error` |
+| `cloudflare.pages_deploy` (CFP-01, ADR-524 §4) | `{project, branch, commit_hash, commit_message, dir, functions?, digest?, smoke_path?}` | `project` a Pages project name on the token owner's list; `branch` `^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$`; `commit_hash` 40 hex; `commit_message` 1–2000 chars; `dir`, `functions` relative paths below `/workspace` of the session's work VM (no `.`, `..` or `.git` segment), `smoke_path` a file of `dir`, relative to it; `digest` 64 hex; only the task owner's own instructions, with the owner's `cloudflare_pages` token released to the session's workgroup; class `merge` | – (idempotency key only) | – | `{project, branch, environment, deployment_id, url, address, previous_deployment_id, files, uploaded, bytes, digest, functions, smoke:{url, ok, status, attempts, probe, matched}}` – the device packs `dir` (and `functions`, the output of `wrangler pages functions build --outfile`) from the VM, refuses incomplete packs and wrangler configurations (`params_invalid`), uploads with Cloudflare's Direct Upload, waits for the stage `deploy` and smoke-tests the real address; retryable only before the create request left the device (or when its connection was never made, or for a `429`); a lost answer, a successful answer without a readable deployment and a runner that stopped during the operation (`timeout`, not retryable) say to check the project's deployments first |
+| `cloudflare.pages_rollback` (CFP-01, ADR-524 §5) | `{project, deployment_id}` | `project` as above; `deployment_id` a Cloudflare deployment ID; the same access as the deploy; class `merge` | – (idempotency key only) | – | `{project, deployment_id, previous_deployment_id, url, address, smoke}` – `POST …/deployments/{id}/rollback`; an unknown deployment ⇒ `not_found`; retryable by the same rule as the deploy, for the rollback request |
 | `mac.request` / `mac.release` (ADR-325) | `{purpose, duration_minutes?, scope?}` / `{scope?}` | purpose 1–500, duration 15–10080 minutes (default 240), scope `task`/`session` (a subagent always `session`) | – | – | `{mac_id, state, scope, box, model, chip, cpus, memory_gib, disk_gib, account, until, created, ready_ms}` / `{released, mac_id?}`; without a free box the request waits (`pending`, `mac.state` `waiting`), no box in the stock ⇒ `workvm_unavailable` (17-dedicated-mac.md §2) |
 
 GitHub answers of the issue and list types (KOR-25): `401` → `github_not_connected`; `404` → `not_found`; `410`
