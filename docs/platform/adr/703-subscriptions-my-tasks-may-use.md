@@ -6,7 +6,7 @@ shared subscriptions are grouped by organization; the operator's pool stays with
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
-- Summary: `GET /v1/me/subscriptions` and its history also give, as `shared`, every subscription of another owner the caller's sessions may use (the operator's pool, an organization's share) - named by its ID only, with its reading, the hub's states, the caller's own use and tasks, never its owner; the page "My subscriptions" counts them in "DFX Workspace" and lists them apart, `agent-platform subscriptions list` shows them under `shared`
+- Summary: `GET /v1/me/subscriptions` and its history also give, as `shared`, every subscription of another owner the caller's sessions may use (the operator's pool, an organization's share) - named by its ID only, with its reading, the hub's states, the caller's own use and tasks, never its owner; the page "My subscriptions" counts them in "DFX Workspace" and lists them apart, `agent-platform subscriptions list` shows them under `shared` (amended by ADR-754: one shared with an organization names its owner, and both group them by organization)
 
 Extends [ADR-091](091-subscriptions-at-a-glance.md) (the page and its one count) and
 [ADR-103](103-subscription-usage-per-person.md) (the use per person) on the use of
@@ -52,7 +52,8 @@ The user decided (2026-12-03):
    The answer lists at most 100 of them, the newest changes first (`MAX_SHARED`, ADR-086 §2), and says so with
    `shared_truncated` when the bound left some out; the page then notes that only the 100 most recently changed are
    listed and counted, and `subscriptions list` gives the flag. The page shows them in a plain list, which that bound
-   keeps small (ADR-086 §1).
+   keeps small (ADR-086 §1; amended by ADR-754: one plain list per organization they are usable through, the
+   operator's pool last).
 2. **What is shown: numbers, never the owner** (amended by
    [ADR-754](754-the-owner-of-an-organizations-shared-subscription.md), 2026-12-07: one shared with an organization
    the caller and the owner are both active members of names its owner, `owner_id`, shown by the member name; the
@@ -67,7 +68,7 @@ The user decided (2026-12-03):
    use first - only tasks whose workgroup the caller reads (as `readable` of ADR-103 §5: a task of a workgroup the
    caller left is not named, its use still counts in `mine`), at most 100 sessions with `tasks_truncated` when that
    bound left some out (ADR-086 §2; the agent tool gives the flag - the page links to "Who used how much" instead,
-   §4). No owner ID, no name, no note, no address, no device, nothing of other people but the measured percentage of the whole subscription, which the provider reports for everybody together. The record itself
+   §4). No owner ID (amended by ADR-754: `owner_id` of an organization share), no name, no note, no address, no device, nothing of other people but the measured percentage of the whole subscription, which the provider reports for everybody together. The record itself
    (`GET /v1/subscriptions/{id}`) stays the owner's: the sealed name and use are never opened by anyone else.
 3. **The history counts them.** `GET /v1/me/subscriptions/history` gives the samples of the same subscriptions as
    `shared` (readings without the device), so the chart "net free" (ADR-091 §3c) and its preview stay the figure the
@@ -79,7 +80,8 @@ The user decided (2026-12-03):
    hub keeps no history of the use mirror to cut them by.
 4. **Web.** The rows join "DFX Workspace" (their use is never "measure only"): the headline "net free", "usable now x of
    y" and the next release count them like the own ones (ADR-091 §3b stays the one count). On level 2 they follow the
-   own subscriptions apart, under "Used by your tasks, owned by others"; level 3 shows their windows as for every
+   own subscriptions apart, under "Used by your tasks, owned by others" (amended by ADR-754: grouped by organization,
+   an organization share named "Subscription of <owner>"); level 3 shows their windows as for every
    subscription and a link to "Who used how much" (`/subscriptions/usage`), the one place of the user's own use of
    them and the user's sessions with their tasks (rule E-61, ADR-642; amended 2026-12-07 after the second review of
    #703: level 3 first repeated the user's use per window and the tasks, which "Who used how much" shows already).
@@ -87,7 +89,8 @@ The user decided (2026-12-03):
    is shown twice (06-web.md §12.3b).
 5. **Agent tool.** `subscriptions list` gives `shared` beside `subscriptions` (label, use, the last reading as for an
    own one without the device, state, `mine`, `tasks`, `tasks_truncated`); `subscriptions history` counts them in
-   `workspace`, as the page.
+   `workspace`, as the page. (Amended by ADR-754: `shared` is a list of groups `{org_id, org, subscriptions}`, the
+   operator's pool last, and an organization share carries `owner_id` and `owner`.)
 6. **Named the same everywhere.** A further record of another owner can serve the user's sessions only as one of
    `shared`, so wherever such a record appears - `subscriptions usage`, `session show` and `task usage` (ADR-103 §5),
    the page's sub-page "Who used how much", the web's list of the subscriptions that served a session (tab

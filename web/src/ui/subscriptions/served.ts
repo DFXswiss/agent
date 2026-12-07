@@ -1,8 +1,8 @@
 // Which Claude subscriptions served a session (ADR-103 section 5), as text: shared by every session row of the tab
 // "Consumption" and the session detail. Each subscription is named as the reader may read it - an own record as "My
 // subscriptions" names it (the records are opened once, only when an own record served a session), a further one of
-// another owner - which the reader's sessions may only use as a shared one - as "My subscriptions" names those,
-// "Shared subscription" with its ID, never by its owner (ADR-703), another person's own one as "Subscription of
+// another owner - which the reader's sessions may only use as a shared one - "Shared subscription" with its ID, never
+// by its owner (ADR-703 §6, ADR-754 §9), another person's own one as "Subscription of
 // <person>" - with its tokens (and the four counts), requests, its share of the session's tokens and its first and
 // last use (any other record is named, never shown by its ID: E-19, ADR-073; the agent tool names the ID); the one in
 // use now is marked; a session on no subscription says so with its access (the names the notifications use); the
@@ -96,8 +96,8 @@ export function useServedName(orgId: string, blocks: readonly (SessionSubscripti
   return useCallback<ServedName>(
     (served) => {
       if (served.ownerId !== me) {
-        // a further subscription of another owner is never named by its owner here (ADR-703 §6, ADR-754 §9): the sentence with its ID, as
-        // "My subscriptions" names a shared one; another person's own one by its owner (ADR-103 section 3)
+        // a further subscription of another owner is never named by its owner here (ADR-703 §6, ADR-754 §9): the
+        // sentence "Shared subscription" with its ID; another person's own one by its owner (ADR-103 section 3)
         return served.primary
           ? t('subusage.foreign', { name: personName(t, directory, served.ownerId) })
           : sharedName(served.subscriptionId);
