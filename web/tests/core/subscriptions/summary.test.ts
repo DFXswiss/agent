@@ -8,7 +8,6 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { formatTime } from '../../../src/core/encoding/time';
-import { seriesWindow } from '../../../src/core/monitoring/series';
 import { HubError } from '../../../src/core/net/signedFetch';
 import type { SubscriptionRow } from '../../../src/core/subscriptions/subscriptions';
 import {
@@ -16,6 +15,7 @@ import {
   entries,
   historyRange,
   HISTORY_RANGES,
+  historyWindow,
   leadRange,
   lineOf,
   lineParts,
@@ -88,7 +88,7 @@ describe('the query', () => {
   it('names a line by its category and provider and reads them back', () => {
     expect(lineOf('view', 'claude')).toBe('view:claude');
     expect(lineParts('workspace:openai')).toEqual({ category: 'workspace', provider: 'openai' });
-    expect(historyRange('5h')).toEqual({ id: '5h', seconds: 18_000, step: 300, rollup: true });
+    expect(historyRange('5h')).toEqual({ id: '5h', seconds: 18_000, step: 300 });
     // an unknown range is the default one
     expect(historyRange('nope').id).toBe('24h');
     expect(HISTORY_RANGES.map((range) => range.id)).toEqual(['1h', '5h', '24h', '7d', '30d', '90d']);
@@ -134,7 +134,7 @@ describe('the query', () => {
   });
 
   it('asks for the course of the window of the chosen range', async () => {
-    const window = seriesWindow(historyRange('1h'), NOW);
+    const window = historyWindow(historyRange('1h'), NOW);
     const query = new URLSearchParams((await summaryTarget([], window, false)).split('?')[1]);
     expect(Object.fromEntries(query)).toEqual({
       since: formatTime(window.from),
@@ -162,10 +162,10 @@ describe('the query', () => {
     expect(client.calls[1]!.target).toBe(SUMMARY);
     await loadSummary(context, [], historyRange('24h'), NOW);
     // the range with its lead step (`leadRange`), and the chart's preview as long as the range
-    const window = seriesWindow(leadRange(historyRange('24h')), NOW);
+    const window = historyWindow(leadRange(historyRange('24h')), NOW);
     const query = new URLSearchParams(client.calls[2]!.target.split('?')[1]);
     expect(query.get('since')).toBe(formatTime(window.from));
-    expect(window.from).toBe(seriesWindow(historyRange('24h'), NOW).from - 300_000);
+    expect(window.from).toBe(historyWindow(historyRange('24h'), NOW).from - 300_000);
     expect(query.get('ahead')).toBe('86400');
   });
 });

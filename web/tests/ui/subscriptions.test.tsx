@@ -1,12 +1,11 @@
-// U-WEB-ui-subscriptions (KOR-68, rule E-30; ADR-091 sections 3b-3d as of 2026-12-04): the card "My subscriptions" of
-// the home page (hidden while loading or when the hub cannot answer, the way to add one, the three levels: total,
-// subscriptions, windows), the page `/subscriptions` (loading, failure and reload of the list and of the figures, empty
-// with "Add subscription" and "Add several", "Fable" and "Sorted by", the three levels with the one figure of every
-// subscription – usable or not, when, net free – and its counted windows, every subscription once in its category with
-// the facts the former table showed and "Log in now", the (i) of every figure, the redirect when locked), its refresh,
-// the settings link and the guard. The rows come from the fake hub routes of KOR-69 and are opened like in the browser
-// (`loadSubscriptions`); every figure comes from the fake `GET /v1/me/subscriptions/summary` and the page must show
-// exactly that value – it computes none of its own (2026-12-04).
+// U-WEB-ui-subscriptions (KOR-68, rule E-30; ADR-091 sections 3b-3d as of 2026-12-04): the page `/subscriptions`, the
+// one place of the subscriptions (rule E-61, ADR-642: the card of the home page and of the settings is a link now) –
+// loading, failure and reload of the list and of the figures, empty with "Add subscription", "Fable" and "Sorted by",
+// the three levels with the one figure of every subscription – usable or not, when, net free – and its counted
+// windows, every subscription once in its category with the facts the former table showed and "Log in now", the (i)
+// of every figure, the redirect when locked –, its refresh and the guard. The rows come from the fake hub routes of
+// KOR-69 and are opened like in the browser (`loadSubscriptions`); every figure comes from the fake `GET
+// /v1/me/subscriptions/summary` and the page must show exactly that value – it computes none of its own (2026-12-04).
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { formatClock, localTimeZone } from '../../src/core/i18n/format';
@@ -19,14 +18,12 @@ import { setPlatform } from '../../src/core/store/slices/orgs';
 import { KIND, OPERATOR_ROLE } from '../../src/core/subscriptions/subscriptions';
 import { routes } from '../../src/ui/screens/subscriptions/routes';
 import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
-import { section as settingsSection, SubscriptionsLink } from '../../src/ui/settings/sections/subscriptions';
 import { needsUnlock } from '../../src/ui/shell/guard';
-import { SubscriptionsCard } from '../../src/ui/subscriptions/SubscriptionsCard';
 import { SubscriptionRequests } from '../../src/ui/subscriptions/SubscriptionRequests';
 import { REFRESH_MS, useSubscriptions, useSummary } from '../../src/ui/subscriptions/useSubscriptions';
 import { withFiles } from '../../src/core/subscriptions/summary';
-import { receive } from '../../src/core/store/slices/notifications';
 import { notificationTarget } from '../../src/core/notifications/text';
+import { receive } from '../../src/core/store/slices/notifications';
 import { device, features, PARALLEL } from './device-requests';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
 import {
@@ -309,170 +306,6 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe('the card of the home page', () => {
-  it('is hidden while loading, then shows the way to add a subscription', async () => {
-    const t = await world();
-    const answered = deferred<unknown>();
-    t.client.on(LIST, () => ({ subscriptions: [] }));
-    t.client.on(SUMMARY, () => answered.promise);
-    const { router } = mount(t, [{ path: '/', element: <SubscriptionsCard /> }], '/');
-    await waitFor(() => expect(t.client.of(SUMMARY)).toHaveLength(1));
-    // the card reads no course
-    expect(t.client.of(SUMMARY)[0]!.target).toBe('/v1/me/subscriptions/summary');
-    expect(screen.queryByTestId('subscriptions.card')).toBeNull();
-    answered.resolve(answer(NOW, variant(NOW, [])));
-    expect(await screen.findByTestId('subscriptions.card.empty')).toHaveTextContent(
-      'No subscription yet. Add one and the platform logs it in and measures it for you.Add subscription',
-    );
-    expect(screen.getByTestId('subscriptions.card')).toHaveTextContent('My subscriptions');
-    expect(screen.getByTestId('subscriptions.card.add')).toHaveAttribute('href', '/subscriptions');
-    fireEvent.click(screen.getByTestId('subscriptions.card.all'));
-    expect(router.state.location.pathname).toBe('/subscriptions');
-  });
-
-  it('stays hidden when the hub cannot answer the list or the figures', async () => {
-    const t = await world();
-    t.client.on(LIST, () => {
-      throw new HubError('not_found', 404);
-    });
-    mount(t, [{ path: '/', element: <SubscriptionsCard /> }], '/');
-    await waitFor(() => expect(t.client.of(LIST)).toHaveLength(1));
-    await act(async () => undefined);
-    expect(screen.queryByTestId('subscriptions.card')).toBeNull();
-    // nothing is asked for the figures before the list is there
-    expect(t.client.of(SUMMARY)).toHaveLength(0);
-    cleanup();
-    // an older hub without the summary
-    t.client.on(LIST, () => ({ subscriptions: [] }));
-    mount(t, [{ path: '/', element: <SubscriptionsCard /> }], '/');
-    await waitFor(() => expect(t.client.of(SUMMARY)).toHaveLength(1));
-    await act(async () => undefined);
-    expect(screen.queryByTestId('subscriptions.card')).toBeNull();
-  });
-
-  it("shows the three levels with the hub's figures: the total, a click the subscriptions, a click on one its windows", async () => {
-    const t = await fullWorld();
-    mount(t, [{ path: '/', element: <SubscriptionsCard /> }], '/');
-    const provider = await screen.findByTestId('subscriptions.provider');
-    expect(provider).toHaveAttribute('data-provider', 'claude');
-    expect(within(provider).getByTestId('subscriptions.provider.summary')).toHaveTextContent('Claude');
-    // level 1: every subscription of the hub's line, its counts as the hub gives them
-    expect(within(provider).getByTestId('subscriptions.provider.total')).toHaveTextContent('9 subscriptions');
-    expect(within(provider).getByTestId('subscriptions.provider.usable')).toHaveTextContent('usable now: 5 of 6');
-    expect(within(provider).getByTestId('subscriptions.provider.usable')).toHaveAttribute('data-usable', '5');
-    expect(within(provider).getByTestId('subscriptions.provider.view-only')).toHaveTextContent('2 view only');
-    expect(within(provider).getByTestId('subscriptions.provider.unverifiable')).toHaveTextContent('1 not verifiable');
-    expect(within(provider).queryByTestId('subscriptions.provider.release')).toBeNull();
-    expect(within(provider).getByTestId('subscriptions.provider.free')).toHaveTextContent('net 48.8% free');
-    // the headline counts a reading of 2 hours ago: the line is marked old
-    expect(within(provider).getByTestId('subscriptions.provider.old')).toHaveTextContent('old (2 h ago)');
-    // never "not readable" (2026-12-01): Beta asks for a login – what the browser knows of the rows
-    expect(within(provider).getByTestId('subscriptions.provider.asking')).toHaveTextContent('action needed: 1');
-    const bar = within(provider).getByTestId('subscriptions.provider.bar');
-    expect([bar.dataset.level, bar.getAttribute('aria-valuenow'), bar.getAttribute('aria-valuetext')]).toEqual([
-      'ok',
-      '49',
-      '48.8% free',
-    ]);
-    expect(bar).toHaveAttribute('aria-label', 'Claude – 9 subscriptions');
-    expect(screen.queryByTestId('subscriptions.account')).toBeNull();
-    // level 2: a click lists the subscriptions in the alphabetical order, the own one first
-    toggle(provider, true);
-    await screen.findByTestId('subscriptions.provider.details');
-    expect(shownKeys()).toEqual([
-      id(2),
-      // one that does not verify has no name: it sorts by its key
-      id(7),
-      id(4),
-      id(6),
-      id(5),
-      id(3),
-      id(1),
-      'operator:team-a',
-      'operator:team-b',
-    ]);
-    expect(screen.queryAllByTestId('subscriptions.account.window')).toHaveLength(0);
-    const own = within(account(id(2)));
-    expect(own.getByTestId('subscriptions.account.summary')).toHaveTextContent('own sessions');
-    expect(own.getByTestId('subscriptions.account.state')).toHaveTextContent('usable');
-    expect(own.getByTestId('subscriptions.account.when')).toHaveTextContent(
-      `resets ${clockAt(NOW + 27 * H)} (in 1 d 3 h)`,
-    );
-    expect(own.getByTestId('subscriptions.account.free')).toHaveTextContent('net 40% free');
-    expect(own.getByTestId('subscriptions.account.bar')).toHaveAttribute('aria-label', 'own sessions');
-    // the card marks one only to look at, with when it resets – never "usable"
-    expect(account(id(6))).toHaveAttribute('data-view-only', 'yes');
-    expect(account(id(6))).toHaveAttribute('data-usable', 'view-only');
-    expect(within(account(id(6))).getByTestId('subscriptions.account.view-only')).toHaveTextContent('view only');
-    expect(account(id(1))).toHaveAttribute('data-usable', 'yes');
-    expect(within(account(id(1))).getByTestId('subscriptions.account.old')).toHaveTextContent(/^· old$/);
-    expect(account(id(4))).toHaveAttribute('data-usable', 'unknown');
-    // level 3: the hub's counted windows with their resets (the week per model is no factor) and the measurement
-    toggle(own.getByTestId('subscriptions.account.details'), true);
-    const windows = await own.findAllByTestId('subscriptions.account.window');
-    expect(windows.map((line) => [line.dataset.window, line.textContent])).toEqual([
-      ['five_hour', `5hresets ${clockAt(NOW + 125 * 60_000)} (in 2 h 5 min)80% free`],
-      ['seven_day', `Weekresets ${clockAt(NOW + 27 * H)} (in 1 d 3 h)50% free`],
-    ]);
-    expect(own.getByTestId('subscriptions.account.age')).toHaveTextContent('measured 5 min ago · platform device');
-    // a window whose reset passed is "due"; a token file is measured by its file
-    toggle(within(account(id(5))).getByTestId('subscriptions.account.details'), true);
-    expect(within(account(id(5))).getAllByTestId('subscriptions.account.reset')[0]).toHaveTextContent('due');
-    toggle(within(account('operator:team-a')).getByTestId('subscriptions.account.details'), true);
-    expect(within(account('operator:team-a')).getByTestId('subscriptions.account.age')).toHaveTextContent(
-      'measured 5 min ago · token file',
-    );
-    // the card shows the general figures only: no switch "Fable"
-    expect(screen.queryByTestId('subscriptions.fable')).toBeNull();
-    toggle(provider, false);
-    await waitFor(() => expect(screen.queryByTestId('subscriptions.provider.details')).toBeNull());
-  });
-
-  it('says "not measured yet" without a reading and "no data" when one has no figure', async () => {
-    const t = await world();
-    t.client.on(LIST, () => ({ subscriptions: [item(1), item(2), item(3)] }));
-    await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'A', use: POOL });
-    await serveRecord(t, 2, { ...SUBSCRIPTION, name: 'B', use: POOL });
-    await serveRecord(t, 3, { kind: 'setup_token', email: null, name: 'C', use: POOL });
-    const group = (parts: Record<string, unknown>[]) => ({ provider: 'claude', ...totals(parts) });
-    summary(
-      t,
-      answer(
-        NOW,
-        variant(NOW, [sub(id(1)), sub(id(2)), sub(id(3))], {
-          providers: [
-            group([part(id(1), null, 'unmeasured'), part(id(2), null, 'unmeasured'), part(id(3), null, 'unmeasured')]),
-          ],
-        }),
-      ),
-    );
-    mount(t, [{ path: '/', element: <SubscriptionsCard /> }], '/');
-    expect(await screen.findByTestId('subscriptions.provider.none')).toHaveTextContent('not measured yet');
-    toggle(screen.getByTestId('subscriptions.provider'), true);
-    // logged in, not measured yet; not logged in: its status
-    expect(within(account(id(1))).getByTestId('subscriptions.account.none')).toHaveTextContent('not measured yet');
-    expect(within(account(id(3))).getByTestId('subscriptions.account.none')).toHaveTextContent(/^not logged in$/);
-    cleanup();
-    // measured, but no figure: "no data" on the line and on the subscription with windows
-    summary(
-      t,
-      answer(
-        NOW,
-        variant(
-          NOW,
-          [sub(id(1), { measured_at: iso(FRESH), factors: [factor('five_hour', 10, NOW + 60_000, 90)] }), sub(id(2))],
-          { providers: [group([part(id(1), null, 'no-figure'), part(id(2), null, 'unmeasured')])] },
-        ),
-      ),
-    );
-    mount(t, [{ path: '/', element: <SubscriptionsCard /> }], '/');
-    expect(await screen.findByTestId('subscriptions.provider.none')).toHaveTextContent('no data');
-    toggle(screen.getByTestId('subscriptions.provider'), true);
-    expect(within(account(id(1))).getByTestId('subscriptions.account.none')).toHaveTextContent('no data');
-    expect(screen.queryByTestId('subscriptions.provider.old')).toBeNull();
-  });
-});
-
 describe('one figure per subscription, as the hub gives it', () => {
   const FIVE_DONE = NOW + 90 * 60_000;
   const WEEK_DONE = NOW + 2 * DAY;
@@ -531,16 +364,16 @@ describe('one figure per subscription, as the hub gives it', () => {
 
   it('shows usable or not, when, and net free', async () => {
     const t = await threeWorld();
-    mount(t, [{ path: '/', element: <SubscriptionsCard /> }], '/');
-    const provider = await screen.findByTestId('subscriptions.provider');
-    expect(within(provider).getByTestId('subscriptions.provider.usable')).toHaveTextContent('usable now: 1 of 3');
-    expect(within(provider).getByTestId('subscriptions.provider.release')).toHaveTextContent(
+    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    const provider = await screen.findByTestId('subscriptions.section');
+    expect(within(provider).getByTestId('subscriptions.section.usable')).toHaveTextContent('usable now: 1 of 3');
+    expect(within(provider).getByTestId('subscriptions.section.release')).toHaveTextContent(
       `next release ${clockAt(FIVE_DONE)} (in 1 h 30 min)`,
     );
-    expect(within(provider).getByTestId('subscriptions.provider.free')).toHaveTextContent('net 24% free');
-    expect(within(provider).queryByTestId('subscriptions.provider.asking')).toBeNull();
+    expect(within(provider).getByTestId('subscriptions.section.free')).toHaveTextContent('net 24% free');
+    expect(within(provider).queryByTestId('subscriptions.section.asking')).toBeNull();
     toggle(provider, true);
-    await screen.findByTestId('subscriptions.provider.details');
+    await screen.findByTestId('subscriptions.section.details');
     expect(shown(id(1))).toEqual([
       'no',
       'yes',
@@ -564,16 +397,16 @@ describe('one figure per subscription, as the hub gives it', () => {
 
   it('says it in German', async () => {
     const t = await threeWorld();
-    mount(t, [{ path: '/', element: <SubscriptionsCard /> }], '/', 'de');
-    const provider = await screen.findByTestId('subscriptions.provider');
-    expect(within(provider).getByTestId('subscriptions.provider.usable')).toHaveTextContent('jetzt nutzbar: 1 von 3');
-    expect(within(provider).getByTestId('subscriptions.provider.release')).toHaveTextContent(
+    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions', 'de');
+    const provider = await screen.findByTestId('subscriptions.section');
+    expect(within(provider).getByTestId('subscriptions.section.usable')).toHaveTextContent('jetzt nutzbar: 1 von 3');
+    expect(within(provider).getByTestId('subscriptions.section.release')).toHaveTextContent(
       `nächste Freigabe ${clockAt(FIVE_DONE, 'de')} (in 1 h 30 min)`,
     );
-    expect(within(provider).getByTestId('subscriptions.provider.total')).toHaveTextContent('3 Abos');
-    expect(within(provider).getByTestId('subscriptions.provider.free')).toHaveTextContent('netto 24% frei');
+    expect(within(provider).getByTestId('subscriptions.section.total')).toHaveTextContent('3 Abos');
+    expect(within(provider).getByTestId('subscriptions.section.free')).toHaveTextContent('netto 24% frei');
     toggle(provider, true);
-    await screen.findByTestId('subscriptions.provider.details');
+    await screen.findByTestId('subscriptions.section.details');
     expect(shown(id(1)).slice(2, 5)).toEqual([
       'nicht nutzbar',
       `wieder nutzbar ${clockAt(FIVE_DONE, 'de')} (in 1 h 30 min)`,
@@ -609,36 +442,37 @@ describe('one figure per subscription, as the hub gives it', () => {
             sub(id(3), { category: 'view', measured_at: iso(FRESH), state: 'usable', figure: figure(50, true, null) }),
           ],
           {
-            providers: [
-              {
-                provider: 'claude',
-                ...totals([part(id(1), 0), part(id(2), null, 'category'), part(id(3), null, 'category')], {
-                  headline: headline(0, 1, FRESH),
-                  counted: 1,
-                  view_only: 2,
-                  // the release of another subscription the hub knows: nobody usable now, so it is red
-                  next_release: iso(NOW + 2 * H),
-                }),
-              },
+            sections: [
+              section('workspace', [part(id(1), 0)], {
+                headline: headline(0, 1, FRESH),
+                counted: 1,
+                // the release of another subscription the hub knows: nobody usable now, so it is red
+                next_release: iso(NOW + 2 * H),
+              }),
+              section('view', [part(id(2), 0), part(id(3), 50)], { headline: headline(25, 2, FRESH), view_only: 2 }),
             ],
           },
         ),
       ),
     );
-    mount(t, [{ path: '/', element: <SubscriptionsCard /> }], '/');
-    const provider = await screen.findByTestId('subscriptions.provider');
-    expect(within(provider).getByTestId('subscriptions.provider.usable')).toHaveTextContent('usable now: 0 of 1');
-    expect(within(provider).getByTestId('subscriptions.provider.usable')).toHaveClass('text-red-800');
-    expect(within(provider).getByTestId('subscriptions.provider.release')).toHaveClass('text-red-800');
-    toggle(provider, true);
-    await screen.findByTestId('subscriptions.provider.details');
+    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    // the category "DFX Workspace" first, then "View only"
+    const [provider] = await screen.findAllByTestId('subscriptions.section');
+    expect(within(provider!).getByTestId('subscriptions.section.usable')).toHaveTextContent('usable now: 0 of 1');
+    expect(within(provider!).getByTestId('subscriptions.section.usable')).toHaveClass('text-red-800');
+    expect(within(provider!).getByTestId('subscriptions.section.release')).toHaveClass('text-red-800');
+    toggle(provider!, true);
+    await screen.findByTestId('subscriptions.section.details');
     expect(within(account(id(1))).getByTestId('subscriptions.account.when')).toHaveTextContent(
       'not known when usable again',
     );
     // a window without a known reset names none
     toggle(within(account(id(1))).getByTestId('subscriptions.account.details'), true);
     expect(within(account(id(1))).getByTestId('subscriptions.account.reset')).toHaveTextContent(/^$/);
-    // only to look at: never "usable", never red – when its quota resets, and nothing when that is unknown
+    // only to look at, in the category "View only": never "usable", never red – when its quota resets, and nothing
+    // when that is unknown
+    toggle(screen.getAllByTestId('subscriptions.section')[1]!, true);
+    await waitFor(() => expect(screen.getAllByTestId('subscriptions.section.details')).toHaveLength(2));
     expect(within(account(id(2))).queryByTestId('subscriptions.account.state')).toBeNull();
     expect(within(account(id(2))).getByTestId('subscriptions.account.when')).toHaveTextContent(
       `resets ${clockAt(NOW + H)} (in 1 h 0 min)`,
@@ -649,14 +483,14 @@ describe('one figure per subscription, as the hub gives it', () => {
 });
 
 describe('the refresh', () => {
-  it('reads the list and the figures again every minute and stops when the card is gone', async () => {
+  it('reads the list and the figures again every minute and stops when the page is gone', async () => {
     vi.useRealTimers();
     vi.useFakeTimers({ now: NOW, toFake: ['Date', 'setInterval', 'clearInterval'] });
     const t = await world();
     t.client.on(LIST, () => ({ subscriptions: [] }));
     summary(t, answer(NOW, variant(NOW, [])));
-    mount(t, [{ path: '/', element: <SubscriptionsCard /> }], '/');
-    expect(await screen.findByTestId('subscriptions.card')).toBeVisible();
+    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    expect(await screen.findByTestId('subscriptions.empty')).toBeVisible();
     act(() => vi.advanceTimersByTime(REFRESH_MS));
     await waitFor(() => expect(t.client.of(LIST)).toHaveLength(2));
     // a new list reads the figures again
@@ -667,16 +501,16 @@ describe('the refresh', () => {
     expect(t.client.of(SUMMARY)).toHaveLength(2);
   });
 
-  it('drops an answer or a failure that arrives after the card is gone', async () => {
+  it('drops an answer or a failure that arrives after the page is gone', async () => {
     const t = await world();
     const answers = [deferred<unknown>(), deferred<unknown>()];
     let next = 0;
     t.client.on(LIST, () => answers[next++]!.promise);
     const errors = vi.spyOn(console, 'error');
-    mount(t, [{ path: '/', element: <SubscriptionsCard /> }], '/');
+    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
     await waitFor(() => expect(t.client.of(LIST)).toHaveLength(1));
     cleanup();
-    mount(t, [{ path: '/', element: <SubscriptionsCard /> }], '/');
+    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
     await waitFor(() => expect(t.client.of(LIST)).toHaveLength(2));
     cleanup();
     await act(async () => {
@@ -684,16 +518,16 @@ describe('the refresh', () => {
       answers[1]!.reject(new HubError('unavailable', 503));
       await Promise.resolve();
     });
-    expect(screen.queryByTestId('subscriptions.card')).toBeNull();
+    expect(screen.queryByTestId('subscriptions.page')).toBeNull();
     // the same for the figures
     t.client.on(LIST, () => ({ subscriptions: [] }));
     const figures = [deferred<unknown>(), deferred<unknown>()];
     let read = 0;
     t.client.on(SUMMARY, () => figures[read++]!.promise);
-    mount(t, [{ path: '/', element: <SubscriptionsCard /> }], '/');
+    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
     await waitFor(() => expect(t.client.of(SUMMARY)).toHaveLength(1));
     cleanup();
-    mount(t, [{ path: '/', element: <SubscriptionsCard /> }], '/');
+    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
     await waitFor(() => expect(t.client.of(SUMMARY)).toHaveLength(2));
     cleanup();
     await act(async () => {
@@ -701,7 +535,7 @@ describe('the refresh', () => {
       figures[1]!.reject(new HubError('unavailable', 503));
       await Promise.resolve();
     });
-    expect(screen.queryByTestId('subscriptions.card')).toBeNull();
+    expect(screen.queryByTestId('subscriptions.page')).toBeNull();
     expect(errors).not.toHaveBeenCalled();
   });
 });
@@ -763,6 +597,77 @@ describe('a subscription that does not verify (ADR-082 section 9.14, the inciden
 });
 
 describe('the page', () => {
+  it('says "not measured yet", "no data", and shows what is left of one only to look at (ADR-642: from the card)', async () => {
+    const t = await world();
+    t.client.on(LIST, () => ({ subscriptions: [item(1), item(2), item(3)] }));
+    await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'A', use: POOL });
+    await serveRecord(t, 2, { ...SUBSCRIPTION, name: 'B', use: POOL });
+    await serveRecord(t, 3, { kind: 'setup_token', email: null, name: 'C', use: POOL });
+    const page = () => mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    const unmeasured = [
+      part(id(1), null, 'unmeasured'),
+      part(id(2), null, 'unmeasured'),
+      part(id(3), null, 'unmeasured'),
+    ];
+    summary(
+      t,
+      answer(NOW, variant(NOW, [sub(id(1)), sub(id(2)), sub(id(3))], { sections: [section('workspace', unmeasured)] })),
+    );
+    page();
+    expect(await screen.findByTestId('subscriptions.section.none')).toHaveTextContent('not measured yet');
+    toggle(screen.getByTestId('subscriptions.section'), true);
+    // logged in, not measured yet; not logged in: its status
+    expect(within(account(id(1))).getByTestId('subscriptions.account.none')).toHaveTextContent('not measured yet');
+    expect(within(account(id(3))).getByTestId('subscriptions.account.none')).toHaveTextContent(/^not logged in$/);
+    cleanup();
+    // measured, but no figure: "no data" on the line and on the subscription with windows
+    summary(
+      t,
+      answer(
+        NOW,
+        variant(
+          NOW,
+          [sub(id(1), { measured_at: iso(FRESH), factors: [factor('five_hour', 10, NOW + 60_000, 90)] }), sub(id(2))],
+          { sections: [section('workspace', [part(id(1), null, 'no-figure'), part(id(2), null, 'unmeasured')])] },
+        ),
+      ),
+    );
+    page();
+    expect(await screen.findByTestId('subscriptions.section.none')).toHaveTextContent('no data');
+    toggle(screen.getByTestId('subscriptions.section'), true);
+    expect(within(account(id(1))).getByTestId('subscriptions.account.none')).toHaveTextContent('no data');
+    cleanup();
+    // one only to look at, measured: what is left and when it resets in place of "usable", never red
+    const later = NOW + 4 * DAY;
+    t.client.on(LIST, () => ({ subscriptions: [item(4)] }));
+    await serveRecord(t, 4, { ...SUBSCRIPTION, name: 'Look', use: { pool: false, orgs: [] } });
+    summary(
+      t,
+      answer(
+        NOW,
+        variant(
+          NOW,
+          [
+            sub(id(4), {
+              category: 'view',
+              measured_at: iso(FRESH),
+              state: 'usable',
+              figure: figure(100, true, later),
+            }),
+          ],
+          { sections: [section('view', [part(id(4), 100)], { headline: headline(100, 1, FRESH), view_only: 1 })] },
+        ),
+      ),
+    );
+    page();
+    toggle(await screen.findByTestId('subscriptions.section'), true);
+    const look = within(account(id(4)));
+    expect(account(id(4)).dataset.usable).toBe('view-only');
+    expect(look.queryByTestId('subscriptions.account.state')).toBeNull();
+    expect(look.getByTestId('subscriptions.account.when')).toHaveTextContent(`resets ${clockAt(later)} (in 4 d 0 h)`);
+    expect(look.getByTestId('subscriptions.account.free')).toHaveTextContent('net 100% free');
+  });
+
   it('is reached through its route', async () => {
     const t = await world();
     t.client.on(LIST, () => ({ subscriptions: [] }));
@@ -788,27 +693,11 @@ describe('the page', () => {
     expect(screen.queryByTestId('subscriptions.loading')).toBeNull();
     expect(screen.queryByTestId('subscriptions.history')).toBeNull();
     expect(screen.queryByTestId('subscriptions.sort')).toBeNull();
-    // "Add subscription" opens the login dialog of KOR-69 and closes again
-    fireEvent.click(screen.getByTestId('subscriptions.add'));
-    expect(screen.getByTestId('subadd')).toBeVisible();
-    expect(screen.queryByTestId('subscriptions.add')).toBeNull();
-    fireEvent.click(screen.getByTestId('subadd.close'));
-    expect(screen.getByTestId('subscriptions.add')).toBeVisible();
-  });
-
-  it('opens "Add several" on the page and closes it again', async () => {
-    const t = await world();
-    t.client.on(LIST, () => ({ subscriptions: [] }));
-    summary(t, answer(NOW, variant(NOW, [])));
-    features(t, PARALLEL);
-    device(t);
-    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
-    fireEvent.click(await screen.findByTestId('subscriptions.add-several'));
-    expect(await screen.findByTestId('subbatch.start')).toBeVisible();
-    expect(screen.queryByTestId('subscriptions.add')).toBeNull();
-    fireEvent.click(screen.getByTestId('subbatch.close'));
-    expect(screen.getByTestId('subscriptions.add-several')).toBeVisible();
-    expect(screen.queryByTestId('subbatch.start')).toBeNull();
+    // "Add subscription" leads to the page "Manage subscriptions", the one place of its form (ADR-642)
+    expect(screen.getByTestId('subscriptions.add')).toHaveAttribute('href', '/subscriptions/manage');
+    expect(screen.getByTestId('subscriptions.add')).toHaveTextContent('Add subscription');
+    expect(screen.queryByTestId('subadd')).toBeNull();
+    expect(screen.queryByTestId('subscriptions.add-several')).toBeNull();
   });
 
   it('reports a failed load of the list and loads again on "Reload"', async () => {
@@ -1026,8 +915,14 @@ describe('the page', () => {
         .getAllByRole('term')
         .map((term) => term.textContent),
     ).toEqual(['Status', 'Note', 'Use', 'Listed', 'Plan', 'Changed']);
-    expect(own.getByTestId('subscriptions.account.manage')).toHaveAttribute('href', '/settings#credentials');
-    expect(own.getByTestId('subscriptions.account.manage')).toHaveTextContent('Your own subscription: in the settings');
+    // the own subscription is changed in the credentials section, a further one on "Manage subscriptions" (ADR-642)
+    expect(own.getByTestId('subscriptions.account.manage')).toHaveAttribute(
+      'href',
+      '/subscriptions/access#settings-credentials',
+    );
+    expect(own.getByTestId('subscriptions.account.manage')).toHaveTextContent(
+      'Your own subscription: under “Model access”',
+    );
     expect(facts(id(1))).toEqual([
       ['status', 'logged in'],
       ['note', 'night shifts'],
@@ -1038,11 +933,14 @@ describe('the page', () => {
     ]);
     expect(within(account(id(1))).getByTestId('subscriptions.account.manage')).toHaveAttribute(
       'href',
-      '/settings#subscription-logins',
+      '/subscriptions/manage',
     );
     // the old reading is marked on its line, and in its details with its age
     expect(within(account(id(1))).getByTestId('subscriptions.account.age')).toHaveAttribute('data-old', 'yes');
     expect(within(account(id(1))).getByTestId('subscriptions.account.age')).toHaveTextContent('measured 2 h ago');
+    expect(within(account(id(1))).getByTestId('subscriptions.account.manage')).toHaveTextContent(
+      'Name, note, use, log out and remove: under “Manage subscriptions”',
+    );
     // Beta's line says its status (what is to be done): not again in its facts
     expect(within(account(id(4))).getByTestId('subscriptions.need')).toHaveTextContent(
       'Login needed – log in now · for 5 minthe provider does not show the quota · this subscription is logged in your own way',
@@ -1199,42 +1097,13 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     return t;
   }
 
-  it('shows on the card what is to be done, with the link to it and since when', async () => {
-    const t = await needWorld();
-    mount(t, [{ path: '/', element: <SubscriptionsCard /> }], '/');
-    const provider = await screen.findByTestId('subscriptions.provider');
-    expect(within(provider).getByTestId('subscriptions.provider.asking')).toHaveTextContent('action needed: 3');
-    toggle(provider, true);
-    await screen.findByTestId('subscriptions.provider.details');
-    const line = (n: number) => within(account(id(n))).getByTestId('subscriptions.need');
-    expect(line(1)).toHaveTextContent(
-      'Check needed – pass the check now · for 13 h' + 'the login has ended · the provider asks for a check for humans',
-    );
-    expect(within(line(1)).getByTestId('subscriptions.need.action')).toHaveAttribute(
-      'href',
-      `/subscriptions?login=${id(1)}`,
-    );
-    expect(line(2)).toHaveTextContent('Login needed – log in now · for 20 min');
-    expect(line(2)).toHaveTextContent('the login ends soon · no mailbox stored for an automatic login');
-    // still measured: its figure stays
-    expect(within(account(id(2))).getByTestId('subscriptions.account.free')).toHaveTextContent('net 90% free');
-    expect(within(line(3)).getByTestId('subscriptions.need.action')).toHaveAttribute('href', '/settings#credentials');
-    expect(line(3)).toHaveTextContent('for 2 d');
-    // the platform at work: no button
-    expect(line(4)).toHaveTextContent('Login being renewed · for 13 h');
-    expect(within(line(4)).queryByTestId('subscriptions.need.action')).toBeNull();
-    // never "old" and never "not readable"
-    expect(screen.getByTestId('subscriptions.card')).not.toHaveTextContent('not readable');
-    expect(within(account(id(1))).queryByTestId('subscriptions.account.old')).toBeNull();
-  });
-
   it('opens the login at once from a link: automatic with the own mailbox, so the check is shown here', async () => {
     const t = await needWorld();
     const { router } = mount(
       t,
       [
         { path: '/subscriptions', element: <SubscriptionsScreen /> },
-        { path: '/settings', element: <p data-testid="settings">settings</p> },
+        { path: '/subscriptions/access', element: <p data-testid="settings">settings</p> },
       ],
       `/subscriptions?login=${id(1)}`,
     );
@@ -1248,7 +1117,7 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     expect(await screen.findByTestId('subscriptions.login')).toHaveAttribute('data-mode', 'manual');
     fireEvent.click(within(account(id(3))).getByTestId('subscriptions.need.action'));
     expect(await screen.findByTestId('settings')).toBeVisible();
-    expect(router.state.location.hash).toBe('#credentials');
+    expect(router.state.location.hash).toBe('#settings-credentials');
   });
 
   it('a click after a check for humans ran out starts a new login with a new check', async () => {
@@ -1281,13 +1150,17 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
       t,
       [
         { path: '/subscriptions', element: <SubscriptionsScreen /> },
-        { path: '/settings', element: <p data-testid="settings">settings</p> },
+        { path: '/subscriptions/access', element: <p data-testid="settings">settings</p> },
       ],
-      notificationTarget({ ref: `manual:${id(3)}:token_refused`, kind: 'subscription.attention' } as never),
+      notificationTarget({
+        kind: 'subscription.attention',
+        org_id: null,
+        target: { kind: 'subscriptions', subscription: id(3) },
+      } as never),
     );
     expect(await screen.findByTestId('settings')).toBeVisible();
-    expect(router.state.location.pathname).toBe('/settings');
-    expect(router.state.location.hash).toBe('#credentials');
+    expect(router.state.location.pathname).toBe('/subscriptions/access');
+    expect(router.state.location.hash).toBe('#settings-credentials');
   });
 
   it('a link to a subscription that is not there opens nothing', async () => {
@@ -1335,10 +1208,10 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     expect(screen.queryByTestId('attention.subscriptions')).toBeNull();
   });
 
-  it('loads again at once when a notification says a subscription needs its owner', async () => {
+  it('loads the overview again at once when a notification says a subscription needs its owner', async () => {
     const t = await needWorld();
-    mount(t, [{ path: '/', element: <SubscriptionsCard /> }], '/');
-    await screen.findByTestId('subscriptions.provider');
+    mount(t, [{ path: '/', element: <SubscriptionsScreen /> }], '/');
+    await screen.findAllByTestId('subscriptions.section');
     expect(t.client.of(LIST)).toHaveLength(1);
     act(() =>
       receive(t.store, {
@@ -1348,6 +1221,9 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
         wg_id: null,
         task_id: null,
         ref: `human_check:${id(1)}:token_expired`,
+        detail: { blocker: 'human_check', subscription: id(1), cause: 'token_expired' },
+        target: { kind: 'subscriptions', subscription: id(1) },
+        unread: 0,
         created_at: iso(NOW),
         read_at: null,
       }),
@@ -1387,11 +1263,6 @@ describe('the (i) of every figure (2026-12-02), with the numbers of the hub', ()
       'Subscriptions only to look at never count here',
     );
     fireEvent.click(within(why).getByTestId('subscriptions.section.why.close'));
-    // the card's total names the ones of the other category
-    cleanup();
-    mount(t, [{ path: '/', element: <SubscriptionsCard /> }], '/');
-    const card = explain(await screen.findByTestId('subscriptions.provider.why'));
-    expect(texts(card, 'subscriptions.why.left').slice(0, 2)).toEqual(['Spare – view only', 'Delta – view only']);
   });
 
   it('explains the total of "View only" and, with "Fable", only the rule of the figures it counts', async () => {
@@ -1646,17 +1517,7 @@ describe('the (i) of every figure (2026-12-02), with the numbers of the hub', ()
   });
 });
 
-describe('the settings link and the guard', () => {
-  it('registers the section and leads to the page', async () => {
-    expect(settingsSection).toMatchObject({ id: 'subscriptions', titleKey: 'subscriptions.title' });
-    const t = await world();
-    const { router } = mount(t, [{ path: '/settings', element: <SubscriptionsLink /> }], '/settings');
-    const link = screen.getByTestId('settings.subscriptions.link');
-    expect(link).toHaveTextContent('Open “My subscriptions”');
-    fireEvent.click(link);
-    expect(router.state.location.pathname).toBe('/subscriptions');
-  });
-
+describe('the guard', () => {
   it('needs an unlocked identity for the page', () => {
     expect(needsUnlock('/subscriptions')).toBe(true);
     expect(needsUnlock('/subscriptions/x')).toBe(true);

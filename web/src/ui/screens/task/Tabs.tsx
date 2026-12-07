@@ -13,17 +13,19 @@ export function activeTab(search: string, tabs: readonly TabLink[]): string {
   return tabs.find((tab) => tab.id === wanted)?.id ?? tabs[0]!.id;
 }
 
-/** The look of a tab bar: on a light page, or slim on the dark page of "Claude Code" (KONZEPT E-43). */
-const TONES = {
+/** The look of a tab bar: on a light page, or slim on the dark page of "Claude Code" (KONZEPT E-43). The light one is
+ *  also the look of the sub-navigation of a category (`shell/CategoryNav.tsx`). */
+export const TONES = {
   light: {
     bar: 'flex gap-1 overflow-x-auto border-b border-gray-200',
-    tab: 'flex min-h-11 items-center px-3',
+    // never narrower than its label: with many tabs the bar scrolls sideways (a touch target stays 44 px wide)
+    tab: 'flex min-h-11 min-w-11 shrink-0 items-center justify-center whitespace-nowrap px-3',
     active: 'border-b-2 border-blue-700 font-medium',
     other: 'text-gray-600',
   },
   dark: {
     bar: 'flex gap-1 overflow-x-auto',
-    tab: 'flex min-h-11 min-w-11 items-center justify-center whitespace-nowrap px-2',
+    tab: 'flex min-h-11 min-w-11 shrink-0 items-center justify-center whitespace-nowrap px-2',
     active: 'text-white',
     other: 'text-gray-400 hover:text-gray-200',
   },

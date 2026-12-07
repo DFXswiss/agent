@@ -81,6 +81,7 @@ def test_task_charges_without_paging_keep_their_order(bill: Bill, charged_task: 
         "session_id": first,
         "tokens_micro_usd": 100,
         "runtime_micro_usd": 10,
+        "total_micro_usd": 110,
         "tokens": 16,
         "runtime_ms": 1000,
     }

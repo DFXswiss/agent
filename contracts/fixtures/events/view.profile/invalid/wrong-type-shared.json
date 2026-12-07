@@ -1,0 +1,11 @@
+{
+  "name": "x",
+  "shared": "yes",
+  "mode": "list",
+  "filters": {},
+  "columns": [],
+  "sort": {
+    "column": "title",
+    "direction": "asc"
+  }
+}

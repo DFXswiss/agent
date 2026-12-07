@@ -1,4 +1,4 @@
-// The texts of "My subscriptions" (rule E-30, KOR-68) shared by the card of the home page, the page, its (i) and the
+// The texts of "My subscriptions" (rule E-30, KOR-68, ADR-642) shared by the page, its (i) and the
 // usage overview: the time to a reset, the age of a read, the name of a window and of a subscription, a share left, and
 // "usable" or "not usable" and when.
 import {

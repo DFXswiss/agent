@@ -6,12 +6,12 @@
 import '../../../core/i18n/lazy/vm-memory';
 import { createContext, type ReactNode, useContext, useId } from 'react';
 import { Link } from 'react-router-dom';
-import { contextShare, costUsd, netRates, type Sampled } from '../../../core/monitoring/overview';
+import { costUsd, netRates, type Sampled } from '../../../core/monitoring/overview';
 import { vmMemory } from '../../../core/monitoring/memory';
-import { share } from '../../../core/monitoring/units';
 import { useI18n } from '../../i18n';
 import { NoName } from '../../names/names';
 import type { RowAttributes, RowProps } from '../../lists/WindowedList';
+import { CapacityBadge } from '../devices/CapacityBadge';
 import { deviceName } from '../devices/parts';
 import { EntityCharts } from './EntityCharts';
 import { MemoryBadge, MemoryInside } from './memory';
@@ -39,16 +39,16 @@ export const TreeContext = createContext<TreeActions | null>(null);
 
 const useTree = (): TreeActions => useContext(TreeContext)!;
 
-/** CPU, memory, disk and network of a sample (the shared part of every level). A VM whose memory inside was measured
- * labels its memory as the host value, an extra next to the memory inside (08-monitoring.md section 1.1). */
+/** CPU, memory, disk and network of a sample (the shared part of every level), each share the hub's. A VM whose memory
+ * inside was measured labels its memory as the host value, an extra next to the memory inside (08-monitoring.md
+ * section 1.1). */
 function Resources(props: { readonly item: Sampled; readonly prefix: string; readonly diskKey?: string }) {
   const { t } = useI18n();
   const units = useUnits();
   const latest = props.item.latest;
   const memoryKey = vmMemory(latest) === null ? 'monitoring.memory' : 'vm-memory.host';
   const rates = netRates(props.item);
-  const pair = (used: number | null, limit: number | null) => {
-    const part = share(used, limit);
+  const pair = (used: number | null, limit: number | null, part: number | null) => {
     const text = `${orNone(used, units.bytes)} / ${orNone(limit, units.bytes)}`;
     return part === null ? text : `${text} (${units.percent(part)})`;
   };
@@ -58,10 +58,10 @@ function Resources(props: { readonly item: Sampled; readonly prefix: string; rea
         {orNone(latest?.cpu_ratio ?? null, units.cores)}
       </Metric>
       <Metric label={t(memoryKey)} testId={`${props.prefix}.memory`}>
-        {pair(latest?.mem_used_bytes ?? null, latest?.mem_limit_bytes ?? null)}
+        {pair(latest?.mem_used_bytes ?? null, latest?.mem_limit_bytes ?? null, latest?.mem_share ?? null)}
       </Metric>
       <Metric label={t(props.diskKey ?? 'monitoring.disk')} testId={`${props.prefix}.disk`}>
-        {pair(latest?.disk_used_bytes ?? null, latest?.disk_limit_bytes ?? null)}
+        {pair(latest?.disk_used_bytes ?? null, latest?.disk_limit_bytes ?? null, latest?.disk_share ?? null)}
       </Metric>
       <Metric label={t('monitoring.network')} testId={`${props.prefix}.network`}>
         {rates === null
@@ -126,7 +126,6 @@ function SessionView({ row }: { readonly row: SessionRow }) {
   const units = useUnits();
   const { item } = row;
   const usage = item.usage;
-  const context = usage === null ? null : contextShare(usage);
   return (
     <>
       <Header item={item} prefix="monitoring.session">
@@ -159,7 +158,7 @@ function SessionView({ row }: { readonly row: SessionRow }) {
           {usage === null ? '–' : units.money(costUsd(usage))}
         </Metric>
         <Metric label={t('monitoring.context')} testId="monitoring.session.context">
-          {orNone(context, units.percent)}
+          {orNone(item.context_share, units.percent)}
         </Metric>
       </dl>
       <div className="flex flex-wrap gap-2">
@@ -274,9 +273,12 @@ function DeviceView({ row }: { readonly row: DeviceRow }) {
           </span>
         )}
         {device.capacity_low && (
-          <span className="rounded bg-red-100 px-2 text-sm text-red-900" data-testid="monitoring.device.capacity-low">
-            {t('monitoring.capacity-low')}
-          </span>
+          <CapacityBadge
+            capacity={device.capacity}
+            reasons={device.capacity_reasons}
+            plain="monitoring.capacity-low"
+            testId="monitoring.device.capacity-low"
+          />
         )}
       </Header>
       <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">

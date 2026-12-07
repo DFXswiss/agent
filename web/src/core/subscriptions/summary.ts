@@ -7,7 +7,7 @@
 //   opened them (`loadSubscriptions`): `skip` the records that do not verify (ADR-082 section 9.14), `unloaded` the ones
 //   it could not load now, `names` per opened record with a sealed name `<id>:<key>` (`nameKey`: the first 16 hex digits
 //   of the SHA-256 of the name in lower case) – so the hub matches a token file to the record of its name without
-//   learning the name – and, for the course, the window of the chart's range (`seriesWindow`);
+//   learning the name – and, for the course, the window of the chart's range (`historyWindow`);
 // - the answer gives the figures twice, with the switch "Fable" off (`general`) and on (`fable`): per subscription its
 //   one figure, its counted windows (`factors`) and the ones that are no factor; the totals per category (`sections`)
 //   and provider, per provider over every subscription (`providers`, the card), the orders of "Sorted by" that follow a
@@ -23,7 +23,7 @@ import { toHex, utf8 } from '../encoding/bytes';
 import { sha256 } from '../crypto/subtle';
 import { operatorSubscription, type OperatorSubscription } from '../credentials/orgQuotas';
 import { orderedWindows, WINDOW_RE } from '../credentials/quotas';
-import { type ChartData, type Range, RANGES, seriesWindow, type SeriesWindow } from '../monitoring/series';
+import type { ChartData, Range } from '../monitoring/series';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
@@ -54,19 +54,44 @@ export function lineParts(key: string): { readonly category: Category; readonly 
   return { category: key.slice(0, at) as Category, provider: key.slice(at + 1) };
 }
 
-/** The ranges of the chart: 1 and 5 hours in the hub's 5-minute samples (its smallest step; the monitoring's 1 h reads
- *  raw samples in 15-second steps), then those of the monitoring read from the rollups (24 h, 7, 30 and 90 days). */
-export const HISTORY_RANGES: readonly Range[] = [
-  { id: '1h', seconds: 3600, step: 300, rollup: true },
-  { id: '5h', seconds: 18_000, step: 300, rollup: true },
-  ...RANGES.filter((range) => range.rollup),
+/** A range of the chart: its length and its step in seconds. */
+export interface HistoryRange extends Range {
+  readonly seconds: number;
+  /** Bucket size in seconds. */
+  readonly step: number;
+}
+
+/** The ranges of the chart: 1 and 5 hours in the hub's 5-minute samples (its smallest step), then 24 h, 7, 30 and 90
+ *  days in the steps of the monitoring's rollups (at most 360 steps each). */
+export const HISTORY_RANGES: readonly HistoryRange[] = [
+  { id: '1h', seconds: 3600, step: 300 },
+  { id: '5h', seconds: 18_000, step: 300 },
+  { id: '24h', seconds: 86_400, step: 300 },
+  { id: '7d', seconds: 604_800, step: 1800 },
+  { id: '30d', seconds: 2_592_000, step: 7200 },
+  { id: '90d', seconds: 7_776_000, step: 21_600 },
 ];
 export const DEFAULT_HISTORY_RANGE = '24h';
 
 /** The range with `id` (the default range for an unknown one). */
-export const historyRange = (id: string): Range =>
+export const historyRange = (id: string): HistoryRange =>
   HISTORY_RANGES.find((range) => range.id === id) ??
   HISTORY_RANGES.find((range) => range.id === DEFAULT_HISTORY_RANGE)!;
+
+export interface HistoryWindow {
+  /** Unix ms, inclusive. */
+  readonly from: number;
+  /** Unix ms, exclusive. */
+  readonly to: number;
+  readonly step: number;
+}
+
+/** The window of `range` that ends with the step holding `now`. */
+export function historyWindow(range: HistoryRange, now: number): HistoryWindow {
+  const stepMs = range.step * 1000;
+  const to = (Math.floor(now / stepMs) + 1) * stepMs;
+  return { from: to - range.seconds * 1000, to, step: range.step };
+}
 
 /** The one figure of a subscription: what is left (0 % while it is not usable), usable now, and when it is usable
  *  again (not usable) or its tightest counted window resets (usable); null when unknown. */
@@ -215,7 +240,7 @@ export async function nameKey(name: string): Promise<string> {
  *  `operatorOrgs`). */
 export async function summaryTarget(
   rows: readonly SubscriptionRow[],
-  window: SeriesWindow | null,
+  window: HistoryWindow | null,
   withNames: boolean,
   ahead: number | null = null,
 ): Promise<string> {
@@ -246,22 +271,22 @@ export async function summaryTarget(
 }
 
 /** The range the chart reads: one step more than `range` at its start (the lead step). The read window ends with the
- *  step that holds now (`seriesWindow`), so its first step of the range starts up to one step after now minus the range;
+ *  step that holds now (`historyWindow`), so its first step of the range starts up to one step after now minus the range;
  *  the lead step is the one that holds now minus the range, so the course of a centred axis reaches its left end
  *  (`withPreview`). */
-export const leadRange = (range: Range): Range => ({ ...range, seconds: range.seconds + range.step });
+export const leadRange = (range: HistoryRange): HistoryRange => ({ ...range, seconds: range.seconds + range.step });
 
 /** The figures of the page for `rows` (module comment), with the course of `range` up to `now` when one is given: read
  *  with its lead step (`leadRange`) and the chart's preview as long as the range (`ahead`). */
 export async function loadSummary(
   context: RequestsContext,
   rows: readonly SubscriptionRow[],
-  range: Range | null,
+  range: HistoryRange | null,
   now: number,
 ): Promise<Summary> {
   const target = await summaryTarget(
     rows,
-    range === null ? null : seriesWindow(leadRange(range), now),
+    range === null ? null : historyWindow(leadRange(range), now),
     operatorOrgs(context).length > 0,
     range === null ? null : range.seconds,
   );

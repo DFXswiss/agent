@@ -8,9 +8,15 @@
 // again when the range changes and every `REFRESH_MS` (`useSummary`), and shows "loading" here until the course of the
 // chosen range is there.
 import { useMemo, useState } from 'react';
-import type { Range } from '../../core/monitoring/series';
 import { providerName } from '../../core/subscriptions/subscriptions';
-import { HISTORY_RANGES, lineParts, type Variant, withoutLead, withPreview } from '../../core/subscriptions/summary';
+import {
+  HISTORY_RANGES,
+  type HistoryRange,
+  lineParts,
+  type Variant,
+  withoutLead,
+  withPreview,
+} from '../../core/subscriptions/summary';
 import { RangeSwitch } from '../charts/RangeSwitch';
 import { ChartWithPreview } from './FreePreview';
 import { useTexts } from './texts';
@@ -31,7 +37,7 @@ export function FreeChart({
 }: {
   /** The summary's figures in the variant of the switch "Fable". */
   readonly variant: Variant;
-  readonly range: Range;
+  readonly range: HistoryRange;
   readonly onRange: (id: string) => void;
   /** The summary holds the course of `range` (false while the course of a newly chosen range is read). */
   readonly ready: boolean;

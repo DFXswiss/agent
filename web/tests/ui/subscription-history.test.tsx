@@ -10,10 +10,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
 import { formatTime } from '../../src/core/encoding/time';
-import { seriesWindow } from '../../src/core/monitoring/series';
 import { setPhase } from '../../src/core/store/slices/session';
 import { KIND } from '../../src/core/subscriptions/subscriptions';
-import { historyRange, leadRange } from '../../src/core/subscriptions/summary';
+import { historyRange, historyWindow, leadRange } from '../../src/core/subscriptions/summary';
 import { I18nProvider } from '../../src/ui/i18n';
 import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
 import { PreviewMilestones } from '../../src/ui/subscriptions/FreePreview';
@@ -77,8 +76,8 @@ const SUB = '0190f000-0000-7000-8000-000000000501';
 
 /** The window of 24 hours at the app's clock (`T0` in the test world) and the one the chart reads: with the lead step
  *  before it (`leadRange`). */
-const DAY = seriesWindow(historyRange('24h'), T0);
-const READ = seriesWindow(leadRange(historyRange('24h')), T0);
+const DAY = historyWindow(historyRange('24h'), T0);
+const READ = historyWindow(leadRange(historyRange('24h')), T0);
 
 /** The course as the hub gives it for the query: every step of the window, a gap but in the newest two. */
 const course = (query: URLSearchParams, free: number) => {
@@ -430,7 +429,7 @@ describe('the course of "net free"', () => {
     });
     fireEvent.click(within(section_).getByTestId('subscriptions.history.range.1h'));
     await waitFor(() => expect(t.client.of(SUMMARY)).toHaveLength(2));
-    const hour = seriesWindow(leadRange(historyRange('1h')), T0);
+    const hour = historyWindow(leadRange(historyRange('1h')), T0);
     expect(lastQuery(t).get('since')).toBe(formatTime(hour.from));
     expect(lastQuery(t).get('step')).toBe('300');
     // the course of the new range is not there yet: loading; the list keeps its figures
@@ -444,7 +443,7 @@ describe('the course of "net free"', () => {
     expect(section_).toHaveAttribute('data-range', '5h');
     expect(within(section_).getByTestId('subscriptions.history.range.5h')).toHaveFocus();
     await waitFor(() =>
-      expect(lastQuery(t).get('since')).toBe(formatTime(seriesWindow(leadRange(historyRange('5h')), T0).from)),
+      expect(lastQuery(t).get('since')).toBe(formatTime(historyWindow(leadRange(historyRange('5h')), T0).from)),
     );
     fireEvent.keyDown(switcher, { key: 'ArrowLeft' });
     fireEvent.keyDown(switcher, { key: 'ArrowLeft' });

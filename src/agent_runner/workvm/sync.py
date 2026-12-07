@@ -397,12 +397,25 @@ def known_keys(previous: Mapping[str, str] | None) -> list[str] | None:
 
 def plan_push(previous: Mapping[str, str] | None, export: Export) -> PushPlan:
     """The files to push and to delete against the manifest of the last mirror (None: nothing mirrored yet). A file
-    whose execute bit alone changed is changed as well: the push writes it again with its new mode."""
+    whose execute bit alone changed is changed as well: the push writes it again with its new mode. A path the guest
+    skipped (unreadable, a link, a special file - itself or a directory above it) is not gone from the workspace: it
+    is never deleted in the VM and keeps its entry of the last mirror (HOT-60; before, a file that could not be read
+    for a moment was deleted in the VM)."""
     before = previous or {}
     manifest = {path: mirror_value(entry) for path, entry in export.manifest.items()}
     changed = sorted(path for path, value in manifest.items() if before.get(path) != value)
-    deleted = sorted(path for path in before if path not in manifest)
-    return PushPlan(changed, deleted, manifest, [path for path in changed if path in export.omitted])
+    skipped = {str(item["path"]) for item in export.skipped}
+    kept = {path: sha for path, sha in before.items() if path not in manifest and _below_any(path, skipped)}
+    deleted = sorted(path for path in before if path not in manifest and path not in kept)
+    return PushPlan(changed, deleted, {**kept, **manifest}, [path for path in changed if path in export.omitted])
+
+
+def _below_any(path: str, roots: set[str]) -> bool:
+    """`path` is one of `roots` or lies below one of them."""
+    if not roots:
+        return False
+    parts = path.split("/")
+    return any("/".join(parts[:index]) in roots for index in range(1, len(parts) + 1))
 
 
 def _check_prefix(prefix: str) -> str:

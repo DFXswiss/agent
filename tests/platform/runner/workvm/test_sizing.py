@@ -270,6 +270,49 @@ def test_the_mark_stays_when_the_first_job_does_not_start(world: World) -> None:
     assert after == {}
 
 
+@pytest.mark.parametrize("taken_meanwhile", [False, True])
+def test_a_first_job_whose_mirror_outlasts_the_call_starts_on_that_mirror(
+    world: World, monkeypatch: pytest.MonkeyPatch, taken_meanwhile: bool
+) -> None:
+    """HOT-60 with ADR-390: the forced mirror of the first job on a replacement VM outlasts the call. The call answers
+    `MIRRORING`, starts nothing and keeps the mark; its repetition (`sync: none`) starts once, on that mirror - also
+    when another session's job took the mark meanwhile (review of HOT-60: the repetition then found no mark and ran on
+    a /workspace the mirror was still filling)."""
+    monkeypatch.setattr(manager_module, "GUEST_MARGIN", 0.0)
+    monkeypatch.setattr(manager_module, "ANSWER_RESERVE", 0.0)
+
+    async def body(vms: WorkVms) -> tuple[CallFailed, dict[str, str], dict[str, Any], int, dict[str, str]]:
+        await guest(vms)
+        await vms.request(session(), {})
+        replaced = await vms.request(session(), {"size": "large"})
+        gate = asyncio.Event()
+        mirrors: list[str] = []
+
+        async def slow_push(env: Any, vm: Any, local: Any, root: str) -> dict[str, int]:
+            mirrors.append(root)
+            await gate.wait()
+            return {"files": 1, "bytes": 1, "deleted": 0}
+
+        monkeypatch.setattr(vms, "push", slow_push)
+        with pytest.raises(CallFailed) as caught:
+            await vms.call(None, session(), "workvm_exec", run("jest", wait_seconds=0.2))
+        marks = dict(vms.enlarged)
+        if taken_meanwhile:  # another session's first job took the mark and started
+            vms.enlarged.pop(replaced["workvm_id"], None)
+        asyncio.get_running_loop().call_later(0.05, gate.set)
+        again = await vms.call(None, session(), "workvm_exec", run("jest", wait_seconds=0.2))
+        return caught.value, marks, again, len(mirrors), dict(vms.enlarged)
+
+    failed, marks, again, mirrors, after = world.run(body)
+    assert (failed.error, failed.message) == ("unavailable", manager_module.MIRRORING)
+    assert list(marks.values()) == ["standard"]  # nothing started: the mark stays for the repetition
+    assert again["synced"] == {"files": 1, "bytes": 1, "deleted": 0}  # it started on the mirror of its first call
+    assert mirrors == 1
+    assert [spec["command"] for spec in world.started] == ["jest"]
+    assert again["resources"]["reason"] == ("not_declared" if taken_meanwhile else "enlarged")
+    assert after == {}
+
+
 def test_a_main_sessions_own_vm_is_replaced_beside_the_task_vm(world: World) -> None:
     """A main session with its own VM and a task VM: only its own VM is replaced, by a session VM; the task VM stays."""
 

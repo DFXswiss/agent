@@ -16,8 +16,9 @@
   `revoke.py`. `agents list --org` lists one person's main agents instead (`mainagents`, KOR-52).
 - `platform invite|list|revoke`: platform user invitations of users with the platform role `inviter`, or of every
   user while the switch `open_platform_invites` is on (both read from the verified platform log, never from the hub's
-  word; ADR-079): the code is drawn here, only `invite_id`, `pk_inv` and the expiry go to the hub; the link is printed
-  once. Without the role the hub lists and revokes only the user's own invitations.
+  word; ADR-079): the code is drawn here, only `invite_id`, `pk_inv` and the validity in hours go to the hub, which
+  sets the expiry and answers it; the link is printed once. Without the role the hub lists and revokes only the user's
+  own invitations.
 - `platform settings` (ADR-079): the switches, the organizations granted the operator's subscriptions and the caller's
   platform roles of the verified platform log.
 - `platform fleet`: every device and VM of the platform as `GET /v1/platform/fleet` sends it to a platform admin (role
@@ -31,7 +32,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
@@ -47,7 +47,7 @@ from agent_platform.revoke import agents_revoke
 from agent_runner.crypto import agent as agent_crypto
 from agent_runner.crypto import invite as invite_format
 from agent_runner.crypto.bundle import RECOVERY_SLOT, seal_bundle
-from agent_runner.crypto.encoding import P, b64u_decode, format_time, is_b64u
+from agent_runner.crypto.encoding import P, b64u_decode, is_b64u
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.kdf import hkdf, kek_from_recovery_code
 from agent_runner.crypto.keys import Identity, ed25519_seed
@@ -60,7 +60,6 @@ INVITER = "inviter"
 OPEN_INVITES = "open_platform_invites"
 INVITE_HOURS = 72
 INVITE_HOURS_MAX = 720
-INVITE_SKEW = timedelta(seconds=120)
 MANIFEST_PATH = "/build-manifest.json"
 MANIFEST_MAX = 64 * 1024
 PASSKEY_FIELDS = ("credential_id", "created_at", "last_used_at", "prf_seen")
@@ -202,10 +201,11 @@ def platform_invite(account: Account, hours: int) -> dict[str, Any]:
     _inviter(account)
     code = invite_format.generate_code()
     secrets = invite_format.invite_secrets(code)
-    span = min(timedelta(hours=hours), timedelta(hours=INVITE_HOURS_MAX) - INVITE_SKEW)
-    expires = format_time(datetime.now(UTC) + span)
-    body = {"invite_id": secrets.invite_id, "pk_inv": secrets.pk_inv, "kind": "user", "expires_at": expires}
-    account.call("POST", "/v1/platform/invites", body)
+    # the hub sets the expiry by its own clock (03-api.md section 4.2)
+    body = {"invite_id": secrets.invite_id, "pk_inv": secrets.pk_inv, "kind": "user", "hours": hours}
+    expires = account.call("POST", "/v1/platform/invites", body).get("expires_at")
+    if not isinstance(expires, str):
+        raise unverified("response_invalid")
     link = f"{account.origin}/invite#{invite_format.format_code(code)}"
     return {
         "invite_id": secrets.invite_id,
@@ -235,9 +235,15 @@ FLEET_LISTS = ("devices", "vms", "orgs")
 def platform_fleet(account: Account) -> dict[str, Any]:
     """Every device and VM of the platform for a platform admin (`GET /v1/platform/fleet`, 06-web.md section 7.6): the
     hub answers holders of the platform role `operator` or `inviter` and refuses everybody else (`forbidden`).
-    IDs and operational values only, no name: the lists as the hub sends them, with its cut flags."""
+    IDs and operational values only, no name: the lists as the hub sends them (each VM with its `group` and
+    `memory_share`, each device with its `group_counts`, `cpu_share` and capacity figures, every sample with its
+    shares), the hub's `summary` of the whole platform, and its cut flags."""
     answer = account.call("GET", "/v1/platform/fleet")
     found: dict[str, Any] = {name: rows_of(answer, name) for name in FLEET_LISTS}
+    summary = answer.get("summary")
+    if not isinstance(summary, dict):
+        raise unverified("response_invalid")
+    found["summary"] = summary
     for flag in ("devices_truncated", "vms_truncated", "orgs_truncated"):
         if answer.get(flag) is True:
             found[flag] = True

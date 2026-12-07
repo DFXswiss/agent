@@ -46,25 +46,30 @@ describe('loadNotifications', () => {
 });
 
 describe('marking read', () => {
-  it('marks one and all after the hub accepted it', async () => {
+  it('marks one and all after the hub accepted it, and shows the count of its answer', async () => {
     const w = await boardWorld();
     setProfile(w.store, { unread_notifications: 2 });
     const bodies: unknown[] = [];
+    const answers: unknown[] = [{ unread: 5 }, { unread: 0 }, 'no object'];
     w.client.on('POST /v1/notifications/read', (body) => {
       bodies.push(body);
-      return {};
+      return answers.shift();
     });
     w.client.on('GET /v1/notifications', () => ({
       notifications: [notification('n1'), notification('n2')],
       next_before: null,
     }));
     await loadNotifications(w.context);
+    // the hub's number, not the local count minus one (rule E-58)
     await readNotification(w.context, 'n1');
-    expect(selectUnread(w.store.getState())).toBe(1);
+    expect(selectUnread(w.store.getState())).toBe(5);
     expect(w.store.getState().notifications.rows.n1!.read_at).toBe('2026-11-21T12:00:00.000Z');
     await readAll(w.context);
     expect(selectUnread(w.store.getState())).toBe(0);
-    expect(bodies).toEqual([{ ids: ['n1'] }, { all: true }]);
+    // an answer without a count keeps the shown one
+    await readNotification(w.context, 'n2');
+    expect(selectUnread(w.store.getState())).toBe(0);
+    expect(bodies).toEqual([{ ids: ['n1'] }, { all: true }, { ids: ['n2'] }]);
   });
 
   it('changes nothing when the hub refuses', async () => {
@@ -104,7 +109,12 @@ describe('pullNames', () => {
   it('loads the agents once for account-level rows and skips their missing org', async () => {
     const w = await boardWorld();
     w.client.on('GET /v1/me/agents', () => ({ agents: [] }));
-    const row = notification('n1', { kind: 'agent.account_change', org_id: null, ref: 'agent_revoked:a:' });
+    const row = notification('n1', {
+      kind: 'agent.account_change',
+      org_id: null,
+      detail: { action: 'agent_revoked', agent: null, target: '' },
+      target: { kind: 'settings' },
+    });
     await pullNames(w.context, [row]);
     expect(w.client.of('GET /v1/me/agents')).toHaveLength(1);
     await pullNames(w.context, [row]);
@@ -144,7 +154,7 @@ describe('after a sign-out', () => {
     await loadNotifications(w.context);
     w.client.on('POST /v1/notifications/read', () => {
       w.store.reset();
-      return {};
+      return { unread: 3 };
     });
     await readNotification(w.context, 'n1');
     await readAll(w.context);

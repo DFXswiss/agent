@@ -12,21 +12,32 @@ import { useLiveReload } from '../../hooks/useLiveReload';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
+import '../../../core/i18n/lazy/tasks';
 
 interface Loaded {
   readonly counts: TaskCounts | null;
   readonly failed: boolean;
 }
 
-/** The summed counters of `orgs` for the list key `filter` (one workgroup: `wg`); null until the first answer. */
+/** A chosen workgroup of an organization. */
+export interface PickedWorkgroup {
+  readonly org: string;
+  readonly wg: string;
+}
+
+/**
+ * The summed counters of `orgs` for the list key `filter` – of the chosen workgroups only when `picked` names some
+ * (one request per organization and workgroup); null until the first answer.
+ */
 export function useTaskCounts(
   orgs: readonly string[],
   filter: string | null,
-  wg: string | null,
+  picked: readonly PickedWorkgroup[],
   wgs: readonly string[],
 ): Loaded {
   const { app } = useAppEnv();
   const key = orgs.join(',');
+  const pickedKey = picked.map((item) => `${item.org} ${item.wg}`).join(',');
   const wgsKey = wgs.join(',');
   const select = useMemo(() => selectCountsSignature(wgsKey), [wgsKey]);
   const signature = useStore(select, app.store);
@@ -35,7 +46,11 @@ export function useTaskCounts(
   useLiveReload(app.store, () => setRound((value) => value + 1));
   useEffect(() => {
     let current = true;
-    Promise.all((key === '' ? [] : key.split(',')).map((org) => loadCounts(app.tasks, org, filter, wg))).then(
+    const targets: [string, string | null][] =
+      pickedKey !== ''
+        ? pickedKey.split(',').map((item): [string, string] => item.split(' ') as [string, string])
+        : (key === '' ? [] : key.split(',')).map((org): [string, null] => [org, null]);
+    Promise.all(targets.map(([org, wg]) => loadCounts(app.tasks, org, filter, wg))).then(
       (all) => {
         if (current) setLoaded({ counts: sumCounts(all), failed: false });
       },
@@ -46,7 +61,7 @@ export function useTaskCounts(
     return () => {
       current = false;
     };
-  }, [app, key, filter, wg, signature, round]);
+  }, [app, key, pickedKey, filter, signature, round]);
   return loaded;
 }
 
