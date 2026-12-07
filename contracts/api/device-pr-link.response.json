@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-pr-link.response.json",
+  "title": "GET /v1/device/pr-links/{wg}/{epoch}/{tag} response",
+  "description": "Body of a successful response to GET /v1/device/pr-links/{wg}/{epoch}/{tag} (03-api.md section 6.1, spec 16 section 18.6, contracts/changes/CI-02.md): the same row as GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag} - the task, exactly one of the session that created the pull request and the user who linked it by its address, the sealed body (null for a link an older runner registered) and the time.",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "session_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "linked_by": {
+          "type": "null"
+        },
+        "sealed": {
+          "anyOf": [
+            {
+              "$ref": "objects.json#/$defs/pr_link_sealed"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        }
+      },
+      "required": [
+        "task_id",
+        "session_id",
+        "linked_by",
+        "sealed",
+        "created_at"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "session_id": {
+          "type": "null"
+        },
+        "linked_by": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "sealed": {
+          "$ref": "objects.json#/$defs/pr_link_sealed"
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        }
+      },
+      "required": [
+        "task_id",
+        "session_id",
+        "linked_by",
+        "sealed",
+        "created_at"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

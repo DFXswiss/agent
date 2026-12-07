@@ -126,3 +126,23 @@ def test_recheck_rederives_a_task_nobody_started_once(situation: Situation) -> N
     assert jobs.recheck(context) == 1
     assert situation.kind(task) == ("done", "unstarted")
     assert jobs.recheck(context) == 0
+
+
+def test_an_old_record_of_a_task_nobody_started_is_served_as_not_started(situation: Situation) -> None:
+    """ADR-076 section 9 (review of #644): a `done/idle` record of a task without a session, written before HOT-53,
+    would read `result` ("Result ready"); the recheck re-derives it, and the hub then serves `none`/`todo`."""
+    wg, owner = situation.desk.wg, situation.scene.writer.id
+    task = situation.insert_task(wg, owner, state="idle")
+    situation.desk.execute("DELETE FROM hub.session WHERE task_id = %s", task)
+    situation.insert_record(task, wg, owner, ("done", "idle"), situation.hub.clock())
+
+    def served() -> dict[str, object]:
+        response = situation.scene.writer.browser.get(f"/v1/tasks/{task}")
+        assert response.status_code == 200, response.text
+        return dict(response.json()["attention"])
+
+    assert served()["agent_state"] == "result"
+    assert jobs.recheck(situation.hub.app.state.hub) == 1
+    attention = served()
+    assert (attention["reason"], attention["agent_state"], attention["situation"]) == ("unstarted", "none", "todo")
+    assert attention["overview"] == "no_agent"
