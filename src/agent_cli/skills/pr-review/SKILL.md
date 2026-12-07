@@ -206,13 +206,15 @@ A write hold does not keep Ready. A newer well-formed second-run comment
 with `blocks_merge` false clears that. A comment that does not parse, whose
 declaration or human record is invalid (including a missing prompt or a
 missing record), whose visible sentence does not match `blocks_merge`, whose
-pass-run titles do not name one shared non-empty model, or whose
+pass-run titles do not name one shared non-empty review session, or whose
 `blocks_merge` is not that boolean paired with a counted `defects`, does not
 clear an older blocking comment and does not itself return the pull request
 to draft. Under the standard that
 comment leaves the second review missing (`second review comment missing`).
 For an opener on the exception list, that absence does not fail Ready. The
-guard does not judge that model name. Posted before the first run, the second
+guard does not judge that name. The titles and the lanes name the review
+session (`Review session <ID>`, provider `agent`), never a vendor or a model
+of AI; older comments that name a model stay readable. Posted before the first run, the second
 comment still does not replace the first-run comment. If the only review comment is the second run, the result is
 `review completion comment missing`. The comment Ready reads is the first
 run. A pass run there that does not name one shared non-empty model in both

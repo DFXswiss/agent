@@ -1,0 +1,22 @@
+{
+  "total": {
+    "needs_decision": 2,
+    "needs_decision_mine": 2,
+    "blocked": 1,
+    "working": 1,
+    "done_since": 1,
+    "closed_since": 1,
+    "open_answer": 2,
+    "open_person": 0,
+    "open_merge": 0,
+    "open_decision": 0,
+    "open_stuck": 1,
+    "open_paused": 0,
+    "open_result": 0,
+    "open_todo": 1,
+    "open_working": 1,
+    "open_waiting": 2,
+    "open_no_agent": 2,
+    "open_total": 5
+  }
+}

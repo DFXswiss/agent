@@ -1855,7 +1855,8 @@
                 "bundle_replaced",
                 "invite_created",
                 "device_request",
-                "agent_paired_remote"
+                "agent_paired_remote",
+                "passkey_added"
               ]
             },
             "agent": {
@@ -4515,6 +4516,227 @@
       ],
       "additionalProperties": false,
       "description": "metadata of a personal_rules record (ADR-478 section 3): the general record is primary with wg null, a record of one workgroup names it in wg (the plaintext mirror of the sealed one); never the text"
+    },
+    "attention_summary": {
+      "description": "Body of a successful response to GET /v1/orgs/{org}/attention/summary (03-api.md section 4.6, KOR-39): counts over the readable workgroups; done_since counts done records with since at or after the parameter; open_working, open_waiting and open_no_agent are the overview of the open tasks (every task that is not closed in exactly one of them). closed_since is the closed part of done_since; open_answer, open_person, open_merge, open_decision, open_stuck, open_paused, open_result, open_todo and open_working are the situations of the open tasks (HOT-53; every task that is not closed in exactly one of them); open_total is their sum (HOME-TOTALS).",
+      "type": "object",
+      "properties": {
+        "needs_decision": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "needs_decision_mine": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "blocked": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "working": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "done_since": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "open_working": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "open tasks an agent works on (category working)"
+        },
+        "open_waiting": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "open tasks waiting for a person's answer, approval or decision (category needs_decision)"
+        },
+        "open_no_agent": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "open tasks no agent works on and nobody is asked about (category blocked, and done except done/closed)"
+        },
+        "closed_since": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "the closed part of done_since: tasks closed since the parameter, by a person, the system or their agent (HOT-53, \"Finished today\")"
+        },
+        "open_answer": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "open tasks whose question or approval waits for its person (needs_decision/question, approval)"
+        },
+        "open_person": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "open tasks assigned to a person who has not begun (needs_decision/assigned)"
+        },
+        "open_merge": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "open tasks whose own pull request waits for the merge (needs_decision/merge)"
+        },
+        "open_decision": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "open tasks waiting for another decision of a person (every other needs_decision reason)"
+        },
+        "open_stuck": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "open tasks that are stuck: somebody must push them (category blocked except quota_wait)"
+        },
+        "open_paused": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "open tasks waiting for model quota that continue by themselves (blocked/quota_wait)"
+        },
+        "open_result": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "open tasks whose agent ended its turn, nothing open, nobody booked them done (done/idle)"
+        },
+        "open_todo": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "open tasks nobody started an agent on (done/unstarted)"
+        },
+        "open_total": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "every open task: the sum of the nine situations (HOME-TOTALS, rule E-58: the hub computes it, clients show it)"
+        }
+      },
+      "required": [
+        "needs_decision",
+        "needs_decision_mine",
+        "blocked",
+        "working",
+        "done_since",
+        "open_working",
+        "open_waiting",
+        "open_no_agent",
+        "closed_since",
+        "open_answer",
+        "open_person",
+        "open_merge",
+        "open_decision",
+        "open_stuck",
+        "open_paused",
+        "open_result",
+        "open_todo",
+        "open_total"
+      ],
+      "additionalProperties": false
+    },
+    "task_counts": {
+      "description": "The counters of the task dashboard (ADR-108 section 1) over the readable workgroups: per status the tasks matching every filter but the status, per urgency those matching every filter but the urgency, per overview and per situation of the open tasks those matching every filter but the overview and the situation, total those matching all.",
+      "type": "object",
+      "properties": {
+        "by_status": {
+          "type": "object",
+          "properties": {
+            "todo": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "inProgress": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "completed": {
+              "$ref": "../common.json#/$defs/count"
+            }
+          },
+          "required": [
+            "todo",
+            "inProgress",
+            "completed"
+          ],
+          "additionalProperties": false
+        },
+        "by_urgency": {
+          "type": "object",
+          "properties": {
+            "low": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "normal": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "high": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "urgent": {
+              "$ref": "../common.json#/$defs/count"
+            }
+          },
+          "required": [
+            "low",
+            "normal",
+            "high",
+            "urgent"
+          ],
+          "additionalProperties": false
+        },
+        "by_overview": {
+          "type": "object",
+          "description": "the open tasks per overview of the start page (working, waiting, no_agent; a closed task in none of them), matching every filter but the overview",
+          "properties": {
+            "working": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "waiting": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "no_agent": {
+              "$ref": "../common.json#/$defs/count"
+            }
+          },
+          "required": [
+            "working",
+            "waiting",
+            "no_agent"
+          ],
+          "additionalProperties": false
+        },
+        "by_situation": {
+          "type": "object",
+          "description": "the open tasks per situation of the start page (HOT-53; a closed task in none of them), matching every filter but the overview and the situation",
+          "properties": {
+            "answer": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "person": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "merge": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "decision": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "stuck": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "paused": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "result": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "todo": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "working": {
+              "$ref": "../common.json#/$defs/count"
+            }
+          },
+          "required": [
+            "answer",
+            "person",
+            "merge",
+            "decision",
+            "stuck",
+            "paused",
+            "result",
+            "todo",
+            "working"
+          ],
+          "additionalProperties": false
+        },
+        "total": {
+          "$ref": "../common.json#/$defs/count"
+        }
+      },
+      "required": [
+        "by_status",
+        "by_urgency",
+        "by_overview",
+        "by_situation",
+        "total"
+      ],
+      "additionalProperties": false
     },
     "pr_involvement_role": {
       "type": "string",

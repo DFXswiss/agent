@@ -447,7 +447,8 @@ Notification (hub, `agents/notify.py`): every account-changing action of an agen
 replaced, identity-bundle slot replaced, agent revoked, role or access changed or member removed, credential
 written or deleted, admin or platform invitation created, device request sent – and every finished recovery creates
 a notification `agent.account_change` (`org_id` null, `ref` = `<action>:<acting agent>:<target>`) for the user, and so
-does the confirmation of a remote pairing by a browser session (`agent_paired_remote::<new agent>`, ADR-067); the
+does the confirmation of a remote pairing by a browser session (`agent_paired_remote::<new agent>`, ADR-067) and a
+further passkey added by a browser session (`passkey_added::<passkey>`, `04-crypto.md` §5.6); the
 list returns these rows only to clients that ask with `?account=1` (old web clients never see the new kind). Account
 audit: `GET /v1/me/audit` lists the user's account-level audit rows (agent pairing, claim, revocation, passkeys,
 recovery) with `agent_id`; the settings show it as "Security activity".
