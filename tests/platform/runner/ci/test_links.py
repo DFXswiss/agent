@@ -1,0 +1,249 @@
+"""The owner of a pull request another device's session created (`agent_runner.ci.links`, spec 16 section 18.6): the
+hub's opaque link of the device's workgroups, opened with the workgroup key. Real PostgreSQL store (the device's scope
+keys); the hub is an in-memory double that answers like `GET /v1/device/pr-links/{wg}/{epoch}/{tag}`."""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+import pytest
+
+from agent_runner.ci.area import Owner
+from agent_runner.ci.link import LinkRefused
+from agent_runner.ci.links import TARGET, HubPulls
+from agent_runner.crypto import context as crypto
+from agent_runner.orgs.keys import store_scope_key
+from agent_runner.store.migrate import migrate
+from agent_runner.sync.http import HubRefusal, HubTransportError
+from agent_runner.workvm.manager import WorkVms
+
+from ..workvm.kit import World
+from .kit import ORG, OTHER_SESSION, PR_SESSION, PR_TASK, REPO, WG
+
+STORAGE = bytes(range(100, 132))
+OLD_KEY, NEW_KEY, OTHER_KEY = bytes(range(32)), bytes(range(1, 33)), bytes(range(2, 34))
+OTHER_ORG = "0193000c-0000-7000-8000-0000000000f1"
+OTHER_WG = "0193000c-0000-7000-8000-0000000000f2"
+PERSON = "0193000c-0000-7000-8000-0000000000f3"
+AT = "2026-12-05T12:00:00.000Z"
+
+
+@pytest.fixture
+def world(runner_dsn: str, tmp_path: Any) -> World:
+    assert migrate(runner_dsn).status == "applied"
+    return World(dsn=runner_dsn, tmp=tmp_path)
+
+
+class FakeHub:
+    """The device route of the hub: one row per target, `404 not_found` for every other tag."""
+
+    def __init__(self) -> None:
+        self.rows: dict[str, dict[str, object]] = {}
+        self.calls: list[str] = []
+        self.fail: list[Exception] = []
+
+    async def request(self, method: str, target: str, body: object | None = None) -> dict[str, object]:
+        assert (method, body) == ("GET", None)
+        self.calls.append(target)
+        if self.fail:
+            raise self.fail.pop(0)
+        if target not in self.rows:
+            raise HubRefusal(404, "not_found")
+        return dict(self.rows[target])
+
+    def link(
+        self,
+        key: bytes,
+        wg: str,
+        epoch: int,
+        *,
+        number: int = 7,
+        task: str = PR_TASK,
+        session: str | None = PR_SESSION,
+        origin: str | None = None,
+        sealed_number: int | None = None,
+        sealed: bool = True,
+        adopted: bool = False,
+        **row: object,
+    ) -> str:
+        """Store the row of pull request `number` as the hub keeps it; the target it answers under."""
+        tag = crypto.pr_link_tag(crypto.pr_link_key(key), REPO, number)
+        body = crypto.seal_pr_link(
+            crypto.pr_link_body_key(key),
+            wg_id=wg,
+            epoch=epoch,
+            tag=tag,
+            task_id=task,
+            origin=origin or (f"device:{session}" if session is not None else f"user:{PERSON}"),
+            repo="Example-Org/Example-Repo",
+            number=sealed_number or number,
+            adopted=adopted,
+        )
+        target = TARGET.format(wg=wg, epoch=epoch, tag=tag)
+        self.rows[target] = {
+            "task_id": task,
+            "session_id": session,
+            "linked_by": None if session is not None else PERSON,
+            "sealed": body if sealed else None,
+            "created_at": AT,
+            **row,
+        }
+        return target
+
+
+class FakeBook:
+    def __init__(self, *assignments: tuple[str, str]) -> None:
+        self.found = list(assignments)
+
+    def assignments(self) -> list[tuple[str, str]]:
+        return list(self.found)
+
+
+Body = Callable[[HubPulls, FakeHub, list[str]], Awaitable[None]]
+
+
+def _run(world: World, body: Body, *assignments: tuple[str, str]) -> list[str]:
+    logs: list[str] = []
+
+    async def main(workvms: WorkVms) -> None:
+        db = workvms.deps.db
+        async with db.connection() as conn:
+            for slot, key in (((WG, 1), OLD_KEY), ((WG, 2), NEW_KEY), ((OTHER_WG, 1), OTHER_KEY)):
+                await store_scope_key(conn, STORAGE, ("wg", slot[0], slot[1]), key, source="package")
+        hub = FakeHub()
+        pulls = HubPulls(hub, db, STORAGE, FakeBook(*(assignments or ((ORG, WG), (OTHER_ORG, OTHER_WG)))), logs.append)
+        await body(pulls, hub, logs)
+
+    world.run(main)
+    return logs
+
+
+def test_a_link_of_another_devices_session_names_the_owner_once(world: World) -> None:
+    async def body(pulls: HubPulls, hub: FakeHub, logs: list[str]) -> None:
+        target = hub.link(OLD_KEY, WG, 1)  # registered under the older epoch of the first workgroup
+        owner = await pulls.find("example-org/EXAMPLE-repo", 7)
+        assert owner == Owner(ORG, WG, PR_TASK, PR_SESSION)
+        # newest epoch first: the tag of epoch 2 was asked (404) before the one of epoch 1
+        assert hub.calls[0].startswith(f"/v1/device/pr-links/{WG}/2/")
+        assert hub.calls[1] == target
+        assert logs == [f"runner.ci pull_found source=hub task_id={PR_TASK} session_id={PR_SESSION}"]
+        hub.calls.clear()
+        assert await pulls.find(REPO, 7) == owner  # nothing is kept: the links are read anew
+        assert target in hub.calls
+        # the registering session seals the link again as adopted (a link sealed before CI-02): the next lookup sees it
+        hub.link(OLD_KEY, WG, 1, adopted=True)
+        assert await pulls.find(REPO, 7) is None
+        assert logs[-1] == f"runner.ci pull_link_adopted wg_id={WG} epoch=1"
+        other = hub.link(OTHER_KEY, OTHER_WG, 1, number=8)
+        assert await pulls.find(REPO, 8) == Owner(OTHER_ORG, OTHER_WG, PR_TASK, PR_SESSION)
+        assert hub.calls[-1] == other
+        hub.calls.clear()
+        assert await pulls.find(REPO, 9) is None  # no link anywhere: every workgroup and epoch asked, nothing kept
+        assert len(hub.calls) == 3
+        assert await pulls.find(REPO, 9) is None
+        assert len(hub.calls) == 6
+        assert not any(REPO in line for line in logs)
+
+    _run(world, body)
+
+
+def test_only_a_sealed_link_a_session_registered_counts(world: World) -> None:
+    async def body(pulls: HubPulls, hub: FakeHub, logs: list[str]) -> None:
+        hub.link(NEW_KEY, WG, 2, number=1, session=None)  # a person linked it (D-12)
+        hub.link(NEW_KEY, WG, 2, number=2, sealed=False)  # an older runner's link: no task is authenticated
+        hub.link(NEW_KEY, WG, 2, number=3, origin=f"device:{PERSON}")  # the hub names another session
+        hub.link(NEW_KEY, WG, 2, number=4, sealed_number=5)  # the body names another pull request than the tag
+        hub.link(NEW_KEY, WG, 2, number=6, linked_by=PERSON)  # a row that names both origins
+        hub.link(NEW_KEY, WG, 2, number=7, task_id=5)  # a row that does not fit
+        for number in (1, 2, 3, 4, 6, 7):
+            assert await pulls.find(REPO, number) is None, number
+        refused = [line for line in logs if line.startswith("runner.ci pull_link_refused")]
+        assert refused == [
+            f"runner.ci pull_link_refused wg_id={WG} epoch=2 code=header_invalid",
+            f"runner.ci pull_link_refused wg_id={WG} epoch=2 code=decrypt_failed",
+            f"runner.ci pull_link_refused wg_id={WG} epoch=2 code=header_invalid",
+        ]
+
+    _run(world, body, (ORG, WG))
+
+
+def test_an_adopted_pull_request_names_no_creator(world: World) -> None:
+    """D-12: a link whose body is sealed as adopted (the session found the pull request open already) never counts."""
+
+    async def body(pulls: HubPulls, hub: FakeHub, logs: list[str]) -> None:
+        hub.link(NEW_KEY, WG, 2, adopted=True)
+        assert await pulls.find(REPO, 7) is None
+        assert logs == [f"runner.ci pull_link_adopted wg_id={WG} epoch=2"]
+
+    _run(world, body, (ORG, WG))
+
+
+def test_an_adopted_mark_under_any_epoch_wins_over_a_link_sealed_before_ci_02(world: World) -> None:
+    """A link registered before CI-02 carries no adopted mark; once the runner registered the pull request again as
+    adopted (under its then current epoch), no epoch order lets the old link name a creator."""
+
+    async def body(pulls: HubPulls, hub: FakeHub, logs: list[str]) -> None:
+        hub.link(OLD_KEY, WG, 1, number=7)  # sealed as created before the update
+        hub.link(NEW_KEY, WG, 2, number=7, adopted=True)  # registered again after it
+        hub.link(OLD_KEY, WG, 1, number=8, adopted=True)
+        hub.link(NEW_KEY, WG, 2, number=8)  # the other order
+        for number in (7, 8):
+            assert await pulls.find(REPO, number) is None, number
+        assert logs == [
+            f"runner.ci pull_link_adopted wg_id={WG} epoch=2",
+            f"runner.ci pull_link_adopted wg_id={WG} epoch=1",
+        ]
+
+    _run(world, body, (ORG, WG))
+
+
+def test_an_adopted_mark_vetoes_only_its_own_session(world: World) -> None:
+    """After a key rotation: session A created the pull request (its link under epoch 1), session B of the task
+    adopted it later (its link under epoch 2, sealed as adopted). B's mark does not veto A's creation."""
+
+    async def body(pulls: HubPulls, hub: FakeHub, logs: list[str]) -> None:
+        hub.link(OLD_KEY, WG, 1, number=7)  # A, created
+        hub.link(NEW_KEY, WG, 2, number=7, session=OTHER_SESSION, adopted=True)  # B, adopted
+        assert await pulls.find(REPO, 7) == Owner(ORG, WG, PR_TASK, PR_SESSION)
+        assert logs == [
+            f"runner.ci pull_link_adopted wg_id={WG} epoch=2",
+            f"runner.ci pull_found source=hub task_id={PR_TASK} session_id={PR_SESSION}",
+        ]
+
+    _run(world, body, (ORG, WG))
+
+
+def test_only_the_named_organization_is_asked(world: World) -> None:
+    async def body(pulls: HubPulls, hub: FakeHub, _logs: list[str]) -> None:
+        other = hub.link(OTHER_KEY, OTHER_WG, 1)
+        assert await pulls.find(REPO, 7, ORG) is None  # the link lies in another organization
+        assert all(call.startswith(f"/v1/device/pr-links/{WG}/") for call in hub.calls)
+        assert await pulls.find(REPO, 7, OTHER_ORG) == Owner(OTHER_ORG, OTHER_WG, PR_TASK, PR_SESSION)
+        assert hub.calls[-1] == other
+
+    _run(world, body)
+
+
+def test_a_hub_that_cannot_answer_ends_the_lookup(world: World) -> None:
+    async def body(pulls: HubPulls, hub: FakeHub, logs: list[str]) -> None:
+        hub.link(NEW_KEY, WG, 2)
+        hub.fail = [HubRefusal(503, "unavailable"), HubTransportError("hub_unreachable", cause="ConnectError")]
+        for _ in range(2):
+            with pytest.raises(LinkRefused, match="hub_unavailable"):
+                await pulls.find(REPO, 7)
+        assert logs == [
+            "runner.ci pull_lookup_failed code=unavailable",
+            "runner.ci pull_lookup_failed reason=hub_unreachable cause=ConnectError",
+        ]
+        assert await pulls.find(REPO, 7) == Owner(ORG, WG, PR_TASK, PR_SESSION)
+
+    _run(world, body, (ORG, WG))
+
+
+def test_a_device_without_workgroups_or_keys_asks_nothing(world: World) -> None:
+    async def body(pulls: HubPulls, hub: FakeHub, _logs: list[str]) -> None:
+        assert await pulls.find(REPO, 7) is None
+        assert hub.calls == []
+
+    _run(world, body, (ORG, "0193000c-0000-7000-8000-0000000000f9"))

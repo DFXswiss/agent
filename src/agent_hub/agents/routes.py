@@ -280,11 +280,11 @@ def _confirm(context: HubContext, principal: Principal, body: AgentConfirm) -> d
         elif changed_remote:
             notices = remote_notice(connection, user, now, confirmation.pairing_id)
         hints = orchestrator.session_hints(connection, list(confirmed.replaced))
-    publish_rows(notices)
+    publish_rows(notices, context.pool)
     close_keys(user, [key_id_of(agent) for agent in confirmed.replaced])
     orchestrator.publish_hints(hints)
     for result in appended:
-        publish_append(result)
+        publish_append(result, context.pool)
     return {"agent_id": str(confirmation.pairing_id)}
 
 
@@ -391,7 +391,7 @@ def _convert(context: HubContext, principal: Principal, body: IdentityConvert) -
                 root_key=context.config.platform_root_key,
             )
     for result in appended:
-        publish_append(result)
+        publish_append(result, context.pool)
     return {"agent_id": str(agent_id), "gen": own.gen}
 
 
