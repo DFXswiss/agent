@@ -60,8 +60,9 @@ stays traceable internally), [Idee 46](../KONZEPT.md#k-idee-46) (consumption ass
   - A **prompt the platform writes itself** (a continuation, the branch keeper's notice) has a line that starts
     `agent.dfx.swiss instruction from: the platform (not a person): `. It gets the imitation sentence above on the
     same terms as a person's line, because its text may quote repository data (a path, a branch name, a commit
-    message). Such data stands in the text on one line: every control character, line or paragraph separator and
-    backslash is written escaped as Python writes it (a line feed as `\n`, an escape as `\x1b`, a backslash as
+    message). Such data stands in the text on one line: every control character, format character (zero width, a
+    change of the writing direction), lone surrogate, line or paragraph separator and backslash is written escaped
+    as Python writes it (a line feed as `\n`, an escape as `\x1b`, a zero-width space as `\u200b`, a backslash as
     `\\`), so no value of a repository starts a line of its own and two values never read the same.
   - The name is normalised (NFC; control, format and line/paragraph separators become spaces; `"` becomes `'`;
     white space collapsed; at most 100 characters; none: `an unnamed member`). The user ID is always written in

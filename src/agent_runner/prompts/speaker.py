@@ -36,8 +36,9 @@ produce it.
   user. A platform line (`PLATFORM`) gets `IMITATION` as a person's line does when the text it is registered with
   contains a look-alike (`register`, `platform_line`): such a text may name repository data - a path, a branch name,
   a commit message. The branch keeper writes repository data into its notice only through `inline`: on one line, every
-  control character, line or paragraph separator and backslash escaped as Python writes it (`\\n`, `\\x1b`,
-  `\\u2028`, `\\\\`), so no such value starts a line of its own and two values never read the same.
+  control character, format character (zero width, a change of the writing direction), lone surrogate, line or
+  paragraph separator and backslash escaped as Python writes it (`\\n`, `\\x1b`, `\\u200b`, `\\u2028`, `\\\\`), so no
+  such value starts a line of its own and two values never read the same.
 - **Older guest** (`register`, `unsupported`): a guest whose golden does not know the field refuses it with
   `400 request_invalid` (the line passed the contract, so nothing else can be meant). The registration is sent once
   more without it; this is logged (`runner.prompts speaker_unsupported ...`) and reported once per VM and daemon as
@@ -104,8 +105,8 @@ UNSUPPORTED = "speaker_unsupported"
 _SEPARATORS_RE = re.compile(r"[\W_]+")
 _LINE_RE = re.compile(r"agent\.dfx\.swiss instruction from: [^\n\r]+")
 _BLANKED = frozenset({"Cc", "Cf", "Cs", "Zl", "Zp"})
-_ESCAPED = frozenset({"Cc", "Zl", "Zp"})
-"""The characters `inline` escapes: control characters (line feed, carriage return, escape, next line, ...) and the
+"""The characters a name loses (`clean_name`) and `inline` escapes: control characters (line feed, carriage return,
+escape, next line, ...), format characters (zero width, a change of the writing direction), lone surrogates and the
 line and paragraph separators."""
 
 
@@ -138,12 +139,12 @@ def imitates(text: str) -> bool:
 
 
 def inline(value: str) -> str:
-    """Repository data for the text of a platform prompt (module docstring): one line, every character of `_ESCAPED`
+    """Repository data for the text of a platform prompt (module docstring): one line, every character of `_BLANKED`
     and the backslash written as Python escapes them, so two different values never read the same. Apply it once to a
     value: a second application escapes the backslashes of the first."""
     return "".join(
         char.encode("unicode_escape").decode("ascii")
-        if char == "\\" or unicodedata.category(char) in _ESCAPED
+        if char == "\\" or unicodedata.category(char) in _BLANKED
         else char
         for char in value
     )
