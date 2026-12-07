@@ -240,6 +240,8 @@ def test_the_creator_of_a_task_is_decided_by_the_hubs_receipt_order(ops: Ops) ->
         own.agent.agent_id,
     )
     agent = own.agent.client(ops.hub)
+    earlier = ops.desk.create(writer)  # the task's creation is not the first event of its workgroup's scope
+    assert earlier.status_code == 200, earlier.text
     created = ops.desk.create(writer)
     assert created.status_code == 200, created.text
     target = created.json()["task"]["task_id"]
