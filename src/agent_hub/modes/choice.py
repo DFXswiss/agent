@@ -47,7 +47,8 @@ def session_of_agent(connection: Any, principal: Principal) -> UUID | None:
 
 def _created_by(connection: Any, task_id: UUID, agent: object) -> bool:
     row = connection.execute(
-        "SELECT author_id FROM hub.event WHERE task_id = %s AND kind = 'task.meta' ORDER BY ts, scope_seq LIMIT 1",
+        "SELECT e.author_id FROM hub.event e JOIN hub.task t ON t.id = e.task_id AND t.wg_id = e.scope_id"
+        " WHERE e.task_id = %s AND e.kind = 'task.meta' ORDER BY e.ts, e.scope_seq LIMIT 1",
         (task_id,),
     ).fetchone()
     return row is not None and row[0] == agent

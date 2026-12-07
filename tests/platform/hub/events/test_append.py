@@ -11,11 +11,16 @@ from typing import Any
 
 import pytest
 
+from agent_hub.billing.outbox import PROMPT_OF_PERSON
 from agent_hub.crypto import event as event_format
 from agent_hub.crypto import signed
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time
+from agent_hub.device.tasks import _TASK_COLUMNS as DEVICE_TASK_COLUMNS
 from agent_hub.errors import HubError
 from agent_hub.events.store import SESSION_KINDS, TASK_KINDS, append_events
+from agent_hub.modes.choice import _created_by
+from agent_hub.sessions.prompts import task_prompts
+from agent_hub.sessions.rows import TASK_COLUMNS
 from agent_hub.stream.publish import Audience, MemoryPublisher
 from tests.platform.hub.events.support import Scene
 from tests.platform.hub.orgs.support import new_id
@@ -233,6 +238,38 @@ def test_a_task_bound_event_names_a_task_of_its_workgroup(scene: Scene, kind: st
     assert scene.rows("SELECT count(*) FROM hub.event WHERE kind = %s", kind) == [(0,)]
     own = scene.wg_event(scene.writer, kind, task=scene.new_task())
     assert scene.post(scene.writer, own).status_code == 200
+
+
+def test_task_reads_take_only_events_of_the_task_workgroup(scene: Scene) -> None:
+    """The reads of a task's `prompt`, `task.meta` and `task.agent_name` events take only the events stored in the
+    task's workgroup, so a row stored before check 7 in another workgroup's scope counts for no task."""
+    task = scene.new_task()
+    events = [scene.wg_event(scene.writer, kind, task=task) for kind in ("prompt", "task.meta", "task.agent_name")]
+    assert scene.post(scene.writer, *events).status_code == 200
+    writer = uuid.UUID(scene.writer.id)
+
+    def reads() -> tuple[object, ...]:
+        hub_row = scene.rows(f"SELECT {TASK_COLUMNS} FROM hub.task t WHERE t.id = %s", task)[0]
+        device_row = scene.rows(f"SELECT {DEVICE_TASK_COLUMNS} FROM hub.task t WHERE t.id = %s", task)[0]
+        with scene.world.hub.pool.connection() as connection:
+            prompts = [prompt.event_id for prompt in task_prompts(connection, [task])[task]]
+            created = _created_by(connection, uuid.UUID(task), writer)
+        return (
+            prompts,
+            str(hub_row[11]) if hub_row[11] else None,
+            str(hub_row[15]) if hub_row[15] else None,
+            str(device_row[11]) if device_row[11] else None,
+            str(device_row[13]) if device_row[13] else None,
+            scene.rows(PROMPT_OF_PERSON, task, scene.writer.id, scene.writer.id),
+            created,
+        )
+
+    prompt, meta, name = (event["header"]["id"] for event in events)
+    assert reads() == ([prompt], meta, name, meta, name, [(1,)], True)
+    # the same rows as a stored event of another workgroup's scope that names this task
+    with scene.world.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.task SET wg_id = %s WHERE id = %s", (scene.draft.default_wg, task))
+    assert reads() == ([], None, None, None, None, [], False)
 
 
 def test_e4_signature(scene: Scene) -> None:

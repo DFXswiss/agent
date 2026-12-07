@@ -115,6 +115,7 @@ def task_prompts(connection: Connection, task_ids: Sequence[UUID | str]) -> dict
     found: dict[str, list[Prompt]] = {str(task): [] for task in task_ids}
     for row in connection.execute(
         "SELECT e.task_id, e.id, e.scope_id, e.scope_seq, e.received_at, e.author_id FROM hub.event e"
+        " JOIN hub.task t ON t.id = e.task_id AND t.wg_id = e.scope_id"
         " WHERE e.task_id = ANY(%s) AND e.kind = 'prompt' AND NOT EXISTS (SELECT 1 FROM hub.prompt_withdrawal w"
         " WHERE w.event_id = e.id AND w.withdrawn_at IS NOT NULL) ORDER BY e.task_id, e.scope_seq",
         ([UUID(str(task)) for task in task_ids],),
