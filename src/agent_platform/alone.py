@@ -85,7 +85,6 @@ NEXT_CONFIRMED = (
     "Give the new agent the return code; it runs `agent-platform pair --wait --return-code <code>`. "
     "This agent stays connected next to it (`agent-platform agents revoke --id <agent_id>` ends one)."
 )
-"""The reason `agents confirm` journals: the confirmation with link and agent code is the replacement on purpose."""
 
 
 def new_identity() -> Identity:

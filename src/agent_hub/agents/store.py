@@ -361,7 +361,7 @@ def next_gen(connection: Connection, user: UUID) -> int:
 
 def has_passkey(connection: Connection, user: UUID) -> bool:
     """Whether the user has an active passkey: an account of a person. An account without one is an account of an
-    agent alone (rule E-27, KOR-62), whose agent may replace its main orchestrator itself."""
+    agent alone (rule E-27, KOR-62), whose agent may confirm a further orchestrator itself (ADR-432)."""
     row = connection.execute(
         "SELECT 1 FROM hub.passkey WHERE user_id = %s AND removed_at IS NULL LIMIT 1", (user,)
     ).fetchone()
