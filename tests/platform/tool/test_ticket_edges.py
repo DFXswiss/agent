@@ -361,6 +361,16 @@ def test_an_import_update_writes_the_values_before_the_status(monkeypatch: pytes
     )
     taskimport._update(known, item, {})  # type: ignore[arg-type]
     assert order == ["task.fields", f"PUT /v1/tasks/{T1}/fields"]
+    # the values refused: the status stays as it was (the task is not closed without its values)
+    order.clear()
+
+    def refused(*_args: Any) -> None:
+        raise _refusal(503)
+
+    monkeypatch.setattr(customfields, "write", refused)
+    with pytest.raises(PlatformError):
+        taskimport._update(known, item, {})  # type: ignore[arg-type]
+    assert order == []
 
 
 def test_a_capture_whose_values_fail_names_its_task(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -384,6 +394,24 @@ def test_a_capture_whose_values_fail_names_its_task(monkeypatch: pytest.MonkeyPa
     with pytest.raises(PlatformError) as error:
         tickets.task_capture(Hub(lambda *_args: {}), WG, tickets.Ticket(title="New", topic=TOPIC))  # type: ignore[arg-type]
     assert (error.value.fields["status"], error.value.fields["task_id"]) == (503, captured[0])
+    # the values written, the not-unique scan of the answer fails (a workgroup the hub refuses to list): the capture
+    # still succeeds, with the hint null
+    writes: list[Any] = []
+    monkeypatch.setattr(customfields, "write", lambda *args: writes.append(args))
+    monkeypatch.setattr(tickets, "topics", lambda *_args: {})
+    field = {"id": F1, "name": "ID", "type": "text", "unique": True}
+    held = customfields.Stored({F1: "K-1"}, [])
+    monkeypatch.setattr(customfields, "task_values", lambda *args, **_k: dict.fromkeys(args[3], held))
+    monkeypatch.setattr(customfields, "definitions", lambda *_args: {TOPIC: [field]})
+    monkeypatch.setattr(customfields, "_readable", lambda *_args: [WG])
+
+    def unreachable(*_args: Any) -> Any:
+        raise _refusal(429)
+
+    monkeypatch.setattr(customfields, "_topic_wg", unreachable)
+    made = tickets.task_capture(Hub(lambda *_args: {}), WG, tickets.Ticket(title="New", topic=TOPIC))  # type: ignore[arg-type]
+    assert (made["task_id"], len(writes)) == (captured[-1], 1)
+    assert [(row["name"], row["not_unique"]) for row in made["fields"]] == [("ID", None)]
 
 
 def test_an_unverified_newest_set_refuses_the_writes(monkeypatch: pytest.MonkeyPatch) -> None:
