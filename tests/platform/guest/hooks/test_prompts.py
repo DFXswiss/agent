@@ -19,7 +19,6 @@ from agent_guest import sessions as guest_sessions
 from agent_guest import tmux
 from agent_guest.apisock import ApiClient, ApiSockError
 from agent_guest.control import ControlContext
-from agent_guest.control_routes import prompts as control_prompts
 from agent_guest.driver import ClaudeCodeDriver
 from agent_guest.policy import BLOCK_REASON
 from agent_guest.prompts import PromptRegistry, normalise, prompt_sha256
@@ -166,7 +165,10 @@ def test_typed_text_is_keyed_only_when_a_write_client_sent_its_keys(
     assert prompts.decide(session_id(), "registered", keyed=keyed(True)) == (True, SPEAKER)  # type: ignore[arg-type]
     accepted = [body for body in bodies(context, "session.state") if body["state"] == "prompt_accepted"]
     assert [body.get("keyed") for body in accepted] == [True, None, None]
-    assert asked == ["asked", "asked"]  # only typed text asks
+    assert asked == ["asked"] * 3  # asked before the lock; a registered prompt never carries the mark
+    assert prompts.decide(session_id(), "x", delivering=True, keyed=keyed(True)) == (False, None)  # type: ignore[arg-type]
+    assert prompts.decide(session_id(), None, keyed=keyed(True)) == (False, None)  # type: ignore[arg-type]
+    assert asked == ["asked"] * 3  # text that cannot be typed text does not ask
 
 
 def test_typed_text_that_becomes_late_is_refused(prompts: PromptRegistry, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -341,13 +343,13 @@ def test_check_op_marks_typed_text_keyed_when_the_pane_had_a_writers_keys(
     write client of the pane sent keys just now (`attach.keyed`) and marks the typed acceptance `keyed`; without a
     manager it asks nothing and marks nothing."""
     asked: list[list[str]] = []
+    key_at = int(context.journal.clock.now()) - 2  # the writer's last key, by the journal's (Unix) clock
 
     def run(argv: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
         asked.append(argv)
-        return subprocess.CompletedProcess(argv, 0, "0 1765000000\n", "")
+        return subprocess.CompletedProcess(argv, 0, f"0 {key_at}\n", "")
 
     manager = SimpleNamespace(tmux=tmux.Tmux("/sock", run, scope=False))
-    monkeypatch.setattr(control_prompts, "WALL", lambda: 1_765_000_002.0)
     monkeypatch.setattr(guest_sessions, "existing", lambda found: manager if found is context else None)
     assert api_client.call("prompt.check", {"session_id": session.id, "prompt": "typed"})["accepted"] is True
     assert asked[0][3:6] == ["list-clients", "-t", f"=s-{session.id}"]

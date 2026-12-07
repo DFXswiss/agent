@@ -24,8 +24,6 @@
 from __future__ import annotations
 
 import math
-import time
-from collections.abc import Callable
 from typing import Any
 
 from agent_guest import attach, delivery, sessions
@@ -33,9 +31,6 @@ from agent_guest.control import ControlContext
 from agent_guest.prompts import PromptRegistry
 from agent_guest.routing import HttpError, Request, Response, Route, json_response
 from agent_guest.state import StateError
-
-WALL: Callable[[], float] = time.time
-"""Unix time, the clock of tmux's `client_activity` (`attach.keyed`)."""
 
 
 def register(context: ControlContext, request: Request) -> Response:
@@ -75,7 +70,8 @@ def check(context: ControlContext, args: dict[str, Any]) -> dict[str, Any]:
 
     def keyed() -> bool:  # asked only for typed text: did a person's write terminal send its keys (ADR-680)?
         manager = sessions.existing(context)  # without one this process runs no pane
-        return manager is not None and attach.keyed(manager.tmux, session_id, WALL())
+        # the journal's clock is Unix time, the clock of tmux's `client_activity`
+        return manager is not None and attach.keyed(manager.tmux, session_id, context.journal.clock.now())
 
     accepted, speaker = registry.decide(session_id, prompt, answer_by=answer_by(args), delivering=writing, keyed=keyed)
     return {"accepted": accepted, "speaker": speaker}

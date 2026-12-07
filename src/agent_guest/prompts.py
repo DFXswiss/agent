@@ -120,6 +120,9 @@ class PromptRegistry:
         now = self.journal.clock.now()
         at = iso_ms(now)
         typed = False
+        # asked before the journal's lock is taken and before the last `answer_by` check: tmux may be slow, and the
+        # acceptance must still be written in time or refused (HOT-51 stage 2); only text that may be typed asks
+        seen = keyed is not None and prompt is not None and not delivering and keyed()
         with self.journal.transaction() as db:
             session = self._active(session_id)
             row: tuple[str, str | None] | None = None
@@ -157,7 +160,7 @@ class PromptRegistry:
             )
             self.journal.insert(db, "session.hook", {"event": "UserPromptSubmit", "decision": "allow"}, session_id)
             accepted: dict[str, object] = {"state": "prompt_accepted", "prompt_id": row[0], "at": at}
-            if typed and keyed is not None and keyed():
+            if typed and seen:
                 accepted["keyed"] = True  # a person's write terminal sent the keys of it (KONZEPT E-58, ADR-680)
             self.journal.insert(db, "session.state", accepted, session_id)
             self.state.save_session(replace(session, state="working"), db)

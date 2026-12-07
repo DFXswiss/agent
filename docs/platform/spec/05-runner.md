@@ -2229,8 +2229,8 @@ counts as ended when the current run began; a row goes a day after its end once 
 (its session ended or is gone, or the window began after it ended). A typed turn is a `prompt_accepted` the journal
 reports as `typed_prompt` (no delivery and no platform prompt of this session). Its window runs from ten minutes
 before the session's previous acceptance of a person's prompt or typed text (`session.accepted_at`: the earlier of the
-guest's `at` of that record and the device's time; an acceptance of a prompt the platform wrote, a typed turn with
-more than one writer in its window and a foreign one do not move it)
+guest's `at` of that record and the device's time; an acceptance of a prompt the platform wrote, a typed turn that
+names nobody while its window had writers and a foreign one do not move it)
 until now. It acts for a person when the guest marked the acceptance `keyed` (§5.4), exactly one person held a `write`
 connection on the pane in that window, that
 person's connection had attached by the guest's `at` of the acceptance (10 s for the clocks; a later one counts in the
