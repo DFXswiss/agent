@@ -33,6 +33,7 @@ import { TaskFields } from '../../screens/task/TaskFields';
 import { useDirectory, useOrgView, useOwner, useTitle } from '../../screens/tasks/hooks';
 import { useReason } from '../../settings/sections/github/reason';
 import { useAppEnv } from '../../shell/context';
+import '../../../core/i18n/lazy/tasks';
 
 /** Refusals that mean the user may not read the charges: the total is left out, not reported as a failure. */
 const HIDDEN = new Set(['forbidden', 'not_found']);

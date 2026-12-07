@@ -114,6 +114,7 @@ import { ScanStatus } from './TaskTable';
 import { type Person, selectLogs, topicLabel, useTopicsOf, usePeopleOf } from './tickets';
 import { type TicketFilterValues } from './TicketFilters';
 import '../../../core/i18n/lazy/ticketing';
+import '../../../core/i18n/lazy/tasks';
 
 /** Rows rendered at a time; "Show more" renders the next ones (no loaded row is ever cut off). */
 export const TABLE_ROWS = 200;

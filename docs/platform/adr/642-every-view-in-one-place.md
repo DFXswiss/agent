@@ -13,7 +13,7 @@ Funktion verändern, nur die Darstellung verändern, auch nicht das Design verä
 
 ## Context
 
-The main navigation listed thirteen entries side by side, and the page `/settings` held sixteen sections of four
+The main navigation listed thirteen entries side by side, and the page `/settings` held fifteen sections of five
 different kinds: the account itself, its preferences, connections to other services, the AI subscriptions with the
 model access, and the credit of the organization. Several things were shown in more than one place: the overview of the
 subscriptions on the page "My subscriptions", as a card on Home and again as a card in the settings section "Model

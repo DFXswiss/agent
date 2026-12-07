@@ -2186,7 +2186,11 @@ jobs (`core/org/device-names.ts`, `core/org/orgname.ts`) only when it starts the
 HOT-47), which brings it to 220.3 KiB (measured on 0a5f69c4). Later packages took it to 228.3 KiB (measured with
 `npm run build:check` on 0287a3a); the landing page (§2.4a, E-42) loads as a chunk of its own and adds about 0.1 KiB
 (its route entry), and the areas `requests`, `queue`, `modes`, `vm-memory`, `lists`, `logs`, `account`, `chat-list`
-and `children`, which only lazily loaded screens use, are lazily added as well, which brings it to 224.3 KiB.
+and `children`, which only lazily loaded screens use, are lazily added as well, which brings it to 224.3 KiB. The
+navigation tree of ADR-642 (categories, their sub-navigation and the new pages' entries and routes) took it to 225.6
+KiB (measured with `npm run build:check` on fd57121, develop at 224.0 KiB); the area `tasks`, which only lazily loaded
+screens use (the task overview and list, the task page, the task lines of the start page), is lazily added as well,
+which brings it to 223.9 KiB.
 ### 12.3 Accessibility
 
 Semantic HTML, labels for all inputs, focus visible, keyboard operable dialogs with focus trap, `aria-live` for
