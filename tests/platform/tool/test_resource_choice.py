@@ -311,7 +311,20 @@ def test_task_create_with_placement_and_show(tool: Tool, hub: HubFake, account: 
     assert hub.tasks[only_device["task_id"]]["task"]["placement"] == {"device_id": device, "vm_id": None}
     plain = tool.run("task", "create", "--wg", wg, "--text", "Hi")[1]
     assert plain["placement"] is None
+
+    def sent() -> Any:
+        """The body of the newest `POST /v1/tasks`."""
+        return json.loads([r for r in hub.requests if (r.method, r.path) == ("POST", "/v1/tasks")][-1].raw)
+
+    assert "placement" not in sent()
+    # --auto names "automatic" (the composer's "Automatic", KONZEPT E-58): the workgroup default does not apply
+    automatic = tool.run("task", "create", "--wg", wg, "--text", "Hi", "--auto")[1]
+    assert automatic["placement"] == "automatic"
+    assert sent()["placement"] == "automatic"
+    assert hub.tasks[automatic["task_id"]]["task"]["placement"] is None
     for argv in (
+        ("task", "create", "--wg", wg, "--text", "Hi", "--auto", "--device", device),
+        ("task", "create", "--wg", wg, "--text", "Hi", "--auto", "--vm", "vm-0000000b"),
         ("task", "create", "--wg", wg, "--text", "Hi", "--vm", "vm-0000000b"),
         ("task", "create", "--wg", wg, "--text", "Hi", "--device", "x"),
         ("task", "create", "--wg", wg, "--text", "Hi", "--device", device, "--vm", "bad"),

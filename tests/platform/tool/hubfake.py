@@ -1020,7 +1020,8 @@ class HubFake:
         row |= {"number": 1 + sum(1 for t in self.tasks.values() if t["task"]["org_id"] == org), "name_event_id": None}
         row |= {"state_reason": None, "created_at": now_ms_text(), "last_activity_at": now_ms_text(), "closed_at": None}
         placement = body.get("placement")
-        row["placement"] = None if placement is None else {"vm_id": None, **placement}
+        # "automatic" stores no choice, as the hub does (`placement.service.for_new_task`, KONZEPT E-58)
+        row["placement"] = None if placement in (None, "automatic") else {"vm_id": None, **placement}
         row["analysis"] = body.get("analysis")  # ADR-097 section 1: null for every other task
         created = {"task": row, "session": {"session_id": uuid7()}, "events": []}
         self.tasks[task] = {"task": row, "sessions": [], "transitions": [], "created": created}
