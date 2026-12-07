@@ -12,7 +12,8 @@ device state carries `subscriptions.api >= 1` (an older hub would refuse the ite
 - **when**: every `POLL_S` per record; after `429` not before `max(Retry-After, 300 s)`; a record whose token the usage
   endpoint refused is not polled again for `UNAVAILABLE_S` unless its version changed (a new login); a record whose
   version changed since its last measurement (a new login by hand or by the platform, a renewal, a re-seal) is measured
-  at the next tick, so a need reported for the former version is withdrawn at once and not after `POLL_S`;
+  at the next tick, so a need reported for the former version is withdrawn at once and not after `POLL_S`; the wait
+  after a `429` holds for a new version as well (the next measurement after it ends);
 - **how**: as for the primary record (`Authorization: Bearer`, `anthropic-beta: oauth-2025-04-20`, 8 s, no redirects),
   the token decrypted for this request only and never logged; a record without a token (not logged in) or that does
   not open is skipped and logged by ID;
@@ -117,6 +118,8 @@ class FurtherPoller:
     """Record ID -> (version, the need last reported for it without a token)."""
     polled: dict[str, int] = field(default_factory=dict)
     """Record ID -> the version of its last measurement (a newer version is measured at once)."""
+    limited: dict[str, float] = field(default_factory=dict)
+    """Record ID -> the end of the wait after its last `429` (a newer version waits for it as well)."""
     login: Any = unattended.login
     """The platform's own login (`login.unattended.login`; tests replace it)."""
 
@@ -189,6 +192,7 @@ class FurtherPoller:
             self.failed,
             self.sent,
             self.polled,
+            self.limited,
         )
         for per_record in kept:
             for record_id in [name for name in per_record if name not in seen]:
@@ -286,7 +290,8 @@ class FurtherPoller:
 
     async def due(self, item: subscriptions.Subscription, now: float) -> None:
         state = self.records.setdefault(item.id, OwnerState())
-        if self.polled.get(item.id, item.version) == item.version:  # else a new version: measured at once
+        changed = self.polled.get(item.id, item.version) != item.version
+        if not (changed and now >= self.limited.get(item.id, float("-inf"))):  # a new version: measured at once
             if state.unavailable_version is not None:
                 if state.unavailable_version == item.version and now < state.unavailable_until:
                     return
@@ -353,6 +358,7 @@ class FurtherPoller:
             return
         if status == 429:
             state.next_at = now + max(retry_after(response.headers.get("retry-after"), now), RATE_LIMIT_MIN_S)
+            self.limited[item.id] = state.next_at
             self.line(f"rate_limited id={item.id}")
             return
         if status != 200:

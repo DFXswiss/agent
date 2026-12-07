@@ -327,6 +327,31 @@ def test_a_new_version_that_still_needs_a_login_keeps_its_need(store_dsn: str) -
     run(store_dsn, body)
 
 
+def test_a_new_version_waits_for_the_end_of_a_rate_limit(store_dsn: str) -> None:
+    async def body(env: Env, hub: SubscriptionHub, double: UsageDouble) -> None:
+        fine = login_token(NOW + 86_400)
+        record = hub.add(fine, owner=ALICE)
+        polls = poller(env, double, Logins())
+        await polls.tick(DESIRED, NOW)
+        assert usage_reads(double) == 1
+        double.queue(USAGE_PATH, 429, {}, {"retry-after": "600"})
+        await polls.tick(DESIRED, NOW + 900)  # rate limited: not again before NOW + 1500
+        assert (usage_reads(double), polls.limited[record]) == (2, NOW + 1500)
+        # a new version within the wait (a re-seal: the same token) is not measured before it ends
+        hub.add(fine, owner=ALICE, version=2, record_id=record)
+        polls.listed.clear()
+        await polls.tick(DESIRED, NOW + 930)
+        assert usage_reads(double) == 2
+        await polls.tick(DESIRED, NOW + 1500)
+        assert usage_reads(double) == 3
+        assert polls.polled[record] == 2
+        # forgotten with the record
+        await polls.tick({**DESIRED, "quota_poll_owners": []}, NOW + 1530)
+        assert polls.limited == {}
+
+    run(store_dsn, body)
+
+
 def test_a_broken_or_cancelled_login_counts_as_failed_and_stops_with_the_daemon(store_dsn: str) -> None:
     async def body(env: Env, hub: SubscriptionHub, double: UsageDouble) -> None:
         record = hub.add(login_token(NOW - 1, mailbox=MAILBOX), owner=ALICE)

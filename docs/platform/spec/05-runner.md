@@ -2182,8 +2182,8 @@ platform budget counts the pending cost (§10.2), every pending item besides the
   `subscriptions.api`, the polling device lists the owner's `claude_subscription` records (`GET
   /v1/device/subscriptions`, at most every 900 s) and polls every non-primary one that holds a token with the rules
   above (900 s, `429`, 24 h after `401`/`403` unless a new login; a record whose version changed since its last
-  measurement - a new login, a renewal, a re-seal - is measured at the next tick, §10.6a); items `quota {owner_id, subscription_id, windows |
-  unavailable, fetched_at}` without `limited` (these subscriptions serve no session of the owner). A record under an
+  measurement - a new login, a renewal, a re-seal - is measured at the next tick, §10.6a, but never before the wait
+  after a `429` ended); items `quota {owner_id, subscription_id, windows | unavailable, fetched_at}` without `limited` (these subscriptions serve no session of the owner). A record under an
   older `CK` epoch than the newest one the device holds is first re-sealed under it (`PUT
   /v1/device/subscriptions/{id}` without a request), so a rotation by a client that does not know further
   subscriptions leaves none unreadable. A record without a token (not logged in) is skipped.
@@ -2226,7 +2226,8 @@ from the usage endpoint's answer (`quota/need.py`):
 Towards a hub with `subscriptions.api >= 4` every `quota` item of such a record carries `need {cause, blocker}`; a
 record without token that must log in again is reported `unavailable` with its need whenever the need changes, and a
 record whose own login just ended is measured again at once. A further subscription whose record version changed (a
-login stored by hand, by the platform or by a renewal) is measured at the next tick, not after 900 s, so a reading
+login stored by hand, by the platform or by a renewal) is measured at the next tick, not after 900 s (only the wait
+after a `429` holds it back, §10.6), so a reading
 without a need withdraws the reported need within seconds. The hub keeps the need until a reading without one,
 names it in `GET /v1/me/subscriptions` and notifies the owner of a new blocker (`subscription.attention`). The device
 keeps since when each record could not be measured: `agent_runner_subscription_unmeasurable_seconds{subscription,
