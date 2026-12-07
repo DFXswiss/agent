@@ -240,9 +240,13 @@ lose model access.
 2. The operator's subscriptions, the operator's GitHub token, the OpenRouter key and the management key exist as
    central records (ADR-538 §5); the operator's renewal and copy tool that wrote token files to the devices is stopped
    and removed on the operator's computer, so nothing writes them again.
-3. The device's checkout is at a release that contains P6 (it refuses the credential settings and its first start
-   deletes the credential rows of the store).
-4. The hub and the central executors run the release of P6 with the recipient rule of ADR-538 §5 ("Nothing
+3. A release that contains P6 is published (it refuses the credential settings and its first start deletes the
+   credential rows of the store). Do not update the device's checkout to it yet: step 2 does that after the settings
+   are removed, so the daemon never starts with that release and the old settings.
+4. Every VM of every runner device of the platform - not only of this device - runs a guest of P3 or later
+   (`agent-platform platform fleet` lists the guest stand of every VM). Only then are the rules of the next point put
+   in force, because they end the old path of older guests on every runner device at once (ADR-538 §5).
+   The hub and the central executors run the release of P6 with the recipient rule of ADR-538 §5 ("Nothing
    credential-related stays addressed to a runner device's key"): no `cred` wrap and no platform-key wrap is addressed
    to a platform device without a central certificate; the hub has deleted the sealed `CK` rows of every epoch of the
    platform key of ADR-470 whose `CK` the central family holds, and refuses that device's credential reads and change
@@ -269,7 +273,9 @@ lose model access.
    (a Mac controller only). Write down the paths the file settings name (`OPENROUTER_KEY_FILE`,
    `OPENROUTER_MANAGEMENT_KEY_FILE`, `OPERATOR_SUBSCRIPTION_DIR`, `OPERATOR_GITHUB_TOKEN_FILE`, `MAC_MDM_COMMAND` with
    the MDM credential its connector reads): `doctor` cannot see these files once their settings are gone.
-2. Install the service again with the kept settings only (§3 step 3; the plist is rewritten, the daemon restarts;
+2. As the runner account, update the checkout to the release of precondition 3 and install it again in `<venv>`
+   (`pip install -e ".[platform]"`, §1), and right after it, without a restart of the daemon in between, install the
+   service again with the kept settings only (§3 step 3; the plist is rewritten, the daemon restarts;
    running sessions are suspended with `device_restart` and resume on the central relay with their next prompt; their
    guests have a boot key by precondition 5).
 3. Delete the files at the paths of step 1, as the runner account: the directory of the operator's subscription token

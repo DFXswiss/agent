@@ -1,7 +1,7 @@
 # ADR-538: A runner device is only hardware – every credential function runs centrally
 
 Status: Accepted (2026-12-03; rule E-59 of the owner). Supersedes in part ADR-007, ADR-010, ADR-011, ADR-015, ADR-072 §8,
-ADR-051, ADR-052, ADR-053, ADR-065, ADR-079 (c), ADR-074, ADR-075, ADR-078 §7, ADR-081 §7, ADR-090 §2 and §4, ADR-092, ADR-099,
+ADR-051, ADR-052, ADR-053, ADR-065, ADR-070, ADR-077, ADR-079 (c), ADR-074, ADR-075, ADR-078 (§7 and the holder of identity records), ADR-081 §7, ADR-090 §2 and §4, ADR-092, ADR-099,
 ADR-098 (`subscription_login`), ADR-100, ADR-106, ADR-110 §1, ADR-320 §4, ADR-325 §6a, ADR-344, ADR-387, ADR-370, ADR-418, ADR-478, ADR-650 §2, ADR-681, ADR-691, ADR-465 (the `login` part of the platform profile), ADR-470 §2 and §3 (who holds the platform key) and ADR-471 (who
 receives the organization keys); section 10 lists each part.
 
@@ -53,7 +53,9 @@ request, `adr/README.md`.)
   - reads the tool state of a claimed hosted orchestrator from its guest in plaintext - with the agent's key pair,
     which opens what its user can read (KM-40) - seals it under the owner's `CK` in `runner.orchestrator_state` and
     opens it again for the move to another VM (`orchestrator/moves.py`, migration `0049_orchestrator_state`; ADR-320
-    §4).
+    §4);
+  - opens the owner's `github` and `personal_rules` records at every session start, for the login line of the session
+    context and the personal harness rules (`sessions/harness.py`, `rules/session_request.py`).
 - The hub application is blind by design ([ADR-003](003-zero-knowledge-hub.md), [§5](../KONZEPT.md#k-5)): it must not
   take these functions over in its own process.
 
@@ -89,6 +91,11 @@ sentence names devices of an organization itself, that sentence holds.
   device is never named in a central certificate, and a central executor runs no session VM (only the login VMs of section 2) and reports no VM capacity, so no
   session is placed on it. More than one central executor may run; the existing election of the measuring device picks one per owner for the
   periodic work, and any of them answers a request.
+- **"Sealed to the central executor".** Before P5 this means sealed to the device key of every certified central
+  executor (one recipient entry each, as the wraps of 04-crypto.md §6.3), so a replaced executor loses nothing; from
+  P5 it means sealed to the central platform key (section 5), and P5 re-seals everything stored before under the
+  device keys (the orchestrator state of section 2, the operator's secrets). Never the platform key of ADR-470, which
+  every runner device holds until P6.
 - **The hub stays blind.** The central executor shares no key, account or process with the hub application; the hub
   stores what it stores today (ciphertext, wraps, signatures, metadata) and routes work to the central executor by
   rights and metadata only.
@@ -101,12 +108,13 @@ sentence names devices of an organization itself, that sentence holds.
 | Renewal of further subscriptions, quota of every subscription, the operator pool's quota, the platform key's spend | The central executor's periodic tasks; the election of ADR-090 §4 runs among central executors only. |
 | Operator subscription token files | Further subscriptions of the operator with `use: pool` ([ADR-090](090-every-subscription-logged-in-centrally.md) §3), logged in centrally; no token file exists any more. |
 | Operator GitHub token file | A GitHub identity record of the operator (company record of the operator organization, [ADR-078](078-github-identities.md)). |
-| `OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE` | Platform secret records sealed to the platform key (the step (c) of ADR-470 §6), authored by the operator. The DFX key issuer runs in the central executor. |
+| `OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE` | Platform secret records authored by the operator and sealed to the central executor (section 1) - not to the platform key of ADR-470 (the step (c) of ADR-470 §6), which every runner device holds until P6 and which would widen their readers. The DFX key issuer runs in the central executor. |
 | Platform key, `CK` of every person, sealing `CK` for the platform key | Only central executors receive wraps of the central platform key (section 5, P5); new secrets are sealed for it; the platform key of ADR-470 leaves the runner devices with the strip (P6). |
 | Model credential in plaintext to the gateway in the VM | The central model relay (section 3). |
 | The CI controller's GitHub App "agent CI" (private key in `<base>/app.pem` of `agent-ci`, installation tokens, the GitHub calls of spec 16 §18) | The central executor holds the App key and makes the GitHub calls; the pool device's controller receives the open jobs, their definitions and the head archives as data and reports the results back to it, which sets the statuses and opens the release pull requests (P4). |
 | The operator's MDM connector of the dedicated Macs (`MAC_MDM_COMMAND`, [ADR-325](325-dedicated-mac.md) §6a), which calls the MDM's API with the operator's credential | The central executor makes every MDM call of the connector - `devices`, `device`, `clear-activation-lock`, `erase`, `install` (the bootstrap package `agent-mac-bootstrap`) and `command` (the state of a command) - and runs the MDM follow-up of `MdmEraser`, also after a DFU restore (re-enrollment, package, Setup Assistant pane; [17-dedicated-mac.md](../spec/17-dedicated-mac.md)); the Mac controller asks it for the erase and the follow-up of its box by serial, reads the state from it and keeps the DFU restore, which needs no credential (P4). |
 | The hosted orchestrator's tool state across a VM switch ([ADR-320](320-hosted-orchestrator.md) §4): read from the guest in plaintext, sealed and opened under the owner's `CK` in `runner.orchestrator_state` | The guest seals its state to the central executor's key and the runner stores only that ciphertext, in a table of its own that P4 adds (never in `runner.orchestrator_state`, which holds only rows sealed under `CK`); for the move the central executor opens it and seals it to the boot key of the new VM's guest (section 3), so the runner never sees the agent's key pair (P4). A guest without a boot key cannot seal: from P4 the runner seals the plaintext state such a guest gives to the central executor's public key, into the same new table, and writes no new row under `CK` (it sees that plaintext as today until the VM moves to a golden of P3 or later, section 4). With P4 the runner re-seals every row left in `runner.orchestrator_state` at each of its starts: it still holds `CK` until P6, opens the row, seals it to the central executor's key into the new table and deletes the row. The strip requires that `runner.orchestrator_state` is empty (section 6), so it deletes no state an orchestrator still needs, and `hardware_only` counts only that table. |
+| The GitHub login in the session context ("GitHub of the task owner: connected as …"): every session start opens the owner's cached `github` record under `CK` on the runner to read the login (`sessions/harness.py` `github_login`) | The central executor reads the login from the owner's `github` record and hands it with the session's harness data sealed to the guest's boot key, like the personal rules (P4); a guest without a boot key gets the line from the runner as today until its VM moves (section 4). After the strip no runner opens the record. |
 | The owner's personal harness rules: every session start opens the `personal_rules` record under the owner's `CK` on the runner (`rules/session_request.py` through the credential cache; [ADR-344](344-personal-harness-rules.md), level 4 of [ADR-478](478-harness-rules-on-four-levels.md)), and `rules.set` of the level `personal` writes it there | The central executor opens the record and hands the rules to the session sealed to the guest's boot key of section 3 (the runner carries them and cannot read them), and runs `rules.set` of the level `personal` as the device author that holds `CK` (P4, before the strip removes `CK` and the credential cache). The organization and workgroup levels (under `OK` and `WK`) stay with the runner's scope keys until P7 and then follow section 4a. |
 | `github.*`, `mail.find`, `dfx.debug`, `github.connect`, `github.pull_status`, the revocation at GitHub, the branch keeper's reads, the pull requests' outcome reads (HOT-53) | Executed by the central executor (section 4); for the outcome reads the runner hands the sealed pull-request link of the task to the central executor, which reads the state and reports `POST /v1/device/pr-outcomes` itself (P4). |
 | The full login's browser in a login VM on the runner device (`LOGIN_SANDBOX=vm`, ADR-100 §3) | The login VMs move with the login: the central executor keeps `LOGIN_SANDBOX=vm` and starts each login's VM on its own host - one VM per login, holding no key of the central executor, isolated from its home, store and keys as today from the runner's - so the browser a person drives through the screen of ADR-106 never runs as a process on the host that holds the keys; `vnc.open {kind: "login"}` is routed to the central executor, which serves the VM's `x11vnc` through the tunnel as the runner does today. The scope `login` of the work VMs is removed from runner devices with P6. |
@@ -263,7 +271,9 @@ sentence names devices of an organization itself, that sentence holds.
     no device loses its certification.
 - **Nothing credential-related stays addressed to a runner device's key.** A stripped runner device stays a certified
   platform device with the same device key, so deleting its own store rows is not enough. With the release of P6
-  (rules in force before the first device is stripped):
+  (rules in force before the first device is stripped, and only once every VM of every runner device of the platform
+  runs a guest of P3 or later - the hub's figures of the guest stands show it -, because these rules end the old
+  path of section 4 on every runner device at once, not only on the device stripped next):
   - **Recipients.** Among platform devices, only a device named in a valid central certificate is a recipient of the
     `cred` scope under W2 ([04-crypto.md](../spec/04-crypto.md) §6.3) and of any platform-key wrap (ADR-470 §2, the
     central family of this section). Wrappers apply this (the root signature of the central certificate checked by
@@ -368,13 +378,13 @@ path is removed only after every running session moved over by itself.
    section 6) new sessions and every renewal of a running session's provisioning get a relay grant
    (renewals happen anyway, 05-runner.md §10.2); a session keeps its old provisioning until then, so none loses model
    access. The guest's boot key and the pinned cryptography library of the guest agent (section 3, with the change of
-   KM-37 and its import-boundary test) come with this step. The operator's secrets are imported as records; the
-   pool serves from records only. The DFX key issuer and its management key move to the central executor (section 2,
+   KM-37 and its import-boundary test) come with this step. The operator's secrets are imported as records sealed to the
+   central executor (section 1, never to the platform key of ADR-470); the pool serves from records only. The DFX key issuer and its management key move to the central executor (section 2,
    [model-access.md](../runbooks/model-access.md)); the runner devices stop issuing keys when the desired state says
    so.
 5. **P4 operations**: `github.*`, `mail.find`, `dfx.debug`, `github.connect`, the MDM calls of the Mac controllers,
-   the GitHub calls of the CI controller, the pull requests' outcome reads, the personal harness rules of every
-   session start and of `rules.set`, and the hosted orchestrator's state across a VM switch (section 2: no new row
+   the GitHub calls of the CI controller, the pull requests' outcome reads, the personal harness rules and the GitHub
+   login line of every session start, `rules.set`, and the hosted orchestrator's state across a VM switch (section 2: no new row
    under `CK`, also for a guest without a boot key, and the re-sealing of the rows left in `runner.orchestrator_state`
    at each start of the runner) run centrally; from this step the workspace transfers of
    `github.checkout`, `github.bundle`, `github.merge_base` and `github.commit` (also with `merge: true`) are sealed
@@ -383,7 +393,8 @@ path is removed only after every running session moved over by itself.
 6. **P5 central platform key** (section 5): the release that knows the central family is on the central executors and
    in the operator CLI; the operator certifies its first epoch and wraps it for the central executors only; `CK` are
    sealed for it, the operator secrets re-sealed, and every new secret goes to it. No device is decertified.
-7. **P6 strip**: the recipient rule and the hub deletions of section 5 are in force first; then the runner code of
+7. **P6 strip**: every VM of every runner device of the platform runs a guest of P3 or later (raised minimum guest
+   stand, section 4); then the recipient rule and the hub deletions of section 5 are in force; then the runner code of
    section 6 is removed, the settings are refused, `hardware_only` fails on anything left, the clients rotate every
    person's `CK` once, the operator's secrets are re-issued at their providers (section 5), and every existing runner
    device of the platform is stripped with the runbook (devices of an organization: section 6, D-538-1)
@@ -410,7 +421,12 @@ path is removed only after every running session moved over by itself.
 - *Compromised device of an organization*: unchanged until D-538-1 (section 6): it holds what its organization's
   credentials and keys give it today, never the platform key (ADR-470).
 - *Compromised runner device* (of the platform): before, it could open every credential of the platform (ADR-470); after the strip it
-  holds none at rest and no key, and nothing credential-related is addressed to its device key any more (section 5).
+  holds no credential at rest, no platform key, no `CK` and no `cred` key - the organization and workgroup keys only
+  until P7 (section 4a) -, and nothing credential-related is addressed to its device key any more (section 5). It still
+  registers the operations of the sessions it runs, so it can have the central executor run `github.*`, `mail.find`
+  and `dfx.debug` with the acting users' credentials and read the results: a residual bounded by the rights of those
+  users and the releases of the workgroups of its own sessions, as for a compromised guest today, and ended by the
+  decertification of the device.
   Residual of the transition: a device that copied a person's `CK` or an organization's `cred` key before the strip
   can open the records sealed under it until that person's or organization's rotation is done (section 5), and an
   organization or workgroup epoch it copied before P7 keeps opening the content sealed under it before that rotation
@@ -496,6 +512,9 @@ path is removed only after every running session moved over by itself.
 - [ADR-051](051-login-reads-the-terminal-screen.md): `claude setup-token` runs in the central executor; the reading of
   the screen stays as decided.
 - [ADR-065](065-github-existing-token.md): the existing token is checked and stored by the central executor.
+- [ADR-077](077-github-every-repository.md): `github.connect` with its device flow runs in the central executor.
+- [ADR-070](070-personal-connections-follow-the-instruction.md): `OPERATOR_GITHUB_USERS` and the operator's token
+  are no runner settings; the operator's GitHub identity is a record the central executor uses (sections 2 and 6).
 - [ADR-079](079-no-approval-as-precondition.md) decision (c): the operator pool is served by the central executor
   from further subscriptions of the operator, not from `OPERATOR_SUBSCRIPTION_DIR` on a runner device.
 - [ADR-106](106-vnc-when-a-human-is-needed.md): the login VM with its screen runs on the central executor's host,
@@ -520,7 +539,8 @@ path is removed only after every running session moved over by itself.
 - [ADR-052](052-operator-subscriptions.md): the token files and their settings are replaced by further subscriptions
   of the operator with `use: pool`.
 - [ADR-053](053-operator-github-account.md), [ADR-078](078-github-identities.md) §7: the token file is replaced by a
-  GitHub identity record of the operator.
+  GitHub identity record of the operator. ADR-078 also in its holder of identity records and signing keys: for
+  sessions on platform devices that is the central executor (sections 2 and 4).
 - [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §7: the DFX key issuer and the management key
   are central.
 - [ADR-090](090-every-subscription-logged-in-centrally.md) §2 and §4,
