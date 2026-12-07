@@ -107,6 +107,16 @@ def test_a_file_in_place_of_the_directory_is_missing(tmp_path: Path) -> None:
     assert TOOL.problems(root) == (2, ["runner: directory m/runner is missing"])
 
 
+def test_a_file_in_place_of_a_parent_directory_is_missing(tmp_path: Path) -> None:
+    """`stat()` raises `NotADirectoryError` when a parent of the series directory is a file."""
+    root = _repo(tmp_path, {"hub": ["0001_a.sql"]})
+    shutil.rmtree(root / "m")
+    (root / "m").write_text("not a directory", encoding="utf-8")
+    with pytest.raises(NotADirectoryError):
+        (root / "m" / "hub").stat()
+    assert TOOL.problems(root) == (1, ["hub: directory m/hub is missing"])
+
+
 def test_a_directory_that_cannot_be_searched_is_unreadable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """`stat()` refused (missing rights on a parent): one line, never a traceback and never "missing"."""
     root = _repo(tmp_path, {"hub": ["0001_a.sql"], "runner": ["0001_r.sql"]})
