@@ -425,6 +425,10 @@ describe('reading', () => {
     await pinned.engine.start();
     expect(state(pinned).messages[0]).toMatchObject({ status: 'unverifiable', name: null, text: null });
     expect(state(pinned).messages[0]).not.toHaveProperty('agent');
+    // the action the hub names is the one it grants: the user deletes its agent's message as its author
+    await reader.engine.remove(hub.rows[0]!.id);
+    expect(hub.rows[0]!.deleted).toBe('author');
+    expect(state(reader).messages[0]).toMatchObject({ removed: true, actions: [] });
   });
 
   it('shows no content of a message that fails any check', async () => {
@@ -724,6 +728,23 @@ describe('read position, deletion and moderation', () => {
     await A.engine.setMuted(b.id, false);
     expect(await A.engine.mutes()).toEqual([]);
     expect(hub.calls).toContain(`DELETE /v1/community/mutes/${b.id}`);
+    // moderation is the person's (ADR-082): a moderator's agent is not muted, a mute named through an agent binds
+    // its user, and an unmute through the user frees both
+    const agentOf = async (user: User) => {
+      const bot = await hub.user();
+      hub.agents.set(bot.id, { user: user.id });
+      hub.members.set(bot.id, { last_read: 0, muted: null });
+      return bot;
+    };
+    expect(await failure(async () => A.engine.setMuted((await agentOf(a)).id, true))).toBe('forbidden');
+    expect(await failure(() => A.engine.setMuted('nobody', true))).toBe('not_found');
+    const bot = await agentOf(b);
+    await A.engine.setMuted(bot.id, true);
+    expect(await hub.request(b.id, 'GET', '/v1/community', undefined)).toMatchObject({ member: { muted: true } });
+    await A.engine.setMuted(b.id, true); // already muted through the agent: no second row
+    expect(await A.engine.mutes()).toEqual([{ user: bot.id, mutedAt: T0 }]);
+    await A.engine.setMuted(b.id, false);
+    expect(await A.engine.mutes()).toEqual([]);
     hub.answer.set('GET /v1/community/mutes', () => ({ mutes: [null, { user: 1 }, { user: 'x', muted_at: 5 }] }));
     expect(await A.engine.mutes()).toEqual([{ user: 'x', mutedAt: 0 }]);
     hub.answer.set('GET /v1/community/mutes', () => ({ mutes: [{ user: 'y', muted_at: 'bad' }] }));

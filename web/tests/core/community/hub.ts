@@ -163,6 +163,18 @@ export class CommunityHub {
     return isRecord(agent) && typeof agent.user === 'string' ? agent.user : author;
   }
 
+  /** The member rows of the person `user` acts for: the user's own and those of its agents (`store.PERSON_ROWS`). */
+  #person(user: string) {
+    const person = this.#owner(user);
+    return [...this.members].filter(([id]) => this.#owner(id) === person).map(([, member]) => member);
+  }
+
+  /** The person `user` acts for is muted, on any of its rows; a moderator never is (`store.is_muted`). */
+  #muted(user: string): boolean {
+    if (this.moderators.has(this.#owner(user))) return false;
+    return this.#person(user).some((member) => member.muted !== null);
+  }
+
   /** The reader's actions on a row as the hub names them (`agent_hub.community.store.actions`). */
   actions(user: string, row: Row): string[] {
     if (row.deleted !== null) return [];
@@ -189,7 +201,7 @@ export class CommunityHub {
         request: request === undefined ? null : { id: request.id, wrapped: request.wrapped },
         member: {
           joined: member !== undefined,
-          muted: member?.muted != null,
+          muted: member !== undefined && this.#muted(user),
           posted: figures.posted,
           last_read_seq: figures.last_read_seq,
         },
@@ -288,8 +300,8 @@ export class CommunityHub {
       };
     }
     if (method === 'POST' && path === '/v1/community/messages') {
-      const member = this.#member(user);
-      if (member.muted !== null) throw new HubError('community_muted', 403);
+      this.#member(user);
+      if (this.#muted(user)) throw new HubError('community_muted', 403);
       const epoch = this.#holder(user);
       const header = await C.verifyMessage(body.message, sigPub);
       if (header.author !== user) throw new HubError('forbidden', 403);
@@ -305,10 +317,14 @@ export class CommunityHub {
       const id = decodeURIComponent(path.slice('/v1/community/messages/'.length));
       const row = this.rows.find((r) => r.id === id);
       if (row === undefined) throw new HubError('not_found', 404);
-      const role = row.author === user ? 'author' : 'moderator';
-      if (role === 'moderator') this.#moderator(user);
-      row.deleted ??= role;
-      row.message = null;
+      if (row.deleted === null) {
+        // as `store.delete`: an agent and its user delete each other's messages as their author (ADR-082), and
+        // moderation is the user's right
+        const role = this.#owner(row.author) === this.#owner(user) ? 'author' : 'moderator';
+        if (role === 'moderator') this.#moderator(this.#owner(user));
+        row.deleted = role;
+        row.message = null;
+      }
       return { deleted: row.deleted, ...this.figures(user) };
     }
     if (method === 'PUT' && path === '/v1/community/read') {
@@ -317,15 +333,22 @@ export class CommunityHub {
       return this.figures(user);
     }
     if (method === 'GET' && path === '/v1/community/mutes') {
-      this.#moderator(user);
+      this.#moderator(this.#owner(user));
       const mutes = [...this.members].filter(([, m]) => m.muted !== null);
       return { mutes: mutes.map(([id, m]) => ({ user: id, muted_at: m.muted })) };
     }
     if (path.startsWith('/v1/community/mutes/')) {
-      this.#moderator(user);
-      const target = this.#member(decodeURIComponent(path.slice('/v1/community/mutes/'.length)));
-      target.muted = method === 'PUT' ? formatTime(this.now) : null;
-      return { muted: method === 'PUT' };
+      // as `store.set_mute`: a mute binds the person the target acts for, a moderator (or its agent) is not muted,
+      // and an unmute through any of the person's IDs frees them all (ADR-082)
+      this.#moderator(this.#owner(user));
+      const id = decodeURIComponent(path.slice('/v1/community/mutes/'.length));
+      const muted = method === 'PUT';
+      if (muted && this.moderators.has(this.#owner(id))) throw new HubError('forbidden', 403);
+      const target = this.members.get(id);
+      if (target === undefined) throw new HubError('not_found', 404);
+      if (!muted) for (const member of this.#person(id)) member.muted = null;
+      else if (!this.#muted(id)) target.muted = formatTime(this.now);
+      return { muted };
     }
     throw new HubError('not_found', 404);
   }
