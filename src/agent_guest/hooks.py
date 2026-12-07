@@ -412,11 +412,11 @@ is there but slow (`apisock.SENT`, the busy control process of HOT-51 stage 2: u
 def _again[T](event: str, call: Callable[[], T], *, repeatable: bool = False) -> T:
     """`call`, for a turn's end (`TURN_EVENTS`) again after each wait of `TURN_RETRY_SECONDS` while the control
     process cannot be reached (`ApiSockError` `unavailable`), no further wait after an attempt that found it away
-    (`NOT_SENT`) once attempts and waits took `TURN_RETRY_BUDGET_SECONDS` (then one last attempt); other events once. A call that was sent but not answered in
-    time (`apisock.SENT`) is repeated only when it is `repeatable` (idempotent: the session lookup, the turn's end
-    `session.turn_ended`); else a repeat could write its record twice. This repeats after a failed call, after Claude
-    Code already has the turn's `{}`; the wait of `ApiClient.call` (`apisock.RECONNECT_SECONDS`) comes before the
-    send, within each attempt."""
+    (`NOT_SENT`) once attempts and waits took `TURN_RETRY_BUDGET_SECONDS` (then one last attempt); other events once.
+    A call that was sent but not answered in time (`apisock.SENT`) is repeated only when it is `repeatable`
+    (idempotent: the session lookup, the turn's end `session.turn_ended`); else a repeat could write its record twice.
+    This repeats after a failed call, after Claude Code already has the turn's `{}`; the wait of `ApiClient.call`
+    (`apisock.RECONNECT_SECONDS`) comes before the send, within each attempt."""
     if event not in TURN_EVENTS:
         return call()
     started = MONOTONIC()
