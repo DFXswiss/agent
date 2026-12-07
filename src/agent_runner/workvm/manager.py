@@ -105,6 +105,7 @@ import re
 import secrets
 import tempfile
 import time
+import unicodedata
 from collections import Counter
 from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from contextvars import ContextVar
@@ -363,7 +364,8 @@ class Place:
     request (`retry_after`) by another `WORKVM_QUEUE_SECONDS` (2026-12-07: a place kept only as long as that wait was
     gone when the session asked again): the next request of the task or session goes where the first one stood. A request that comes while another one of the same task or session waits gets a place of its
     own (`WorkVms._place`). The place ends when the request gets its VM or fails otherwise, when its session ends or
-    its task closes, or when nobody took it up within the kept time."""
+    its task closes, or when nobody took it up within the kept time. An implicit start cancelled for a larger one hands
+    it on (`_resized`); a time-out of an implicit start answered later keeps it from that answer on (`_renew_place`)."""
 
     since: float
     """Since when it waits, on the admission's clock (the order of the queue and of the admission)."""
@@ -371,6 +373,12 @@ class Place:
     """Since when it waits, on the wall clock (`waited_s` of the log and of the answer)."""
     kept_until: datetime | None = None
     """None while a request of it waits; after a time-out, until when the next request finds it."""
+
+
+def _resized() -> bool:
+    """The request is the implicit start that `_implicit` cancels for a larger one of the same scope (ADR-390)."""
+    start = _START.get()
+    return start is not None and start.resized
 
 
 def _wait_target(waiter: Waiter) -> str:
@@ -1398,8 +1406,11 @@ class WorkVms:
                     await self._pause(released)
         except BaseException as error:
             # only the queue time-out above keeps the place; any other end - also a `timeout` that `attempt` raises for
-            # a slot taken meanwhile (`_insert`, `_from_pool`) - ends it (second review of bf842933)
-            if place.kept_until is None:
+            # a slot taken meanwhile (`_insert`, `_from_pool`) - ends it (second review of bf842933), except an implicit
+            # start cancelled for a larger one of its scope (`_implicit`): that one continues the place
+            if _resized():
+                self._keep_place(waiter, place)
+            elif place.kept_until is None:
                 self._end_place(waiter, place)
             await self._leave(waiter)
             if (waited := time.monotonic() - begun) > SLOW_QUEUE_SECONDS:  # a long wait that ended without a VM
@@ -1441,16 +1452,29 @@ class WorkVms:
         while nobody of it waits, and it ends when nobody took it up in that time."""
         return 2 * self.deps.settings.queue_seconds + ASK_AGAIN_S
 
+    def _renew_place(self, key: tuple[str, str]) -> None:
+        """An implicit start that timed out while no call waited keeps its answer for the next call (`start_failed`):
+        that call is the first to tell the session, and the session waits from then on before it asks again. The place
+        of the start's scope (the implicit start's key is its place's key, `_start_key`, `_place_key`) is kept for
+        `_kept_seconds` from this answer on, once and only while it is still kept - an expired place stays gone."""
+        place = self.places.get(key)
+        now = self.deps.now()
+        if place is not None and place.kept_until is not None and place.kept_until > now:
+            place.kept_until = now + timedelta(seconds=self._kept_seconds())
+
     async def _device(self, org_id: str) -> str:
         """How the texts of a request of the organization `org_id` name this device: by the name that organization
         gave it (`Deps.device_name`), else as "this device" (also when the name cannot be read: the answer never fails
-        for its name)."""
+        for its name). The messages are printable ASCII (`output_workvm_starting.message`, the operation's message): a
+        label's accents are dropped (an accented letter keeps its base letter), another character outside ASCII is left out and a control
+        character becomes `?`; a label with nothing left is "this device"."""
         try:
             name = await self.deps.device_name(org_id)
         except Exception as error:
             self.deps.log(f"runner.workvm device_name_failed error={type(error).__name__}")
             name = None
-        return f'the device "{name}"' if name else "this device"
+        shown = _ascii(unicodedata.normalize("NFKD", name or "").encode("ascii", "ignore").decode()).strip()
+        return f'the device "{shown}"' if shown else "this device"
 
     def _end_place(self, waiter: Waiter, place: Place) -> None:
         """The place ends: its VM came, or the request failed otherwise."""
@@ -3381,6 +3405,7 @@ class WorkVms:
         if start is None:
             failed = self.start_failed.pop(key, None)
             if failed is not None:
+                self._renew_place(key)  # the session learns of the time-out only now
                 raise CallFailed("unavailable", str(failed.failure))
             start = self._begin(session, size, key)
         if previous is not None:  # it replaces a smaller VM, begun here or joined: its first job records `enlarged`

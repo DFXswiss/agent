@@ -53,8 +53,13 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   from it instead of joining at the back (2026-12-02: under lasting load a task that asked again stood at the back
   every time; 2026-12-07: a place kept only as long as the wait before asking again was gone when the session asked).
   A kept place holds nobody back while no request of it waits; a request made while another one of the same task or
-  session still waits gets a place of its own. The `starting` answer of an implicit start that still waits names its
-  place among the waiting requests, the device and the same estimate.
+  session still waits gets a place of its own. An implicit start (§3) has the same place as `workvm.request` of its
+  scope; when it timed out while no call waited, the next call gets its answer, and the place is kept for the same
+  time again from that answer on (once, only while it is still kept). An implicit start cancelled for a larger one of
+  its scope (ADR-390) hands its place on to that one. Places live in the runner's memory, like the queue: a runner
+  restart forgets both. The `starting` answer of an implicit start that still waits names its place among the
+  waiting requests, the device and the same estimate. The device's name in these texts is printable ASCII (accents
+  dropped, other letters outside ASCII left out).
 - `workvm.release` deletes the VM (`limactl delete -f`), its jobs and its mirror. A subagent's release reaches only
   its own `session` VM, whatever `scope` it names (it never works in the task VM). The task VM stays while another
   session holds it - a job of another live session, a tool call in progress, or, while another live main session of

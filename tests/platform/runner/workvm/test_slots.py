@@ -579,6 +579,30 @@ def test_an_unreadable_device_name_leaves_the_answer_as_it_is(world: World) -> N
     assert "runner.workvm device_name_failed error=RuntimeError" in world.logs
 
 
+@pytest.mark.parametrize(
+    ("label", "named"),
+    [
+        ("Büro 3", 'the device "Buro 3"'),
+        ("Rack\tA", 'the device "Rack?A"'),
+        ("東京", "this device"),
+        (None, "this device"),
+    ],
+)
+def test_the_device_is_named_in_printable_ascii(world: World, label: str | None, named: str) -> None:
+    """The messages that name the device are printable ASCII (`output_workvm_starting.message`, the operation's
+    message), while a device label may hold any letter: accents are dropped, a control character becomes `?`, and a
+    label with nothing left is "this device"."""
+
+    async def body(vms: WorkVms) -> str:
+        async def name(_org_id: str) -> str | None:
+            return label
+
+        vms.deps.device_name = name
+        return await vms._device(ORG)
+
+    assert world.run(body) == named
+
+
 def test_a_call_answers_unavailable_while_the_stopped_vm_waits_for_its_slot(world: World) -> None:
     world.settings = dataclasses.replace(world.settings, slots=1, queue_seconds=2)
     add_session(world, main_of(TASK_B), TASK_B, "working")  # the VM in its slot is in use: it does not give way
