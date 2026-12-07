@@ -152,9 +152,9 @@ develop at the base of this change, run with the same script) and by the order o
 | VM starts / refusals / sessions left waiting | 2 / 0 / 0 | 7 / 0 / 0 |
 
 Before, C (32 GB) never got a session: it is several VM steps behind in free RAM, and A and B never carried the
-warning long enough to fall behind it. With this ADR C takes work while it has the most headroom, and the five extra VM
-starts are VMs for workgroups that had none on that device: four on C and three on A (the order before started two,
-both on A) - the trade of section "Consequences". The test
+warning long enough to fall behind it. With this ADR C takes work while it has the most headroom, and the seven VM
+starts (five more than the two of the order before, both on A) are four on C and three on A, each for a workgroup that
+had no VM on that device - the trade of section "Consequences". The test
 asserts the result of this ADR (no imbalanced tick and at most 2 points over a bound from tick 30, the first sessions
 on C, nothing waiting, the same trace on every run) and that an order without the CPU has more imbalanced ticks.
 
