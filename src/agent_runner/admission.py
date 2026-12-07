@@ -320,9 +320,11 @@ class Admission:
         found.reason = known_reason(reason)
         await self.mirror()
 
-    async def started(self, kind: str) -> None:
-        """A VM of `kind` was admitted: it holds `START_CORES` while it boots, and a session's hold ends."""
-        self.booting()
+    async def started(self, kind: str, *, booked: bool = False) -> None:
+        """A VM of `kind` was admitted: it holds `START_CORES` while it boots (`booked`: the caller booked its core
+        with `booting` already, under the device's lock), and a session's hold ends."""
+        if not booked:
+            self.booting()
         self.admitted.append((self.clock(), kind))
         self.refusals.pop(kind, None)
         await self.placed(kind)
@@ -336,9 +338,17 @@ class Admission:
             self.tickets.remove(found)
             await self.mirror()
 
-    def booting(self) -> None:
-        """A VM starts that no request waited for (a warm pool clone): it holds `START_CORES` for `START_S`."""
-        self.starts.append(self.clock())
+    def booting(self) -> float:
+        """A VM starts (a warm pool clone, or a workgroup VM booked under the device's lock): it holds `START_CORES`
+        for `START_S`. Returns the booking for `unbook`."""
+        at = self.clock()
+        self.starts.append(at)
+        return at
+
+    def unbook(self, at: float) -> None:
+        """Give back a booking of `booting` whose VM does not start after all (refused or cancelled)."""
+        with contextlib.suppress(ValueError):
+            self.starts.remove(at)
 
     def estimate_s(self, kind: str, place: int) -> tuple[float | None, int, float]:
         """How long the request at `place` (1: next) of `kind` will still wait if VMs of `kind` keep being admitted at

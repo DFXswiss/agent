@@ -502,28 +502,29 @@ def test_room_is_given_back_outside_the_devices_lock(harness: Harness, yielding:
     """Owner, 2026-12-03: the device's one admission lock is shared with every work VM start, so what gives room back
     to a workgroup VM - idle work VMs stopped, a pool VM deleted, another workgroup's VM stopped - runs outside it; a
     work VM start never waits for a `limactl stop` of another VM. Red before: the stops ran under the lock. The slot is
-    reserved meanwhile (`admission.pending`), so a work VM woken by the freed room does not take it."""
+    reserved meanwhile (`admission.pending`), so a work VM woken by the freed room does not take it, and its boot core
+    is booked already (review 2 of c789f2e0): a start judged meanwhile counts it, and it is booked once."""
     harness.add_golden()
     harness.physical_mib = 32768 + 8400
     harness.settings = settings(pool_size=0)
     harness.other = Usage(vms=1, memory_mib=8192, yielding_vms=int(yielding), yielding_mib=8192 * yielding)
 
     async def body(manager: VmManager) -> list[Any]:
-        seen: list[tuple[bool, bool, int]] = []
+        seen: list[tuple[bool, bool, int, int]] = []
         reclaim = manager.env.reclaim
+        admission = manager.env.admission
 
         async def watched(need_mib: int) -> int:
-            seen.append(
-                (manager.env.admission.lock.locked(), manager.room_lock.locked(), manager.env.admission.pending())
-            )
+            locks = (admission.lock.locked(), manager.room_lock.locked())
+            seen.append((*locks, admission.pending(), len(admission.starts)))
             return await reclaim(need_mib)
 
         manager.env.reclaim = watched
         row = await manager.ensure_vm(ORG, WG_A)
-        return [row.state, seen, await manager.env.admission.waiting(), manager.reserved]
+        return [row.state, seen, await admission.waiting(), manager.reserved, len(admission.starts)]
 
     # not under the device's lock, under the workgroup VMs' own `room_lock` (two never pick the same victim)
-    assert harness.run(body) == ["running", [(False, True, 8192 + 208)], {}, 0]
+    assert harness.run(body) == ["running", [(False, True, 8192 + 208, 1)], {}, 0, 1]
     assert ("vm.slot_from_work_vms", {"released_mib": 8192}) in harness.logs
 
 
@@ -533,16 +534,17 @@ def test_a_cancelled_claim_gives_its_reservation_back(harness: Harness) -> None:
     harness.add_golden()
     harness.settings = settings(pool_size=0)
 
-    async def body(manager: VmManager) -> int:
-        async def cancelled(_kind: str) -> None:
+    async def body(manager: VmManager) -> tuple[int, list[float]]:
+        async def cancelled(_kind: str, **_options: Any) -> None:
             raise asyncio.CancelledError
 
         manager.env.admission.started = cancelled  # type: ignore[method-assign,assignment]
         with pytest.raises(asyncio.CancelledError):
             await manager.ensure_vm(ORG, WG_A)
-        return manager.reserved
+        return manager.reserved, manager.env.admission.starts
 
-    assert harness.run(body) == 0
+    # the boot core booked with the slot goes back with it (review 2 of c789f2e0)
+    assert harness.run(body) == (0, [])
 
 
 def test_a_workgroup_vm_nothing_gives_way_for_is_refused_after_the_look_outside_the_lock(harness: Harness) -> None:

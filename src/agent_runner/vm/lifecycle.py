@@ -1230,17 +1230,21 @@ class VmManager:
         # reservation counts as admitted and in flight (`admission.pending`), so a work VM start woken by the freed room
         # does not take it meanwhile; a refusal or a cancellation gives the reservation back. Workgroup VMs give room
         # back one after the other (`room_lock`, not the device's lock): two of them never pick the same idle victim.
-        # A refusal for a passing peak is waited for by `ensure_vm`, outside every lock.
+        # A refusal for a passing peak is waited for by `ensure_vm`, outside every lock. The boot core is booked under
+        # the lock with the slot (`Admission.booting`): a start judged while this one still gives room back counts it
+        # (review 2 of c789f2e0); a refusal or a cancellation gives the core back with the slot.
         async with self.pool.slot_lock:
             short = await self._free_slot(wg_id)
             self.reserved += 1
+            booked = self.env.admission.booting()
         try:
             if short is not None:
                 async with self.room_lock:
                     await self._give_room(short, wg_id, evict=evict)
-            await self.env.admission.started(SESSION)
+            await self.env.admission.started(SESSION, booked=True)
         except BaseException:
             self.reserved -= 1
+            self.env.admission.unbook(booked)
             raise
         held = True
 
