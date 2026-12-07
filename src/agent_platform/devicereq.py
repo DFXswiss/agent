@@ -288,6 +288,12 @@ def _profile(body: dict[str, Any]) -> bool:
     )
 
 
+def _telegram_link(body: dict[str, Any]) -> bool:
+    """`contracts/requests/telegram.link.response.json` (`done`: the device wrote the record's next version with the
+    account; it names no Telegram ID; `failed` is checked for every kind)."""
+    return body.get("step") == "done" and set(body) == {"step"}
+
+
 CHECKS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "github.connect": _github,
     "claude.login": _login,
@@ -298,6 +304,7 @@ CHECKS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "mac.restore": _mac_restore,
     PROFILE_KIND: _profile,
     TERMINAL_KIND: _terminal,
+    "telegram.link": _telegram_link,
 }
 
 

@@ -106,8 +106,12 @@ NEXT: dict[str, str] = {
         "session's relay and cannot pair, register, recover or log in here. Use the other commands."
     ),
     "not_orchestrator": (
-        "The hub does not name this session as the user's hosted orchestrator of this task (another session or task, "
-        "or none): nothing was sent to the hub."
+        "The hub does not name this session as the hosted orchestrator of this task (another session or task, or "
+        "none): nothing was sent to the hub."
+    ),
+    "bot_in_use": (
+        "This Telegram bot is connected to another account of the platform, and a bot serves one account only: create "
+        "a bot of your own with @BotFather (`/newbot`) and connect its token with `agent-platform telegram connect`."
     ),
     "invalid_argument": "Check the command line (`agent-platform <command> --help`).",
     "state_damaged": ("The state directory has a wrong mode, owner or a symlink; fix it or remove it and pair again."),
@@ -381,6 +385,14 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("device_request_failed", "upstream_unreachable"): (
         "The session's device could not reach the hub, the session's VM or its guest; do it again in a moment."
+    ),
+    ("no_device", "no_orchestrator"): (
+        "Linking a Telegram account needs the hosted orchestrator, running or paused, on an execution device: start it "
+        "on the page Orchestrator (`agent-platform api GET /v1/me/orchestrator` shows its status), then link again."
+    ),
+    ("not_found", "no_telegram_bot"): (
+        "No Telegram bot is connected, or the stored one cannot be opened: connect one with `agent-platform telegram "
+        "connect`."
     ),
 }
 

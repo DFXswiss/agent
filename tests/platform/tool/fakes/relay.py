@@ -41,8 +41,11 @@ KINDS = (
     "mac.restore",
     "process.profile",
     "terminal.attach",
+    "telegram.link",
 )
 ACTIVE = ("pending", "delivered")
+LIFETIME = {"telegram.link": timedelta(minutes=10)}
+"""Kinds that live shorter than the hub's 15 minutes (03-api.md section 4.10)."""
 
 
 @dataclass
@@ -177,7 +180,7 @@ def install(hub: HubFake) -> None:
             "device_id": header["device"],
             "state": "pending",
             "created_at": now_ms_text(),
-            "expires_at": now_ms_text(timedelta(minutes=15)),
+            "expires_at": now_ms_text(LIFETIME.get(header["kind"], timedelta(minutes=15))),
             "responses": [],
             "envelope": envelope,
             "user": user.id,

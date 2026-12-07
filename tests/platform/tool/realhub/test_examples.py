@@ -48,6 +48,10 @@ EXCEPTIONS = {
     "subscriptions add-many": "reads the user's file of subscriptions and mailboxes (test_subscriptions_parallel)",
     "telegram-prompt": "the guest's own command in the hosted orchestrator's session VM, its input from the guest and "
     "its hub requests through the relay (test_telegram_prompt, guest orchestrator test_telegram)",
+    "telegram connect": "needs the token of a bot created at Telegram's @BotFather (test_telegram_bot)",
+    "telegram link": "needs the hosted orchestrator on a device and a Telegram account that sends the code "
+    "(test_telegram_bot)",
+    "telegram unlink": "needs a Telegram account linked through the bot (test_telegram_bot)",
 }
 # Commands that change the account for the ones after them: run in this order at the end.
 LAST = ("task close", "wg archive", "member remove", "org leave", "agents revoke", "recover")

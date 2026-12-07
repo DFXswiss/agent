@@ -1045,11 +1045,27 @@ your user (ADR-320); `api GET /v1/me/orchestrator` shows its `status` (phase, re
 the last time a limit was observed (`limited_at`); it gives no count (the one count is that of "My subscriptions"). Change `--fallback` only on your user's word.
 
 **Telegram channel of the hosted orchestrator (ADR-706).** Your user may connect their own Telegram bot and link
-Telegram accounts in the web (settings, "Telegram"); the hosted orchestrator's conversation then also runs there: its
-text answers are mirrored to the linked chats, and a text from such a chat becomes a prompt of its task, marked as
-coming over Telegram. The guest of the orchestrator's session turns that text into the prompt with one command of its
-own, which only the guest runs and which is not available to you or the model (neither on a command line nor through
-`run`):
+Telegram accounts, in the web (settings, "Telegram") or through you with the commands below; the hosted
+orchestrator's conversation then also runs there: its text answers are mirrored to the linked chats, and a text from
+such a chat becomes a prompt of its task, marked as coming over Telegram. Telegram bot chats are not end-to-end
+encrypted: what is written to the bot passes through Telegram's servers in a form Telegram can read. Tell your user
+this and pass `--confirm-notice` only after they agreed. The bot's token (from @BotFather) goes on stdin, never on the
+command line, and the tool never prints it; a bot serves one account only (`bot_in_use`). Linking an account needs the
+hosted orchestrator running or paused: `telegram link` gives a one-time code and the link to the bot; the Telegram
+account sends `/start <code>` to the bot within 10 minutes, and `telegram link --request <request_id> --wait 60`
+tells whether it was linked (`linked`, `waiting`, `expired`, `code_invalid`). Your own commands for it:
+
+```sh
+agent-platform telegram status
+printf '%s' "$TOKEN" | agent-platform telegram connect --username my_orchestrator_bot --confirm-notice
+agent-platform telegram link [--request <request_id>] [--wait 60]
+agent-platform telegram unlink <telegram_user_id>
+agent-platform telegram disconnect
+```
+
+The guest of the orchestrator's session turns a Telegram text into the prompt with one command of its own, which only
+the guest runs and which is not available to you or the model (neither on a command line nor through `run`); the
+hosted orchestrator itself runs none of the commands above:
 
 ```sh
 agent-platform telegram-prompt --session   # the guest's own command; stdin {session_id, task_id, text}

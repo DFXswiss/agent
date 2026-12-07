@@ -92,6 +92,11 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | rules-show | settings/personal-rules (the personal rules every new session reads; ADR-344) | `rules show` | done |
 | rules-save | settings/personal-rules (save the rules: a new version of the record `personal_rules`) | `rules set` | done |
 | rules-remove | settings/personal-rules (remove the rules) | `rules clear` | done |
+| telegram-status | settings/telegram (the own Telegram bot of the hosted orchestrator, ADR-706: bot ID, username, the linked accounts with their link time, the time the notice on end-to-end encryption was confirmed, never the token; the state the platform reports, `GET /v1/me/telegram`) | `telegram status` | done |
+| telegram-connect | settings/telegram (confirm the notice that bot chats are not end-to-end encrypted, then connect a bot with its token and username: the record `telegram_bot` sealed under the user's `CK` with the plaintext `bot_id`; a bot of another account is refused, `bot_in_use`) | `telegram connect --username --confirm-notice` | done |
+| telegram-link | settings/telegram (link a Telegram account: a one-time code, the device request `telegram.link` with its hash to the device of the hosted orchestrator's main session, the link to the bot, the outcome linked, expired or wrong code) | `telegram link --request --wait` | done |
+| telegram-unlink | settings/telegram (remove a linked Telegram account: the record's next version without it) | `telegram unlink` | done |
+| telegram-disconnect | settings/telegram (disconnect the bot: the record deleted with its token and every linked account) | `telegram disconnect` | done |
 | model-quotas | settings/model-quotas on the page "Model access" (`/subscriptions/access`, ADR-642: model access of the active organization – operator subscriptions with state and release or "not readable" with the last observed limit, DFX access, and the own subscription's last observed limit; the own subscription's windows are on screens/subscriptions; ADR-081) | `quotas --org` | done |
 | github-status | settings/github | `github status` | done |
 | github-connect | settings/github | `github connect --device --request --wait` | done |
@@ -267,8 +272,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | `GET /v1/agent-pairings/{pairing}` | agents-pair |
 | `POST /v1/agent-pairings/{pairing}/orchestrator-handover` | session-orchestrator |
 | `GET /v1/config` | connect-agent, settings-model |
-| `POST /v1/device-requests` | github-connect, github-token, github-accounts, credential-claude-relay, credential-check, pr-view, pr-fix-conflicts, subscriptions-add-many, subscriptions-check, subscriptions-mailbox |
-| `GET /v1/device-requests/{request}` | github-connect, github-token, github-accounts, credential-claude-relay, credential-check, pr-view, pr-fix-conflicts, subscriptions-add-many, subscriptions-check, subscriptions-mailbox |
+| `POST /v1/device-requests` | github-connect, github-token, github-accounts, credential-claude-relay, credential-check, pr-view, pr-fix-conflicts, subscriptions-add-many, subscriptions-check, subscriptions-mailbox, telegram-link |
+| `GET /v1/device-requests/{request}` | github-connect, github-token, github-accounts, credential-claude-relay, credential-check, pr-view, pr-fix-conflicts, subscriptions-add-many, subscriptions-check, subscriptions-mailbox, telegram-link |
 | `PUT /v1/github-defaults/{scope}/{scope_id}` | github-company-accounts, github-wg-default |
 | `GET /v1/github-identities/{identity}` | github-accounts, github-rewrap, operations-identity |
 | `PUT /v1/github-identities/{identity}` | github-company-accounts, github-rewrap |
@@ -279,7 +284,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | `POST /v1/invites/lookup` | register, org-join |
 | `GET /v1/me` | me-view, passkey-list, notifications-list, credential-rotate |
 | `GET /v1/me/agents` | agents-list |
-| `GET /v1/me/orchestrator` | hosted-orchestrator-open, hosted-orchestrator-start |
+| `GET /v1/me/orchestrator` | hosted-orchestrator-open, hosted-orchestrator-start, telegram-link |
+| `GET /v1/me/telegram` | telegram-status |
 | `POST /v1/me/agents` | agents-pair, agents-confirm |
 | `DELETE /v1/me/agents` | agents-revoke |
 | `DELETE /v1/me/agents/{agent}` | agents-revoke |
@@ -289,9 +295,9 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | `PUT /v1/me/bundles/{slot}` | login-unlock, passkey-add |
 | `GET /v1/me/credentials` | credential-list, github-status |
 | `POST /v1/me/credentials/rotate` | credential-rotate |
-| `GET /v1/me/credentials/{kind}` | credential-list, github-status, task-waiting |
-| `PUT /v1/me/credentials/{kind}` | credential-api-key, credential-mailbox, credential-claude-login |
-| `DELETE /v1/me/credentials/{kind}` | credential-delete, github-disconnect |
+| `GET /v1/me/credentials/{kind}` | credential-list, github-status, task-waiting, telegram-status, telegram-connect, telegram-unlink |
+| `PUT /v1/me/credentials/{kind}` | credential-api-key, credential-mailbox, credential-claude-login, telegram-connect, telegram-unlink |
+| `DELETE /v1/me/credentials/{kind}` | credential-delete, github-disconnect, telegram-disconnect |
 | `GET /v1/me/github-identities` | github-accounts, github-company-accounts, github-wg-default, task-github-identity, operations-identity, github-rewrap |
 | `GET /v1/me/invitees` | members-invitees |
 | `GET /v1/me/devices` | github-connect, github-token, credential-claude-relay, credential-check, pr-view, pr-fix-conflicts |
@@ -468,6 +474,7 @@ persons. `tests/platform/test_without_person.py` keeps the table complete and ev
 | action:credential-claude-relay | `claude connect`, `credentials set-api-key` (the relayed login needs a person at claude.ai) | outside |
 | action:task-waiting | `github connect --from-gh`, `github connect --token` (the waiting card's next step `github connect` needs a person at GitHub's device page; an access step at GitHub - install, approval, SSO - needs the account at GitHub) | outside |
 | action:github-token | `github connect --from-gh` (the GitHub CLI login of this computer), `github connect --token` (any existing token) | built |
+| action:telegram-link | `telegram link` gives the code and the link to the bot; the code is sent to the bot from the Telegram account to be linked, an account at Telegram outside the platform (ADR-706) | outside |
 | action:github-connect | `github connect --from-gh` (the GitHub CLI login of this computer), `github connect --token` (any existing token; the device page needs a person at GitHub) | outside |
 | next:human_only | `subscriptions check --relay` (gives the automation up: link and code); the check for humans of the provider's sign-in page is answered by a person by design and never by a model (ADR-100 §4) | outside |
 | next:vnc_target | `vnc --login --session --task` names exactly one screen; taking a screen over by VNC is for the user's own identity by design, never a model (ADR-106 §1); without a person a login's check for humans is given up with `subscriptions check --relay` | outside |

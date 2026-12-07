@@ -1,0 +1,383 @@
+"""`telegram status|connect|link|unlink|disconnect` against the hub double (ADR-706, rules E-04/E-19: the settings
+section "Telegram" of the web): the record `telegram_bot` sealed under the user's `CK` with the plaintext `bot_id`, the
+hub's state of the bot, the link of a Telegram account through `telegram.link` to the hosted orchestrator's device,
+and the canary: the bot token never in an answer, an error, stderr, the command line or a request body in plaintext."""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import io
+import json
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agent_platform import credentials, devicereq, relay, telegrambot
+from agent_platform.account import Account
+from agent_platform.commands import Context
+from agent_platform.errors import PlatformError
+from agent_runner.crypto.agent import CROCKFORD32
+from agent_runner.crypto.ids import uuid7
+
+from .conftest import Tool, make_tool, pair_user
+from .fakes import telegram as fake
+from .fakes.relay import opened, relay as relay_of, respond
+from .hubfake import HubFake, User
+from .seeding import assign_device
+
+TOKEN = "123456789:FAKE-test-token-not-real-000000000000"
+CANARY = "FAKE-test-token-not-real"
+OTHER_TOKEN = "987654321:FAKE-other-token-not-real-0000000000"
+LINKED_AT = "2026-12-07T12:00:00.000Z"
+
+
+@pytest.fixture(autouse=True)
+def routes(monkeypatch: pytest.MonkeyPatch, hub: HubFake) -> None:
+    monkeypatch.setattr(devicereq, "POLL_S", 0.01)
+    fake.install(hub)
+
+
+@contextmanager
+def opened_account(tool: Tool) -> Iterator[Account]:
+    found = Context(tool.env, io.StringIO()).account(argparse.Namespace(platform_root_key=None))
+    try:
+        yield found
+    finally:
+        found.close()
+
+
+def connect(tool: Tool, *extra: str, token: str = TOKEN) -> tuple[int, dict[str, Any]]:
+    return tool.run("telegram", "connect", "--username", "my_orchestrator_bot", *extra, stdin=token + "\n")
+
+
+def account_row(user_id: int) -> dict[str, Any]:
+    return {"user_id": user_id, "chat_id": user_id, "linked_at": LINKED_AT}
+
+
+def with_accounts(tool: Tool, *users: int) -> None:
+    """The record as the device leaves it after links: the accounts added, the next version."""
+    with opened_account(tool) as account:
+        _record, body = credentials.read_record(account, telegrambot.KIND)
+        assert body is not None
+        new = {**body, "accounts": [*body["accounts"], *(account_row(user) for user in users)]}
+        credentials.put_record(account, telegrambot.KIND, new, plain=lambda: {"bot_id": body["bot_id"]})
+
+
+def no_token_anywhere(hub: HubFake, *documents: object) -> None:
+    for document in documents:
+        assert CANARY not in json.dumps(document)
+    assert CANARY.encode() not in b"".join(hub.bodies)
+
+
+# --- connect and status ---------------------------------------------------------------------------------------------
+
+
+def test_connect_seals_the_bot_and_status_shows_it_without_the_token(
+    tool: Tool, hub: HubFake, account: User, capfd: pytest.CaptureFixture[str]
+) -> None:
+    assert tool.run("telegram", "status")[1] == {"ok": True, "bot": None, "state": None}
+    code, done = connect(tool, "--confirm-notice")
+    assert code == 0, done
+    assert done == {
+        "ok": True,
+        "stored": True,
+        "version": 1,
+        "bot_id": 123456789,
+        "bot_username": "my_orchestrator_bot",
+        "notice": telegrambot.NOTICE,
+    }
+    assert fake.state(hub).use == {123456789: account.id}
+    code, shown = tool.run("telegram", "status")
+    assert code == 0, shown
+    bot = shown["bot"]
+    assert (bot["verified"], bot["version"], bot["bot_id"], bot["bot_username"], bot["accounts"]) == (
+        True,
+        1,
+        123456789,
+        "my_orchestrator_bot",
+        [],
+    )
+    assert bot["notice_confirmed_at"].endswith("Z")
+    assert shown["state"] == {"bot_id": 123456789, "state": "unchecked", "state_at": None, "refused": 0, "blocked": 0}
+    # the record opens to the full body for the user's own client, and the hub holds ciphertext only
+    with opened_account(tool) as opened_by:
+        _record, body = credentials.read_record(opened_by, telegrambot.KIND)
+    assert body is not None
+    assert body["token"] == TOKEN
+    assert credentials.valid_body(telegrambot.KIND, body)
+    # a new connect replaces the stored record (its accounts as well), as the web does
+    with_accounts(tool, 555)
+    code, again = connect(tool, "--confirm-notice", token=OTHER_TOKEN)
+    assert (code, again["version"], again["bot_id"]) == (0, 3, 987654321)
+    assert tool.run("telegram", "status")[1]["bot"]["accounts"] == []
+    assert fake.state(hub).use == {987654321: account.id}
+    captured = capfd.readouterr()
+    no_token_anywhere(hub, done, shown, again, captured.out, captured.err)
+
+
+def test_connect_needs_the_notice_and_a_token_and_username_of_the_form(
+    tool: Tool, hub: HubFake, account: User, capfd: pytest.CaptureFixture[str]
+) -> None:
+    refusals = [
+        (connect(tool), "notice_not_confirmed"),
+        (connect(tool, "--confirm-notice", token="not-a-token " + CANARY), "invalid_token"),
+        (connect(tool, "--confirm-notice", token="12:" + CANARY + "-0000000"), "invalid_token"),
+        (connect(tool, "--confirm-notice", token="99999999999999999999:" + "A" * 30), "invalid_token"),
+        (tool.run("telegram", "connect", "--username", "1bad", "--confirm-notice", stdin=TOKEN), "invalid_username"),
+    ]
+    for (code, document), reason in refusals:
+        assert (code, document["error"], document["reason"]) == (1, "invalid_argument", reason)
+        assert CANARY not in json.dumps(document)
+    assert hub.credentials.get((account.id, telegrambot.KIND)) is None
+    for name, expected in (("@my_orchestrator_bot", "my_orchestrator_bot"), ("  ", None)):
+        code, done = tool.run("telegram", "connect", "--username", name, "--confirm-notice", stdin=TOKEN)
+        assert (code, done["bot_username"]) == (0, expected)
+    code, done = tool.run("telegram", "connect", "--confirm-notice", stdin=TOKEN)
+    assert (code, done["bot_username"]) == (0, None)
+    captured = capfd.readouterr()
+    no_token_anywhere(hub, captured.out, captured.err)
+
+
+def test_a_bot_of_another_account_is_in_use(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
+    assert connect(tool, "--confirm-notice")[0] == 0
+    other_user = hub.add_user()
+    other = make_tool(tmp_path / "other")
+    pair_user(other, hub, other_user)
+    code, refused = connect(other, "--confirm-notice")
+    assert (code, refused["error"]) == (1, "bot_in_use")
+    assert "@BotFather" in refused["next"]
+    assert hub.credentials.get((other_user.id, telegrambot.KIND)) is None
+    # once the first account disconnects, the bot is free
+    assert tool.run("telegram", "disconnect")[1] == {"ok": True, "status": "disconnected"}
+    assert connect(other, "--confirm-notice")[0] == 0
+    no_token_anywhere(hub, refused)
+
+
+def test_another_refusal_of_the_write_stays_the_hubs(tool: Tool, hub: HubFake, account: User) -> None:
+    hub.override("r_credential_put", lambda request, body, kind: (403, {"error": "forbidden"}))
+    code, refused = connect(tool, "--confirm-notice")
+    assert (code, refused["error"], refused["hub_error"]) == (1, "hub_refused", "forbidden")
+    hub.override("r_credential_put", lambda request, body, kind: (409, {"error": "id_conflict"}))
+    assert connect(tool, "--confirm-notice")[1]["hub_error"] == "id_conflict"
+
+
+def test_status_of_a_record_that_does_not_open(tool: Tool, hub: HubFake, account: User) -> None:
+    assert connect(tool, "--confirm-notice")[0] == 0
+    hub.credentials[(account.id, telegrambot.KIND)]["record"]["header"]["author"] = uuid7()
+    assert tool.run("telegram", "status")[1]["bot"] == {"verified": False, "reason": "unverifiable"}
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {},
+        {"telegram": "x"},
+        {"telegram": {"bot_id": "1", "state": "ok", "state_at": None, "refused": 0, "blocked": 0}},
+        {"telegram": {"bot_id": 1, "state": "odd", "state_at": None, "refused": 0, "blocked": 0}},
+        {"telegram": {"bot_id": 1, "state": "ok", "state_at": 5, "refused": 0, "blocked": 0}},
+        {"telegram": {"bot_id": 1, "state": "ok", "state_at": None, "refused": -1, "blocked": 0}},
+        {"telegram": {"bot_id": 1, "state": "ok", "state_at": None, "refused": 0, "blocked": True}},
+    ],
+)
+def test_a_hub_state_of_another_shape_is_refused(tool: Tool, hub: HubFake, account: User, answer: object) -> None:
+    fake.state(hub).raw[account.id] = answer
+    code, document = tool.run("telegram", "status")
+    assert (code, document["error"], document["reason"]) == (1, "hub_refused", "response_invalid")
+
+
+def test_status_shows_the_reported_state_as_it_is(tool: Tool, hub: HubFake, account: User) -> None:
+    assert connect(tool, "--confirm-notice")[0] == 0
+    report = {"state": "token_revoked", "state_at": LINKED_AT, "refused": 3, "blocked": 1}
+    fake.state(hub).reports[account.id] = report
+    assert tool.run("telegram", "status")[1]["state"] == {"bot_id": 123456789, **report}
+
+
+# --- unlink and disconnect ------------------------------------------------------------------------------------------
+
+
+def test_unlink_writes_the_next_version_without_the_account(tool: Tool, hub: HubFake, account: User) -> None:
+    assert tool.run("telegram", "unlink", "555")[1]["reason"] == "no_telegram_bot"
+    assert connect(tool, "--confirm-notice")[0] == 0
+    with_accounts(tool, 555, 777)
+    code, done = tool.run("telegram", "unlink", "555")
+    assert code == 0, done
+    assert (done["version"], done["unlinked"]) == (3, 555)
+    assert [row["user_id"] for row in tool.run("telegram", "status")[1]["bot"]["accounts"]] == [777]
+    assert tool.run("telegram", "unlink", "555")[1]["reason"] == "account_not_linked"
+    for bad in ("0", "abc", str(2**53)):
+        assert tool.run("telegram", "unlink", bad)[1]["error"] == "invalid_argument"
+    no_token_anywhere(hub, done)
+
+
+def test_unlink_builds_again_on_a_record_that_changed_meanwhile(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A link the device wrote between the read and the write is never lost."""
+    assert connect(tool, "--confirm-notice")[0] == 0
+    with_accounts(tool, 555)
+    real = credentials.read_record
+    linked = iter((888, 999))
+
+    def racing(account_: Account, kind: str) -> Any:
+        found = real(account_, kind)
+        user = next(linked, None)
+        if user is not None:  # the device links an account right after this read
+            with_accounts(tool, user)
+        return found
+
+    monkeypatch.setattr(telegrambot, "read_record", racing)
+    code, done = tool.run("telegram", "unlink", "555")
+    # both attempts met a concurrent link: nothing written over it, the hub's conflict is reported
+    assert (code, done["error"], done["hub_error"]) == (1, "hub_refused", "version_conflict")
+    assert [row["user_id"] for row in tool.run("telegram", "status")[1]["bot"]["accounts"]] == [555, 888, 999]
+    linked = iter((111,))
+    code, done = tool.run("telegram", "unlink", "555")
+    assert code == 0, done
+    assert [row["user_id"] for row in tool.run("telegram", "status")[1]["bot"]["accounts"]] == [888, 999, 111]
+
+
+def test_disconnect_deletes_the_record_and_counts_a_missing_one_as_done(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    assert connect(tool, "--confirm-notice")[0] == 0
+    assert tool.run("telegram", "disconnect")[1] == {"ok": True, "status": "disconnected"}
+    assert hub.credentials.get((account.id, telegrambot.KIND)) is None
+    assert tool.run("telegram", "status")[1] == {"ok": True, "bot": None, "state": None}
+    assert tool.run("telegram", "disconnect")[1] == {"ok": True, "status": "disconnected"}
+
+
+def test_disconnect_reports_another_refusal() -> None:
+    class Refusing:
+        def call(self, method: str, path: str) -> Any:
+            raise PlatformError("hub_refused", hub_error="forbidden")
+
+    with pytest.raises(PlatformError) as refused:
+        telegrambot.disconnect(Refusing(), None, None)  # type: ignore[arg-type]
+    assert refused.value.fields["hub_error"] == "forbidden"
+
+
+# --- link -----------------------------------------------------------------------------------------------------------
+
+
+def hosted(hub: HubFake, user: User, device: str | None, phase: object = "running") -> None:
+    session = None if device is None else {"session_id": uuid7(), "state": "idle", "device_id": device}
+    fake.state(hub).hosted[user.id] = {"task_id": uuid7(), "session": session, "status": {"phase": phase}}
+
+
+def expected_hash(code: str) -> str:
+    digest = hashlib.sha256(b"telegram-link\x00" + code.encode()).digest()
+    return base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
+
+
+def test_link_sends_the_code_hash_to_the_orchestrators_device_and_follows_it(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    _org, _wg, device = assign_device(tool, hub, account)
+    assert connect(tool, "--confirm-notice")[0] == 0
+    hosted(hub, account, device)
+    code, started = tool.run("telegram", "link")
+    assert code == 0, started
+    found = started["code"]
+    assert len(found) == 8
+    assert set(found) <= set(CROCKFORD32)
+    assert started["send"] == f"/start {found}"
+    assert started["link"] == f"https://t.me/my_orchestrator_bot?start={found}"
+    assert (started["state"], started["device_id"]) == ("waiting", device)
+    assert started["expires_at"]
+    request = started["request_id"]
+    stored = relay_of(hub).requests[request]
+    assert (stored["kind"], stored["device_id"]) == ("telegram.link", device)
+    # the device gets only the hash of the code, never the code
+    assert opened(hub, request) == {"code_hash": expected_hash(found)}
+    assert telegrambot.code_hash(found) == expected_hash(found)
+    assert found not in json.dumps(stored["envelope"])
+    respond(hub, request, {"step": "done"}, final=True)
+    assert tool.run("telegram", "link", "--request", request)[1] == {
+        "ok": True,
+        "request_id": request,
+        "device_id": device,
+        "state": "linked",
+    }
+    no_token_anywhere(hub, started)
+
+
+@pytest.mark.parametrize(("failure", "state"), [("timeout", "expired"), ("code_invalid", "code_invalid")])
+def test_a_link_that_expired_or_got_wrong_codes(
+    tool: Tool, hub: HubFake, account: User, failure: str, state: str
+) -> None:
+    _org, _wg, device = assign_device(tool, hub, account)
+    assert tool.run("telegram", "connect", "--confirm-notice", stdin=TOKEN)[0] == 0
+    hosted(hub, account, device, "paused")
+    relay_of(hub).script["telegram.link"] = [[({"step": "failed", "code": failure}, True)]]
+    code, done = tool.run("telegram", "link")
+    assert (code, done["state"], done["link"]) == (0, state, None)
+    relay_of(hub).script["telegram.link"] = [[({"step": "failed", "code": "busy"}, True)]]
+    code, failed = tool.run("telegram", "link")
+    assert (code, failed["error"], failed["failure"]) == (1, "device_request_failed", "busy")
+
+
+def test_link_waits_for_the_device_and_names_the_code_on_stderr(
+    tool: Tool, hub: HubFake, account: User, capfd: pytest.CaptureFixture[str]
+) -> None:
+    _org, _wg, device = assign_device(tool, hub, account)
+    assert connect(tool, "--confirm-notice")[0] == 0
+    hosted(hub, account, device, "connecting")
+    relay_of(hub).script["telegram.link"] = [[({"step": "done"}, True)]]
+    code, done = tool.run("telegram", "link", "--wait", "5")
+    assert (code, done["state"]) == (0, "linked")
+    assert f"send /start {done['code']} to the bot" in capfd.readouterr().err
+    no_token_anywhere(hub, done)
+
+
+def test_link_needs_the_bot_room_and_the_hosted_orchestrator_on_a_known_device(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    _org, _wg, device = assign_device(tool, hub, account)
+    assert tool.run("telegram", "link")[1]["reason"] == "no_telegram_bot"
+    assert connect(tool, "--confirm-notice")[0] == 0
+    for case in ("none", "no_session", "stopped", "no_status"):
+        if case == "none":
+            fake.state(hub).hosted.pop(account.id, None)
+        elif case == "no_session":
+            hosted(hub, account, None)
+        elif case == "stopped":
+            hosted(hub, account, device, "ended")
+        else:
+            fake.state(hub).hosted[account.id] = {"session": {"device_id": device}, "status": "x"}
+        code, refused = tool.run("telegram", "link")
+        assert (code, refused["error"], refused["reason"]) == (1, "no_device", "no_orchestrator"), case
+        assert "hosted orchestrator" in refused["next"]
+    hosted(hub, account, uuid7())  # a device the verified logs do not name
+    assert tool.run("telegram", "link")[1]["reason"] == "device_not_assigned"
+    hosted(hub, account, device)
+    with_accounts(tool, *range(1, credentials.MAX_TELEGRAM_ACCOUNTS + 1))
+    assert tool.run("telegram", "link")[1]["reason"] == "accounts_full"
+    assert relay_of(hub).requests == {}
+
+
+def test_the_device_answer_of_a_link_is_checked() -> None:
+    assert devicereq.response_body("telegram.link", {"step": "done"}) == {"step": "done"}
+    assert devicereq.response_body("telegram.link", {"step": "done", "user_id": 5}) is None
+    assert devicereq.response_body("telegram.link", {"step": "failed", "code": "code_invalid"}) is not None
+
+
+# --- the hosted orchestrator ----------------------------------------------------------------------------------------
+
+
+def test_the_hosted_orchestrator_runs_none_of_these_commands() -> None:
+    for command in ("status", "connect", "link", "unlink", "disconnect"):
+        assert relay.refused_in_session(["telegram", command]) is True
+    assert not any(allowed[:1] == ("telegram",) for allowed in relay.SESSION_ALLOWED)
+
+
+def test_the_form_helpers() -> None:
+    assert telegrambot.parse_token(f"  {TOKEN}\n") == (TOKEN, 123456789)
+    assert telegrambot.parse_username(None) is None
+    assert telegrambot.deep_link(None, "ABCDEFGH") is None
+    assert telegrambot.deep_link("my_bot", "ABCDEFGH") == "https://t.me/my_bot?start=ABCDEFGH"
+    assert len({telegrambot.new_link_code() for _ in range(20)}) == 20
