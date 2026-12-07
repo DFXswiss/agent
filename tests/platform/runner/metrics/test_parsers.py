@@ -180,6 +180,11 @@ def test_guest_metrics_carry_the_memory_inside_the_vm() -> None:
     older = parsers.parse_guest_metrics(guest_answer("basic.json")).memory
     assert older is not None
     assert (older.total_bytes, older.available_bytes, older.psi_some_avg60, older.oom_kills) == (2, 1, None, None)
+    # the swap in use of the room check (ADR-364 addendum 1, contracts/changes/HOT-50-reserve.md); absent: None
+    health = parsers.parse_guest_metrics(guest_answer("memory-health.json")).memory
+    assert health is not None
+    assert (health.swap_total_bytes, health.swap_used_bytes, health.psi_some_avg60) == (2147483648, 0, 0.13)
+    assert older.swap_used_bytes is None
 
 
 def test_guest_metrics_of_200_sessions_are_read_whole() -> None:

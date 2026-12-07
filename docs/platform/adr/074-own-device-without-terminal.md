@@ -1,6 +1,7 @@
 # ADR-074: An own Mac becomes an execution device without a terminal
 
 Status: Accepted (2026-11-24)
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the signed manifest of the own-device package no longer carries Claude Code for the host, with the decision of D-538-1 (§6, §9; an own device is a device of an organization and the recorded exception until then).
 
 - [KONZEPT](../KONZEPT.md): [§1](../KONZEPT.md#k-1), [§3](../KONZEPT.md#k-3), [Idee 35](../KONZEPT.md#k-idee-35)
 - Deviates from DESIGN.md: no

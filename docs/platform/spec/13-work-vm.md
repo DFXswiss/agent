@@ -44,7 +44,13 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   `retryable:false`).
 - Capacity (§7): when the VM does not fit now the executor waits in a FIFO queue up to
   `WORKVM_QUEUE_SECONDS` (default 900 s; the MCP call answers `pending` after 20 s, the `operation.finished` ping
-  follows); then `timeout` (`retryable:true`).
+  follows); then `timeout` (`retryable:true`). The place in the queue belongs to the task (its task VM) or the session
+  (its own VM, test runs, browser): the `timeout` message names the place, how many wait and an estimate from the
+  work VMs admitted in the last 30 minutes (or says that there is none), and the place is kept for another
+  `WORKVM_QUEUE_SECONDS` - the next request of the task or session continues from it instead of joining at the back
+  (2026-12-02: under lasting load a task that asked again stood at the back every time); a request made while another
+  one of the same task or session still waits gets a place of its own. The `starting` answer of an implicit start
+  that still waits names its place among the waiting requests and the same estimate.
 - `workvm.release` deletes the VM (`limactl delete -f`), its jobs and its mirror.
 - Audit: the operation record itself (`op.registered`, transitions) – request, release; the runner adds the hub
   transition reason `workvm.deleted` when it deletes a VM on its own (task closed, orphan).
@@ -498,7 +504,8 @@ filter all the same; a boundary by interface is left to a later package.
 machine-id at first boot (cloud-init new instance-id).
 ## 7. Capacity, lifetime, restart (temporary VMs, ADR-059 decisions 8 and 11)
 - RAM budget of 05 §3.4 shared: a work VM holds `memory_mib` while `starting|running|deleting`. A new work VM is
-  admitted by the device admission (05 §3.8: RAM above the host reserve, CPU load with about 1–2 cores left free, disk
+  admitted by the device admission (05 §3.8: RAM above the host reserve, enough cores really idle - the host's reserve
+  of about 1–2 cores and 1 core for a session's start above the 1 core its boot takes, Release 44 -, disk
   quota, no session waiting), never by a fixed number - also browser VMs (§13) and test run VMs (§12); sessions come
   first - idle task and session VMs give way when a workgroup VM needs their RAM, running work is never ended for it.
 - Queue: requests wait FIFO per device; a freed slot wakes them at once, and a stopped VM waiting for its own slot
@@ -604,7 +611,8 @@ machine-id at first boot (cloud-init new instance-id).
   `runner.alert` `{alert: "workvm_start_wait", value: <seconds>}` with target the work VM; `agent-runner doctor` fails
   `workvm_queue` while a request has waited longer than 60 s (its mirror row goes once it got its slot: the clone and
   boot that follow are no wait). Both are the release's operational check (runbooks/work-vms.md §4).
-- Pace (owner, 2026-12-03): a busy CPU (the 1-minute load over the admission's bound) holds a work VM back only while
+- Pace (owner, 2026-12-03): a busy CPU (too few cores really idle, 05 §3.8; before Release 44 the 1-minute load over
+  the admission's bound) holds a work VM back only while
   another start boots - the starts go one after the other at the host's pace; a workgroup VM, a CI VM and the pool
   refill keep the hard bound. The device's heartbeat reports the RAM of its waiting work VMs (`memory_queued_mib`), and
   the hub leaves it out of the device's free RAM, so it places new sessions on another device while this one has a

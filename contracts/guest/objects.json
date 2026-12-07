@@ -110,7 +110,7 @@
     },
     "vm_metrics": {
       "type": "object",
-      "description": "VM-wide counters (cgroup root, /proc); the optional CPU health (CPU-HEALTH): cpu_total_usec the time of all CPUs (busy, idle, iowait; cpu_usage_usec / cpu_total_usec between two samples is the busy share), cpu_psi_some_avg10 the avg10 of the some line of /proc/pressure/cpu in percent (0..100), cpu_psi_some_total_usec its stall time in microseconds; a kernel without PSI leaves them out, and an older guest sends none of them",
+      "description": "VM-wide counters (cgroup root, /proc); the optional memory values (08-monitoring.md section 1.1, ADR-364 addendum 1) are left out when their source is missing; the optional CPU health (CPU-HEALTH): cpu_total_usec the time of all CPUs (busy, idle, iowait; cpu_usage_usec / cpu_total_usec between two samples is the busy share), cpu_psi_some_avg10 the avg10 of the some line of /proc/pressure/cpu in percent (0..100), cpu_psi_some_total_usec its stall time in microseconds; a kernel without PSI leaves them out, and an older guest sends none of them",
       "properties": {
         "cpu_total_usec": {
           "$ref": "../common.json#/$defs/count"
@@ -174,6 +174,10 @@
         "oom_kills": {
           "$ref": "../common.json#/$defs/count",
           "description": "oom_kill of /proc/vmstat: processes ended for lack of memory since boot (optional)"
+        },
+        "swap_used_bytes": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "SwapTotal - SwapFree of /proc/meminfo (optional; the swap limit of the room check, ADR-364 addendum 1)"
         }
       },
       "required": [

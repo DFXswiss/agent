@@ -121,7 +121,7 @@ SPEC_GUEST_NESTED = {
     " uptime_seconds load1"
     # memory inside the VM, optional (08-monitoring.md section 1.1, contracts/changes/FLEET.md)
     " mem_free_bytes swap_total_bytes mem_psi_some_avg10 mem_psi_some_avg60 mem_psi_full_avg10 mem_psi_full_avg60"
-    " oom_kills",
+    " oom_kills swap_used_bytes",
     # The optional counters after `state` were added by RUN-15 (contracts/changes/RUN-15.md), `sandbox_denials` by
     # KOR-60 (contracts/changes/KOR-60.md).
     ("guest/objects.json", "/$defs/session_metrics"): "session_id cpu_usage_usec mem_current_bytes mem_max_bytes"
