@@ -36,17 +36,17 @@ workgroup exists (the former `AGENT_HUB_VMS_PER_WG` is ignored): the free resour
   the chosen device and, for every other usable device, the first key it lost on (`Placement.detail`, the hub's
   placement log). Before that order, a device whose inbox is still catching up on the workgroup's scope
   (`Candidate.catching_up`: its last pull did not drain the scope, so a new prompt would wait behind older events) goes
-  after every device with room (levels 1-3) and before the level-4 devices. It is still chosen when no other device has
-  room: no waiting reason is given for it, because the pull skips the epochs the device never held
-  (`agent_hub.device.pull`) and its catch-up is short, while a waiting task would only start later. Before both, a
-  device that cannot start a work VM now (`Candidate.work_waits`: its VM start queue, VM-QUEUE, fresh by
-  `agent_hub.scheduler.load.fresh_queues`, holds a work start that had waited longer than `WORK_WAIT_SECONDS` when the
-  device sampled it) goes after every other device with room (levels 1-3), also after one still catching up, over its
-  CPU bound or short of memory, and before the level-4 devices (the second key): the session's work VMs run on its
-  device (13-work-vm.md), so they would wait there as well. It is still chosen when every device with room is such a
-  device, without a waiting reason - the order changes, never whether a session is placed. This holds until ADR-631
-  moves tasks off a device that is short of room (the complete answer, which also covers the tasks already there).
-  Estimates:
+  after every device with room (levels 1-3) whose work starts do not wait and before a device whose work starts wait and
+  the level-4 devices. It is still chosen when no other device with room has work starts that do not wait: no waiting
+  reason is given for it, because the pull skips the epochs the device never held (`agent_hub.device.pull`) and its
+  catch-up is short, while a waiting task would only start later. Before both, a device that cannot start a work VM now
+  (`Candidate.work_waits`: its VM start queue, VM-QUEUE, fresh by `agent_hub.scheduler.load.fresh_queues`, holds a work
+  start that had waited longer than `WORK_WAIT_SECONDS` when the device sampled it) goes after every other device with
+  room (levels 1-3), also after one still catching up, over its CPU bound or short of memory, and before the level-4
+  devices (the second key): the session's work VMs run on its device (13-work-vm.md), so they would wait there as well.
+  It is still chosen when every device with room is such a device, without a waiting reason - the order changes, never
+  whether a session is placed. This holds until ADR-631 moves tasks off a device that is short of room (the complete
+  answer, which also covers the tasks already there). Estimates:
   level 1 2500 ms, level 2 6500 ms, level 3 3000 ms with `pool_ready > 0` and 8000 ms without.
 - Nothing usable: `capacity_exhausted`, or `keys_pending` when only devices without the key had room;
   `credit_exhausted` when an online device was skipped for the credit (the task waits and is placed once credit is
@@ -393,7 +393,7 @@ class Candidate:
     """A platform device while the org's credit is used up (KOR-31, ADR-062): never chosen."""
     catching_up: bool = False
     """The device's inbox is still catching up on the workgroup's scope (its last pull did not drain it): another
-    device with room goes first."""
+    device with room whose work starts do not wait goes first."""
     work_waits: bool = False
     """The device's VM start queue holds a work start that waits longer than `WORK_WAIT_SECONDS` (module docstring):
     another device with room goes first."""
