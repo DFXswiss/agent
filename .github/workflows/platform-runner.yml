@@ -1,4 +1,4 @@
-# Platform test gate of every pull request to develop and of every push to it (docs/platform/spec/07-testing.md
+# Platform test gate of every pull request to develop, staging and main and of every push to them (docs/platform/spec/07-testing.md
 # section 8; ADR-552: the tests of this public repository run on GitHub-hosted runners, never in a work VM). The tests
 # of tests/platform run in shards on ubuntu, each with four xdist workers; the Linux-only guest tests run in the
 # reusable workflow platform-guest-linux.yml; `combine` merges their coverage and holds the 100 % gate of

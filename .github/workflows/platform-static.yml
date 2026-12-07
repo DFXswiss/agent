@@ -1,4 +1,5 @@
-# Platform static gate of the pull requests to develop that touch its paths (below) and of every push to develop:
+# Platform static gate of the pull requests to develop, staging and main that touch its paths (below) and of every
+# push to these branches:
 # ruff (lint and format) and mypy over the platform paths and the migration series without a database
 # (scripts/check_migrations.py), `make platform-lint platform-types`
 # (docs/platform/spec/07-testing.md section 8). It is the required A38 job

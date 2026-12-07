@@ -1,8 +1,8 @@
 name: Auto Release PR
 
 # The release automation of this repository (ADR-758): it keeps one release pull request open per pair of PAIRS while
-# the head branch has commits its base lacks. Nobody else opens them: platform-release-source.yml refuses every other
-# pull request into staging or main.
+# the head branch has commits its base lacks. Nobody else opens them: platform-release-source.yml fails every pull
+# request into staging or main that has other branches or another author than this workflow's token.
 on:
   push:
     branches: [develop, staging]
@@ -42,7 +42,15 @@ jobs:
           for pair in $PAIRS; do
             head="${pair%%:*}"
             base="${pair##*:}"
-            # a pull request from a fork's branch of the same name is no release pull request
+            # a branch that does not exist yet has no release pull request; the other pair goes on
+            if ! git rev-parse --verify --quiet "origin/$head" >/dev/null ||
+              ! git rev-parse --verify --quiet "origin/$base" >/dev/null; then
+              echo "$head -> $base: a branch of the pair is missing"
+              continue
+            fi
+            # a pull request from a fork's branch of the same name is no release pull request. GitHub allows one open
+            # pull request per pair of branches, so one a person or a session opened from this repository's branch
+            # stands in the way until it is closed: platform-release-source fails it and names its author.
             open=$(gh pr list --base "$base" --head "$head" --state open --json isCrossRepository \
               --jq '[.[] | select(.isCrossRepository | not)] | length')
             if [ "$open" -gt 0 ]; then

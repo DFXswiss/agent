@@ -1,7 +1,9 @@
-# The source branch of a release (ADR-758): a pull request into staging comes from develop of this repository, one
-# into main from staging of this repository. Every other pull request into these two branches fails this check, so a
-# change reaches an environment only along develop -> staging -> main. The release pull requests themselves are
-# opened by auto-release-pr.yaml and by nobody else.
+# The source of a release (ADR-758): a pull request into staging comes from develop of this repository, one into main
+# from staging of this repository, and the release automation opened it (auto-release-pr.yaml with the workflow token,
+# so its author is github-actions[bot]). Every other pull request into these two branches fails this check - also one
+# with the right branches that a person or a session opened -, so a change reaches an environment only along
+# develop -> staging -> main and only through the automation's pull requests. The check refuses; it blocks a merge only
+# where the branch protection of staging and main requires it (ADR-758, Consequences).
 #
 # It reads the facts of the event only: no checkout, no code of the pull request and no permission.
 name: platform-release-source
@@ -29,6 +31,8 @@ jobs:
           BASE_REF: ${{ github.event.pull_request.base.ref }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          AUTOMATION: 'github-actions[bot]'
         run: |
           set -euo pipefail
           case "$BASE_REF" in
@@ -40,4 +44,8 @@ jobs:
             echo "release source: a pull request into $BASE_REF must come from $want of $REPO, not from $HEAD_REF of $HEAD_REPO"
             exit 1
           fi
-          echo "release source: $want -> $BASE_REF of $REPO"
+          if [ "$AUTHOR" != "$AUTOMATION" ]; then
+            echo "release source: only the release automation ($AUTOMATION) opens $want -> $BASE_REF, not $AUTHOR"
+            exit 1
+          fi
+          echo "release source: $want -> $BASE_REF of $REPO, opened by $AUTOMATION"

@@ -168,7 +168,7 @@
     {
       "workflow": ".github/workflows/platform-release-source.yml",
       "job": "source",
-      "reason": "Source branch of a release (ADR-758): fails a pull request into staging that does not come from develop of this repository and one into main that does not come from staging; runs only for these two base branches, reads the event's facts without a checkout and tests nothing."
+      "reason": "Source branch of a release (ADR-758): fails a pull request into staging that does not come from develop of this repository and one into main that does not come from staging, and every one the release automation did not open; runs only for these two base branches, reads the event's facts without a checkout and tests nothing."
     },
     {
       "workflow": ".github/workflows/platform-web.yml",

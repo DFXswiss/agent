@@ -60,9 +60,12 @@ along `develop` -> `staging` -> `main` only through the two **release pull reque
   pull request of each pair whose head branch has commits the base lacks and that has none open.
 - Nobody else opens them: not a person on GitHub, and not an agent with `gh pr create` or the platform's
   `github.create_pull_request`. `.github/workflows/platform-release-source.yml` fails every pull request into
-  `staging` whose head is not `develop` of this repository, and every one into `main` whose head is not `staging` of
-  this repository. Whether that check is required for a merge is a branch protection setting of the repository, set
-  by its administrators.
+  `staging` whose head is not `develop` of this repository, every one into `main` whose head is not `staging` of
+  this repository, and every one the release automation did not open (its author is not `github-actions[bot]`, the
+  identity of the workflow token). The check refuses; it blocks a merge only once the branch protection of `staging`
+  and `main` requires it, a setting of the repository's administrators (Consequences).
+- The release pull request `develop` -> `main` that the automation opened before this decision is closed with this
+  change by a person who may close it; it is no release pull request any more and must never be merged.
 - Merging a release pull request is a person's decision; nobody merges into `main` except the owner. The merge is
   the last act of a person: the environment of the base branch releases by itself (section 2).
 - A release pull request is not held for Review 1 (`scripts/review_hold.py`, `release_pairs`) and is outside the A38
@@ -104,25 +107,36 @@ and are not per environment yet (none of them carries a secret or data):
 
 ### 5. The hub of an environment: steps of an automatic release
 
-In this order, for the head commit of the environment's branch; the running hub serves until step 5:
+In this order, for the head commit of the environment's branch; the running hub serves until step 4:
 
 1. **Source and image** of the commit, built beside the running hub. Red: nothing changed; the commit is marked.
 2. **Plan**: `agent-hub migrate --plan --list` from the new image (owner connection, read-only). It prints `plan
-   <applied> <pending>` and the pending versions. Red (exit 1 with `failed <step>`: an applied migration the image does
-   not have, a changed checksum, no owner connection): nothing changed; the commit is marked. The image is older than
-   the database or its migrations were edited - a fix in the repository, never on the host.
+   <applied> <pending>` and the pending versions. Red is exit 1 with `failed <step>`; nothing changed, and the step
+   says what it means:
+   - `failed checksum` (an applied migration the image does not have, or one whose name or checksum differ) and
+     `failed files` (the image's migration files are unreadable or malformed): the commit is at fault. It is marked;
+     the fix is a new commit, never a change on the host.
+   - `failed config` (a variable is missing or wrong) and `failed owner` (no connection as the owner, or the role is
+     not the database's owner - also while the database restarts): the host is at fault, or it will pass. The commit
+     is **not** marked: the timer tries the same commit again on its next run, and a failure that stays is an alert
+     of the host.
 3. **Restore point**, only when the plan has a pending migration: a physical copy of the running database
-   (ADR-618 section 1). Red: nothing changed; the commit is marked. Without a restore point a release with a
-   migration does not go on, in every environment whose data must survive a failed migration - production always.
-   Without a pending migration no backup is taken.
+   (ADR-618 section 1). Red: nothing changed; the commit is not marked (the host is at fault) and is tried again. A
+   release with a pending migration never goes on without its restore point, in every environment: step 6 has no
+   other way back. Without a pending migration no backup is taken.
 4. **Stop** the running hub: exactly one hub process per database (hub-operation.md §1).
 5. **Migrate**: `agent-hub migrate` from the new image. It prints `applied <n>` or `unchanged <n>`; every pending
    file is applied in one transaction. Red (`failed <step>`): the transaction is rolled back, the schema is the old
-   one; start the previous image and mark the commit. No restore is needed.
+   one; start the previous image and mark the commit. No restore is needed. The one exception is a connection that
+   breaks during the commit of that transaction: `failed migrate` is printed although the migration may be applied,
+   so after a red step 5 the timer reads the plan again (`migrate --plan` of the new image) and, when nothing is
+   pending any more, takes the way back of step 6 for an applied migration.
 6. **Start** the hub of the new image and **check** it: `GET /v1/health`, and the checks of the stack. Red without a
-   migration in step 5: start the previous image on the same database. Red after a migration was applied: the
-   previous image refuses the newer schema, so the way back restores the restore point of step 3 and starts the
-   previous image; writes since step 3 are lost (ADR-504 section 8). The commit is marked in both cases.
+   migration in step 5: start the previous image on the same database. Red after a migration was applied: the way
+   back restores the restore point of step 3 and then starts the previous image; writes since step 3 are lost
+   (ADR-504 section 8). The restore is required, not an option: `agent-hub serve` does not read the schema version,
+   so the previous image would start on the newer schema without complaint and run on a schema it was not built
+   for (only its `migrate` refuses, with `failed checksum`). The commit is marked in both cases.
 
 A marked commit is not tried again. The environment stays on its previous commit until the branch has a new head.
 
@@ -157,7 +171,11 @@ hub. Which devices belong to DEV and to STG is a decision of the owner, taken ou
   moves from one environment to another except commits.
 - The host side (the timer, the three hosts, DNS, certificates, the registrations of section 4) is outside this
   repository, in the operator's infrastructure repository.
-- Open, as named in section 6: the device timer and the device assignment to DEV and STG. Open as well: the branch
-  protection that makes `platform-release-source` a required check of `staging` and `main`, and - until the release
-  automation opens a pull request with an identity whose events start workflows - the first run of that check on a
-  release pull request comes with the next push to its head branch, not with its opening.
+- Open, as named in section 6: the device timer and the device assignment to DEV and STG.
+- Open, settings of the repository that only its administrators change: the branch protection of `staging` (as
+  `main` has it: no direct push, so that every commit of a release pull request came through a reviewed pull request
+  to `develop`), `platform-release-source` as a required check of `staging` and `main`, and closing the old release
+  pull request `develop` -> `main` (section 3).
+- A pull request the automation opens with the workflow token starts no workflow run by its opening. The checks of
+  a release pull request (the source check and the suites of section 3) first run with the next push to its head
+  branch; until then the push run of the same commit on the head branch is its test evidence.

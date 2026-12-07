@@ -21,17 +21,18 @@ runs, to the devices of that environment.
 ## 0. The hub's automatic release, step by step
 
 The host's timer runs these steps in this order for the head commit of the environment's branch; the running hub
-serves until step 4. A step that turns red ends the release, the commit is marked on the host and not tried again;
-the next head of the branch is the next attempt.
+serves until step 4. A step that turns red ends the release. A commit that is at fault is marked on the host and not
+tried again - the next head of the branch is the next attempt; a failure of the host (steps 2 and 3 below) marks
+nothing, and the timer tries the same commit again on its next run.
 
 | # | Step | Red means |
 |---|---|---|
-| 1 | source and hub image of the commit, built beside the running hub | nothing changed |
-| 2 | `agent-hub migrate --plan --list` from the new image (owner connection, read-only): `plan <applied> <pending>` and the pending versions | exit 1, `failed <step>`: the image lacks an applied migration, a checksum changed, or the owner connection failed. Nothing changed. The fix is a commit, never a change on the host |
-| 3 | only with a pending migration: a restore point, the physical copy of the running database (ADR-618 section 1) | nothing changed. A release with a migration never goes on without its restore point; production always takes it |
+| 1 | source and hub image of the commit, built beside the running hub | nothing changed; the commit is marked |
+| 2 | `agent-hub migrate --plan --list` from the new image (owner connection, read-only): `plan <applied> <pending>` and the pending versions | exit 1 with `failed <step>`; nothing changed. `failed checksum` (the image lacks an applied migration, or a name or checksum differs) and `failed files` (the image's migration files): the commit is at fault and is marked; the fix is a commit, never a change on the host. `failed config` and `failed owner` (a variable, the owner connection, also while the database restarts): the host is at fault; the commit is not marked and is tried again |
+| 3 | only with a pending migration: a restore point, the physical copy of the running database (ADR-618 section 1) | nothing changed; the commit is not marked. A release with a pending migration never goes on without its restore point, in every environment |
 | 4 | stop the running hub (exactly one hub process per database) | the old hub keeps running: start nothing new |
-| 5 | `agent-hub migrate` from the new image: `applied <n>` or `unchanged <n>`; all pending files in one transaction | `failed <step>`: rolled back, the schema is the old one. Start the previous image; no restore |
-| 6 | start the hub of the new image and check it (`GET /v1/health`, the checks of the stack) | without a migration in step 5: start the previous image on the same database. After an applied migration: restore the restore point of step 3 and start the previous image; writes since step 3 are lost |
+| 5 | `agent-hub migrate` from the new image: `applied <n>` or `unchanged <n>`; all pending files in one transaction | `failed <step>`: rolled back, the schema is the old one. Start the previous image; no restore; the commit is marked. First read the plan again (`migrate --plan` of the new image): when nothing is pending any more, the connection broke during the commit and the migration is applied - then the way back is that of step 6 |
+| 6 | start the hub of the new image and check it (`GET /v1/health`, the checks of the stack) | the commit is marked. Without a migration in step 5: start the previous image on the same database. After an applied migration: restore the restore point of step 3, then start the previous image; writes since step 3 are lost. Never start the previous image without that restore: `agent-hub serve` does not read the schema version and would run on the newer schema |
 
 An environment whose release turned red keeps running its previous commit. Each environment has its own database,
 keys and registrations ([hub-operation.md §2](hub-operation.md#2-configuration-agent_hub_-fail-closed)): nothing of
