@@ -303,6 +303,31 @@ def test_a_deployment_of_functions_and_redirects_alone(
     run(store_dsn, monkeypatch, tmp_path, body)
 
 
+def test_a_probe_is_only_a_file_whose_path_the_answer_can_name(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Pack paths may be longer than `smoke.probe` of the contract: such a file is never the probe, so the answer of a
+    deployment that exists always passes the contract (and names the way back)."""
+
+    async def body(env: Env, api: Cloudflare, op_env: OpEnv, workvms: WorkVmsDouble) -> None:
+        store(env, token_body(wgs=[WG]))
+        stem = "/".join(["d" * 99] * 10)  # sorts first; ten directories of 99 characters
+        long_path = f"{stem}/{'e' * (executors.PROBE_PATH_MAX - len(stem) - 4)}.css"  # one character too long
+        assert len(long_path) == executors.PROBE_PATH_MAX + 1
+        workvms.dirs["deploy/build"] = {"index.html": b"<html>", long_path: b"x{}", "z.js": b"new();"}
+        api.site = {"index.html": b"<html>", "z.js": b"new();"}
+        lean = {key: value for key, value in PARAMS.items() if key != "functions"}
+        found = await deploy(context(env, op_env, lean))
+        assert (found["smoke"]["probe"], found["smoke"]["ok"]) == ("z.js", True)
+        env.hub.check("ops/cloudflare.pages_deploy.result.json", found)
+        workvms.dirs["deploy/build"] = {"index.html": b"<html>", long_path: b"y{}"}
+        alone = await deploy(context(env, op_env, lean))
+        assert (alone["smoke"]["probe"], alone["smoke"]["ok"]) == (None, True)  # `/` alone is checked
+        env.hub.check("ops/cloudflare.pages_deploy.result.json", alone)
+
+    run(store_dsn, monkeypatch, tmp_path, body)
+
+
 def test_a_static_site_of_assets_alone_is_deployed_as_multipart(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

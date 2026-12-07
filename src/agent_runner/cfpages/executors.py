@@ -10,8 +10,9 @@ The device deploys itself - the token never reaches a session or a VM: the task 
 assets Cloudflare does not hold yet, creates the deployment with branch, commit hash and commit message, waits until
 Cloudflare has deployed it and runs the smoke test against the real address: a production deployment at the project's
 first custom domain (else `<subdomain>`), a preview at its branch alias (else its own URL). The probe is `smoke_path`
-when the session names a deployed file, else the first file (sorted, no HTML, at most `PROBE_BYTES`) that Cloudflare did
-not hold before - a file only this deployment serves; without one only `/` is checked. A failed smoke test does not
+when the session names a deployed file, else the first file (sorted, no HTML, at most `client.PROBE_LIMIT` bytes and a
+path of at most `PROBE_PATH_MAX` characters) that Cloudflare did not hold before - a file only this deployment serves;
+without one only `/` is checked. A failed smoke test does not
 fail the operation: the deployment exists, the answer says so and names the way back.
 
 **Rollback**: `POST .../deployments/{id}/rollback` - production serves that earlier deployment again; the smoke test
@@ -84,6 +85,9 @@ UNFINISHED = (
 )
 ASSET_STAGES = frozenset({"check_missing", "upload", "upsert"})
 """The requests made with the upload JWT, not with the owner's token."""
+PROBE_PATH_MAX = 1024
+"""The longest probe path the answer names: `maxLength` of `cloudflare_smoke.probe` (`contracts/ops/objects.json`), as
+`smoke_path` (`operations.checks._vm_dir`)."""
 NO_ADDRESS = client.Smoke(None, False, None, 0, None, None)
 """The smoke test when Cloudflare named no address at all."""
 
@@ -167,12 +171,15 @@ def _named_probe(plan: files.Plan, smoke_path: str | None) -> files.Asset | None
 
 
 def _probe(plan: files.Plan, missing: set[str], named: files.Asset | None) -> tuple[str, str] | None:
+    """The probe of the smoke test (module docstring); a file whose path the answer cannot name (`smoke.probe`, at
+    most `PROBE_PATH_MAX` characters) is never chosen."""
     if named is not None:
         return named.path, named.sha256
     for asset in plan.assets:
         if (
             asset.key in missing
             and asset.size <= client.PROBE_LIMIT
+            and len(asset.path) <= PROBE_PATH_MAX
             and files.extension(asset.path).lower() not in ("html", "htm")
         ):
             return asset.path, asset.sha256

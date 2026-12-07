@@ -621,7 +621,8 @@
    "PROBE_LIMIT": "size"
   },
   "src/agent_runner/cfpages/executors.py": {
-   "MAX_MESSAGE": "size"
+   "MAX_MESSAGE": "size",
+   "PROBE_PATH_MAX": "size"
   },
   "src/agent_runner/cfpages/files.py": {
    "MAX_ASSETS": "external",
