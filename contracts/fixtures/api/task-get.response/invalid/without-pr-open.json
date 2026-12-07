@@ -15,5 +15,14 @@
     "pr_links": 4
   },
   "sessions": [],
-  "transitions": []
+  "transitions": [],
+  "usage": {
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "cache_tokens": 0,
+    "value_micro_usd": 0,
+    "value_bases": [],
+    "context_share": null,
+    "updated_at": null
+  }
 }

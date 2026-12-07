@@ -237,7 +237,9 @@ serves the web build). Each stage is a separate signed commit per repository.
   hub's cap (10 000 / `LIMIT_MAX` pages) is read; a device not found shows no reachability. Invitation statuses: the
   verified log decides which invitations exist and which were accepted, the hub pages are hints (open, opened,
   registered); while older pages are unread the rows stop at the oldest invitation the read pages name, so none
-  appears out of place before "Load more". `OpenInvites` serves device invitations only.
+  appears out of place before "Load more". Changed 2026-12-04 (`contracts/changes/INVITE-STATUS.md`): the hub's
+  `status` and `accepted_by` decide; the verified log only confirms each row (zero trust) and no longer cuts the list,
+  so the rows of unread pages wait for "Load more". `OpenInvites` serves device invitations only.
 - **Usage merge (B):** deltas merge only under the same (session, `model`, `access_origin`); a change writes the
   pending row out first. `at` is the time of the newest merged request (a request without a valid time keeps the one
   before). Pending rows always count in the uncounted budget, independent of `MAX_ITEMS`.
@@ -500,6 +502,9 @@ develop's pull-request views came after the gate's registries and failed them, a
 - **Data set.** `pr_links` (1 000): the founder links pull requests through the hub's own `link_by_user` with sealed
   bodies, 3 of 4 to the big task – the workgroup's view and the task's tab both exceed one hub page (100) and the
   window (200); the situation view's `ensureLinks` reads them in 5 of its 10 pages.
+- **Data set.** `task_links` (1 000, ADR-455 section 4): the big task "relates to" 1 000 other tasks – the hub's bound
+  per task –, rows without content inserted directly; the task page's links (`list:task.links`, measured with
+  `tab:details`) exceed the window (200), and only the shown links read their other task.
 - **Registries.** View types `pulls` and `task.pulls` (ui-views contract, web and hub copies), the two SPA routes
   of the hub, the bound `paged` of `GET /v1/workgroups/{wg}/pr-links`. KOR-48 adds no device event kind. The newest-first event pages are those of develop (KOR-44, `backwards`, `next_after` kept), with
 this package's index order (one kind is an equality) on top.

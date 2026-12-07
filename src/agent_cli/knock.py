@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .runtime import Runtime
+from .runtime import _UUID_RE, Runtime
 from .store import Store, StoreConnectionError, StoreError
 from .watch import acked_assigned_ids, pending_assigned, refresh_assigned_queue_files
 
@@ -12,8 +12,8 @@ KNOCK_PREFIX = "da ist Post id "
 
 
 def knock_text(activity_id: str) -> str:
-    if activity_id == "":
-        raise StoreError("knock activity id is empty")
+    if _UUID_RE.fullmatch(activity_id) is None:
+        raise StoreError("knock activity id is not a UUID")
     return f"{KNOCK_PREFIX}{activity_id}"
 
 
@@ -54,6 +54,10 @@ def deliver(
     activity_id: str,
 ) -> str:
     """Send the knock or leave it queued. Returns sent|queued|unread|missing."""
+    if _UUID_RE.fullmatch(activity_id) is None:
+        # Only a lowercase UUID is ever typed; a wake under any other id is closed unsent.
+        store.claim_wake(activity_id)
+        return "missing"
     if store.wake_delivered(activity_id):
         return "sent"
     activity = store.row("activity", activity_id)

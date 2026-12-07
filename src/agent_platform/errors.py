@@ -182,6 +182,15 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "connected although it kept nothing. Ask your user to disconnect it in the settings (Connected agents), "
         "then pair again."
     ),
+    ("invalid_argument", "view_name_taken"): (
+        "Another of your own views already has this name (any case): choose another name, or save into that view with "
+        "`--view <name>`; the list of views shows their names."
+    ),
+    ("invalid_argument", "map_invalid"): (
+        "A `--map COLUMN=TARGET` names no standard column or field, or a `--map` or `--ignore-column` names a column "
+        "the file does not have, or one column is mapped twice: correct the column names (as in the file's header row, "
+        "any case) and run the import again."
+    ),
     ("invalid_argument", "org_ambiguous"): (
         "More than one organization fits (`orgs` names them when known): name one with `--org <org_id>` and, for "
         "another workgroup than its default one, `--wg <wg_id>`. `agent-platform org list` shows their names; in a "
@@ -245,8 +254,56 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "Name exactly one screen: `--login <request_id>` (a Claude login waiting for a check for humans), "
         "`--session <session_id>` or `--task <task_id>` (an open platform browser)."
     ),
+    ("no_device", "device_offline"): (
+        "A device can serve this, but none of them is online now; wait until one is back (`agent-platform device "
+        "list`) and run the command again."
+    ),
     ("no_device", "session_not_running"): (
         "The session runs on no device now; start it again (`agent-platform task prompt`) and run the command again."
+    ),
+    ("hub_refused", "hub_outdated"): (
+        "The hub does not support this yet (custom fields, labels, saved views, links or the import of ADR-455); "
+        "nothing was changed. Run the command again once the platform is updated."
+    ),
+    ("not_found", "topic_unknown"): (
+        "The organization has no topic with this ID: find it with `agent-platform topic list --org <org_id>`, or "
+        "create one with `agent-platform topic create`."
+    ),
+    ("not_found", "link_unknown"): "The link is not known: list the task's links with `agent-platform task links`.",
+    ("hub_refused", "link_exists"): (
+        "The two tasks are linked with this kind already, in this direction or the other way round (every kind refuses "
+        "the reverse pair): the refusal names that link (`link_id`, `relation`, when it could be read), and "
+        "`agent-platform task links --task <task_id>` lists them all; nothing was changed."
+    ),
+    ("hub_refused", "link_limit"): (
+        "The task has as many links as the platform allows: remove one it no longer needs with "
+        "`agent-platform task unlink --task <task_id> --link <link_id>`, then link again."
+    ),
+    ("invalid_argument", "link_other_org"): (
+        "The two tasks belong to different organizations, and a link joins two tasks of one organization only; "
+        "nothing was changed."
+    ),
+    ("invalid_argument", "key_column_missing"): (
+        "The file has no column for the key of the import (the topic's unique field, or the one `--key` names): every "
+        "run would create every task again. Add the key column (or name it with `--map`), then run the import again."
+    ),
+    ("invalid_argument", "unique_taken"): (
+        "Another task of the topic already holds this value of a unique field; choose another value, or find that task "
+        "with `agent-platform task list --org <org_id> --topic <topic_id>`."
+    ),
+    ("invalid_argument", "unique_unchecked"): (
+        "Another task of the topic has custom field values that cannot be opened with the keys held here, so whether "
+        "it holds this unique value cannot be checked; nothing was changed. A member who holds that key (or that "
+        "member's agent) can make the change."
+    ),
+    ("invalid_argument", "meta_locked"): (
+        "The task's newest title and description cannot be opened with the keys held here (a key of an older epoch is "
+        "missing), so they are not overwritten from an older version; nothing was changed. A member who holds that key "
+        "(or that member's agent) can change them."
+    ),
+    ("invalid_argument", "fields_locked"): (
+        "The task's custom fields cannot be opened with the keys held here (a key of an older epoch is missing), so "
+        "they are not overwritten from here; a member who holds that key (or that member's agent) can change them."
     ),
     ("hub_refused", "author_not_writer"): (
         "The newest version of this record was written by an author this account does not accept now, so it does not "
@@ -288,6 +345,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The mode needs other modes that are off (`missing`, when the hub names them; `modes list` shows what each "
         "mode needs). Switch them on together, the needed ones first: `task mode on --task <task_id> --mode <needed> "
         "--mode <name>`, or with a new task `task create --mode <needed> --mode <name>`."
+    ),
+    ("invalid_argument", "rows_invalid"): (
+        "Rows of the file have errors (`rows`: the row numbers with their reasons), so nothing was written: run the "
+        "same `task import` without `--apply` for the full report, correct the file and run it again with `--apply`."
     ),
     ("not_found", "mode_or_task"): (
         "The task or the mode is not known: check the task ID with `task list --wg <wg_id>` and the mode's name with "

@@ -9,8 +9,9 @@
 //   again"). A row never queues a pull request whose link the hub knows as merged or closed (`outcome`,
 //   contracts/changes/PR-LINKS.md; `ui/pulls/hooks.ts` `usePull`): it is shown with that outcome, and only "Check
 //   again" reads it.
-// - The device: the task's device when the task's main session names one the verified logs let the user address,
-//   else a device assigned to the workgroup (online ones first); none is `device_not_assigned`.
+// - The device: the one the hub prefers for the purpose `pull_status` (`GET /v1/me/devices?purpose=pull_status`, E-58:
+//   the device of the task's main session, else a device assigned to the workgroup, online ones first), used only
+//   when the verified logs let the user address it; none is `device_not_assigned`.
 // - The answer: `done` gives each pull request its `pull_state` (one the answer leaves out is `unavailable`); `failed`
 //   gives every pull request of the batch the request's code (`github_not_connected`: the view offers "Connect
 //   GitHub", E-05); a request the hub ended without an answer is `timeout` (expired) or `request_failed`; no end
@@ -26,7 +27,7 @@ import { REQUEST_FAILED } from '../requests/bodies';
 import { PULLS_MAX, type PullState } from './checks';
 import {
   deviceKeys,
-  eligibleDevices,
+  devicesFor,
   latestResponse,
   prepareRequest,
   RequestError,
@@ -97,18 +98,11 @@ function queueOf(store: Store): Queue {
 
 /** The device a request goes to (module comment). */
 export async function pickDevice(context: TasksContext, target: StatusTarget): Promise<string> {
-  const { store } = context;
-  const state = store.getState();
-  const main = target.task === null ? null : (state.tasks.tasks[target.task]?.main_session_id ?? null);
-  const own = main === null ? null : (state.tasks.sessions[main]?.row.device_id ?? null);
-  if (own !== null && deviceKeys(store, own) !== null) return own;
-  const candidates = (await eligibleDevices(context))
-    .filter((item) => item.org_id === target.org && item.wg_ids.includes(target.wg))
-    .filter((item) => deviceKeys(store, item.device_id) !== null)
-    .sort((a, b) => Number(b.online) - Number(a.online));
-  const found = candidates[0];
-  if (found === undefined) throw new RequestError('device_not_assigned');
-  return found.device_id;
+  const scope = { wg: target.wg, ...(target.task !== null && { task: target.task }) };
+  const { preferred } = await devicesFor(context, 'pull_status', scope);
+  if (preferred === null || deviceKeys(context.store, preferred) === null)
+    throw new RequestError('device_not_assigned');
+  return preferred;
 }
 
 /** Waits for the end of a request: the final view, or null after `REQUEST_MS`. */

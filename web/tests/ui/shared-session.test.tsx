@@ -289,8 +289,8 @@ describe('triggered by', () => {
 describe('consumption per person', () => {
   const people = (t: TaskWorld) => [
     { user_id: t.me.id, ...totals },
-    { user_id: BOB, ...totals, runtime_micro_usd: 0 },
-    { user_id: null, ...totals, tokens_micro_usd: 0 },
+    { user_id: BOB, ...totals, runtime_micro_usd: 0, total_micro_usd: 445_200 },
+    { user_id: null, ...totals, tokens_micro_usd: 0, total_micro_usd: 3000 },
   ];
 
   it('shows the people of the organization when the hub sends them', async () => {
