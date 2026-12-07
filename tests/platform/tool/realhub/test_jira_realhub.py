@@ -12,6 +12,8 @@ from typing import Any
 import pytest
 
 from agent_hub.errors import HubError
+from agent_hub.events import routes as hub_routes
+from agent_hub.events import store as hub_store
 from agent_hub.tasks import fields as hub_fields
 from agent_platform import customfields, sessions
 from agent_platform.errors import PlatformError
@@ -825,6 +827,8 @@ def test_import_of_a_list_kept_elsewhere(real: RealHub, tmp_path: Path, monkeypa
     monkeypatch.setattr(hub_fields, "put_fields", refuse)
     refused = ada.tool.run(*base, "--apply")[1]
     assert (refused["error"], refused["hub_error"]) == ("hub_refused", "forbidden")
+    # the second row stopped after its task was created: the first row is done, the second names its orphan
+    assert (refused["stopped_at_row"], refused["rows_done"], refused["orphan_task_id"]) == (2, [1], failed[0])
     monkeypatch.undo()
     again = run_ok(ada.tool, *base, "--apply")
     assert [(row["action"], row["changes"], row["task_id"]) for row in again["rows"]][1] == (
@@ -845,6 +849,43 @@ def test_import_of_a_list_kept_elsewhere(real: RealHub, tmp_path: Path, monkeypa
     first = run_ok(ada.tool, "task", "show", "--task", str(again["rows"][0]["task_id"]))["task"]
     assert (first["assignee_id"], {row["name"]: row["value"] for row in first["fields"]}["Aktiv"]) == (ada.id, True)
     assert run_ok(ada.tool, *base, "--apply")["counts"]["unchanged"] == 2
+
+
+def test_an_import_stopped_before_the_key_is_completed(
+    real: RealHub, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hub refuses the `task.fields` of a new task (the key, written right after `POST /v1/tasks`): the run names
+    the task created without its key (`orphan_task_id`), and the re-run finds it by its title and completes it - an
+    update of the same task, never a second one."""
+    ada, org, wg, topic = _setup(real)
+    _fields(ada, org, topic)
+    path = tmp_path / "security.csv"
+    path.write_text(SEVEN, encoding="utf-8")
+    base = ("task", "import", "--wg", wg, "--topic", topic, "--file", str(path), "--repo-owner", "example-org")
+    appended = hub_store.append_events  # the one `POST /v1/events` calls (`agent_hub.events.routes`)
+    seen: list[str] = []
+
+    def refuse_second_values(connection: Any, events: Any, *args: Any, **kwargs: Any) -> Any:
+        kinds = [event.get("header", {}).get("kind") for event in events if isinstance(event, dict)]
+        if "task.fields" in kinds:
+            seen.append("task.fields")
+            if len(seen) == 2:  # the key of the second row
+                raise HubError("forbidden")
+        return appended(connection, events, *args, **kwargs)
+
+    monkeypatch.setattr(hub_routes, "append_events", refuse_second_values)
+    refused = ada.tool.run(*base, "--apply")[1]
+    monkeypatch.undo()
+    assert (refused["hub_error"], refused["stopped_at_row"], refused["rows_done"]) == ("forbidden", 2, [1])
+    orphan = refused["orphan_task_id"]
+    again = run_ok(ada.tool, *base, "--apply")
+    assert [(row["action"], row["task_id"]) for row in again["rows"]] == [
+        ("unchanged", again["rows"][0]["task_id"]),
+        ("update", orphan),
+    ]
+    assert "ID" in again["rows"][1]["changes"]
+    assert len(run_ok(ada.tool, "task", "list", "--wg", wg)["tasks"]) == 2
+    assert run_ok(ada.tool, "task", "show", "--task", orphan)["task"]["status"] == "completed"
 
 
 def test_grouped_lists_and_views(real: RealHub) -> None:
@@ -876,6 +917,7 @@ def test_grouped_lists_and_views(real: RealHub) -> None:
     # the org dashboard groups by a field of its topic as well
     by_org_phase = grouped("task", "list", "--org", org, "--topic", topic, "--group-by", "field:Phase")
     assert by_org_phase == by_phase
+    assert grouped("task", "overview", "--org", org, "--topic", topic, "--group-by", "field:Phase") == by_phase
     by_urgency = grouped("task", "overview", "--org", org, "--group-by", "urgency")
     assert [(name, count) for name, count, _rows in by_urgency] == [("urgent", 1), ("normal", 3)]
     by_person = grouped("task", "list", "--org", org, "--group-by", "assignee")
