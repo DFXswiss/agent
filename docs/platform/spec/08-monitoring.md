@@ -221,22 +221,25 @@ A timeline longer than 6 hours is folded to at most 4320 points (two neighbours 
 available bytes, the larger pressure and the later CPU time; a pair with a missed point stays missed; the step
 doubles), so it still covers the whole runtime.
 
-The runner reads the finished timeline once, after the job ended and before its VM goes (`workvm-job memory <id>`,
-`agent_runner/workvm/jobmemory.py`, never while the job runs), and sends it as the outbox item `job_memory`; the hub
-keeps it in `job_memory` for 90 days like the rollups. A job of an older work image has no timeline (logged as
-`runner.workvm job_memory_missing`), and so has a job whose work VM's alarm is raised (`reason=unresponsive`: its
-teardown does not ask it, HOT-45). Read it with `GET /v1/monitoring/job?id=<tr-…|j-…>` (03-api.md §4.11),
-`agent-platform test show <tr-…|j-…>` (its `memory`, with the hub's summary) and in the web on the card of an ended test
-run and of an ended work VM job (`workvm.run`), with charts of the job's memory, the VM's memory pressure and the job's
+The runner reads the timeline once, after the job ended and before its VM goes (`workvm-job memory <id>`,
+`agent_runner/workvm/jobmemory.py`) - or, for a job still running when its VM is torn down (`lost`), at that teardown,
+up to that moment - and sends it as the outbox item `job_memory`; the hub keeps it in `job_memory` for 90 days like the
+rollups. A job of an older work image has no timeline (logged as `runner.workvm job_memory_missing`), and so has a job
+whose work VM's alarm is raised or that did not answer for the job at its teardown (`reason=unresponsive`: its teardown
+does not ask it again, HOT-45). The job's start and end on the VM's clock anchor the timeline only as a pair, when both
+lie within the runner's window of the job widened by one minute; otherwise that window. Read it with
+`GET /v1/monitoring/job?id=<tr-…|j-…>` (03-api.md §4.11), `agent-platform test show <tr-…|j-…>` (its `memory`, with the
+hub's summary) and in the web on the card of an ended test run and of an ended work VM job (`workvm.run`) and on the
+row of an ended CI check in the task tab "CI", with charts of the job's memory, the VM's memory pressure and the job's
 CPU. The hub orders the points by offset and computes what both show of them (E-58, `job_view` in
 `agent_hub/monitoring/read.py`): the cores the job used since the point before (`cores`, per point, null where not
 known, never 0) and the `summary` (points, missed points, the largest job bytes, the smallest available bytes, the
 largest pressure, the most cores, the peak - the cgroup's, else the largest measured bytes - and the OOM kill); the web
-and the agent tool only show them. A CI check's job (`j-…`) is named by its audit row `ci.job` (stage `ended`, detail
-`job_id`), whose row in the web's audit view opens the same timeline; `agent-platform test show <j-…> --task <task>`
-gives it with `job` null (a CI job has no `workvm.run` event). The runner's window of a test run's or CI check's job is
-the job's own start (when the helper started it, not when the run was requested) and its end, taken before the log
-capture; the timeline's times are the VM's own when they lie within that window (60 s slack). A timeline reaches the hub
+and the agent tool only show them. A CI check's job (`j-…`) is named by its `ci.check` event (`job_id`), whose row in the
+task tab "CI" opens the same timeline (06-web.md §5.6a), and by its audit row `ci.job` (stage `ended`, detail
+`job_id`); `agent-platform test show <j-…> --task <task>` gives it with `job` null (a CI job has no `workvm.run`
+event). The runner's window of a test run's or CI check's job is the job's own start (when the helper started it, not
+when the run was requested) and its end, taken before the log capture. A timeline reaches the hub
 a few seconds after the job's end: the web reads a missing one again ("Reload", or when it is opened again).
 
 ### 4.2 The VM start queue of a device (VM-QUEUE)

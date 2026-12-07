@@ -199,11 +199,15 @@ def ms(moment: datetime) -> int:
         (T0 + timedelta(seconds=3), T0 + timedelta(seconds=17), ("12:00:03.000", "12:00:17.000")),
         # a VM clock a little behind the host's (within CLOCK_SLACK) still counts
         (T0 - timedelta(seconds=30), T0 + timedelta(seconds=25), ("11:59:30.000", "12:00:25.000")),
-        # a job that did not end (lost at teardown): the runner's end
-        (T0 + timedelta(seconds=3), None, ("12:00:03.000", "12:00:20.000")),
+        # a job that did not end (lost at teardown): nothing confirms the VM's start, the runner's window for both
+        (T0 + timedelta(seconds=3), None, ("12:00:00.000", "12:00:20.000")),
         # a clock the session moved: the runner's window
         (T0 - timedelta(hours=2), T0 + timedelta(hours=2), ("12:00:00.000", "12:00:20.000")),
         (None, None, ("12:00:00.000", "12:00:20.000")),
+        # only one of the two inside the window (a VM clock ahead or behind by more than CLOCK_SLACK): never one time
+        # of each clock, the runner's window for both
+        (T0 + timedelta(seconds=3), T0 + timedelta(seconds=90), ("12:00:00.000", "12:00:20.000")),
+        (T0 - timedelta(seconds=90), T0 + timedelta(seconds=17), ("12:00:00.000", "12:00:20.000")),
     ],
 )
 def test_the_job_s_own_times_anchor_the_timeline(

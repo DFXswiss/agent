@@ -1503,7 +1503,8 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   when it was queued; per check its name, state ("Waiting for Review 1", queued, running, passed, failed, timed out,
   cancelled, error, superseded) with the reason, exit code and test counts, start, duration and "Open log" once it
   ended (the log viewer of §5.2, text only, one page at a time). There is no live log: a running check shows "After
-  the end".
+  the end". An ended check that names its job (`job_id`) also offers the job's memory and CPU timeline below its row
+  (JOB-TIMELINE, 08-monitoring.md §4.1), like the card of a test run (§5.4a): the tab is the check's one place for it.
 - **Source.** The verified, decrypted `ci.check` events of the task (`core/ci/checks.ts`): the newest four pages of the
   kind for the task (with `ref` = the run for one head) are read when the tab opens, the live channel adds the rest. A
   body that does not follow `body_ci_check` is left out; a later body of a run that names another head is left out.
@@ -2046,8 +2047,6 @@ stored credentials (§8.2) shows the record with its length.
 - `/o/:org/audit`: filters action, actor, workgroup, task, session, time; newest first; rows show actor display
   name, action, result, target names (decrypted where available), link to the referenced event. Admin: "Verify chain"
   (`GET /v1/orgs/{org}/audit/verify`) with result.
-- A row `ci.job` of an ended CI check that names its job (`job_id`, JOB-TIMELINE) offers the job's memory and CPU
-  timeline below it, like the card of a test run (§5.4a).
 - Task tab Audit: same view filtered by task.
 - Volume (ADR-086 §1): the rows are a windowed list (lists `audit` and `task.audit`): 100 rows at first, 50 more per
   "show older" or loaded page, at most 200 rendered; "Load more" (hub cursor) appears when the window reaches the

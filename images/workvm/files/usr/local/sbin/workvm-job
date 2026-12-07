@@ -811,6 +811,8 @@ def memory_timeline(directory: str) -> dict | None:
 def cmd_memory(job_id: str) -> None:
     found = memory_timeline(job_dir(job_id))
     print(json.dumps(found if found is not None else {"error": "not_found"}, separators=(",", ":")))
+
+
 def cmd_version() -> None:
     print(HELPER_VERSION)
 

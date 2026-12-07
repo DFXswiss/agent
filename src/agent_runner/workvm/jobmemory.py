@@ -187,11 +187,15 @@ def item(
     ended_at: datetime,
 ) -> dict[str, Any]:
     """The body of the outbox item `job_memory` (`contracts/outbox/objects.json#/$defs/body_job_memory`): start and end
-    are the job's own on the VM's clock - the origin of the samples' offsets - when they lie within the runner's window
+    are the job's own on the VM's clock - the origin of the samples' offsets - when both lie within the runner's window
     of the job (`started_at` before the job started, `ended_at` after it ended, each with `CLOCK_SLACK`), else that
-    window."""
-    start = _anchor(timeline.started_ms, started_at, ended_at) or started_at
-    end = _anchor(timeline.ended_ms, start, ended_at) or ended_at
+    window for both. They count only as a pair: one of them outside the window means a VM clock off by more than the
+    slack, so the other is no better, and a job without an end of its own (`lost` at teardown) has nothing to confirm
+    its start with; the two times never come from two clocks."""
+    start = _anchor(timeline.started_ms, started_at, ended_at)
+    end = _anchor(timeline.ended_ms, started_at, ended_at)
+    if start is None or end is None:
+        start, end = started_at, ended_at
     return {
         "job_id": job_id,
         "run_id": run_id,

@@ -4,6 +4,7 @@ teardown waits for it."""
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +12,7 @@ import pytest
 
 from agent_runner.github import snapshot
 from agent_runner.store.migrate import migrate
+from agent_runner.workvm.jobs import JobView, WorkVmError
 from agent_runner.workvm.manager import Identity, Run, WorkVms
 
 from .kit import ORG, SESSION, START, TASK, WG, World, session
@@ -115,3 +117,27 @@ def test_a_vm_whose_alarm_is_raised_is_not_asked_for_a_timeline(world: World) ->
     assert world.reported == []
     assert world.shell_calls == []
     assert "runner.workvm job_memory_missing job_id=j-0a1b2c3d4e5f reason=unresponsive" in world.logs
+
+
+def test_a_job_whose_vm_did_not_answer_at_teardown_is_not_asked_for_its_timeline(world: World) -> None:
+    """HOT-45: a VM that did not answer for a running job at its teardown (before its alarm is raised) is not asked
+    again for that job's timeline - the teardown would only wait for another call that times out."""
+    world.reported = []
+    world.timelines["*"] = TIMELINE
+    world.scripts["serve"] = (b"", "running", None)
+
+    async def body(vms: WorkVms) -> str:
+        await vms.request(session(), {})
+        served = await vms.call(None, session(), "workvm_exec", {"command": "serve", "sync": "none"})
+
+        async def silent(vm: Any, arguments: Mapping[str, Any], command: str | None = None) -> JobView:
+            raise WorkVmError("workvm_timeout")
+
+        vms._wait = silent  # type: ignore[method-assign]
+        await vms.release(session(), {})
+        return str(served["job_id"])
+
+    job = world.run(body)
+    assert world.reported == []
+    assert [call for call in world.shell_calls if call[1] == "memory"] == []
+    assert f"runner.workvm job_memory_missing job_id={job} reason=unresponsive" in world.logs

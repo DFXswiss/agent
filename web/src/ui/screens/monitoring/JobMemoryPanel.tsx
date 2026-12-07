@@ -26,7 +26,7 @@ import '../../../core/i18n/lazy/consumption';
 import '../../../core/i18n/lazy/testrun';
 import '../../../core/i18n/lazy/vm-memory';
 
-function Timeline({ timeline }: { readonly timeline: JobTimeline }) {
+function JobCharts({ timeline }: { readonly timeline: JobTimeline }) {
   const { t } = useI18n();
   const units = useUnits();
   const { peak_bytes: peak, max_job_cores: peakCores, max_psi_some_avg10: peakPressure } = timeline.summary;
@@ -109,7 +109,7 @@ function MemoryPanel({ id }: { readonly id: string }) {
           {t('monitoring.chart.failed', { title: t('testrun.memory.title'), code: entry.code! })}
         </p>
       )}
-      {entry.timeline !== null && <Timeline timeline={entry.timeline} />}
+      {entry.timeline !== null && <JobCharts timeline={entry.timeline} />}
     </div>
   );
 }

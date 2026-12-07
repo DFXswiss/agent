@@ -252,4 +252,30 @@ describe('task tab CI', () => {
     const viewer = screen.getByTestId('log.viewer');
     expect(viewer.querySelector('script, b, a')).toBeNull();
   });
+
+  it('opens the memory and CPU timeline of an ended check on its row (JOB-TIMELINE)', async () => {
+    const { t } = await logWorld();
+    t.client.on('GET /v1/monitoring/job', () => {
+      throw new HubError('not_found', 404);
+    });
+    show(t);
+    act(() =>
+      putEvents(t.store, t.wg, [
+        entry(t, body({ check: 'ended', state: 'passed', job_id: JOB_ID, exit_code: 0 })),
+        entry(t, body({ check: 'without', state: 'failed', exit_code: 1 })),
+        entry(t, body({ check: 'open', state: 'running', job_id: 'j-00000000000b' })),
+      ]),
+    );
+    const row = (name: string) => screen.getAllByTestId('ci.check').find((node) => node.dataset.check === name)!;
+    // the button is a lazy chunk; a check without a job (an older runner) and one still running offer nothing
+    const open = await within(row('ended')).findByTestId('job.memory.open');
+    expect(within(row('without')).queryByTestId('job.memory.open')).toBeNull();
+    expect(within(row('open')).queryByTestId('job.memory.open')).toBeNull();
+    expect(t.client.of('GET /v1/monitoring/job')).toHaveLength(0);
+    fireEvent.click(open);
+    await waitFor(() =>
+      expect(within(row('ended')).getByTestId('job.memory')).toHaveAttribute('data-status', 'missing'),
+    );
+    expect(t.client.of('GET /v1/monitoring/job')[0]!.target).toBe(`/v1/monitoring/job?id=${JOB_ID}`);
+  });
 });

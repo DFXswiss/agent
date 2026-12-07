@@ -1648,17 +1648,19 @@ class WorkVms:
         self.runs[job_id] = run
         return run
 
-    async def _record(self, job_id: str, view: JobView, *, state: str | None = None, initial: bool = False) -> None:
+    async def _record(
+        self, job_id: str, view: JobView, *, state: str | None = None, initial: bool = False, silent: bool = False
+    ) -> None:
         """Write the `workvm.run` event of a known job: `running` at its start (`initial`), its final state once. A
         final job with more output than the event keeps is captured as a log first, in the background; the event then
-        names the log."""
+        names the log. `silent`: the VM did not answer for the job just now (its timeline is not asked for)."""
         run = self.runs.get(job_id)
         final = (state or view.state) != "running"
         if run is None or (not final and not initial):
             return
         if final:
             del self.runs[job_id]
-            self._remember(run, job_id)
+            self._remember(run, job_id, silent=silent)
             if view.output_bytes > RUN_OUTPUT_LIMIT and self.deps.capture is not None:
                 task = asyncio.ensure_future(self._captured(run, job_id, view, state))
                 self.captures.setdefault(run.workvm_id, set()).add(task)
@@ -1666,13 +1668,14 @@ class WorkVms:
                 return
         await self._write_run(run, job_id, view, state=state, final=final)
 
-    def _remember(self, run: Run, job_id: str) -> None:
+    def _remember(self, run: Run, job_id: str, *, silent: bool = False) -> None:
         """Send the memory timeline of the ended job to the hub in the background (JOB-TIMELINE, `jobmemory`); the
-        teardown of its VM waits for it like for a log capture. A VM whose alarm is raised is not asked (HOT-45: its
-        teardown does not wait for calls that time out); the job then has no timeline, and the log line says why."""
+        teardown of its VM waits for it like for a log capture. A VM whose alarm is raised, or that just did not answer
+        for this job (`silent`), is not asked (HOT-45: its teardown does not wait for calls that time out); the job
+        then has no timeline, and the log line says why."""
         if self.deps.report_memory is None:
             return
-        if run.workvm_id in self.alerted:
+        if silent or run.workvm_id in self.alerted:
             self.deps.log(f"runner.workvm job_memory_missing job_id={job_id} reason=unresponsive")
             return
         task = asyncio.ensure_future(self._remembered(run, job_id))
@@ -1737,16 +1740,19 @@ class WorkVms:
 
     async def _settle_runs(self, vm: WorkVm, *, at_teardown: bool) -> None:
         """Record the final state of the runner's open runs of the VM; at teardown a still running job is `lost`. A VM
-        whose alarm is raised is not asked (HOT-45: its teardown does not wait for calls that time out)."""
+        whose alarm is raised is not asked (HOT-45: its teardown does not wait for calls that time out), and one that
+        did not answer for a job is not asked again for that job's timeline."""
         for job_id in [job_id for job_id, run in self.runs.items() if run.workvm_id == vm.id]:
+            silent = False
             try:
                 if vm.id in self.alerted:
                     raise WorkVmError("workvm_unresponsive")
                 view = await self._wait(vm, {"job_id": job_id, "wait_seconds": 0, "limit": RUN_OUTPUT_LIMIT})
             except WorkVmError:
                 view = JobView(job_id, "", "running", None, "", 0, 0, 0)
+                silent = True
             if view.state == "running" and at_teardown:
-                await self._record(job_id, view, state="lost")
+                await self._record(job_id, view, state="lost", silent=silent)
             elif view.state != "running":
                 await self._record(job_id, view)
 
