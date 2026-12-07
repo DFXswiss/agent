@@ -170,11 +170,13 @@ request, `adr/README.md`.)
     soon as ADR-470 §6 b is built. Nothing is decertified, so no reader drops a `CK`.
   - **Use.** From P5 on every new secret sealed "for the platform key" (records of operator secrets, new subscriptions
     and identities of section 2) is sealed for the central family; the operator CLI re-seals the operator secrets
-    imported in P3 for it and the hub drops their copies under the platform key. Runner devices stop sealing for the
-    platform key when the desired state says so (P1).
-  - The platform key of ADR-470 stays readable for the runner devices until the strip (P6); the central executor
-    drops it after the strip. Running sessions are not affected: model access runs through the relay since P3, the
-    operations through the central executor since P4, and no device loses its certification.
+    imported in P3 for it and the hub drops their copies under the platform key. **From P5 on nobody seals a `CK` for
+    an epoch of the platform key of ADR-470 any more** - not the runner devices (the desired state of P1 says so), not
+    the central executor and not a client: the sealing rule of ADR-470 §3 then applies to the central family only.
+  - The platform key of ADR-470 stays for reading only - for the runner devices until the strip (P6), for the central
+    executor until the central family covers every `CK` it read through it; then it drops it. Running sessions are not
+    affected: model access runs through the relay since P3, the operations through the central executor since P4, and
+    no device loses its certification.
 - **Nothing credential-related stays addressed to a runner device's key.** A stripped runner device stays a certified
   platform device with the same device key, so deleting its own store rows is not enough. With the release of P6
   (rules in force before the first device is stripped):
@@ -183,18 +185,22 @@ request, `adr/README.md`.)
     central family of this section). Wrappers apply this (the root signature of the central certificate checked by
     the wrapper), recipients re-check it, and the hub refuses such a wrap for any other platform device under W3.
     Devices of an organization keep W2 as today (section 4a, D-538-1).
-  - **Hub.** The hub deletes every `cred` wrap, platform-key wrap (`platform_key_wrap`) and sealed `CK` row
-    (`platform_cred_wrap`) addressed to a platform device without a central certificate, and refuses that device's
-    credential reads (`GET /v1/device/credentials`, ADR-470 §4) and credential change notices.
-  - **`CK` rotation.** Every `CK` a runner device held is rotated as part of the strip, not as a later step of
-    ADR-470 §5: the runner devices stop being eligible for it, so the person's browser rotates `CK` at the next unlock
-    and re-encrypts the person's credential records under the new epoch, as 04-crypto.md §5.10 does when a device stops
-    being eligible. That path today knows only the holders of a W2 wrap; P6 extends it to every runner device that held
-    the `CK` through the platform key, which the hub names from the wraps and sealed rows it deletes (metadata only).
-    The new `CK` reaches only the recipients above. P6 counts as done for a person when that rotation is done; the
-    operator sees the open rotations in the strip check of the runbook.
+  - **Hub.** The hub deletes every `cred` wrap and platform-key wrap (`platform_key_wrap`) addressed to a platform
+    device without a central certificate, deletes the sealed `CK` rows (`platform_cred_wrap`, sealed to an epoch's
+    `kem`, not to a device) of every epoch of the platform key of ADR-470 once the central family holds a row for the
+    same `CK`, and refuses the credential reads (`GET /v1/device/credentials`, ADR-470 §4) and credential change
+    notices of a platform device without a central certificate. None of this is what keeps a new secret from a runner
+    device: the recipient rule and the end of sealing for ADR-470 epochs (above) do that without the hub.
+  - **`CK` rotation.** Every `CK` that existed before the strip was readable by every runner device (each held the
+    epochs of ADR-470 it was sealed for), so the rotation does not depend on any list: the release of P6 of the web
+    client and of the agent tool rotates the person's `CK` once, unconditionally, at the next unlock or start, and
+    re-encrypts the person's credential records under the new epoch, as 04-crypto.md §5.10 does when a device stops
+    being eligible; a mark sealed in the person's own data records that it is done, so another browser of the person
+    does not repeat it. The new `CK` is wrapped only for the recipients above and sealed only for the central family.
+    P6 counts as done for a person when that rotation is done; the operator's view of the open rotations in the
+    runbook comes from the hub and is a view only.
   - Residual: until a person's rotation is done, a runner device that copied that person's `CK` before the strip can
-    open the records sealed under the old `CK` with its copy (section 8); it can fetch nothing new.
+    open the records sealed under the old `CK` with its copy (section 8); no new secret is sealed for a key it holds.
 
 ### 6. Settings, programs and checks of a runner device after the strip
 
@@ -239,8 +245,8 @@ path is removed only after every running session moved over by itself.
    in the operator CLI; the operator certifies its first epoch and wraps it for the central executors only; `CK` are
    sealed for it, the operator secrets re-sealed, and every new secret goes to it. No device is decertified.
 7. **P6 strip**: the recipient rule and the hub deletions of section 5 are in force first; then the runner code of
-   section 6 is removed, the settings are refused, `hardware_only` fails on anything left, every `CK` a runner device
-   held is rotated, and every existing runner device is stripped with the runbook
+   section 6 is removed, the settings are refused, `hardware_only` fails on anything left, the clients rotate every
+   person's `CK` once, and every existing runner device is stripped with the runbook
    ([runner-installation.md](../runbooks/runner-installation.md) "Strip an existing runner device").
 8. **P7 sealed content** (section 4a): the guest's boot key, the organization keys sealed to it by the central
    executor, prompts, records, checkpoints and workspace transfers sealed between guest and reader; the runner drops
@@ -308,8 +314,9 @@ path is removed only after every running session moved over by itself.
   `GUEST_OPERATOR_ROOT` stays.
 - [ADR-470](470-platform-key.md) §2 and §3: from P5 new secrets are sealed for the central platform key (section 5),
   a second key family whose epochs are wrapped only for certified devices named in a central certificate; the
-  platform key of ADR-470 stays for reading until the strip (P6). The epoch rule (§2), the usable rule (§3) and the
-  sealing of `CK` by holders of their own source (§3) apply to the central family unchanged.
+  platform key of ADR-470 stays for reading until the strip (P6), and from P5 nobody seals a `CK` for its epochs. The
+  epoch rule (§2), the usable rule (§3) and the sealing of `CK` by holders of their own source (§3) apply to the
+  central family unchanged.
 
 ## Consequences
 

@@ -230,8 +230,9 @@ lose model access.
    renewed provisionings use the central model relay (P3); `github.*`, `mail.find`, `dfx.debug` and GitHub connect run
    centrally (P4); P5 is done: the central platform key (ADR-538 §5) is certified and wrapped for the central
    executors only - its list of wraps names no runner device -, the persons' `CK` are sealed for it, the operator
-   secrets are re-sealed for it, and the desired state tells the runner devices to seal nothing new for the platform
-   key of ADR-470. No runner device is decertified for this.
+   secrets are re-sealed for it, and nobody seals a `CK` for an epoch of the platform key of ADR-470 any more (the
+   desired state tells the runner devices; the central executor and the clients run the release of P5). No runner
+   device is decertified for this.
 2. The operator's subscriptions, the operator's GitHub token, the OpenRouter key and the management key exist as
    central records (ADR-538 §5); the operator's renewal and copy tool that wrote token files to the devices is stopped
    and removed on the operator's computer, so nothing writes them again.
@@ -280,8 +281,9 @@ lose model access.
    - `agent-runner status` shows the hub connection, the pool and the sessions as before.
 6. Watch the device for a day (sessions start and answer, no `credential_missing` in the daemon log), then strip the
    next one.
-7. After the last device: follow the open `CK` rotations of the persons whose `CK` a runner device held (ADR-538 §5;
-   each person's browser rotates at the next unlock). The strip is complete when none is open; until then a stripped
+7. After the last device: follow the open `CK` rotations (ADR-538 §5; the P6 release of the browser and of the agent
+   tool rotates every person's `CK` once, at the next unlock or start, without any list of the hub). The hub's list of
+   open rotations is a view for the operator only. The strip is complete when none is open; until then a stripped
    device that copied a `CK` earlier could still open records sealed under that old `CK`.
 
 **An own Mac installed from the package** ([05 §16](../spec/05-runner.md#16-own-device-installation-without-a-terminal),

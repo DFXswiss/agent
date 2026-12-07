@@ -1001,7 +1001,8 @@ wraps that violate them (`wrap_unauthorized`).
 > Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §5 (rule [E-58](../KONZEPT.md#e-58), step P6): among
 > platform devices only a device named in a valid central certificate is a W2 recipient of a `cred` scope and of any
 > platform-key wrap; wrappers apply it, recipients re-check it and the hub refuses other platform devices under W3.
-> Devices of an organization are not affected. This section describes the state built today.
+> From step P5 nobody seals a `CK` for an epoch of the platform key of ADR-470; sealed `CK` go to the central platform
+> key only. Devices of an organization are not affected. This section describes the state built today.
 
 ### 6.4 Event checks (hub, runner, browser)
 
