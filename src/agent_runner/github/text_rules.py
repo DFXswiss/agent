@@ -123,8 +123,13 @@ section's text on the same line."""
 _HIDDEN = "\x00hidden\x00"
 """The line `visible` puts where a closed `<details>` outside any other starts, so a section ends there."""
 _START = "\x00start\x00"
-"""What `sections` remembers as the line above after a section's first line: a setext underline below it belongs to
-that heading."""
+"""What `sections` remembers as the line above after a section's first line that is a paragraph line (`**Depends on**`,
+`Depends on:`): a setext underline below it belongs to that heading. Below a `#` or HTML heading such a line is a
+thematic break or text and counts as a line."""
+_CLOSING_HASHES = re.compile(r"[ \t]+#+[ \t]*$")
+"""The optional closing sequence of a `#` heading (`## Depends on ##`), which GitHub does not show."""
+_UNDERSCORE = re.compile(r"^_(\S(?:.*\S)?)_$")
+"""Single-underscore emphasis around a whole line (`_Depends on_`), which `plain` keeps (it also reads review titles)."""
 _UNDERLINE = re.compile(r"^(?:=+|-+)$")
 """A setext heading's underline below a paragraph line, else (after a blank line or a list item) a thematic break."""
 _LIST_ITEM = re.compile(r"^(?:[-*+]|\d{1,9}[.)])(?:\s|$)")
@@ -478,7 +483,8 @@ def sections(lines: list[str], rule: Rule) -> tuple[list[str], list[Broken]]:
                 found.append(_repeated(name))
             rest = (start.group("rest") or "").strip()
             counted[name] = counted.get(name, 0) + (sentences([rest]) if rest else 0)
-            current, above = name, _START
+            heading = _HEADING.match(line) or _HTML_HEADING.match(line)
+            current, above = name, line if heading else _START
         elif line_above == _START and _UNDERLINE.match(line):
             continue  # the setext underline of the section's own heading
         elif counted and _LABELED.match(line):
@@ -496,19 +502,25 @@ def sections(lines: list[str], rule: Rule) -> tuple[list[str], list[Broken]]:
 
 
 def _text(line: str) -> str:
-    """A line as a person reads it: without heading marks, emphasis and tags (`<h2>Notes</h2>`: `Notes`)."""
-    return _ANY_TAG.sub("", plain(line)).strip()
+    """A line as a person reads it: without heading marks (also a closing `##`), emphasis and tags (`<h2>Notes</h2>`:
+    `Notes`)."""
+    text = _ANY_TAG.sub("", plain(line)).strip()
+    if _HEADING.match(line):
+        text = _CLOSING_HASHES.sub("", text)
+    return _UNDERSCORE.sub(r"\1", text).strip()
 
 
 def _heading(line: str, above: str) -> bool:
     """True when `line` is a heading: `#` marks, an HTML heading, or a setext underline directly below a paragraph
-    line (below a blank line, a list item, a heading, another underline, a block quote or code it is a thematic
-    break; `without_code` made every code line the word `code`)."""
+    line (below a blank line, a list item, a `#` or HTML heading, another underline, a block quote or code it is a
+    thematic break or text; `without_code` made every code line the word `code`)."""
     if _HEADING.match(line) or _HTML_HEADING.match(line):
         return True
     if not _UNDERLINE.match(line) or not above or above == "code" or above.startswith(">"):
         return False
-    return not (_HEADING.match(above) or _LIST_ITEM.match(above) or _UNDERLINE.match(above))
+    return not (
+        _HEADING.match(above) or _HTML_HEADING.match(above) or _LIST_ITEM.match(above) or _UNDERLINE.match(above)
+    )
 
 
 def _once(found: list[Broken]) -> list[Broken]:

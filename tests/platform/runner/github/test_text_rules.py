@@ -583,6 +583,12 @@ def test_a_pull_request_text_may_show_both_sections_after_its_summary_in_either_
     # the headings as people write them: any heading level, emphasis, a colon, the short name, the text on the line
     assert pulled(SUMMARY + "**Production impact**\n- None.\n### depends on\n- None.\n") == []
     assert pulled(SUMMARY + "Production impact: none - docs only\n\nDepends on:\n- Nothing.\n" + DETAILS) == []
+    # a closing `#` sequence and single-underscore emphasis are not shown either
+    assert pulled("One.\n## Depends on ##\n- A.\n_Production impact_\n- B.\n", TEAM) == []
+    (closing,) = summary("One.\n## Depends on\n- A.\n## Notes ##\n", TEAM, pull=True)
+    assert closing.text.startswith("The heading Notes is visible after a section")
+    # a `#` that ends a line that is no heading is text
+    assert pulled("One.\nDepends on #\n- A.\n", TEAM) == ["summary_too_long"]
     # a comment has no sections: the same text is summary text there, as before
     assert codes(SUMMARY + IMPACT + DEPENDS + DETAILS, REPO_RULE) == ["summary_too_long"]
     assert codes("One.\n## Depends on\n- A.\n") == ["summary_too_long"]
@@ -649,6 +655,13 @@ def test_every_kind_of_heading_after_a_section_is_refused() -> None:
     assert pulled("One.\n## Depends on\n" + bullets(5) + "\n---\n---\n", TEAM) == ["section_too_long"]  # 5 + 2
     # the sections themselves may be written as setext or HTML headings
     assert pulled("One.\nProduction impact\n=================\n- A.\n<h3>Depends on</h3>\n- B.\n", TEAM) == []
+    # below a section's own `#` or HTML heading a line of `-` or `=` is a thematic break or text: it counts
+    for heading in ("## Depends on", "<h3>Depends on</h3>"):
+        for line in ("---", "==="):
+            text = f"One.\n{heading}\n{line}\n" + bullets(6)
+            assert pulled(text, TEAM) == ["section_too_long"], text
+    # below a paragraph line that starts the section it is that heading's underline and counts nothing
+    assert pulled("One.\n**Depends on**\n---\n" + bullets(6), TEAM) == []
     # before the first section a heading is summary text, as before
     assert pulled("EN:\nNotes\n---\n" + IMPACT) == []
 
