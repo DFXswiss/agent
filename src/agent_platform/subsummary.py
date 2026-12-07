@@ -19,7 +19,8 @@ tool's.
   `name` (the default, as on the page: the own subscription first, then by the name in lower case - a token file by its
   label, a record without a name or one that does not open by its key -, then by key), `least-free` (the hub's rank by
   the figure, none last) or `usable-again` (the hub's rank: usable now first, then the soonest usable again); the
-  subscriptions of one rank by name.
+  subscriptions of one rank by name. The subscriptions of other owners follow the own ones apart, in the same order
+  among themselves, as on the page.
 - `subscriptions history [--range 1h|5h|24h|7d|30d|90d] [--fable] [--preview]`: the course of "net x% free" per category
   and provider (the chart of the page, ADR-091 section 3c) in the steps of the web (1, 5, 24 h in 5 min, 7 days in 30
   min, 30 days in 2 h, 90 days in 6 h; the window ends with the step that holds now), `null` for a step without a
@@ -170,16 +171,21 @@ def _sort_name(item: dict[str, Any], entries: dict[str, dict[str, Any]]) -> str:
 def _order(keys: list[str], variant: dict[str, Any], sort: str, entries: dict[str, dict[str, Any]]) -> list[str]:
     """The keys in the order of "Sorted by" (2026-12-04): "alphabetical" - the own subscription first, then by the name
     in lower case (code point order), then by key, as the page -, or the hub's rank of a figure, the subscriptions of
-    one rank alphabetical."""
-    names = {item["key"]: _sort_name(item, entries) for item in variant["subscriptions"]}
+    one rank alphabetical. The subscriptions of other owners (ADR-703, source `shared`) follow the own ones apart, in
+    the same order among themselves, as the page lists them ("Used by your tasks, owned by others")."""
+    items = {item["key"]: item for item in variant["subscriptions"]}
+    names = {key: _sort_name(item, entries) for key, item in items.items()}
+
+    def apart(key: str) -> bool:
+        return key in items and items[key]["source"] == SHARED
 
     def by_name(key: str) -> tuple[bool, str, str]:
         return (not entries.get(key, {}).get("primary", False), names.get(key, key).lower(), key)
 
     if sort not in HUB_ORDER:
-        return sorted(keys, key=by_name)
+        return sorted(keys, key=lambda key: (apart(key), *by_name(key)))
     ranks = {item["key"]: item["rank"] for item in variant["orders"][HUB_ORDER[sort]]}
-    return sorted(keys, key=lambda key: (ranks.get(key, len(ranks)), *by_name(key)))
+    return sorted(keys, key=lambda key: (apart(key), ranks.get(key, len(ranks)), *by_name(key)))
 
 
 def _account(item: dict[str, Any], entries: dict[str, dict[str, Any]]) -> dict[str, Any]:

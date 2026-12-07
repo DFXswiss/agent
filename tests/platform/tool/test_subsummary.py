@@ -126,6 +126,10 @@ def test_no_key_of_a_name_without_token_files(tool: Tool, hub: HubFake, account:
     assert state_of(hub).summary_queries[-1] == {"skip": SKIPPED}
 
 
+def _order(found: Json) -> list[str]:
+    return [item["key"] for item in found["categories"][0]["accounts"]]
+
+
 def test_a_subscription_of_another_owner_is_named_by_its_label_and_counted(
     tool: Tool, hub: HubFake, account: User
 ) -> None:
@@ -152,10 +156,14 @@ def test_a_subscription_of_another_owner_is_named_by_its_label_and_counted(
     assert accounts[other]["net_free"] == accounts[POOL]["net_free"]
     assert found["shared_truncated"] is False
     assert found["categories"][0]["subscriptions"] == len(ANSWER["general"]["sections"][0]["subscriptions"]) + 1
-    # no name: it sorts by its key, after the own subscription
-    names = [item["key"] for item in found["categories"][0]["accounts"]]
-    assert names[0] == PRIMARY
+    # as the page lists them: the own ones in the chosen order, then apart the ones of other owners (the orders of
+    # `web/tests/ui/subscriptions-parity.test.tsx`); a shared one has no name and sorts by its key among them
+    assert _order(found) == [PRIMARY, SKIPPED, UNLOADED, NAMED, "operator:seat-b", POOL, other]
     assert subsummary._sort_name(answer["general"]["subscriptions"][-1], {}) == other
+    code, found = tool.run("subscriptions", "summary", "--sort", "least-free")
+    assert _order(found) == ["operator:seat-b", POOL, NAMED, PRIMARY, SKIPPED, UNLOADED, other]
+    code, found = tool.run("subscriptions", "summary", "--sort", "usable-again")
+    assert _order(found) == [PRIMARY, NAMED, POOL, "operator:seat-b", SKIPPED, UNLOADED, other]
     # the hub's bound left some out: `summary` and `history` say so, as `list`
     state_of(hub).raw_list = {"subscriptions": [], "shared": [], "shared_truncated": True}
     code, found = tool.run("subscriptions", "summary")
@@ -185,10 +193,6 @@ def test_the_lines_of_the_page(tool: Tool, hub: HubFake, account: User) -> None:
     assert first["free_again"] == general["preview"]["lines"][0]["milestones"]
     primary = next(item for item in first["accounts"] if item["key"] == PRIMARY)
     assert [window["window"] for window in primary["windows"]] == ["five_hour", "seven_day"]
-
-
-def _order(found: Json) -> list[str]:
-    return [item["key"] for item in found["categories"][0]["accounts"]]
 
 
 def test_sorted_by_name_the_own_subscription_first(tool: Tool, hub: HubFake, account: User) -> None:

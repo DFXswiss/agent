@@ -96,8 +96,9 @@ The user decided (2026-12-03):
   record ID to label them by, and they are being replaced by records (ADR-091 §3b).
 - A known limit while both exist: a second holder of the role `operator`, who does not own a pool record, may see one
   account twice - as another operator's pool record in `shared` and as the token file of the same account - and count
-  it twice in "DFX Workspace". The browser drops a token file only when it is named like one of the user's own
-  records (ADR-091 §3b), and a shared record carries no name (its name stays sealed), so the two cannot be matched.
+  it twice in "DFX Workspace". The hub's summary drops a token file only when it is named like one of the user's own
+  records (by the keys of the names the client sends, ADR-091 §3b and §3e; until 2026-12-04 the browser did), and a
+  shared record carries no name (its name stays sealed), so the two cannot be matched.
   Leaving the pool's shared records out for such a person would hide the pool records that have no token file. The
   overlap ends with the token files.
 - An older hub sends no `shared`: the page and the tool show the own subscriptions only, as before.

@@ -49,6 +49,15 @@ interface Shown {
   readonly accounts: readonly { readonly key: string; readonly net: string | null }[];
 }
 
+/** A variant of the hub's answer as far as a test adds a subscription to it. */
+interface SharedVariant {
+  readonly subscriptions: Record<string, unknown>[];
+  readonly sections: {
+    readonly subscriptions: Record<string, unknown>[];
+    readonly groups: { readonly subscriptions: Record<string, unknown>[] }[];
+  }[];
+}
+
 const ANSWER = fixture('contracts/fixtures/api/subscriptions-summary.response/valid/fixed-readings.json') as {
   readonly at: string;
   readonly general: { readonly subscriptions: Account[] };
@@ -219,5 +228,54 @@ describe('the page shows the figures of the hub as they are', () => {
     expect(order('name')).toEqual([a(1), a(5), a(6), a(3), 'operator:seat-b', a(2)]);
     expect(order('least-free')).toEqual(['operator:seat-b', a(2), a(3), a(1), a(5), a(6)]);
     expect(order('usable-again')).toEqual([a(1), a(3), a(2), 'operator:seat-b', a(5), a(6)]);
+  });
+
+  it('lists a subscription of another owner after the own ones for every choice, exactly as the tool does', async () => {
+    // ADR-703: the hub counts a shared subscription in "DFX Workspace"; page and tool list the own ones in the
+    // chosen order and then, apart, the shared ones (`test_subsummary.py`, the same expected orders)
+    const other = '0193002d-0000-7000-8000-00000000b0b0';
+    const withShared = structuredClone(ANSWER) as unknown as Record<'general' | 'fable', SharedVariant>;
+    for (const variant of [withShared.general, withShared.fable]) {
+      const template = variant.subscriptions.find((found) => found.key === a(2))!;
+      variant.subscriptions.push({ ...template, key: other, source: 'shared' });
+      const workspace = variant.sections[0]!;
+      const part = workspace.subscriptions.find((found) => found.key === a(2))!;
+      workspace.subscriptions.push({ ...part, key: other });
+      workspace.groups[0]!.subscriptions.push({ ...part, key: other });
+    }
+    const t = await world();
+    const listed = t.client.routes.get('GET /v1/me/subscriptions')!;
+    const nothing = { since: ANSWER.at, until: ANSWER.at, measured: null, requests: 0, tokens: 0, sessions: 0 };
+    const mine = { ...nothing, token_share: 0, estimated_percent: null };
+    t.client.on('GET /v1/me/subscriptions', async (body, target) => ({
+      ...((await listed(body, target)) as object),
+      shared: [
+        {
+          id: other,
+          via: { pool: true, orgs: [] },
+          reading: null,
+          state: null,
+          fable_state: null,
+          mine: { five_hour: mine, week: mine },
+          tasks: [],
+        },
+      ],
+    }));
+    t.client.on(SUMMARY, () => withShared);
+    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    const workspace = (await screen.findAllByTestId('subscriptions.section')).find(
+      (line) => line.dataset.category === 'workspace',
+    )!;
+    fireEvent.click(within(workspace).getByTestId('subscriptions.section.toggle'));
+    const order = (choice: string) => {
+      fireEvent.change(screen.getByTestId('subscriptions.sort'), { target: { value: choice } });
+      return within(workspace)
+        .getAllByTestId('subscriptions.account')
+        .map((line) => line.dataset.key);
+    };
+    expect(order('name')).toEqual([a(1), a(5), a(6), a(3), 'operator:seat-b', a(2), other]);
+    expect(order('least-free')).toEqual(['operator:seat-b', a(2), a(3), a(1), a(5), a(6), other]);
+    expect(order('usable-again')).toEqual([a(1), a(3), a(2), 'operator:seat-b', a(5), a(6), other]);
+    expect(within(screen.getByTestId('subscriptions.shared')).getAllByTestId('subscriptions.account')).toHaveLength(1);
   });
 });
