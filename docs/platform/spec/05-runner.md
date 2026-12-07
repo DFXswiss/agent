@@ -3240,8 +3240,10 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      `connecting` or `paused`. Any other phase is `not_orchestrator`: the guest answers `409 state_conflict` with
      `detail.cause` `not_orchestrator`, and the runner answers the chat with the fixed "not running" text. A device
      never authors a prompt (`E3_prompt_by_device`).
-   - The guest's answers: the prompt's `{event_id, ...}` → `accepted`; `409 state_conflict` or `404 not_found` (the
-     session is not, or not yet, the claimed running orchestrator) → `held`; `400 request_invalid` (no prompt was sent
+   - The guest's answers: the prompt's `{event_id, ...}` → `accepted`; a refusal `not_orchestrator` (`409
+     state_conflict` with `detail.cause` `not_orchestrator`) → the fixed "not running" text at once; any other `409
+     state_conflict` or `404 not_found` (the session is not, or not yet, the claimed running orchestrator, for example
+     during a paused or connecting transition) → `held` and offered again up to the hold limit; `400 request_invalid` (no prompt was sent
      and this text never will be) → the fixed text that the message was not delivered; anything else - a timeout, an
      unreachable guest, `503 unavailable` - → `uncertain` with the fixed text that the message may not have arrived and
      should be checked in the web; the text is never sent again by itself. An update found `delivering` after a
