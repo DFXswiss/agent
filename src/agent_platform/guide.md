@@ -1061,9 +1061,11 @@ such a chat becomes a prompt of its task, marked as coming over Telegram. Telegr
 encrypted: what is written to the bot passes through Telegram's servers in a form Telegram can read. Tell your user
 this and pass `--confirm-notice` only after they agreed. The bot's token (from @BotFather) goes on stdin, never on the
 command line, and the tool never prints it; a bot serves one account only (`bot_in_use`). Linking an account needs the
-hosted orchestrator running or paused: `telegram link` gives a one-time code and the link to the bot; the Telegram
-account sends `/start <code>` to the bot within 10 minutes, and `telegram link --request <request_id> --wait 60`
-tells whether it was linked (`linked`, `waiting`, `expired`, `code_invalid`). Your own commands for it:
+hosted orchestrator running, connecting or paused: `telegram link` gives a one-time code and the link to the bot; the
+Telegram account sends `/start <code>` to the bot within 10 minutes, and `telegram link --request <request_id> --wait
+60` tells whether it was linked (`linked`, `waiting`, `expired`, `code_invalid`). A Telegram text reaches the
+orchestrator only while it is running, connecting or paused; otherwise the chat gets a fixed text that it is not
+running, and nothing restarts it. Your own commands for it:
 
 ```sh
 agent-platform telegram status

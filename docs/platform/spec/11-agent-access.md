@@ -643,7 +643,8 @@ wird gestartet …" only while it starts) and runs in the background (`core/agen
    `agent_hub.agents.hosted.status`).
 2. None (or its task is closed): `POST /v1/tasks` in the default workgroup of the user's private organization (the
    verified log, `privateOf`) with a fixed first prompt and `orchestrator: true`. The hub stores the row of
-   `hub.hosted_orchestrator` (one per user) and the task's snapshot of the built-in profile `orchestrator` in the
+   `hub.hosted_orchestrator` (one per user: a product rule of the hosted offer only, kept by
+   `agents.hosted.check_new`; orchestrators in general are not limited by it) and the task's snapshot of the built-in profile `orchestrator` in the
    creating transaction, audit `task.create` with `orchestrator: true`; `409 id_conflict` (`detail.task_id`) while
    another one is not closed, `409 orchestrator_unavailable` (`not_private`) outside the user's private organization,
    `400 request_invalid` (`/orchestrator`) for a captured task or an analysis.
@@ -675,7 +676,8 @@ The runner of the device that runs the orchestrator's newest main session polls 
 text of a linked account's private chat goes to the guest (`POST /v1/sessions/{id}/orchestrator/telegram`), whose
 agent tool signs it with the orchestrator's agent key as a `prompt` of the orchestrator's own task with `channel:
 "telegram"` (`agent-platform telegram-prompt --session`: it checks with `GET /v1/me/orchestrator` that the task is its
-session's, and sends through the relay with `POST /v1/tasks/{task}/prompts`, already one of the writes above). The
+own hosted orchestrator's, this session its newest main session and the phase `running`, `connecting` or `paused`
+(else `not_orchestrator`, nothing sent), and sends through the relay with `POST /v1/tasks/{task}/prompts`, already one of the writes above). The
 runner mirrors every assistant text of the session to the linked chats. None of the lists above changes: the command is
 a command line of the guest, not of the model, and the orchestrator has no tool that sends to Telegram.
 

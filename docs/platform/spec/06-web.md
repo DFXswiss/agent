@@ -1997,14 +1997,17 @@ stored credentials (§8.2) shows the record with its length.
 ### 8.4 Telegram (ADR-706)
 
 One settings section "Telegram" on the page Connections (`/settings/connections`), the one place of the user's
-Telegram bot of the hosted orchestrator:
+Telegram bot of the hosted orchestrator. It is registered like every section by its `settings/sections/telegram/index.tsx`
+and loaded lazily inside the page's `ChunkBoundary`:
 
 - **Notice first.** Before a bot is connected the section shows, in English and German, that Telegram bot chats are
   not end-to-end encrypted (Telegram sees every text of the conversation with the orchestrator) and connects only after
   the user confirms it; the time is kept in the record (`notice_confirmed_at`).
 - **Token.** A password-type field for the token BotFather gave; the browser takes `bot_id` from its numeric prefix,
   seals the record `telegram_bot` under the user's `CK` and stores it with `PUT /v1/me/credentials/telegram_bot`
-  (`bot_id` in plaintext beside it). `409 id_conflict` `bot_in_use`: the bot is connected to another account. The token
+  (`bot_id` in plaintext beside it). The hub's `409 id_conflict` with `detail.reason` `bot_in_use` (a reason, not an
+  error code of its own) means the bot is connected to another account; the section shows it in the shared failure
+  line "could not be connected: {reason}" with its own reason sentence. The token
   is never shown again; "Remove bot" deletes the record.
 - **Link code.** "Link a Telegram account" draws a code (8 Crockford base-32 characters), sends `telegram.link` with
   its hash to the device of the hosted orchestrator's newest main session (`03-api.md` §4.10) and shows the code and
