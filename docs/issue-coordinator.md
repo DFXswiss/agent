@@ -414,8 +414,9 @@ for worker in workers.values():
   `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR`, `TERM`, `TZ`, `LANG`,
   `LANGUAGE`, every `LC_*` variable, `AGENT_HOME`, the A38 runner's settings
   `A38_LOCAL_CI_REVISION`, `A38_MAX_IN_FLIGHT`, `A38_LOCK_ROOT` and
-  `A38_LOCK_POLL_SECONDS`, and the local Docker endpoint `DOCKER_HOST`,
-  `DOCKER_CONTEXT` and `DOCKER_CONFIG` (`CHECK_ENV_KEEP` in
+  `A38_LOCK_POLL_SECONDS`, and the Docker endpoint settings `DOCKER_HOST`,
+  `DOCKER_CONTEXT`, `DOCKER_CONFIG`, `DOCKER_TLS_VERIFY` and
+  `DOCKER_CERT_PATH` (`CHECK_ENV_KEEP` in
   `src/agent_cli/coordinator_exec.py`), every variable the operator names in
   the coordinator's `AGENT_CHECK_ENV_KEEP` (names separated by spaces or
   commas, for example the companion checkout and ref variables of an A38
@@ -434,6 +435,16 @@ for worker in workers.values():
   trusted operator command with the coordinator's environment and passes the
   context variables in the argv after `--`, as `check_execution` above
   describes.
+- Update note for an existing coordinator: before this allow-list, a local
+  check inherited the whole coordinator environment. A check that took a
+  setting from there now starts without it and fails. Before the update, list
+  every such setting in the coordinator's `AGENT_CHECK_ENV_KEEP`, in
+  particular the test database settings `AGENT_TEST_PG` and
+  `AGENT_CORE_TEST_POSTGRES` ([CONTRIBUTING.md](../CONTRIBUTING.md)), proxy
+  settings (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` and their lower-case
+  forms), certificate settings (`SSL_CERT_FILE`, `SSL_CERT_DIR`,
+  `REQUESTS_CA_BUNDLE`, `NODE_EXTRA_CA_CERTS`) and the temporary directory
+  variables `TMP` and `TEMP`.
 - Models only edit/review/read. They never Git, GitHub, test, monitor, or merge.
   Reviewer approval is only `STATUS: complete` plus `RESULT: approved`.
 - Coordinator control/spec/log files live under
@@ -1825,10 +1836,13 @@ validates the trusted-base A38 policy, runs the complete A38 suite in
 report, and posts that report unchanged with the worker GitHub account. A
 failure returns bounded findings to the implementer. The first-slot quality and
 logic gates then run as usual. Their approved result is rendered and validated
-as the `conformity-a` / `logic-a` author comment. The `provider` of each lane in
-that record, and in a model-route second comment, is the `display_name` that
-`drivers.json` gives the driver recorded on the stage; a recorded driver without
-one stops the comment with `driver <driver> recorded on <stage> has no
+as the `conformity-a` / `logic-a` author comment. Every pass lane of that record,
+and of a second comment, names the review session, never a vendor or a model of
+AI: provider `agent`, model `Review session <ID>` and model number `<ID>`, with
+`<ID>` stable per task and run (`coordinator_a38.review_session`); the titles
+take the same text. The driver recorded on the stage still needs a
+`display_name` in `drivers.json`; a recorded driver without one stops the
+comment with `driver <driver> recorded on <stage> has no
 display_name (see drivers.json, docs/ai-accounts.md#drivers)`.
 
 On the external route, the coordinator does not launch model slot `second`. It sends one
@@ -1871,7 +1885,9 @@ strict result through session mail without calling GitHub:
 
 Save that shape with the task, head, model, prompts, and result from the actual
 review, then send it through the existing activity interface. The lane
-`provider`, `model`, `model_number` and `prompt` are published verbatim, so text
+`prompt` is published verbatim; `provider`, `model` and `model_number` are
+checked but published as the review session (`agent`, `Review session <ID>`,
+`<ID>`), never as the vendor or model that ran it. Text
 that redaction would change (a token, an authorization header, a private home
 path) rejects the mail. Both prompts are published twice (review record and
 machine block) and the findings once; together they may use at most 56,000
@@ -2085,9 +2101,14 @@ rename or copy contributes both its old and new path, matching the guard.
 Coordinator A38 mode does not implement policy migrations; a changed
 `.github/a38.json`, `.github/pr-guard.json`, or any path below
 `.github/workflows/` fails loudly before a suite or inventory waiver can publish
-evidence against old base policy. The sole exception is
-`.github/workflows/a38-guard.yml` in an independently confirmed guard-docs change
-set. This blocker is non-recoverable and has no reply checkpoint. A
+evidence against old base policy. The coordinator lets only
+`.github/workflows/a38-guard.yml` through, and only in an independently confirmed
+guard-docs change set, because that set publishes no evidence, only the inventory
+waiver. A bytes change of that file is still a policy migration: the guard
+reports no success, marks nothing Ready and approves no workflow run until a
+maintainer approves the current head, and the coordinator waits for that like
+for any other Ready condition. The fail-loudly blocker for the other policy and
+workflow paths is non-recoverable and has no reply checkpoint. A
 legacy same-head report without `base_sha` or `policy_revision` is invalidated
 at readiness and routes the task back to `tests` for current base-bound
 measurement and publication.

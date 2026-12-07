@@ -16,7 +16,9 @@
         "title_event_id": "01930029-0000-7000-8000-000000000029",
         "number": 42,
         "name_event_id": "01930030-0000-7000-8000-000000000030",
-        "github_identity": null
+        "github_identity": null,
+        "pr_links": 0,
+        "pr_open": 0
       },
       "attention": null
     }

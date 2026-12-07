@@ -13,7 +13,8 @@
 // "Fable", with the preview as long as the range, "now" in the middle (ADR-091 section 3d: how each line recovers
 // without further use, and when it reaches 50, 75 and 100 % free within 7 days). Only the user reads it (the data are
 // the user's own and, apart, those of other owners the user's sessions may use without their owner: `loadSubscriptions`,
-// ADR-703).
+// ADR-703). Below it the token use per hour as bars over the range of its switch (`HoursChart`, SUB-HOURS: the hub's
+// hourly sums of the tokens the usage overview counts).
 // "Log in now" opens the login dialog of KOR-69 (ADR-090 section 2: the login runs on a platform device, the user opens
 // the link and pastes the code); "Add subscription" leads to the page "Manage subscriptions", the one place of its form
 // (ADR-642). A subscription is never "not readable" (2026-12-01):
@@ -23,15 +24,18 @@
 // login is in its credentials on the page "Model access". Name, note, use, log out and remove are on the page "Manage
 // subscriptions", linked from the third level of each subscription. "Who used how much" (ADR-103: the people who used the user's
 // subscriptions, and the user's own use of other people's) is the sub-page `/subscriptions/usage`
-// (`SubscriptionUsageScreen`), linked below the heading; this page does not read the usage.
+// (`SubscriptionUsageScreen`), linked below the heading; this page does not read that overview
+// (`GET /v1/me/subscriptions/usage`), only the hub's hourly sums of the bar chart (`HoursChart`).
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { DEFAULT_HISTORY_RANGE, historyRange } from '../../../core/subscriptions/history';
 import { forFable, LOGIN_PARAM, loginPath, sections } from '../../../core/subscriptions/subscriptions';
 import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
 import { useAppEnv } from '../../shell/context';
 import { loginTarget } from '../../shell/guard';
 import { FreeChart } from '../../subscriptions/FreeChart';
+import { HoursChart } from '../../subscriptions/HoursChart';
 import { SubscriptionLogin } from '../../subscriptions/SubscriptionLogin';
 import { SubscriptionsLoadState } from '../../subscriptions/LoadState';
 import { type OnLogin, SectionList } from '../../subscriptions/ProviderList';
@@ -47,6 +51,8 @@ export function SubscriptionsScreen() {
   const { rows, error, reload } = useSubscriptions();
   const now = useNow(true, TICK_MS);
   const [sorted, setSorted] = useState(false);
+  // the range of the course of "net free", which the bars of the token use per hour follow
+  const [rangeId, setRangeId] = useState(DEFAULT_HISTORY_RANGE);
   // ADR-091 section 3a: off, no Fable information; on, everything as if only Fable were used
   const [fable, setFable] = useState(false);
   const shown = useMemo(() => (rows === null ? null : forFable(rows, fable)), [rows, fable]);
@@ -111,7 +117,12 @@ export function SubscriptionsScreen() {
       )}
       {rows !== null && rows.length > 0 && (
         // at the very top, above the list: "net free" per category and provider over time (ADR-091 section 3c)
-        <FreeChart rows={rows} fable={fable} now={now} />
+        <FreeChart rows={rows} fable={fable} now={now} rangeId={rangeId} onRange={setRangeId} />
+      )}
+      {rows !== null && (
+        // below it the token use per hour over the same range (SUB-HOURS); when the page lists no subscription (no
+        // course) the use of other people's, with the range switch of its own
+        <HoursChart range={historyRange(rangeId)} onRange={rows.length > 0 ? undefined : setRangeId} />
       )}
       {shown !== null && shown.length > 0 && (
         <>

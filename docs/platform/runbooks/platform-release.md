@@ -1,0 +1,191 @@
+# Runbook: platform release (hub and every runner device, one command)
+
+Scope: shipping a commit of `develop` to the hub and every platform runner device
+([ADR-618](../adr/618-platform-release-in-minutes.md)). The hub comes first ([hub-operation.md §1](hub-operation.md#1-operating-rules)).
+The release command lives with the hub stack in the operator's infrastructure repository and runs from a clean checkout
+of it on the operator's workstation; this repository holds the device side, `scripts/release/runner_update.py`, which
+the command fetches from the release commit itself.
+
+## 1. What one release does
+
+A release touches only the components whose files it changes (§1.1): publishing a commit does not mean the runners need
+a change. Each phase below runs only for what the plan names.
+
+| Phase | Hub | Runner devices |
+|---|---|---|
+| check | the infrastructure checkout is clean and merged; the scripts of the commit load | - |
+| adopt | - | every device: one not yet in the release layout switches over itself, without a restart (§2.1); a switched-over device answers `state=adopted` |
+| plan | the hub's running commit against the release: hub, web, model catalog, migrations; the stack files against the running stack | each device decides for itself: the runner against `current`, each image against the commit it was built from |
+| stack | only when the hub or its stack changes: the stack files of that checkout go to the hub host | - |
+| preflight | database and hub healthy | devices that change: `current`, free space ≥ 5 GiB, a hub connection, `doctor` without `fail` |
+| prepare | only when the hub changes: source and image of the commit, built beside the running hub (a stack change alone reuses the running image) | `releases/<commit>/` with its `.venv`, beside the running runner, only when the runner or an image changes |
+| hub | migration plan; a restore point only with a pending migration; switch; checks; red: way back | - |
+| runners | - | only devices whose runner changes - the first of them alone, then the others in parallel: drain, stop the daemon and its PostgreSQL, store clone, switch, start, new hub connection, end of the drain; red: way back. A device whose runner does not change is not drained and not restarted |
+| images | - | golden and work image, each only when its bundle changes since it was built; the runner serves meanwhile. Then the host parts, each only when it differs: `workvm install` ([work-vms.md §3](work-vms.md#3-installation-root-runner-device), on a device with work VMs) when its own code (`workvm_host`, §1.1) changed since the release it last ran with, and Claude Code on the host ([runner-installation.md §1](runner-installation.md#1-prerequisites)) when one is installed there and its version is not the golden's pin (one that is there and does not answer counts as another version; a host without Claude Code gets none: rule [E-62](../KONZEPT.md#e-62), a device stripped per [ADR-538](../adr/538-a-runner-is-only-hardware.md) has none) |
+| cleanup | - | devices that change, after their images: release directories other than `current`, `previous` and the release go |
+
+Every phase logs its duration; the last line names all of them, and one line per component names the decision.
+Red stops the release: before the hub switch nothing changed, after it the hub or the device that turned red took its
+way back and no further device is switched. A device that stays on the old release is fine for the hub (it admits the
+runners of the release before it); release again once the cause is fixed.
+
+A green release ends with the new runner connected to the hub. The owner's operational check of every release
+([work-vms.md §4](work-vms.md#4-operation), "Operational check of every release") follows it on every device whose runner the
+release restarted: `agent-runner doctor` shows `workvm_queue ok` 2, 5 and 15 minutes after the restart, and the audit
+holds no `runner.alert` `workvm_start_wait` for the device since then. The release does not wait for it; a device
+that fails it is a fault of work VMs (work-vms.md §5), not a reason to release again. A release that restarts no
+runner needs no such check.
+
+### 1.1 Which components a release changes
+
+`scripts/release/components.py` of the release commit decides, from the files that differ between the commit a
+component runs (its base) and the release commit; its docstring names exactly what each component is made of:
+
+| Component | Base | Changed by |
+|---|---|---|
+| hub (with web, model catalog, migrations) | the hub's `RELEASE_COMMIT` | `src/agent_hub/`, `src/agent_core/`, `web/` without its tests, lint, format and dev-server files and the agent guide `src/agent_platform/guide.md` its build serves, the `hub` extra and build metadata of `pyproject.toml`, `contracts/model-catalog.example.json` |
+| hub stack | the running stack commit | the stack files of the infrastructure repository |
+| runner | the device's `current` | every module the daemon can import (all of `agent_runner` and what it imports, transitively), every file of the `agent_runner` packages it loads and the data the other packages it loads declare (`[tool.setuptools.package-data]`), the files of its tree it reads while it runs (`images/workvm.yaml`, the slot template, and the work image sources its work VM service computes its source tag from and compares with the ready image: `images/workvm/`, `images/no-auto-updates-check.sh` and the work image's pins `node`, `node_tarball_url`, `node_tarball_sha256` of `images/versions.json` - only on a device with work VMs; not the other pins, which only the `doctor` and `image build` commands read), the runner's dependencies |
+| runner store migrations | the device's `current` | migration files (`.sql`) below `src/agent_runner/store/migrations/` the release has and `current` does not have the same: decides only the way back - a started daemon of such a release migrated the store, so a red switch ends with exit 3 instead of starting the previous release (§4 `way_back_migrated`). A release back to an older commit lacks migrations and migrates nothing: its way back is the normal one |
+| golden | the commit the ready golden was built from | its part of the bundle: of `images/` its template `golden.yaml` and what its provisioning reads (`provision/`, `files/`, `harness/`, `orchestrator/`, `mcp.json`, `mcp-orchestrator.json`, `versions.json`) and the check its builder runs in the built image (`no-auto-updates-check.sh`), `src/agent_guest/`, the JSON contracts the guest validates, `src/agent_cli/__init__.py`, `src/agent_cli/keys.py`, and of the `src/agent_runner/` and `src/agent_platform/` trees the golden copies for its orchestrator tool what the tool or the guest loads (their import closures), and its builder `src/agent_runner/vm/golden.py` with the modules it imports, and what builds both images (all of `src/agent_runner/vm/`, `src/agent_runner/workvm/` and `src/agent_runner/config.py`) - a runner change elsewhere builds no golden |
+| work VM installation (`workvm_host`, devices with work VMs) | the commit `workvm install` last ran with (`<base>/.workvm-installed`) | `src/agent_runner/workvm/cli.py` and the modules the installation uses with what they import (`config`, `errors`, `identity`, `vm/capacity`, `workvm/accounts`, `workvm/firewall`, `workvm/volume`) |
+| work image | the commit the ready work image was built from | `images/workvm.yaml`, `images/workvm/` and the two files both images are made of, `images/versions.json` and `images/no-auto-updates-check.sh` (a change of the golden's own files builds no work image, and the other way) and its builder `src/agent_runner/workvm/image.py` with the modules it imports (the bundle filter of `vm/golden.py`, `vm/lima.py`, `workvm/shell.py`, ...), and what builds both images (as for the golden) |
+| operator CLI (`agent-platform`: `src/agent_platform/` and what it imports), own-device package | the hub's commit | reported only: they are not delivered by a release |
+
+Everything else - documentation, tests, CI, tools, the web's lint, format, test and dev-server files - changes
+nothing: a release of such a commit touches no component (after a device's first release through the command, whose
+images have no build record yet and are built once, §2.1).
+For the images the rule is: when in doubt, rebuild. A rule may count a file that does not change an image - an
+unneeded build costs build time and is safe - but must never leave out one that does, because a wrong "keep" would
+leave a stale image in service. A rule that rebuilds more than needed is therefore a hint, not a defect.
+An unknown base (an image without a record) changes the component. The release output shows every decision with the
+first changed path: `component <name> <change|keep> base=<sha12> paths=<n> first=<path>` for the hub,
+`release.component …` and `release.plan runner=<switch|keep> golden=<build|keep> workvm=<build|keep> host=<do|keep>`
+per device (`host=do`: a host part of §2 differs - also after an exit 4 of a host part, so the same release again
+finishes it on that device alone).
+
+## 2. A runner device's side
+
+`runner_update.py <phase> --commit <sha>` as root, phases `adopt` (§2.1), `plan`, `preflight`, `prepare`, `switch`,
+`images`, `cleanup` or `all`. `plan` fetches the commit into `<base>/repo.git` and runs its `components.py` as the runner account; the
+other phases act on that plan: `prepare` is `not_needed` when nothing changes, `switch` is `unchanged` (no drain, no
+restart) when the runner does not change - green only while the running daemon runs, else exit 3
+`current_not_running` -, `images` builds only the images whose bundle changed and records each in
+`<base>/components.json` (`{"golden": <sha>, "workvm": <sha>}`; a failed build records nothing, so the next release
+builds it again). A release builds from the release's own `images/golden.yaml` and `images/workvm.yaml`, whatever the
+daemon's settings name; an image built or activated by hand ([golden-image-release.md](golden-image-release.md)) makes
+the record wrong - remove its entry, and the next release builds it. After the images, `images` takes the host parts
+along (the release command calls it only on devices the plan changes, `all` the same; each part checks itself, so a
+call again after an exit 4 does what is left; they also run after a failed image build, which is reported after them) (`release.host workvm=<installed|current|not_installed> claude=<installed_<V>|current|absent>`):
+`workvm install --runner-account <account> --quota-gib <AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB>` as root with the
+daemon's settings and the command of `current`, when the daemon's settings carry that quota and the installation's
+own code (`workvm_host`, §1.1) changed since the release recorded in `<base>/.workvm-installed` (it keeps what exists
+and adds what the release needs; its pf reload
+pauses the work VMs' internet for seconds, work-vms.md §3), and `npm install -g @anthropic-ai/claude-code@<V>` as
+the administrator the release command signs in as (`sudo` names them), into the daemon's `PATH`, when the `claude`
+there is not the pin `<V>` of the release's `images/versions.json`. A changed `EXTRAS` takes effect with the next
+release that switches the runner. Exit 0 green, 1 red before the switch (the old release runs on, started again if the stop got that far), 2 red
+after the switch (the previous release runs again), 3 the daemon did not stop, could not be started again, the way
+back failed or a fault left the switch's state unknown, 4 an image build or a host part failed (the new runner runs,
+with the previous golden) or a step after a green switch failed - in `all`, or `images`/`cleanup` on their own while `current` is the release - (the new runner runs), 64 usage. `images` builds only once
+`current` is the release, or when the release does not change the runner (`not_switched` otherwise). One run at a time per device (`/var/run/agent-runner-release.lock`): a run started while another
+still goes on - after a dropped SSH connection - is red `busy` and changes nothing. A switch to the commit `current`
+already names is green only when the daemon runs and its store records a hub connection (at any time), and then ends a
+drain left behind. Every line is
+`release.<phase> … seconds=<n>`, the last `release.green …` or `release.red phase=… reason=… exit=…`; the same lines go
+to `/var/log/agent-runner-release.log`, and a step goes on to its end when the caller's SSH connection drops.
+
+Settings: a device keeps none of its own, and none is read from or written on it (KONZEPT E-50). The base directory
+follows from the installed LaunchDaemon (it starts `<base>/current/.venv/bin/python`), the Python of new releases is
+the one the running venv was made with (`pyvenv.cfg`), the rest has defaults. Only the release command overrides them,
+the same for every device, with `--set KEY=VALUE` (from its own settings, kept with the release command), in the form
+a POSIX shell reads the same way (no space around `=`, a value with spaces in double quotes such as
+`IMAGES="golden workvm"`, no `$`, backquote, backslash, single quote, control character or trailing comment; anything
+else is `conf_invalid`): `RELEASE_BASE` (must match the plist), `PYTHON`, `EXTRAS`
+(default `platform,login`; `login` and its Chromium only on a device that still has its login browser `<runner home>/ms-playwright` - a device stripped per [ADR-538](../adr/538-a-runner-is-only-hardware.md) has none and gets neither back, rule [E-62](../KONZEPT.md#e-62)), `IMAGES` (default `golden workvm`; the work image only on a device with work VMs, whose daemon settings carry
+`AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB`), `HEALTH_TIMEOUT_S` (600, the window of the own-device
+updater), `DRAIN_WAIT_S` (300, at most 900) and `REPO_URL`; `DRAIN_WAIT_S` + 30 s for the daemon's stop
++ 30 s for its PostgreSQL + `HEALTH_TIMEOUT_S` + 60 s stay below the 1200 s a drain holds (`conf_invalid` otherwise),
+and the health check of a switch ends at the latest 120 s before the drain would expire, so the way back stops an
+unhealthy new runner while the held operations still wait. The runner account, its home and the daemon's settings (its `PATH` finds `pg_ctl`)
+come from the installed LaunchDaemon.
+
+### 2.1 Switch-over (by itself, on the first release)
+
+A device installed as in [runner-installation.md §3](runner-installation.md#3-install) - its LaunchDaemon starts the
+venv of its installation, an editable install of a clean checkout - needs no step by hand: phase `adopt` (the release
+command runs it on every device before the plan; `all` runs it first) prepares the commit the daemon runs as
+`<base>/releases/<sha>` (base: `agent-release` beside the runner home), points `current` to it and writes the plist
+so that it starts `<base>/current/.venv/bin/python`. Nothing restarts: launchd keeps the loaded definition until the
+next switch starts the daemon again, and both paths run the same commit. The images have no record yet, so the first
+release that plans them builds both once. A switched-over device answers `release.adopt state=adopted`; every other
+phase refuses a device that is not switched over (`not_switched_over`). `adopt` refuses a daemon that does not run
+from a checkout (`adopt_source`) or from one with local changes (`adopt_dirty`) and changes nothing then.
+
+The release command reaches a device over SSH as an administrator with `sudo` without a password; that access is set
+up once when the device is installed ([runner-installation.md §3](runner-installation.md#3-install) step 5). An
+installed device is then one line in the command's device list, and no release needs a step on it. That access and
+the command's key and settings outside agent.dfx.swiss are an open deviation from
+[E-50](../KONZEPT.md#e-50) (KONZEPT, Offene Abweichungen), closed by the signed pull deployment of D-1 (c).
+
+### 2.2 Drain by hand
+
+`agent-runner operations drain [--wait <seconds>]` (runner account, daemon settings; at most 900 s) stops the pipeline
+from starting executors and waits until none executes: `runner.operations.drain state=drained`, or `state=busy
+executing=<n> types=<…> oldest_s=<n>` (exit 1) when the wait ended first - a restart now ends those with `timeout`.
+The drain lasts across a restart: `agent-runner operations resume` ends it once the restarted runner is healthy (a
+release does that itself); a drain older than 20 minutes holds nothing. While it lasts, accepted operations wait (log
+`runner.operations drain_held`); the hub keeps them 30 minutes. A device whose running release is from before the
+drain (its first release after the switch-over) switches without one (`drain=unsupported`): what still executes ends
+with `timeout`, and an operation the new runner executes before a way back stays final in the store the old one starts
+on (only a restore of `pg.before-release` by hand could run it once more). A release back to a commit from before the
+drain does not happen: such a commit has no `scripts/release/components.py`, so its plan ends red `plan_failed` and
+nothing changes; going back that far is the way back by hand (§2.3).
+
+### 2.3 Way back by hand
+
+The link `previous` names the release before `current`. Switch back: `ln -sfn <base>/releases/<previous> <base>/current`
+as the runner account, then `sudo launchctl kickstart -k system/swiss.dfx.agent-runner`. Its store stays the new one: the
+runner store is forward-only ([ADR-504 §8](../adr/504-migration-ids-instead-of-numbers.md)). A release whose runner
+migration the previous release does not know needs a fix-forward release instead. A green switch removes
+`pg.before-release`; only after a switch that did not end green (exit 2 on the store the new runner left, exit 3
+`way_back_migrated`) is it still there, until the next switch replaces it, for a restore of the store before that
+switch: stop the daemon and its PostgreSQL (`pg_ctl -D <runner home>/pg/data -m fast stop`), move `pg` aside and
+`pg.before-release` to `pg` as the runner account, link `current` to the release before (the link `previous` is only
+written by a green switch) and start; what the new runner recorded since the switch is lost.
+
+## 3. The hub's side
+
+The hub's way back follows the risk ([ADR-618 §1](../adr/618-platform-release-in-minutes.md)): no pending migration -
+the previous image on the same database; a pending migration - the restore point the release took right before the
+switch (a physical copy with `pg_basebackup`, its time follows the disks). The daily backup and the organization exports
+([export-restore.md §2](export-restore.md#2-export-regularly-and-before-every-risky-change)) are not part of a release.
+
+## 4. Faults
+
+| Line | Meaning | Action |
+|---|---|---|
+| `release.red phase=<phase> reason=not_switched_over` | the plist does not start `current`: `adopt` did not run on the device | run `adopt` (the release command does it first, §2.1) |
+| `reason=adopt_source` / `adopt_dirty` / `adopt_plist` (phase `adopt`, exit 1) | the running daemon is no editable install of a checkout, its checkout has local changes, or the plist could not be written; nothing changed for the daemon | `adopt_source`: install the runner as in runner-installation.md §3; `adopt_dirty`: `git status` in that checkout; `adopt_plist`: the plist's directory |
+| `reason=python_unknown` | the running venv's `pyvenv.cfg` names no Python: the venv the daemon runs from is damaged | install the runner again (runner-installation.md §3); nothing changed |
+| `reason=browsers_unreadable` (exit 1) | `<runner home>/ms-playwright` cannot be read, so the release does not know whether the device still has its login browser | nothing changed; make the directory readable for root or remove it (a stripped device has none, runner-installation.md §7) and release again |
+| `reason=plan_failed` (exit 1) | `components.py` of the release gave no decision | nothing changed; run `git -C <base>/repo.git show <sha>:scripts/release/components.py \| <python3.12> - --repo <base>/repo.git --to <sha> --base runner=<current>` as the runner account for the error |
+| `reason=busy` (exit 1) | another run on the device still goes on | wait for its end in `/var/log/agent-runner-release.log`, then release again |
+| `reason=current_not_prepared` | the release `current` names has no `.release-prepared` (neither `adopt` nor `prepare` made it), and the release asks for it again; the script never rebuilds the release the daemon runs from | nothing changed; release a newer commit, whose `prepare` builds a complete release beside it |
+| `reason=switch_unfinished` (exit 3) | `<base>/.switch-pending`: an earlier switch moved `current` and neither ended green nor went back; the store may still show the old daemon's hub connection | look at the device as for exit 3; once the runner of `current` is known to run with the hub (`agent-runner status` after its start), `operations resume`, point `previous` at the release before, remove `pg.before-release` and `.switch-pending` |
+| `reason=current_not_running` (exit 3) | `current` names the commit, but the daemon does not run or its store records no hub connection; or the release keeps the runner (phase `plan`, which every release runs on every device, or `switch` with `unchanged`) and the daemon of `current` does not run | as exit 3 below |
+| `reason=way_back_unknown` (exit 3) | the new release was started and unhealthy; after its stop neither release's `status` read the store's last hub connection, so the previous release was not started | both daemons are stopped, the store is the new release's (`pg.before-release` the one before); `agent-runner status` of `previous` for the error, then start the previous release or fix forward (§2.3) |
+| `reason=way_back_migrated` (exit 3, after `release.switch … way_back=none store=migrated from=<old>`) | the new release adds runner store migrations, its daemon was started (the link had moved) and it did not start or connect in time (a failed link goes back with the clone, exit 2); its daemon migrated the store, which the previous release refuses (`migration_unknown`) | `current` is the new release, its daemon stopped while the drain held (with `+daemon_did_not_stop`: it may still run - stop it first); read its `runner.err.log`. Fix forward: start it (`launchctl bootstrap system <plist>`); once it runs with the hub (`agent-runner status`), `operations resume` and finish as for `switch_unfinished`, or release a fixed commit after that. Or go back by hand (§2.3): put `pg.before-release` in place as the store, link `current` to the release `from=` names (not `previous`: only a green switch writes it), start - what the new daemon recorded is lost, and the held operations run once on the previous release |
+| `reason=store_restore` (exit 3) | the new release never started (its link failed) and `pg.before-release` did not become the store again | the store is the new one or, while `pg.after-release` exists, there; put `pg.before-release` in place as the runner account, then start the previous release |
+| `reason=workvm_install` / `workvm-installed_record` (phase `images`, exit 4) | `workvm install` of `current` ended red, or its record could not be written; the runner runs | read the install's lines in `/var/log/agent-runner-release.log` and act as work-vms.md §3 says for its reason; the next release that changes the device runs it again |
+| `reason=claude_pin_unreadable` / `claude_admin_unknown` / `claude_install` (phase `images`, exit 4) | the release's `images/versions.json` names no version; `sudo` named no administrator (the release command signs in as root); or `npm install -g` failed or left another version in the daemon's `PATH` | the runner and the golden run; doctor warns `login_cli version_mismatch` until the next release installs it - sign in as an administrator, check `npm` in the daemon's `PATH` (runner-installation.md §1) |
+| `reason=unexpected_<error>` | a fault of the script or the device | exit 1: nothing switched; exit 3 (during a switch): as exit 3 below; exit 4 (after a green switch, in `all` or in `images`/`cleanup` while `current` is the release): the new release runs - run `images` and `cleanup` again on their own |
+| `reason=doctor_failed` (with `doctor_fail=<checks>`) | a `doctor` check fails on the device | fix it as in [runner-installation.md §4](runner-installation.md#4-agent-runner-doctor) |
+| `reason=hub_never_connected` | the running runner never reached the hub | `agent-runner status`, `doctor hub` |
+| `release.drain busy …` | operations still executed when the drain's wait ended | none: they end with `timeout` as before; a longer `DRAIN_WAIT_S` (within the limit of §2) waits for them |
+| `release.drain resume_failed release=… expires_s=1200` | the drain could not be ended after the switch | the release is green; the runner executes the held operations when the drain expires, or at once after `agent-runner operations resume` by hand (§2.2) |
+| `reason=runner_operations_failed` or `runner_operations_unreadable` (exit 1) | the drain was refused or gave no state | the old release runs on, its drain ended; run `agent-runner operations drain --wait 0` by hand for the error |
+| `reason=store_running` (exit 1) | the runner's PostgreSQL did not stop | the old release runs again; look at `pg/pg.log` under the runner home |
+| `release.switch … state=<unhealthy\|link\|bootstrap> way_back=…` | the new release did not link, start or connect within `HEALTH_TIMEOUT_S` | the previous release runs again (exit 2) on the store the new one left (forward-only), `pg.before-release` kept for a restore by hand until the next switch clones again; a release with a runner store migration does not go back once started (`way_back_migrated`); after a failed link nothing started and the store is the one before; read `runner.err.log` of the new start |
+| exit 3 | the daemon did not stop, could not be started again, or the way back failed | look at the device: `launchctl print system/swiss.dfx.agent-runner`, the links, the store (`pg.before-release` is the store before the switch), `/var/log/agent-runner-release.log`; a drain left behind ends with `operations resume` or after 20 minutes |
+| `reason=image_golden_failed` / `image_workvm_failed` | a build failed | the runner keeps the ready golden; `image.log`, [golden-image-release.md](golden-image-release.md) |

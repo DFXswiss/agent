@@ -1,4 +1,7 @@
 {
+  "unread": 1,
+  "head_seq": 4,
   "last_read_seq": 3,
+  "posted": false,
   "unexpected": 1
 }

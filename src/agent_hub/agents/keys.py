@@ -24,6 +24,7 @@ from datetime import timedelta
 from types import MappingProxyType
 from uuid import UUID
 
+from agent_hub.agents.hosted_rows import ROWS
 from agent_hub.auth.keys import AGENT_PREFIX, KeyContext, KeyResolver, Principal, ResolvedKey, ed25519_verifier
 
 LAST_USED_SECONDS = 60
@@ -52,7 +53,7 @@ def resolve_agent(context: KeyContext, key_id: str) -> ResolvedKey | None:
     with context.pool.connection() as connection:
         row = connection.execute(
             "SELECT a.state, a.sig_pub, a.user_id, a.expires_at, u.disabled_at IS NOT NULL, a.own_identity,"
-            " EXISTS (SELECT 1 FROM hub.session s JOIN hub.hosted_orchestrator h ON h.task_id = s.task_id"
+            f" EXISTS (SELECT 1 FROM hub.session s JOIN {ROWS} h ON h.task_id = s.task_id"
             " WHERE s.id = a.session_id)"
             " FROM hub.agent a LEFT JOIN hub.principal u ON u.id = a.user_id WHERE a.id = %s",
             (agent_id,),

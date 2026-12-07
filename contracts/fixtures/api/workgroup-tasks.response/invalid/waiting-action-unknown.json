@@ -13,7 +13,9 @@
       "closed_at": null,
       "main_session_id": null,
       "title_event_id": null,
-      "waiting_action": "retry"
+      "waiting_action": "retry",
+      "pr_links": 0,
+      "pr_open": 0
     }
   ],
   "next_before": null

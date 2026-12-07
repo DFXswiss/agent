@@ -29,7 +29,8 @@ only (it names the key file of the GitHub App, never the key itself).
 - `org_id`, `wg_id`, `task_id` and `session_id` name the **fixed task of the repository** in the repository's
   workgroup (decision D-12, e.g. a task titled "CI example-org/example-repo"; `session_id` is its main session): it
   bears the checks of the release pull requests its `releases` name (whoever opened them) and carries the audit rows
-  of pull requests that are not checked.
+  of pull requests that are not checked. The browser steps of `agent-ci setup` run only when the workgroup's settings
+  name the same task in `fixed_tasks` (ADR-670).
 - `size` is the default work VM size of the repository's checks (`standard`, `large`, `xlarge`).
 - `releases` (optional, extension of D-12 of 2026-12-06, spec 16 section 18.2): release rules `{"head", "base"}` of the
   repository. An open pull request whose head is a branch of the repository itself (GitHub's repository IDs of head and

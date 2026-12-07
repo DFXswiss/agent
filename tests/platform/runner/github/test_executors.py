@@ -42,7 +42,9 @@ Executor = Callable[[OperationContext], Awaitable[dict[str, Any]]]
 def context_for(env: Env, params: dict[str, Any], **kw: Any) -> OperationContext:
     return OperationContext(
         context=env.context,
-        operation=SimpleNamespace(id=uuid7(), type="github.test", actor_id=kw.get("owner", ALICE)),  # type: ignore[arg-type]
+        operation=SimpleNamespace(  # type: ignore[arg-type]
+            id=uuid7(), type="github.test", actor_id=kw.get("owner", ALICE), owner_id=kw.get("owner", ALICE)
+        ),
         session=SimpleNamespace(owner_id=kw.get("owner", ALICE)),  # type: ignore[arg-type]
         params=params,
         data=kw.get("data", {}),
@@ -601,7 +603,7 @@ def precheck_request(env: Env, op_type: str, params: dict[str, Any], owner: str 
     )
     return PrecheckRequest(
         context=env.context,
-        operation=SimpleNamespace(id=uuid7(), type=op_type, actor_id=owner),  # type: ignore[arg-type]
+        operation=SimpleNamespace(id=uuid7(), type=op_type, actor_id=owner, owner_id=owner),  # type: ignore[arg-type]
         session=session_of(owner),  # type: ignore[arg-type]
         settings=settings,
         params=params,

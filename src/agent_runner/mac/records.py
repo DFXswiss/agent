@@ -335,7 +335,7 @@ async def erase_confirmed(db: Any, box_id: str, at: datetime) -> None:
 
 async def erased_since_use(db: Any, box_id: str) -> bool:
     """True when every allocation of the box was followed by an erase its source confirmed (migration
-    `0072_mac_erase_confirmed`): an erase started at or after the allocation's release with `confirmed_at` set. A box
+    `0074_mac_erase_confirmed`): an erase started at or after the allocation's release with `confirmed_at` set. A box
     that was never assigned is True; a box with a live allocation is False."""
     rows = await _rows(
         db,

@@ -16,7 +16,7 @@
   "remove.cancel": "Cancel",
   "removed": "The passkey was removed.",
   "add.title": "Add passkey",
-  "add.explain": "A second passkey keeps your account reachable if you lose a device.",
+  "add.explain": "A second passkey keeps your account reachable if you lose a device. First confirm with a passkey you already have, then create the new one.",
   "add.this-device": "Add passkey on this device",
   "add.other-device": "Add passkey on another device (QR code or security key)",
   "add.confirm.explain": "The passkey was created. Confirm once with the new passkey so that it can open your data.",

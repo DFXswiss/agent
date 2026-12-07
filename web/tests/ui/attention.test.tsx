@@ -7,9 +7,12 @@
 // unknown or unreadable tasks, the agent tree, the window of a long list, live frames, reconnects, errors, the
 // suggestions, the Home badge and the notification text. The Playwright specs run the same page against the hub.
 import { act, cleanup as cleanupAll, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { ReactNode } from 'react';
 import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { TILE_FIELD, TILES } from '../../src/core/attention/tiles';
 import { b64uDecode } from '../../src/core/encoding/b64u';
 import { fromUtf8 } from '../../src/core/encoding/bytes';
 import { openEvent } from '../../src/core/crypto/event';
@@ -43,6 +46,7 @@ import { Nav } from '../../src/ui/shell/Nav';
 import { type CredWorld, storedRecord } from '../core/credentials/world';
 import { idOf } from '../core/log/world';
 import { at, record } from '../core/attention/rows';
+import { WEB_DIR } from '../helpers';
 import { sessionRow, taskRow, type TaskWorld, taskWorld, type WorldOptions } from '../core/tasks/world';
 
 const OP = '0190f000-0000-7000-8000-0000000000b1';
@@ -71,7 +75,31 @@ const SUMMARY = {
   open_paused: 0,
   open_result: 2,
   open_todo: 0,
+  open_total: 8,
 };
+
+/** The hub answers the counters of the shown org: its own route and, as the only org of the user, the route over
+ *  every org (HOME-TOTALS, `GET /v1/me/attention/summary`). */
+function serve(t: TaskWorld, summary: () => typeof SUMMARY): void {
+  t.client.on(`GET /v1/orgs/${t.org}/attention/summary`, () => summary());
+  t.client.on('GET /v1/me/attention/summary', () => ({
+    total: summary(),
+    orgs: [{ org_id: t.org, summary: summary() }],
+  }));
+}
+
+/** The committed answer of the hub over two organizations (contracts/fixtures), which the hub's test produces and the
+ *  agent tool's test prints: the first org another one, the second the shown one. */
+function shared(t: TaskWorld, other: string) {
+  const path = join(WEB_DIR, '../contracts/fixtures/api/me-attention-summary.response/valid/two-orgs.json');
+  const answer = JSON.parse(readFileSync(path, 'utf8')) as {
+    total: typeof SUMMARY;
+    orgs: { org_id: string; summary: typeof SUMMARY }[];
+  };
+  answer.orgs[0]!.org_id = other;
+  answer.orgs[1]!.org_id = t.org;
+  return answer;
+}
 
 afterEach(() => {
   vi.useRealTimers();
@@ -123,7 +151,7 @@ async function world(groups: (t: TaskWorld) => Groups = () => ({}), options: Wor
     const category = query.get('category') ?? `overview:${query.get('overview')}`;
     return { items: items[category] ?? [], next_before: null };
   });
-  t.client.on(`GET /v1/orgs/${t.org}/attention/summary`, () => SUMMARY);
+  serve(t, () => SUMMARY);
   for (const scope of [t.org, t.wg])
     t.client.on(`GET /v1/scopes/${scope}/events`, () => ({ events: [], next_after: null, head: 0 }));
   return t;
@@ -278,8 +306,9 @@ describe('situation view', () => {
       open_paused: 0,
       open_result: 0,
       open_todo: 0,
+      open_total: 0,
     };
-    t.client.on(`GET /v1/orgs/${t.org}/attention/summary`, () => none);
+    serve(t, () => none);
     mount(t);
     await waitFor(() => expect(screen.getAllByTestId('attention.empty')).toHaveLength(1));
     expect(screen.getByTestId('composer.chips')).toBeInTheDocument();
@@ -585,7 +614,7 @@ describe('situation view', () => {
     t.client.on('GET /v1/tasks/n', () => ({ task: taskRow(t, { task_id: 'n', main_session_id: null }), sessions: [] }));
     mount(t);
     await waitFor(() => expect(screen.getAllByTestId('attention.item')).toHaveLength(1));
-    const summaries = () => t.client.of(`GET /v1/orgs/${t.org}/attention/summary`).length;
+    const summaries = () => t.client.of('GET /v1/me/attention/summary').length;
     const before = summaries();
     act(() => {
       applyFrame(
@@ -829,7 +858,7 @@ describe('window', () => {
       const end = start + 50;
       return { items: all.slice(start, end), next_before: end < all.length ? String(end) : null };
     });
-    t.client.on(`GET /v1/orgs/${t.org}/attention/summary`, () => SUMMARY);
+    serve(t, () => SUMMARY);
     let observed: IntersectionObserverCallback | null = null;
     vi.stubGlobal(
       'IntersectionObserver',
@@ -1026,91 +1055,70 @@ describe('the one overview of all tasks', () => {
     expect(within(entry('p')).getByTestId('attention.item.state')).toHaveTextContent(/^Waiting for Bob$/);
   });
 
-  it('sums every organization of the user and names the others in the list of a number', async () => {
+  it('shows the hub numbers over every organization of the user and names the others in the list of a number', async () => {
+    // the committed answer behind the hub's and the agent tool's tests: one value for the same data (HOME-TOTALS)
     const other = '0190f000-0000-7000-8000-0000000000e9';
     const t = await world(() => ({}));
-    t.client.on(`GET /v1/orgs/${other}/attention/summary`, () => ({
-      ...SUMMARY,
-      open_working: 4,
-      open_answer: 0,
-      open_merge: 0,
-      open_stuck: 2,
-      open_paused: 0,
-      open_result: 0,
-      open_todo: 0,
-    }));
+    const answer = shared(t, other);
+    t.client.on('GET /v1/me/attention/summary', () => answer);
     t.client.on(`GET /v1/scopes/${other}/events`, () => ({ events: [], next_after: null, head: 0 }));
-    const orgs = [t.org, other].map((org) => ({ org_id: org, role: 'member', private: false, default_wg: t.wg }));
-    act(() => t.store.update('me', (me) => ({ ...me, profile: { orgs } })));
     mount(t, `/o/${t.org}?show=stuck`);
-    await waitFor(() => expect(count('working')).toHaveAttribute('data-count', '5'));
-    expect(count('answer')).toHaveAttribute('data-count', '1');
-    expect(count('stuck')).toHaveAttribute('data-count', '5');
-    const elsewhere = screen.getByTestId('overview.elsewhere.org');
-    expect(elsewhere).toHaveAttribute('href', `/o/${other}?show=stuck`);
-    expect(elsewhere).toHaveAttribute('data-count', '2');
-    expect(elsewhere).toHaveTextContent('2 in another organization: Organization');
-    // the sum over both organizations: 8 + 6, and "Finished today" summed alike
-    expect(screen.getByTestId('overview.total')).toHaveAttribute('data-count', '14');
-    expect(count('done')).toHaveAttribute('data-count', '4');
-    // the tile counts 5, the list below shows this organization's 3: the split stands right at the list
-    expect(screen.getByTestId('attention.group.scope')).toHaveTextContent(
-      '3 here, 2 in other organizations – 5 together, as in the tile',
-    );
-    // waiting for an answer: no other org has one – tile and list count the same, nothing to explain
-    fireEvent.click(count('answer'));
+    await waitFor(() => expect(count('answer')).toHaveAttribute('data-count', '2'));
+    for (const tile of TILES) expect(count(tile)).toHaveAttribute('data-count', String(answer.total[TILE_FIELD[tile]]));
+    expect(screen.getByTestId('overview.total')).toHaveAttribute('data-count', '5');
+    expect(count('done')).toHaveAttribute('data-count', '1');
+    // "Stuck" counts this organization's task only: tile and list count the same, nothing to explain
     expect(screen.queryByTestId('overview.elsewhere')).toBeNull();
     expect(screen.queryByTestId('attention.group.scope')).toBeNull();
-    // by person the other organization is named with its open tasks
+    // "Waiting for an answer" counts the other organization's two
+    fireEvent.click(count('answer'));
+    const elsewhere = screen.getByTestId('overview.elsewhere.org');
+    expect(elsewhere).toHaveAttribute('href', `/o/${other}?show=answer`);
+    expect(elsewhere).toHaveAttribute('data-count', '2');
+    expect(elsewhere).toHaveTextContent('2 in another organization: Organization');
+    // the tile counts 2, the list below shows this organization's none: the split stands right at the list
+    expect(screen.getByTestId('attention.group.scope')).toHaveTextContent(
+      '0 here, 2 in other organizations – 2 together, as in the tile',
+    );
+    // by person the other organization is named with its open tasks, the hub's open_total
     fireEvent.click(screen.getByTestId('agents.switch.person'));
     expect(screen.getByTestId('overview.elsewhere.org')).toHaveAttribute('href', `/o/${other}`);
-    expect(screen.getByTestId('overview.elsewhere.org')).toHaveAttribute('data-count', '6');
+    expect(screen.getByTestId('overview.elsewhere.org')).toHaveAttribute('data-count', '3');
   });
 
-  it('loads the other organizations again every half minute and after a reconnect', async () => {
+  it('loads the counters again every half minute and after a reconnect', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
-    const other = '0190f000-0000-7000-8000-0000000000e8';
     const t = await world(() => ({}));
     let working = 1;
-    t.client.on(`GET /v1/orgs/${other}/attention/summary`, () => ({ ...SUMMARY, open_working: working }));
-    t.client.on(`GET /v1/scopes/${other}/events`, () => ({ events: [], next_after: null, head: 0 }));
-    const orgs = [other].map((org) => ({ org_id: org, role: 'member', private: false, default_wg: t.wg }));
-    act(() => t.store.update('me', (me) => ({ ...me, profile: { orgs } })));
+    serve(t, () => ({ ...SUMMARY, open_working: working }));
     mount(t);
-    // the counters of one org are asked at most once a second (`SUMMARY_MS`, real time here)
+    // the counters are asked at most once a second (`SUMMARY_MS`, real time here)
     const slow = { timeout: 4000 };
-    await waitFor(() => expect(count('working')).toHaveAttribute('data-count', '2'), slow);
+    await waitFor(() => expect(count('working')).toHaveAttribute('data-count', '1'), slow);
     working = 6;
     act(() => vi.advanceTimersByTime(OTHER_ORGS_MS));
-    await waitFor(() => expect(count('working')).toHaveAttribute('data-count', '7'), slow);
+    await waitFor(() => expect(count('working')).toHaveAttribute('data-count', '6'), slow);
     working = 2;
     act(() => t.store.update('connection', (connection) => ({ ...connection, round: connection.round + 1 })));
-    await waitFor(() => expect(count('working')).toHaveAttribute('data-count', '3'), slow);
+    await waitFor(() => expect(count('working')).toHaveAttribute('data-count', '2'), slow);
   });
 
   it('shows a dash until a count is known and ignores an unknown tile in the address', async () => {
     const t = await taskWorld();
-    t.client.on(`GET /v1/orgs/${t.org}/attention/summary`, () => {
+    t.client.on('GET /v1/me/attention/summary', () => {
       throw new HubError('unavailable', 503);
     });
     t.client.on(`GET /v1/orgs/${t.org}/attention`, () => ({ items: [], next_before: null }));
-    // a second organization whose counters do not arrive either
-    const other = '0190f000-0000-7000-8000-0000000000e7';
-    t.client.on(`GET /v1/orgs/${other}/attention/summary`, () => {
-      throw new HubError('unavailable', 503);
-    });
-    for (const scope of [t.org, t.wg, other])
+    for (const scope of [t.org, t.wg])
       t.client.on(`GET /v1/scopes/${scope}/events`, () => ({ events: [], next_after: null, head: 0 }));
-    const orgs = [t.org, other].map((org) => ({ org_id: org, role: 'member', private: false, default_wg: t.wg }));
-    act(() => t.store.update('me', (me) => ({ ...me, profile: { orgs } })));
     mount(t, `/o/${t.org}?show=closed`);
     expect(await screen.findByTestId('overview')).toBeInTheDocument();
-    await waitFor(() => expect(t.client.of(`GET /v1/orgs/${other}/attention/summary`).length).toBeGreaterThan(0));
+    await waitFor(() => expect(t.client.of('GET /v1/me/attention/summary').length).toBeGreaterThan(0));
     expect(count('working')).toHaveTextContent('–');
     expect(count('working')).toHaveAttribute('data-count', '');
     expect(screen.getByTestId('overview.total')).toHaveTextContent('Across all your organizations and workgroups');
     expect(screen.getByTestId('overview.total')).toHaveAttribute('data-count', '');
-    // an organization without known counters is not named
+    // without the hub's counters no organization is named
     expect(screen.queryByTestId('overview.elsewhere')).toBeNull();
     expect(screen.queryByTestId('attention.group.scope')).toBeNull();
     // an unknown tile: the first one

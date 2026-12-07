@@ -48,7 +48,7 @@ from typing import Any
 
 from agent_runner.crypto.encoding import body_json
 from agent_runner.github import merge, ops
-from agent_runner.github.client import GitHubClient, GitHubError
+from agent_runner.github.client import GitHubClient, GitHubError, TextRefused
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.operations.rules import branch_valid
 from agent_runner.orgs.db import session
@@ -314,8 +314,8 @@ async def create_pull_request(ctx: OperationContext, client: GitHubClient) -> di
     try:
         answer = await client.request("POST", f"/repos/{repo}/pulls", body=body)
     except GitHubError as error:
-        if error.kind != "unprocessable":
-            raise
+        if error.kind != "unprocessable" or isinstance(error, TextRefused):
+            raise  # a refused text (ADR-657) reaches the session as `params_invalid` (`ops.failure`)
         if EXISTS_TEXT in error.message.lower():
             # the `422` answers this attempt's own `POST`, which created nothing: only a lost answer of an earlier
             # attempt may have opened it (module docstring)

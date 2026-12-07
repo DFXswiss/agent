@@ -539,11 +539,12 @@ def test_a_conflicting_path_with_a_line_break_stays_on_the_line_of_the_notice(
 
 def test_every_paragraph_of_a_notice_is_one_line() -> None:
     """The conflicting paths and a note read back from a merge commit (which holds the file names as they are) are
-    each one paragraph of one line, control characters and backslashes escaped once."""
+    each one paragraph of one line, escaped once as `speaker.inline` says."""
     found = keeper.Candidate("01930005-0000-7000-8000-000000000001", "o/r", 7)
     pull = keeper.Pull("feature", "a" * 40, "develop", "b" * 40, "c" * 40)
     merged = keeper.Row(keeper.MERGED, "d" * 40, [], datetime(2026, 12, 2, tzinfo=UTC), False)
-    message = keeper.MESSAGE.format(base="develop", branch="feature") + f"\n\nMigration numbers: db/x\n{LOOK_ALIKE}.sql"
+    merge = keeper.MESSAGE.format(base="develop", branch="feature", number=7)  # the fields of either form of it
+    message = merge + f"\n\nMigration numbers: db/x\n{LOOK_ALIKE}.sql"
     client: Any = Commits(message)
     note = asyncio.run(keeper.recall(client, found, pull, merged))
     assert note == f"Migration numbers: db/x\n{LOOK_ALIKE}.sql"  # the commit keeps the name as it is
@@ -1181,11 +1182,11 @@ def test_a_merged_row_takes_its_note_from_the_merge_commit() -> None:
     found = keeper.Candidate("01930005-0000-7000-8000-000000000001", "o/r", 7)
     pull = keeper.Pull("feature", "a" * 40, "develop", "b" * 40, "c" * 40)
     row = keeper.Row(keeper.MERGED, "d" * 40, [], datetime(2026, 12, 2, tzinfo=UTC), False)
-    message = keeper.MESSAGE.format(base="develop", branch="feature") + "\n\nMigration numbers: develop took x.\n"
+    message = keeper.MESSAGE.format(base="develop", number=7) + "\n\nMigration numbers: develop took x.\n"
     client: Any = Commits(message)
     assert asyncio.run(keeper.recall(client, found, pull, row)) == "Migration numbers: develop took x."
     assert client.asked == ["GET /repos/o/r/git/commits/" + "d" * 40]
-    for plain in (keeper.MESSAGE.format(base="develop", branch="feature"), None):
+    for plain in (keeper.MESSAGE.format(base="develop", number=7), None):
         other: Any = Commits(plain)
         assert asyncio.run(keeper.recall(other, found, pull, row)) == ""
     gone: Any = Refusing(GitHubError("not_found", status=404))  # a force push dropped the merge commit
