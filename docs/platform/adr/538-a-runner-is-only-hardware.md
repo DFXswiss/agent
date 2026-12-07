@@ -90,7 +90,7 @@ sentence names devices of an organization itself, that sentence holds.
 
 | Function today on the runner | Central executor |
 |---|---|
-| Setup-token relay, full login, mailbox automation (`claude.login`), `credential.check`, `mailbox.check` | The same handlers in the central executor; Claude Code and Chromium are installed on its host only. The hub offers these device requests only to a central executor. |
+| Setup-token relay, full login, mailbox automation (`claude.login`), `credential.check`, `mailbox.check` | The same handlers in the central executor; Claude Code is installed on its host only (the setup-token relay); the login's Chromium runs only in the login VMs (row below). The hub offers these device requests only to a central executor. |
 | Renewal of further subscriptions, quota of every subscription, the operator pool's quota, the platform key's spend | The central executor's periodic tasks; the election of ADR-090 §4 runs among central executors only. |
 | Operator subscription token files | Further subscriptions of the operator with `use: pool` ([ADR-090](090-every-subscription-logged-in-centrally.md) §3), logged in centrally; no token file exists any more. |
 | Operator GitHub token file | A GitHub identity record of the operator (company record of the operator organization, [ADR-078](078-github-identities.md)). |
