@@ -140,15 +140,19 @@ def test_a_withdrawn_release_or_an_ended_membership_removes_the_subscription(met
 
 
 def test_another_owners_subscription_stays_read_only_for_the_caller(meter: Meter) -> None:
-    """ADR-754: naming the owner opens nothing - the record itself stays the owner's: read, write and delete by a
-    member it is shared with answer as for any record of somebody else (`404 not_found`)."""
+    """ADR-754: naming the owner opens nothing - the record itself stays the owner's: read and delete by a member it is
+    shared with answer as for any record of somebody else (`404 not_found`), and nothing of it changes; a write under
+    its ID is `409 id_conflict` (`tests/platform/hub/subscriptions/test_use.py`)."""
     writer, reader = meter.scene.writer, meter.scene.reader
     released = _record(meter, reader, primary=False)
     _use(meter, released, reader, orgs=[meter.desk.org])
     assert [row["id"] for row in _shared(writer)] == [released]
+    before = meter.rows("SELECT owner_id::text, version, ct FROM hub.credential WHERE id = %s", released)
     assert writer.browser.get(f"/v1/subscriptions/{released}").status_code == 404
     assert writer.browser.delete(f"/v1/subscriptions/{released}").status_code == 404
-    assert meter.rows("SELECT id::text FROM hub.credential WHERE id = %s", released) == [(released,)]
+    assert meter.rows("SELECT owner_id::text, version, ct FROM hub.credential WHERE id = %s", released) == before
+    # its release stays as the owner set it
+    assert [row["id"] for row in _shared(writer)] == [released]
 
 
 def test_the_answer_is_bounded_newest_change_first(meter: Meter, monkeypatch: pytest.MonkeyPatch) -> None:

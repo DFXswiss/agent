@@ -50,8 +50,9 @@ only.
    last. A subscription usable through several organizations is listed once; its use names all of them. The page heads
    a group "Shared with the organization <name>" (`OrgName`) or "The operator's pool"; the tool gives
    `shared: [{org_id, org, subscriptions}]` with `org_id` and `org` null for the pool.
-6. **Read-only.** Naming the owner opens nothing: the record stays the owner's (`GET`, `PUT` and `DELETE
-   /v1/subscriptions/{id}` answer `404 not_found` to anybody else, as before); the page offers no login, no link to
+6. **Read-only.** Naming the owner opens nothing: the record stays the owner's (`GET` and `DELETE
+   /v1/subscriptions/{id}` answer `404 not_found` to anybody else, a `PUT` of another person's record under its ID
+   `409 id_conflict`, as before); the page offers no login, no link to
    "Manage subscriptions" and no use editor for a shared subscription; no command of the agent tool takes one.
 7. **One count (ADR-091 §3b).** Shared subscriptions keep counting in "DFX Workspace" as ADR-703 §4 decided - the
    headline "net free", "usable now x of y", the next release and the course of "net free" (`GET

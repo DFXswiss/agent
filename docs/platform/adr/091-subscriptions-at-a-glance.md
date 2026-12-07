@@ -4,7 +4,8 @@ Status: Accepted (2026-11-25); §3 corrected 2026-11-26 (what is left, all windo
 2026-12-01 (one count of the subscriptions); §3c added 2026-12-02 ("net free" over time); §3d added 2026-12-02
 (preview of the next 7 days); §3d changed 2026-12-04 (the chart's preview as long as the range, "now" in the middle);
 amended by ADR-703 (2026-12-03): §1, §3b, §3c and §5 - the page also lists and counts the subscriptions of other
-owners the user's sessions may use, from the hub's new `shared` of the list and of the history
+owners the user's sessions may use, from the hub's new `shared` of the list and of the history; amended by ADR-754
+(2026-12-07): §5 - one shared with an organization names its owner to the organization's members
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
