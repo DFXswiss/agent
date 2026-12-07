@@ -293,7 +293,7 @@ class Dashboard:
 
 def _places(account: Account, query: Dashboard) -> list[tuple[str, list[str]]]:
     """Per organization the workgroups the user reads (from the verified log; the others are never asked). `--org`
-    and `--wg` exclude each other in the parser, and `task list --org` names no workgroup."""
+    and `--wg` exclude each other in the parser; `task list --org` and `task view apply` name no workgroup."""
     if query.wg is not None:
         return [(find_org(account, uuid_argument(query.wg)), [query.wg])]
     orgs = [uuid_argument(query.org)] if query.org is not None else [str(o["org_id"]) for o in account.me()["orgs"]]
@@ -408,8 +408,9 @@ def _summed(found: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def task_overview(account: Account, query: Dashboard) -> dict[str, Any]:
-    """`task overview` (module docstring); the parsers of `task overview` and `task list` check the state and the
-    order against their choices (`TASK_STATES` and `open`, `tasks.STATES`; `tickets.ORDERS`)."""
+    """`task overview` (module docstring)."""
+    if query.order not in tickets.ORDERS or query.state not in (None, OPEN, *TASK_STATES):
+        raise PlatformError("invalid_argument")
     places = _places(account, query)
     reading = Reading()
     merged = [row for org, wgs in places for row in _org_rows(account, org, wgs, query, reading)]
