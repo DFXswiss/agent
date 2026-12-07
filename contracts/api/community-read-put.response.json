@@ -2,15 +2,28 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/community-read-put.response.json",
   "title": "PUT /v1/community/read response",
-  "description": "Body of a successful response to PUT /v1/community/read (14-community.md section 4.1).",
+  "description": "Body of a successful response to PUT /v1/community/read (14-community.md section 4.1): the reader's figures after the move.",
   "type": "object",
   "properties": {
+    "unread": {
+      "description": "the reader's unread messages of others after its read position (removed ones never count)",
+      "$ref": "../common.json#/$defs/count"
+    },
+    "head_seq": {
+      "$ref": "../common.json#/$defs/seq"
+    },
     "last_read_seq": {
       "$ref": "../common.json#/$defs/seq"
+    },
+    "posted": {
+      "type": "boolean"
     }
   },
   "required": [
-    "last_read_seq"
+    "unread",
+    "head_seq",
+    "last_read_seq",
+    "posted"
   ],
   "additionalProperties": false
 }

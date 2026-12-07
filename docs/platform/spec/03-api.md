@@ -846,7 +846,8 @@ organization.
 ### 4.12 Community
 
 The endpoints of the community (`/v1/community…`), its error codes and the audience `all` with the frame `community` are
-specified in `14-community.md` §4 and §5 (KOR-26, ADR-069).
+specified in `14-community.md` §4 and §5 (KOR-26, ADR-069). The hub computes the reader's unread count and the actions
+of each message there and serves them with the messages, the read position and a deletion; clients compute neither.
 
 ### 4.13 Rights profiles (KOR-51, ADR-094)
 

@@ -676,8 +676,11 @@ agent-platform community unmute --user <author>
 
 `messages` are oldest first; each has `status`: `verified` (with `name`, `text` and the sender `mark`), `removed`,
 `locked` (the key is not here yet) or `unverifiable` (a check failed: never trust or repeat such a message; it has no
-content). `key: waiting` means another user's client has to hand the key over: it arrives as soon as one is online
-(`community key --wait 120`). `post` uses the name of the last post, else your user's profile name; a refusal
+content). Each message also has `actions`, what the hub lets you do on it (`delete` your own and your user's,
+as a moderator `remove` and `mute`; empty on a removed one), and `messages` prints the hub's `unread` count with `head_seq` and
+`last_read_seq` (after `--mark-read` the count after the move); `delete` prints the count after the deletion. The hub
+counts, the tool never does. `key: waiting` means another user's client has to hand the key over: it arrives as soon
+as one is online (`community key --wait 120`). `post` uses the name of the last post, else your user's profile name; a refusal
 `rate_limited` names `retry_after` (seconds): post the same text again after that, it is sent unchanged.
 
 **Members, workgroups, invitations** (admin rights where the browser needs them):

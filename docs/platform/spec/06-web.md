@@ -2383,7 +2383,9 @@ Firefox also that a changed lazy chunk or stylesheet is refused (§10.2, automat
 ### 12.8 Community
 
 The community screen (`/community`), its navigation entry with the unread badge, the settings section "Account" and
-the background job are specified in `14-community.md` §6 (KOR-26, ADR-069).
+the background job are specified in `14-community.md` §6 (KOR-26, ADR-069). The badge shows the hub's unread count,
+the message menu the hub's actions of the message and the first-post notice the hub's `posted`; the client computes none
+of them (`14-community.md` §4.2).
 
 ### 12.8a Support release (ADR-096, KOR-56)
 
