@@ -14,7 +14,8 @@ einstellbar". (Numbered after its pull request, `adr/README.md`.)
 ## Context
 
 Today a person merges every pull request into `develop`. The A38 guard already decides formally when a pull request is
-ready: both review comments defect-free on its head, the full suite after Review 1 ([E-59](../KONZEPT.md#e-59),
+ready: a defect-free Review 1 comment and a Review 2 comment without blocking defects on its head, the full suite
+after Review 1 ([E-59](../KONZEPT.md#e-59),
 [ADR-655](655-full-suite-after-review-1.md)), the required checks green; it even leaves draft by itself
 (`lifecycle.auto_ready` in `.github/pr-guard.json`). The person's click after that adds no check the guard has not
 made, and with more than a hundred open pull requests of agents it is the bottleneck.
@@ -69,16 +70,21 @@ All of them are read fresh right before the merge call; the driver passes `head_
 `merge_outdated` and nothing merges:
 
 1. Open, not draft, base allowed (§2), head branch in the same repository (no fork, decision D3).
-2. The A38 guard's status of the head is `success`. That status already carries the Review 1 and Review 2 comments
-   counted and defect-free on this head (one review for an opener in `one_review_authors`), the local CI report started
-   after Review 1 or its waiver, the policy and migration checks, no blocking second run and no human draft hold.
-3. Every required check of the head and of the merge commit `success`, read as Ready reads it
+2. The A38 guard's status of the head is `success`. That status already carries the defect-free Review 1 comment
+   counted on this head, a Review 2 comment without blocking defects (one review for an opener in
+   `one_review_authors`), the local CI report started after Review 1 or its waiver, the policy and migration checks,
+   and no human draft hold.
+3. Stricter than the guard: the newest second-run comment counted on this head reports `defects` 0. The guard lets a
+   second run with defects that do not block the merge (`blocks_merge` false) pass; auto-merge does not, because no
+   person looks at such defects before the merge. For an opener in `one_review_authors` without a second run this
+   condition is empty.
+4. Every required check of the head and of the merge commit `success`, read as Ready reads it
    (`docs/pull-request-lifecycle.md` point 3), and `agent/migrations` `success`.
-4. GitHub `mergeable` true and `mergeable_state` `clean`; no review `CHANGES_REQUESTED` that is still current.
-5. The workgroup's merge criteria and separate duties of [ADR-094](094-rights-profiles-and-agent-roles.md) §5–§6, as
+5. GitHub `mergeable` true and `mergeable_state` `clean`; no review `CHANGES_REQUESTED` that is still current.
+6. The workgroup's merge criteria and separate duties of [ADR-094](094-rights-profiles-and-agent-roles.md) §5–§6, as
    for every `github.merge`.
-6. No changed path in the protected list of §4.
-7. The extra conditions of the task or the pull request, when set (decision D1): for example `github_approvals: 1`, a
+7. No changed path in the protected list of §4.
+8. The extra conditions of the task or the pull request, when set (decision D1): for example `github_approvals: 1`, a
    named check, or a quiet time after the last push.
 
 A condition that is not met is shown, never forced: the task page and the pull request link show "auto-merge waiting:
@@ -86,9 +92,10 @@ A condition that is not met is shown, never forced: the task page and the pull r
 
 ### 4. What always stays with a person
 
-The driver never merges a pull request that changes `.github/workflows/**`, `.github/pr-guard.json`, the guard
-(`src/agent_cli/a38_guard.py`, `src/agent_cli/a38_review.py`), the auto-merge driver and its contracts, this ADR or
-`docs/pull-request-lifecycle.md`. The repository may add paths in `auto_merge.protected_paths` of the trusted file; the
+The driver never merges a pull request that changes `.github/workflows/**`, `.github/pr-guard.json`,
+`.github/a38.json` (the jobs of the local CI report), `.agent/ci.json` (the platform's CI checks, read at the pull
+request's head, [spec 16](../spec/16-ci-runners.md) §18.1 step 3), the guard (`src/agent_cli/a38_guard.py`,
+`src/agent_cli/a38_review.py`), the auto-merge driver and its contracts, this ADR or `docs/pull-request-lifecycle.md`. The repository may add paths in `auto_merge.protected_paths` of the trusted file; the
 built-in list cannot be shortened. Such a pull request shows "auto-merge: protected path, a person merges it". Otherwise
 an agent could merge a change that switches its own gate off (decision D2).
 

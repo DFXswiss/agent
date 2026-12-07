@@ -1717,7 +1717,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Bedingungen erfüllt sind ([ADR-695](adr/695-auto-merge-per-task-and-pull-request.md) §3). Es merged ein Treiber der
   Plattform, der formal prüft, kein Modell, das entscheidet. Gemerged wird nur in eine erlaubte Basis wie `develop`, nie
   in einen Release-Branch (`staging`, `main`): Menschen überwachen die Releases und mergen die Release-Pull-Requests von
-  Hand. Ein Pull Request, der die Merge-Regeln selbst ändert (Workflows, `.github/pr-guard.json`, den Guard, den Treiber),
+  Hand. Ein Pull Request, der die Merge-Regeln selbst ändert (Workflows, `.github/pr-guard.json`, `.github/a38.json`,
+  `.agent/ci.json`, den Guard, den Treiber),
   wird nie automatisch gemerged. Auto-Merge ist nie von selbst an.
 - **Einstellung:** pro Task als Arbeitsweise `auto_merge` ([E-32](#e-32)), gilt für jeden Pull Request des Tasks; pro
   Pull Request „an“, „aus“ oder „wie der Task“, die Einstellung des Pull Requests geht vor. Einschalten kann nur eine
