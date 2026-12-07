@@ -188,6 +188,8 @@ export interface Variant {
   readonly sections: readonly Section[];
   readonly providers: readonly Group[];
   readonly preview: Preview;
+  /** The chart's preview, as long as the range asked for ("now" in the middle of the axis, `centred`), null without. */
+  readonly ahead: Preview | null;
   /** The course of the range asked for (x the start of each step in Unix seconds, a series per line), null without. */
   readonly history: ChartData | null;
 }
@@ -207,13 +209,15 @@ export async function nameKey(name: string): Promise<string> {
   return toHex(await sha256(utf8(name.toLowerCase()))).slice(0, 16);
 }
 
-/** The target of the read (module comment): what the browser found of the own records and the course of `window`;
- *  the keys of the names only with `withNames` (the hub matches token files by them, so they are sent only to the
- *  holder of the platform role `operator` with a granted organization, `operatorOrgs`). */
+/** The target of the read (module comment): what the browser found of the own records and the course of `window`
+ *  with a preview of `ahead` seconds for the chart; the keys of the names only with `withNames` (the hub matches token
+ *  files by them, so they are sent only to the holder of the platform role `operator` with a granted organization,
+ *  `operatorOrgs`). */
 export async function summaryTarget(
   rows: readonly SubscriptionRow[],
   window: SeriesWindow | null,
   withNames: boolean,
+  ahead: number | null = null,
 ): Promise<string> {
   const records = rows.filter((row) => row.source === 'record');
   const named = withNames ? records.filter((row) => !unverifiable(row) && !unloaded(row) && row.name !== null) : [];
@@ -235,12 +239,20 @@ export async function summaryTarget(
     query.set('since', formatTime(window.from));
     query.set('until', formatTime(window.to));
     query.set('step', String(window.step));
+    if (ahead !== null) query.set('ahead', String(ahead));
   }
   const text = query.toString();
   return text === '' ? SUMMARY : `${SUMMARY}?${text}`;
 }
 
-/** The figures of the page for `rows` (module comment), with the course of `range` up to `now` when one is given. */
+/** The range the chart reads: one step more than `range` at its start (the lead step). The read window ends with the
+ *  step that holds now (`seriesWindow`), so its first step of the range starts up to one step after now minus the range;
+ *  the lead step is the one that holds now minus the range, so the course of a centred axis reaches its left end
+ *  (`withPreview`). */
+export const leadRange = (range: Range): Range => ({ ...range, seconds: range.seconds + range.step });
+
+/** The figures of the page for `rows` (module comment), with the course of `range` up to `now` when one is given: read
+ *  with its lead step (`leadRange`) and the chart's preview as long as the range (`ahead`). */
 export async function loadSummary(
   context: RequestsContext,
   rows: readonly SubscriptionRow[],
@@ -249,8 +261,9 @@ export async function loadSummary(
 ): Promise<Summary> {
   const target = await summaryTarget(
     rows,
-    range === null ? null : seriesWindow(range, now),
+    range === null ? null : seriesWindow(leadRange(range), now),
     operatorOrgs(context).length > 0,
+    range === null ? null : range.seconds,
   );
   return parseSummary(await context.client.request('GET', target));
 }
@@ -481,6 +494,7 @@ function variant(value: unknown): Variant {
     sections: each(value.sections, section),
     providers: each(value.providers, group),
     preview: preview(value.preview),
+    ahead: value.ahead === null ? null : preview(value.ahead),
     history: course(value.history),
   };
 }
@@ -550,11 +564,31 @@ export function sorted(
   return shown.sort((a, b) => rank(a) - rank(b) || byName(a.row, b.row));
 }
 
-/** The chart of the course continued by the preview on the same time axis: its steps before the preview's start, then
- *  the points of the preview (x in Unix seconds), each series with the values of its line. */
+/** The time axis of a chart with `found` as its preview, in Unix seconds: as much before now as the preview lasts
+ *  after it, so "now" is its middle (2026-12-04: "Wenn ich 24 Stunden auswähle, will ich 24 Stunden links, 24 Stunden
+ *  rechts."). */
+export const centred = (found: Preview): readonly [number, number] => [
+  (2 * found.from - found.to) / 1000,
+  found.to / 1000,
+];
+
+/** The course without its lead step (`leadRange`): the chart without a preview, exactly the steps of its range. */
+export const withoutLead = (chart: ChartData): ChartData => ({
+  x: chart.x.slice(1),
+  series: chart.series.map((series) => ({ metric: series.metric, values: series.values.slice(1) })),
+});
+
+/** The chart of the course continued by the preview on the same time axis: its steps in the left half of the axis
+ *  (`centred`: from now minus the length of the preview up to now) and the step before them that holds the left end
+ *  (the chart draws it from there, cut at the end), then the points of the preview (x in Unix seconds), each series
+ *  with the values of its line. */
 export function withPreview(chart: ChartData, found: Preview): ChartData {
   const from = found.from / 1000;
-  const past = chart.x.flatMap((x, index) => (x < from ? [index] : []));
+  const [start] = centred(found);
+  // the step that holds the left end starts at or before it; the steps after it start inside the left half
+  const edge = chart.x.findLastIndex((x) => x <= start);
+  const inside = chart.x.flatMap((x, index) => (x > start && x < from ? [index] : []));
+  const past = edge < 0 ? inside : [edge, ...inside];
   return {
     x: [...past.map((index) => chart.x[index]!), ...found.x.map((at) => at / 1000)],
     series: chart.series.map((series) => ({

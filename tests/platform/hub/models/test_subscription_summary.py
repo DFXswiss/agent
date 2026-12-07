@@ -126,6 +126,8 @@ def _scene(keys: Keys) -> dict[str, str]:
         "since": format_time(since),
         "until": format_time(since + timedelta(hours=1, minutes=30)),
         "step": "1800",
+        # the chart's preview as long as its range (an hour; ADR-091 section 3d)
+        "ahead": "3600",
     }
 
 
@@ -238,6 +240,10 @@ def test_the_summary_of_the_fixed_readings_is_the_shared_fixture(keys: Keys) -> 
     fable = {item["key"]: item for item in answer["fable"]["subscriptions"]}
     assert fable[PRIMARY]["figure"]["free_percent"] == 60 * 20 / 100
     assert [item["mark"] for item in general["preview"]["lines"][0]["milestones"]] == [50, 75, 100]
+    # the chart's preview: from the same now, an hour long; the milestones' preview keeps the 7 days
+    now = keys.hub.clock()
+    assert (general["ahead"]["from"], general["ahead"]["to"]) == (answer["at"], format_time(now + timedelta(hours=1)))
+    assert general["preview"]["to"] == format_time(now + timedelta(days=7))
     _fixture(FIXTURES / "valid" / "fixed-readings.json", answer)
     _fixture(SHOWN, shown(answer))
     assert audit_rows(keys.bill.meter.desk, "read.me.subscriptions.summary")

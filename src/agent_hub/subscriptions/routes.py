@@ -157,9 +157,18 @@ async def get_subscriptions_summary(
     since: str | None = None,
     until: str | None = None,
     step: str | None = None,
+    ahead: str | None = None,
 ) -> dict[str, Any]:
     user, now = user_id(principal), context.clock()
-    params = {"skip": skip, "unloaded": unloaded, "names": names, "since": since, "until": until, "step": step}
+    params = {
+        "skip": skip,
+        "unloaded": unloaded,
+        "names": names,
+        "since": since,
+        "until": until,
+        "step": step,
+        "ahead": ahead,
+    }
     query = summary.checked(params, now)
 
     def work(connection: Any) -> summary.Inputs:

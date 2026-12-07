@@ -877,9 +877,11 @@ describe('the page', () => {
     expect(names.map((found) => found.split(':')[0])).toEqual([id(4), id(6), id(5), id(3), id(1)]);
     expect(names.every((found) => /^[0-9a-f-]{36}:[0-9a-f]{16}$/.test(found))).toBe(true);
     expect(query.toString()).not.toContain('Team');
-    // the window of the default range (24 hours in 5-minute steps)
+    // the window of the default range (24 hours in 5-minute steps) with its lead step, and the chart's preview as long
+    // as the range
     expect(query.get('step')).toBe('300');
-    expect(Date.parse(query.get('until')!) - Date.parse(query.get('since')!)).toBe(DAY);
+    expect(Date.parse(query.get('until')!) - Date.parse(query.get('since')!)).toBe(DAY + 300_000);
+    expect(query.get('ahead')).toBe('86400');
   });
 
   it('shows every subscription once, in two categories on three levels', async () => {

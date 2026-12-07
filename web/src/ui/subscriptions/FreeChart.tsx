@@ -2,23 +2,25 @@
 // a line per category and provider the page lists – "DFX Workspace · Claude", "View only · Claude" – (y the share left in
 // percent, 0 to 100 %; x the time), the range switch of the monitoring charts (1 h, 5 h, 24 h, 7, 30, 90 days), the
 // legend and the tooltip with the exact value and time (uPlot, wide screens), a sparkline of every line on a phone, and
-// the accessible data table; a step without a measurement is a gap. Course and preview are the hub's (`history` and
-// `preview` of the summary, `core/subscriptions/summary.ts`, ADR-091 sections 3c and 3d as of 2026-12-04) in the variant
-// of the switch "Fable" of the page; the page reads the summary with the window of the chosen range, again when the
-// range changes and every `REFRESH_MS` (`useSummary`), and shows "loading" here until the course of the chosen range
-// is there.
+// the accessible data table; a step without a measurement is a gap. Course and previews are the hub's (`history`,
+// `ahead` and `preview` of the summary, `core/subscriptions/summary.ts`, ADR-091 sections 3c and 3d) in the variant of
+// the switch "Fable" of the page; the page reads the summary with the window of the chosen range and its lead step,
+// again when the range changes and every `REFRESH_MS` (`useSummary`), and shows "loading" here until the course of the
+// chosen range is there.
 import { useMemo, useState } from 'react';
 import type { Range } from '../../core/monitoring/series';
 import { providerName } from '../../core/subscriptions/subscriptions';
-import { HISTORY_RANGES, lineParts, type Variant, withPreview } from '../../core/subscriptions/summary';
+import { HISTORY_RANGES, lineParts, type Variant, withoutLead, withPreview } from '../../core/subscriptions/summary';
 import { RangeSwitch } from '../charts/RangeSwitch';
 import { ChartWithPreview } from './FreePreview';
 import { useTexts } from './texts';
 
-/** The chart with, next to the range switch, the switch "Preview next 7 days" (on by default, ADR-091 section 3d): on,
- *  the chart continues the course by how every line recovers if nothing more is used from now on, with one sentence of
- *  explanation above it and the milestones below (`FreePreview.tsx`); off, the chart is the course alone. `now` is the
- *  page's clock: the milestones count the time to a mark from it, as the page writes a release. */
+/** The chart with, next to the range switch, the switch "Preview as long as the range" (on by default, ADR-091 section
+ *  3d): on, the chart continues the course by how every line recovers if nothing more is used from now on, as far
+ *  after now as the range reaches before it ("now" in the middle of the axis, the hub's `ahead`), with one sentence of
+ *  explanation above it and the milestones of the next 7 days below (`FreePreview.tsx`, the hub's `preview`); off, the
+ *  chart is the course alone, "now" at its right end. `now` is the page's clock: the milestones count the time to a
+ *  mark from it, as the page writes a release. */
 export function FreeChart({
   variant,
   range,
@@ -37,13 +39,14 @@ export function FreeChart({
   readonly now: number;
 }) {
   const { t } = useTexts();
-  // the preview of the next 7 days (ADR-091 section 3d): on by default, off the chart is the course alone
+  // the preview (ADR-091 section 3d): on by default, off the chart is the course alone
   const [foresee, setForesee] = useState(true);
   const chart = ready ? variant.history : null;
-  // the data the chart draws: the course continued by the preview, or the course alone
+  const ahead = ready ? variant.ahead : null;
+  // the data the chart draws: the course continued by the preview, or the course alone without its lead step
   const data = useMemo(
-    () => (chart === null ? null : foresee ? withPreview(chart, variant.preview) : chart),
-    [chart, foresee, variant.preview],
+    () => (chart === null ? null : foresee && ahead !== null ? withPreview(chart, ahead) : withoutLead(chart)),
+    [chart, ahead, foresee],
   );
   const title = t(fable ? 'subscriptions.history.title.fable' : 'subscriptions.history.title');
   return (
@@ -75,7 +78,8 @@ export function FreeChart({
         <ChartWithPreview
           title={title}
           data={data}
-          ahead={foresee ? variant.preview : null}
+          ahead={foresee ? ahead : null}
+          marks={foresee ? variant.preview : null}
           now={now}
           labels={chart.series.map((series) => {
             // the category's name as its section shows it, then the provider

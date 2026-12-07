@@ -41,7 +41,10 @@ is usable again; subscriptions of one rank and the order by name are the client'
 
 **Preview** (`preview`, ADR-091 section 3d): per line (category and provider) its value from now to 7 days later if
 nothing more is used (`released_at`; a value changes only at the resets of the counted windows and the releases,
-`changes`) and when it reaches 50, 75 and 100 % (`milestones`).
+`changes`) and when it reaches 50, 75 and 100 % (`milestones`). With `ahead` (seconds, only with a span) the same
+preview as long as the chart's range comes as `ahead` (2026-12-04: "Wenn ich 24 Stunden auswähle, will ich 24 Stunden
+links, 24 Stunden rechts."): the page draws it after the course, "now" in the middle of the axis; the milestones keep
+the 7 days.
 
 **Course** (`history`, ADR-091 section 3c, only with `since`, `step` and optionally `until`, the span of
 `agent_hub.subscriptions.history.checked`): per line and step the total of the rows as they were at the step's end
@@ -127,6 +130,22 @@ class Query:
     unloaded: frozenset[str]
     names: dict[str, str]
     span: history.Query | None
+    ahead: int | None = None
+    """The length of the chart's preview in ms (`ahead`, only with a span), None: none."""
+
+
+AHEAD_RE = re.compile(r"^[1-9][0-9]{0,7}$")
+MAX_AHEAD_S = 92 * 86_400
+"""The longest preview of the chart: as long as the longest span of the course (`history.checked`)."""
+
+
+def _ahead(value: str | None, span: history.Query | None) -> int | None:
+    """`ahead` in seconds (the chart's preview as long as its range, 2026-12-04), as ms; only with a span."""
+    if value is None:
+        return None
+    if span is None or AHEAD_RE.fullmatch(value) is None or int(value) > MAX_AHEAD_S:
+        raise HubError("request_invalid", detail={"pointers": ["/ahead"]})
+    return int(value) * 1000
 
 
 def _ids(value: str | None, pointer: str) -> list[str]:
@@ -151,7 +170,7 @@ def checked(params: Mapping[str, str | None], now: datetime) -> Query:
         names[record] = key
     since, until, step = params.get("since"), params.get("until"), params.get("step")
     span = None if since is None and until is None and step is None else history.checked(since, until, step, now)
-    return Query(frozenset(found["skip"]), frozenset(found["unloaded"]), names, span)
+    return Query(frozenset(found["skip"]), frozenset(found["unloaded"]), names, span, _ahead(params.get("ahead"), span))
 
 
 # --- one subscription ---
@@ -539,20 +558,20 @@ def released_at(rows: Sequence[Row], now: int, at: int) -> list[Row]:
     return found
 
 
-def moments_of(row: Row, now: int) -> set[int]:
-    """The moments in `(now, now + PREVIEW_MS]` at which the figure of one subscription can change: the resets of its
+def moments_of(row: Row, now: int, length: int = PREVIEW_MS) -> set[int]:
+    """The moments in `(now, now + length]` at which the figure of one subscription can change: the resets of its
     counted windows and, exhausted, its release."""
     moments = [window.resets for window in counted_windows(() if row.reading is None else row.reading.windows)]
     if row.usage is not None and row.usage.state == "exhausted":
         moments.append(row.usage.release)
-    return {at for at in moments if at is not None and now < at <= now + PREVIEW_MS}
+    return {at for at in moments if at is not None and now < at <= now + length}
 
 
-def changes(rows: Sequence[Row], now: int) -> list[int]:
-    """The moments in `(now, now + PREVIEW_MS]` at which a figure can change (`moments_of`), ascending, each once."""
+def changes(rows: Sequence[Row], now: int, length: int = PREVIEW_MS) -> list[int]:
+    """The moments in `(now, now + length]` at which a figure can change (`moments_of`), ascending, each once."""
     found: set[int] = set()
     for row in rows:
-        found.update(moments_of(row, now))
+        found.update(moments_of(row, now, length))
     return sorted(found)
 
 
@@ -592,12 +611,15 @@ class _Lines:
         return [self.means.get(category) if provider == PROVIDER else None for category, provider in lines]
 
 
-def preview(rows: Sequence[Row], lines: Sequence[tuple[str, str]], now: int) -> dict[str, Any]:
-    """How every line recovers over the next 7 days without further use (module docstring)."""
-    end = now + PREVIEW_MS
+def preview(
+    rows: Sequence[Row], lines: Sequence[tuple[str, str]], now: int, length: int = PREVIEW_MS
+) -> dict[str, Any]:
+    """How every line recovers over `length` ms from now without further use (module docstring): the 7 days of the
+    milestones, or the range of the chart (`ahead`)."""
+    end = now + length
     due: dict[int, list[int]] = {}
     for position, row in enumerate(rows):
-        for at in moments_of(row, now):
+        for at in moments_of(row, now, length):
             due.setdefault(at, []).append(position)
     moments = [now, *sorted(at for at in due if at < end), end]
     current = _Lines(rows, now)
@@ -1020,15 +1042,20 @@ def lines_of(rows: Sequence[Row], now: int) -> list[tuple[str, str]]:
     return list(line_totals([row for row in rows if not unverifiable(row)], now))
 
 
-def variant(rows: Sequence[Row], fable: bool, now: int, course: dict[str, Any] | None) -> dict[str, Any]:
-    """Every figure of the page with the switch "Fable" off or on (`course`: its course, None without a span)."""
+def variant(
+    rows: Sequence[Row], fable: bool, now: int, course: dict[str, Any] | None, ahead: int | None = None
+) -> dict[str, Any]:
+    """Every figure of the page with the switch "Fable" off or on (`course`: its course, None without a span; `ahead`:
+    the length of the chart's preview in ms, None without one)."""
     shown = for_fable(rows, fable)
+    lines = lines_of(rows, now)
     return {
         "subscriptions": [subscription(row, now) for row in shown],
         "orders": orders(shown, now),
         "sections": sections(shown, now),
         "providers": [{"provider": provider, **made} for provider, _rows, made in groups(shown, now, False)],
-        "preview": preview(shown, lines_of(rows, now), now),
+        "preview": preview(shown, lines, now),
+        "ahead": None if ahead is None else preview(shown, lines, now, ahead),
         "history": course,
     }
 
@@ -1063,6 +1090,6 @@ def compute(inputs: Inputs, query: Query, now: datetime) -> dict[str, Any]:
         charts = {**course_charts(inputs.course, countable, lines_of(rows, at), query.span, at)}
     return {
         "at": when(at),
-        "general": variant(rows, False, at, charts[False]),
-        "fable": variant(rows, True, at, charts[True]),
+        "general": variant(rows, False, at, charts[False], query.ahead),
+        "fable": variant(rows, True, at, charts[True], query.ahead),
     }

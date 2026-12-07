@@ -12,9 +12,11 @@ import { seriesWindow } from '../../../src/core/monitoring/series';
 import { HubError } from '../../../src/core/net/signedFetch';
 import type { SubscriptionRow } from '../../../src/core/subscriptions/subscriptions';
 import {
+  centred,
   entries,
   historyRange,
   HISTORY_RANGES,
+  leadRange,
   lineOf,
   lineParts,
   loadSummary,
@@ -27,6 +29,7 @@ import {
   SUMMARY,
   type Variant,
   withFiles,
+  withoutLead,
   withPreview,
 } from '../../../src/core/subscriptions/summary';
 import {
@@ -158,8 +161,12 @@ describe('the query', () => {
     await loadSummary({ client, store: store(false) } as never, [row(id(1), { name: 'Team' })], null, NOW);
     expect(client.calls[1]!.target).toBe(SUMMARY);
     await loadSummary(context, [], historyRange('24h'), NOW);
-    const window = seriesWindow(historyRange('24h'), NOW);
-    expect(new URLSearchParams(client.calls[2]!.target.split('?')[1]).get('since')).toBe(formatTime(window.from));
+    // the range with its lead step (`leadRange`), and the chart's preview as long as the range
+    const window = seriesWindow(leadRange(historyRange('24h')), NOW);
+    const query = new URLSearchParams(client.calls[2]!.target.split('?')[1]);
+    expect(query.get('since')).toBe(formatTime(window.from));
+    expect(window.from).toBe(seriesWindow(historyRange('24h'), NOW).from - 300_000);
+    expect(query.get('ahead')).toBe('86400');
   });
 });
 
@@ -661,6 +668,37 @@ describe('what the page shows', () => {
         // a line the preview does not name has no foreseen value
         { metric: 'view:claude', values: [null, 5, null, null] },
       ],
+    });
+  });
+
+  it('centres "now" on the axis of a preview as long as the range, from the step that holds the left end', () => {
+    const minute = 60_000;
+    // steps of 5 minutes from 17 minutes before now; the preview runs 10 minutes
+    const chart = {
+      x: [-17, -12, -7, -2].map((at) => (NOW + at * minute) / 1000),
+      series: [{ metric: 'workspace:claude', values: [1, 2, 3, 4] }],
+    };
+    const ahead = {
+      from: NOW,
+      to: NOW + 10 * minute,
+      x: [NOW, NOW + 10 * minute],
+      lines: new Map([['workspace:claude', [5, 6]]]),
+      milestones: new Map(),
+    };
+    expect(centred(ahead)).toEqual([(NOW - 10 * minute) / 1000, (NOW + 10 * minute) / 1000]);
+    // the step at -12 holds the left end (-10); the one before it is left out
+    expect(withPreview(chart, ahead)).toEqual({
+      x: [-12, -7, -2, 0, 10].map((at) => (NOW + at * minute) / 1000),
+      series: [{ metric: 'workspace:claude', values: [2, 3, 4, 5, 6] }],
+    });
+    // a course that starts inside the left half has no step at the left end
+    expect(withPreview({ x: chart.x.slice(2), series: [{ ...chart.series[0]!, values: [3, 4] }] }, ahead).x).toEqual(
+      [-7, -2, 0, 10].map((at) => (NOW + at * minute) / 1000),
+    );
+    // without the preview: the course without its lead step
+    expect(withoutLead(chart)).toEqual({
+      x: chart.x.slice(1),
+      series: [{ metric: 'workspace:claude', values: [2, 3, 4] }],
     });
   });
 });

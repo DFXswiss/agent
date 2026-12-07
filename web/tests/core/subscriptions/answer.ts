@@ -104,12 +104,17 @@ export const section = (category: string, parts: readonly Json[], overrides: Jso
   groups: [{ provider: 'claude', ...totals(parts, overrides) }],
 });
 
-/** A preview from `at` over 7 days with `lines` (each `{category, provider, values, milestones}`, one value per point of
- *  `x`, by default now and the end). */
-export const preview = (at: number, lines: readonly Json[] = [], x?: readonly number[]): Json => ({
+/** A preview from `at` over `length` ms (7 days by default) with `lines` (each `{category, provider, values,
+ *  milestones}`, one value per point of `x`, by default now and the end). */
+export const preview = (
+  at: number,
+  lines: readonly Json[] = [],
+  x?: readonly number[],
+  length = 7 * 86_400_000,
+): Json => ({
   from: iso(at),
-  to: iso(at + 7 * 86_400_000),
-  x: (x ?? [at, at + 7 * 86_400_000]).map(iso),
+  to: iso(at + length),
+  x: (x ?? [at, at + length]).map(iso),
   lines,
 });
 
@@ -129,6 +134,7 @@ export const variant = (at: number, subscriptions: readonly Json[], overrides: J
   sections: [],
   providers: [],
   preview: preview(at),
+  ahead: null,
   history: null,
   ...overrides,
 });

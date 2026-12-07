@@ -107,6 +107,10 @@ def test_the_query_brings_the_verdicts_the_names_and_the_span() -> None:
     span = summary.checked({"since": "2026-11-21T11:00:00.000Z", "step": "300"}, now).span
     assert span is not None
     assert (span.since, span.until, span.step) == (now - timedelta(hours=1), now, 300)
+    # the chart's preview as long as its range (`ahead`, seconds), only with a span
+    assert empty.ahead is None
+    ahead = summary.checked({"since": "2026-11-21T11:00:00.000Z", "step": "300", "ahead": "3600"}, now).ahead
+    assert ahead == 3_600_000
 
 
 @pytest.mark.parametrize(
@@ -121,6 +125,9 @@ def test_the_query_brings_the_verdicts_the_names_and_the_span() -> None:
         ({"names": f"{ID}:{'a' * 16},{ID}:{'b' * 16}"}, "/names"),
         ({"until": "2026-11-21T11:00:00.000Z"}, "/since"),
         ({"since": "2026-11-21T11:00:00.000Z"}, "/step"),
+        ({"ahead": "3600"}, "/ahead"),
+        ({"since": "2026-11-21T11:00:00.000Z", "step": "300", "ahead": "0"}, "/ahead"),
+        ({"since": "2026-11-21T11:00:00.000Z", "step": "300", "ahead": str(92 * 86_400 + 1)}, "/ahead"),
     ],
 )
 def test_a_malformed_query_is_refused_with_its_pointer(params: dict[str, str], pointer: str) -> None:
@@ -436,6 +443,24 @@ def test_the_preview_recovers_at_the_resets_and_releases() -> None:
     )
     assert steady["x"] == [summary.when(NOW), steady["to"]]
     assert steady["lines"][0]["milestones"] == [{"mark": mark, "at": summary.when(NOW)} for mark in summary.MARKS]
+
+
+def test_the_chart_preview_is_as_long_as_the_range() -> None:
+    rows = [row("a", win("five_hour", 100, NOW + H), win("seven_day", 50, NOW + 30 * H))]
+    lines = [(WORKSPACE, "claude")]
+    # 24 hours: the reset in 1 hour is a point, the one in 30 hours lies beyond the end
+    day = summary.preview(rows, lines, NOW, 24 * H)
+    assert (day["to"], day["x"]) == (
+        summary.when(NOW + 24 * H),
+        [summary.when(NOW), summary.when(NOW + H), summary.when(NOW + 24 * H)],
+    )
+    assert day["lines"][0]["values"] == [0.0, 50.0, 50.0]
+    assert [mark["at"] for mark in day["lines"][0]["milestones"]] == [summary.when(NOW + H), None, None]
+    # the variant: `ahead` only with a length, `preview` keeps the 7 days
+    with_ahead = summary.variant(rows, False, NOW, None, 24 * H)
+    assert with_ahead["ahead"] == day
+    assert with_ahead["preview"]["to"] == summary.when(NOW + summary.PREVIEW_MS)
+    assert summary.variant(rows, False, NOW, None)["ahead"] is None
 
 
 def _many(count: int, seed: int) -> list[Row]:

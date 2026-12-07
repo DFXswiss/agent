@@ -1,6 +1,63 @@
 {
   "at": "2026-11-21T12:00:02.223Z",
   "fable": {
+    "ahead": {
+      "from": "2026-11-21T12:00:02.223Z",
+      "lines": [
+        {
+          "category": "workspace",
+          "milestones": [
+            {
+              "at": null,
+              "mark": 50
+            },
+            {
+              "at": null,
+              "mark": 75
+            },
+            {
+              "at": null,
+              "mark": 100
+            }
+          ],
+          "provider": "claude",
+          "values": [
+            13.0,
+            33.0,
+            33.0
+          ]
+        },
+        {
+          "category": "view",
+          "milestones": [
+            {
+              "at": null,
+              "mark": 50
+            },
+            {
+              "at": null,
+              "mark": 75
+            },
+            {
+              "at": null,
+              "mark": 100
+            }
+          ],
+          "provider": "claude",
+          "values": [
+            33.5,
+            33.5,
+            33.5
+          ]
+        }
+      ],
+      "to": "2026-11-21T13:00:02.223Z",
+      "x": [
+        "2026-11-21T12:00:02.223Z",
+        "2026-11-21T13:00:00.123Z",
+        "2026-11-21T13:00:02.223Z"
+      ]
+    },
     "history": {
       "lines": [
         {
@@ -588,6 +645,63 @@
     ]
   },
   "general": {
+    "ahead": {
+      "from": "2026-11-21T12:00:02.223Z",
+      "lines": [
+        {
+          "category": "workspace",
+          "milestones": [
+            {
+              "at": null,
+              "mark": 50
+            },
+            {
+              "at": null,
+              "mark": 75
+            },
+            {
+              "at": null,
+              "mark": 100
+            }
+          ],
+          "provider": "claude",
+          "values": [
+            20.5,
+            40.5,
+            40.5
+          ]
+        },
+        {
+          "category": "view",
+          "milestones": [
+            {
+              "at": null,
+              "mark": 50
+            },
+            {
+              "at": null,
+              "mark": 75
+            },
+            {
+              "at": null,
+              "mark": 100
+            }
+          ],
+          "provider": "claude",
+          "values": [
+            33.5,
+            33.5,
+            33.5
+          ]
+        }
+      ],
+      "to": "2026-11-21T13:00:02.223Z",
+      "x": [
+        "2026-11-21T12:00:02.223Z",
+        "2026-11-21T13:00:00.123Z",
+        "2026-11-21T13:00:02.223Z"
+      ]
+    },
     "history": {
       "lines": [
         {

@@ -304,6 +304,8 @@ def history(account: Account, range_id: str, fable: bool, ahead: bool) -> dict[s
     lines = [{**_line(line), "points": _points(course["x"], line["values"])} for line in course["lines"]]
     result: dict[str, Any] = {"range": range_id, **span, "step": step, "fable": fable, "lines": lines}
     if ahead:
+        # the 7 days of the milestones, whatever the range: the answer has no axis to centre, unlike the page's chart
+        # (its `ahead`, as long as the range; a written exception of `docs/platform/agent-parity.md`)
         preview = variant["preview"]
         result["preview"] = {
             "from": preview["from"],

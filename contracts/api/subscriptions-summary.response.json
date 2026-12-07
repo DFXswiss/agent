@@ -544,93 +544,18 @@
           "maxItems": 8
         },
         "preview": {
-          "type": "object",
-          "description": "per line (category and provider) its value from `from` (now) to `to` (7 days later) if nothing more is used: `x` now, every moment at which a line changes, the end; `values` one per point (null: no figure); `milestones` the first point with at least 50, 75 and 100 % (null: not within the 7 days), null for a line without a figure",
-          "properties": {
-            "from": {
-              "$ref": "../common.json#/$defs/time"
+          "$ref": "#/$defs/preview"
+        },
+        "ahead": {
+          "description": "with `ahead` in the query: the same preview as long as the chart's range (`to` = `from` + `ahead`), drawn after the course with now in the middle of the axis; `milestones` within that length; null without `ahead`",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/preview"
             },
-            "to": {
-              "$ref": "../common.json#/$defs/time"
-            },
-            "x": {
-              "type": "array",
-              "items": {
-                "$ref": "../common.json#/$defs/time"
-              },
-              "minItems": 2,
-              "maxItems": 4200
-            },
-            "lines": {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "category": {
-                    "$ref": "#/$defs/category"
-                  },
-                  "provider": {
-                    "$ref": "#/$defs/provider"
-                  },
-                  "values": {
-                    "type": "array",
-                    "items": {
-                      "$ref": "#/$defs/percent_or_null"
-                    },
-                    "maxItems": 4200
-                  },
-                  "milestones": {
-                    "anyOf": [
-                      {
-                        "type": "array",
-                        "items": {
-                          "type": "object",
-                          "properties": {
-                            "mark": {
-                              "type": "integer",
-                              "enum": [
-                                50,
-                                75,
-                                100
-                              ]
-                            },
-                            "at": {
-                              "$ref": "#/$defs/time_or_null"
-                            }
-                          },
-                          "required": [
-                            "mark",
-                            "at"
-                          ],
-                          "additionalProperties": false
-                        },
-                        "minItems": 3,
-                        "maxItems": 3
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  }
-                },
-                "required": [
-                  "category",
-                  "provider",
-                  "values",
-                  "milestones"
-                ],
-                "additionalProperties": false
-              },
-              "maxItems": 16
+            {
+              "type": "null"
             }
-          },
-          "required": [
-            "from",
-            "to",
-            "x",
-            "lines"
-          ],
-          "additionalProperties": false
+          ]
         },
         "history": {
           "anyOf": [
@@ -706,7 +631,97 @@
         "sections",
         "providers",
         "preview",
+        "ahead",
         "history"
+      ],
+      "additionalProperties": false
+    },
+    "preview": {
+      "type": "object",
+      "description": "per line (category and provider) its value from `from` (now) to `to` (7 days later) if nothing more is used: `x` now, every moment at which a line changes, the end; `values` one per point (null: no figure); `milestones` the first point with at least 50, 75 and 100 % (null: not within the 7 days), null for a line without a figure",
+      "properties": {
+        "from": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "to": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "x": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/time"
+          },
+          "minItems": 2,
+          "maxItems": 4200
+        },
+        "lines": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "category": {
+                "$ref": "#/$defs/category"
+              },
+              "provider": {
+                "$ref": "#/$defs/provider"
+              },
+              "values": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/percent_or_null"
+                },
+                "maxItems": 4200
+              },
+              "milestones": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "mark": {
+                          "type": "integer",
+                          "enum": [
+                            50,
+                            75,
+                            100
+                          ]
+                        },
+                        "at": {
+                          "$ref": "#/$defs/time_or_null"
+                        }
+                      },
+                      "required": [
+                        "mark",
+                        "at"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "minItems": 3,
+                    "maxItems": 3
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "category",
+              "provider",
+              "values",
+              "milestones"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 16
+        }
+      },
+      "required": [
+        "from",
+        "to",
+        "x",
+        "lines"
       ],
       "additionalProperties": false
     }
