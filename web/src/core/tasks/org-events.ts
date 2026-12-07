@@ -146,6 +146,14 @@ export async function readKindToStart(context: TasksContext, org: string, kind: 
   }
 }
 
+/**
+ * The pages a list of views, labels or field definitions pulls: every one, to the start. What a list shows is decided
+ * by events older than any bounded pull – the owner of a view is the author of its first event, and a label or a
+ * topic's definitions whose newest event lies far back must not vanish from the list – so these kinds are never read
+ * on a bounded pull.
+ */
+export const KIND_PAGES = Number.MAX_SAFE_INTEGER;
+
 /** The code that refuses a change of a `ref` whose newest event is locked, by kind (the agent tool's codes). */
 const LOCKED_CODE: Readonly<Record<string, string>> = {
   'topic.fields': 'definitions_locked',

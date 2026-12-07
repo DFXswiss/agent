@@ -7,10 +7,9 @@ import { memoize } from '../store/selectors';
 import type { EventEntry } from '../store/slices/events';
 import type { StoreState } from '../store/store';
 import { byCodePoints, codePoints, folded, stripped } from './fields';
-import { changeOrgEvent, newestByRef, readKindToStart, refEntries, writeOrgEvent } from './org-events';
+import { changeOrgEvent, KIND_PAGES, newestByRef, readKindToStart, refEntries, writeOrgEvent } from './org-events';
 import { pullOnce, type TasksContext } from './pull';
 import { SendError } from './send';
-import { TOPIC_PAGES } from './tickets';
 
 export const LABEL_KIND = 'label.profile';
 export const LABEL_NAME_MAX = 50;
@@ -72,9 +71,9 @@ export const selectLabels =
     return scope === undefined ? NO_LABELS : labelsOf(refEntries(scope, LABEL_KIND));
   };
 
-/** Pulls the labels of `org` once per sign-in (newest pages first). */
+/** Pulls the labels of `org` once per sign-in, newest first to the start (`KIND_PAGES`). */
 export function loadLabels(context: TasksContext, org: string): Promise<number> {
-  return pullOnce(context, org, org, { kinds: [LABEL_KIND], pages: TOPIC_PAGES });
+  return pullOnce(context, org, org, { kinds: [LABEL_KIND], pages: KIND_PAGES });
 }
 
 /** The trimmed label name, or null when it is empty, longer than 50 characters or not one line. */

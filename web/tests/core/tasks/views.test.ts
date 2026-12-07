@@ -13,7 +13,9 @@ import { type EventEntry, putEvents } from '../../../src/core/store/slices/event
 import { setLog } from '../../../src/core/store/slices/orgs';
 import { eventsTarget, NEWEST, PAGE_MAX } from '../../../src/core/net/pages';
 import { HubError } from '../../../src/core/net/signedFetch';
+import { loadFieldDefs } from '../../../src/core/tasks/fields';
 import { COLLAPSED_MAX } from '../../../src/core/tasks/grouping';
+import { loadLabels } from '../../../src/core/tasks/labels';
 import { sendErrorCode } from '../../../src/core/tasks/send';
 import type { ColumnFilter } from '../../../src/core/tasks/table';
 import {
@@ -509,6 +511,38 @@ describe('loading, saving and deleting', () => {
     const calls = t.client.of(`GET /v1/scopes/${t.org}/events`);
     expect(calls).toHaveLength(1);
     expect(calls[0]!.target).toContain('kinds=view.profile');
+  });
+
+  it('reads the views, labels and field definitions to the start, beyond any bounded pull', async () => {
+    // the first event of a view (its owner's) lies seven pages back, a foreign event of it on the newest page: the
+    // pull reads every page, so the owner is never decided on a foreign event that passes for the first
+    for (const [load, kind] of [
+      [loadViews, 'view.profile'],
+      [loadLabels, 'label.profile'],
+      [loadFieldDefs, 'topic.fields'],
+    ] as const) {
+      const t = await taskWorld();
+      let page = 0;
+      t.client.on(`GET /v1/scopes/${t.org}/events`, () => {
+        page += 1;
+        const seq = 100 - page;
+        return {
+          events: [{ scope_seq: seq, received_at: null, event: { header: { id: `e${seq}`, ref: V1 } } }],
+          next_before: page < 7 ? seq : null,
+        };
+      });
+      expect(await load(t.context, t.org)).toBe(7);
+      const calls = t.client.of(`GET /v1/scopes/${t.org}/events`);
+      expect(calls).toHaveLength(7);
+      expect(calls.every((call) => call.target.includes(`kinds=${kind}`))).toBe(true);
+    }
+    // with every event of the view known, its first author owns it; a foreign later event is not its owner's
+    const t = await taskWorld();
+    putEvents(t.store, t.org, [entry(t, 1, V1, t.me.id, { ...BODY, name: 'Mine' })]);
+    putEvents(t.store, t.org, [entry(t, 90, V1, OTHER_USER, { ...BODY, name: 'Taken', shared: true })]);
+    expect(selectViews(t.org, t.me.id)(t.store.getState()).map((view) => [view.name, view.author])).toEqual([
+      ['Mine', t.me.id],
+    ]);
   });
 
   it('saves field filters at their bounds: 20 filters, 50 options and 200 characters', async () => {

@@ -23,11 +23,11 @@ import type { StoreState } from '../store/store';
 import { byCodePoints, codePoints, folded, isDate, stripped } from './fields';
 import { COARSE, OVERVIEWS } from './filters';
 import { collapsedKeys, isGroupBy } from './grouping';
-import { changeOrgEvent, readRefToStart, refEntries, writeOrgEvent } from './org-events';
+import { changeOrgEvent, KIND_PAGES, readRefToStart, refEntries, writeOrgEvent } from './org-events';
 import { pullOnce, type TasksContext } from './pull';
 import { SendError } from './send';
 import { checkRange, type ColumnFilter, fieldColumn, fieldOf, isColumn, type TableSort } from './table';
-import { GITHUB_ORG_RE, GITHUB_REPO_RE, TOPIC_PAGES } from './tickets';
+import { GITHUB_ORG_RE, GITHUB_REPO_RE } from './tickets';
 import { viewBodyProblem } from './viewcheck';
 
 export const VIEW_KIND = 'view.profile';
@@ -355,9 +355,12 @@ export const selectViews =
     return views;
   };
 
-/** Pulls the views of `org` once per sign-in (newest pages first). */
+/**
+ * Pulls the views of `org` once per sign-in, newest first to the start (`KIND_PAGES`): the owner of a view is the
+ * author of its first event, never decided on a bounded pull (a foreign event would else pass for the first).
+ */
 export function loadViews(context: TasksContext, org: string): Promise<number> {
-  return pullOnce(context, org, org, { kinds: [VIEW_KIND], pages: TOPIC_PAGES });
+  return pullOnce(context, org, org, { kinds: [VIEW_KIND], pages: KIND_PAGES });
 }
 
 /**

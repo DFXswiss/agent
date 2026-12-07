@@ -42,6 +42,7 @@ import { filterKey } from './filters';
 import { loadTasks, pullMissing, type TitleTarget } from './list';
 import {
   changeOrgEvent,
+  KIND_PAGES,
   newestByRef,
   postEvent,
   readEvents,
@@ -57,7 +58,7 @@ import { orgEntry } from '../store/slices/orgs';
 import { pullOnce, type TasksContext } from './pull';
 import { queued } from './queue';
 import { sealWg, SendError } from './send';
-import { taskTopic, TOPIC_PAGES, writerState } from './tickets';
+import { taskTopic, writerState } from './tickets';
 
 export const TOPIC_FIELDS_KIND = 'topic.fields';
 export const TASK_FIELDS_KIND = 'task.fields';
@@ -232,9 +233,9 @@ export const selectFieldDefs =
   (state: StoreState): readonly FieldDef[] =>
     selectDefsByTopic(org)(state).get(topic) ?? NO_DEFS;
 
-/** Pulls the field definitions of every topic of `org` once per sign-in (newest pages first). */
+/** Pulls the field definitions of every topic of `org` once per sign-in, newest first to the start (`KIND_PAGES`). */
 export function loadFieldDefs(context: TasksContext, org: string): Promise<number> {
-  return pullOnce(context, org, org, { kinds: [TOPIC_FIELDS_KIND], pages: TOPIC_PAGES });
+  return pullOnce(context, org, org, { kinds: [TOPIC_FIELDS_KIND], pages: KIND_PAGES });
 }
 
 function invalid(): never {
