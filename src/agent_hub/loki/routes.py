@@ -2,8 +2,9 @@
 
 - `POST /v1/device/loki/query` (`device:session`): the runner asks the hub to run the query of one attempt of a
   `loki.query` operation of a session on the device. The hub admits it (`service.admit`, its own transaction), sends
-  the one request to the log store with its own login (`client.query`, outside any transaction), shapes the answer
-  (`answer.shape`) and records the outcome (`service.finish`). The answer is `{outcome: "ok", result}` or `{outcome:
+  the one request to the log store with its own login (`client.fetch`, outside any transaction: one total deadline, the
+  answer read as a capped stream), parses and shapes the answer in a worker thread (`client.read`, `answer.shape`,
+  `run`) and records the outcome (`service.finish`). The answer is `{outcome: "ok", result}` or `{outcome:
   "failed", code, message, retryable}`: the result exists only in this request's memory - nothing stores, caches or
   logs it (the hub's request log names no body).
 - `GET /v1/workgroups/{wg}/logs` (`wg:read`) and `PUT /v1/workgroups/{wg}/logs` (`org:admin`): the release and the
@@ -11,8 +12,9 @@
 
 The store's refusals reach the session in plain words (E-05): `400` -> `params_invalid` with the store's message (a
 LogQL parse error); `401` and `403` -> `upstream_error` naming the operator's remedy; `429` and `5xx` ->
-`upstream_error`, retryable; no answer in time -> `timeout`, retryable; anything else (a redirect, a body that is no
-query result) -> `upstream_error`. A message passes only as printable ASCII, bounded, with the hub's user and password
+`upstream_error`, retryable; no answer in time -> `timeout`, retryable; an answer larger than `client.MAX_BODY_BYTES`
+-> `upstream_error` asking for a narrower query; anything else (a redirect, a body that is no query result) ->
+`upstream_error`. A message passes only as printable ASCII, bounded, with the hub's user and password
 replaced by `[hidden]`.
 """
 

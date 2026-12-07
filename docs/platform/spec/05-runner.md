@@ -2903,9 +2903,11 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   fallback onto the platform access; a query that ended `failed` stops counting.
 - **Execution** (`loki.executors`): `POST /v1/device/loki/query` `{operation_id, session_id, attempt, params}`; the
   hub's `{outcome: "ok", result}` is the result, its `{outcome: "failed", code, message, retryable}` the failure; an
-  answer outside the contract is `upstream_error`; a hub that cannot be reached or refuses the request is
-  `hub_unreachable`, retryable. The release of the workgroup, the bounds, the record and the audit `loki.read` are the
-  hub's (03-api.md section 6.1). Nothing of the result is logged on the device.
+  answer outside the contract is `upstream_error`; a hub that cannot be reached or answers `429`/`5xx` is
+  `hub_unreachable`, retryable; any other refusal of the hub (`404` for an operation it does not know of this
+  device's session, `400`, `403`) is `upstream_error` naming the hub's code, not retried. The release of the workgroup,
+  the bounds, the record and the audit `loki.read` are the hub's (03-api.md section 6.1). Nothing of the result is
+  logged on the device.
 
 ## 13. Subagents (ADR-088, ADR-038)
 

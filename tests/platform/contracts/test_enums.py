@@ -223,6 +223,9 @@ KOR74_AUDIT = "mail.read"
 KOR75_AUDIT = "task.mode_on task.mode_off task.mode_driver"  # ADR-098 sections 3 and 4
 # ADR-110 section 6 (contracts/changes/DBG-01.md): a session queried the DFX debug endpoint.
 DBG01_AUDIT = "dfx.read"
+LOKI01_AUDIT = "loki.read logs.release"
+"""ADR-723 sections 3 and 5 (contracts/changes/LOKI-01.md): the hub ran a session's log query; an admin released a
+workgroup for production logs."""
 HOT28_AUDIT = "session.continued"
 """ADR-070 addendum HOT-28 (contracts/changes/HOT-28.md): the runner continued an interrupted turn itself."""
 HOT51_AUDIT = "session.recovered session.recovery_exhausted"
@@ -242,9 +245,6 @@ CI01_AUDIT = "ci.job"
 PWA_PUSH_AUDIT = "notification.push_subscribe notification.push_unsubscribe"
 # the draft pull request before the code (DRAFT-PR): a task changed a repository for ten minutes without one
 DRAFT_PR_AUDIT = "session.pr_missing"
-# ADR-723 sections 3 and 5 (contracts/changes/LOKI-01.md): the hub ran a session's log query; an admin released a
-# workgroup for production logs.
-LOKI01_AUDIT = "loki.read logs.release"
 SPEC_TASK_STATES = "scheduling starting working idle failed closed"
 # 03-api.md section 4.6.2, ADR-075 section 7: reasons of a waiting task beyond the session failure reasons
 SPEC_WAITING_REASONS = (
