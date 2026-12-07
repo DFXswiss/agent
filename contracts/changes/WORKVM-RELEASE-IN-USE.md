@@ -3,8 +3,9 @@
 Additive change (ADR-027 section 3). `docs/platform/spec/13-work-vm.md` section 2.
 
 - `ops/objects.json#/$defs/result_workvm_release`: the optional boolean `in_use`. The runner answers
-  `{released: false, workvm_id, in_use: true}` when a session asks to release the task VM while another live session of
-  the task has a job running in it; the VM stays.
+  `{released: false, workvm_id, in_use: true}` when a session asks to release the task VM while another session holds
+  it - a job of another live session of the task, a tool call in progress in the VM, or a job the runner did not start
+  (one from before its restart) while another live main session of the task exists; the VM stays.
 - Fixture: `fixtures/ops/workvm.release.result/valid/in-use.json`.
 - Guest: the guest validates operation answers against its bundled contracts (`contracts/mcp/objects.json` refers to
   `ops/objects.json#/$defs/result`). The change is recorded as `src/agent_guest/contract_changes/WORKVM-RELEASE-IN-USE.json`

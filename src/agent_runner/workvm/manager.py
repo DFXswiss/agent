@@ -698,11 +698,12 @@ class WorkVms:
         self.deps.log("runner.workvm volume_missing")
         return False
 
-    async def _volume_away(self) -> bool:
+    async def volume_away(self) -> bool:
         """The volume of the slot homes is not in place on a device with slots: Lima finds no slot home, a listing is
         empty, a job list fails and a deletion counts as done - the passes that would stop or delete VMs on that
-        (`slot_pass`, `reconcile`, `idle_pass`, `pressure_pass`, `sweep`, and the browser's `Browsers.idle_pass` and
-        `Browsers.sweep`) change nothing meanwhile."""
+        (`slot_pass`, `reconcile`, `idle_pass`, `pressure_pass`, `sweep`, `pool_pass`, the credit pass of the
+        reconcile step `reconcile.credit_pass`, and the browser's `Browsers.idle_pass`, `Browsers.sweep` and
+        `Browsers.credit_pass`) change nothing meanwhile."""
         return bool(self.deps.settings.slots) and not await self.deps.volume_ok()
 
     async def volume_pass(self) -> bool:
@@ -1137,8 +1138,8 @@ class WorkVms:
     async def pressure_pass(self) -> int:
         """Watch the host while VMs run (ADR-364): when the memory the host really has free falls below the reserve
         (or the promised memory over its bound), idle work VMs give way until it is back; running work is never ended.
-        Returns the MiB given back. Nothing while the volume of the slot homes is away (`_volume_away`)."""
-        if await self._volume_away():
+        Returns the MiB given back. Nothing while the volume of the slot homes is away (`volume_away`)."""
+        if await self.volume_away():
             return 0
         free = await self.deps.free_memory_mib()
         if free >= 0:
@@ -1382,11 +1383,13 @@ class WorkVms:
         """Keep `pool_size` ready standard VMs of the current image (entries of another image, or all when no image
         is offered, go); never while a request waits, never into the RAM of the last free standard VM. Starts at most
         one entry per pass so the boundary guard of the daemon task never waits behind a long refill; when more are
-        missing it sets `pool_wanted` for the next pass at once. Returns the number of entries started (0 or 1)."""
+        missing it sets `pool_wanted` for the next pass at once. Returns the number of entries started (0 or 1).
+        Nothing while the volume of the slot homes is away (`volume_away`): no image is offered then, every entry would
+        go and its deletion count as done while its disk stays."""
         settings = self.deps.settings
-        if settings.pool_size == 0:
+        self.pool_wanted.clear()  # also while held: a set wish would make the daemon round loop without its wait
+        if settings.pool_size == 0 or await self.volume_away():
             return 0
-        self.pool_wanted.clear()
         image = await self.available()
         for entry in await records.pool(self.deps.db):
             if entry.image != image:
@@ -2056,8 +2059,8 @@ class WorkVms:
     async def sweep(self) -> int:
         """Delete again the VMs whose deletion failed (rows left `deleting` and not being deleted now), and every own
         `wvm-` instance of a slot that has neither a live row nor a pool entry; returns the number deleted. Nothing
-        while the volume of the slot homes is away (`_volume_away`)."""
-        if await self._volume_away():
+        while the volume of the slot homes is away (`volume_away`)."""
+        if await self.volume_away():
             return 0
         swept: list[str] = []
         for vm in await records.live(self.deps.db, "deleting"):
@@ -2082,8 +2085,8 @@ class WorkVms:
         progress, measured in the runner, not by CPU - (`stopped`, reason `idle`: slot and RAM are free, the disk stays,
         the next call or request starts it again), and delete the VMs stopped for `WORKVM_KEEP_STOPPED_SECONDS`
         (`idle`); run and browser VMs belong to their run or browser session. Returns the IDs of both. Nothing while
-        the volume of the slot homes is away (`_volume_away`)."""
-        if await self._volume_away():
+        the volume of the slot homes is away (`volume_away`)."""
+        if await self.volume_away():
             return []
         changed: list[str] = []
         keep = timedelta(seconds=self.deps.settings.keep_stopped_seconds)
@@ -2124,7 +2127,7 @@ class WorkVms:
         While the volume of the slot homes is not in place (`Deps.volume_ok`) the pass changes nothing: Lima finds no
         slot home then, and every VM would look gone (`instance_missing`) and be deleted with its running jobs. Logged
         once: `runner.workvm slot_pass_held cause=volume_not_in_place`, then `slot_pass_resumed`."""
-        if await self._volume_away():
+        if await self.volume_away():
             if not self.volume_held:
                 self.volume_held = True
                 self.deps.log("runner.workvm slot_pass_held cause=volume_not_in_place")
@@ -2351,7 +2354,7 @@ class WorkVms:
         While the volume of the slot homes is not in place nothing is judged (`reconcile_held
         cause=volume_not_in_place`, as `slot_pass`): Lima lists no instance then, and every leftover would be deleted
         with its jobs; the leftovers stay `left` and the next round tries again."""
-        if await self._volume_away():
+        if await self.volume_away():
             self.left = list(await records.live(self.deps.db) if left is None else left)
             self.reconciled = False
             if not self.reconcile_held:

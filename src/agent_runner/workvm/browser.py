@@ -678,15 +678,18 @@ class Browsers:
         return await self._close_all("task_closed", lambda row: row.task_id == task_id)
 
     async def credit_pass(self) -> list[str]:
-        """The browser sessions of organizations whose credit is used up close (`credit_exhausted`)."""
+        """The browser sessions of organizations whose credit is used up close (`credit_exhausted`). Nothing while the
+        volume of the slot homes is away (`WorkVms.volume_away`, as `idle_pass`); the next desired state closes them."""
+        if await self.workvms.volume_away():
+            return []
         return await self._close_all("credit_exhausted", lambda row: self.workvms.deps.exhausted(row.org_id))
 
     async def idle_pass(self) -> list[str]:
         """Browser sessions without a call for their `idle_seconds` close (`browser_idle`); a session whose call
         runs now is skipped. Then browser VMs no open browser session refers to go (`sweep`). Nothing while the volume
-        of the slot homes is away (`WorkVms._volume_away`): a deletion would count as done and mark the VM deleted
+        of the slot homes is away (`WorkVms.volume_away`): a deletion would count as done and mark the VM deleted
         while its disk stays; the next round closes them."""
-        if await self.workvms._volume_away():
+        if await self.workvms.volume_away():
             return []
         now = self.now()
         closed = await self._close_all(
@@ -720,8 +723,8 @@ class Browsers:
     async def sweep(self) -> list[str]:
         """Delete live browser VMs that no open browser session refers to (left by a race with a teardown) unless
         their session is starting one now; returns their IDs. Nothing while the volume of the slot homes is away
-        (`WorkVms._volume_away`)."""
-        if await self.workvms._volume_away():
+        (`WorkVms.volume_away`)."""
+        if await self.workvms.volume_away():
             return []
         referenced = {row.workvm_id for row in await rows.open_rows(self.db)}
         removed: list[str] = []

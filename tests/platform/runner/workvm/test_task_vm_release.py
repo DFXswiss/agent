@@ -2,12 +2,13 @@
 times in the middle of a job of the main session, each time a review subagent of the same task gave its VM back with
 `workvm.release`. The subagent's release without `scope` (default `task`) resolved the task VM and deleted it, its
 running jobs `lost`. Now a subagent's release reaches only its own session VM, the task VM stays while another
-session of the task has a job running in it, and a job that ends with its VM names why. Also: the slot pass changes
-nothing while the volume of the slot homes is not in place."""
+session of the task has a job running in it, and a job that ends with its VM names why. Also: no pass that stops or
+deletes VMs changes anything while the volume of the slot homes is not in place."""
 
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,7 +21,7 @@ from agent_runner.github import snapshot
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.store.migrate import migrate
 from agent_runner.workvm import manager as manager_module
-from agent_runner.workvm import records
+from agent_runner.workvm import reconcile, records
 from agent_runner.workvm.browser import Browsers
 from agent_runner.workvm.jobs import ShellResult
 from agent_runner.workvm.manager import CallFailed, Ended, WorkVms
@@ -232,25 +233,79 @@ def test_the_idle_pressure_and_sweep_passes_change_nothing_while_the_volume_is_a
     assert states(world) == {"task": "running"}
 
 
+async def open_browser(vms: WorkVms) -> Browsers:
+    """A platform browser session of the main session (its VM: scope `browser`)."""
+    browsers = Browsers(workvms=vms)
+    operation: Any = SimpleNamespace(id=OPERATION)
+    await browsers.open(
+        OperationContext(
+            context=None,
+            operation=operation,
+            session=session(),
+            params={"idle_seconds": 60},
+            data={},
+            attempt=1,
+            env="env",
+        )
+    )
+    return browsers
+
+
+def test_the_pool_pass_changes_nothing_while_the_volume_is_away(world: World) -> None:
+    """With the volume away no image is offered: every warm pool entry would look outdated and go, its deletion counted
+    as done while its disk stays. The entries stay, no instance is deleted, and a set wish for a refill is cleared (the
+    daemon round would loop without its wait); with the volume back the pool fills as before."""
+    world.settings = dataclasses.replace(world.settings, pool_size=2)
+
+    async def body(vms: WorkVms) -> tuple[int, list[str], int, list[str], bool, int, int]:
+        started = await vms.pool_pass()
+        pooled = [entry.lima_name for entry in await records.pool(vms.deps.db)]
+        world.volume = False
+        vms.pool_wanted.set()
+        held = await vms.pool_pass()
+        kept = [entry.lima_name for entry in await records.pool(vms.deps.db)]
+        wanted = vms.pool_wanted.is_set()
+        world.volume = True
+        return started, pooled, held, kept, wanted, await vms.pool_pass(), len(await records.pool(vms.deps.db))
+
+    started, pooled, held, kept, wanted, refilled, entries = world.run(body)
+    assert (started, held, wanted) == (1, 0, False)
+    assert kept == pooled
+    assert len(pooled) == 1
+    assert not any(operation == "delete" for operation, _slot in world.calls)
+    assert set(pooled) <= set(world.instances)  # their disks are still there
+    assert (refilled, entries) == (1, 2)  # with the volume back the pool fills again
+
+
+def test_the_credit_passes_change_nothing_while_the_volume_is_away(world: World) -> None:
+    """The reconcile step stops the work VMs and closes the browser sessions of an organization without credit on
+    every desired state: a stop that fails without the slot homes deletes the VM, and a deletion counts as done while
+    the disk stays. Both wait for the volume and act on the next desired state after it is back."""
+
+    async def body(vms: WorkVms) -> tuple[list[str], list[str], dict[str, str], list[str], list[str]]:
+        browsers = await open_browser(vms)
+        await vms.request(session(), {})
+        world.exhausted.add(ORG)
+        world.volume = False
+        stopped, closed = await reconcile.credit_pass(vms), await browsers.credit_pass()
+        kept = states(world)
+        world.volume = True
+        return stopped, closed, kept, await reconcile.credit_pass(vms), await browsers.credit_pass()
+
+    stopped, closed, kept, stopped_after, closed_after = world.run(body)
+    assert (stopped, closed) == ([], [])
+    assert kept == {"browser": "running", "task": "running"}
+    assert (len(stopped_after), len(closed_after)) == (1, 1)
+    assert states(world) == {"browser": "deleted", "task": "stopped"}
+
+
 def test_the_browser_idle_pass_and_its_sweep_change_nothing_while_the_volume_is_away(world: World) -> None:
     """The idle pass of the platform browser sessions deletes their VMs through `WorkVms.delete`: with the volume away
     the row would be marked deleted while the disk stays. An idle browser session and an orphan browser VM wait for
     the volume and go once it is back."""
 
     async def body(vms: WorkVms) -> tuple[list[str], list[str], dict[str, str], list[str]]:
-        browsers = Browsers(workvms=vms)
-        operation: Any = SimpleNamespace(id=OPERATION)
-        await browsers.open(
-            OperationContext(
-                context=None,
-                operation=operation,
-                session=session(),
-                params={"idle_seconds": 60},
-                data={},
-                attempt=1,
-                env="env",
-            )
-        )
+        browsers = await open_browser(vms)
         world.now = START + timedelta(days=1)  # idle long enough
         world.volume = False
         idle = await browsers.idle_pass()
