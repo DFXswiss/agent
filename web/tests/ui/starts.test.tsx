@@ -322,12 +322,12 @@ describe('who started whom', () => {
   });
 
   it('reads again for new tasks at most once every 30 seconds', async () => {
-    const { t, hub } = await setup();
+    const { t } = await setup();
     mount(t);
     await waitFor(() => expect(nodes()).toHaveLength(9));
     const unlisted = (n: number, task: string) =>
       sessionRow(t, { session_id: sid(n), task_id: task, created_at: at(n) }) as unknown as SessionRow;
-    hub.clock = 300; // the next read is newer than the session below: it stops asking
+    // the session below is in the store when the next read is sent: once that read is in, it stops asking
     act(() => putSession(t.store, unlisted(250, '0190f000-0000-7000-8000-000000000104'), [], t.clock.now));
     await waitFor(() => expect(starts(t.client, t)).toHaveLength(2), { timeout: 4000 });
     // still unlisted after the read (e.g. beyond the hub's 200 tasks); a later new task waits for the 30 seconds
