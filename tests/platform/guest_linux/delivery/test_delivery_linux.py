@@ -3,7 +3,8 @@
 * TUI dummy (``tui_dummy.py``): a root tmux server on a test socket, one session ``s-<id>`` of 160x48 running the
   dummy; ``delivery.Delivery`` with ``TmuxPane`` types and pastes into it. Short, long and multi-line prompts, a
   trailing ``;`` at a chunk end, a mode character, Unicode and tabs must arrive exactly; ``Escape`` is the interrupt;
-  the input box of the dummy is the TUI-ready signal.
+  the input box of the dummy is the TUI-ready signal; ``end_turn`` reads the running-turn line of the pane
+  (CHECKPOINT-CAUSE).
 * Real agent: Claude Code 2.1.330 in a real session unit (GST-02's rig) against the model double, started without an
   initial prompt: once Claude Code listed the tools of the rig's MCP stand-in and the TUI is up, the pane watcher
   moves the session to ``prompt_delivering`` (HOT-09), then a typed and a pasted multi-line
@@ -26,12 +27,13 @@ import pytest
 
 from agent_doubles.model import ModelDouble
 from agent_doubles.model.scenario import load_scenario
-from agent_guest import delivery, prompts, sessions, tmux, toolsready
+from agent_guest import contexts, delivery, prompts, sessions, tmux, toolsready
 from agent_guest.clock import uuid7
 from agent_guest.config import load_config
 from agent_guest.control import ControlContext, ControlService
 from agent_guest.control_routes import control
 from agent_guest.prompts import PromptRegistry
+from agent_guest.state import StateError
 from tests.platform.guest.conftest import make_session
 from tests.platform.guest.sessions.conftest import request
 from tests.platform.guest_linux.conftest import Guest, ldd_paths
@@ -93,9 +95,11 @@ class Acceptor:
                 assert sid is not None
                 accepted = PromptRegistry(self.context.journal, self.context.state).check(sid, text)
                 self.results.append((text, accepted))
+                ended = accepted and not self.turns
                 if self.verdicts is not None:
+                    verdict = {"text": text, "accepted": accepted, "ended": ended}
                     with self.verdicts.open("a", encoding="utf-8") as handle:
-                        handle.write(json.dumps({"text": text, "accepted": accepted}, ensure_ascii=False) + "\n")
+                        handle.write(json.dumps(verdict, ensure_ascii=False) + "\n")
                 if not (accepted and self.turns):
                     control.mark_idle(self.context, sid, None)
             seen = len(texts)
@@ -281,6 +285,40 @@ def test_interrupt_is_one_escape(dummy: DummyRig) -> None:
     session = dummy.context.state.session(session_id)
     assert session is not None
     assert session.state == "idle"
+
+
+def test_end_turn_ends_a_turn_that_waits_for_input_in_the_pane(
+    dummy: DummyRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CHECKPOINT-CAUSE on a real tmux pane: the session is `working`, its conversation waits for input (stood in
+    for here; `contexts.waits_for_input` has its own tests) and the TUI shows its input box and no running turn - the
+    turn is ended, and nothing reaches the pane."""
+    monkeypatch.setattr(contexts, "waits_for_input", lambda session, seconds: True)
+    session_id = ready_session(dummy, "working")
+    assert control.BUSY_MARK not in dummy.screen(session_id).lower()
+    control.end_turn(dummy.context, session_id)
+    assert states(dummy.context, session_id) == ["idle"]
+    assert dummy.events() == []
+
+
+def test_end_turn_leaves_a_turn_the_pane_shows_running(dummy: DummyRig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The input box is visible while a turn runs, too: only the running-turn line tells the two apart. A turn the
+    dummy shows running (as Claude Code does, see `test_real_claude_code_takes_the_prompt_after_an_interrupt`) is not
+    ended, even when its conversation looks quiet."""
+    monkeypatch.setattr(contexts, "waits_for_input", lambda session, seconds: True)
+    dummy.acceptor.close()  # no stand-in for the hooks: the turn below keeps running
+    session_id = ready_session(dummy, "working")
+    name = tmux.session_name(session_id)
+    dummy.server.send_keys(name, "A turn that still runs.", literal=True)
+    dummy.server.send_keys(name, "Enter")
+    wait_for(lambda: control.BUSY_MARK in dummy.screen(session_id).lower(), 5, lambda: dummy.screen(session_id))
+    assert dummy.box(session_id) == ""
+    with pytest.raises(StateError, match="state_conflict"):
+        control.end_turn(dummy.context, session_id)
+    session = dummy.context.state.session(session_id)
+    assert session is not None
+    assert session.state == "working"
+    assert dummy.events() == [{"submit": "A turn that still runs."}]
 
 
 def test_the_ready_watcher_sees_the_input_box(dummy: DummyRig) -> None:
@@ -489,6 +527,10 @@ def test_real_claude_code_takes_the_prompt_after_an_interrupt(
     wait_for(lambda: len(acceptor.results) == 1, 30, lambda: f"{acceptor.results}\n{describe()}")
     # The turn waits for the model double's slow step (LVT-01 stopped it three seconds after `working`).
     wait_for(lambda: "long" in delivery_gateway.state()["consumed"], 30, describe)
+    # The real TUI shows its input box under a running turn too; its running-turn line is what `end_turn` reads
+    # (CHECKPOINT-CAUSE) and what the TUI dummy shows.
+    wait_for(lambda: control.BUSY_MARK in rig.pane(sid).lower(), 10, describe)
+    assert delivery.input_box(rig.pane(sid)) is not None
     acceptor.turns = False
     control.interrupt(rig.context, sid)
     assert states(rig.context, sid)[-1] == "idle"

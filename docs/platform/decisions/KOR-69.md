@@ -31,7 +31,8 @@ Design: [ADR-090](../adr/090-every-subscription-logged-in-centrally.md); rules [
 8. **The operator pool for shared subscriptions.** `use.pool` counts only for an owner with the platform role
    `operator` in the verified platform log and only for organizations the log grants (no fallback to
    `OPERATOR_SUBSCRIPTION_ORGS`): for anybody else the root's list is not the owner's own switch.
-9. **Limits.** At most 40 subscriptions per user (the size of KOR-68's reported list) and 50 organizations per use;
+9. **Limits.** At most 200 subscriptions per user (2026-12-04, at the operator's request; 40 before, the size of
+   KOR-68's reported list) and 50 organizations per use;
    both are listed as `open` in `fixed_limits.json` like the 20 GitHub records (to become settings, A14).
 10. **Rollback by the hub stays possible** for a device that never saw the newer version of a record (it acts on the
     older `use`); a device never goes back to an older version. Bounding this further would be a new protection layer
@@ -46,7 +47,10 @@ Design: [ADR-090](../adr/090-every-subscription-logged-in-centrally.md); rules [
     file named `sub-...` is no part of the pool; 04-crypto section 7 names the use mirror; ADR-090 section 4 no longer
     promises the mirror in the list.
 13. **The web dialogs** (second merge): a settings section of their own ("Claude subscriptions") and the two entry
-    points of KOR-68's page; no device choice (the first online device that announced `subscriptions`), the relay of
+    points of KOR-68's page (since [ADR-642](../adr/642-every-view-in-one-place.md), 2026-12-04, the section is the
+    page "Manage subscriptions", `/subscriptions/manage`, and the overview links there); no device choice (the first
+    online device that announced `subscriptions`; since 2026-12-04 the device the hub prefers for
+    `subscription_login`, rule E-58), the relay of
     the credentials section reused. Findings of the review of the dialogs, fixed: one login per attempt (a re-render
     started a second one), the mailbox option, removing a record that does not open, left organizations and the pool
     stay switchable, a hub answer without the primary mark is refused like the primary record. Kept: the dialog inside

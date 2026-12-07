@@ -44,7 +44,13 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   `retryable:false`).
 - Capacity (§7): when the VM does not fit now the executor waits in a FIFO queue up to
   `WORKVM_QUEUE_SECONDS` (default 900 s; the MCP call answers `pending` after 20 s, the `operation.finished` ping
-  follows); then `timeout` (`retryable:true`).
+  follows); then `timeout` (`retryable:true`). The place in the queue belongs to the task (its task VM) or the session
+  (its own VM, test runs, browser): the `timeout` message names the place, how many wait and an estimate from the
+  work VMs admitted in the last 30 minutes (or says that there is none), and the place is kept for another
+  `WORKVM_QUEUE_SECONDS` - the next request of the task or session continues from it instead of joining at the back
+  (2026-12-02: under lasting load a task that asked again stood at the back every time); a request made while another
+  one of the same task or session still waits gets a place of its own. The `starting` answer of an implicit start
+  that still waits names its place among the waiting requests and the same estimate.
 - `workvm.release` deletes the VM (`limactl delete -f`), its jobs and its mirror.
 - Audit: the operation record itself (`op.registered`, transitions) – request, release; the runner adds the hub
   transition reason `workvm.deleted` when it deletes a VM on its own (task closed, orphan).
@@ -204,6 +210,13 @@ transcript (input and result) and in the terminal (Claude Code's own rendering).
   reserve for its answer (`workvm_exec`: `wait_seconds` + 5 s, at most 33 s, minus 3 s; `workvm_browse`: 33 s minus
   8 s). A guest before 0.11.0 does not know this answer (nor `started_at` and `queue_position`, which it does not get):
   it gets the tool error `unavailable` "The work VM is starting or being removed. Try again shortly.".
+- The mirror of `workvm_exec` (`sync: to_vm`) is waited for within the same budget (HOT-60). When it takes longer, the
+  call answers the tool error `unavailable` ("... the command was not started. Call workvm_exec again ...") and starts
+  nothing; the mirror goes on. A repetition - the same command of the same session - joins it or takes its result
+  (ended at most 120 s before) and runs on the workspace as it was at the first call; any other command gets a mirror
+  of its own. A call the runner does not answer at all
+  is the guest's `timeout`, whose sentence tells the session not to repeat at once but to look with `workvm_status`
+  whether the command started.
 - `workvm_sync`: `to_vm` mirrors the workspace (or `path` below it) into `/workspace`: changed files only (SHA-256
   manifest of the last mirror of this session), deletions applied, files the VM created and the workspace never had
   are kept (build outputs, `node_modules`). Only changed files cross the link from the session's VM to the runner
@@ -246,7 +259,20 @@ transcript (input and result) and in the terminal (Claude Code's own rendering).
   port 22 (`sshd-vsock.socket`), `build-essential git curl wget ca-certificates unzip zip jq python3 python3-venv
   python3-pip pipx docker.io docker-compose-v2 sqlite3 ripgrep fd-find tmux htop`, Node LTS from the pinned tarball,
   Playwright with Chromium and its system dependencies (stage c), the helper `/usr/local/sbin/workvm-job` (§5),
-  `/workspace` (root 0755). Nothing is restricted for root.
+  `/workspace` (root 0755). Nothing is restricted for root. No automatic package update (HOT-60): `apt-daily*` and
+  `unattended-upgrades.service` masked, `APT::Periodic` 0, `unattended-upgrades` and `needrestart` removed (a
+  `needrestart` the session installs leaves jobs, the control channel and the platform browser alone).
+- Source tag (HOT-60): the first 12 hex digits of SHA-256 over the files the image is made of (`images/workvm.yaml`,
+  `images/workvm/`, `images/no-auto-updates-check.sh`) and the pins of `images/versions.json` its provisioning reads
+  (`workvm.image.source_tag`), carried in the image's name. When the newest `ready` image does not carry the tag of
+  the runner's own sources, the daemon logs `runner.alert workvm_image_outdated` (at its start and once per image) and
+  sets `agent_runner_workvm_image_outdated`, `doctor` warns (`workvm_image outdated`), `workvm image list` prints
+  `runner.workvm.image.source ... state=outdated`, and the root maintenance builds a new image (like the golden) on a
+  device with work VMs. The VMs keep using the old image until the new one is `ready`. After each build only the two
+  newest `ready` images stay (`workvm.image.retire_superseded`): every older one loses its instance, its exported disk
+  and its clone template and becomes `retired`; one that cannot be removed stays `ready` until the next build. The
+  daemon's orphan pass deletes each slot's clone base of a `retired` image, unless a live VM or pool entry still names
+  that image.
 - Disks without flush requests (HOT-61, ADR-059 addendum 6): the udev rule
   `/etc/udev/rules.d/60-workvm-write-through.rules` sets `queue/write_cache` of every virtio disk (`vd*`, at boot and
   for every disk attached later) to `write through`, so the guest sends no flush requests. With `vmType: vz` every
@@ -264,8 +290,10 @@ transcript (input and result) and in the terminal (Claude Code's own rendering).
 - Build: `agent-runner workvm image build` (work account) → `limactl create` + `start` → provision → reboot (stop +
   start, so the smoke test sees what a clone's boot leaves) → smoke (`docker run --rm hello-world` skipped offline,
   `python3 --version`, `node --version`, every virtio disk in `write through` (`image.WRITE_THROUGH_CHECK`),
-  `workvm-job selftest`) → stop →
-  rename `<prefix>wimg-<yyyymmdd>-<6 hex>`; record `runner.workvm_image` `ready`. Clones are APFS clones.
+  `workvm-job selftest`, `workvm-job version` = the runner's `HELPER_VERSION` and `workvm-job list` = `[]`,
+  `images/no-auto-updates-check.sh`, installed by the provisioning as `/usr/local/sbin/no-auto-updates-check`: the
+  reboot empties `/tmp` with the bundle) → stop → rename `<prefix>wimg-<yyyymmdd>-<source tag>`; record
+  `runner.workvm_image` `ready`. Clones are APFS clones.
 
 ## 5. Jobs inside the VM (`workvm-job`)
 The runner runs every command over Lima's SSH (vsock) as `sudo /usr/local/sbin/workvm-job …`:
@@ -274,10 +302,17 @@ The runner runs every command over Lima's SSH (vsock) as `sudo /usr/local/sbin/w
   group, writes `/var/lib/workvm/jobs/ID/{output,state.json}`.
 - `wait ID OFFSET LIMIT WAIT` → one JSON line `{state, exit_code, output_bytes, output_start, duration_ms}` followed by
   the raw output bytes (blocks until new output, the end of the job or `WAIT`).
-- `kill ID SIGNAL`, `list`.
+- `kill ID SIGNAL`, `list`, `version`.
 - `apply ROOT` (a push tar on stdin; files get the member's mode) and `pack ROOT` (a pack tar of `/workspace/ROOT`
   on stdout, its listing `{files, excluded, executable}`, files `0755` when their owner execute bit is set, else
   `0644`; HOT-62): the mirror of `workvm_sync` (§3, formats in `agent_runner.workvm.sync`).
+Lifetime (HOT-60): a job is a system unit of its own, independent of the runner's SSH connection, the slot account's
+login session and its user manager. Its unit refuses a manual stop and restart (`RefuseManualStop`), an OOM kill of one
+of its processes does not stop it (`OOMPolicy=continue`: the command decides, the end names `out_of_memory`), and
+`_run` runs a job once. The answers decide from the state file and the supervisor's PID with its start time (recorded in the state
+file), never from one `systemctl` call; a supervisor gone without a final state is recorded `killed` once. An end that
+is not the job's own (`kill`, `timeout`, `stopped`, `out_of_memory`, `signal`, `supervisor_lost`, `not_started`) is
+`reason` in the state file and the last line of the output, `[workvm-job] <sentence>`.
 The VM is untrusted: the runner caps every answer it reads (header line ≤ 4 KiB, body ≤ `LIMIT`), validates the header
 against a closed schema and treats any other answer as `unavailable`.
 
@@ -461,7 +496,8 @@ filter all the same; a boundary by interface is left to a later package.
 machine-id at first boot (cloud-init new instance-id).
 ## 7. Capacity, lifetime, restart (temporary VMs, ADR-059 decisions 8 and 11)
 - RAM budget of 05 §3.4 shared: a work VM holds `memory_mib` while `starting|running|deleting`. A new work VM is
-  admitted by the device admission (05 §3.8: RAM above the host reserve, CPU load with about 1–2 cores left free, disk
+  admitted by the device admission (05 §3.8: RAM above the host reserve, enough cores really idle - the host's reserve
+  of about 1–2 cores and 1 core for a session's start above the 1 core its boot takes, Release 44 -, disk
   quota, no session waiting), never by a fixed number - also browser VMs (§13) and test run VMs (§12); sessions come
   first - idle task and session VMs give way when a workgroup VM needs their RAM, running work is never ended for it.
 - Queue: requests wait FIFO per device; a freed slot wakes them at once, and a stopped VM waiting for its own slot
@@ -567,10 +603,12 @@ machine-id at first boot (cloud-init new instance-id).
   `runner.alert` `{alert: "workvm_start_wait", value: <seconds>}` with target the work VM; `agent-runner doctor` fails
   `workvm_queue` while a request has waited longer than 60 s (its mirror row goes once it got its slot: the clone and
   boot that follow are no wait). Both are the release's operational check (runbooks/work-vms.md §4).
-- Pace (owner, 2026-12-03): a busy CPU (the 1-minute load over the admission's bound) holds a work VM back only while
+- Pace (owner, 2026-12-03): a busy CPU (too few cores really idle, 05 §3.8; before Release 44 the 1-minute load over
+  the admission's bound) holds a work VM back only while
   another start boots - the starts go one after the other at the host's pace; a workgroup VM, a CI VM and the pool
-  refill keep the hard bound. The device's heartbeat leaves the RAM of its waiting work VMs out of `memory_free_mib`, so
-  the hub places new sessions on another device while this one has a queue.
+  refill keep the hard bound. The device's heartbeat reports the RAM of its waiting work VMs (`memory_queued_mib`), and
+  the hub leaves it out of the device's free RAM, so it places new sessions on another device while this one has a
+  queue; its warning then names the queue (`queued`, CAPACITY-STATE) - not the memory while the RAM itself is free.
 - Scale: one device holds as many work VMs as its measured room admits (ADR-364: the RAM above the reserve with the
   bounded overcommit, less what the workgroup VMs hold); more parallel agents need more execution devices (ADR-059
   decision 11).
@@ -627,9 +665,10 @@ session puts there itself is its own business (addendum 1).
 - Session panel "Work VM" (stage d, `WorkvmPanel`, between the session header and its tabs, also on phones): the
   state of the session's VM – `none`, `starting` (a `workvm.request` operation row of the session is open and no VM
   of the session runs: countdown to the 10 s target with ring and digits, "delayed" after it), `running`, `deleted`
-  with its reason –, size (CPU, RAM, disk), the runtime of this VM (ticking every second while it runs), a note on
-  how it ends, and the session's runs (latest `workvm.run` per job, newest first, with state, exit code, duration and
-  the stored output tail) in a collapsed list. An implicit request (`workvm_exec` without a VM) has no operation
+  with its reason –, size (CPU, RAM, disk), the runtime of this VM (ticking every second while it runs) and a note on
+  how it ends. The session's runs and test runs are the `workvm.run` and `test.run` items of its chat, their one place
+  on the page ([ADR-642](../adr/642-every-view-in-one-place.md): until then the panel listed them a second time in a
+  collapsed list). An implicit request (`workvm_exec` without a VM) has no operation
   row, so it shows no countdown; the panel switches to `running` with the `created` event.
 - No release button (decision UI-1): operations are requested only by the session's device
   (`POST /v1/device/operations`); a user-initiated `workvm.release` needs a hub route, a right and a runner path for
@@ -648,7 +687,7 @@ session puts there itself is its own business (addendum 1).
 
 - Test runs (KOR-43): the chat item of `test.run` (state, kind, command, summary "Tests: 3 failed, 12 passed", exit code,
   duration, start time, tail) with "Open log"; the operation card of `test.run`; `workvm.run` items with `log` open the
-  full log; the work VM panel lists the session's runs. The log viewer fetches chunks on demand (`GET
+  full log; the session's chat lists its runs (ADR-642). The log viewer fetches chunks on demand (`GET
   /v1/tasks/{task}/logs/{object}` and `.../chunks/{index}`), opens them with the workgroup key, shows a window of lines
   and downloads the whole log as a file; it never renders the whole log at once. A `starting` event counts down like an
   open `workvm.request`; `stopped` is shown as "stopped – starts again on the next use".
@@ -688,6 +727,12 @@ and exit code are kept outside the VM. The work VM stays unrestricted (E-08).
   data `public`), or that names none while every repository the task fetched is public, is refused `repo_not_allowed`
   by its pre-check before any VM: its tests run on GitHub Actions. `workvm_exec` of `agent a38 run` for such a
   repository (or with `--public`) is the tool error `params_invalid` by the same rule; every other command stays allowed.
+- Full suite before Review 1 (E-59, ADR-655, `workvm/full_suite.py`): a run whose command runs `agent a38 run` or
+  `agent a38 job` (every form `public_ci` recognises) is refused `params_invalid` by its pre-check before any VM while
+  no `github.comment` of the platform posted the first review run naming exactly the head the task fetched with
+  `github.bundle` (the run's `--repository`, else the bundled repository the command names, else the newest bundle);
+  without a known head as well. `workvm_exec` of such a command is the tool error `params_invalid` by the same rule.
+  Every other command is a targeted run and stays allowed.
 - Duplicates (§11 of the concept): a request of the same session with the same `kind`, `command`, `cwd`, `size`,
   `timeout_seconds` and workspace digest (SHA-256 over the export manifest's paths and hashes, a hash with the suffix
   `+x` for an executable file - `sync.mirror_value`, HOT-62) while a run is queued, starting or running joins it (same

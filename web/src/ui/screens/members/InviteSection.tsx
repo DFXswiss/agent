@@ -324,9 +324,9 @@ const hintKey = (row: InviteRow) => row.invite_id;
 const NO_HINTS: readonly InviteRow[] = [];
 
 /**
- * The user invitations and where each stands (KOR-36): the verified log's invitations with the hints of the hub's list
- * read page by page (`usePagedList`, "Load more"), in a `WindowedList` (ADR-086 section 1). The loaded range is read
- * again after a new invitation (`version`) and a revocation.
+ * The user invitations and where each stands (KOR-36): the hub's list with its status, read page by page
+ * (`usePagedList`, "Load more") and checked against the verified log, in a `WindowedList` (ADR-086 section 1). The
+ * loaded range is read again after a new invitation (`version`) and a revocation.
  */
 function InviteStatuses({
   org,
@@ -361,7 +361,7 @@ function InviteStatuses({
     [app, org],
   );
   const hints = list.rows ?? NO_HINTS;
-  const rows = useMemo(() => inviteStatuses(state, hints, !list.more, app.tasks.now()), [state, hints, list.more, app]);
+  const rows = useMemo(() => inviteStatuses(state, hints), [state, hints]);
   const entries = useMemo(
     () =>
       rows.map((row): StatusEntry => {

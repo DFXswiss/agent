@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-25); §3 corrected 2026-11-26 (what is left, all windows per subscription); §3b added
 2026-12-01 (one count of the subscriptions); §3c added 2026-12-02 ("net free" over time); §3d added 2026-12-02
-(preview of the next 7 days)
+(preview of the next 7 days); §3d changed 2026-12-04 (the chart's preview as long as the range, "now" in the middle)
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
@@ -20,7 +20,9 @@ form of the page "Subscriptions" of the local dashboard: one line per provider w
 the used share; opened, the 5-hour window, the week, the week per model and every account with its own bar and the age
 of its measurement; below a table with every column; "detailed" and "sort by used". Everything is measured centrally
 (ADR-090 §4); nothing runs on the user's computer. The subscriptions that platform devices still read from the
-operator's token files are not records and appear only in `GET /v1/orgs/{org}/quotas`.
+operator's token files are not records and appear only in `GET /v1/orgs/{org}/quotas` (target of
+[ADR-538](538-a-runner-is-only-hardware.md), rule [E-62](../KONZEPT.md#e-62): the token files become further
+subscriptions of the operator, records measured by the central executor, and end with the strip, P6).
 
 ## Decision
 
@@ -30,7 +32,7 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
    shows "not verifiable (code)" ("nicht prüfbar", §3); one the browser cannot load now (the hub or the own keys do
    not answer, or an unknown author while a log of the user's orgs, or the platform log one of them needs, is
    missing or blocked) is no verdict: it keeps its reading and the hub's need, but the hub's state of it is no
-   signed word of the owner and counts as usable nowhere until the record opens. The card of the subscription logins in the settings, which loads
+   signed word of the owner and counts as usable nowhere until the record opens. The card of the subscription logins in the settings (since [ADR-642](642-every-view-in-one-place.md), 2026-12-04, the section of the page "Manage subscriptions", `/subscriptions/manage`), which loads
    its records itself, says "Noch nicht geprüft" for an unknown author while a log is missing (`unchecked`) and offers
    no step on it. For the holder of the platform role `operator` in the verified platform log only,
    the token-file subscriptions are read from `GET /v1/orgs/{org}/quotas` of the organizations the log grants them, once
@@ -44,7 +46,9 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
 3. **Figures: what is left, by the existing parts.** Nothing is computed a second time; the page and its card put the
    existing parts together:
    - **What is left** (`freePercent` of `web/src/core/credentials/quotas.ts`, shared by the page, the card and the
-     settings sections "My own subscription" and "Model access and quotas"): E-30 asks for the remaining quota, so
+     settings sections "My own subscription" and "Model access and quotas"; since
+     [ADR-642](642-every-view-in-one-place.md), 2026-12-04, the card and "My own subscription" are gone, the page and
+     "Model access and quotas" share it): E-30 asks for the remaining quota, so
      every figure – shares, bars, the table – is what is LEFT of a window ("82% free"): 100 % less the used share, never
      below 0 %; a window whose reset has passed is free again (as the pool's load of the local dashboard counts it).
      Bars are filled as far as something is left and coloured by it – amber at 30 % left or less, red at 10 % or less.
@@ -125,7 +129,7 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
    ist, sieht man keine fable restguthaben informationen"; 2026-11-30: "falls oben fable aktiviert ist, werden alle
    angeben ausschliesslich auf dem fable restkontingent berechnet"). A switch at the top of the page next to "least free
    first", off by default, kept like it while the page is open. The card of the home page has no switch and shows what
-   the page shows with it off.
+   the page shows with it off (the card is gone since [ADR-642](642-every-view-in-one-place.md), 2026-12-04).
    - **Off:** no Fable information anywhere – the week of Fable (`weekly:<model>` whose model names Fable, e.g. "Week
      Fable") is left out of every level. Everything is counted on 5 hours × week by the hub's `state`
      (§3).
@@ -177,6 +181,8 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
    in the browser, which alone can see the sealed names), one rule for usable and exhausted (the hub's states,
    `agent_hub.models.quotas`). The summary is removed from the answer, the counter from the situation view; the
    section "Model access and quotas" shows this card in its place; `agent-platform quotas --org` prints no count.
+   (Since [ADR-642](642-every-view-in-one-place.md), 2026-12-04, the card is gone: the provider line of the page
+   `/subscriptions` is this one count, and the home page and "Model access and quotas" link there.)
    Nothing decided on the summary: the card `quota_choice` ("Your subscription is used up – continue with DFX
    access?") comes from the runner's own limit of the task owner's subscription (`model.fallback`, `wait_until`,
    `dfx_choice`), and the pool chooses among its entries – files and shared subscriptions – itself; only the colour
@@ -220,19 +226,21 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
    each with its own gaps. Parity: `agent-platform subscriptions history --range --fable` (one line per category and provider).
    - A subscription removed since has no line part any more (its samples go with its record); one added later counts
      from its first measurement; "view only" is the use of today, not of the time of the measurement.
-3d. **Preview of the next 7 days** (2026-12-02: "dann hätte ich gern eine vorschau auf die nächsten 7 tage in dem ich
+3d. **Preview** (2026-12-02, the next 7 days; since 2026-12-04 as long as the range, "One time axis" below;
+   2026-12-02: "dann hätte ich gern eine vorschau auf die nächsten 7 tage in dem ich
    sehen kann wie sich das kontingent wieder auf 100% erhohlt"; the owner approved a mock of exactly this
    presentation). The chart of §3c shows how the figure "net x% free" of each of its lines (category and provider)
    recovers if nothing more is used from now on.
-   - **In the chart of §3c**, not a second one: left of "now" the course of the chosen range as before, a vertical line
-     "now", right of it the next 168 hours on the same linear time axis on a light background with the caption
-     "Preview · without further use" (its short form "Preview" where the area is too narrow, nothing where even that
-     does not fit). Each line continues there dashed and as steps (the value holds until the next reset, then jumps),
-     with a dot where it first reaches 100 %. A switch "Preview next 7 days" next to the range switch, on by default;
-     off, the chart is exactly the chart of §3c. While it is on, one sentence above the chart says that right of "now"
-     is the recovery without further use and that every step is the reset of a window or a release; below the chart,
-     per line, when
-     it reaches 50 %, 75 % and 100 % free – the time and the time to it as the page writes a release (`formatClock`:
+   - **In the chart of §3c**, not a second one: left of "now" the course of the chosen range R, a vertical line "now"
+     in the middle, right of it the next R (until 2026-12-04: the next 168 hours, whatever the range; "One time axis"
+     below) on the same linear time axis on a light background with the caption "Preview · without further use" (its
+     short form "Preview" where the area is too narrow, nothing where even that does not fit). Each line continues
+     there dashed and as steps (the value holds until the next reset, then jumps), with a dot where it first reaches
+     100 %. A switch "Preview as long as the range" ("Vorschau gleich lang wie der Zeitraum"; until 2026-12-04 "Preview
+     next 7 days") next to the range switch, on by default; off, the chart is exactly the chart of §3c. While it is
+     on, one sentence above the chart says that right of "now" is the recovery without further use and that every step
+     is the reset of a window or a release; below the chart, per line, when it reaches 50 %, 75 % and 100 % free
+     within the next 7 days, whatever the range – the time and the time to it as the page writes a release (`formatClock`:
      the time of day, with the date when it is not today – "from 12/06/2026 13:00 (in 3 d 18 h)"), "already now" for a mark it holds now, "not within 7 days" for one it does not reach; a line
      without a figure has none. The tooltip, the legend ("… · preview") and the data table (the time "… · preview", now
      "… · now") mark the foreseen values, so the dashes are never the only sign of the preview. A phone's sparkline
@@ -250,27 +258,40 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
      product to count with after its release), stays 0 % for the whole preview, so it never drops out of the mean while
      nothing resets. A subscription without a figure now (no reading, unreadable, no state) is left out, as on the
      page. So the value is constant between the resets of the counted windows and the releases that lie in
-     `(now, now + 7 days]`: those are the steps, never a grid, and a moment at which no line changes is no point. The
+     `(now, now + R]` for the chart (`(now, now + 7 days]` for the milestones): those are the steps, never a grid, and a moment at which no line changes is no point. The
      preview starts at the page's clock, the time the list is computed at; its value there is the figure the list
      shows, also when a reset or a release lies between the last read of the course (§3c reads it again every minute)
      and now. No hub change, no new endpoint, nothing stored.
-   - **One time axis** (the open point of the task, decided here): the axis stays linear over the chosen range plus 168
-     hours, whatever the range – for 24 hours the past is an eighth of the width, for 30 and 90 days the preview is a
-     narrow strip, for the short ranges (1 and 5 hours) the past is. The axis ticks are uPlot's for the whole
-     span, with the date beyond a day; the line "now" is labelled "now" at its top whenever the area of the preview
-     leaves room for it, and the caption shrinks as above. A narrow part stays readable through the tooltip (in the
-     preview it stands on the step the cursor is in, not on the nearest point), the data table and the milestones, and
-     switching the preview off gives the past the whole width again. No other preview length and no second scale.
+   - **One time axis, "now" in its middle** (2026-12-04: "Der Jetzt-Balken soll immer in der Mitte sein, also die linke
+     und die rechte Seite von Jetzt soll immer gleich sein. Wenn ich 24 Stunden auswähle, will ich 24 Stunden links, 24
+     Stunden rechts."; it replaces the first decision of a linear axis over the range plus 168 hours, which left the
+     past of 1 and 5 hours a thin strip). With the preview on, the axis is exactly `[now − R, now + R]` for the chosen
+     range R (1 h, 5 h, 24 h, 7, 30, 90 days): left of "now" the course of the last R, right of it the preview over the
+     next R, computed by the same rule up to `now + R` – not cut at 7 days and not beyond `now + R`
+     (`preview(…, R)`, `centred`, `withPreview` keeps only the steps of the left half). The course reaches the left
+     end: the read window ends with the step that holds now, so the chart reads one step more at its start
+     (`leadRange`), the step that holds `now − R`, and draws it cut at the left end; without the preview that step is
+     left out (`withoutLead`), so the chart is the range as before. The axis moves with the page's
+     clock, so "now" stays in the middle; the chart takes the new axis without being built again. The switch is called
+     "Preview as long as the range" ("Vorschau gleich lang wie der Zeitraum"). The axis ticks are uPlot's for the
+     whole span, with the date beyond a day, and each tick gets the room of its widest label, so labels never overlap;
+     the line "now" is labelled "now" at its top whenever the area of the preview leaves room for it, and the caption
+     shrinks as above. The milestones below the chart keep the next 7 days, whatever the range. Switching the preview
+     off gives the past the whole width again, "now" at the right end, as before. No second scale.
    - Parity: `agent-platform subscriptions history --preview [--fable]` adds `preview` – per line its points and its
-     milestones, computed by the same rule from the newest measurement of each subscription (its reading and the hub's
-     states as the list shows them; `agent_platform.subpreview`).
+     milestones over the next 7 days (the milestones of the page), computed by the same rule. A written exception
+     (`docs/platform/agent-parity.md`): the tool does not follow the chart's preview of the range, because it answers
+     with data and has no time axis whose middle "now" would be; its 7 days are those of the milestones. Computed from the newest measurement of each subscription (its reading and
+     the hub's states as the list shows them; `agent_platform.subpreview`).
 
 4. **Where.** A card on the home page (the situation view of the landing organization, which needs no choice since
    KOR-68 stage 0), the same three levels, with a link to the page `/subscriptions` (the switches, the
    categories of point 6) and from the settings. The card and the page load lazily; the first load of the app does not grow. Without
    any subscription the card and the page say so and lead to "Add subscription"; a subscription that is not logged in
    offers "Log in now". These two are where the login dialogs of ADR-090 hang in; until then they name the agent
-   tool's command.
+   tool's command. (Since [ADR-642](642-every-view-in-one-place.md), 2026-12-04: the card on the home page and in the
+   settings is gone; the page `/subscriptions`, the overview of the category "AI subscriptions", is the one place, and
+   the home page shows the link "Go to your AI subscriptions" instead.)
 5. **Only the owner.** The data are the caller's own records; the token files only for the operator. Organizations,
    admins and other members see nothing of it here.
 6. **One presentation, two categories, (i)** (2026-12-02). The page showed every subscription twice – in the levels

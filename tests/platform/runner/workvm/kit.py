@@ -33,6 +33,63 @@ VM_ID = "vm-0000000a"
 START = datetime(2026, 11, 23, 10, 0, tzinfo=UTC)
 
 
+async def operation(
+    vms: WorkVms,
+    kind: str,
+    params: dict[str, Any],
+    result: dict[str, Any] | None,
+    *,
+    state: str = "succeeded",
+    task_id: str = TASK,
+    at: str = "2026-12-04T10:00:00Z",
+) -> None:
+    """One `runner.operation` row of the task's session (created and updated at `at`)."""
+    async with vms.deps.db.connection() as conn:
+        await conn.execute(
+            "INSERT INTO runner.operation (id, session_id, task_id, wg_id, type, state, params, result, created_at,"
+            " updated_at) VALUES (gen_random_uuid(), %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s, %s)",
+            (
+                SESSION,
+                task_id,
+                WG,
+                kind,
+                state,
+                json.dumps(params),
+                None if result is None else json.dumps(result),
+                at,
+                at,
+            ),
+        )
+
+
+async def bundled(vms: WorkVms, repo: str, head: str, **changes: Any) -> None:
+    """A `github.bundle` of `repo` at `head` by the task (its result names `head_sha`; ADR-655)."""
+    await operation(vms, "github.bundle", {"repo": repo, "ref": head}, {"repo": repo, "head_sha": head}, **changes)
+
+
+def review_body(declared: str) -> str:
+    """A review comment whose machine block names `declared` (the rest of the comment does not matter here)."""
+    return f'x\n<!-- A38-REVIEW:v1 -->\n```json\n{{"head": "{declared}"}}\n```\n<!-- /A38-REVIEW:v1 -->\n'
+
+
+async def reviewed(
+    vms: WorkVms,
+    repo: str,
+    head: str,
+    *,
+    run: str = "first",
+    declared: str | None = None,
+    flag: bool = True,
+    **changes: Any,
+) -> None:
+    """A `github.comment` (with `a38_review` unless `flag` is false) whose result names `run` on the pull request head
+    `head` and whose machine block names `declared` (default `head`; ADR-655)."""
+    params: dict[str, Any] = {"repo": repo, "number": 7, "body": review_body(declared or head)}
+    if flag:
+        params["a38_review"] = True
+    await operation(vms, "github.comment", params, {"comment_id": 1, "a38": {"run": run, "head": head}}, **changes)
+
+
 def session(
     session_id: str = SESSION,
     *,
@@ -432,6 +489,8 @@ class World:
     """`Deps.boundary_holds` (None: not given, `boundary` decides for the running VMs too)."""
     free_mib: int = 1_000_000
     image: str | None = "wp-t-wimg-1"
+    image_tag: str | None = None
+    """`Deps.image_tag`: the runner's own source tag (None: the image is not compared, HOT-60)."""
     settings: Settings = field(
         default_factory=lambda: Settings(
             slots=2,
@@ -527,4 +586,5 @@ class World:
             scratch=self.tmp,
             exhausted=lambda org_id: org_id in world.exhausted,
             capture=world.capture,
+            image_tag=world.image_tag,
         )

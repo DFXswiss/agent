@@ -1,12 +1,14 @@
 """The consumption route of the hub fake as the hub runs it (`agent_hub.consumption.routes`, ADR-477):
 `GET /v1/tasks/{task}/consumption` (`task:read` on the task's workgroup, unknown or unreadable `404`) answers the
-stored answer of the task (`Consumption.answers`), else that of a task without any consumption."""
+stored answer of the task (`Consumption.answers`), else that of a task without any consumption (with the hub's
+`sizes`)."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Any, cast
 
+from agent_hub.consumption.read import SIZES
 from agent_runner.crypto.log.state import WG
 
 from ..hubfake import HubFake, Json, Request, now_ms_text
@@ -39,6 +41,8 @@ def empty(task: str) -> Json:
             "workvms": 0,
             **dict.fromkeys(AI, 0),
             "tokens": 0,
+            "cache_tokens": 0,
+            "context_share": None,
             "value_micro_usd": 0,
             "value_bases": [],
             "charged_micro_usd": 0,
@@ -57,6 +61,7 @@ def empty(task: str) -> Json:
         "models": [],
         "sessions": [],
         "workvms": [],
+        "sizes": SIZES,
     }
 
 

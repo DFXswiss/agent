@@ -23,11 +23,27 @@ checks). A `422` because such a pull request was opened meanwhile is answered th
 `not_found`; other refusals are `upstream_error`. An identity that may only read the repository opens the pull request
 from its fork when the fork holds `head` (the pre-check's `fork`, HOT-33): `head` is then `<fork owner>:<head>` and the
 result names the fork (`fork`).
+
+`existing` names only a pull request this session did not open (D-12, CI-02: the runner seals its link as adopted). An
+open pull request found for the same head and base counts as the session's own creation only when GitHub names the
+identity's own account as its author (`user.id` = the client's `account`) and GitHub's `created_at` lies inside the span
+of an operation of this session for the same repository, head and base that may have sent the `POST` without getting
+its answer, each end widened by `OWN_SKEW_S`:
+
+- this operation, once it may have sent its `POST` (a later attempt after a lost answer; the `422` of a pull request
+  that exists answers the attempt's own `POST`, which created nothing, so on the first attempt it counts as no
+  creation): from its `created_at` to now;
+- an earlier operation that ended without a pull-request number (failed, expired, or failed as `timeout` after a
+  restart): from its `created_at` to its `updated_at` (when it ended).
+
+A pull request of the same account opened outside every such span (hours after a failed operation, or before the
+session asked) is somebody else's and stays `existing`. CI counts only a result without `existing` (`ci/area.py`).
 """
 
 from __future__ import annotations
 
 import re
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from agent_runner.crypto.encoding import body_json
@@ -35,6 +51,7 @@ from agent_runner.github import merge, ops
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.operations.rules import branch_valid
+from agent_runner.orgs.db import session
 
 PATCH_LIMIT = 1024 * 1024
 RESULT_BUDGET = 200 * 1024
@@ -48,6 +65,11 @@ EXISTS_TEXT = "a pull request already exists"
 REREAD_DELAYS = (1.0, 2.0)
 """Seconds before the second and the third read of an open pull request whose `mergeable` is still null."""
 MERGEABLE_STATE_RE = re.compile(r"^[a-z_]{1,32}$")
+OWN_SKEW_S = 30.0
+"""How far GitHub's `created_at` of the session's own pull request may lie outside the span of the operation that sent
+its `POST` (module docstring): the clocks of GitHub and of this device differ, and GitHub keeps whole seconds. Not
+`sync.hints.MAX_SKEW_S` (5 s): that is the skew at which the runner logs `clock_skew` against the hub and goes on
+working, so a working device may well be further off; a bound too tight here turns a creation into an adoption."""
 
 
 def ref_of(value: object) -> dict[str, str]:
@@ -209,14 +231,71 @@ def _created(data: object, existing: bool) -> dict[str, Any]:
     return found
 
 
-async def _open_pull(client: GitHubClient, repo: str, head: str, base: str) -> dict[str, Any] | None:
-    """The open pull request of `head` (a branch of `repo`, or `<owner>:<branch>` of a fork) into `base`."""
+def _time(value: object) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        found = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return found if found.tzinfo is not None else None
+
+
+async def _earlier_span(ctx: OperationContext, created: datetime) -> bool:
+    """An earlier operation of the session for the same repository, head and base ended without a pull-request number
+    and its span (`created_at` to `updated_at`, each end widened by `OWN_SKEW_S`) holds `created` (module
+    docstring)."""
+    session_id = getattr(ctx.operation, "session_id", None)
+    if session_id is None:
+        return False
+    params, skew = ctx.params, timedelta(seconds=OWN_SKEW_S)
+    async with session(ctx.context.pool) as conn:
+        cursor = await conn.execute(
+            "SELECT 1 FROM runner.operation WHERE session_id = %s AND id <> %s AND type = 'github.create_pull_request'"
+            " AND state NOT IN ('received', 'accepted', 'executing')"
+            " AND (result IS NULL OR jsonb_typeof(result->'number') IS DISTINCT FROM 'number')"
+            " AND jsonb_typeof(params->'repo') = 'string' AND lower(params->>'repo') = lower(%s)"
+            " AND params->>'head' = %s AND params->>'base' = %s AND created_at <= %s AND updated_at >= %s LIMIT 1",
+            (
+                session_id,
+                str(ctx.operation.id),
+                str(params["repo"]),
+                str(params["head"]),
+                str(params["base"]),
+                created + skew,
+                created - skew,
+            ),
+        )
+        return await cursor.fetchone() is not None
+
+
+async def _own(ctx: OperationContext, client: GitHubClient, pull: dict[str, Any], *, posted: bool) -> bool:
+    """The session opened `pull` itself (module docstring); `posted`: this operation may have sent its `POST`."""
+    user, created = pull.get("user"), _time(pull.get("created_at"))
+    author = user.get("id") if isinstance(user, dict) else None
+    if client.account is None or author != client.account or created is None:
+        return False
+    started = getattr(ctx.operation, "created_at", None)
+    skew = timedelta(seconds=OWN_SKEW_S)
+    if posted and isinstance(started, datetime) and started - skew <= created <= datetime.now(UTC) + skew:
+        return True
+    return await _earlier_span(ctx, created)
+
+
+async def _open_pull(
+    ctx: OperationContext, client: GitHubClient, repo: str, head: str, base: str, *, posted: bool
+) -> dict[str, Any] | None:
+    """The open pull request of `head` (a branch of `repo`, or `<owner>:<branch>` of a fork) into `base`, `existing`
+    unless the session opened it itself (`posted`: this operation may have sent its `POST`)."""
     label = head if ":" in head else f"{repo.split('/', 1)[0]}:{head}"
     params = {"head": label, "base": base, "state": "open"}
     answer = await client.request("GET", f"/repos/{repo}/pulls", params=params)
     if not isinstance(answer.data, list):
         raise ops.invalid()
-    return _created(answer.data[0], True) if answer.data else None
+    if not answer.data:
+        return None
+    pull = ops.obj(answer.data[0])
+    return _created(pull, not await _own(ctx, client, pull, posted=posted))
 
 
 async def create_pull_request(ctx: OperationContext, client: GitHubClient) -> dict[str, Any]:
@@ -226,7 +305,7 @@ async def create_pull_request(ctx: OperationContext, client: GitHubClient) -> di
     forked: dict[str, str] = {}
     if isinstance(routed, dict):  # the head is a branch of the identity's fork (HOT-33)
         head, forked = str(routed["head"]), {"fork": ops.text(routed["repo"], ops.REPO_RE)}
-    existing = await _open_pull(client, repo, head, base)
+    existing = await _open_pull(ctx, client, repo, head, base, posted=ctx.attempt > 1)  # a lost answer of attempt 1
     if existing is not None:
         return {**existing, **forked}
     body: dict[str, object] = {"title": params["title"], "head": head, "base": base, "draft": bool(params["draft"])}
@@ -238,7 +317,9 @@ async def create_pull_request(ctx: OperationContext, client: GitHubClient) -> di
         if error.kind != "unprocessable":
             raise
         if EXISTS_TEXT in error.message.lower():
-            found = await _open_pull(client, repo, head, base)
+            # the `422` answers this attempt's own `POST`, which created nothing: only a lost answer of an earlier
+            # attempt may have opened it (module docstring)
+            found = await _open_pull(ctx, client, repo, head, base, posted=ctx.attempt > 1)
             if found is not None:
                 return {**found, **forked}
         if "field:head" in error.message or "field:base" in error.message:
@@ -248,8 +329,9 @@ async def create_pull_request(ctx: OperationContext, client: GitHubClient) -> di
 
 
 async def _brief(client: GitHubClient, repo: str, result: dict[str, Any], cut_title: bool) -> dict[str, Any]:
-    """`brief: true` (HOT-52): the header without body, files and comments, and the state of the head's checks (two
-    requests, as `github.get_checks`) - small enough to read for any pull request. `truncated` names only a cut title
+    """`brief: true` (HOT-52): the header without body, files and comments, and the state of the head's checks (a
+    request per hundred check runs and one for the statuses, as `github.get_checks`) - small enough to read for any pull
+    request. `truncated` names only a cut title
     (there is no body). When GitHub refuses the reads of the checks for good (no access to checks, an answer that
     cannot be read) the answer goes without `checks` - their state is unknown - instead of losing the head and
     `mergeable` the agent asked for; a rate limit or a failure a retry may mend fails the read as any other, so the

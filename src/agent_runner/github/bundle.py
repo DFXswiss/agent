@@ -10,7 +10,8 @@ contains the base commit (`docs/a38.md`). A bundle is one regular file: it cross
 mirror like any other file, and `git clone` in the work VM makes the repository from it.
 
 Pre-check: `GET /repos/{r}` (access; the default branch when `ref` is absent), then `ref` and the optional `base` are
-resolved with `GET /repos/{r}/commits/{ref}` (`404`/`422` -> `not_found`). The resolved SHAs are the executor's.
+resolved with `GET /repos/{r}/commits/{ref}` (`404`/`422` -> `not_found`); a base of another object format than the
+head (40 against 64 hex digits) is an invalid answer (`upstream_error`). The resolved SHAs are the executor's.
 
 Executor: one fetch over Git's smart HTTP protocol, version 2, with the token of the resolved identity
 (`GitHubClient.upload_pack`: to the configured web host only, never redirected): every object reachable from the head
@@ -18,7 +19,8 @@ and the base (`gitwire.fetch_request`). GitHub serves every commit reachable fro
 its pull requests included - so the head of a pull request from a fork, whatever the fork's name (HOT-56), comes from
 the target repository itself. The answer is written to the scratch directory (the raw answer at most `LIMIT`,
 `size_exceeded`), read as untrusted (`gitwire.Answer`: framing, pack header and checksum; an `ERR` of GitHub is
-`not_found`, anything malformed `upstream_error`) and written as a v2 bundle with the refs `refs/heads/head` (and
+`not_found`, anything malformed `upstream_error`) and written as a bundle (v2 for a SHA-1 repository, v3 with
+`@object-format=sha256` for a SHA-256 repository, `gitwire.bundle_header`) with the refs `refs/heads/head` (and
 `refs/heads/base` when the base is another commit) and `HEAD`. A plain tar with that one file is imported into
 `bundles/<owner>/<name>` with `replace=true` (lower case as `github.checkout`; the guest checks it again). Nothing of
 the repository runs on the runner and the runner parses no object: `git clone` in the work VM indexes the pack and
@@ -36,7 +38,7 @@ from typing import Any
 from urllib.parse import quote
 
 from agent_runner import bulkio
-from agent_runner.github import access, archives, checkout, gitwire, ops, snapshot, tarsafe
+from agent_runner.github import access, archives, checkout, gitobj, gitwire, ops, snapshot, tarsafe
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.operations.extensions import (
     CheckFailed,
@@ -86,6 +88,9 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
         base = request.params.get("base")
         if base is not None:
             data["base_sha"] = await _resolve(github, repo, str(base))
+            # one repository has one object format: a base of another format is GitHub's fault (`upstream_error`)
+            if gitobj.object_format(data["base_sha"]) != gitobj.object_format(data["head_sha"]):
+                raise ops.invalid()
     return PrecheckResult(data=data)
 
 
@@ -103,7 +108,7 @@ def build(answer: Path, named: list[tuple[str, str]], target: Path) -> tuple[int
     bundle = target.with_suffix(".bundle")
     with bundle.open("wb") as out:
         out.write(gitwire.bundle_header(named))
-        reader = gitwire.Answer(out.write)
+        reader = gitwire.Answer(out.write, gitobj.object_format(named[0][0]))
         with answer.open("rb") as source:
             while chunk := source.read(checkout.CHUNK):
                 reader.feed(chunk)

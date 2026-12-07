@@ -13,7 +13,9 @@
   goes to **erasing** at once.
 - **erase pass**: asks the box's eraser (`erase.Eraser`) how far it is; a box whose erase is done is **verified**
   (`verify`: new host key, new generation, no account but the controller's, no `/workspace`, the helper answers) and
-  only then becomes `free`; anything else leaves it `failed` with the reason for the operator. A box that waits for a
+  only then becomes `free`; anything else leaves it `failed` with the reason for the operator. The new host key is
+  pinned only once the operator confirmed its fingerprint, read on the box itself (`agent-runner mac ready NAME
+  --host-key SHA256:...`); until then the box waits in `setup` with its screen offered. A box that waits for a
   click in Setup Assistant goes to `setup` and its screen is offered (`Deps.offer_screen`) until `agent-runner mac
   ready`. An answer that the erase's source confirmed the erase (`erase.Status.confirmed`) is recorded with it
   (`runner.mac_erase.confirmed_at`); `ready` verifies a box that a task used only after such a confirmed erase since
@@ -41,7 +43,7 @@ from typing import Any
 
 from agent_runner.errors import RunnerError
 from agent_runner.mac import records
-from agent_runner.mac.box import CONTROL_USER, Control, MacError
+from agent_runner.mac.box import CONTROL_USER, Control, MacError, fingerprint
 from agent_runner.mac.erase import Eraser, Status
 from agent_runner.mac.records import Box, Mac
 from agent_runner.operations.extensions import OperationFailed
@@ -85,6 +87,11 @@ TIMEOUT = (
 )
 PREPARE_FAILED = "The dedicated Mac could not be prepared; it is erased. Request again."
 WAIT_REASONS = ("all_assigned", "erasing", "no_stock")
+SET_UP = (
+    "set the box up, read its host key's fingerprint on the box (ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub),"
+    " then run agent-runner mac ready {name} --host-key SHA256:..."
+)
+"""What a box in `setup` waits for: the operator's set-up (if any) and confirmation of its host key (ADR-325 §7)."""
 UNASSIGNED = ("free", "setup", "failed")
 """The states of a box no task holds and no erase runs on: the operator may erase or restore it."""
 
@@ -340,7 +347,9 @@ class Macs:
         """Mark the box `erasing` only while it is still in one of the `expect` states, then start its eraser. The
         state the caller read may be stale: an operator command runs beside the daemon, whose `records.allocate`
         can book a free box meanwhile. A box that left `expect` raises `mac_box_busy` before any erase is recorded
-        or started, so a held box is never wiped (ADR-325 section 6)."""
+        or started, so a held box is never wiped (ADR-325 section 6). An erase still open for the box (a box in
+        `setup` waits for its host key's confirmation or a click) continues under the new method, its commands of the
+        old one dropped, as the restore of an `erasing` box does."""
         way = method or box.erase_method
         now = self.deps.now()
         marked = await records.set_box(
@@ -351,6 +360,7 @@ class Macs:
             assert current is not None  # a box is never deleted, only retired
             raise RunnerError("mac_box_busy", current.state)
         await records.erase_started(self.deps.db, box.id, mac_id, way, now)
+        await records.set_erase_method(self.deps.db, box.id, way)
         status = await self._begin(box, way)
         if status.state == "failed":
             if not await self._fall_back(box, way, status.detail or "erase could not start"):
@@ -383,9 +393,9 @@ class Macs:
         await records.erase_ended(self.deps.db, box.id, "failed", now)
         self.deps.log(f"runner.mac erase_failed box={box.name}")
 
-    async def erase_pass(self) -> list[str]:
-        """Advance every erase (module docstring); returns the names of the boxes that became free."""
-        freed: list[str] = []
+    async def erase_pass(self) -> None:
+        """Advance every erase (module docstring). A done erase is verified without a confirmed host key, so it never
+        frees a box: a new key waits in `setup` for the operator's `agent-runner mac ready`, an unchanged one fails."""
         for box in await records.boxes(self.deps.db, "erasing"):
             way = await self._method(box)
             try:
@@ -399,13 +409,12 @@ class Macs:
                 if not await self._fall_back(box, way, status.detail or "erase failed"):
                     await self._fail(box, status.detail or "erase failed")
             elif status.state == "setup":
-                problem = status.detail or "set the box up, then run agent-runner mac ready " + box.name
+                problem = status.detail or SET_UP.format(name=box.name)
                 await records.set_box(self.deps.db, box.id, state="setup", state_since=self.deps.now(), problem=problem)
                 self.deps.log(f"runner.mac setup_needed box={box.name}")
                 await self._offer_screen(box, problem)
-            elif status.state == "done" and await self.verify(box):
-                freed.append(box.name)
-        return freed
+            elif status.state == "done":
+                await self.verify(box)
 
     async def _offer_screen(self, box: Box, problem: str) -> None:
         """A click is needed in Setup Assistant: offer the box's screen to the person responsible for the stock
@@ -437,10 +446,23 @@ class Macs:
         self.deps.log(f"runner.mac restore_requested box={name}")
         return found
 
-    async def verify(self, box: Box) -> bool:
-        """Free the box only when its new installation is proven (ADR-325 section 7); else it is `failed`."""
+    async def verify(self, box: Box, confirmed: str | None = None) -> bool:
+        """Free the box only when its new installation is proven (ADR-325 section 7); else it is `failed`, or `setup`
+        while a new host key waits for its confirmation. The host key is pinned only when it is the box's stored key
+        or matches `confirmed`, the fingerprint the operator read on the box itself (`agent-runner mac ready`)."""
         try:
             host_key = await self.deps.control.host_key(box)
+        except (RunnerError, OSError) as error:
+            await self._fail(box, f"not reachable after the erase ({_code(error)})")
+            return False
+        if confirmed is not None:
+            if fingerprint(host_key) != confirmed:
+                await self._fail(box, "host key does not match the confirmed fingerprint")
+                return False
+        elif host_key != box.host_key:
+            await self._await_confirmation(box)
+            return False
+        try:
             probe = await self.deps.control.probe(box, host_key)
         except (RunnerError, OSError) as error:
             await self._fail(box, f"not reachable after the erase ({_code(error)})")
@@ -474,6 +496,15 @@ class Macs:
         self.deps.log(f"runner.mac erased box={box.name} seconds={'-' if seconds is None else seconds}")
         return True
 
+    async def _await_confirmation(self, box: Box) -> None:
+        """A host key the runner has not pinned before: the box waits in `setup` until the operator confirms the
+        key's fingerprint read on the box itself; its screen is offered for that (ADR-325 section 7). The erase stays
+        open until `verify` records its outcome."""
+        problem = SET_UP.format(name=box.name)
+        await records.set_box(self.deps.db, box.id, state="setup", state_since=self.deps.now(), problem=problem)
+        self.deps.log(f"runner.mac host_key_unconfirmed box={box.name}")
+        await self._offer_screen(box, problem)
+
     async def _ask_mdm(self, box: Box) -> Status | None:
         """An MDM erase that waited for a click in Setup Assistant: the MDM confirms the erase only once it sees the
         box enroll again, which the click allows. Ask it again and record its confirmation; None when the box has no
@@ -487,13 +518,14 @@ class Macs:
             await records.erase_confirmed(self.deps.db, box.id, self.deps.now())
         return status
 
-    async def ready(self, name: str) -> Box:
-        """The operator finished the set-up of a box (a new box, a restore, a failed one checked): verify it. A box
-        that a task used is verified only after an erase its source confirmed since that use (ADR-325 section 7); the
-        box's own answers never stand in for it, so without one it keeps its state with the reason. A box in `setup`
-        on an MDM erase: what the MDM answers now decides - not confirmed yet (its answer becomes the problem),
-        confirmed with the set-up still pending (back to `erasing`: the erase pass finishes and verifies it), or
-        confirmed and done."""
+    async def ready(self, name: str, confirmed: str) -> Box:
+        """The operator finished the set-up of a box (a new box, a restore, a failed one checked) and read the
+        fingerprint of its host key on the box itself (`confirmed`): verify it. A box that a task used is verified
+        only after an erase its source confirmed since that use (ADR-325 section 7); the box's own answers never stand
+        in for it, so without one it keeps its state with the reason. A box in `setup` on an MDM erase: what the MDM
+        answers now decides - not confirmed yet (its answer becomes the problem), confirmed with the set-up still
+        pending (back to `erasing`: the erase pass finishes it, and the new host key waits in `setup` again for the
+        operator's confirmation), or confirmed and done."""
         box = await records.box_named(self.deps.db, name)
         if box is None:
             raise RunnerError("mac_box_unknown", name)
@@ -510,7 +542,7 @@ class Macs:
             )
             self.deps.log(f"runner.mac erase_continued box={name}")
         elif await records.erased_since_use(self.deps.db, box.id):
-            await self.verify(box)
+            await self.verify(box, confirmed)
         else:
             problem = f"no erase confirmed by its source since the last task: run agent-runner mac erase {name}"
             await records.set_box(self.deps.db, box.id, expect=(box.state,), problem=problem)
@@ -880,7 +912,8 @@ class Macs:
             files, size = len(plan.changed), 0
             if plan.changed or plan.deleted:
                 packed = Path(scratch) / "push.tar"
-                files, size = sync.write_push_tar(exported, plan, packed, "" if root == "." else root)
+                # names relative to ROOT: the helper applies below /workspace/ROOT (HOT-60, no doubled `path`)
+                files, size = sync.write_push_tar(exported, plan, packed, "")
                 applied = await self.deps.shell_for(box)(
                     ["sudo", "-n", jobs.HELPER, "apply", root], stdin=packed, timeout=SYNC_TIMEOUT, limit=4096
                 )

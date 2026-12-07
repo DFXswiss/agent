@@ -668,6 +668,7 @@ def test_checks_and_result_use_the_verified_base_sha(
     lines = tick(store, worker_cfg, runner=fake, lane_runner=fake.lane)
     assert any("pushed" in line for line in lines)
     assert fake.check_calls[0]["env"]["AGENT_CONFLICTS_BASE"] == "b" * 40
+    assert fake.check_calls[0]["inherit_environment"] is False
     assert "- Base: `develop " + "b" * 40 + "`" in fake.pr_comments[0]["body"]
     state_path = (
         tmp_path / "work" / ".conflicts-control" / "worker-session" / "example__project" / "pr-42-c7" / "state.json"
@@ -1254,15 +1255,16 @@ def test_push_uses_verified_sha_when_head_moves_after_verification(
     )
 
 
-@pytest.mark.parametrize("sha", ["HEAD", "c" * 39, "g" * 40])
+@pytest.mark.parametrize("sha", ["HEAD", "c" * 39, "g" * 40, "c" * 41, "c" * 63, "c" * 65])
 def test_push_with_lease_rejects_non_40_hex_source(sha: str) -> None:
+    """A source that is no full object ID of a SHA-1 (40) or SHA-256 (64) repository is refused."""
     calls: list[list[str]] = []
 
     def runner(argv: list[str]) -> Completed:
         calls.append(argv)
         return Completed(0, "", "")
 
-    with pytest.raises(CoordinatorError, match="40 hexadecimal"):
+    with pytest.raises(CoordinatorError, match="40 or 64 hexadecimal"):
         push_with_lease(
             runner,
             "/work",

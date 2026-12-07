@@ -11,7 +11,9 @@ lives in `agent_hub.github.routes`. The ticket fields (ADR-107, E-41): `POST /v1
 captures a task without an agent, `PUT /v1/tasks/{task}/fields` changes status, urgency, person and topic
 (`agent_hub.tasks.fields`), and the task list filters by them. `POST /v1/device/pr-outcomes` (`device:session`,
 HOT-53): the device reports what became of the pull requests its sessions opened, and the system books a task whose
-pull requests all ended as completed (`agent_hub.tasks.completion`).
+pull requests all ended as completed (`agent_hub.tasks.completion`). Links between two tasks (ADR-455 section 4):
+`POST`/`GET /v1/tasks/{task}/links` and `DELETE /v1/tasks/{task}/links/{link}` (`agent_hub.tasks.links`); a captured
+task may come from a bulk import (`imported`, ADR-455 section 7).
 """
 
 from __future__ import annotations
@@ -30,18 +32,20 @@ from agent_hub.attention.derive import OVERVIEW, SITUATIONS
 from agent_hub.attention.read import readable_workgroups
 from agent_hub.consumption import read as consumption
 from agent_hub.contexts.routes import MAX_EPOCH, Tag, Uuid7
+from agent_hub.crypto.ids import is_uuid7
 from agent_hub.device.access import device_view
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.events.routes import parse_count, parse_uuid
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
+from agent_hub.notifications.rules import publish_rows
 from agent_hub.orgs import rights
 from agent_hub.scheduler import settings as scheduler_settings
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.sessions.derive import TASK_STATES
 from agent_hub.sessions.effects import Effects
-from agent_hub.tasks import completion, fields, queue, read, service
+from agent_hub.tasks import completion, fields, links, queue, read, service
 from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
@@ -78,6 +82,20 @@ class CreateTaskRequest(BaseModel):
     topic_id: str | None = None
     orchestrator: StrictBool = False
     """The user's hosted orchestrator (ADR-320 section 1)."""
+    start: StrictBool = False
+    """Start the main session without a first prompt (only `task.meta`; KONZEPT E-56, ADR-544)."""
+    imported: StrictBool = False
+    """A captured task from a bulk import (ADR-455 section 7)."""
+
+
+class LinkRequest(BaseModel):
+    """Body of `POST /v1/tasks/{task}/links` (ADR-455 section 4, `agent_hub.tasks.links`)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    link_id: str
+    to_task_id: str
+    kind: str
+    direction: str = links.OUT
 
 
 class FieldsRequest(BaseModel):
@@ -143,11 +161,13 @@ def body_id(text: str, pointer: str) -> UUID:
 
 
 def _run(context: HubContext, write: Any, *args: Any) -> dict[str, Any]:
-    """Run a write of the service, then announce its effects (after the commit)."""
+    """Run a write of the service, then announce its effects and publish its notification rows with their recipients'
+    unread counts (after the commit, on this worker thread: `agent_hub.notifications.rules.publish_rows`)."""
     scheduler_signals.bind(context)
     scheduler_settings.bind(context.config)
     outcome: service.Outcome = write(context, *args)
     outcome.announce()
+    publish_rows(outcome.notices, context.pool)
     return outcome.body
 
 
@@ -179,6 +199,8 @@ async def create_task(context: Context, principal: CurrentPrincipal, body: Creat
         principal=principal,
         ticket=ticket,
         orchestrator=body.orchestrator,
+        start=body.start,
+        imported=body.imported,
     )
     return await asyncio.to_thread(_run, context, write, user, task_id, wg_id, body.events)
 
@@ -206,6 +228,36 @@ async def put_fields(context: Context, principal: CurrentPrincipal, task: str, b
     answer, effects = await asyncio.to_thread(fields.put_fields, context, user, path_id(task), changes)
     effects.flush()
     return answer
+
+
+@router.post("/v1/tasks/{task}/links", auth="browser", right=("task:read", "task:write"))
+async def post_link(context: Context, principal: CurrentPrincipal, task: str, body: LinkRequest) -> dict[str, Any]:
+    user = cast(UUID, principal.principal_id)
+    task_id = path_id(task)
+    link_id, to_task_id = body_id(body.link_id, "/link_id"), body_id(body.to_task_id, "/to_task_id")
+    if not is_uuid7(str(link_id)):  # the client draws a UUIDv7 (contracts/common.json#/$defs/uuid)
+        raise HubError("request_invalid", detail={"pointers": ["/link_id"]})
+    kind = fields.check_code(body.kind, links.KINDS, "/kind")
+    direction = fields.check_code(body.direction, (links.OUT, links.IN), "/direction")
+    write = functools.partial(links.create, link_id=link_id, to_task_id=to_task_id, kind=kind, direction=direction)
+    return await asyncio.to_thread(write, context, user, task_id)
+
+
+def _links(context: HubContext, user: UUID, task: UUID) -> dict[str, Any]:
+    with context.pool.connection() as connection:
+        return links.list_links(connection, user, task)
+
+
+@router.get("/v1/tasks/{task}/links", auth="browser", right="task:read", read_resource="task.links")
+async def get_links(context: Context, principal: CurrentPrincipal, task: str) -> dict[str, Any]:
+    user = cast(UUID, principal.principal_id)
+    return await asyncio.to_thread(_links, context, user, path_id(task))
+
+
+@router.delete("/v1/tasks/{task}/links/{link}", auth="browser", right=("task:read", "task:write"))
+async def delete_link(context: Context, principal: CurrentPrincipal, task: str, link: str) -> dict[str, Any]:
+    user = cast(UUID, principal.principal_id)
+    return await asyncio.to_thread(links.delete, context, user, path_id(task), path_id(link))
 
 
 def _list(context: HubContext, user: UUID, wg: UUID, **options: Any) -> dict[str, Any]:

@@ -211,9 +211,11 @@ describe('paged lists', () => {
     const list: PagedList = { org: t.org, scope: t.wg, query: { task: 't1' } };
     setPage(t.store, pagesKey(list), { status: 'ready', before: 50, list: { scope: t.wg, query: list.query } });
     let raise = false;
-    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => {
+    // each page leads further back than the `before` it was asked for (a page that does not is `unavailable`)
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, (_body, target) => {
       if (raise) setPage(t.store, pagesKey(list), { before: 60 });
-      return { events: [stored(40)], next_before: 40, head: 70 };
+      const below = Math.min(Number(/before=(\d+)/.exec(target)![1]) - 10, 40);
+      return { events: [stored(below)], next_before: below, head: 70 };
     });
     await loadEarlier(t.context, list);
     expect(selectPages(list)(t.store.getState())).toMatchObject({ before: 40, earlier: false });

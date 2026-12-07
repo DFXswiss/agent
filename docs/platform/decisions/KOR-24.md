@@ -156,8 +156,8 @@ hub test suite and while fixing the findings of the second security review.
 15. **Revocation closes open streams** (review M5): a stream remembers the key that opened it; after a revocation (one,
     all, or the agent's own session end) and after a browser session end, the internal frame `close_keys`
     (`stream.publish.CLOSE_KEYS`, never sent to a browser) reaches every hub process over the bus and ends the user's
-    streams of those keys. A removed passkey ends its browser sessions at the resolver; their open streams end at the
-    next reconnect (not closed actively).
+    streams of those keys. A removed passkey ends its browser sessions, and `close_keys` with their keys ends their
+    open streams the same way (`agent_hub.auth.passkeys_manage.remove`).
 16. **Exports never carry a usable agent** (review L3): an exported agent row is `revoked`, without `bundle_ct`, with
     `revoked_at` = its revocation time or the export time. A restored hub has no working agent; the user pairs again.
 

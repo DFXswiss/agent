@@ -1,4 +1,14 @@
-// Navigation entry of the "Pull requests" view (KOR-48): after Tasks; on a phone under "More".
+// Navigation entry of the "Pull requests" view (KOR-48): a page of the category "Tasks" (ADR-642), after the task
+// overview; the view of a workgroup (`/o/:org/w/:wg/pulls`) is the same page.
 import type { NavEntry } from '../../nav';
 
-export const nav: NavEntry[] = [{ id: 'pulls', order: 20, to: '/o/:org/pulls', labelKey: 'pullnav.nav' }];
+export const nav: NavEntry[] = [
+  {
+    id: 'pulls',
+    order: 20,
+    to: '/o/:org/pulls',
+    labelKey: 'pullnav.nav',
+    category: 'work',
+    also: ['/o/:org/w/:wg/pulls'],
+  },
+];

@@ -1,6 +1,7 @@
 # ADR-074: An own Mac becomes an execution device without a terminal
 
 Status: Accepted (2026-11-24)
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the signed manifest of the own-device package no longer carries Claude Code for the host, with the decision of D-538-1 (§6, §9; an own device is a device of an organization and the recorded exception until then).
 
 - [KONZEPT](../KONZEPT.md): [§1](../KONZEPT.md#k-1), [§3](../KONZEPT.md#k-3), [Idee 35](../KONZEPT.md#k-idee-35)
 - Deviates from DESIGN.md: no
@@ -174,6 +175,14 @@ for it, also on a Mac that is a device already. Over ssh without `sudo` rights `
 downloaded (`install_failed`, `admin_dialog_over_ssh`): macOS shows no dialog there.
 `~/.lima` and `~/Library/Caches/lima` the installation found missing are recorded and removed again (`~/.lima` only
 when nothing but Lima's `_config` is in it); what stays is a leftover.
+
+**Amendment (HOT-60).** Step 3 also ensures the work image of the installed `images/` (`install.root.ensure_work_image`,
+recorded as `work_image` in the run's result): `off` on a device without work VMs, `ready` when the newest `ready`
+work image carries the source tag of the installed sources (`workvm image list`), `source_missing` when that tag cannot
+be read, `unknown` when `workvm image list` fails or names no source, the error code (for example
+`runner_command_failed`) when its answer cannot be read; otherwise `agent-runner workvm image build` as the owner
+(`built` or `build_failed`, tried again in the next run). Before, only the golden was built here and the work VMs kept the
+image of the day the device was set up.
 
 ### 7. The download area of the hub
 `GET /downloads/runner/{latest.json | latest.json.sig | DFX-Agent-Runner-<version>.pkg}` serves files of an

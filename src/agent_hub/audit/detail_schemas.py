@@ -216,6 +216,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "not_watched",
                         "orchestrator_unavailable",
                         "subscription_duplicate_account",
+                        "conflict",
                     ],
                 }
             ],
@@ -365,6 +366,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "wg_id": [
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
             ],
+            "app_id": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
+            "app_slug": [{"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,33}$"}],
         },
         "required": ["kind", "version"],
     },
@@ -411,6 +414,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "vnc.open",
                         "mac.restore",
                         "process.profile",
+                        "terminal.attach",
                     ],
                 }
             ],
@@ -432,6 +436,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "vnc.open",
                         "mac.restore",
                         "process.profile",
+                        "terminal.attach",
                     ],
                 }
             ],
@@ -453,6 +458,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "vnc.open",
                         "mac.restore",
                         "process.profile",
+                        "terminal.attach",
                     ],
                 }
             ],
@@ -474,6 +480,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "vnc.open",
                         "mac.restore",
                         "process.profile",
+                        "terminal.attach",
                     ],
                 }
             ],
@@ -495,6 +502,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "vnc.open",
                         "mac.restore",
                         "process.profile",
+                        "terminal.attach",
                     ],
                 }
             ],
@@ -534,6 +542,9 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device.profile",
                         "member.name",
                         "topic.profile",
+                        "topic.fields",
+                        "label.profile",
+                        "view.profile",
                         "whiteboard.entry",
                         "whiteboard.edit",
                         "whiteboard.delete",
@@ -542,6 +553,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "rules.workgroup",
                         "support.info",
                         "task.meta",
+                        "task.fields",
                         "task.agent_name",
                         "prompt",
                         "session.input",
@@ -560,6 +572,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "browser.action",
                         "browser.state",
                         "mac.state",
+                        "ci.check",
                     ],
                 }
             ],
@@ -1464,6 +1477,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "not_watched",
                         "orchestrator_unavailable",
                         "subscription_duplicate_account",
+                        "conflict",
                     ],
                 }
             ],
@@ -1542,6 +1556,30 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["epoch", "outcome"],
     },
+    "pr.involved": {
+        "properties": {
+            "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "role": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "created",
+                        "adopted",
+                        "pushed",
+                        "rebased",
+                        "resolved_conflicts",
+                        "commented",
+                        "reviewed",
+                        "updated",
+                        "merged",
+                        "read",
+                        "asked",
+                    ],
+                }
+            ],
+        },
+        "required": ["epoch", "role"],
+    },
     "pr.unlinked": {
         "properties": {"epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}]},
         "required": ["epoch"],
@@ -1560,6 +1598,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.attachment.chunk": {"properties": {}, "required": []},
     "read.device.context.chunk": {"properties": {}, "required": []},
     "read.device.context": {"properties": {}, "required": []},
+    "read.device.pr_link": {"properties": {}, "required": []},
     "read.device.credential": {"properties": {}, "required": []},
     "read.device.github_identities": {"properties": {}, "required": []},
     "read.device.github_identity": {"properties": {}, "required": []},
@@ -1854,6 +1893,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.market_prices": {"properties": {}, "required": []},
     "read.task.contexts": {"properties": {}, "required": []},
     "read.task": {"properties": {}, "required": []},
+    "read.task.links": {"properties": {}, "required": []},
     "read.task.log.chunk": {"properties": {}, "required": []},
     "read.task.log": {"properties": {}, "required": []},
     "read.task.operations": {"properties": {}, "required": []},
@@ -1869,6 +1909,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.workgroup": {"properties": {}, "required": []},
     "read.workgroup.placement": {"properties": {}, "required": []},
     "read.workgroup.pr_link": {"properties": {}, "required": []},
+    "read.workgroup.pr_involvement": {"properties": {}, "required": []},
     "read.workgroup.pr_links": {"properties": {}, "required": []},
     "read.workgroup.tasks": {"properties": {}, "required": []},
     "read.wraps": {"properties": {}, "required": []},
@@ -2098,6 +2139,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["since"],
     },
+    "session.pr_resealed": {
+        "properties": {"epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}]},
+        "required": ["epoch"],
+    },
     "session.pr_linked": {
         "properties": {"epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}]},
         "required": ["epoch"],
@@ -2313,6 +2358,9 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device.profile",
                         "member.name",
                         "topic.profile",
+                        "topic.fields",
+                        "label.profile",
+                        "view.profile",
                         "whiteboard.entry",
                         "whiteboard.edit",
                         "whiteboard.delete",
@@ -2321,6 +2369,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "rules.workgroup",
                         "support.info",
                         "task.meta",
+                        "task.fields",
                         "task.agent_name",
                         "prompt",
                         "session.input",
@@ -2339,6 +2388,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "browser.action",
                         "browser.state",
                         "mac.state",
+                        "ci.check",
                     ],
                 }
             ],
@@ -2383,6 +2433,16 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "origin": [{"type": "string", "enum": ["browser", "device"]}],
             "analysis": [{"type": "string", "enum": ["org", "wg"]}],
             "captured": [{"type": "boolean", "enum": [True]}],
+            "imported": [{"type": "boolean", "enum": [True]}],
+            "urgency": [{"type": "string", "enum": ["low", "normal", "high", "urgent"]}],
+            "assignee_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+            "topic_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
             "orchestrator": [{"type": "boolean", "enum": [True]}],
         },
         "required": ["origin"],
@@ -2410,6 +2470,19 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ]
         },
         "required": ["identity_id"],
+    },
+    "task.link": {
+        "properties": {
+            "link_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "kind": [{"type": "string", "enum": ["relates", "blocks", "duplicates"]}],
+            "other_task_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "direction": [{"type": "string", "enum": ["out", "in"]}],
+        },
+        "required": ["link_id", "kind", "other_task_id", "direction"],
     },
     "task.mode_driver": {
         "properties": {
@@ -2461,6 +2534,41 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "vm_id": [{"type": "string", "pattern": "^vm-[0-9a-f]{8}$"}, {"type": "null"}],
         },
         "required": ["device_id", "vm_id"],
+    },
+    "task.unlink": {
+        "properties": {
+            "link_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "kind": [{"type": "string", "enum": ["relates", "blocks", "duplicates"]}],
+            "other_task_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "direction": [{"type": "string", "enum": ["out", "in"]}],
+        },
+        "required": ["link_id", "kind", "other_task_id", "direction"],
+    },
+    "terminal.close": {
+        "properties": {
+            "reason": [
+                {
+                    "type": "string",
+                    "enum": ["client_left", "device_left", "record_invalid", "record_too_large", "expired"],
+                }
+            ],
+            "seconds": [{"type": "integer", "minimum": 0}],
+            "bytes": [{"type": "integer", "minimum": 0}],
+        },
+        "required": ["reason", "seconds", "bytes"],
+    },
+    "terminal.connect": {
+        "properties": {
+            "session_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "access": [{"type": "string", "enum": ["read", "write"]}],
+        },
+        "required": ["session_id", "access"],
     },
     "vm.switch_requested": {
         "properties": {

@@ -13,9 +13,7 @@
           "$ref": "../common.json#/$defs/mode_name"
         },
         "version": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 1000000
+          "$ref": "#/$defs/version"
         },
         "title": {
           "$ref": "#/$defs/texts"
@@ -24,24 +22,13 @@
           "$ref": "#/$defs/texts"
         },
         "brief": {
-          "type": "string",
-          "description": "the heading of the section of images/harness/RULES.md that tells a session what the mode expects",
-          "pattern": "^Working mode: [a-z][a-z0-9_]{0,31}$"
+          "$ref": "#/$defs/brief"
         },
         "operations": {
-          "type": "array",
-          "items": {
-            "$ref": "../common.json#/$defs/operation_type"
-          },
-          "maxItems": 64
+          "$ref": "#/$defs/operations"
         },
         "drivers": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "pattern": "^[a-z][a-z0-9_]{0,31}$"
-          },
-          "maxItems": 16
+          "$ref": "#/$defs/drivers"
         },
         "settings": {
           "$ref": "#/$defs/settings"
@@ -50,13 +37,7 @@
           "$ref": "#/$defs/needs"
         },
         "accesses": {
-          "type": "array",
-          "description": "the accesses of ADR-098 section 7 the mode can use (D1-D9); each optional",
-          "items": {
-            "type": "string",
-            "pattern": "^D[1-9]$"
-          },
-          "maxItems": 9
+          "$ref": "#/$defs/accesses"
         },
         "passes_on": {
           "type": "boolean"
@@ -78,6 +59,71 @@
         "accesses",
         "passes_on",
         "test"
+      ],
+      "additionalProperties": false
+    },
+    "listed": {
+      "type": "object",
+      "description": "An entry as GET /v1/modes lists it: every field of $defs/mode, and needs_all, which the hub computes (E-58): every mode the entry needs, directly or through another mode, each once, in dependency order (depth first, the direct needs in their order, each mode after the modes it needs: switching them on in this order and then the entry meets every need). The web and the agent tool show it and compute none of it. The data files of the catalogue never carry needs_all.",
+      "properties": {
+        "name": {
+          "$ref": "../common.json#/$defs/mode_name"
+        },
+        "version": {
+          "$ref": "#/$defs/version"
+        },
+        "title": {
+          "$ref": "#/$defs/texts"
+        },
+        "summary": {
+          "$ref": "#/$defs/texts"
+        },
+        "brief": {
+          "$ref": "#/$defs/brief"
+        },
+        "operations": {
+          "$ref": "#/$defs/operations"
+        },
+        "drivers": {
+          "$ref": "#/$defs/drivers"
+        },
+        "settings": {
+          "$ref": "#/$defs/settings"
+        },
+        "needs": {
+          "$ref": "#/$defs/needs"
+        },
+        "accesses": {
+          "$ref": "#/$defs/accesses"
+        },
+        "passes_on": {
+          "type": "boolean"
+        },
+        "test": {
+          "type": "boolean"
+        },
+        "needs_all": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/mode_name"
+          },
+          "maxItems": 64
+        }
+      },
+      "required": [
+        "name",
+        "version",
+        "title",
+        "summary",
+        "brief",
+        "operations",
+        "drivers",
+        "settings",
+        "needs",
+        "accesses",
+        "passes_on",
+        "test",
+        "needs_all"
       ],
       "additionalProperties": false
     },
@@ -147,6 +193,40 @@
         "additionalProperties"
       ],
       "additionalProperties": false
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1000000
+    },
+    "brief": {
+      "type": "string",
+      "description": "the heading of the section of images/harness/RULES.md that tells a session what the mode expects",
+      "pattern": "^Working mode: [a-z][a-z0-9_]{0,31}$"
+    },
+    "operations": {
+      "type": "array",
+      "items": {
+        "$ref": "../common.json#/$defs/operation_type"
+      },
+      "maxItems": 64
+    },
+    "drivers": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_]{0,31}$"
+      },
+      "maxItems": 16
+    },
+    "accesses": {
+      "type": "array",
+      "description": "the accesses of ADR-098 section 7 the mode can use (D1-D9); each optional",
+      "items": {
+        "type": "string",
+        "pattern": "^D[1-9]$"
+      },
+      "maxItems": 9
     }
   }
 }

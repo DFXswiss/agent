@@ -18,7 +18,9 @@ Small decisions of the package (05-runner.md §2.2 step 6, §2.4, §6.1 step 5, 
    and are stored. "E6" for a reader is "holds the scope key of the epoch" (04 §6.4): the text is opened with the
    stored key of the header's epoch; failing that is `prompt_unreadable`.
 4. A prompt must address its task (`session` and `ref` empty); the consumer refuses others (`prompt_misrouted`). The
-   inbox already refuses most of them (kind rule); the consumer check stays as a second line.
+   inbox already refuses most of them (kind rule); the consumer check stays as a second line. The consumer keeps a
+   prompt only while its author still has the right in the verified head (`check_right_at_head`, E5 at receipt like
+   the hub; `author_not_writer` otherwise); the read projection keeps the prompt as history.
 5. Routing check: local main session (depth 0), same task as the event and as the routing, same workgroup (= scope)
    and org, the routing's `scope_seq` equals the event's. A routing to a session that is not local yet is no
    refusal (the start asks for its first prompt); a routing of an event that is not stored triggers one inbox pull;
@@ -27,7 +29,10 @@ Small decisions of the package (05-runner.md §2.2 step 6, §2.4, §6.1 step 5, 
 6. "Stale" (`veraltet`): a head prompt first waits up to 60 s (`HOLD_S`) for an earlier stored prompt of its task that
    has no delivery row yet (its hint was lost; the next reconcile routes it). A prompt routed after a later prompt of the same task was handed to a guest or accepted is
    refused (`prompt_stale`) instead of breaking the event order; a prompt with a final row (accepted, refused,
-   failed) is never delivered again, whoever routes it.
+   failed) is never delivered again, whoever routes it. Addendum 2026-12-04: a routing that cannot take effect yet is
+   logged once per prompt, session and daemon (`route_elsewhere`: the row stays with another session; `route_waiting`:
+   the event is not pulled yet), and every write of the delivery names the session it acts for, so a row the hub
+   routed to another session meanwhile is not changed by the old one.
 
 ## Delivery
 7. States: `pending` → `registered` (write-ahead, before the guest call) → `typed` (guest answered `registered`, or
