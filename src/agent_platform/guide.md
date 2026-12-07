@@ -782,7 +782,8 @@ and only for a turn your user instructed; `credentials list` shows the API URL a
 **Query the DFX production database** (sessions): the operation `dfx.debug` (or the tool `dfx_debug` with the same
 arguments), never a sign-in of your own and never a work VM. The parameters are the DTO of the dfx-debug CLI: `table`,
 `select`, `where`, `groupBy`, `orderBy`, `limit` (required, 1-10000), `offset`; the endpoint's allowlist decides tables
-and columns (personal data are masked or left out). The device signs in, keeps the token only for the query and answers
+and columns (personal data are masked or left out). The device signs in (target of rule E-59, ADR-538: the central
+executor of the platform, never a runner device), keeps the token only for the query and answers
 `{table, keys, rows, rows_total, truncated}`. It only reads: there is no `poll` or any other write. A column outside
 the allowlist is `params_invalid` with the endpoint's message; reading sensitive data of more persons per day than the
 endpoint allows is `limit_exceeded` until 00:00 UTC; a switched-off endpoint (process `SupportDebug`) is
@@ -867,7 +868,9 @@ pool of DFX); nobody else's session uses it otherwise. The primary one (`own ses
 connect`) serves your user's own sessions. `status` per subscription: `logged_in`, `not_logged_in` (then `next` names the login command),
 `relogin` (the device could not renew the login: log it in again, `next`), `not_readable` (the provider refuses to show
 its quota - an older login with a setup token: log it in again, `next`) or `unverifiable`. A login made since KOR-71
-lists `expires_at` (its access token, renewed by the device well before) and `plan` (`type`, `tier`).
+lists `expires_at` (its access token, renewed by the device well before) and `plan` (`type`, `tier`). Rule E-59
+(ADR-538) moves the login, the renewal and the measuring off the runner devices to the central executor of the
+platform; until then "the device" is a platform device.
 When a subscription shows "Check needed", "Login needed" or "no data", the runbook of DFX
 `docs/platform/runbooks/subscription-relogin.md` of the repository `DFXswiss/agent` describes the login again step by
 step.

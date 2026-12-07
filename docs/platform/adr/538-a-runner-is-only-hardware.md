@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-12-03; rule E-59 of the owner). Supersedes in part ADR-007, ADR-010, ADR-011, ADR-015, ADR-072 §8,
 ADR-051, ADR-052, ADR-053, ADR-065, ADR-079 (c), ADR-074, ADR-075, ADR-078 §7, ADR-081 §7, ADR-090 §2 and §4, ADR-092, ADR-099,
-ADR-100, ADR-106, ADR-110 §1, ADR-325 §6a, ADR-387, ADR-370, ADR-650 §2, ADR-681, ADR-691, ADR-465 (the `login` part of the platform profile), ADR-470 §2 and §3 (who holds the platform key) and ADR-471 (who
+ADR-098 (`subscription_login`), ADR-100, ADR-106, ADR-110 §1, ADR-325 §6a, ADR-344, ADR-387, ADR-370, ADR-418, ADR-478, ADR-650 §2, ADR-681, ADR-691, ADR-465 (the `login` part of the platform profile), ADR-470 §2 and §3 (who holds the platform key) and ADR-471 (who
 receives the organization keys); section 10 lists each part.
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
@@ -101,7 +101,8 @@ sentence names devices of an organization itself, that sentence holds.
 | Platform key, `CK` of every person, sealing `CK` for the platform key | Only central executors receive wraps of the central platform key (section 5, P5); new secrets are sealed for it; the platform key of ADR-470 leaves the runner devices with the strip (P6). |
 | Model credential in plaintext to the gateway in the VM | The central model relay (section 3). |
 | The CI controller's GitHub App "agent CI" (private key in `<base>/app.pem` of `agent-ci`, installation tokens, the GitHub calls of spec 16 §18) | The central executor holds the App key and makes the GitHub calls; the pool device's controller receives the open jobs, their definitions and the head archives as data and reports the results back to it, which sets the statuses and opens the release pull requests (P4). |
-| The operator's MDM connector of the dedicated Macs (`MAC_MDM_COMMAND`, [ADR-325](325-dedicated-mac.md) §6a), which calls the MDM's API with the operator's credential | The central executor calls the MDM (device list, erase, lock); the Mac controller asks it for an erase of its box by serial and keeps the DFU restore, which needs no credential (P4). |
+| The operator's MDM connector of the dedicated Macs (`MAC_MDM_COMMAND`, [ADR-325](325-dedicated-mac.md) §6a), which calls the MDM's API with the operator's credential | The central executor makes every MDM call of the connector - `devices`, `device`, `clear-activation-lock`, `erase`, `install` (the bootstrap package `agent-mac-bootstrap`) and `command` (the state of a command) - and runs the MDM follow-up of `MdmEraser`, also after a DFU restore (re-enrollment, package, Setup Assistant pane; [17-dedicated-mac.md](../spec/17-dedicated-mac.md)); the Mac controller asks it for the erase and the follow-up of its box by serial, reads the state from it and keeps the DFU restore, which needs no credential (P4). |
+| The owner's personal harness rules: every session start opens the `personal_rules` record under the owner's `CK` on the runner (`rules/session_request.py` through the credential cache; [ADR-344](344-personal-harness-rules.md), level 4 of [ADR-478](478-harness-rules-on-four-levels.md)), and `rules.set` of the level `personal` writes it there | The central executor opens the record and hands the rules to the session sealed to the guest's boot key of section 3 (the runner carries them and cannot read them), and runs `rules.set` of the level `personal` as the device author that holds `CK` (P4, before the strip removes `CK` and the credential cache). The organization and workgroup levels (under `OK` and `WK`) stay with the runner's scope keys until P7 and then follow section 4a. |
 | `github.*`, `mail.find`, `dfx.debug`, `github.connect`, `github.pull_status`, the revocation at GitHub, the branch keeper's reads, the pull requests' outcome reads (HOT-53) | Executed by the central executor (section 4); for the outcome reads the runner hands the sealed pull-request link of the task to the central executor, which reads the state and reports `POST /v1/device/pr-outcomes` itself (P4). |
 | The full login's browser in a login VM on the runner device (`LOGIN_SANDBOX=vm`, ADR-100 §3) | The login VMs move with the login: the central executor keeps `LOGIN_SANDBOX=vm` and starts each login's VM on its own host - one VM per login, holding no key of the central executor, isolated from its home, store and keys as today from the runner's - so the browser a person drives through the screen of ADR-106 never runs as a process on the host that holds the keys; `vnc.open {kind: "login"}` is routed to the central executor, which serves the VM's `x11vnc` through the tunnel as the runner does today. The scope `login` of the work VMs is removed from runner devices with P6. |
 
@@ -288,7 +289,9 @@ sentence names devices of an organization itself, that sentence holds.
     GitHub App private key of ADR-681 (a new key, the old one deleted at GitHub), a person's GitHub token and
     subscription tokens (connect or log in again), the password of every mailbox record - a subscription's own mailbox
     (ADR-100) and a mailbox released for `mail.find` and `mailbox.check` (ADR-099) - (change it at the mail provider
-    and update the record) and the `dfx.debug` sign-in (a new sign-in).
+    and update the record), a person's Anthropic API key `anthropic_api_key` (a new key at the provider, the old one
+    revoked there), a person's KAS login `kas` of [ADR-418](418-subscription-mailboxes-from-kas.md) (a new KAS password
+    at the mail provider and the record updated) and the `dfx.debug` sign-in (a new sign-in).
   - Residual: until a person's or an organization's rotation is done, a runner device that copied that `CK` or that
     `cred` key before the strip can open the records sealed under it with its copy (section 8); no new secret is sealed
     for a key it holds.
@@ -349,9 +352,12 @@ path is removed only after every running session moved over by itself.
    (renewals happen anyway, 05-runner.md §10.2); a session keeps its old provisioning until then, so none loses model
    access. The guest's boot key and the pinned cryptography library of the guest agent (section 3, with the change of
    KM-37 and its import-boundary test) come with this step. The operator's secrets are imported as records; the
-   pool serves from records only.
+   pool serves from records only. The DFX key issuer and its management key move to the central executor (section 2,
+   [model-access.md](../runbooks/model-access.md)); the runner devices stop issuing keys when the desired state says
+   so.
 5. **P4 operations**: `github.*`, `mail.find`, `dfx.debug`, `github.connect`, the MDM calls of the Mac controllers,
-   the GitHub calls of the CI controller and the pull requests' outcome reads run centrally; from this step the workspace transfers of `github.checkout`
+   the GitHub calls of the CI controller, the pull requests' outcome reads, and the personal harness rules of every
+   session start and of `rules.set` (section 2) run centrally; from this step the workspace transfers of `github.checkout`
    and `github.commit` are sealed between the central executor and the guest's boot key (section 4), never carried in
    plaintext.
 6. **P5 central platform key** (section 5): the release that knows the central family is on the central executors and
@@ -385,8 +391,8 @@ path is removed only after every running session moved over by itself.
   can open the records sealed under it until that person's or organization's rotation is done (section 5), and an
   organization or workgroup epoch it copied before P7 keeps opening the content sealed under it before that rotation
   (section 4a). The secrets a runner device used or read before the strip - persons' GitHub tokens and subscription tokens,
-  commit signing keys of persons and companies, organizations' GitHub App keys, mailbox passwords, the `dfx.debug`
-  sign-in - stay valid until they expire or are re-issued; the operator's secrets are re-issued at the strip, the
+  commit signing keys of persons and companies, organizations' GitHub App keys, mailbox passwords, persons' Anthropic
+  API keys, KAS logins, the `dfx.debug` sign-in - stay valid until they expire or are re-issued; the operator's secrets are re-issued at the strip, the
   others are a residual their owners end with the remedy section 5 names. Residual: a host controls its VMs (memory, disk) and can attack the sessions running on it while
   they run, also by giving the central executor a key of its own instead of the guest's boot key; Apple
   virtualization offers no attestation that would close this. What it can take is the session grants and session keys
@@ -417,7 +423,10 @@ path is removed only after every running session moved over by itself.
   central executor that the customer operates on its own hardware, never a runner device, with the same recipient
   rule. Recommendation: (b) for both, because the purpose of an organization device is that the content and the
   credentials stay with the customer; it keeps E-59 (no runner device holds a credential) without handing the
-  customer's keys to DFX.
+  customer's keys to DFX. Residual of (b) for model traffic: the provider credential is in plaintext inside the VM's
+  gateway, and the organization's runner host controls that VM's memory (section 8), so whoever controls that host
+  can take the credential - unlike section 3 for platform devices, where no provider credential reaches a VM. The
+  customer accepts this for its own hardware with (b).
 - **D-538-2** Where the central executor runs. Its host must run the login VMs of section 2: hardware
   virtualization for Lima, the work image with its updates, and room for the parallel logins of ADR-100. Options:
   (a) a process under its own account on the hub host - meets it only if the hub host can run Lima VMs; (b) a service
@@ -487,6 +496,14 @@ path is removed only after every running session moved over by itself.
   [ADR-092](092-full-subscription-login-and-renewal-on-the-device.md),
   [ADR-100](100-parallel-subscription-logins.md): login, renewal and measurement by "the platform device" mean the
   central executor.
+- [ADR-344](344-personal-harness-rules.md), [ADR-478](478-harness-rules-on-four-levels.md) (level 4 and the device
+  author of `rules.set`): the central executor opens the personal rules and hands them sealed to the guest, and writes
+  them for `rules.set`; a runner device of the platform no longer opens them (section 2, P4).
+- [ADR-418](418-subscription-mailboxes-from-kas.md): runner devices of the platform no longer cache the `kas` record
+  (the credential cache goes with P6, section 6), and the check of the mailbox it sets runs in the central executor
+  (`mailbox.check`, section 2).
+- [ADR-098](098-working-modes.md) (the mode `subscription_login`): login and renewal of subscriptions run in the
+  central executor, not on the platform device that runs the session (section 2).
 - [ADR-465](465-operator-profiles.md): the platform profile no longer installs the `login` extra and Chromium;
   `GUEST_OPERATOR_ROOT` stays.
 - [ADR-470](470-platform-key.md) §2 and §3: from P5 new secrets are sealed for the central platform key (section 5),
