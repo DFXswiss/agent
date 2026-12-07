@@ -30,9 +30,8 @@ windows (the 5 hours and the week; a token file its fullest window; with "Fable"
 the week of Fable only the fuller one, `factors`), 0 % while the hub's state counts it as not usable, and the time it
 is usable again (the release) or its tightest counted window resets.
 
-**Totals** (`totals`) per category (`sections`), per category and provider (`groups`) and per provider over every row
-(`providers`, the card of the home page, with the ones only to look at counted apart): the headline is the mean of the
-figures of the subscriptions of the category (unreadable ones, ones without a reading and ones without a figure left
+**Totals** (`totals`) per category (`sections`) and per category and provider (`groups`): the headline is the mean of
+the figures of the subscriptions of the category (unreadable ones, ones without a reading and ones without a figure left
 out, `subscriptions` says why), `usable` of `counted` ("usable now: x of y", never one only to look at or one that does
 not verify), `unreadable`, `view_only`, `unverifiable` and the next release.
 
@@ -1151,7 +1150,6 @@ def variant(
         "subscriptions": [subscription(row, now) for row in shown],
         "orders": orders(shown, now),
         "sections": sections(shown, now),
-        "providers": [{"provider": provider, **made} for provider, _rows, made in groups(shown, now, False)],
         "preview": preview(shown, lines, now),
         "ahead": None if ahead is None else preview(shown, lines, now, ahead),
         "history": course,

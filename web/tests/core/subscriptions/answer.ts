@@ -132,7 +132,6 @@ export const variant = (at: number, subscriptions: readonly Json[], overrides: J
     usable_again: ranked(subscriptions.map((found) => found.key)),
   },
   sections: [],
-  providers: [],
   preview: preview(at),
   ahead: null,
   history: null,

@@ -73,7 +73,6 @@ def empty_variant(query: dict[str, str]) -> Json:
         "subscriptions": [],
         "orders": {"least_free": [], "usable_again": []},
         "sections": [],
-        "providers": [],
         "preview": preview,
         "ahead": None,
         "history": course,

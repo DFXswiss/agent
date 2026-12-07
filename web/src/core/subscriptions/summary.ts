@@ -1,6 +1,6 @@
 // The figures of "My subscriptions" as the hub computes them (ADR-091 sections 3, 3b-3d as of 2026-12-04; 03-api.md
 // section 4.8, `GET /v1/me/subscriptions/summary`; 2026-12-04: "Ich erwarte nicht von dir, dass du das berechnest. Ich
-// erwarte von dir, dass du das nachguckst."). The page, its card and its (i) show these figures as they are; the browser
+// erwarte von dir, dass du das nachguckst."). The page and its (i) show these figures as they are; the browser
 // computes none of its own:
 //
 // - the query (`summaryTarget`) brings what only the owner knows of the own records, as the browser found it when it
@@ -10,8 +10,8 @@
 //   learning the name – and, for the course, the window of the chart's range (`historyWindow`);
 // - the answer gives the figures twice, with the switch "Fable" off (`general`) and on (`fable`): per subscription its
 //   one figure, its counted windows (`factors`) and the ones that are no factor; the totals per category (`sections`)
-//   and provider, per provider over every subscription (`providers`, the card), the orders of "Sorted by" that follow a
-//   figure (`orders`), the preview of the next 7 days with its milestones and the course of the range (`history`);
+//   and provider, the orders of "Sorted by" that follow a figure (`orders`), the preview of the next 7 days with its
+//   milestones and the course of the range (`history`);
 // - the token files of the holder of the platform role `operator` (KOR-50) come with their entry of `GET
 //   /v1/orgs/{org}/quotas` (`operatorSubscription`); a record the hub matched to a file of its name carries the file's
 //   reading in the summary.
@@ -211,7 +211,6 @@ export interface Variant {
   readonly accounts: readonly Account[];
   readonly orders: Orders;
   readonly sections: readonly Section[];
-  readonly providers: readonly Group[];
   readonly preview: Preview;
   /** The chart's preview, as long as the range asked for ("now" in the middle of the axis, `centred`), null without. */
   readonly ahead: Preview | null;
@@ -517,7 +516,6 @@ function variant(value: unknown): Variant {
     accounts: each(value.subscriptions, parseAccount),
     orders: { leastFree: ranks(value.orders.least_free), usableAgain: ranks(value.orders.usable_again) },
     sections: each(value.sections, section),
-    providers: each(value.providers, group),
     preview: preview(value.preview),
     ahead: value.ahead === null ? null : preview(value.ahead),
     history: course(value.history),

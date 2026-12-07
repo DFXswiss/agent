@@ -464,7 +464,7 @@
       "additionalProperties": false
     },
     "variant": {
-      "description": "every figure with the switch \"Fable\" off or on: the subscriptions, the categories (`sections`, `workspace` first) with their providers, the providers over every subscription (`providers`: the card of the home page, the ones only to look at counted apart), the preview of the next 7 days and, when asked for, the course",
+      "description": "every figure with the switch \"Fable\" off or on: the subscriptions, the categories (`sections`, `workspace` first) with their providers, the preview of the next 7 days and, when asked for, the course",
       "type": "object",
       "properties": {
         "subscriptions": {
@@ -535,13 +535,6 @@
             "$ref": "#/$defs/section"
           },
           "maxItems": 2
-        },
-        "providers": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/group"
-          },
-          "maxItems": 8
         },
         "preview": {
           "$ref": "#/$defs/preview"
@@ -629,7 +622,6 @@
         "subscriptions",
         "orders",
         "sections",
-        "providers",
         "preview",
         "ahead",
         "history"

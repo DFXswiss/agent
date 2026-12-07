@@ -300,10 +300,10 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
    - **One computation, on the hub**: `GET /v1/me/subscriptions/summary` (03-api.md §4.8, `agent_hub.subscriptions
      .summary`, a port of the page's rule, same right as the page: the caller's own records, the token files only for
      the holder of the role `operator`) gives per subscription its one figure (§3), its factors and the windows that
-     are no factor, per category, per category and provider and per provider (the card) the totals – the number of
+     are no factor, per category and per category and provider the totals – the number of
      subscriptions, "usable now: x of y", "net x% free" with every subscription's part, the next release –, the preview
      of §3d with the times of 50, 75 and 100 %, and with a span the course of §3c; each with the switch "Fable" off
-     and on. The page and the card render it and compute nothing (the client computation is removed); the tool prints
+     and on. The page renders it and computes nothing (the client computation is removed); the tool prints
      it: `agent-platform subscriptions summary [--fable] [--sort]` with every figure and one line per category as the
      page shows it, `subscriptions list` the same lines, `subscriptions history` the hub's course and preview. The
      guide tells agents to use `subscriptions summary` for every "how much is left" question and never to compute it.

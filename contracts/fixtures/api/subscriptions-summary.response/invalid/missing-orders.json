@@ -114,59 +114,6 @@
         "2026-11-28T12:00:02.223Z"
       ]
     },
-    "providers": [
-      {
-        "counted": 5,
-        "headline": {
-          "accounts": 4,
-          "free_percent": 13.0,
-          "measured_at": "2026-11-21T11:59:00.423Z"
-        },
-        "next_release": "2026-11-21T13:00:00.123Z",
-        "provider": "claude",
-        "subscriptions": [
-          {
-            "free_percent": null,
-            "key": "0193002d-0000-7000-8000-0000000000a6",
-            "left": "no-figure"
-          },
-          {
-            "free_percent": null,
-            "key": "0193002d-0000-7000-8000-0000000000a5",
-            "left": "unverifiable"
-          },
-          {
-            "free_percent": null,
-            "key": "0193002d-0000-7000-8000-0000000000a4",
-            "left": "category"
-          },
-          {
-            "free_percent": 40.0,
-            "key": "0193002d-0000-7000-8000-0000000000a3",
-            "left": null
-          },
-          {
-            "free_percent": 0.0,
-            "key": "0193002d-0000-7000-8000-0000000000a2",
-            "left": null
-          },
-          {
-            "free_percent": 12.0,
-            "key": "0193002d-0000-7000-8000-0000000000a1",
-            "left": null
-          },
-          {
-            "free_percent": 0.0,
-            "key": "operator:seat-b",
-            "left": null
-          }
-        ],
-        "unreadable": 0,
-        "unverifiable": 1,
-        "usable": 2,
-        "view_only": 1
-      }
-    ],
     "sections": [
       {
         "category": "workspace",
@@ -632,59 +579,6 @@
         "2026-11-28T12:00:02.223Z"
       ]
     },
-    "providers": [
-      {
-        "counted": 5,
-        "headline": {
-          "accounts": 4,
-          "free_percent": 20.5,
-          "measured_at": "2026-11-21T11:59:00.423Z"
-        },
-        "next_release": "2026-11-21T13:00:00.123Z",
-        "provider": "claude",
-        "subscriptions": [
-          {
-            "free_percent": null,
-            "key": "0193002d-0000-7000-8000-0000000000a6",
-            "left": "no-figure"
-          },
-          {
-            "free_percent": null,
-            "key": "0193002d-0000-7000-8000-0000000000a5",
-            "left": "unverifiable"
-          },
-          {
-            "free_percent": null,
-            "key": "0193002d-0000-7000-8000-0000000000a4",
-            "left": "category"
-          },
-          {
-            "free_percent": 40.0,
-            "key": "0193002d-0000-7000-8000-0000000000a3",
-            "left": null
-          },
-          {
-            "free_percent": 0.0,
-            "key": "0193002d-0000-7000-8000-0000000000a2",
-            "left": null
-          },
-          {
-            "free_percent": 42.0,
-            "key": "0193002d-0000-7000-8000-0000000000a1",
-            "left": null
-          },
-          {
-            "free_percent": 0.0,
-            "key": "operator:seat-b",
-            "left": null
-          }
-        ],
-        "unreadable": 0,
-        "unverifiable": 1,
-        "usable": 2,
-        "view_only": 1
-      }
-    ],
     "sections": [
       {
         "category": "workspace",

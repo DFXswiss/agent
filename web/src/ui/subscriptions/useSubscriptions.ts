@@ -58,7 +58,7 @@ export interface SummaryState {
 }
 
 /** The hub's figures of `rows` (null: nothing is read before the list is there), with the course of the range `rangeId`
- *  of the chart (null: none, the card). An answer that arrives after the rows, the range or the view changed is
+ *  of the chart (null: none, the home page's "Needs a decision"). An answer that arrives after the rows, the range or the view changed is
  *  dropped. */
 export function useSummary(rows: readonly SubscriptionRow[] | null, rangeId: string | null): SummaryState {
   const { app } = useAppEnv();

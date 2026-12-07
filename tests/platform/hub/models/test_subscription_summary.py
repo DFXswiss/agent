@@ -231,7 +231,7 @@ def test_the_summary_of_the_fixed_readings_is_the_shared_fixture(keys: Keys) -> 
     )
     assert workspace["headline"]["accounts"] == 4
     assert view["headline"]["free_percent"] == 67 * 50 / 100
-    assert general["providers"][0]["view_only"] == 1
+    assert view["view_only"] == 1
     # both used up (0 %): one rank, first
     assert {item["key"] for item in general["orders"]["least_free"] if item["rank"] == 0} == {POOL, "operator:seat-b"}
     assert general["history"]["step"] == 1800

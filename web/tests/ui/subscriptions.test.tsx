@@ -182,20 +182,6 @@ const GENERAL = variant(NOW, GENERAL_SUBS, {
     ]),
   },
   sections: [section('workspace', WORKSPACE_PARTS, WORKSPACE_TOTALS), section('view', VIEW_PARTS, { view_only: 2 })],
-  providers: [
-    {
-      provider: 'claude',
-      ...totals(
-        [
-          ...WORKSPACE_PARTS.slice(0, 2),
-          part(id(3), null, 'category'),
-          ...WORKSPACE_PARTS.slice(2),
-          part(id(6), null, 'category'),
-        ],
-        { ...WORKSPACE_TOTALS, view_only: 2 },
-      ),
-    },
-  ],
 });
 
 /** With "Fable": the own subscription counts the week of Fable, so every figure of it and its total changes. */
@@ -340,7 +326,6 @@ describe('one figure per subscription, as the hub gives it', () => {
         NOW,
         variant(NOW, subs, {
           sections: [section('workspace', parts, counts)],
-          providers: [{ provider: 'claude', ...totals(parts, counts) }],
         }),
       ),
     );
@@ -1090,7 +1075,6 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
         NOW,
         variant(NOW, subs, {
           sections: [section('workspace', parts, counts)],
-          providers: [{ provider: 'claude', ...totals(parts, counts) }],
         }),
       ),
     );

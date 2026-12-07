@@ -215,9 +215,6 @@ describe('the answer', () => {
               next_release: iso(NOW + 3600_000),
             }),
           ],
-          providers: [
-            { provider: 'claude', ...totals([part(id(1), 40)], { headline: headline(40, 1, NOW), counted: 1 }) },
-          ],
           preview: preview(
             NOW,
             [
@@ -309,7 +306,6 @@ describe('the answer', () => {
         groups: [expect.objectContaining({ provider: 'claude', counted: 2 })],
       },
     ]);
-    expect(general.providers.map((group) => [group.provider, group.headline?.freePercent])).toEqual([['claude', 40]]);
     expect(general.preview).toEqual({
       from: NOW,
       to: NOW + 7 * DAY,
@@ -357,7 +353,6 @@ describe('the answer', () => {
     expect(broken((body) => (body.general.subscriptions = {}))).toBe('unavailable');
     expect(broken((body) => (body.general.orders.least_free = 'x'))).toBe('unavailable');
     expect(broken((body) => (body.general.sections = null))).toBe('unavailable');
-    expect(broken((body) => (body.general.providers = null))).toBe('unavailable');
     expect(broken((body) => (body.general.preview = null))).toBe('unavailable');
     expect(broken((body) => (body.general.preview.from = 'x'))).toBe('unavailable');
     expect(broken((body) => (body.general.preview.to = null))).toBe('unavailable');
@@ -518,10 +513,8 @@ describe('the answer', () => {
       { ...sec, groups: ['x', { ...sec.groups[0], provider: 5 }] },
       { ...sec, category: 'view', groups: [{ ...sec.groups[0], counted: 'x' }, sec.groups[0]] },
     ];
-    body.general.providers = ['x', { ...body.general.providers[0], provider: '' }, body.general.providers[0]];
     const found = parseSummary(body).general;
     expect(found.sections.map((found_) => [found_.category, found_.groups.length])).toEqual([['view', 1]]);
-    expect(found.providers).toHaveLength(1);
   });
 });
 
