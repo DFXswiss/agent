@@ -647,6 +647,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     # what the rollup job has seen (HUB-16, migration 0005)
     # `folded_through`: how far the totals of the tasks are folded (ADR-477, migration 0070_task_consumption)
     "metric_rollup_cursor": [("id", SI), ("received_through", TS), ("folded_through", TS)],
+    # since when a step delivers only a prompt received before it (migration 0083_prompt_steps_by_time)
+    "prompt_steps_by_time": [("only_row", BOOL), ("since", TS)],
     # the folded CPU and memory of every session and work VM, and its newest egress counter (ADR-477, migration
     # 0070_task_consumption)
     "metric_total": [
@@ -1379,7 +1381,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "support.people",
                 "subscription.attention",
                 "task.reply",  # ADR-351
-                "skills.failed",  # ADR-433, migration 0083_skill_sets
+                "skills.failed",  # ADR-433, migration 0084_skill_sets
             ],
         ),
         (

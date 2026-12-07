@@ -7,10 +7,13 @@ and the task tab "Consumption").
   peak and GiB-hours, null when never measured) and the breakdown per session and per work VM - plus `runtime`: the
   sessions' runtime and that of the task's work VMs and dedicated Macs from their sealed `workvm.state` and `mac.state`
   events, opened and verified like the chat (`workvm.workvm_runtime`, `mac.mac_runtime`; the hub never sees them) -
-  and `machines`: the test runs and work VM jobs with their waiting and run time, result and reserved size, and their
-  summary with the reserved core-hours and GiB-hours, from the sealed `test.run`, `workvm.run` and `workvm.state`
-  events (`agent_platform.machines`, ADR-477 section 6). A reservation is never shown as use. Every session of the
-  breakdown carries `subscriptions` beside its per-model figures: the Claude subscriptions that served it, each named
+  and `machines`: the test runs and work VM jobs with their waiting and run time, result and reserved size (the cores
+  and memory of the hub's `sizes`), and their summary, from the sealed `test.run`, `workvm.run` and `workvm.state`
+  events (`agent_platform.machines`, ADR-477 section 6). The reserved capacity is the hub's (`total.equivalent`); a
+  reservation is never shown as use. The summary also carries the figures of the web's usage strip, as the hub sends
+  them: `cache_tokens` and `context_share` (the current main session's share of its context window), from the same
+  hub function as the strip's own figures, so the tool prints what the strip shows. Every session of the breakdown
+  carries `subscriptions` beside its per-model figures: the Claude subscriptions that served it, each named
   as the user may read it, the one in use now (or `none` with the session's access) and the tokens no subscription
   holds (`subscriptions.session_served`, ADR-103 section 5; null from an older hub).
 
@@ -20,8 +23,8 @@ at the market price of its time; a quantity without a price is named (`unpriced`
 comparison value, never money spent. `market-prices --org`: the market price list with the source of every price
 (`GET /v1/orgs/{org}/market-prices`, admins).
 
-An answer of another task, without the summary's counts or its equivalent, or without a list of session rows is
-`response_invalid`.
+An answer of another task, without the summary's counts, its equivalent or `sizes`, or without a list of session rows
+is `response_invalid`.
 """
 
 from __future__ import annotations
@@ -87,6 +90,7 @@ def task_usage(account: Account, task: str) -> dict[str, Any]:
         or any(number(total.get(n)) is None for n in COUNTS)
         or not isinstance(total.get("equivalent"), dict)
         or number(total["equivalent"].get("total_micro_usd")) is None
+        or not isinstance(answer.get("sizes"), dict)
     ):
         raise unverified("response_invalid")
     found, left_out = _bodies(account, task)
@@ -96,6 +100,7 @@ def task_usage(account: Account, task: str) -> dict[str, Any]:
     now = workvm.now_ms()
     vm_runtime = workvm.workvm_runtime(vms, now)
     measured = machines.measured_workvms(answer.get("workvms"))
+    sizes = answer["sizes"]
     names = subscriptions.OwnNames(account)
     shown = [{**row, "subscriptions": subscriptions.session_served(row.get("subscriptions"), names)} for row in rows]
     return {
@@ -111,7 +116,12 @@ def task_usage(account: Account, task: str) -> dict[str, Any]:
             or any(state["state"] == "assigned" for state in mac.current(macs).values()),
         },
         "machines": machines.machines(
-            found[testruns.RUN_KIND], found[workvm.RUN_KIND], found[workvm.STATE_KIND], now, measured
+            found[testruns.RUN_KIND],
+            found[workvm.RUN_KIND],
+            found[workvm.STATE_KIND],
+            now,
+            sizes=sizes,
+            measured=measured,
         ),
         **left_out,
     }

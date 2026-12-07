@@ -1,6 +1,7 @@
 """Daemon task `mac` (17-dedicated-mac.md sections 5 to 7): the reconciliation after a restart, then every `INTERVAL`
-seconds the release of expired, idle, lost and credit-less Macs and the advance of every erase (a verified box becomes
-free and a waiting request takes it at its next poll)."""
+seconds the release of expired, idle, lost and credit-less Macs and the advance of every erase (a done erase waits in
+`setup` for the operator's confirmation of the new host key; once verified the box is free and a waiting request takes
+it at its next poll)."""
 
 from __future__ import annotations
 
