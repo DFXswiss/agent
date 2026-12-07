@@ -55,6 +55,18 @@ def test_the_longer_id_wins_and_a_replacement_is_not_matched_again() -> None:
     )
 
 
+def test_an_id_is_replaced_in_any_case() -> None:
+    assert without_driver_ids(("Driver-A",), "DRIVER-A and driver-a failed") == (
+        f"{PLACEHOLDER} and {PLACEHOLDER} failed"
+    )
+
+
+def test_the_placeholder_is_plain_text_github_renders() -> None:
+    """An unknown HTML tag would be dropped by GitHub's renderer and leave a gap."""
+    assert PLACEHOLDER == "[driver]"
+    assert "<" not in PLACEHOLDER and ">" not in PLACEHOLDER
+
+
 def test_without_ids_the_text_stays() -> None:
     assert without_driver_ids((), "driver-a") == "driver-a"
 
