@@ -66,7 +66,8 @@ def test_start_creates_the_main_session_without_a_first_prompt(desk: Desk, publi
     assert task["status"] == "inProgress"
     assert desk.rows("SELECT count(*) FROM hub.event WHERE task_id = %s AND kind = 'prompt'", task["task_id"]) == [(0,)]
     assert [hint["type"] for hint in hints(published)] == ["session.start"]
-    assert audit_rows(desk, "task.create")[-1][3] == {"origin": "browser"}
+    initial = {"urgency": "normal", "assignee_id": None, "topic_id": None}  # the initial ticket fields (ADR-455)
+    assert audit_rows(desk, "task.create")[-1][3] == {"origin": "browser", **initial}
     for refused in (
         desk.create(desk.scene.writer, json_extra={"start": True}),  # with its prompt
         _capture(desk, start=True, analysis={"scope": "wg"}),
