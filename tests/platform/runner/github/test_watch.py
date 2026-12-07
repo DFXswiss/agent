@@ -426,19 +426,95 @@ def test_a_fixed_conflict_that_comes_back_on_the_same_tip_is_told_again(
         deliverer.wanted.add(sid)  # a person's prompt waits: nothing is handed in this round
         await watch.run_once(deliverer)
         assert len(files.prompts) == 1
-        # the conflict stays one that came back until its notice was handed (review 1 round 20)
-        assert kept.states[(sid, REPO.lower(), 1)] == "clean"
+        # the row made for the conflict that came back is the current one: handed in the next round (review 1 round 20)
         deliverer.wanted.clear()
         await watch.run_once(deliverer)
         assert len(files.prompts) == 2
-        assert kept.states[(sid, REPO.lower(), 1)] == "conflict"
         assert "Conflicting files (1): src/app.py" in files.prompts[1][2]
         assert [row[:3] for row in await rows(r)] == [("conflict", ["src/app.py"], True)]
         # what the rounds keep per pull request goes with its link (review 1 round 19: it grew with every session)
-        assert (len(kept.states), len(kept.forks)) == (1, 1)
+        assert (len(kept.clean_at), len(kept.forks)) == (1, 1)
         hub.items = []
         await watch.run_once(deliverer)
-        assert (kept.states, kept.forks) == ({}, {})
+        assert (kept.clean_at, kept.forks) == ({}, {})
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_conflict_the_base_brings_back_is_told_to_a_session_in_a_turn(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The base takes its change back (the pull request reads `clean`) and brings it again: the same head conflicts in
+    the same file on a new tip. The notice of the older tip was handed before the clean read, so it is no conflict the
+    session in its turn still knows (`_knows`): told at once."""
+    github = start_github(world=world())
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+    conflicting(github)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await state(r, sid, "working")
+        await assign(r, hub, sid, state_name="working")
+        await watch.run_once(deliverer)
+        assert len(files.prompts) == 1
+        await taken(r)
+        await watch.run_once(deliverer)
+        advance(github, "main", {APP: "x = 1\n"})  # the base takes its change back
+        await watch.run_once(deliverer)
+        assert hub.reports[-1]["state"] == "clean"
+        advance(github, "main", {APP: "x = 3\n"})  # and brings it again: a new tip, the same head and file
+        await watch.run_once(deliverer)
+        assert len(files.prompts) == 2
+        assert "Conflicting files (1): src/app.py" in files.prompts[1][2]
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_conflict_that_came_back_and_the_keeper_told_is_not_told_again_on_a_new_head(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An idle session is told by the keeper: once the conflict that came back after `clean` has its new row, that row
+    is the current conflict - a new head with the same files moves only its head, nothing is told a second time (review
+    1 round 21: the mark of a conflict that came back stayed until the watch itself handed a notice, which it never
+    does for an idle session). After a daemon restart the hub's `clean` stands for the forgotten time."""
+    github = start_github(world=world())
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+    conflicting(github)
+
+    async def tick(deliverer: Deliverer) -> None:
+        await watch.run_once(deliverer)
+        await keeper.run_once(deliverer)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await assign(r, hub, sid)
+        await tick(deliverer)
+        assert len(files.prompts) == 1
+        await taken(r)
+        await tick(deliverer)
+        advance(github, "feature", {APP: "x = 3\n"})  # fixed
+        await tick(deliverer)
+        assert hub.reports[-1]["state"] == "clean"
+        advance(github, "feature", {APP: "x = 2\n"})  # back, on the same base tip
+        await tick(deliverer)
+        assert len(files.prompts) == 2
+        await taken(r)
+        await tick(deliverer)
+        advance(github, "feature", {"docs/b.md": "b\n"})  # a new head, the same conflicting file
+        await tick(deliverer)
+        await tick(deliverer)
+        assert len(files.prompts) == 2
+        # a restarted daemon: the hub's `clean` counts as a read now, so the told row of the conflict before is old
+        watch.memory(r.ok.kit.session_env.context).clean_at.clear()
+        await assign(r, hub, sid, state_name="idle")
+        hub.items[0]["state"] = "clean"
+        advance(github, "feature", {"docs/c.md": "c\n"})
+        await tick(deliverer)
+        assert len(files.prompts) == 3
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
@@ -565,11 +641,25 @@ def test_a_suspended_session_is_resumed_for_a_relayed_notice(
         await state(r, sid, "suspended")
         tag = await assign(r, hub, sid, state_name="suspended")
         conflict = await relay_for(r, hub, github, sid, tag)
+        # an earlier merge of the keeper on an older tip whose notice was never handed: the row's text names it
+        # (`keeper.notice_of`), so the relayed hand-over tells it too (review 1 round 21)
+        earlier = "f" * 40
+        async with r.ok.env.pool.connection() as conn:
+            await conn.execute(
+                "INSERT INTO runner.branch_keeper (session_id, repo, number, base_sha, head_sha, outcome, merge_sha)"
+                " VALUES (%s, %s, 1, %s, %s, 'merged', %s)",
+                (sid, REPO.lower(), "e" * 40, "d" * 40, earlier),
+            )
         deliverer.answer = "not_resumed"
         await watch.run_once(deliverer)
         deliverer.answer = RESUMED
         await watch.run_once(deliverer)
         assert deliverer.resumed == [sid, sid]
+        async with r.ok.env.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT notified_at IS NOT NULL FROM runner.branch_keeper WHERE merge_sha = %s", (earlier,)
+            )
+            assert await cur.fetchone() == (True,)
         # the row's own notice text under the row's prompt ID, not the sealed one: one ID, one text (defect 1 of
         # review 1 round 16)
         [(_to, _id, text, _line)] = files.prompts

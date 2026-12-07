@@ -41,8 +41,9 @@ differently on the same tip was never told.
    (new head, files and time, so a new notice ID; `findings` stays) and the keeper's memory of the candidate is
    dropped. The same files on a new head are the same conflict: only the row's head moves and it is not told again -
    only for files the merge named (`_named`; a fork's empty list and `UNNAMED` prove nothing: a new head is a new
-   conflict). A conflict that comes back after the pull request was read `clean` (`Memory.states`, else the state the
-   hub keeps for the link) is new on any head, also with files the session was told before on this or another tip. A
+   conflict). A conflict that comes back after the pull request was read `clean` (`Memory.clean_at`, else the state
+   the hub keeps for the link) is new on any head, also with files the session was told before on this or another tip:
+   rows made before that read count for nothing, the row made for it is the current conflict whoever hands it. A
    row the keeper is merging in (`merging`) is left alone, and so is a row of another outcome whose
    notice the keeper has not handed over yet while the keeper's round will hand it (it goes first; the round reports
    `checking`); for a session the keeper does not tell, the conflict replaces such a row. A merge that needs more
@@ -190,6 +191,8 @@ class Found:
     text: str | None = None
     """The text of the conflict row's notice, built in the round when a relayed notice waits for the link (`_notice`):
     `relayed` hands it under the row's prompt ID, so one ID carries one text."""
+    untold: list[str] = field(default_factory=list)
+    """The earlier merges `text` names (`keeper.notice_of`): told once `relayed` handed it (`keeper.told_earlier`)."""
 
 
 @dataclass
@@ -202,10 +205,10 @@ class Memory:
     own_forks: dict[tuple[str, str, int], str] = field(default_factory=dict)
     """Candidate key -> the fork of a pull request the task opened from its identity's fork, as the keeper names it
     (`keeper.FORK_CANDIDATES`): the notices of the watch and the keeper name one fork, so one prompt ID has one text."""
-    states: dict[tuple[str, str, int], str] = field(default_factory=dict)
-    """Candidate key -> the last settled state a round read (`clean` or `conflict`): a conflict after `clean` is a new
-    one, also on a base tip and with files the session was told before (`_conflict_row`); it becomes `conflict` only
-    once the notice of such a conflict was handed or told."""
+    clean_at: dict[tuple[str, str, int], datetime] = field(default_factory=dict)
+    """Candidate key -> when a round last read the pull request `clean` (`_clean_since`): a keeper row of a conflict
+    made before that is one the session fixed, so a conflict now is new, also on a base tip and with files the session
+    was told before (`_conflict_row`, `_knows`); a row made after it is the current conflict, whoever handed it."""
 
 
 def memory(context: Any) -> Memory:
@@ -536,15 +539,17 @@ async def _conflict_row(
     head_sha: str,
     *,
     keeper_tells: bool,
-    returned: bool = False,
+    clean_since: datetime | None = None,
 ) -> tuple[str, str, list[str], datetime, datetime | None] | None:
     """Step 3: the keeper row of the conflict on this base tip, written or renewed when the conflict is new; None when
     there is nothing to tell yet: a merge of the keeper in progress, an untold row of this tip and head with another
     outcome (the keeper's merge found no conflict, GitHub has not caught up), an untold keeper notice of another
     outcome the keeper will hand first, or a merge that finds no conflict. `keeper_tells`: the keeper's round hands
-    this session its notices (an idle or suspended session of an assigned link); `returned`: the pull request was read
-    `clean` since the last conflict, so a conflict on a new head is new also with the files of the row."""
+    this session its notices (an idle or suspended session of an assigned link); `clean_since`: when the pull request
+    was last read `clean` (`_clean_since`) - a row made before that is a conflict the session fixed, so the one now is
+    new on a new head also with the row's files."""
     row = await _row(env, item, base_sha)
+    returned = row is not None and clean_since is not None and row[3] < clean_since
     if row is not None and row[0] == keeper.MERGING:
         return None
     if row is not None and row[1] == head_sha and (row[0] == keeper.CONFLICT or row[4] is None):
@@ -724,22 +729,31 @@ async def _accepted(env: SessionEnv, session_id: str, prompt_id: str) -> bool:
 KNOWS = (
     "SELECT base_sha, created_at FROM runner.branch_keeper WHERE session_id = %s AND repo = %s AND number = %s"
     " AND base_sha <> %s AND head_sha = %s AND outcome = 'conflict' AND notified_at IS NOT NULL"
-    " AND conflicts::jsonb = %s::jsonb"
+    " AND conflicts::jsonb = %s::jsonb AND (%s::timestamptz IS NULL OR created_at > %s::timestamptz)"
 )
 HANDED = "SELECT EXISTS (SELECT 1 FROM runner.platform_prompt WHERE session_id = %s AND prompt_id = ANY(%s))"
 
 
-async def _knows(env: SessionEnv, item: keeper.Candidate, base_sha: str, head_sha: str, paths: list[str]) -> bool:
+async def _knows(
+    env: SessionEnv,
+    item: keeper.Candidate,
+    base_sha: str,
+    head_sha: str,
+    paths: list[str],
+    *,
+    clean_since: datetime | None = None,
+) -> bool:
     """The session was handed a notice of the same conflicting files of this pull request for another base tip and the
     same head: the conflict it knows is still open (a branch that moved since means the session acted - a fixed
-    conflict that comes back in the same files is a new one, told at once). Handed means its notice reached the
-    session (`acting.continuation` stored its platform prompt under the row's `keeper.prompt_id`); a row the keeper
-    only marked done without a notice (an untold conflict of an older tip it dropped, `keeper._settled`) is not
-    known. Files the merge did not name (`_named`) are never known."""
+    conflict that comes back in the same files is a new one, told at once: a row made before the pull request was last
+    read `clean`, `clean_since`, is not known). Handed means its notice reached the session (`acting.continuation`
+    stored its platform prompt under the row's `keeper.prompt_id`); a row the keeper only marked done without a notice
+    (an untold conflict of an older tip it dropped, `keeper._settled`) is not known. Files the merge did not name
+    (`_named`) are never known."""
     if not _named(paths):
         return False
     async with env.transaction() as conn:
-        cur = await conn.execute(KNOWS, (*item.key(), base_sha, head_sha, json.dumps(paths)))
+        cur = await conn.execute(KNOWS, (*item.key(), base_sha, head_sha, json.dumps(paths), clean_since, clean_since))
         rows = await cur.fetchall()
         if not rows:
             return False
@@ -769,14 +783,14 @@ async def _deliver(
     relay_actor: str | None = None,
     keeper_skips: bool = False,
     relaying: bool = False,
-    returned: bool = False,
+    clean_since: datetime | None = None,
 ) -> None:
     """Steps 3 and 4 for a link GitHub reports as conflicting; `relay_actor` is the person sealed into a notice the hub
     relays for the link (step 6), whom this round's notice acts for when the session has no person of its own
     (`_acting`) - the round's notice of a conflict and the relayed one carry the same prompt ID, text and person, so
     whichever goes first is the one; `keeper_skips`: the keeper leaves this pull request alone (its head branch is
-    protected in the workgroup), so the watch tells an idle or suspended session itself; `returned`: the pull request
-    was read `clean` since its last conflict (`_conflict_row`, `_knows`)."""
+    protected in the workgroup), so the watch tells an idle or suspended session itself; `clean_since`: when the pull
+    request was last read `clean` (`_conflict_row`, `_knows`)."""
     env: SessionEnv = deliverer.env
     head, base_ref = pulls.ref_of(pull.get("head")), ops.obj(pull.get("base")).get("ref")
     if not branch_valid(base_ref):
@@ -787,7 +801,7 @@ async def _deliver(
     found.conflict_key = prnotice.conflict_key(link.mac, base_sha=base_sha, head_sha=head["sha"], tag=link.tag)
     actor, acts = await _acting(env, session.id, relay_actor)
     tells = _watch_tells(link, session, actor) or (keeper_skips and session.state in keeper.ACTIVE)
-    row = await _conflict_row(env, client, item, base_sha, head["sha"], keeper_tells=not tells, returned=returned)
+    row = await _conflict_row(env, client, item, base_sha, head["sha"], keeper_tells=not tells, clean_since=clean_since)
     if row is None:
         found.state = CHECKING  # nothing to tell yet (`_conflict_row`): reported once there is
         found.conflict_key = None
@@ -825,7 +839,7 @@ async def _deliver(
         keeper.quiet_heads(env.context).pop(item.key(), None)
     if relaying and session.state not in ENDED:
         # the text a relayed notice of this row is handed with (`relayed`): the row's own, one text per prompt ID
-        found.text, _untold = await _notice(
+        found.text, found.untold = await _notice(
             env, client, item, branch=head["ref"], base_ref=base_ref, base_sha=base_sha, row=row
         )
     if not tells:
@@ -845,7 +859,7 @@ async def _deliver(
             )
             found.notice = _seal(link, actor=acts, conflict=found.conflict_key, text=text, short=short)
         return
-    if session.state in HELD and not returned and await _knows(env, item, base_sha, head["sha"], paths):
+    if session.state in HELD and await _knows(env, item, base_sha, head["sha"], paths, clean_since=clean_since):
         # a session in a turn that holds or took a notice of these very files for an older base tip is not asked to end
         # its turn once more for each new tip (it may be fixing them): the row stays untold and is told once the
         # session is idle - by the keeper or the round - if the pull request still conflicts then
@@ -880,6 +894,15 @@ async def _scope(
         return None
     # the watch only reads: a company App's token for exactly this repository with `contents: read` (ADR-681)
     return session, ops.on_repo(operation, link.repo, ops.READ_CONTENTS), data, settings
+
+
+def _clean_since(kept: Memory, link: Link) -> datetime | None:
+    """When the pull request was last read `clean` (`Memory.clean_at`); with no read of this daemon, a link whose state
+    the hub keeps is `clean` counts as read so now (a restart forgets the time, the hub's state keeps the fact), None
+    otherwise."""
+    if link.candidate_key not in kept.clean_at and link.state == CLEAN:
+        kept.clean_at[link.candidate_key] = datetime.now(UTC)
+    return kept.clean_at.get(link.candidate_key)
 
 
 def _ended(pull: dict[str, Any]) -> Found | None:
@@ -918,7 +941,8 @@ async def _link_round(
                 fork = kept.own_forks.get(link.candidate_key, fork)
             kept.forks[link.candidate_key] = fork
             found = Found(_mergeable(pull), fork=fork)
-            returned = kept.states.get(link.candidate_key, link.state) == CLEAN
+            if found.state == CLEAN:
+                kept.clean_at[link.candidate_key] = datetime.now(UTC)
             if found.state == CONFLICT:
                 item = keeper.Candidate(link.session_id, link.repo, link.number, fork)
                 await _deliver(
@@ -933,12 +957,8 @@ async def _link_round(
                     # the keeper never acts on a pull request whose head branch is protected (`keeper._keep`)
                     keeper_skips=protected(pulls.ref_of(pull.get("head"))["ref"], settings.protected_branches),
                     relaying=relaying,
-                    returned=returned,
+                    clean_since=_clean_since(kept, link),
                 )
-            # a conflict that came back stays new until its notice was handed or told: a round that could not hand it (a
-            # person's prompt waits, the lock is taken) keeps the mark for the next one
-            if found.state == CLEAN or (found.state == CONFLICT and (found.handed or found.told or not returned)):
-                kept.states[link.candidate_key] = found.state
             return found
     except ops.NotConnected:
         return None
@@ -1026,6 +1046,7 @@ async def relayed(deliverer: Any, link: Link, notice: dict[str, Any], found: Fou
             f"UPDATE runner.branch_keeper SET notified_at = now() WHERE {keeper.ROW_WHERE}",
             (link.session_id, link.repo.lower(), link.number, found.base_sha),
         )
+    await keeper.told_earlier(env, item, found.untold)  # the earlier merges the row's text names, as the round's own
     found.handed = True  # told once its agent takes it (a later round, `_accepted`); the hub keeps it until then
     _line(env, f"told session_id={link.session_id} relayed=yes")
     return True
@@ -1106,7 +1127,7 @@ async def run_once(deliverer: Any) -> int:
     # what the rounds keep per pull request is kept only for this tick's links, so it never grows with the sessions
     # the daemon ever held
     current = {link.candidate_key for link in links}
-    for kept_map in (kept.forks, kept.states, _unconfirmed(env.context)):
+    for kept_map in (kept.forks, kept.clean_at, _unconfirmed(env.context)):
         for gone in [key for key in kept_map if key not in current]:
             del kept_map[gone]
     kept.links = links
