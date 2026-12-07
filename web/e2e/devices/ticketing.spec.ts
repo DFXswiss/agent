@@ -5,9 +5,11 @@
 // and the table view of the dashboard reproducing the list "ID, Repo, Name, Dringlichkeit, Zuständig, Status, Aktiv"
 // (columns chosen and moved, sorted, filtered, a cell edited, grouped by status), saved as a shared view and applied
 // again after a reload, and the list grouped by topic in one click.
-// A second test: an integer, a date and a single-choice field, their range filters, a custom cell edited inline and a
-// read-only cell, the grouping by label, by person and by the single-choice field (the group without a value last), a
-// column made wider and kept in a private view (saved, renamed, applied after a reload, deleted), a link removed
+// A second test: an integer, a date, a single-choice and a unique text field (its uniqueness checked on request), their
+// range filters (one cleared in the list's active filters), a custom cell edited inline and a read-only cell, the
+// grouping by label, by person and by the single-choice field (the group without a value last), a column made wider
+// and dragged wider by its edge, kept in a private view (saved, changed and saved again, renamed, applied after a
+// reload, deleted), a link removed
 // again, an option archived (the value stays with its hint), and the history's status change, link and unlink.
 // On a phone the table scrolls sideways inside its frame, never the page.
 import { expect, type Locator, type Page } from '@playwright/test';
@@ -321,13 +323,15 @@ test('edits custom cells, filters a range and a date, groups by label and person
     ['Points', 'integer'],
     ['Due', 'date'],
     ['Phase', 'single'],
+    ['Key', 'text'],
   ] as const) {
     await dialog.getByTestId('fields.new.name').fill(name);
     await dialog.getByTestId('fields.new.type').selectOption(type);
     await dialog.getByTestId('fields.new.add').click();
   }
+  await dialog.getByTestId('fields.field').nth(3).getByTestId('fields.field.unique').check();
   // the options of the single-choice field
-  const phase = dialog.getByTestId('fields.field').last();
+  const phase = dialog.getByTestId('fields.field').nth(2);
   for (const option of ['Plan', 'Build']) {
     await phase.getByTestId('fields.option.new').fill(option);
     await phase.getByTestId('fields.option.add').click();
@@ -342,6 +346,12 @@ test('edits custom cells, filters a range and a date, groups by label and person
     await input.selectOption({ label: 'Plan' });
   });
   await expect(field(page, 'Phase').getByTestId('task.custom.value')).toHaveText('Plan');
+  // a unique value checked against the topic on request ("Check uniqueness")
+  await setField(page, 'Key', (input) => input.fill('OPS-1'));
+  await field(page, 'Key').getByTestId('task.custom.check').click();
+  await expect(field(page, 'Key').getByTestId('task.custom.checked')).toHaveText(
+    'No other task of the topic holds this value.',
+  );
   await page.getByTestId('task.labels.manage').click();
   const labels = page.getByTestId('labels.dialog');
   await labels.getByTestId('labels.new.name').fill('Infra');
@@ -357,7 +367,7 @@ test('edits custom cells, filters a range and a date, groups by label and person
   await openTasks(page);
   const runbook = await capture(page, 'Write the runbook', { topic: 'Ops' }, async (form) => {
     const custom = form.getByTestId('tickets.capture.field');
-    await expect(custom).toHaveCount(3);
+    await expect(custom).toHaveCount(4);
     await custom.nth(0).getByTestId('tickets.capture.field.input').fill('2');
     await custom.nth(1).getByTestId('tickets.capture.field.input').fill('2027-01-15');
   });
@@ -380,7 +390,16 @@ test('edits custom cells, filters a range and a date, groups by label and person
   await min.nth(0).fill('3');
   await expect(table).toHaveCount(1);
   await expect(table.first()).toHaveAttribute('data-task', patch);
-  await min.nth(0).fill('');
+  // the list keeps the table's filter, named above it, and clears it there
+  await page.getByTestId('tasks.mode.list').click();
+  const activeFilters = page.getByTestId('tasks.active-filters.item');
+  await expect(activeFilters).toHaveCount(1);
+  await expect(page.getByTestId('tasks.row')).toHaveCount(1);
+  await activeFilters.getByTestId('tasks.active-filters.clear').click();
+  await expect(activeFilters).toHaveCount(0);
+  await expect(page.getByTestId('tasks.row')).toHaveCount(2);
+  await page.getByTestId('tasks.mode.table').click();
+  await expect(min.nth(0)).toHaveValue('');
   await expect(table).toHaveCount(2);
   await min.nth(1).fill('2027-01-01');
   await expect(table).toHaveCount(1);
@@ -424,7 +443,10 @@ test('edits custom cells, filters a range and a date, groups by label and person
   }
   await fits(page);
 
-  // grouped by label and by person: the group without a value comes last
+  // grouped by label and by person: the group without a value comes last. "Load all" (`table.load-all`) shows only
+  // while the hub has a further page (50 rows), and the row window's "Next"/"Previous" (`table.next`,
+  // `table.previous`) only past 200 rows: capturing that many tasks here would take minutes, so the unit tests of
+  // `TableView` and `RowWindow` cover them
   const groups = page.getByTestId('tasks.group.header');
   await page.getByTestId('tasks.group.by').selectOption('labels');
   await expect(groups).toHaveText(['▾Infra (1)', '▾No label (1)']);
@@ -454,6 +476,17 @@ test('edits custom cells, filters a range and a date, groups by label and person
   await expect(page.getByTestId('views.shared')).not.toBeChecked();
   await page.getByTestId('views.submit').click();
   await expect(chosen).toHaveText('Applied view: Mine');
+  // the column dragged 40 pixels wider by its edge, the change saved into the applied view
+  const handle = pointsColumn.getByTestId('table.resize');
+  await handle.scrollIntoViewIfNeeded();
+  const edge = (await handle.boundingBox())!;
+  await page.mouse.move(edge.x + edge.width / 2, edge.y + edge.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(edge.x + edge.width / 2 + 40, edge.y + edge.height / 2, { steps: 4 });
+  await page.mouse.up();
+  await expect(grid.nth(pointsIndex)).toHaveAttribute('style', 'width: 280px;');
+  await page.getByTestId('views.save').click();
+  await expect(chosen).toHaveText('Applied view: Mine');
   await page.getByTestId('views.rename').click();
   await page.getByTestId('views.name').fill('Ops board');
   await page.getByTestId('views.submit').click();
@@ -463,7 +496,7 @@ test('edits custom cells, filters a range and a date, groups by label and person
   await page.getByTestId('login.submit').click();
   await expect(chosen).toHaveText('Applied view: Ops board');
   await expect(page.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'table');
-  await expect(grid.nth(pointsIndex)).toHaveAttribute('style', 'width: 240px;');
+  await expect(grid.nth(pointsIndex)).toHaveAttribute('style', 'width: 280px;');
   await expect(table).toHaveCount(2);
   await page.getByTestId('views.delete').click();
   await page.getByTestId('views.delete.yes').click();
