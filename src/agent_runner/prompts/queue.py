@@ -2,9 +2,10 @@
 0003; 05-runner.md sections 2.2 step 6, 2.3 and 6.2; 03-api.md section 6.1 `pending_prompts`,
 `delivered_prompt_event_ids`).
 
-- `runner.prompt_event`: every prompt event the inbox verified (E1-E5, author `wg:write` at `lh`), kept exactly as
-  received with the author's verified signing key and user ID (`author_id`: the acting user of the turn the prompt
-  starts, `credentials.acting`). The text is opened only into memory (`verify.open_text`).
+- `runner.prompt_event`: every prompt event the inbox verified (E1-E5, author `wg:write` at `lh` and in the verified
+  head at receipt), kept exactly as received with the author's verified signing key and user ID (`author_id`: the
+  acting user of the turn the prompt starts, `credentials.acting`). The text is opened only into memory
+  (`verify.open_text`).
 - `runner.prompt_delivery`: one row per prompt event the hub routed to a session of this device (`event_id`,
   `session_id`, `task_id`, `scope_seq`, `channel`, `attempts`), with the delivery state:
 

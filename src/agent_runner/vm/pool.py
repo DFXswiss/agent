@@ -63,7 +63,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from agent_runner.admission import Admission
+from agent_runner.admission import SESSION, Admission
 from agent_runner.config import POOL_SIZE, Config
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink import cursor
@@ -248,6 +248,10 @@ class VmEnv:
     """Placements of sessions by reason (`agent_runner_vm_placements_total{reason}`, HOT-32)."""
     room_checks: dict[str, int] = field(default_factory=dict)
     """Room checks of running VMs by result (`agent_runner_vm_room_checks_total{result}`, HOT-32)."""
+    held: dict[str, dict[str, float]] = field(default_factory=dict)
+    """Resumes placed on a VM whose guest does not run them yet, by VM and session, with the `clock` of the placement
+    (`VmManager.ensure_vm`, `vm.room.checker`): each holds room there until its guest reports it working, at most
+    `vm.room.HOLD_S` (review of ADR-364 addendum 1: concurrent resumes all saw the same room)."""
     admission: Admission = field(default_factory=_admission)
     """The device's one admission (`agent_runner.admission`, shared with the work VMs): its transaction (`lock`, the
     pool's slot lock), the order of the kinds (fewest active first), CPU; default: idle CPU."""
@@ -629,6 +633,10 @@ class Pool:
             return 0
         ready = len(await records.live(self.env.db, "pool"))
         wanted = self.env.settings.pool_size - ready - self.filling
+        if wanted > 0 and not await self.env.admission.cpu_ok(SESSION):
+            return (
+                0  # a warm VM for sessions starts by the sessions' CPU rule, never into a saturated host (Release 44)
+            )
         capacity = await self.env.capacity(self.filling + self._reserved())
         # only room nobody holds or waits for: a warm VM is no reason to make work VMs give way (ADR-059 addendum 4),
         # and the waiting requests of the device's admission keep what they need (05-runner.md section 3.8)
@@ -663,6 +671,13 @@ class Pool:
                 count = await self.missing(golden)
                 if count == 0 or golden is None:
                     return added
+                # Each clone boots with `START_CORES` (admission, Release 44): a second one only when the CPU still
+                # admits it after the first, and the next admission sees both.
+                admission, taken = self.env.admission, 0
+                while taken < count and (taken == 0 or await admission.cpu_ok(SESSION)):
+                    admission.booting()
+                    taken += 1
+                count = taken
                 # Claimed under the slot lock, so a concurrent clone or restart sees them as used.
                 self.filling += count
             results = await asyncio.gather(
