@@ -380,6 +380,10 @@ def test_parse_value_of_every_type() -> None:
         _refused(reason, cf.parse_value, field, text)
     # an archived field may be cleared (only a new value is refused); `;` alone clears a multiple choice
     assert cf.parse_value({**KEY, "archived": True}, " ") is None
+    # an archived field keeps only the value the task holds: a text that does not parse, or another value, is refused
+    _refused("field_archived", cf.parse_value, {**PHASE, "archived": True}, "Other", O1)
+    _refused("field_archived", cf.parse_value, {**KEY, "archived": True}, "NEW", "OLD")
+    assert cf.parse_value({**KEY, "archived": True}, " OLD ", "OLD") == "OLD"
     assert cf.parse_value({**multi, "archived": True}, ";") is None
     assert cf.parse_value(multi, " ; ") is None
     # a spreadsheet's 5.0 is the integer 5
@@ -739,6 +743,37 @@ def test_a_change_of_definitions_keeps_a_concurrent_one(monkeypatch: pytest.Monk
     added = cf.field_add(account, org, topic, cf.FieldSpec(name="Due", type="date"))
     assert [field["name"] for field in posted[0]] == ["Severity", "ID", "Due"]
     assert added["field"]["name"] == "Due"
+
+
+def test_an_older_hub_refuses_the_writes_on_their_reread(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A hub that refuses to read a kind of ADR-455 (`request_invalid`) on the re-read right before a write: `topic
+    field add`, `task edit` (`write_fresh`) and `label create` are `hub_outdated` and post nothing - never a write on
+    "no data"."""
+    from agent_platform import tickets  # noqa: PLC0415 - only this test
+
+    def older(*_args: Any, **_kwargs: Any) -> Any:
+        raise PlatformError("hub_refused", hub_error="request_invalid", status=400)
+
+    posts: list[Any] = []
+    monkeypatch.setattr(cf, "scope_events", older)
+    monkeypatch.setattr(cf, "newest_events", older)
+    monkeypatch.setattr(cf, "_topic_name", lambda *_args: "Security")
+    monkeypatch.setattr(cf, "posted", lambda _account, event: posts.append(event))
+    monkeypatch.setattr(cf, "write", lambda *args: posts.append(args))
+    monkeypatch.setattr(labels, "_post", lambda *args: posts.append(args))
+    account = Account.__new__(Account)
+    monkeypatch.setattr(account, "keys", lambda _org: {})
+    org = uuid7()
+    custom = SimpleNamespace(assigned={F1: 3}, added=[], removed=[])
+    writes: list[Any] = [
+        lambda: cf.field_add(account, org, TOPIC, cf.FieldSpec(name="Due", type="date")),
+        lambda: tickets.write_fresh(account, (org, "wg", uuid7()), custom),  # type: ignore[arg-type]
+        lambda: labels.label_create(account, org, "ops"),
+    ]
+    for write in writes:
+        _refused("hub_outdated", write)
+    assert posts == []
+    assert not account.before_write
 
 
 def test_unique_on_and_off(monkeypatch: pytest.MonkeyPatch) -> None:
