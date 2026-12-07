@@ -212,8 +212,10 @@ def test_the_agent_is_a_community_author_of_its_own(community: Community, publis
     audit = rows(hub, "SELECT actor_id, agent_id FROM hub.audit WHERE action = 'community.post'")
     assert audit == [(uuid.UUID(person.id), own.agent.agent_id)]
     assert described["moderator"] is False
+    assert agent.state()["moderator"] is False
     # the agent of a moderator moderates with its user's right; its own messages it deletes as their author
     community.moderator(person)
+    assert agent.state()["moderator"] is True
     # and it is described with its user's role, so no client offers to mute it (the hub refuses that)
     assert founder.get("/v1/community/messages").json()["authors"][own.actor.id]["moderator"] is True
     founder_post = founder.post()

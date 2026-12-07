@@ -18,6 +18,7 @@ from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
 
+from agent_hub.agents.store import acting_user
 from agent_hub.audit.recorder import unchanged
 from agent_hub.community import crypto as community_format
 from agent_hub.community.store import (
@@ -367,7 +368,7 @@ def state(connection: Connection, user: UUID) -> dict[str, Any]:
             "posted": posted is not None,
             "last_read_seq": last_read,
         },
-        "moderator": is_moderator(connection, user),
+        "moderator": is_moderator(connection, acting_user(connection, user)),  # an agent: its user's role
         "unread": int(cast(tuple[int], unread)[0]),
         "head_seq": head_seq(connection),
         "limits": dict(LIMITS),
