@@ -706,6 +706,19 @@ class Seeder:
                     "",
                 )
             )  # fmt: skip
+            # one CI run per round, its `ref` a new run: the tab "CI" of the volume task (ADR-691)
+            workvm.append(
+                (
+                    "ci.check",
+                    {"repo": "volume-org/repository-00000", "number": index + 1, "sha": f"{index:040x}",
+                     "check": "unit", "state": "passed", "reason": None, "check_id": f"ck-{index:012x}",
+                     "job_id": None, "queued_at": at, "started_at": at, "ended_at": at, "duration_ms": 4200,
+                     "exit_code": 0, "summary": {"passed": 15, "failed": 0, "skipped": 1, "errors": None},
+                     "log": None},
+                    session,
+                    str(uuid7()),
+                )
+            )  # fmt: skip
             if self.workvm:
                 kinds.extend(workvm)
             operation = str(uuid7())
@@ -809,6 +822,8 @@ class Seeder:
                 "chat:browser.state",
                 "chat:mac.state",
                 "list:session.workvm.runs",
+                "tab:ci",
+                "list:task.ci",
             )
             self.unseedable.update(
                 dict.fromkeys(ids, (f"the hub refuses workvm.* events of the session's device ({error.code})"))

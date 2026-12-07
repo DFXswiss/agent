@@ -15,6 +15,7 @@ VIEWS = (
     "task.chat",
     "task.sessions",
     "task.pulls",
+    "task.ci",
     "task.operations",
     "task.consumption",
     "task.charges",

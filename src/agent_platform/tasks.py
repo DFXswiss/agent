@@ -56,9 +56,12 @@ KOR-75 (ADR-098 section 3): `task create --mode NAME` (repeatable) chooses worki
 `POST /v1/tasks`; a refusal as `modes.refusal`), and `task show` lists the modes that are on (`modes`, `modes_line`;
 `modes.view`).
 
-The web's tab "Details" (06-web.md section 5.2b): `task show` names the state of the task's agent (`agent_state`:
-`working`, `waiting`, `no_agent`, `closed`, `unknown`; from the `attention` record of `GET /v1/tasks/{task}`,
-`agent_state()`) and its `last_change` (the later of the last activity and the last state change).
+The web's tab "Details" (06-web.md section 5.2b): `task show` names the state of the task's agent as the hub derives
+it (`agent_state` of the `attention` record of `GET /v1/tasks/{task}`: `working`, `result`, `question`, `merge`,
+`assigned`, `starting`, `failed`, `paused`, `closed`, `none`; null without a record), the record's next step
+(`next_action`), the step of a task waiting for a place to run (`waiting_action` of the row) and its `last_change` (the
+later of the last activity and the last state change). The tool computes none of them (contracts/changes/
+ATTENTION-STATE.md).
 
 KOR-77 (ADR-107, E-41): the rows carry the ticket fields (`status`, `urgency`, `assignee_id`, `topic_id` and the
 topic's name; `task show` also the sealed `description`, `github_org`, `github_repo`), and `task list` filters by them
@@ -328,23 +331,15 @@ def waiting_reason(row: dict[str, Any]) -> str | None:
     return reason if isinstance(reason, str) and reason in WAITING else "task_waiting"
 
 
-OVERVIEW = {"working": "working", "needs_decision": "waiting", "blocked": "no_agent", "done": "no_agent"}
-"""The start page's three groups by attention category (`agent_hub.attention.derive.OVERVIEW`); `done/closed` is in
-none."""
-
-
-def agent_state(row: dict[str, Any], record: object) -> str:
-    """The state of the task's agent as the web's tab "Details" names it (`web/src/core/tasks/details.ts`): `closed`
-    only for a closed task row, else the group of its attention record (`working`, `waiting`, `no_agent`). Without a
-    usable record - none (an older hub), another task's, an unknown category, or a `done/closed` record the reopened
-    row has overtaken - `no_agent` for a task never started and `unknown` otherwise."""
-    if row.get("state") == "closed":
-        return "closed"
+def record_field(row: dict[str, Any], record: object, name: str) -> str | None:
+    """A field the hub derives on the task's attention record (`agent_state`, `next_action`; contracts/changes/
+    ATTENTION-STATE.md): the web shows the same value. None without a usable record (none yet, another task's) or
+    without the field (an older hub)."""
     if isinstance(record, dict) and record.get("task_id") == row.get("task_id"):
-        category, reason = record.get("category"), record.get("reason")
-        if isinstance(category, str) and category in OVERVIEW and not (category == "done" and reason == "closed"):
-            return OVERVIEW[category]
-    return "no_agent" if row.get("main_session_id") is None else "unknown"
+        value = record.get(name)
+        if isinstance(value, str):
+            return value
+    return None
 
 
 def last_change(row: dict[str, Any]) -> str | None:
@@ -514,9 +509,11 @@ def task_show(account: Account, task: str, limit: int | None = None, before: int
         "placement": row.get("placement"),
         "main_session": main_session(answer),
         "device_failure": device_failure(_main_row(answer)),
-        "agent_state": agent_state(row, answer.get("attention")),
+        "agent_state": record_field(row, answer.get("attention"), "agent_state"),
+        "next_action": record_field(row, answer.get("attention"), "next_action"),
         "last_change": last_change(row),
         "waiting": waiting_reason(row),
+        "waiting_action": row.get("waiting_action"),
         "next": task_next(row),
         **mode_view(account, org, row),
         "title": titles[-1] if titles else None,

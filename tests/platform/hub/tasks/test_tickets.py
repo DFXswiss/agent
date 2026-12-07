@@ -346,7 +346,7 @@ def test_a_concurrent_create_of_the_same_id_for_another_pair(desk: Desk, monkeyp
 
 
 def test_the_checks_and_the_cascade_of_the_link_table(desk: Desk) -> None:
-    """Migration `0080_task_links`: a kind of the closed list, never a task to itself, and a link goes with either of
+    """Migration `0082_task_links`: a kind of the closed list, never a task to itself, and a link goes with either of
     its tasks."""
     first, second = _capture(desk), _capture(desk)
     insert = (

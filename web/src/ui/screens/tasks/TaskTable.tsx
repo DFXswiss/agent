@@ -199,9 +199,7 @@ export function TaskTable({
   const scan = useSearchScan(app.tasks, query, view, filtering);
   const unnamed = t('tasks.wg.unnamed');
   const unnamedOrg = t('home.org.unnamed');
-  // the overview the list is filtered by: each row's state word stays in that counter's words (06-web.md section 4.0)
   const filter = parseFilter(state);
-  const overview = filter.overview ?? null;
   // the consumption figures show only in a list ordered by one of them (ADR-477 section 4; the store keeps them)
   const figures = (FIGURE_ORDERS as readonly string[]).includes(filter.order ?? '');
   const items = useMemo(
@@ -223,11 +221,10 @@ export function TaskTable({
           now,
           assignee: assignee === null ? null : personName(t, directory, assignee),
           topic: topic === null ? null : topicLabel(t, topicsBy.get(row.org_id)!, topic),
-          overview,
           figures,
         };
       }),
-    [rows, info, directories, showWorkgroup, several, unnamed, unnamedOrg, now, t, topicsBy, overview, figures],
+    [rows, info, directories, showWorkgroup, several, unnamed, unnamedOrg, now, t, topicsBy, figures],
   );
   // "Load more" of the plain list; while filtering, "Search further" loads the next pages instead
   const paging = !filtering;

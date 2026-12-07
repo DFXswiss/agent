@@ -23,6 +23,8 @@ export const COVERS = [
   'list:task.consumption',
   'tab:charges',
   'list:task.charges',
+  'tab:ci',
+  'list:task.ci',
 ];
 
 const tab = (task: string, id: string) => `${task}?tab=${id}`;
@@ -119,6 +121,17 @@ test('tab:consumption', async ({ volume }, info) => {
     ready: (page) => page.getByTestId('consumption.breakdown'),
     primary: (page) => page.getByTestId('consumption.reload'),
     also: ['list:task.consumption'],
+  });
+});
+
+// the runs of the platform's own CI of the volume task (ADR-691): one per pull request head, newest first
+test('tab:ci', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'tab:ci',
+    path: tab(orgPath(volume.data, `/t/${volume.data.big_task}`), 'ci'),
+    ready: (page) => page.getByTestId('ci.run').first(),
+    primary: (page) => page.getByTestId('ci.run.open').first(),
+    also: ['list:task.ci'],
   });
 });
 

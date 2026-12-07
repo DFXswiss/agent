@@ -430,6 +430,10 @@
       "group": "pr"
     },
     {
+      "action": "pr.involved",
+      "group": "pr"
+    },
+    {
       "action": "model.provider_outside_allowlist",
       "group": "runner"
     },
@@ -855,6 +859,10 @@
     },
     {
       "action": "read.workgroup.pr_link",
+      "group": "read"
+    },
+    {
+      "action": "read.workgroup.pr_involvement",
       "group": "read"
     },
     {

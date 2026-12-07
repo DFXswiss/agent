@@ -63,6 +63,8 @@ export const HIDDEN_KINDS: ReadonlySet<string> = new Set([
   'task.fields',
   'task.agent_name',
   'browser.action',
+  // the checks of the platform's own CI: the task's tab "CI" shows them (ADR-691), not the chat
+  'ci.check',
 ]);
 
 /** Rank of items at the same time: events by `scope_seq` first, then system rows. */
