@@ -379,7 +379,12 @@ start queue (VM-QUEUE, `08-monitoring.md` §4.2; not stale) holds a work start t
 (`WORK_WAIT_SECONDS`, the runner's alarm bound `SLOW_QUEUE_SECONDS`) when the device sampled it cannot start a work VM
 now, and the session's work VMs would run there (`13-work-vm.md`). It goes after every other device with room (levels
 1-3), also after one still catching up, and before a level-4 device; when every device with room is such a device the order
-is the one above, without a waiting reason - the queue never keeps a session from being placed. Reasons
+is the one above, without a waiting reason - the queue never keeps a session from being placed. The hub does not know
+whether a session will need a work VM, so every session is ordered this way, also away from a device with a running VM
+of the workgroup (level 1). The rule fails open where the hub cannot see the wait: a queue that is stale by the hub's
+clock (a device clock more than 60 s behind, samples arriving late), the gap between two requests of a task after a
+time-out (its place is kept without a queue entry), and an entry whose `since` cannot be read (ADR-471 addendum of
+2026-12-07). Reasons
 while waiting and their category for the situation view:
 `capacity_exhausted`, `placement_full` (the chosen device or VM is full) and `wg_vm_limit` (no longer given; kept for
 tasks stored with it) →

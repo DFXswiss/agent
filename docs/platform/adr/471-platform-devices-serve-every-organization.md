@@ -130,7 +130,9 @@ the one of ADR-075 §3), then the existing order (level, free slots, free VM mem
 one VM of that best one ranks like it, so there the level decides: a workgroup's running VM is used before a new VM is
 started elsewhere for a difference that would not hold one more VM. The steps count from the best device, not from
 zero, so no fixed boundary splits the devices; two devices less than one VM apart further down can still fall into
-neighbouring steps, never more than one apart. A platform device that joined an organization by itself is no candidate there while the organization has no
+neighbouring steps, never more than one apart. (Since the addendum of 2026-12-07 the running VM is used first only
+among devices whose work starts do not wait: a device whose work starts wait goes after the others even with the
+workgroup's running VM.) A platform device that joined an organization by itself is no candidate there while the organization has no
 platform access (section 1). Work, browser and test VMs of a session run on the session's device
 (13-work-vm.md), so they follow the same choice. The waiting reasons, refusals (level 4) and the device a person
 chose are unchanged.
@@ -208,8 +210,20 @@ holds a work start that had waited longer than `WORK_WAIT_SECONDS` (60 s, the ru
 device sampled it counts with `work_waits` and goes after every other device with room, before a level-4 device
 (03-api.md §4.6.2). It only reorders: when every device with room waits, the order of section 4 decides and no
 session waits for it. It uses only what the hub already stores (no new field, no migration), the same for every hub
-process and after a restart; the age is taken at the device's own sample time. A chosen device and the rules of an
+process and after a restart. The hub does not know whether a session will need a work VM, so every session is
+ordered this way, also away from a device that holds the workgroup's running VM. A chosen device and the rules of an
 organization's own devices are unchanged. It applies to every placement through the scheduler: a new task, a follow-up
 after a stop, the next attempt after a refusal and the move of a failed device (ADR-087). A session already on such a
 device stays there: ADR-631 moves a task off a device that is short of room and is the complete answer; this order
 holds until it is live.
+
+Its limits; each fails open, so the device is then not passed over:
+
+- The age of a start takes both times from the device (the sample's `ts`, the entry's `since`), so no clock
+  difference decides the age. Staleness, however, compares the hub's clock with the device's `ts` (`is_stale`, 60 s):
+  a device clock more than 60 s behind, or samples that arrive more than 60 s late, switch the rule off for that
+  device.
+- After a time-out the runner keeps the request's place without an admission ticket (`Place.kept_until`), so between
+  two requests of the same task the queue reports no work entry, and a placement in that gap goes to the device.
+- The outbox checks only the pattern of a stored `since`; an entry whose `since` names no real day (02-31) or whose
+  shape cannot be read proves no wait, and the other entries are still judged.

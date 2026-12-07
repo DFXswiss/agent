@@ -301,6 +301,21 @@ def test_a_device_catching_up_goes_after_every_device_with_room() -> None:
     )
 
 
+def test_the_place_of_the_work_queue_key() -> None:
+    """A device whose work starts wait (`work_waits`) ranks after the level-4 key and before the catch-up and the
+    capacity warning (03-api.md section 4.6.2, ADR-471 addendum of 2026-12-07): each case fails if the key moves."""
+    waiting = replace(dev(A, free=8), work_waits=True)
+    # after a device still catching up (fails with the key after `catching_up`)
+    assert [item.device_id for item in order([waiting, replace(dev(B, free=8), catching_up=True)])] == [B, A]
+    # before a level-4 device: one that refused the workgroup and has no free slot (fails with the key first)
+    refused = dev(B, vm="running", free=0, refused=True)
+    assert [item.device_id for item in order([waiting, refused])] == [A, B]
+    # after a device with the capacity warning that has room (fails with the key after `capacity.low`)
+    short = dev(B, vm="running", free=0)
+    assert short.capacity.low
+    assert [item.device_id for item in order([waiting, short])] == [B, A]
+
+
 def test_categories_cover_every_waiting_reason() -> None:
     assert set(CATEGORIES.values()) == {
         "waiting_for_capacity",

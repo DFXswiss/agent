@@ -12,14 +12,19 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Any
 
+import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.scheduler import load
 from agent_hub.scheduler.core import WORK_WAIT_SECONDS
-from tests.platform.hub.device.support import org_device_scene
+from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import Actor, World, new_id
+from tests.platform.hub.outbox.support import Outbox, item, sample
 from tests.platform.hub.tasks.support import CAPACITY, Desk
+
+IMPOSSIBLE = "2026-02-31T00:00:00.000Z"
+"""A time the outbox's pattern accepts (the day 31 exists) that names no real day."""
 
 LOW = {**CAPACITY, "vm_slots_free": 1, "pool_ready": 0}
 """The other device: fewer free slots and no warm pool, so without a queue the scene's device wins."""
@@ -135,3 +140,60 @@ def test_the_only_device_with_room_is_chosen_although_its_work_starts_wait(world
     task, session = desk.started()
     assert desk.session(session)["device_id"] == device.id
     assert desk.task(task)["state_reason"] is None
+
+
+def test_an_impossible_since_from_the_outbox_never_breaks_a_placement(world: World, fleet: Fleet) -> None:
+    """Review 2 of #726: the outbox checks only the pattern of `since`, so a day such as 02-31 is stored; the placement
+    passes over that entry and still judges the others."""
+    outbox = Outbox(Desk(org_device_scene(world)), fleet)
+    desk = outbox.desk
+    device, other = desk.scene.device, desk.scene.other_device
+    desk.online(device)
+    desk.online(other, LOW)
+    now = desk.hub.clock()
+    broken = {**entry(now, 0), "since": IMPOSSIBLE}
+
+    def push(origin_seq: int, *entries: dict[str, Any]) -> None:
+        counts = {"session": 0, "work": len(entries), "ci": 0}
+        queued = sample("device", device.id, outbox.now(), vm_queue={"counts": counts, "entries": list(entries)})
+        assert outbox.statuses(item(origin_seq, "metrics", {"samples": [queued]})) == [(origin_seq, "ok", None)]
+
+    push(1, broken)
+    assert waits(desk) == {device.id: False, other.id: False}
+    task, session = desk.started()
+    assert (desk.session(session)["device_id"], desk.task(task)["state_reason"]) == (device.id, None)
+    # beside a readable entry that waited too long the device is passed over
+    push(2, broken, entry(now, WORK_WAIT_SECONDS + 1))
+    assert waits(desk) == {device.id: True, other.id: False}
+    _task, second = desk.started()
+    assert desk.session(second)["device_id"] == other.id
+
+
+SAMPLED = "2026-12-07T12:00:00.000Z"
+LONG = {"kind": "work", "since": "2026-12-07T11:58:00.000Z"}
+"""A work start that had waited 120 s at `SAMPLED`."""
+
+
+@pytest.mark.parametrize(
+    ("queue", "waits_long"),
+    [
+        (None, False),
+        ({"stale": True, "ts": SAMPLED, "entries": [LONG]}, False),
+        ({"ts": SAMPLED, "entries": [LONG]}, False),  # no stale flag: not known to be fresh
+        ({"stale": False, "ts": SAMPLED, "entries": [LONG]}, True),
+        ({"stale": False, "ts": IMPOSSIBLE, "entries": [LONG]}, False),
+        ({"stale": False, "ts": None, "entries": [LONG]}, False),
+        ({"stale": False, "ts": SAMPLED, "entries": {"0": LONG}}, False),
+        ({"stale": False, "ts": SAMPLED}, False),
+        # a malformed entry next to a valid long-waiting one: passed over, the valid one still counts
+        ({"stale": False, "ts": SAMPLED, "entries": [{**LONG, "since": IMPOSSIBLE}, LONG]}, True),
+        ({"stale": False, "ts": SAMPLED, "entries": [{**LONG, "since": 17}, LONG]}, True),
+        ({"stale": False, "ts": SAMPLED, "entries": [{"kind": "work"}, LONG]}, True),
+        ({"stale": False, "ts": SAMPLED, "entries": ["work", None, LONG]}, True),
+        ({"stale": False, "ts": SAMPLED, "entries": [{**LONG, "since": IMPOSSIBLE}, "work", {"kind": "work"}]}, False),
+        ({"stale": False, "ts": SAMPLED, "entries": [{**LONG, "kind": "ci"}, {**LONG, "kind": None}]}, False),
+        ({"stale": False, "ts": SAMPLED, "entries": [{"kind": "work", "since": "2026-12-07T11:59:00.000Z"}]}, False),
+    ],
+)
+def test_work_waits_never_raises_for_stored_data(queue: dict[str, Any] | None, waits_long: bool) -> None:
+    assert load.work_waits(queue) is waits_long

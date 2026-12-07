@@ -40,9 +40,18 @@ platform devices are `Candidate.unpaid`.
 
 Work VM queue (until ADR-631): a device whose newest VM start queue (VM-QUEUE, `agent_hub.monitoring.vm_queue.queues`,
 the table `hub.device_vm_queue` every hub process reads alike) is not stale and holds a work start that had waited
-longer than `WORK_WAIT_SECONDS` when the device sampled it counts with `Candidate.work_waits`. Both times are the
-device's own (the sample's `ts` and the entry's `since`), so no clock difference between device and hub decides it. A
-device that never reported a queue, or whose queue is stale, does not count with it: absence proves no wait.
+longer than `WORK_WAIT_SECONDS` when the device sampled it counts with `Candidate.work_waits`. The age takes both times
+from the device (the sample's `ts` and the entry's `since`), so no clock difference decides the age. The rule fails
+open - the device is then not passed over - wherever the hub cannot see a wait:
+
+- a device that never reported a queue, or whose queue is stale: staleness compares the hub's clock with the device's
+  `ts` (`is_stale`, 60 s), so a device clock more than 60 s behind, or samples that arrive more than 60 s late, switch
+  the rule off for that device;
+- between two requests of the same task: after a time-out the runner keeps the request's place without an admission
+  ticket (`agent_runner.workvm.manager` `Place.kept_until`), so the queue reports no work entry until the next request
+  waits, and a placement in that gap goes to the device;
+- an entry whose shape or `since` cannot be read (the outbox checks only the pattern of `since`, so a day such as
+  02-31 is stored): that entry proves no wait, and the other entries are still judged.
 """
 
 from __future__ import annotations
@@ -57,6 +66,7 @@ import psycopg
 
 from agent_hub.billing import credit
 from agent_hub.crypto.encoding import parse_time
+from agent_hub.crypto.errors import CryptoError
 from agent_hub.platformjoin.sql import self_joined
 from agent_hub.scheduler.core import (
     NO_DEVICE,
@@ -165,16 +175,35 @@ def _rows(connection: Connection, wg_id: UUID | str, now: datetime, online_secon
     ).fetchall()
 
 
+def _readable_time(text: object) -> datetime | None:
+    """A stored contract time, or None when it cannot be read (an impossible date, another type)."""
+    try:
+        return parse_time(text)
+    except CryptoError:
+        return None
+
+
+def _waited_long(sampled: datetime, entry: object) -> bool:
+    """Whether one entry of a queue is a work start that had waited longer than `WORK_WAIT_SECONDS` at `sampled`; an
+    entry of another kind, of an unexpected shape or with an unreadable `since` proves no wait."""
+    if not isinstance(entry, Mapping) or entry.get("kind") != "work":
+        return False
+    since = _readable_time(entry.get("since"))
+    return since is not None and (sampled - since).total_seconds() > WORK_WAIT_SECONDS
+
+
 def work_waits(queue: Mapping[str, Any] | None) -> bool:
     """Whether a device's VM start queue (`agent_hub.monitoring.vm_queue.queues`, None: never reported) is not stale and
-    holds a work start that had waited longer than `WORK_WAIT_SECONDS` when the device sampled it (module docstring)."""
-    if queue is None or queue["stale"]:
+    holds a work start that had waited longer than `WORK_WAIT_SECONDS` when the device sampled it (module docstring).
+    Never raises for stored data: an unreadable `ts` or entry list proves no wait, an unreadable entry is passed over
+    and the others are still judged."""
+    if queue is None or queue.get("stale") is not False:
         return False
-    sampled = parse_time(queue["ts"])
-    return any(
-        entry["kind"] == "work" and (sampled - parse_time(entry["since"])).total_seconds() > WORK_WAIT_SECONDS
-        for entry in queue["entries"]
-    )
+    sampled = _readable_time(queue.get("ts"))
+    entries = queue.get("entries")
+    if sampled is None or not isinstance(entries, list):
+        return False
+    return any(_waited_long(sampled, entry) for entry in entries)
 
 
 def candidates(connection: Connection, wg_id: UUID | str, now: datetime, online_seconds: int) -> list[Candidate]:
