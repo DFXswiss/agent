@@ -84,23 +84,35 @@ export function HistoryTab({ orgId, taskId }: TaskTabProps) {
   const [answer, setAnswer] = useState<{ readonly base: string; readonly loaded: Loaded } | null>(null);
   const loaded: Loaded = answer?.base === base ? answer.loaded : LOADING;
   // a reading is never thrown away by a live change of the task (on a busy task every change would restart it and
-  // "loading" could last for good): each one answers, the newest started of the task (`base`) wins
-  const shown = useRef({ base, started: 0, answered: 0 });
-  useEffect(() => {
-    if (shown.current.base !== base) shown.current = { base, started: 0, answered: 0 };
-  }, [base]);
+  // "loading" could last for good), and readings never pile up: per task (`base`) at most one runs, and the live
+  // changes that arrive meanwhile ask for one more, started when it answers (so each answer is the newest)
+  const shown = useRef<{ readonly base: string; running: boolean; again: boolean } | null>(null);
   useEffect(() => {
     if (wg === '') return;
+    if (shown.current?.base !== base) shown.current = { base, running: false, again: false };
     const run = shown.current;
-    const mine = (run.started += 1);
-    const done = (next: Loaded) => {
-      if (shown.current !== run || mine < run.answered) return;
-      run.answered = mine;
-      setAnswer({ base, loaded: next });
+    if (run.running) {
+      run.again = true;
+      return;
+    }
+    const read = () => {
+      run.running = true;
+      void loadHistory(app.tasks, orgId, wg, taskId)
+        .then(
+          (source): Loaded => ({ status: 'ready', ...source }),
+          (failure: unknown): Loaded => ({ status: 'error', code: sendErrorCode(failure) }),
+        )
+        .then((next) => {
+          run.running = false;
+          if (shown.current !== run) return;
+          setAnswer({ base, loaded: next });
+          if (run.again) {
+            run.again = false;
+            read();
+          }
+        });
     };
-    loadHistory(app.tasks, orgId, wg, taskId)
-      .then((source) => done({ status: 'ready', ...source }))
-      .catch((failure: unknown) => done({ status: 'error', code: sendErrorCode(failure) }));
+    read();
   }, [app, orgId, wg, taskId, base, reading]);
   const events = useStore(
     useMemo(() => selectHistoryEvents(wg, taskId), [wg, taskId]),

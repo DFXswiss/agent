@@ -184,27 +184,33 @@ describe('the history tab', () => {
     expect(t.client.of(`GET /v1/orgs/${t.org}/audit`).length).toBe(reads + 1);
   });
 
-  it('keeps the newest reading when an older one answers after it', async () => {
+  it('runs one reading at a time: live changes meanwhile ask for one more, read when it answers', async () => {
     const t = await world();
     const answers: ((value: unknown) => void)[] = [];
     t.client.on(`GET /v1/orgs/${t.org}/audit`, () => new Promise((resolve) => answers.push(resolve)));
     mount(t, <HistoryTab orgId={t.org} taskId={TASK} />);
     await waitFor(() => expect(answers).toHaveLength(1));
-    // a live change of the task starts a second reading while the first one still runs
-    act(() =>
-      putTasks(t.store, [
-        taskRow(t, { number: 7, state: 'closed', last_activity_at: '2026-11-21T12:00:02.000Z' }) as TaskRow,
-      ]),
+    // three live changes of the task while the first reading still runs: no second reading starts yet
+    for (const second of ['02', '03', '04']) {
+      act(() =>
+        putTasks(t.store, [
+          taskRow(t, { number: 7, state: 'closed', last_activity_at: `2026-11-21T12:00:${second}.000Z` }) as TaskRow,
+        ]),
+      );
+    }
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(answers).toHaveLength(1);
+    // the first reading answers and is shown; then exactly one more reading starts for all three changes
+    await act(async () =>
+      answers[0]!({ rows: [row(t, 1, 'task.create', { captured: true })], next_before: null, actors: {} }),
     );
+    await waitFor(() => expect(what()).toContain('Captured the task'));
     await waitFor(() => expect(answers).toHaveLength(2));
     const closed = [row(t, 2, 'task.close', {}), row(t, 1, 'task.create', { captured: true })];
     await act(async () => answers[1]!({ rows: closed, next_before: null, actors: {} }));
     await waitFor(() => expect(what()).toContain('Closed the task'));
-    // the first reading answers late, with the older rows: the newer history stays
-    await act(async () =>
-      answers[0]!({ rows: [row(t, 1, 'task.create', { captured: true })], next_before: null, actors: {} }),
-    );
-    expect(what()).toContain('Closed the task');
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(answers).toHaveLength(2);
   });
 
   it('names the person whose instruction an agent followed, else "An agent"', async () => {
