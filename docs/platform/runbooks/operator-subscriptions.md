@@ -4,14 +4,14 @@ Sessions of approved organizations use the operator's Claude subscriptions on a 
 connecting an account ([ADR-052](../adr/052-operator-subscriptions.md), [05 §10.1](../spec/05-runner.md#101-selection)).
 Only the runner changes; the hub and the web client show the access as `claude_subscription`.
 
-**Central procedure (rule [E-61](../KONZEPT.md#e-61), [ADR-538](../adr/538-a-runner-is-only-hardware.md)).** The
+**Central procedure (rule [E-62](../KONZEPT.md#e-62), [ADR-538](../adr/538-a-runner-is-only-hardware.md)).** The
 operator's subscriptions do not belong on a runner device. Their place is the platform: the operator logs each one in
 as a further subscription of the operator's account (web client, subscriptions; [ADR-090](../adr/090-every-subscription-logged-in-centrally.md)
 §1–§3) and sets its use to `pool`. The central executor logs it in, renews and measures it; the organizations that may
 use the pool stay the root-signed `org_operator_subscriptions` of the platform log ([ADR-079](../adr/079-no-approval-as-precondition.md)).
 No token file, no directory, no setting and no renewal tool exists on any device. Move the subscriptions only once the
 central executor is live (ADR-538 P2) and the pool serves from records (P3); before that, a further subscription
-would still be logged in and renewed on a runner device, against rule E-61. Until then the token files below stay as
+would still be logged in and renewed on a runner device, against rule E-62. Until then the token files below stay as
 they are.
 
 Sections 1–4 below are the **legacy path** of the devices installed before the strip of ADR-538 (a device installed

@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-30)
 Changed 2026-12-02 by [ADR-484](484-cloud-task-window.md): the local session and its launcher are removed, so no launcher runs `rules sync` any more (decision 7); `claude watch`, `rules set` and `rules clear` keep the file up to date.
-Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-61): from P4 the central executor opens the record and hands the rules to the session sealed to the guest's boot key; a runner device of the platform no longer opens it, and from P6 it holds no `CK` (§2); devices of an organization keep this decision until D-538-1 (§6).
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): from P4 the central executor opens the record and hands the rules to the session sealed to the guest's boot key; a runner device of the platform no longer opens it, and from P6 it holds no `CK` (§2); devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): E-48 (its entry in [part B](../KONZEPT.md#teil-b--regeln-und-entscheide-des-auftraggebers) is pending the owner's word), [§10 Punkt 1](../KONZEPT.md#k-10-b1), [§5 Punkt 1](../KONZEPT.md#k-5-b1), [§5 Punkt 2](../KONZEPT.md#k-5-b2), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no

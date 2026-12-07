@@ -1,7 +1,7 @@
 # ADR-470: A platform key gives every platform device the credentials of every person, the hub stays blind
 
 Status: Accepted (2026-12-02; rule E-50 of the owner, way A chosen by the implementation and reported to the owner)
-Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-61): §2 and §3: from step P5 new secrets go to a second key family, the central platform key, wrapped only for central executors (ADR-538 §5); its epoch, usable and sealing rules are those of §2 and §3 unchanged, and from P5 nobody seals a `CK` for an epoch of this platform key. Runner devices keep this platform key for reading until the strip (P6); from P6 on only devices named in a central certificate are recipients of its wraps.
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §2 and §3: from step P5 new secrets go to a second key family, the central platform key, wrapped only for central executors (ADR-538 §5); its epoch, usable and sealing rules are those of §2 and §3 unchanged, and from P5 nobody seals a `CK` for an epoch of this platform key. Runner devices keep this platform key for reading until the strip (P6); from P6 on only devices named in a central certificate are recipients of its wraps.
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§1](../KONZEPT.md#k-1), [§5](../KONZEPT.md#k-5), [Idee 30](../KONZEPT.md#k-idee-30)
 - Deviates from DESIGN.md: no

@@ -48,7 +48,7 @@ locally at the box as above, then run `agent-runner mac ready <box> --host-key S
 when the whole check holds.
 
 ## 5. MDM connector
-**Legacy path until ADR-538 P4** (rule [E-61](../KONZEPT.md#e-61)): the connector calls the MDM with the operator's
+**Legacy path until ADR-538 P4** (rule [E-62](../KONZEPT.md#e-62)): the connector calls the MDM with the operator's
 credential, so it moves to the central executor of the platform; the Mac controller then asks the central executor
 for the erase of its box. Until then it stays on the controller as described here; `doctor` `hardware_only` names the
 setting while it is set, and the strip ([runner-installation.md §7](runner-installation.md#7-strip-an-existing-runner-device))

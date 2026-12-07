@@ -6,7 +6,7 @@ the branch keeper, section 4 in the harness rules; section 5 rests with the CI t
 by [ADR-504](504-migration-ids-instead-of-numbers.md): in a series that `.agent/migration-ids.json` names, sections 1
 to 4 hold with IDs instead of numbers as ADR-504 §6 says (no `taken`, no `gap`; the keeper converts and restamps);
 numbered series keep this ADR, amended by ADR-504 §7 for the repair of a duplicate.
-Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-61): §3 - the keeper's renumbering merge commit is computed, signed and pushed by the central executor, with the workspace export and import sealed between the guest and the central executor (§2, §4, P4); devices of an organization keep this decision until D-538-1 (§6).
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §3 - the keeper's renumbering merge commit is computed, signed and pushed by the central executor, with the workspace export and import sealed between the guest and the central executor (§2, §4, P4); devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no

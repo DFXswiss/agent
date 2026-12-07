@@ -1,7 +1,7 @@
 # ADR-387: Done tasks are booked as completed by the system and shown as such
 
 Status: Accepted (2026-12-01)
-Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-61): for sessions on platform devices the central executor reads the pull requests' state with the acting identity and reports `POST /v1/device/pr-outcomes`; the runner hands it the sealed link (§2, §4, P1 and P4); devices of an organization keep this decision until D-538-1 (§6).
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): for sessions on platform devices the central executor reads the pull requests' state with the acting identity and reports `POST /v1/device/pr-outcomes`; the runner hands it the sealed link (§2, §4, P1 and P4); devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [E-41](../KONZEPT.md#e-41), [E-21](../KONZEPT.md#e-21)
 - Deviates from DESIGN.md: no

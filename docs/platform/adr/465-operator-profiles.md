@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-12-02) · Decision of the client · Specification: `docs/platform/spec/05-runner.md` §5.6 ·
 Decision 6 amended by the addendum of 2026-12-02 (the operator's root only on platform devices)
-Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-61): the platform profile no longer installs the `login` extra and Chromium.
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the platform profile no longer installs the `login` extra and Chromium.
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no

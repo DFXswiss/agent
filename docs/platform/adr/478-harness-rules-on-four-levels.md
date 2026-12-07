@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-12-02; the owner's decisions on the four questions of the draft are in "Decisions of the
 owner"); amends ADR-344
-Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-61): level 4 is opened, and `rules.set` of the level `personal` is written, by the central executor (the device that holds `CK`), never by a runner device of the platform (§2, P4); the organization and workgroup levels follow ADR-538 §4a from P7; devices of an organization keep this decision until D-538-1 (§6).
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): level 4 is opened, and `rules.set` of the level `personal` is written, by the central executor (the device that holds `CK`), never by a runner device of the platform (§2, P4); the organization and workgroup levels follow ADR-538 §4a from P7; devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [§10 Punkt 1](../KONZEPT.md#k-10-b1), [§5 Punkt 1](../KONZEPT.md#k-5-b1), [§5 Punkt 2](../KONZEPT.md#k-5-b2), [§12](../KONZEPT.md#k-12), [E-04](../KONZEPT.md#e-04), [E-27](../KONZEPT.md#e-27), [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no
