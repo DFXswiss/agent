@@ -18,7 +18,8 @@ closes the task as usual) and `task.fields` (custom field values and labels).
 - **Dry run by default**: every row is checked (types, ranges, options, persons, labels, uniqueness within the file and
   in the topic) and reported as `create`, `update`, `unchanged` or `error` with its reasons; `--apply` writes, and only
   when no row has an error: otherwise it fails with `invalid_argument` (`reason` `rows_invalid`, the counts and each
-  failed row's number with its reasons) and writes nothing.
+  failed row's number with its reasons) and writes nothing. `--title-max N` names each title longer than N characters
+  as the row's warning `title_long` (`warnings`; never an error, `--apply` writes it as it is).
 - **Idempotent on a unique field** (`--key <field name>`, default the topic's only unique text field): a row whose key a
   task of the topic holds updates that task - only the columns of the file, only where they differ - instead of
   creating one; re-running the same file changes nothing. A row without a key value is an error (`key_empty`), a file
@@ -170,6 +171,9 @@ class Options:
     ignore: tuple[str, ...] = ()
     mapping: tuple[str, ...] = ()
     """`--map COLUMN=TARGET`: a column of the file read as a standard column or a custom field (its name or ID)."""
+    title_max: int | None = None
+    """`--title-max N`: a title longer than N characters (code points) is the row's warning `title_long`, never an
+    error (a convention of the list the file comes from, ADR-455 section 5)."""
 
 
 UMLAUTS = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss"})
@@ -280,6 +284,8 @@ class Planned:
     labels: list[str] | None = None
     """Label names, None when the file has no `labels` column."""
     errors: list[dict[str, str]] = field(default_factory=list)
+    warnings: list[dict[str, str]] = field(default_factory=list)
+    """What the report names without refusing the row (`title_long` of `--title-max`)."""
     action: str = "create"
     task_id: str | None = None
     changes: list[str] = field(default_factory=list)
@@ -398,6 +404,8 @@ def parse_row(
             if target == "title":
                 if text.strip():  # an empty title keeps the task's title (a new task needs one: `title_missing`)
                     sealed["title"] = text
+                    if options.title_max is not None and len(text.strip()) > options.title_max:
+                        planned.warnings.append({"column": column, "reason": "title_long"})
             elif target in SEALED:
                 value = repository(text, options.repo_owner) if target == "repo" else text
                 sealed[SEALED[target]] = value.strip()
@@ -709,6 +717,7 @@ def report(item: Planned, key: str | None) -> dict[str, Any]:
         "title": item.meta.get("title"),
         "changes": item.changes,
         "errors": item.errors,
+        "warnings": item.warnings,
     }
 
 
@@ -721,6 +730,8 @@ def task_import(account: Account, wg: str, topic: str, path: str, options: Optio
     columns, rows = read_table(path)
     if options.repo_owner is not None and tickets.GITHUB_ORG_RE.fullmatch(options.repo_owner) is None:
         raise invalid("github_org_invalid")
+    if options.title_max is not None and options.title_max < 1:
+        raise invalid("title_max_invalid")
     context = Known(account, org, wg, topic)
     mapped = mapped_columns(columns, context.fields, options)
     key = key_field(context.fields, options.key, mapped)
@@ -761,6 +772,7 @@ def _import(account: Account, args: Any, context: Context) -> dict[str, Any]:
         create_labels=args.create_labels,
         ignore=tuple(args.ignore_column or ()),
         mapping=tuple(args.map or ()),
+        title_max=args.title_max,
     )
     return task_import(account, args.wg, args.topic, args.file, options)
 
@@ -789,6 +801,9 @@ def register(tree: Tree) -> None:
     sub.add_argument("--repo-owner", help="the owner of a repo column that names only the repository")
     sub.add_argument("--create-labels", action="store_true", help="create the labels the file names that are missing")
     sub.add_argument("--ignore-column", action="append", metavar="NAME", help="a column to leave out, repeatable")
+    sub.add_argument(
+        "--title-max", type=int, metavar="N", help="warn of a title longer than N characters (title_long, no error)"
+    )
     sub.add_argument(
         "--map",
         action="append",

@@ -579,6 +579,21 @@ def test_a_file_imported_again_after_an_archive_is_unchanged() -> None:
     assert customfields.parse_value(multi, "", ["a1"]) is None  # clearing an archived field stays allowed
 
 
+def test_a_title_longer_than_title_max_is_a_warning() -> None:
+    """`--title-max N`: a title over N code points is the row's warning `title_long`, never an error; without the
+    option no title warns."""
+    known = Known([])
+    rows = [{"ID": "K-1", "title": "x" * 31}, {"ID": "K-2", "title": " " + "ä" * 30 + " "}, {"ID": "K-3"}]
+    mapped = {"ID": f"field:{F1}", "title": "title"}
+    planned = taskimport.plan(known, rows, mapped, taskimport.Options(title_max=30), F1)  # type: ignore[arg-type]
+    assert [item.warnings for item in planned] == [[{"column": "title", "reason": "title_long"}], [], []]
+    assert [item.action for item in planned[:2]] == ["create", "create"]
+    assert taskimport.report(planned[0], F1)["warnings"] == [{"column": "title", "reason": "title_long"}]
+    plain = taskimport.plan(known, rows[:1], mapped, taskimport.Options(), F1)  # type: ignore[arg-type]
+    assert plain[0].warnings == []
+    assert taskimport.report(plain[0], F1)["warnings"] == []
+
+
 def test_import_people_and_labels() -> None:
     known = Known([])
     assert taskimport.person(known, " ") is None  # type: ignore[arg-type]
