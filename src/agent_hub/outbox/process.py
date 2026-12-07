@@ -130,6 +130,8 @@ class Outcome:
     results: list[Result]
     effects: Effects = field(default_factory=Effects)
     after: list[Callable[[], None]] = field(default_factory=list)
+    notices: list[Any] = field(default_factory=list)
+    """The notification rows of the stored items, published by the route after the commit (`publish_rows`)."""
 
     def answer(self) -> dict[str, Any]:
         """The response body of `POST /v1/device/outbox`."""
@@ -338,6 +340,7 @@ def process(
             if refusal is None:
                 outcome.effects.extend(item.effects)
                 outcome.after.extend(item.after)
+                outcome.notices.extend(item.notices)
         code = None if refusal is None else refusal.code
         if refusal is None:
             outcome.results.append(Result(seq, "ok"))
