@@ -25,7 +25,10 @@ switched-off computer never stop, pause or change the session; opening it again 
   who may not read it. `Ctrl-b d` detaches and ends the window; when the connection breaks (sleep, network), it
   attaches again by itself; when the session's pane ends (the session ended or was replaced), it waits for the next
   main session and attaches to it. Outside a terminal it opens Terminal with this command, and without Terminal (no
-  Mac) it names the command. Several windows run side by side, also for the same task.
+  Mac) it names the command. Several windows run side by side, also for the same task. An image or a file dragged
+  into the window, or an image on this computer's clipboard pasted with Ctrl+V, reaches the session: it is uploaded
+  as a prompt attachment and the pane gets its path in the VM (`agent_platform.windowfiles`, ADR-544 section "Files
+  into the window"), for a device that announced it.
 - `window log TASK`: the task's text log from its beginning and live (E-46, the platform's record of the session): it
   names every author by the name the web app shows (`View.who`: an agent by its person, a device as agent.dfx.swiss, an
   ID only without a name) and says in plain words what the person needs to know: the hub not reachable (and again
@@ -33,7 +36,8 @@ switched-off computer never stop, pause or change the session; opening it again 
   for an answer, finished its turn, failed, closed.
 
 Nothing of the screen is read, drawn or recorded here (E-46): the window passes SSH's encrypted bytes between the
-person's `ssh` and the hub, and the text log prints text the hub holds anyway.
+person's `ssh` and the hub, looks at the person's keys only for a dragged file or a pasted image and stores none, and
+the text log prints text the hub holds anyway.
 """
 
 from __future__ import annotations
@@ -56,7 +60,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from agent_platform import tasks, terminal
+from agent_platform import tasks, terminal, windowfiles
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.devicereq import device_keys
@@ -301,6 +305,8 @@ def problem(error: PlatformError) -> str:
     # carries the hub's own code (`hub_error`, for example `not_paired` for a key the hub does not know) is the hub's
     local = error.code in ON_THIS_COMPUTER and "hub_error" not in error.fields
     who = "This computer stopped it" if local else f"{HUB} refused it"
+    if error.code == "device_request_failed":
+        who = "The session's device did not finish it"  # the hub passed the request on; the device answered so
     return f"{who}: {error.code}{named}. {shown['next']}"
 
 
@@ -422,7 +428,8 @@ class Window:
                 main = tasks.main_session(answer)
                 state = None if main is None else main.get("state")
                 if main is not None and state in PANE_STATES and isinstance(main.get("device_id"), str):
-                    if self.once(str(main["session_id"]), str(main["device_id"])):
+                    wg = answer["task"].get("wg_id")
+                    if self.once(str(main["session_id"]), str(main["device_id"]), wg if isinstance(wg, str) else None):
                         return {"task_id": self.task, "opened": "attached", "connections": self.connections}
                 else:
                     # no Claude Code yet: it starts (a new session), or the task waits for something the situation names
@@ -442,9 +449,12 @@ class Window:
             except KeyboardInterrupt:
                 self.local.say(INTERRUPTED)
 
-    def once(self, session: str, device: str) -> bool:
-        """One connection to the session's pane; True when the person detached (the window ends)."""
-        if terminal.FEATURE not in terminal.device_features(self.account, device):
+    def once(self, session: str, device: str, wg: str | None = None) -> bool:
+        """One connection to the session's pane; True when the person detached (the window ends). Files dragged or
+        pasted into the window reach the session of a device that places them (`windowfiles.FEATURE`) in the task's
+        workgroup `wg`; with another device the keys go to `ssh` unchanged."""
+        features = terminal.device_features(self.account, device)
+        if terminal.FEATURE not in features:
             self.say(OUTDATED.format(task=self.task))
             self.local.sleep(RETRY_S)
             return False
@@ -452,7 +462,8 @@ class Window:
         if keys is None:
             raise PlatformError("no_device", reason="device_not_assigned")
         self.say(OPENED.format(task=self.task))
-        found = self.local.attach(self.account, session, self.window, (device, keys), ssh=self.ssh)
+        files = wg if windowfiles.FEATURE in features else None
+        found = self.local.attach(self.account, session, self.window, (device, keys), ssh=self.ssh, wg=files)
         self.connections += 1
         self.shown = ""
         if found.status == 0:

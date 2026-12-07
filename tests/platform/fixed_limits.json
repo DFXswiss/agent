@@ -542,6 +542,12 @@
   "src/agent_hub/subscriptions/routes.py": {
    "MAX_SAFE_INTEGER": "integer"
   },
+  "src/agent_hub/subscriptions/sessions.py": {
+   "SERVED_MAX": "answer"
+  },
+  "src/agent_hub/subscriptions/usage.py": {
+   "BY_SESSION_MAX": "page"
+  },
   "src/agent_hub/support/routes.py": {
    "RELEASES_MAX": "page"
   },
@@ -1361,6 +1367,12 @@
   },
   "src/agent_runner/profiling/requests.py": {
    "MAX_CHUNKS": "answer"
+  },
+  "src/agent_runner/ci/install.py": {
+   "MAX_ID": "integer"
+  },
+  "src/agent_runner/ci/setup.py": {
+   "STATE_MAX_S": "time"
   }
  },
  "slices": {
@@ -1464,6 +1476,10 @@
   "src/agent_runner/workvm/manager.py": {
    "str(answer.get('final_url', ''))[:8192]": "size",
    "str(answer.get('title', ''))[:1024]": "size"
+  },
+  "src/agent_runner/ci/install.py": {
+   "lines[-1][:200]": "size",
+   "out.strip()[:200]": "size"
   }
  },
  "sql": {},
@@ -1704,6 +1720,8 @@
    "/$defs/price_list_body/properties/tokens/properties/factors/properties/platform/anyOf/0/maximum": "integer",
    "/$defs/price_list_token_amount/anyOf/0/maximum": "integer",
    "/$defs/subscription_reading/properties/windows/maxItems": "answer",
+   "/$defs/session_subscriptions/properties/served/maxItems": "answer",
+   "/$defs/session_subscriptions/properties/served/items/properties/token_share/maximum": "integer",
    "/$defs/task_row/properties/number/maximum": "integer",
    "/$defs/platform_epoch/maximum": "integer"
   },
@@ -1829,6 +1847,7 @@
   "contracts/api/subscriptions-usage.response.json": {
    "/$defs/count/maximum": "integer",
    "/$defs/percent/maximum": "integer",
+   "/$defs/person/properties/by_session/maxItems": "page",
    "/$defs/person/properties/token_share/maximum": "integer",
    "/$defs/subscription_usage/properties/people/maxItems": "answer",
    "/properties/subscriptions/maxItems": "answer"
@@ -2313,6 +2332,12 @@
    "/$defs/pull_address/properties/number/maximum": "integer",
    "/$defs/pull_state/oneOf/0/properties/number/maximum": "integer",
    "/$defs/pull_state/oneOf/1/properties/number/maximum": "integer"
+  },
+  "contracts/requests/terminal.attach.request.json": {
+   "/oneOf/1/properties/files/maxItems": "answer"
+  },
+  "contracts/requests/terminal.attach.response.json": {
+   "/oneOf/0/properties/paths/maxItems": "answer"
   },
   "contracts/requests/vnc.open.response.json": {
    "/oneOf/0/properties/idle_seconds/maximum": "time"

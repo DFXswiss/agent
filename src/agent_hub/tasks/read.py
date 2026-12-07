@@ -23,8 +23,9 @@
   task's newest model switch (`model_switch`, null without one).
 - `get_session(session)`: the session row, its newest 1000 transitions, usage, VM, the IDs of its first 1000
   children (oldest first), `undelivered_control`, a stop or interrupt the hub accepted that has not taken effect in
-  time, with its reason (`agent_hub.sessions.controls.undelivered`; null without one), and `device_online`, whether
-  the session's device is online now (`agent_hub.stream.presence.is_online`, null without a device).
+  time, with its reason (`agent_hub.sessions.controls.undelivered`; null without one), `device_online`, whether the
+  session's device is online now (`agent_hub.stream.presence.is_online`, null without a device), and `subscriptions`,
+  the Claude subscriptions that served it (`agent_hub.subscriptions.sessions`, ADR-103 section 5).
 
 Rows hold metadata only; the title and every content stay in events.
 """
@@ -49,6 +50,7 @@ from agent_hub.device.tasks import EPOCH, decode_cursor, encode_cursor
 from agent_hub.errors import HubError
 from agent_hub.sessions import controls, rows
 from agent_hub.stream import presence
+from agent_hub.subscriptions import sessions as served
 
 Connection = psycopg.Connection[Any]
 LIST_DEFAULT = 50
@@ -368,12 +370,17 @@ def get_session(connection: Connection, session_id: UUID, now: datetime, window:
         (session_id, CHILDREN_MAX),
     ).fetchall()
     device = session.get("device_id")
+    usage = rows.usage_json(connection, session_id)
+    tokens = 0 if usage is None else sum(usage[name] for name in served.TOKENS)
     return {
         "session": session,
         "transitions": rows.session_transitions(connection, session_id, SESSION_TRANSITIONS),
-        "usage": rows.usage_json(connection, session_id),
+        "usage": usage,
         "vm": rows.vm_json(connection, session["vm_id"]),
         "children": [str(row[0]) for row in children],
         "undelivered_control": controls.undelivered(connection, session, now, window),
         "device_online": None if device is None else presence.is_online(connection, device, now, window),
+        "subscriptions": served.served_one(
+            connection, session_id, (session.get("model_access"), tokens, session.get("ended_at") is not None)
+        ),
     }

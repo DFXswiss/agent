@@ -515,14 +515,19 @@ class Person:
     features: frozenset[str] = frozenset({"terminal"})
     keys: Any = KEYS
     attached: list[tuple[Any, ...]] = field(default_factory=list)
+    wgs: list[str | None] = field(default_factory=list)
+    """The workgroup each connection put dragged or pasted files into (None: the keys went to `ssh` unchanged)."""
 
     def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(tasks, "task_answer", lambda _account, _task: self.answers.pop(0))
         monkeypatch.setattr(terminal, "device_features", lambda _account, _device: self.features)
         monkeypatch.setattr(window, "device_keys", lambda _account, _device: self.keys)
 
-    def attach(self, account: Any, session: str, slot: str, target: Any, *, ssh: str) -> terminal.Attached:
+    def attach(
+        self, account: Any, session: str, slot: str, target: Any, *, ssh: str, wg: str | None = None
+    ) -> terminal.Attached:
         self.attached.append((session, slot, target, ssh))
+        self.wgs.append(wg)
         end = self.ends.pop(0)
         if isinstance(end, BaseException):
             raise end
@@ -554,6 +559,25 @@ def test_the_window_attaches_as_soon_as_claude_code_runs_and_ends_with_a_detach(
     assert (session, target, ssh) == ("0193a000-0000-7000-8000-0000000000e1", (DEVICE, KEYS), SSH)
     assert is_uuid7(slot)  # the window's own slot
     assert mac.slept == [window.RETRY_S, window.RETRY_S, window.RETRY_S]
+    assert person.wgs == [None]  # a device without `terminal.files`: the keys go to ssh unchanged
+
+
+def test_files_go_into_the_tasks_workgroup_only_for_a_device_that_places_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-544 "Files into the window": the window filters a dragged file or a pasted image only for a device that
+    announced `terminal.files`, and puts them into the workgroup of the task it shows."""
+    task = uuid7()
+    working = answer_of(task, "working")
+    odd = answer_of(task, "working")
+    odd["task"]["wg_id"] = None  # an answer without the workgroup: no files, the keys go on unchanged
+    person = Person([working, odd], [255, 0], features=frozenset({"terminal", "terminal.files"}))
+    person.install(monkeypatch)
+    mac = Mac(tmp_path, present={SSH})
+    local = mac.make()
+    local.attach = person.attach
+    assert window.window_open(signed_in_stub(), local, task)["connections"] == 2
+    assert person.wgs == [working["task"]["wg_id"], None]
 
 
 def test_the_window_connects_again_after_a_break_and_waits_for_the_next_session(
