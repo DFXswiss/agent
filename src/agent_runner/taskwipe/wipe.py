@@ -192,9 +192,8 @@ def code_of(exc: BaseException) -> str:
         return exc.reason
     if isinstance(exc, RunnerError) and _CODE_RE.fullmatch(exc.code):
         return exc.code
-    if isinstance(exc, OSError) and exc.errno in errno.errorcode:
-        return errno.errorcode[exc.errno].lower()
-    return "error"
+    number = exc.errno if isinstance(exc, OSError) else None
+    return errno.errorcode[number].lower() if number in errno.errorcode and number is not None else "error"
 
 
 # -- the IDs ---------------------------------------------------------------------------------------------------------
@@ -213,7 +212,7 @@ async def columns(conn: AsyncConnection[Any]) -> dict[str, dict[str, str]]:
     return found
 
 
-async def _texts(conn: AsyncConnection[Any], query: sql.Composable | str, params: Mapping[str, Any]) -> set[str]:
+async def _texts(conn: AsyncConnection[Any], query: sql.Composed | str, params: Mapping[str, Any]) -> set[str]:
     cursor = await conn.execute(query, params)
     return {str(row[0]) for row in await cursor.fetchall() if row[0] is not None}
 
@@ -232,28 +231,23 @@ async def collect(conn: AsyncConnection[Any], task_id: str) -> Ids:
         query = sql.SQL("SELECT session_id FROM runner.{} WHERE task_id = %(task)s").format(sql.Identifier(table))
         sessions |= await _texts(conn, query, params)
     params["sessions"] = sorted(sessions)
-    operations = await _texts(
-        conn, "SELECT id FROM runner.operation WHERE task_id = %(task)s OR session_id = ANY(%(sessions)s::uuid[])", params
-    )
+    of_task = "task_id = %(task)s OR session_id = ANY(%(sessions)s::uuid[])"
+    operations = await _texts(conn, f"SELECT id FROM runner.operation WHERE {of_task}", params)
     for table in _with(tables, "task_id", "operation_id"):
         query = sql.SQL("SELECT operation_id FROM runner.{} WHERE task_id = %(task)s").format(sql.Identifier(table))
         operations |= await _texts(conn, query, params)
     params["operations"] = sorted(operations)
-    objects = await _texts(
-        conn,
-        "SELECT object_id FROM runner.context_object WHERE task_id = %(task)s OR session_id = ANY(%(sessions)s::uuid[])",
-        params,
-    )
+    objects = await _texts(conn, f"SELECT object_id FROM runner.context_object WHERE {of_task}", params)
     events: set[str] = set()
-    for query in (
+    for text in (
         "SELECT event_id FROM runner.prompt_event WHERE task_id = %(task)s",
-        "SELECT event_id FROM runner.prompt_delivery WHERE task_id = %(task)s OR session_id = ANY(%(sessions)s::uuid[])",
+        f"SELECT event_id FROM runner.prompt_delivery WHERE {of_task}",
         "SELECT event_id FROM runner.read_event WHERE task_id = %(task)s",
         "SELECT event_id FROM runner.operation_result WHERE operation_id = ANY(%(operations)s::uuid[])",
         "SELECT result_event_id FROM runner.operation WHERE id = ANY(%(operations)s::uuid[])",
         "SELECT prompt_id FROM runner.platform_prompt WHERE session_id = ANY(%(sessions)s::uuid[])",
     ):
-        events |= await _texts(conn, query, params)
+        events |= await _texts(conn, text, params)
     cursor = await conn.execute(
         "SELECT id::text, vm_id FROM runner.session WHERE task_id = %(task)s AND vm_id IS NOT NULL ORDER BY id", params
     )
@@ -416,7 +410,7 @@ def audit_body(task_id: str, result: str, detail: Mapping[str, object]) -> dict[
 
 def retry_delay(attempts: int) -> float:
     """The wait before the next attempt after `attempts` failed ones."""
-    return min(RETRY_S * 2 ** max(attempts - 1, 0), RETRY_MAX_S)
+    return min(RETRY_S * float(1 << min(max(attempts - 1, 0), 20)), RETRY_MAX_S)
 
 
 class Wiper:
@@ -517,9 +511,7 @@ class Wiper:
         if await bulkio.run(files_naming, self.roots, ids.all):
             raise WipeFailed("files_left")
         async with self.pool.connection() as conn, conn.transaction():
-            cursor = await conn.execute(
-                "SELECT 1 FROM runner.task_wipe WHERE task_id = %s FOR UPDATE", (task_id,)
-            )
+            cursor = await conn.execute("SELECT 1 FROM runner.task_wipe WHERE task_id = %s FOR UPDATE", (task_id,))
             if await cursor.fetchone() is None:
                 raise _Forgotten
             held = await self.gate(conn, task_id)

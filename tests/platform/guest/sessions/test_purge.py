@@ -9,7 +9,6 @@ from pathlib import Path
 import pytest
 
 from agent_guest import sessions
-from agent_guest.control import ControlContext
 from agent_guest.control_routes import purge as purge_route
 from agent_guest.state import StateError
 from tests.platform.guest.conftest import ControlClient
@@ -61,12 +60,12 @@ def test_a_user_that_cannot_be_removed_answers_unavailable(
     assert control(control_client, FIRST) == (200, {})
 
 
-def test_purge_of_an_unknown_session_raises_not_found(manager: sessions.SessionManager, context: ControlContext) -> None:
+def test_purge_of_an_unknown_session_raises_not_found(manager: sessions.SessionManager) -> None:
     with pytest.raises(StateError) as raised:
         manager.purge(UNKNOWN)
     assert raised.value.code == "not_found"
 
 
 def test_the_module_registers_the_action() -> None:
-    assert purge_route.CONTROL_ACTIONS == {"purge": purge_route.purge}
     assert sessions.control_actions()["purge"] is purge_route.purge
+    assert set(purge_route.CONTROL_ACTIONS) == {"purge"}

@@ -39,8 +39,12 @@ async def prepared(pool: Any) -> None:
             " ('old', 'golden-old', '2.1.330', '0.59.0', %s, 'sha256:x', 'retired')",
             (["ADR-724"], ["HOT-2"]),
         )
-        for vm_id, golden, state in ((NEW, "new", "running"), (OLD, "old", "running"), (STOPPED, "new", "stopped"),
-                                     (DELETED, "new", "deleted")):
+        for vm_id, golden, state in (
+            (NEW, "new", "running"),
+            (OLD, "old", "running"),
+            (STOPPED, "new", "stopped"),
+            (DELETED, "new", "deleted"),
+        ):
             await conn.execute(
                 "INSERT INTO runner.vm (id, lima_name, golden_version, state, control_token_hash, cpus, memory_mib)"
                 " VALUES (%s, %s, %s, %s, 'h', 2, 4096)",

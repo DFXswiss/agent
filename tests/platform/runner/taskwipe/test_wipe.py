@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from psycopg import sql
 from psycopg.types.json import Jsonb
 
 from agent_runner.crypto.ids import uuid7
@@ -169,13 +170,15 @@ def wiper(rig: Rig) -> Wiper:
 # -- the artefacts of a task -------------------------------------------------------------------------------------------
 
 AT = datetime(2026, 12, 7, 12, 0, tzinfo=UTC)
-COVERED = (
-    "branch_keeper browser_session context_object context_pr_involvement context_pr_link context_session credit_pause"
-    " git_tree github_selection golden_switch_hold mac mac_erase mac_mirror merge_prep model_pause mode_driver"
-    " moved_target operation operation_result operator_binding operator_origin orchestrator orchestrator_state"
-    " ping platform_prompt pr_outcome profile_event prompt_delivery prompt_event prompt_withdrawal read_event session"
-    " session_profile subagent_instruction task_mode test_run turn_retry vm workspace_state workvm workvm_mirror"
-).split()
+COVERED = [
+    *("branch_keeper", "browser_session", "context_object", "context_pr_involvement", "context_pr_link"),
+    *("context_session", "credit_pause", "git_tree", "github_selection", "golden_switch_hold", "mac", "mac_erase"),
+    *("mac_mirror", "merge_prep", "model_pause", "mode_driver", "moved_target", "operation", "operation_result"),
+    *("operator_binding", "operator_origin", "orchestrator", "orchestrator_state", "ping", "platform_prompt"),
+    *("pr_outcome", "profile_event", "prompt_delivery", "prompt_event", "prompt_withdrawal", "read_event", "session"),
+    *("session_profile", "subagent_instruction", "task_mode", "test_run", "turn_retry", "vm", "workspace_state"),
+    *("workvm", "workvm_mirror"),
+]
 """Every table the artefacts of `store_task` fill."""
 NOT_PER_TASK = {
     "access_limit": "a model access key's limit (own:<person>, operator:<file>, dfxkey:<key>)",
@@ -217,8 +220,19 @@ async def store_task(rig: Rig, ids: TaskIds, home: Path) -> None:
         (
             "INSERT INTO runner.session (id, task_id, org_id, wg_id, vm_id, state, depth, parent_id)"
             " VALUES (%s, %s, %s, %s, %s, 'stopped', 0, NULL), (%s, %s, %s, %s, %s, 'failed', 1, %s)",
-            (ids.main, ids.task, ids.org, ids.wg, f"vm-0000{s}01", ids.child, ids.task, ids.org, ids.wg,
-             f"vm-0000{s}01", ids.main),
+            (
+                ids.main,
+                ids.task,
+                ids.org,
+                ids.wg,
+                f"vm-0000{s}01",
+                ids.child,
+                ids.task,
+                ids.org,
+                ids.wg,
+                f"vm-0000{s}01",
+                ids.main,
+            ),
         ),
         (
             "INSERT INTO runner.operation (id, session_id, task_id, wg_id, type, state, params, result,"
@@ -226,9 +240,24 @@ async def store_task(rig: Rig, ids: TaskIds, home: Path) -> None:
             " (%s, %s, %s, %s, 'dfx.debug', 'succeeded', %s, %s, %s, NULL),"
             " (%s, %s, %s, %s, 'test.run', 'failed', '{}', NULL, NULL, NULL),"
             " (%s, %s, %s, %s, 'github.create_pull_request', 'succeeded', '{}', '{}', NULL, %s)",
-            (ids.op_main, ids.main, ids.task, ids.wg, Jsonb({"table": "buy_crypto"}), Jsonb({"rows": [{"id": 7}]}),
-             ids.result_event, ids.op_child, ids.child, ids.task, ids.wg, ids.op_pull, ids.main, ids.task, ids.wg,
-             ids.child),
+            (
+                ids.op_main,
+                ids.main,
+                ids.task,
+                ids.wg,
+                Jsonb({"table": "buy_crypto"}),
+                Jsonb({"rows": [{"id": 7}]}),
+                ids.result_event,
+                ids.op_child,
+                ids.child,
+                ids.task,
+                ids.wg,
+                ids.op_pull,
+                ids.main,
+                ids.task,
+                ids.wg,
+                ids.child,
+            ),
         ),
         (
             "INSERT INTO runner.operation_result (operation_id, event_id, org_id, wg_id, author_sig, sealed)"
@@ -265,8 +294,20 @@ async def store_task(rig: Rig, ids: TaskIds, home: Path) -> None:
             " manifest, sig, bytes, created_at, kind) VALUES"
             " (%s, %s, %s, %s, %s, 'local', 'committed', '{}', 'sig', 10, %s, 'context'),"
             " (%s, %s, %s, %s, %s, 'local', 'refused', '{}', 'sig', 10, %s, 'log')",
-            (ids.checkpoint, ids.task, ids.main, ids.org, ids.wg, AT, ids.log, ids.task, ids.child, ids.org, ids.wg,
-             AT),
+            (
+                ids.checkpoint,
+                ids.task,
+                ids.main,
+                ids.org,
+                ids.wg,
+                AT,
+                ids.log,
+                ids.task,
+                ids.child,
+                ids.org,
+                ids.wg,
+                AT,
+            ),
         ),
         ("INSERT INTO runner.context_pr_link (operation_id, state) VALUES (%s, 'done')", (ids.op_pull,)),
         ("INSERT INTO runner.context_pr_involvement (operation_id, state) VALUES (%s, 'done')", (ids.op_pull,)),
@@ -306,8 +347,19 @@ async def store_task(rig: Rig, ids: TaskIds, home: Path) -> None:
             " state, created_at, last_used_at, until, released_at, release_reason)"
             " VALUES (%s, %s, 'task', %s, %s, %s, %s, 'build the app of the task', %s, 'released', %s, %s, %s, %s,"
             " 'task_closed')",
-            (f"mac-0000{s}01", f"mb-0000{s}01", ids.task, ids.user, ids.org, ids.wg, f"agent-0000{s}01", AT, AT, AT,
-             AT),
+            (
+                f"mac-0000{s}01",
+                f"mb-0000{s}01",
+                ids.task,
+                ids.user,
+                ids.org,
+                ids.wg,
+                f"agent-0000{s}01",
+                AT,
+                AT,
+                AT,
+                AT,
+            ),
         ),
         (
             "INSERT INTO runner.mac_mirror (mac_id, session_id, root, manifest, updated_at)"
@@ -425,7 +477,7 @@ async def dump(rig: Rig) -> dict[str, list[str]]:
         tables = await wipe.columns(conn)
         found: dict[str, list[str]] = {}
         for table in tables:
-            cursor = await conn.execute(f"SELECT t::text FROM runner.{table} t")  # noqa: S608 - names of the catalog
+            cursor = await conn.execute(sql.SQL("SELECT t::text FROM runner.{} t").format(sql.Identifier(table)))
             found[table] = sorted(str(row[0]) for row in await cursor.fetchall())
     return found
 
@@ -663,11 +715,11 @@ def test_a_file_that_cannot_be_removed_fails_the_attempt(
     async def body(rig: Rig) -> None:
         await store_task(rig, ids, home)
         await wiper(rig).note([ids.task], [])
-        monkeypatch.setattr(wipe.shutil, "rmtree", refused)
+        monkeypatch.setattr(shutil, "rmtree", refused)
         assert await wiper(rig).attempt(await rig.row(ids.task), frozenset()) == "failed"
         assert (await rig.row(ids.task)).reason == "eacces"
         assert await rig.rows("SELECT count(*) FROM runner.session WHERE task_id = %s", ids.task) == [(2,)]
-        monkeypatch.setattr(wipe.shutil, "rmtree", original)
+        monkeypatch.setattr(shutil, "rmtree", original)
         rig.advance(wipe.RETRY_S)
         assert await wiper(rig).attempt(await rig.row(ids.task), frozenset()) == "done"
 
@@ -770,8 +822,13 @@ def test_codes_of_failures() -> None:
 
 def test_the_ids_of_a_task_unite() -> None:
     first = Ids(task="t", sessions=frozenset({"s1"}), vms=(("s1", "vm-1"),))
-    second = Ids(task="t", operations=frozenset({"o1"}), objects=frozenset({"c1"}), events=frozenset({"e1"}),
-                 vms=(("s1", "vm-1"), ("s2", "vm-1")))
+    second = Ids(
+        task="t",
+        operations=frozenset({"o1"}),
+        objects=frozenset({"c1"}),
+        events=frozenset({"e1"}),
+        vms=(("s1", "vm-1"), ("s2", "vm-1")),
+    )
     both = first.union(second)
     assert both.all == frozenset({"t", "s1", "o1", "c1", "e1"})
     assert both.vms == (("s1", "vm-1"), ("s2", "vm-1"))

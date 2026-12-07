@@ -13,11 +13,16 @@ from typing import Any
 from agent_runner.crypto.ids import uuid7
 from agent_runner.store.pool import open_pool
 from agent_runner.sync import outbox
-from agent_runner.taskwipe import reconcile
+from agent_runner.taskwipe import guest, reconcile
 from agent_runner.taskwipe.wipe import ACTION, Wiper
 
 KEY = bytes(range(32))
 WALL = 1_795_000_000.0
+
+
+def as_run(**fields: Any) -> Any:
+    """A reconcile run with the fields the step reads."""
+    return SimpleNamespace(**fields)
 
 
 def session(task_id: str, *, closed: bool) -> dict[str, Any]:
@@ -45,7 +50,7 @@ def test_the_step_records_waits_and_wipes(store_dsn: str, tmp_path: Path) -> Non
 
             clock = [WALL]
             sync = SimpleNamespace(enqueue=enqueue, wall=lambda: clock[0])
-            await reconcile.step(SimpleNamespace(desired=None, context=context, sync=sync))  # no desired state
+            await reconcile.step(as_run(desired=None, context=context, sync=sync))  # no desired state
             assert reconcile.ATTRIBUTE not in vars(context)
 
             async with pool.connection() as conn, conn.transaction():
@@ -66,7 +71,7 @@ def test_the_step_records_waits_and_wipes(store_dsn: str, tmp_path: Path) -> Non
                     "not an entry",
                 ]
             }
-            run = SimpleNamespace(desired=desired, context=context, sync=sync)
+            run = as_run(desired=desired, context=context, sync=sync)
             await reconcile.step(run)
             wiper = vars(context)[reconcile.ATTRIBUTE]
             assert isinstance(wiper, Wiper)
@@ -76,7 +81,7 @@ def test_the_step_records_waits_and_wipes(store_dsn: str, tmp_path: Path) -> Non
                 assert await cursor.fetchall() == [(closed, "waiting", "listed")]
 
             clock[0] += 30  # the next check of a waiting wipe
-            await reconcile.step(SimpleNamespace(desired={"sessions": []}, context=context, sync=sync))
+            await reconcile.step(as_run(desired={"sessions": []}, context=context, sync=sync))
             async with pool.connection() as conn:
                 cursor = await conn.execute("SELECT count(*) FROM runner.task_wipe")
                 assert await cursor.fetchone() == (0,)
@@ -102,11 +107,14 @@ def test_the_wiper_asks_the_guests_through_the_session_service(monkeypatch: Any)
         return 1, 0
 
     monkeypatch.setattr(reconcile, "service_for", lambda context: SimpleNamespace(env=env))
-    monkeypatch.setattr(reconcile.guest, "purge", purge)
+    monkeypatch.setattr(guest, "purge", purge)
     context = SimpleNamespace(pool=None, config=SimpleNamespace(tmp_dir="t", contexts_dir="c"), log=io.StringIO())
-    run = SimpleNamespace(context=context, sync=SimpleNamespace(enqueue=None, wall=lambda: WALL))
-    wiper = reconcile.wiper_for(run)
-    assert asyncio.run(wiper.purge([("s", "vm-00000001")])) == (1, 0)
+    wiper = reconcile.wiper_for(as_run(context=context, sync=SimpleNamespace(enqueue=None, wall=lambda: WALL)))
+
+    async def ask() -> tuple[int, int]:
+        return await wiper.purge([("s", "vm-00000001")])
+
+    assert asyncio.run(ask()) == (1, 0)
     assert asked == [(env, [("s", "vm-00000001")])]
 
 
