@@ -1,9 +1,9 @@
-"""U-HUB-telegram (I4): the device request `telegram.link` - sent by the owner's own browser to the device of the newest
-main session of the owner's newest hosted orchestrator whose task is not closed (any number per owner, ADR-432 section
-7), stored with the owner as its slot (a new link replaces the open one), expiring after 10 minutes, and the only
-request that lets a device write the owner's `telegram_bot` record. Refused: another device (also an eligible one or
-that of an older or closed hosted orchestrator), an owner without an open hosted orchestrator or whose session has no
-device yet, and any agent of the owner."""
+"""U-HUB-telegram (I4): the device request `telegram.link` - sent by the owner's browser or the owner's own agent to the
+device of the newest main session of the owner's newest hosted orchestrator whose task is not closed (any number per
+owner, ADR-432 section 7), stored with the owner as its slot (a new link replaces the open one), expiring after 10
+minutes, and the only request that lets a device write the owner's `telegram_bot` record. Refused: another device (also
+an eligible one or that of an older or closed hosted orchestrator), an owner without an open hosted orchestrator or
+whose session has no device yet, and the hosted orchestrator's agent."""
 
 from __future__ import annotations
 
@@ -14,8 +14,9 @@ from agent_hub.agents import hosted
 from agent_hub.crypto.encoding import format_time
 from agent_hub.requests import store as requests_store
 from agent_hub.stream.publish import MemoryPublisher
+from tests.platform.hub.agents.own import agent_actor, own_agent
 from tests.platform.hub.agents.support import stored_agent
-from tests.platform.hub.agents.test_orchestrator import execute, insert_session, refused
+from tests.platform.hub.agents.test_orchestrator import execute, insert_session, orchestrator_of, refused
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.telegram.support import LINK, NO_CONTRACT, Bot
@@ -110,10 +111,30 @@ def test_an_owner_without_a_hosted_orchestrator_cannot_link(bot: Bot) -> None:
     assert bot.send(bot.link(kind="credential.check"), extensions=NO_CONTRACT).status_code == 200
 
 
-def test_no_agent_of_the_owner_sends_a_link(bot: Bot) -> None:
-    agent = stored_agent(bot.hub, uuid.UUID(bot.user.id))
-    refused(bot.send(bot.link(), agent.client(bot.hub)), 403, "forbidden")
-    assert bot.rows("SELECT count(*) FROM hub.device_request WHERE user_id = %s", bot.user.id) == [(0,)]
+def test_the_owners_own_agent_links_and_the_hosted_orchestrators_agent_cannot(bot: Bot) -> None:
+    """`agent-platform telegram link` of the owner's own agent (ADR-706 section 7) is stored as the owner's link; the
+    hosted orchestrator's agent is refused at the gate (`POST /v1/device-requests` is no orchestration write), so the
+    orchestrator never links an account (ADR-706 section 8)."""
+    # the confirmations below carry no wrap of the owner's `CK`: the scene's bare epoch row is not needed for a link
+    execute(bot.hub, "DELETE FROM hub.scope_epoch WHERE scope = 'cred' AND scope_id = %s", bot.user.id)
+    orchestrator = agent_actor(bot.hub, orchestrator_of(bot.scene))
+    own = own_agent(bot.hub, bot.user, [bot.scene.draft], gen=2)
+    envelope = bot.link(sender=own.actor)
+    response = bot.send(envelope, own.actor.client)
+    assert response.status_code == 200, response.text
+    request_id = envelope["header"]["id"]
+    assert bot.rows("SELECT user_id::text, kind, slot::text FROM hub.device_request WHERE id = %s", request_id) == [
+        (bot.user.id, LINK, bot.user.id)
+    ]
+    # the hosted orchestrator's agent: refused whether it signs as itself or names the owner, nothing stored
+    for envelope in (bot.link(sender=orchestrator), bot.link()):
+        refused(bot.send(envelope, orchestrator.client), 403, "forbidden")
+    assert bot.rows("SELECT count(*) FROM hub.device_request WHERE user_id = %s", bot.user.id) == [(1,)]
+    # an agent of the owner in the older form (it holds the owner's identity and signs as the owner) links as well; the
+    # new link replaces the open one (one slot per owner)
+    older = stored_agent(bot.hub, uuid.UUID(bot.user.id))
+    assert bot.send(bot.link(), older.client(bot.hub)).status_code == 200
+    assert bot.rows("SELECT state FROM hub.device_request WHERE id = %s", request_id) == [("failed",)]
 
 
 def test_other_users_and_devices_cannot_send_or_read_the_link(world: World, fleet: Fleet, bot: Bot) -> None:

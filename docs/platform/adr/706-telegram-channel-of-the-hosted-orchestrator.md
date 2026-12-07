@@ -72,7 +72,9 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
 ### 3. Linking a Telegram account: an explicit one-time code
 - The person's authorization is the explicit link of one numeric Telegram account. In the web the user asks for a link
   code; the browser draws a code of 8 Crockford base-32 characters (the helpers of the agent pairing) and sends the
-  device request `telegram.link` (credential kind `telegram_bot`, expiry 10 minutes, one open request per user) to
+  device request `telegram.link` (credential kind `telegram_bot`, expiry 10 minutes, one open request per user; the
+  user's own agent sends the same request with `agent-platform telegram link`, §7, while the hosted orchestrator's
+  agent never reaches the route: `POST /v1/device-requests` is not one of its `ORCHESTRATION_WRITES`) to
   the device of the newest main session of the user's newest hosted orchestrator (§10), sealed to that device (`04-crypto.md` §4.5) with
   `code_hash = b64u(SHA-256("telegram-link\0" ‖ code))`. The code itself never leaves the browser except in the deep
   link the user opens.

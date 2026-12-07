@@ -8,7 +8,9 @@
   for a `github.connect` of an admin of that org only (`403 forbidden`) and kept with the request; the same ID again
   is `replayed` when identical, else `409 id_conflict`; a new root request ends an active one of the same user, device,
   kind and plaintext `slot` (`failed`; KOR-73: roots of different slots run side by side); a follow-up is accepted only
-  while its root is active and is itself no follow-up (`400 params_invalid`, `agent_hub.requests.store`);
+  while its root is active and is itself no follow-up (`400 params_invalid`, `agent_hub.requests.store`); a
+  `telegram.link` of the user's agent is taken as the hub takes it (the hosted orchestrator's agent, which the hub
+  refuses at its gate, runs no command of the tool, `relay.SESSION_ALLOWED`);
 - `GET /v1/device-requests/{id}` (owner, else `404`): state, expiry and the responses in `seq` order;
 - `GET /v1/me/devices` without seeded rows lists the devices the logs make eligible (assigned to a workgroup the user
   can access), online unless named in `offline`, with the `features` set for them.

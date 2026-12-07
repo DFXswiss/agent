@@ -160,7 +160,6 @@ async def post_request(context: Context, principal: CurrentPrincipal, body: Requ
             org_id=org,
             sender=UUID(sender.id),
             slot=slot,
-            browser=principal.kind != "agent",
         )
         if created.replayed:
             return created, []

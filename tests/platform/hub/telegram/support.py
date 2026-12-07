@@ -247,13 +247,14 @@ class Bot:
 
     # --- the link request ---
 
-    def link(self, device: Actor | None = None, *, kind: str = LINK) -> Json:
-        """A `telegram.link` (or another `kind` of request with the same payload) to the device."""
-        target = device or self.device
+    def link(self, device: Actor | None = None, *, kind: str = LINK, sender: Actor | None = None) -> Json:
+        """A `telegram.link` (or another `kind` of request with the same payload) to the device, signed by `sender`
+        under its own ID (default: the owner; an agent of the owner signs as itself, ADR-082)."""
+        target, signer = device or self.device, sender or self.user
         fields: Json = {
             "v": 1,
             "id": uuid7(),
-            "user": self.user.id,
+            "user": signer.id,
             "device": target.id,
             "kind": kind,
             "follows": "",
@@ -261,7 +262,7 @@ class Bot:
             "enc_alg": request_format.ENC_ALG,
         }
         plaintext = json.dumps({"code_hash": code_hash()}).encode()
-        return request_format.seal_request(fields, target.identity.kem_public(), plaintext, self.user.identity.sig)
+        return request_format.seal_request(fields, target.identity.kem_public(), plaintext, signer.identity.sig)
 
     def send(self, envelope: Json, client: SignedClient | None = None, **options: Any) -> httpx.Response:
         return (client or self.user.browser).post("/v1/device-requests", json={"envelope": envelope}, **options)
