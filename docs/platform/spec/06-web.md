@@ -555,7 +555,8 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   `/subscriptions/usage` of the page `/subscriptions` (2026-12-02: the section below the categories made the page too
   long), linked below the page's heading ("Who used how much"); a link "Back to My subscriptions" leads back. The same
   rule as the page: the unlocked user, the overview once the user's subscriptions are read. Only the sub-page reads the
-  usage, and only while it is open; it loads lazily. The period is the running 5-hour window, the running week or a
+  overview (`GET /v1/me/subscriptions/usage`), and only while it is open; the page itself reads only the hourly sums of
+  its bar chart (SUB-HOURS, `GET /v1/me/subscriptions/usage/hours`). The sub-page loads lazily. The period is the running 5-hour window, the running week or a
   span of days the user chooses (at most 92; an invalid span is refused before any request). Per subscription a
   heading (an own one by its name as in the list, a further one of another owner as the list names the shared ones,
   "Shared subscription" with its ID as a second line - ADR-703 §6, also one the list does not hold -, another person's
