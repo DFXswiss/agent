@@ -1,6 +1,6 @@
-// Notification texts (06-web.md section 6.2): built client-side from the kind and decrypted names (fallbacks when not
-// read yet), the click targets, and the names read from verified events (org, workgroup, task title, member or device
-// as the subject of an accepted invitation).
+// Notification texts (06-web.md section 6.2): built client-side from the kind, the hub's detail and decrypted names
+// (fallbacks when not read yet), the routes of the hub's targets, and the names read from verified events (org,
+// workgroup, task title, member or device as the subject of an accepted invitation). The client reads no `ref`.
 import { describe, expect, it } from 'vitest';
 import type { EventEntry } from '../../../src/core/store/slices/events';
 import { putEvents } from '../../../src/core/store/slices/events';
@@ -10,7 +10,6 @@ import {
   agentChange,
   AGENT_ACTIONS,
   attentionOf,
-  COMPLETED_REF,
   type Names,
   notificationMessage,
   notificationNames,
@@ -19,6 +18,7 @@ import {
   REPLY_KIND,
   switchedOf,
 } from '../../../src/core/notifications/text';
+import type { NotificationRow, NotificationTarget } from '../../../src/core/store/slices/notifications';
 import { notification } from './rows';
 
 const ORG = '0190f000-0000-7000-8000-00000000000a';
@@ -26,30 +26,42 @@ const WG = '0190f000-0000-7000-8000-00000000000b';
 const TASK = '0190f000-0000-7000-8000-00000000000c';
 const USER = '0190f000-0000-7000-8000-00000000000d';
 const DEVICE = '0190f000-0000-7000-8000-00000000000e';
+const SUB = '0190f000-0000-7000-8000-0000000000f1';
 
 const NAMES = { org: 'Acme', wg: 'Research', task: 'Fix the build', subject: 'Bob', agent: 'Claude Code' };
 const FALLBACK = { org: 'an organization', wg: 'a workgroup', task: 'a task', subject: 'Someone', agent: 'an agent' };
 const NONE = { org: null, wg: null, task: null, subject: null, agent: null };
 
+type Detail = NotificationRow['detail'];
+
 describe('notificationMessage', () => {
-  it('names the level of a whiteboard entry', () => {
-    expect(notificationMessage(notification('n1'), NAMES, FALLBACK)).toEqual({
-      key: 'notifications.text.whiteboard.org',
-      params: { org: 'Acme' },
-    });
-    expect(notificationMessage(notification('n1', { wg_id: WG }), NAMES, FALLBACK)).toEqual({
+  it('names the level of a whiteboard entry from the hub target', () => {
+    const board = (overrides: Partial<NotificationRow>) =>
+      notificationMessage(notification('n1', overrides), NAMES, FALLBACK);
+    expect(board({})).toEqual({ key: 'notifications.text.whiteboard.org', params: { org: 'Acme' } });
+    expect(board({ wg_id: WG, target: { kind: 'board', level: 'workgroup', org: ORG, wg: WG } })).toEqual({
       key: 'notifications.text.whiteboard.workgroup',
       params: { wg: 'Research', org: 'Acme' },
     });
-    expect(notificationMessage(notification('n1', { wg_id: WG, task_id: TASK }), NAMES, FALLBACK)).toEqual({
-      key: 'notifications.text.whiteboard.task',
-      params: { task: 'Fix the build', org: 'Acme' },
+    expect(
+      board({ wg_id: WG, task_id: TASK, target: { kind: 'board', level: 'task', org: ORG, wg: WG, task: TASK } }),
+    ).toEqual({ key: 'notifications.text.whiteboard.task', params: { task: 'Fix the build', org: 'Acme' } });
+    // the row's IDs decide nothing: a task without a workgroup is the org's board when the hub says so
+    expect(board({ task_id: TASK })).toEqual({ key: 'notifications.text.whiteboard.org', params: { org: 'Acme' } });
+    expect(board({ wg_id: WG, task_id: TASK })).toEqual({
+      key: 'notifications.text.whiteboard.org',
+      params: { org: 'Acme' },
+    });
+    // a target that is no board names no level
+    expect(board({ wg_id: WG, target: { kind: 'org', org: ORG } })).toEqual({
+      key: 'notifications.text.whiteboard.org',
+      params: { org: 'Acme' },
     });
   });
 
   it('builds the other kinds and falls back for missing names', () => {
     const message = (kind: string, names: Names = NAMES) =>
-      notificationMessage(notification('n1', { kind, task_id: TASK, wg_id: WG }), names, FALLBACK);
+      notificationMessage(notification('n1', { kind, task_id: TASK, wg_id: WG, detail: {} }), names, FALLBACK);
     expect(message('task.idle')).toEqual({
       key: 'notifications.text.task.idle',
       params: { task: 'Fix the build', org: 'Acme' },
@@ -74,7 +86,7 @@ describe('notificationMessage', () => {
   });
 
   it('names the admitting admin of org.admitted, or falls back (ADR-060)', () => {
-    const row = notification('n1', { kind: 'org.admitted', org_id: ORG, ref: USER });
+    const row = notification('n1', { kind: 'org.admitted', detail: { admin: USER } });
     expect(notificationMessage(row, NAMES, FALLBACK)).toEqual({
       key: 'notifications.text.org.admitted',
       params: { subject: 'Bob', org: 'Acme' },
@@ -83,34 +95,35 @@ describe('notificationMessage', () => {
       key: 'notifications.text.org.admitted',
       params: { subject: 'Someone', org: 'an organization' },
     });
-    expect(notificationTarget(row)).toBe(`/o/${ORG}`);
   });
 
   it('names the category and the reason of a task that needs attention (KOR-39)', () => {
-    const message = (ref: string | null) =>
+    const message = (detail: Detail) =>
       notificationMessage(
-        notification('n1', { kind: 'task.attention', task_id: TASK, wg_id: WG, ref }),
+        notification('n1', { kind: 'task.attention', task_id: TASK, wg_id: WG, detail }),
         NAMES,
         FALLBACK,
       );
-    expect(message('needs_decision:question:3')).toEqual({
+    expect(message({ category: 'needs_decision', reason: 'question', occasion: 3 })).toEqual({
       key: 'notifications.text.task.attention.needs_decision',
       params: { task: 'Fix the build', org: 'Acme' },
       reason: 'attention.reason.question',
     });
-    expect(message('blocked:device_unreachable:wg')).toEqual({
+    expect(message({ category: 'blocked', reason: 'device_unreachable', occasion: 'wg' })).toEqual({
       key: 'notifications.text.task.attention.blocked',
       params: { task: 'Fix the build', org: 'Acme' },
       reason: 'attention.reason.device_unreachable',
     });
-    expect(message('blocked:later_reason:4').reason).toBe('attention.generic.blocked');
-    for (const ref of [null, 'working:working:1', 'needs_decision::1', '']) {
-      expect(message(ref)).toEqual({
+    expect(message({ category: 'blocked', reason: 'later_reason', occasion: 4 }).reason).toBe(
+      'attention.generic.blocked',
+    );
+    for (const detail of [null, { category: 'working', reason: 'working' }, { category: 'needs_decision' }]) {
+      expect(message(detail)).toEqual({
         key: 'notifications.text.task.attention',
         params: { task: 'Fix the build', org: 'Acme' },
       });
     }
-    expect(attentionOf({ ref: 'needs_decision:approval:2' })).toEqual({
+    expect(attentionOf({ detail: { category: 'needs_decision', reason: 'approval', occasion: 2 } })).toEqual({
       category: 'needs_decision',
       reason: 'approval',
     });
@@ -118,28 +131,39 @@ describe('notificationMessage', () => {
 });
 
 describe('notificationTarget', () => {
-  it('leads to the board, the task or the members', () => {
-    expect(notificationTarget(notification('n1', { org_id: ORG }))).toBe(`/o/${ORG}/whiteboard`);
-    expect(notificationTarget(notification('n1', { org_id: ORG, wg_id: WG }))).toBe(`/o/${ORG}/w/${WG}/whiteboard`);
-    expect(notificationTarget(notification('n1', { org_id: ORG, wg_id: WG, task_id: TASK }))).toBe(
+  const to = (target: NotificationTarget, kind = 'task.idle') =>
+    notificationTarget(notification('n1', { kind, target }));
+
+  it('maps every target of the hub to its route', () => {
+    expect(to({ kind: 'board', level: 'org', org: ORG })).toBe(`/o/${ORG}/whiteboard`);
+    expect(to({ kind: 'board', level: 'workgroup', org: ORG, wg: WG })).toBe(`/o/${ORG}/w/${WG}/whiteboard`);
+    expect(to({ kind: 'board', level: 'task', org: ORG, wg: WG, task: TASK })).toBe(
       `/o/${ORG}/t/${TASK}?tab=whiteboard`,
     );
-    expect(notificationTarget(notification('n1', { org_id: ORG, kind: 'task.idle', task_id: TASK }))).toBe(
-      `/o/${ORG}/t/${TASK}`,
-    );
-    expect(notificationTarget(notification('n1', { org_id: ORG, kind: 'task.failed' }))).toBe(`/o/${ORG}`);
+    expect(to({ kind: 'task', org: ORG, task: TASK })).toBe(`/o/${ORG}/t/${TASK}`);
+    expect(to({ kind: 'org', org: ORG })).toBe(`/o/${ORG}`);
+    expect(to({ kind: 'members', org: ORG })).toBe(`/o/${ORG}/members`);
+    expect(to({ kind: 'devices', org: ORG })).toBe(`/o/${ORG}/devices`);
+    expect(to({ kind: 'workgroups', org: ORG })).toBe(`/o/${ORG}/workgroups`);
+    expect(to({ kind: 'workgroup_settings', org: ORG, wg: WG })).toBe(`/o/${ORG}/w/${WG}/settings`);
+    expect(to({ kind: 'settings' })).toBe('/settings');
+    expect(to({ kind: 'subscriptions', subscription: SUB })).toBe(`/subscriptions?login=${SUB}`);
+    expect(to({ kind: 'subscriptions' })).toBe('/subscriptions');
+  });
+
+  it('leads a support person who is no member of the organization to the support area (the client check)', () => {
+    const support = notification('n1', {
+      kind: 'support.release',
+      target: { kind: 'workgroup_settings', org: ORG, wg: WG },
+    });
+    expect(notificationTarget(support, false)).toBe('/support');
+    expect(notificationTarget(support, true)).toBe(`/o/${ORG}/w/${WG}/settings`);
+    // other kinds keep their target, and an account-level row has no organization to be a member of
     expect(
-      notificationTarget(notification('n1', { org_id: ORG, kind: 'prompt.waiting_for_device', task_id: TASK })),
-    ).toBe(`/o/${ORG}/t/${TASK}`);
-    expect(notificationTarget(notification('n1', { org_id: ORG, kind: 'invite.accepted' }))).toBe(`/o/${ORG}/members`);
-    expect(notificationTarget(notification('n1', { org_id: ORG, kind: 'rotation.required' }))).toBe(
-      `/o/${ORG}/members`,
-    );
-    expect(notificationTarget(notification('n1', { org_id: ORG, kind: 'later.kind' }))).toBe(`/o/${ORG}`);
-    // the situation view (the org's home) holds the entry of a task that needs attention
-    expect(notificationTarget(notification('n1', { org_id: ORG, kind: 'task.attention', task_id: TASK }))).toBe(
-      `/o/${ORG}`,
-    );
+      notificationTarget(notification('n1', { kind: 'task.idle', target: { kind: 'org', org: ORG } }), false),
+    ).toBe(`/o/${ORG}`);
+    const account = notification('n1', { kind: 'support.release', org_id: null, target: { kind: 'settings' } });
+    expect(notificationTarget(account, false)).toBe('/settings');
   });
 });
 
@@ -169,7 +193,7 @@ describe('notificationNames', () => {
     ]);
     putEvents(store, WG, [verified(WG, { kind: 'task.meta', task: TASK, id: 't1' }, { title: 'Fix the build' })]);
     const state = store.getState();
-    const accepted = notification('n1', { kind: 'invite.accepted', org_id: ORG, ref: USER });
+    const accepted = notification('n1', { kind: 'invite.accepted', detail: { subject: USER } });
     expect(notificationNames(state, accepted)).toEqual({
       org: 'Acme',
       wg: null,
@@ -177,7 +201,7 @@ describe('notificationNames', () => {
       subject: 'Bob',
       agent: null,
     });
-    const task = notification('n2', { kind: 'task.idle', org_id: ORG, wg_id: WG, task_id: TASK });
+    const task = notification('n2', { kind: 'task.idle', wg_id: WG, task_id: TASK, detail: {} });
     expect(notificationNames(state, task)).toEqual({
       org: 'Acme',
       wg: 'Research',
@@ -185,13 +209,13 @@ describe('notificationNames', () => {
       subject: null,
       agent: null,
     });
-    const unknown = notification('n3', { kind: 'task.idle', org_id: ORG, wg_id: 'other', task_id: TASK });
+    const unknown = notification('n3', { kind: 'task.idle', wg_id: 'other', task_id: TASK, detail: {} });
     expect(notificationNames(state, unknown)).toMatchObject({ wg: null, task: null });
   });
 
   it('names a device by its newest verified label and nothing without events', () => {
     const store = createStore();
-    const accepted = notification('n1', { kind: 'invite.accepted', org_id: ORG, ref: DEVICE });
+    const accepted = notification('n1', { kind: 'invite.accepted', detail: { subject: DEVICE } });
     expect(notificationNames(store.getState(), accepted).subject).toBeNull();
     putEvents(store, ORG, [
       verified(ORG, { kind: 'device.profile', ref: DEVICE }, { label: 'Old' }),
@@ -202,7 +226,7 @@ describe('notificationNames', () => {
       verified(ORG, { kind: 'org.profile' }, { name: 'Acme' }),
     ]);
     expect(notificationNames(store.getState(), accepted).subject).toBe('Studio');
-    expect(notificationNames(store.getState(), { ...accepted, ref: null }).subject).toBeNull();
+    expect(notificationNames(store.getState(), { ...accepted, detail: null }).subject).toBeNull();
   });
 });
 
@@ -214,11 +238,11 @@ describe('notificationNames of org.admitted', () => {
       verified(ORG, { kind: 'device.profile', ref: DEVICE }, { label: 'Studio' }),
     ]);
     const state = store.getState();
-    const admitted = (ref: string | null) => notification('n1', { kind: 'org.admitted', org_id: ORG, ref });
-    expect(notificationNames(state, admitted(USER)).subject).toBe('Ada');
-    expect(notificationNames(state, admitted(DEVICE)).subject).toBeNull();
+    const admitted = (detail: Detail) => notification('n1', { kind: 'org.admitted', detail });
+    expect(notificationNames(state, admitted({ admin: USER })).subject).toBe('Ada');
+    expect(notificationNames(state, admitted({ admin: DEVICE })).subject).toBeNull();
     expect(notificationNames(state, admitted(null)).subject).toBeNull();
-    const other = notification('n2', { kind: 'task.idle', org_id: ORG, ref: USER });
+    const other = notification('n2', { kind: 'task.idle', detail: { admin: USER } });
     expect(notificationNames(state, other).subject).toBeNull();
   });
 });
@@ -226,7 +250,7 @@ describe('notificationNames of org.admitted', () => {
 describe('notificationNames caching', () => {
   it('returns the same object while events and row are unchanged', () => {
     const store = createStore();
-    const row = notification('n1', { org_id: ORG });
+    const row = notification('n1');
     const first = notificationNames(store.getState(), row);
     expect(notificationNames(store.getState(), row)).toBe(first);
     putEvents(store, ORG, [verified(ORG, { kind: 'org.profile' }, { name: 'Acme' })]);
@@ -236,16 +260,17 @@ describe('notificationNames caching', () => {
 });
 
 describe('requests to the operator and computers needed (ADR-079)', () => {
-  const request = (ref: string | null) => notification('n1', { kind: 'operator.request', org_id: null, ref });
+  const request = (detail: Detail) =>
+    notification('n1', { kind: 'operator.request', org_id: null, detail, target: { kind: 'settings' } });
 
   it('names the reason and the organization by its ID; an unknown or missing reason generically', () => {
     for (const reason of OPERATOR_REASONS) {
-      expect(notificationMessage(request(`${reason}:${ORG}`), NAMES, FALLBACK)).toEqual({
+      expect(notificationMessage(request({ reason, org: ORG }), NAMES, FALLBACK)).toEqual({
         key: `notifications.text.operator.${reason}`,
         params: { org: ORG },
       });
     }
-    expect(notificationMessage(request(`later_reason:${ORG}`), NAMES, FALLBACK)).toEqual({
+    expect(notificationMessage(request({ reason: 'later_reason', org: ORG }), NAMES, FALLBACK)).toEqual({
       key: 'notifications.text.operator.unknown',
       params: { org: ORG },
     });
@@ -253,11 +278,10 @@ describe('requests to the operator and computers needed (ADR-079)', () => {
       key: 'notifications.text.operator.unknown',
       params: { org: '' },
     });
-    expect(notificationTarget(request(`credit_exhausted:${ORG}`))).toBe('/settings');
   });
 
-  it('asks the admins for a computer of the workgroup and leads to the devices', () => {
-    const row = notification('n1', { kind: 'device.needed', org_id: ORG, wg_id: WG });
+  it('asks the admins for a computer of the workgroup', () => {
+    const row = notification('n1', { kind: 'device.needed', wg_id: WG, detail: { wg: WG } });
     expect(notificationMessage(row, NAMES, FALLBACK)).toEqual({
       key: 'notifications.text.device.needed',
       params: { wg: 'Research', org: 'Acme' },
@@ -266,45 +290,40 @@ describe('requests to the operator and computers needed (ADR-079)', () => {
       key: 'notifications.text.device.needed',
       params: { wg: 'a workgroup', org: 'an organization' },
     });
-    expect(notificationTarget(row)).toBe(`/o/${ORG}/devices`);
   });
 });
 
 describe('account-level notifications of an agent (11-agent-access.md section 8)', () => {
   const AGENT = '0190f000-0000-7000-8000-0000000000a1';
-  const change = (ref: string | null) => notification('n1', { kind: 'agent.account_change', org_id: null, ref });
+  const change = (detail: Detail) =>
+    notification('n1', { kind: 'agent.account_change', org_id: null, detail, target: { kind: 'settings' } });
 
-  it('splits the reference into action, acting agent and target', () => {
-    expect(agentChange(change(`passkey_removed:${AGENT}:cred`))).toEqual({
+  it('reads action, acting agent and target from the detail', () => {
+    expect(agentChange(change({ action: 'passkey_removed', agent: AGENT, target: 'cred' }))).toEqual({
       action: 'passkey_removed',
       agent: AGENT,
       target: 'cred',
     });
-    expect(agentChange(change(`agent_revoked:${AGENT}:a:b`)).target).toBe('a:b');
+    expect(agentChange(change({ action: 'agent_paired_remote', agent: null, target: AGENT })).agent).toBe('');
     expect(agentChange(change(null))).toEqual({ action: '', agent: '', target: '' });
   });
 
   it('names every action with the agent, unknown actions generically', () => {
     for (const action of AGENT_ACTIONS) {
-      expect(notificationMessage(change(`${action}:${AGENT}:`), NAMES, FALLBACK)).toEqual({
+      expect(notificationMessage(change({ action, agent: AGENT, target: '' }), NAMES, FALLBACK)).toEqual({
         key: `notifications.text.agent.${action}`,
         params: { agent: 'Claude Code' },
       });
     }
-    expect(notificationMessage(change(`odd:${AGENT}:`), NONE, FALLBACK)).toEqual({
+    expect(notificationMessage(change(null), NONE, FALLBACK)).toEqual({
       key: 'notifications.text.agent.unknown',
       params: { agent: 'an agent' },
     });
   });
 
-  it('leads to the settings; an org-less row of another kind too', () => {
-    expect(notificationTarget(change(`agent_revoked:${AGENT}:`))).toBe('/settings');
-    expect(notificationTarget(notification('n2', { org_id: null }))).toBe('/settings');
-  });
-
   it('reads the agent name from the opened labels, and refreshes when the list changes', () => {
     const store = createStore();
-    const row = change(`agent_revoked:${AGENT}:`);
+    const row = change({ action: 'agent_revoked', agent: AGENT, target: '' });
     expect(notificationNames(store.getState(), row)).toEqual(NONE);
     setAgents(store, [
       {
@@ -327,141 +346,136 @@ describe('account-level notifications of an agent (11-agent-access.md section 8)
     ]);
     expect(notificationNames(store.getState(), row).agent).toBe('Claude Code');
     // a confirmed pairing from another computer has no acting agent: it names the new agent, its target
-    expect(notificationNames(store.getState(), change(`agent_paired_remote::${AGENT}`)).agent).toBe('Claude Code');
+    const paired = change({ action: 'agent_paired_remote', agent: null, target: AGENT });
+    expect(notificationNames(store.getState(), paired).agent).toBe('Claude Code');
     expect(notificationNames(store.getState(), notification('n3', { org_id: null })).agent).toBeNull();
   });
 });
 
 describe('model switches (ADR-081 section 5)', () => {
-  const switched = (ref: string | null) =>
-    notification('n1', { kind: 'model.switched', org_id: ORG, wg_id: WG, task_id: TASK, ref });
+  const switched = (detail: Detail) => notification('n1', { kind: 'model.switched', wg_id: WG, task_id: TASK, detail });
 
-  it('reads from, to and the release from the ref and refuses anything else', () => {
+  it('reads from, to and the release from the detail and refuses anything else', () => {
     const until = '2026-11-21T14:05:00.000Z';
-    expect(switchedOf({ ref: `subscription:platform:${until}` })).toEqual({
+    expect(switchedOf({ detail: { from: 'subscription', to: 'platform', until } })).toEqual({
       from: 'subscription',
       to: 'platform',
       until: Date.parse(until),
     });
-    expect(switchedOf({ ref: 'platform:subscription:' })).toEqual({
-      from: 'platform',
-      to: 'subscription',
+    expect(switchedOf({ detail: { from: 'operator', to: 'platform', until: null } })).toEqual({
+      from: 'operator',
+      to: 'platform',
       until: null,
     });
-    expect(switchedOf({ ref: 'operator:platform:' })).toEqual({ from: 'operator', to: 'platform', until: null });
-    for (const ref of [
+    for (const detail of [
       null,
-      'auto:platform:',
-      'subscription:other:',
-      'subscription:platform',
-      'subscription:platform:2026-11-21',
-      'subscription:platform:2026-13-41T14:05:00.000Z',
+      { from: 'auto', to: 'platform', until: null },
+      { from: 'subscription', to: 'other', until: null },
+      { from: 'subscription', to: 'platform', until: 'soon' },
     ]) {
-      expect(switchedOf({ ref })).toBeNull();
+      expect(switchedOf({ detail })).toBeNull();
     }
   });
 
-  it('names the task, the accesses and the release, generically for a malformed ref, and leads to the task', () => {
+  it('names the task, the accesses and the release, generically without a detail', () => {
     const until = '2026-11-21T14:05:00.000Z';
-    expect(notificationMessage(switched(`subscription:platform:${until}`), NAMES, FALLBACK)).toEqual({
+    expect(notificationMessage(switched({ from: 'subscription', to: 'platform', until }), NAMES, FALLBACK)).toEqual({
       key: 'notifications.text.model.switched.until',
       params: { task: 'Fix the build', org: 'Acme' },
       switched: { from: 'subscription', to: 'platform', until: Date.parse(until) },
     });
-    expect(notificationMessage(switched('platform:subscription:'), NONE, FALLBACK)).toEqual({
+    expect(
+      notificationMessage(switched({ from: 'platform', to: 'subscription', until: null }), NONE, FALLBACK),
+    ).toEqual({
       key: 'notifications.text.model.switched.to',
       params: { task: 'a task', org: 'an organization' },
       switched: { from: 'platform', to: 'subscription', until: null },
     });
-    expect(notificationMessage(switched('auto:x:'), NAMES, FALLBACK)).toEqual({
+    expect(notificationMessage(switched(null), NAMES, FALLBACK)).toEqual({
       key: 'notifications.text.model.switched',
       params: { task: 'Fix the build', org: 'Acme' },
     });
-    expect(notificationTarget(switched(null))).toBe(`/o/${ORG}/t/${TASK}`);
   });
 });
 
 describe('agreements with people (ADR-351)', () => {
   const ENTRY = '0190f000-0000-7000-8000-00000000000f';
-  const row = (kind: string, ref: string | null, task: string | null = TASK) =>
-    notification('n1', { kind, ref, org_id: ORG, wg_id: WG, task_id: task });
+  const row = (kind: string, detail: Detail) => notification('n1', { kind, detail, wg_id: WG, task_id: TASK });
 
-  it('tells the person a task was assigned to them and leads to the task', () => {
-    const assigned = row('task.attention', 'needs_decision:assigned:2');
+  it('tells the person a task was assigned to them', () => {
+    const assigned = row('task.attention', { category: 'needs_decision', reason: 'assigned', occasion: 2 });
     expect(notificationMessage(assigned, NAMES, FALLBACK)).toEqual({
       key: 'notifications.text.task.assigned',
       params: { task: 'Fix the build', org: 'Acme' },
     });
-    expect(notificationTarget(assigned)).toBe(`/o/${ORG}/t/${TASK}`);
-    // without a task it stays at the situation view
-    expect(notificationTarget(row('task.attention', 'needs_decision:assigned:2', null))).toBe(`/o/${ORG}`);
   });
 
-  it('names a new message and the completion, and leads to the board or the task', () => {
-    expect(notificationMessage(row('task.reply', ENTRY), NAMES, FALLBACK)).toEqual({
+  it('names a new message and the completion', () => {
+    expect(notificationMessage(row(REPLY_KIND, { completed: false, entry: ENTRY }), NAMES, FALLBACK)).toEqual({
       key: 'notifications.text.task.reply',
       params: { task: 'Fix the build', org: 'Acme' },
     });
-    expect(notificationMessage(row('task.reply', COMPLETED_REF), NONE, FALLBACK)).toEqual({
+    expect(notificationMessage(row(REPLY_KIND, { completed: true }), NONE, FALLBACK)).toEqual({
       key: 'notifications.text.task.reply.completed',
       params: { task: 'a task', org: 'an organization' },
     });
-    expect(notificationTarget(row(REPLY_KIND, ENTRY))).toBe(`/o/${ORG}/t/${TASK}?tab=whiteboard`);
-    expect(notificationTarget(row(REPLY_KIND, COMPLETED_REF))).toBe(`/o/${ORG}/t/${TASK}`);
-    expect(notificationTarget(notification('n1', { kind: REPLY_KIND, org_id: ORG, ref: ENTRY }))).toBe(`/o/${ORG}`);
-    expect(notificationTarget(notification('n1', { kind: REPLY_KIND, org_id: ORG, task_id: TASK, ref: ENTRY }))).toBe(
-      `/o/${ORG}/t/${TASK}`,
-    );
+    expect(notificationMessage(row(REPLY_KIND, null), NAMES, FALLBACK).key).toBe('notifications.text.task.reply');
   });
 });
 
 describe('DFX support (ADR-096)', () => {
-  const row = (kind: string, ref: string | null, wg: string | null = WG) =>
-    notification('n1', { kind, ref, wg_id: wg });
+  const row = (kind: string, detail: Detail, wg: string | null = WG) => notification('n1', { kind, detail, wg_id: wg });
 
   it('names releases, a first access and changes of the support persons', () => {
-    const message = (kind: string, ref: string | null, names: Names = NAMES) =>
-      notificationMessage(row(kind, ref), names, FALLBACK);
-    for (const [ref, change] of [
-      ['grant:read', 'read'],
-      ['grant:write', 'write'],
-      ['revoke', 'revoke'],
-      ['grant:admin', 'unknown'],
-    ]) {
-      expect(message('support.release', ref!)).toEqual({
+    const message = (kind: string, detail: Detail, names: Names = NAMES) =>
+      notificationMessage(row(kind, detail), names, FALLBACK);
+    for (const change of ['read', 'write', 'revoke']) {
+      expect(message('support.release', { change })).toEqual({
         key: `notifications.text.support.release.${change}`,
         params: { wg: 'Research', org: 'Acme' },
       });
     }
+    expect(message('support.release', { change: 'admin' }).key).toBe('notifications.text.support.release.unknown');
     expect(message('support.release', null).key).toBe('notifications.text.support.release.unknown');
-    expect(message('support.access', USER, NONE)).toEqual({
+    expect(message('support.access', { person: USER }, NONE)).toEqual({
       key: 'notifications.text.support.access',
       params: { subject: 'Someone', wg: 'a workgroup', org: 'an organization' },
     });
-    expect(message('support.people', `joined:${USER}`).key).toBe('notifications.text.support.people.joined');
-    expect(message('support.people', `left:${USER}`).key).toBe('notifications.text.support.people.left');
-    expect(message('support.people', 'moved').key).toBe('notifications.text.support.people.unknown');
+    expect(message('support.people', { change: 'joined', user: USER }).key).toBe(
+      'notifications.text.support.people.joined',
+    );
+    expect(message('support.people', { change: 'left', user: USER }).key).toBe(
+      'notifications.text.support.people.left',
+    );
+    expect(message('support.people', { change: 'moved' }).key).toBe('notifications.text.support.people.unknown');
     expect(message('support.people', null).key).toBe('notifications.text.support.people.unknown');
-  });
-
-  it('leads members to the workgroup settings and a support person to the support area', () => {
-    expect(notificationTarget(row('support.release', 'revoke'))).toBe(`/o/${ORG}/w/${WG}/settings`);
-    expect(notificationTarget(row('support.access', USER))).toBe(`/o/${ORG}/w/${WG}/settings`);
-    expect(notificationTarget(row('support.access', USER, null))).toBe(`/o/${ORG}/workgroups`);
-    expect(notificationTarget(row('support.people', `left:${USER}`, null))).toBe(`/o/${ORG}/workgroups`);
-    expect(notificationTarget(row('support.release', 'grant:read'), false)).toBe('/support');
-    expect(notificationTarget(row('task.idle', null), false)).toBe(`/o/${ORG}`);
   });
 
   it('names the support person of a first access from the support list of the organization', () => {
     const store = createStore();
-    const names = () => notificationNames(store.getState(), row('support.access', USER));
+    const names = () => notificationNames(store.getState(), row('support.access', { person: USER }));
     expect(names().subject).toBeNull();
     store.update('support', (support) => ({
       ...support,
       orgs: { [ORG]: { status: 'ready', code: null, releases: [], people: { [USER]: 'Sam' } } },
     }));
     expect(names().subject).toBe('Sam');
-    expect(notificationNames(store.getState(), row('support.people', `left:${USER}`)).subject).toBeNull();
+    expect(
+      notificationNames(store.getState(), row('support.people', { change: 'left', user: USER })).subject,
+    ).toBeNull();
+  });
+});
+
+describe('subscriptions that need their owner (2026-12-01)', () => {
+  it('asks for a check for humans or a login', () => {
+    const row = (detail: Detail) =>
+      notification('n1', { kind: 'subscription.attention', org_id: null, detail, target: { kind: 'subscriptions' } });
+    expect(
+      notificationMessage(row({ blocker: 'human_check', subscription: SUB, cause: 'x' }), NAMES, FALLBACK),
+    ).toEqual({
+      key: 'notifications.text.subscription.check',
+      params: {},
+    });
+    expect(notificationMessage(row(null), NAMES, FALLBACK).key).toBe('notifications.text.subscription.login');
   });
 });

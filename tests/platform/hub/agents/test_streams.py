@@ -71,7 +71,7 @@ def test_account_notifications_reach_only_streams_with_the_account_flag(hub: Hub
         (uuid7(now), uuid.UUID(founder.id), "agent.account_change", None, None, None, "agent_revoked::", now, None)
     )
     org_row = replace(account_row, id=uuid7(now), kind="task.idle", org_id=uuid.UUID(draft.id), ref=None)
-    publish_rows([account_row, org_row])
+    publish_rows([account_row, org_row], hub.pool)
     received = flagged.frames(2)
     assert sorted(frame.data["kind"] for frame in received) == ["agent.account_change", "task.idle"]
     only = plain.frame()

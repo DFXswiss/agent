@@ -15,6 +15,11 @@
       "type": "string",
       "const": "1",
       "description": "also list the account notifications (agent.account_change, no org; 11-agent-access.md section 8)"
+    },
+    "unread": {
+      "type": "string",
+      "const": "1",
+      "description": "list only the unread notifications"
     }
   },
   "additionalProperties": false
