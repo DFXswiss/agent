@@ -363,12 +363,20 @@ class FakeDevice:
         (tree / "images").mkdir(parents=True, exist_ok=True)
         (tree / "images/versions.json").write_text(json.dumps({"claude_code": self.pin}), encoding="utf-8")
 
+    def host_claude(self, argv: list[str]) -> Any:
+        """Claude Code on the host: whether the daemon's `PATH` finds one, and its version (an empty one is a broken
+        install: found, no answer)."""
+        if argv[-3:] == ["/bin/sh", "-c", "command -v claude"]:
+            return ru.Done(0, "/opt/bin/claude\n") if self.claude is not None else ru.Done(1)
+        assert argv[-2:] == ["claude", "--version"]
+        return ru.Done(0, f"{self.claude} (Claude Code)\n") if self.claude else ru.Done(127, "", "not found")
+
     def runner(self, argv: list[str]) -> Any:  # noqa: PLR0911 - one answer per runner command
         assert f"AGENT_RUNNER_HOME={self.home}" in argv
         if any("agent_runner.__file__" in arg for arg in argv):  # where the legacy daemon loads the runner from
             return ru.Done(0 if self.source else 1, self.source)
-        if argv[-2:] == ["claude", "--version"]:  # Claude Code on the host, found in the daemon's PATH
-            return ru.Done(0, f"{self.claude} (Claude Code)\n") if self.claude else ru.Done(127, "", "not found")
+        if "claude" in argv[-1] or argv[-2:] == ["claude", "--version"]:
+            return self.host_claude(argv)
         python = next(arg for arg in argv if arg.endswith("/.venv/bin/python"))
         release = Path(python).parents[2].name
         args = argv[argv.index("agent_runner") + 1 :]
@@ -656,6 +664,16 @@ def test_a_host_without_claude_code_gets_none(device: FakeDevice) -> None:
     assert not any("npm" in call for call in device.calls)
     assert f"release.plan commit={NEW[:12]} runner=switch golden=build host=keep" in stripped(device)
     assert "release.host workvm=not_installed claude=absent" in stripped(device)
+
+
+def test_a_broken_claude_code_on_the_host_is_installed_again(device: FakeDevice) -> None:
+    """One that is there and does not answer with a version is not absent: the release installs the pin again."""
+    with_workvms(device, "")
+    device.claude = ""
+    assert main(device, "all", "--commit", NEW) == 0
+    assert device.claude == "2.1.0"
+    assert f"release.plan commit={NEW[:12]} runner=switch golden=build host=do" in stripped(device)
+    assert "release.host workvm=not_installed claude=installed_2.1.0" in stripped(device)
 
 
 def test_a_device_without_work_vms_installs_and_builds_none(device: FakeDevice) -> None:

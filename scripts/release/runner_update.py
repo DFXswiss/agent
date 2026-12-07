@@ -1078,7 +1078,7 @@ def host_wanted(device: Device, sha: str, workvm_host: bool) -> bool:
     if workvm_host:
         return True
     found = host_claude(device)
-    if not found:
+    if found is None:
         return False
     try:
         return found != claude_pin(device, sha)
@@ -1104,10 +1104,10 @@ def claude_code(device: Device, sha: str) -> str:
     """Claude Code on the host at the pin of the release (`claude_pin`): `absent` when the daemon's `PATH` finds no
     `claude` - the release moves an installed one to the pin and never puts one on a host that has none (rule E-62: a
     runner device is only hardware, a device stripped per ADR-538 has no Claude Code) -, `current` when it already is
-    that version, else `npm install -g` as the administrator (`System.admin`) into the daemon's `PATH`, checked
-    afterwards."""
+    that version, else (another version, or one that is there and does not answer: a broken install) `npm install -g`
+    as the administrator (`System.admin`) into the daemon's `PATH`, checked afterwards."""
     found = host_claude(device)
-    if not found:
+    if found is None:
         return "absent"
     pin = claude_pin(device, sha)
     if found == pin:
@@ -1122,8 +1122,11 @@ def claude_code(device: Device, sha: str) -> str:
     return f"installed_{pin}"
 
 
-def host_claude(device: Device) -> str:
-    """The version of the `claude` the daemon's `PATH` finds (as the runner account), empty when there is none."""
+def host_claude(device: Device) -> str | None:
+    """The version of the `claude` the daemon's `PATH` finds (as the runner account): `None` when it finds none, empty
+    when one is there and does not answer with a version (a broken install is not an absent one)."""
+    if device.system.run(device.with_env(["/bin/sh", "-c", "command -v claude"])).returncode != 0:
+        return None
     done = device.system.run(device.with_env(["claude", "--version"]))
     words = done.stdout.split()
     return words[0] if done.returncode == 0 and words else ""
