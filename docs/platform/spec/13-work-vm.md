@@ -757,7 +757,12 @@ whose device would not start its VM now may run on another device:
   run VM, stores the log for the task and writes the run's events and `operation.result` for the session - so the
   result, the state and the log reach the session as for a local run. A handed run is never executed on the session's
   device. A restart of the target while it runs ends it `failed` (`timeout`), as every operation found `executing`;
-  it is never started twice.
+  it is never started twice. The hub lists a run while it has not started, with `decided_at` (it expires the run 30
+  minutes after its acceptance while it has not started), and a started one while it must end, with `cancel`
+  (`task_closed`, `session_ended`): the target then ends it.
+- **Back on the session's device**: `handed_runs_out` of its device state lists every run it handed away that ended in
+  the last hour with the hub's final state, its error code and the `operation.result` event the target named; the
+  device ends such a run from it instead of reading the hub's operation and takes only that attested result.
 - A CI check of a pull request (not an operation) is handed the same way, from the controller's head archive
   (`ci.handover`, 16-ci-runners.md §18.1 step 5).
 

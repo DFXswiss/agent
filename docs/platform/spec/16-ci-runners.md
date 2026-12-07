@@ -1418,19 +1418,24 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    commits were each reviewed in their own pull request. It then starts only while a CI VM of its size would start now
    (`capacity`, the device's admission, kind `ci`, §6.6) or the hub hints that a device with room would take it
    (`handover_room`, ADR-631 §8: the check is handed over with the head archive, and a refused handover leaves it
-   queued); otherwise it waits in the controller. A check handed over (ADR-631 §8, behind `AGENT_HUB_CAPACITY_MOVE`):
-   the runner of a device short of room resolves the owner (`pull`) as before, seals the controller's head archive with
-   the check as an object of kind `workspace` of the owner's session and hands it through the hub
-   (`POST /v1/device/ci-handovers`, audit `ci.handover`) to a device with room, which runs it like a local check and
-   stores the log for the owner's task (`agent_runner.handover.ci`). The controller's `result` and `cancel` go through
-   this runner and the hub to the target; after a restart of either runner the check is gone and `result` answers
-   `not_found` (D-14 open); the controller sets the commit status as before. Without a device with room
-   (`target: null`) the check waits here as before; so does a check whose owner is a session of another device (the
-   hub's pull links, §18.6), which is never handed and backs off no size (§17.4). The area then obtains a fresh
-   work VM of scope `ci` whose row names the pull request's task and creating session (D-13), unpacks the head
-   archive into `/workspace`
-   (`sudo -n /bin/sh -c 'tar -xz --strip-components=1 …'`), runs the command as a job of the VM's job helper
-   (`bash -lc` as root in `/workspace/<cwd>`) and follows it like a test run
+   queued); otherwise it waits in the controller. A check handed over (ADR-631 §8, behind `AGENT_HUB_CAPACITY_MOVE`,
+   only while the hub sends `capacity_move`): the runner of a device short of room - its device state carries
+   `handover_room: true` while it is short for a check and another device has room, a hint on which the area may
+   answer the controller's capacity probe with fits - first asks `POST /v1/device/ci-handovers/room` whether the hub
+   would book a device now (no: it uploads nothing and the check waits here), then resolves the owner (`pull`) as
+   before, seals the controller's head archive with the check as an object of kind `workspace` of the owner's session
+   and hands it through the hub (`POST /v1/device/ci-handovers`, audit `ci.handover`) to a device with room, which
+   runs it like a local check and stores the log for the owner's task (`agent_runner.handover.ci`). The controller's
+   `result` and `cancel` go through this runner and the hub to the target; the source reads the state, the result and
+   `started_at` from `ci_handovers_out` of its device state. After a restart of this runner, or of the target once the
+   check started there (`started_at` set), the check is gone and `result` answers `not_found` (D-14 open); a check the
+   target lost (`gone`) before it started there the source may run itself; the controller sets the commit status as
+   before. Without a device with room (`target: null`) the check waits here as before; so does a check whose owner is
+   a session of another device (the hub's pull links, §18.6), which is never handed and backs off no size (§17.4). The
+   area then obtains a fresh work VM of scope `ci` whose row names the pull request's task and creating session
+   (D-13), unpacks the head archive into `/workspace` (`sudo -n /bin/sh -c 'tar -xz --strip-components=1 …'`), runs
+   the command as a job of the VM's job helper (`bash -lc` as root in `/workspace/<cwd>`) and follows it like a test
+   run
    ([ADR-080](../adr/080-test-runs-as-operations.md)): time limit on the host clock (`timed_out`), credit of the
    organization (`cancelled`, `credit_exhausted`), cancellation by the controller (`superseded`, `closed`), a VM that
    stops answering (`error`, `vm_lost`). Always: the output is kept as an encrypted log of the task (`Capturer`, like a
