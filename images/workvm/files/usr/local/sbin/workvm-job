@@ -71,8 +71,8 @@ was too busy to wake it) is written as `missing`, never filled in; a value it co
 writes a last point (the exit) and the cgroup's `memory.peak` and `memory.events oom_kill` (a job killed by the OOM
 killer shows a count above 0). `memory ID` answers one JSON line `{interval_ms, step_ms, started_at, ended_at,
 peak_bytes, oom_kills, samples}` with `samples` = `[t, job_bytes, available_bytes, psi_some, psi_full, job_cpu_usec]`
-(null values for a missed point), folded to at most `MEMORY_MAX_POINTS` (a folded point keeps the larger CPU time and
-stays missed when one of its halves was); a job without a timeline (started by an older helper) is
+(null values for a missed point), folded to at most `MEMORY_MAX_POINTS` (a folded point keeps the CPU time of the half
+whose offset it keeps and is missed only when both halves were); a job without a timeline (started by an older helper) is
 `{"error": "not_found"}`.
 """
 
@@ -743,8 +743,8 @@ def is_missing(point: list) -> bool:
 def fold(samples: list, step_ms: int) -> tuple[list, int]:
     """At most `MEMORY_MAX_POINTS` points (module docstring): neighbours merged, the step doubled, until they fit. A
     merged point is missed only when both halves were missed; with one missed half it keeps the measured half's
-    high-water marks (a slot is missed when the VM is too busy, exactly when they matter). Its CPU time needs both
-    halves: a cumulative time of half the point would make the cores between two points wrong."""
+    high-water marks (a slot is missed when the VM is too busy, exactly when they matter). Its CPU time is the one of
+    its first half, whose offset it keeps, so the cores between two points stay right up to the irregular exit point."""
     while len(samples) > MEMORY_MAX_POINTS:
         merged = []
         for index in range(0, len(samples), 2):
@@ -753,7 +753,6 @@ def fold(samples: list, step_ms: int) -> tuple[list, int]:
             if is_missing(first) and is_missing(second):
                 merged.append([first[0], None, None, None, None, None])
                 continue
-            times = (first[5], second[5])
             merged.append(
                 [
                     first[0],
@@ -761,7 +760,7 @@ def fold(samples: list, step_ms: int) -> tuple[list, int]:
                     worst(first[2], second[2], min),
                     worst(first[3], second[3], max),
                     worst(first[4], second[4], max),
-                    None if None in times else max(times),  # cumulative: the later value, only with both halves
+                    first[5],  # cumulative: the value at the offset the point keeps
                 ]
             )
         samples, step_ms = merged, step_ms * 2
