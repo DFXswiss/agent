@@ -93,7 +93,9 @@ async def handle(flow: Flow) -> None:
     """The handler of `telegram.link` (module docstring)."""
     hashed = flow.body.get("code_hash")
     if not isinstance(hashed, str) or len(hashed) != HASH_LENGTH or not is_b64u(hashed):
-        await flow.respond({"step": "failed", "code": "request_invalid"}, final=True)
+        # a body of another form: `upstream_error`, as `credential.check` and `vnc.open` answer one (the closed list of
+        # `requests/objects.json#/$defs/failure_code` has no `request_invalid`)
+        await flow.respond({"step": "failed", "code": "upstream_error"}, final=True)
         return
     registry = links(flow.context)
     link = Link(flow=flow, code_hash=hashed)

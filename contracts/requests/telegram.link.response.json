@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/requests/telegram.link.response.json",
   "title": "device response body telegram.link",
-  "description": "Plaintext body of a device response to telegram.link (one final response; 05-runner.md section 11, ADR-706). done: the device wrote the telegram_bot record's next version with the account added (the browser reads it from the record); failed: code_invalid after five wrong codes, timeout when the request expired, credential_missing without a telegram_bot record, busy when a newer request replaced it. Never contains a secret, a Telegram ID or a code.",
+  "description": "Plaintext body of a device response to telegram.link (one final response; 05-runner.md section 11, ADR-706). done: the device wrote the telegram_bot record's next version with the account added (the browser reads it from the record); failed: code_invalid after five wrong codes, timeout when the request expired, credential_missing without a telegram_bot record, busy when a newer request replaced it, upstream_error for a request body of another form. Never contains a secret, a Telegram ID or a code.",
   "oneOf": [
     {
       "type": "object",

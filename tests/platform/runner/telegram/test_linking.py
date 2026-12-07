@@ -163,11 +163,11 @@ def test_a_request_without_a_code_hash_is_refused(store_dsn: str, monkeypatch: p
         await ready(rig)
         for request in ({}, {"code_hash": "short"}, {"code_hash": "!" * 43}, {"code_hash": 7}):
             request_id = await open_link(rig, request)
-            for _ in range(50):
+            for _ in range(500):  # the answer goes through the real store and the hub double: up to 5 s, not 50 ticks
                 if rig.hub.bodies(request_id):
                     break
-                await asyncio.sleep(0)
-            assert rig.hub.bodies(request_id) == [{"step": "failed", "code": "request_invalid"}]
+                await asyncio.sleep(0.01)
+            assert rig.hub.bodies(request_id) == [{"step": "failed", "code": "upstream_error"}]
         assert linking.links(rig.context) == {}
 
     run(store_dsn, monkeypatch, body)
