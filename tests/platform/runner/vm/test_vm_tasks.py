@@ -367,7 +367,11 @@ def test_vm_state_goes_to_the_outbox_and_the_heartbeat(harness: Harness, fake_cl
             async def idle() -> float:  # the test machine's own load and disk do not decide here
                 return 0.0
 
+            async def all_idle() -> admission.CpuSample:  # nor its busy cores (the admission measures them, Release 44)
+                return admission.CpuSample(64.0, 64, "top")
+
             manager.env.admission.cpu_load = idle
+            manager.env.admission.cpu_sample = all_idle
             disk_free = manager.env.disk_free_mib
             manager.env.disk_free_mib = lambda: None if disk_free() is None else 1_000_000
             await manager.reconcile()
@@ -404,6 +408,9 @@ def test_vm_state_goes_to_the_outbox_and_the_heartbeat(harness: Harness, fake_cl
                         # the inputs of the capacity warning (DEVICE-CPU): the room beside the VM, an idle CPU and
                         # the bound of the device's setting (`cpu_load_max_percent` 85)
                         "memory_free_mib": 4 * 8400 - 8400, "cpu_load_pct": 0, "cpu_load_max_pct": 85,
+                        # its inputs on their own (CAPACITY-STATE): no measurement here, so the promise is the use
+                        "memory_measured_free_mib": 4 * 8400 - 8400, "memory_promised_mib": 8400,
+                        "memory_promise_max_mib": 2 * 4 * 8400, "memory_queued_mib": 0, "vms_queued": 0,
                         **{key: capacity[key] for key in ("disk_free_mib",) if key in capacity}}  # fmt: skip
     assert vms == [{"vm_id": row.id, "state": "running"}]
     sections = extensions.heartbeat_sections()

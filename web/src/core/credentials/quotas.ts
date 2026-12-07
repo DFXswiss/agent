@@ -1,15 +1,24 @@
-// Subscription quotas (06-web.md section 8.2, 03-api.md section 4.1 `GET /v1/me/quotas`, ADR-010): the windows the
-// polling execution device last read for the user's subscription – `five_hour`, `seven_day` and `weekly:<model>` –
-// as bars with the reset time; they show what is left (`freePercent`, shared with the page "My subscriptions" and its
-// card, ADR-091 section 3). Several devices may have reported a window over time; the newest
-// `fetched_at` wins. Bars are ordered 5 h, week, then per model by name. Malformed rows are left out; an answer
-// without rows means the quota is "not available" (no subscription, or the usage endpoint did not answer: quota
-// polling is feature-detected). `unreadable` (KOR-40) says since when the subscription refuses the read (a
-// long-lived setup token of `claude setup-token` may not read quotas): the UI says so instead of "not available".
-import { HubError } from '../net/signedFetch';
+// Subscription quota windows (ADR-010, ADR-081 section 6): the windows a polling execution device last read for a
+// subscription – `five_hour`, `seven_day` and `weekly:<model>` – as bars with the reset time, as `GET
+// /v1/orgs/{org}/quotas` sends them for the own subscription (`orgQuotas.ts`); they show what is left (`freePercent`,
+// the one figure of the page "My subscriptions", ADR-091 section 3). Several devices may have reported a window over
+// time; the newest `fetched_at` wins. Bars are ordered 5 h, week, then per model by name. Malformed rows are left out.
+// The settings section "My own subscription" that read `GET /v1/me/quotas` into a store slice is gone (rule E-61,
+// ADR-642: the own subscription is a row of the overview "My subscriptions").
 import { isRecord } from '../registry';
-import type { RequestsContext } from '../requests/client';
-import { setQuotas, type QuotaBar } from '../store/slices/quotas';
+
+export interface QuotaBar {
+  /** `five_hour`, `seven_day` or `weekly:<model>`. */
+  readonly window: string;
+  /** The model of a per-model window, else null. */
+  readonly model: string | null;
+  readonly usedPercent: number;
+  /** Unix ms of the reset, null when unknown. */
+  readonly resetsAt: number | null;
+  readonly severity: string | null;
+  /** Unix ms of the device's read. */
+  readonly fetchedAt: number;
+}
 
 export const WINDOW_RE = /^(five_hour|seven_day|weekly:[A-Za-z0-9._-]{1,64})$/;
 
@@ -51,25 +60,11 @@ export function quotaBars(rows: readonly unknown[]): QuotaBar[] {
   return orderedWindows([...newest.values()]);
 }
 
-/** `GET /v1/me/quotas` into the `quotas` slice; a malformed answer is `unavailable`. */
-export async function loadQuotas(context: RequestsContext): Promise<readonly QuotaBar[]> {
-  const generation = context.store.generation;
-  const body = await context.client.request('GET', '/v1/me/quotas');
-  if (!isRecord(body) || !Array.isArray(body.quotas)) throw new HubError('unavailable', 200);
-  const bars = quotaBars(body.quotas);
-  const since = isRecord(body.unreadable) ? time(body.unreadable.since) : null;
-  if (context.store.generation === generation) setQuotas(context.store, bars, since);
-  return bars;
-}
-
 /**
- * What is left of a window in percent (ADR-091 section 3), the one figure of the page "My subscriptions", its card and
- * the settings sections: 100 % less the used share, at least 0 %; a window whose reset has passed is free again
- * (100 %), as the hub counts it (`agent_hub.models.quotas`).
+ * What is left of a window in percent (ADR-091 section 3), the one figure of the page "My subscriptions" and of the
+ * operator's subscriptions in "Model access and quotas": 100 % less the used share, at least 0 %; a window whose reset
+ * has passed is free again (100 %), as the hub counts it (`agent_hub.models.quotas`).
  */
 export function freePercent(usedPercent: number, resetsAt: number | null, now: number): number {
   return resetsAt !== null && resetsAt <= now ? 100 : Math.max(0, 100 - usedPercent);
 }
-
-/** What is left of a bar for the meter: 0…1. */
-export const barShare = (bar: QuotaBar, now: number): number => freePercent(bar.usedPercent, bar.resetsAt, now) / 100;

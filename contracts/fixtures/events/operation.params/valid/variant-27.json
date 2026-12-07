@@ -1,0 +1,9 @@
+{
+  "operation_id": "0193002d-0000-7000-8000-0000000000b5",
+  "type": "github.get_job_logs",
+  "params": {
+    "repo": "example-org/example-repo",
+    "number": 42,
+    "job": "tests"
+  }
+}

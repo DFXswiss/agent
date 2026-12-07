@@ -63,8 +63,8 @@ export async function giveName(context: TasksContext, org: string, subject: stri
 }
 
 /**
- * Revokes the open user invitations the hub names `subject` as the registered account of, once `subject` is a member
- * of the org (it was admitted directly, so the invitation is no longer needed); returns their IDs. The link between
+ * Revokes the user invitations the hub lists as `settled` by `subject` (its registered account is a member of the org
+ * now: it was admitted directly, so the invitation is no longer needed); returns their IDs. The link between
  * invitation and account is the hub's word (ADR-073): a lying hub can make the admin revoke another open invitation –
  * a denial it can cause anyway by refusing that invitation. Admins only.
  */
@@ -72,7 +72,7 @@ export async function closeSettledInvites(context: TasksContext, org: string, su
   // the hub's whole bounded list (at most its cap of 1 000, ADR-086 section 2), page by page
   const listed = await readPages((before) => inviteHints(context, org, before), SETTLED_PAGES, inviteKey);
   const state = context.store.getState().orgs.byId[org]?.log?.state ?? refuse('log_empty');
-  const rows = inviteStatuses(state, listed.rows, listed.nextBefore === null, context.now());
+  const rows = inviteStatuses(state, listed.rows);
   const settled = rows
     .filter((row) => row.status === 'settled' && row.acceptedBy === subject)
     .map((row) => row.inviteId);

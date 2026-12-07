@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-12-02). Amends ADR-075 §3 and §5 (a platform device is no longer assigned only by an admin; the
 order of the devices) and ADR-079 §3 a (platform access no longer waits for an admin's assignment).
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the central executor joins like a platform device; runner devices stop receiving the keys (§4a, P7).
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-11](../KONZEPT.md#e-11), [§3](../KONZEPT.md#k-3)
 - Deviates from DESIGN.md: no
@@ -120,7 +121,8 @@ The order of the candidates (ADR-075 §3, `agent_hub.scheduler.core.ranked`) kee
 would take the session only as a last resort (level 4) after all others, and a device whose inbox is still working through the
 workgroup's events (`catching_up`) after one that is not - and then puts the free room of the device first: a device without the capacity
 warning (`capacity_low`) before one with it, then the free RAM of the real host beyond
-its reserve (`memory_free_mib`, ADR-364) measured from the usable device with the most of it (also one that would
+its reserve less what the work VMs waiting in its queue will take (`Capacity.host_free_mib`: `memory_free_mib` less
+`memory_queued_mib`, ADR-364, CAPACITY-STATE) measured from the usable device with the most of it (also one that would
 only take the session as a last resort, level 4, which still ranks after all others), in whole session VMs (8 GiB; a
 runner of an older release that does not report it counts as having none free, so among such runners the order stays
 the one of ADR-075 §3), then the existing order (level, free slots, free VM memory, device ID). Every device within

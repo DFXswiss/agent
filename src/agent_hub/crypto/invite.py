@@ -15,6 +15,9 @@ exactly as before.
 Registration proof **(new, KOR-01, ADR-043)**: `inv_sig = Ed25519_{sk_inv}(P || "invite-register\\0" || user_id ||
 "\\0" || challenge)` over the raw 32-byte challenge of the registration ceremony (`register/begin`): only the holder of
 the code can register through an invitation, even when its `invite_id` is readable (platform log, membership log).
+
+Lookup proof: `lookup_sig = Ed25519_{sk_inv}(P || "invite-lookup\\0" || invite_id)`: `POST /v1/invites/lookup`
+answers an org invitation (its package and the membership log) only to the holder of the code (03-api.md section 4.1).
 """
 
 from __future__ import annotations
@@ -42,6 +45,7 @@ from agent_hub.crypto.encoding import (
 from agent_hub.crypto.errors import CryptoError, fail
 from agent_hub.crypto.kdf import (
     CODE_BYTES,
+    LABEL_INVITE_LOOKUP,
     LABEL_INVITE_PACKAGE,
     LABEL_INVITE_REGISTER,
     invite_id_raw,
@@ -207,3 +211,19 @@ def sign_register(secrets: InviteSecrets, user_id: str, challenge: bytes) -> str
 def verify_register(pk_inv: bytes, user_id: str, challenge: bytes, inv_sig: object) -> None:
     """Check `inv_sig` under the invitation's `pk_inv` (`signature_invalid`)."""
     ed25519_verify_b64u(pk_inv, inv_sig, register_text(user_id, challenge))
+
+
+def lookup_text(invite_id_text: str) -> bytes:
+    """`P || "invite-lookup\\0" || invite_id` (the lookup proof)."""
+    fields.b64u_bytes(invite_id_text, 16)
+    return P + LABEL_INVITE_LOOKUP + invite_id_text.encode("ascii")
+
+
+def sign_lookup(secrets: InviteSecrets) -> str:
+    """The b64u `lookup_sig` of `POST /v1/invites/lookup` by `sk_inv` of the code."""
+    return b64u_encode(ed25519_sign(secrets.signing, lookup_text(secrets.invite_id)))
+
+
+def verify_lookup(pk_inv: bytes, invite_id_text: str, lookup_sig: object) -> None:
+    """Check `lookup_sig` under the invitation's `pk_inv` (`signature_invalid`)."""
+    ed25519_verify_b64u(pk_inv, lookup_sig, lookup_text(invite_id_text))

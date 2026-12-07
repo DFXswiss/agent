@@ -3,8 +3,9 @@
 
 - `GET /v1/orgs/{org}/billing` (`org:member`, else `404 not_found`): the balance (start credit 0, minus the charges),
   `exhausted` only while a price list is in force and the balance is at most 0, `billing_active` while one is in
-  force, the price list in force (`version`, `valid_from`, `body`) or null, the credit history newest first and the
-  consumption per day and per workgroup;
+  force, the price list in force (`version`, `valid_from`, `body` and the `customer` prices of the hub's
+  `customer_prices`) or null, the credit history newest first and the consumption per day and per workgroup (rows of
+  the hub's `sums`, each with its `total_micro_usd`);
 - `GET /v1/tasks/{task}/charges` (`task:read` on the task's workgroup, unknown or unreadable `404`): the charges per
   session in the order of their first charge and the total.
 
@@ -18,6 +19,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, cast
 
+from agent_hub.billing import prices
+from agent_hub.billing.routes import sums
 from agent_runner.crypto.log.state import WG
 
 from ..hubfake import HubFake, Json, Request, now_ms_text
@@ -56,11 +59,17 @@ def billing(hub: HubFake) -> Billing:
 
 
 def consumption(tokens_usd: int, runtime_usd: int, tokens: int, runtime_ms: int) -> Json:
+    """A consumption row as the hub's `sums` makes it (with its total)."""
+    return sums((tokens_usd, runtime_usd, tokens, runtime_ms))
+
+
+def price_list(document: Json) -> Json:
+    """The `price_list` of the answer as the hub serves it: the document and the customer prices the hub computes."""
     return {
-        "tokens_micro_usd": tokens_usd,
-        "runtime_micro_usd": runtime_usd,
-        "tokens": tokens,
-        "runtime_ms": runtime_ms,
+        "version": 1,
+        "valid_from": now_ms_text(),
+        "body": document,
+        "customer": prices.customer_prices(prices.parse(document)),
     }
 
 
@@ -73,7 +82,7 @@ def install(hub: HubFake) -> None:
             return 404, {"error": "not_found"}
         balance = found.balances.get(org, 0)
         active = found.prices is not None
-        listed = None if found.prices is None else {"version": 1, "valid_from": now_ms_text(), "body": found.prices}
+        listed = None if found.prices is None else price_list(found.prices)
         return 200, {
             "currency": "USD",
             "balance_micro_usd": balance,
@@ -94,7 +103,7 @@ def install(hub: HubFake) -> None:
         if state is None or not state.can_read(cast(str, request.user), WG, cast(str, wg)):
             return 404, {"error": "not_found"}
         sessions = found.charges.get(task, [])
-        total = sum(row["tokens_micro_usd"] + row["runtime_micro_usd"] for row in sessions)
+        total = sum(row["total_micro_usd"] for row in sessions if isinstance(row.get("total_micro_usd"), int))
         people = {"people": found.people[task]} if task in found.people else {}
         return 200, {"sessions": sessions, "total_micro_usd": total, **people}
 

@@ -20,11 +20,21 @@ export function sample(ts: string, extra: Partial<MetricSample> = {}): MetricSam
     state: 'active',
     free_vm_slots: null,
     free_mem_bytes: null,
+    net_rx_rate: null,
+    net_tx_rate: null,
+    // the hub's figures of these values: 6 of 8 GiB, 10 of 100 GiB, stale 60 s after `ts`
+    mem_share: 0.75,
+    disk_share: 0.1,
+    guest_mem_available_share: null,
+    stale_at: new Date(Date.parse(ts) + 60_000).toISOString(),
     ...extra,
   };
 }
 
 const capacity = { vm_memory_budget_mib: 1, vm_memory_used_mib: 0, vm_slots_total: 4, vm_slots_free: 4, pool_ready: 1 };
+
+/** The hub's counts of a device's VMs per group (none). */
+export const NO_GROUPS = { agent: 0, pool: 0, work: 0, ci: 0, stopped: 0, broken: 0 };
 
 export function deviceJson(extra: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -38,12 +48,21 @@ export function deviceJson(extra: Record<string, unknown> = {}): Record<string, 
     agent_version: '0.1.0',
     capacity: { ...capacity, cpus: 24 },
     capacity_low: false,
+    capacity_reasons: [],
+    memory_use: { used_mib: 0, budget_mib: 1, share: 0, short: false, low_below_mib: 0.1 },
+    cpu_use: null,
+    session_limit: null,
     name_hint: 'Mac Studio M5 Ultra',
     latest: sample('2026-12-01T10:00:00.000Z'),
     stale: false,
+    cpu_share: 1.5 / 24,
+    group_counts: NO_GROUPS,
     ...extra,
   };
 }
+
+/** The hub's `summary` of a platform. */
+export const FLEET_SUMMARY = { devices: 2, online: 2, vms: 8, memory_alarms: 0 };
 
 export function vmJson(id: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -59,6 +78,8 @@ export function vmJson(id: string, extra: Record<string, unknown> = {}): Record<
     session_id: null,
     latest: sample('2026-12-01T10:00:00.000Z', { state: 'running' }),
     stale: false,
+    memory_share: 0.75,
+    group: 'agent',
     ...extra,
   };
 }
