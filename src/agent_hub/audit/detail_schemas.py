@@ -1599,6 +1599,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.mailbox": {"properties": {}, "required": []},
     "read.personal_rules": {"properties": {}, "required": []},
     "read.me.agents": {"properties": {}, "required": []},
+    "read.me.orchestrator": {"properties": {}, "required": []},
     "read.me.audit": {"properties": {}, "required": []},
     "read.me.bundles.recovery": {"properties": {}, "required": []},
     "read.me.credential": {"properties": {}, "required": []},
@@ -1608,14 +1609,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.me.invitees": {"properties": {}, "required": []},
     "read.me": {"properties": {}, "required": []},
     "read.me.mailboxes": {"properties": {}, "required": []},
-    "read.me.orchestrator": {"properties": {}, "required": []},
     "read.me.personal_rules": {"properties": {}, "required": []},
     "read.me.push_subscriptions": {"properties": {}, "required": []},
+    "read.push.key": {"properties": {}, "required": []},
     "read.me.quotas": {"properties": {}, "required": []},
-    "read.me.subscriptions.history": {"properties": {}, "required": []},
     "read.me.subscriptions": {"properties": {}, "required": []},
     "read.me.subscriptions.usage": {"properties": {}, "required": []},
-    "read.modes": {"properties": {}, "required": []},
+    "read.me.subscriptions.history": {"properties": {}, "required": []},
     "read.monitoring.overview": {"properties": {}, "required": []},
     "read.monitoring.series": {"properties": {}, "required": []},
     "read.notifications": {"properties": {}, "required": []},
@@ -1642,7 +1642,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.platform.fleet": {"properties": {}, "required": []},
     "read.platform.user": {"properties": {}, "required": []},
     "read.platform.waiting": {"properties": {}, "required": []},
-    "read.push.key": {"properties": {}, "required": []},
     "read.scope.events": {"properties": {}, "required": []},
     "read.session.get_context": {
         "properties": {
@@ -1863,6 +1862,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.support.releases": {"properties": {}, "required": []},
     "read.platform.key": {"properties": {}, "required": []},
     "read.device.platform_key": {"properties": {}, "required": []},
+    "read.modes": {"properties": {}, "required": []},
     "read.task.charges": {"properties": {}, "required": []},
     "read.task.consumption": {"properties": {}, "required": []},
     "read.org.market_prices": {"properties": {}, "required": []},
@@ -2099,10 +2099,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["from_access", "to_access", "from_model", "to_model", "cause", "until"],
     },
     "session.orchestrator": {"properties": {}, "required": []},
-    "session.pr_linked": {
-        "properties": {"epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}]},
-        "required": ["epoch"],
-    },
     "session.pr_missing": {
         "properties": {
             "since": [
@@ -2118,6 +2114,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["since"],
     },
     "session.pr_resealed": {
+        "properties": {"epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}]},
+        "required": ["epoch"],
+    },
+    "session.pr_linked": {
         "properties": {"epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}]},
         "required": ["epoch"],
     },
