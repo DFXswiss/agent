@@ -186,7 +186,7 @@ main session failed and no retry is pending; `closed` only by user action.
 | Table / column | Content | Notes |
 |---|---|---|
 | `session.triggered_by` NULL | the person whose instruction created the session: the author of the prompt a main session was created for, the triggering person of the `subagent.request` of a child | ID only; null for rows before KOR-46 or when unknown |
-| `operation.triggered_by` NULL | the person whose instruction the operation follows from (the runner's stamp of ADR-070; for a typed turn the attached writer, a guess), for the audit only: it decides no right (KONZEPT E-59, ADR-636), and one that names no active member of the organization leaves the audit without a person | `actor_id` stays the task owner, whose access the operation uses |
+| `operation.triggered_by` NULL | the person whose instruction the operation follows from (the runner's stamp of ADR-070; for a typed turn the attached writer, a guess), for the audit only: it decides no right (KONZEPT E-61, ADR-636), and one that names no active member of the organization leaves the audit without a person | `actor_id` stays the task owner, whose access the operation uses |
 | `charge.triggered_by` NULL, `charge_person_daily` | the person of a consumption item (`usage`/`runtime`) and the daily sum per organization, person (null = unattributed) and kind | IDs and amounts only ([A4](../KONZEPT.md#a-4)); booking to the organization unchanged |
 | `prompt_withdrawal` | `event_id` PK (a `prompt` event), `task_id`, `requested_by`, `requested_at`, `withdrawn_at` NULL | `withdrawn_at` set at once for a session without device, else when the device reports `session.prompt_withdrawn`; withdrawn prompts leave the routing |
 

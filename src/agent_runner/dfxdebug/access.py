@@ -3,7 +3,7 @@
 The sign-in is a person's own access to production data, so it is used only where its owner switched it on:
 
 - the operation belongs to a task of the owner (`session.owner_id`, the task owner) - `rights_denied` for a session
-  whose owner is not known. Who started the turn plays no part (KONZEPT E-59 point 3A, ADR-636): the agent acts as the
+  whose owner is not known. Who started the turn plays no part (KONZEPT E-61 point 3A, ADR-636): the agent acts as the
   agent of its task, so a prompt of any writer of the task, a typed turn and a continuation of the platform use the
   owner's released sign-in alike; the owner's release to the workgroup (below) is the owner's consent;
 - the owner holds a `dfx_debug` record that verifies and opens under the owner's `CK` on this device

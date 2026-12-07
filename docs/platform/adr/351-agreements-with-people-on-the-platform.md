@@ -1,7 +1,7 @@
 # ADR-351: Agreements with people run on the platform – a task captured for a person, answered on its whiteboard
 
 Status: Accepted (2026-12-01); amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05,
-[E-59](../KONZEPT.md#e-59)): the person the session acts for is the task owner - the captured task belongs to the
+[E-61](../KONZEPT.md#e-61)): the person the session acts for is the task owner - the captured task belongs to the
 owner and the owner is the one a request may not name; the person of the turn is named in the audit only
 
 - [KONZEPT](../KONZEPT.md): [E-41](../KONZEPT.md#e-41), [E-26](../KONZEPT.md#e-26), [§12](../KONZEPT.md#k-12)

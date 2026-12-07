@@ -6,7 +6,7 @@
 // owner's released own account (ADR-636). With a company account chosen a line says what that means: the company
 // account commits and opens the pull request, the person who gave the instruction is named as co-author (when that
 // person has an own GitHub account; for typed text the task owner). On an existing task (`owner`) the own accounts
-// offered are the task owner's: a task acts with its owner's records (KONZEPT E-59, ADR-636), so another writer sees
+// offered are the task owner's: a task acts with its owner's records (KONZEPT E-61, ADR-636), so another writer sees
 // "Automatic" and the company accounts only.
 import { useId } from 'react';
 import { usableIdentities } from '../../core/github/identities';

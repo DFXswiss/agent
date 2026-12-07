@@ -492,7 +492,7 @@ export const usableIn = (choices: readonly GithubChoice[], wg: string): readonly
  * ADR-113, E-58: the hub decides which accounts a workgroup may use). The browser keeps only its own checks against
  * what it verified itself (zero trust): an own account only when its record verified, a company account only when the
  * verified log names a team organization and no revoked agent wrote its newest version. With `owner` (an existing task)
- * an own account counts only when it is the task owner's: a task acts with its owner's records (KONZEPT E-59, ADR-636),
+ * an own account counts only when it is the task owner's: a task acts with its owner's records (KONZEPT E-61, ADR-636),
  * so another writer is offered the company accounts only.
  */
 export function usableIdentities(

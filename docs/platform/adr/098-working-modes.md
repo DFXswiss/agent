@@ -3,7 +3,7 @@
 Status: Accepted (2026-11-26, KOR-72; design only, built by the packages named in §9; the draft was reviewed by two
 reviewers with fresh context – conformity with the concept, completeness of the inventory – and their findings are
 worked in); amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05,
-[E-59](../KONZEPT.md#e-59)): a turn of text typed into the session's window has no verified instruction to quote, so it
+[E-61](../KONZEPT.md#e-61)): a turn of text typed into the session's window has no verified instruction to quote, so it
 never switches a mode on (`runner.session.turn_typed`); and in sections 3 ("The chooser's rights count") and 4 a
 driver's operations act with the task's access (the task owner's records, the workgroup's settings), not with the
 chooser's rights - the chooser is their acting user for the audit only. The switch-off when the chooser loses

@@ -2,11 +2,11 @@
 
 Status: Accepted (2026-12-05)
 
-- [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59), [E-52](../KONZEPT.md#e-52), [E-56](../KONZEPT.md#e-56), [A11](../KONZEPT.md#a-11), [A15](../KONZEPT.md#a-15), [E-46](../KONZEPT.md#e-46), [E-50](../KONZEPT.md#e-50)
+- [KONZEPT](../KONZEPT.md): [E-61](../KONZEPT.md#e-61), [E-52](../KONZEPT.md#e-52), [E-56](../KONZEPT.md#e-56), [A11](../KONZEPT.md#a-11), [A15](../KONZEPT.md#a-15), [E-46](../KONZEPT.md#e-46), [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no
 - Summary: what an operation of a session may do, and with which connection, follows from its task (the task owner's records, the workgroup's and organization's settings), never from the person whose prompt, typed text or continuation started the turn. A typed turn, a prompt of any writer and a continuation of the platform get the same access. The owner's own GitHub connection acts only where the owner released it to the workgroup; a session reads only its own workgroup; the owner's released DFX debug sign-in serves every turn of the owner's tasks. The person of the turn is kept for the audit, for a typed turn the writer whose verified SSH connection carried the keys.
 
-Decision for [E-59](../KONZEPT.md#e-59). (Numbered after its pull request, `adr/README.md`.)
+Decision for [E-61](../KONZEPT.md#e-61). (Numbered after its pull request, `adr/README.md`.)
 
 ## Context
 - Since ADR-070 (HOT-14) an operation used the personal connection of the **acting user**, the verified author of the
@@ -161,7 +161,7 @@ Decision for [E-59](../KONZEPT.md#e-59). (Numbered after its pull request, `adr/
   ADR-078 as well, but requires an acting user and uses the owner's own account without a release. This change keeps
   its owner rule and adds the release (1B) and the removal of the acting user; whichever merges second takes the
   other's `identity_user` and the release check.
-- #680 ("typed text acts as the attached person") attributes a typed turn's **rights** to the attached person; E-59
+- #680 ("typed text acts as the attached person") attributes a typed turn's **rights** to the attached person; E-61
   decided against that: the person is named only in the audit (point 5 here).
 
 ## Acceptance

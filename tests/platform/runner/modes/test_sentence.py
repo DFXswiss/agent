@@ -70,7 +70,7 @@ def test_the_quote_is_checked_against_the_instruction_of_the_turn(
         assert not await quote.instructed(conn, b"k", main, ORG, "nutze den testmodus")  # another author
         assert not await quote.instructed(conn, b"k", replace(main, depth=1), OWNER, "nutze den testmodus")
         # a turn of text typed into the pane has no verified instruction text: the owner's older prompt proves nothing
-        # about it (KONZEPT E-59, ADR-636)
+        # about it (KONZEPT E-61, ADR-636)
         await conn.execute("UPDATE runner.session SET turn_typed = true WHERE id = %s", (MAIN,))
         assert not await quote.instructed(conn, b"k", main, OWNER, "nutze den testmodus")
         await conn.execute("UPDATE runner.session SET turn_typed = false WHERE id = %s", (MAIN,))
