@@ -132,8 +132,18 @@
     },
     {
       "workflow": ".github/workflows/platform-runner.yml",
+      "job": "scope",
+      "reason": "Reads the file list of the pull request and decides whether the whole platform suite or only its documentation tests run; measures nothing about the change, not a pull-request test."
+    },
+    {
+      "workflow": ".github/workflows/platform-runner.yml",
       "job": "plan",
-      "reason": "Chooses which platform tests a pull request runs (scripts/ci_plan.py over scripts/affected_tests.py): a selection step of this public repository's GitHub checks (ADR-552), no test itself; not part of the author report."
+      "reason": "Chooses which platform tests a pull request that changes code runs (scripts/ci_plan.py over scripts/affected_tests.py): a selection step of this public repository's GitHub checks (ADR-552), no test itself; not part of the author report."
+    },
+    {
+      "workflow": ".github/workflows/platform-runner.yml",
+      "job": "docs",
+      "reason": "The top-level tests of tests/platform (documents and repository rules) for a pull request that changes only documentation, instead of the shards; a GitHub check of this public repository (ADR-552), not part of the author report."
     },
     {
       "workflow": ".github/workflows/platform-guest-linux.yml",
@@ -161,11 +171,6 @@
       "reason": "Platform web gate (release checks, lint, types, Vitest with its coverage thresholds, build) on a GitHub-hosted runner for pull requests to develop and pushes to it; a GitHub check of this public repository (ADR-552), not part of the author report."
     },
     {
-      "workflow": ".github/workflows/platform-web.yml",
-      "job": "plan",
-      "reason": "Chooses whether a pull request runs the web client's checks (scripts/ci_plan.py): a selection step of this public repository's GitHub checks (ADR-552), no test itself; not part of the author report."
-    },
-    {
       "workflow": ".github/workflows/platform-web-e2e.yml",
       "job": "e2e",
       "reason": "Playwright suite of the platform web client against the real hub with the merged browser coverage gate; it takes far longer than ten minutes, so it runs every night on develop and by hand, never on a pull request or a push (ADR-552); not a pull-request test."
@@ -179,6 +184,11 @@
       "workflow": ".github/workflows/test.yml",
       "job": "timing",
       "reason": "The tests marked timing of the legacy suite without coverage tracing, a step of the A38 job pytest; on GitHub a job of its own beside the shards (ADR-552)."
+    },
+    {
+      "workflow": ".github/workflows/test.yml",
+      "job": "scope",
+      "reason": "Reads the file list of the pull request and decides whether the legacy suite has anything to check (a file outside the platform areas of ADR-001); measures nothing about the change, not a pull-request test."
     },
     {
       "workflow": ".github/workflows/test.yml",

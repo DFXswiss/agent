@@ -9,7 +9,7 @@
   "unassigned.hint": "Mostly paused sessions without a VM and sessions that are being continued.",
   "unassigned.empty": "No unassigned sessions or VMs right now.",
   "unassigned.back": "Back to monitoring",
-  "capacity-warning": "Capacity low on {count} device(s): less than 10 % of the memory for VMs is really free, or the CPU is at its bound.",
+  "capacity-warning": "Capacity low on {count} device(s): the badge of each device names what is short.",
   "capacity-low": "Capacity low",
   "online": "Online",
   "offline": "Offline",

@@ -2,6 +2,7 @@
   "filter.label": "Status",
   "filter.all": "Alle",
   "reload": "Erneut versuchen",
+  "not-unique-unknown": "Nicht jede Aufgabe des Themas konnte gelesen werden: Ob ein Wert nicht eindeutig ist, ist für manche Aufgaben unbekannt.",
   "empty": "Noch keine Aufgaben.",
   "loading": "Wird geladen …",
   "not-found": "Diese Arbeitsgruppe wurde nicht gefunden.",

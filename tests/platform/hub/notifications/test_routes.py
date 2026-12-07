@@ -4,11 +4,16 @@ the unread rows (03-api.md sections 4.1 and 4.9; contracts validated by the harn
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 
+from agent_hub.crypto.encoding import parse_time
 from tests.platform.hub.conftest import HubHarness
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.whiteboards.support import Board
+
+EVERY_KIND = Path(__file__).parents[4] / "contracts/fixtures/api/notifications-list.response/valid/every-kind.json"
 
 
 def _notify(board: Board, count: int) -> None:
@@ -50,6 +55,8 @@ def test_the_list_is_the_callers_own_newest_first(board: Board) -> None:
         "wg_id": scene.wg,
         "task_id": None,
         "ref": rows[0][1],
+        "detail": {"entry": rows[0][1]},
+        "target": {"kind": "board", "level": "workgroup", "org": scene.org, "wg": scene.wg},
         "created_at": item["created_at"],
         "read_at": None,
     }
@@ -64,16 +71,24 @@ def test_marking_read_by_id_and_all(board: Board, hub: HubHarness) -> None:
     mine = [item["notification_id"] for item in _page(scene.reader)["notifications"]]
     theirs = [item["notification_id"] for item in _page(scene.admin)["notifications"]]
     response = scene.reader.browser.post("/v1/notifications/read", json={"ids": [mine[0], theirs[0], new_id()]})
-    assert (response.status_code, response.json()) == (200, {})
+    # the answer is the hub's count after the marking, the number of `GET /v1/me`
+    assert (response.status_code, response.json()) == (200, {"unread": 2})
     assert _unread(scene.reader) == 2
     assert _unread(scene.admin) == 3  # a foreign ID is ignored
     read = _page(scene.reader)["notifications"]
     assert read[0]["read_at"] is not None
     assert [item["read_at"] for item in read[1:]] == [None, None]
+    # `unread=1`: only the unread rows, with the cursor of the list
+    unread = _page(scene.reader, unread="1", limit="1")
+    assert [item["notification_id"] for item in unread["notifications"]] == [mine[1]]
+    rest = _page(scene.reader, unread="1", before=unread["next_before"])
+    assert ([item["notification_id"] for item in rest["notifications"]], rest["next_before"]) == ([mine[2]], None)
     marked_at = hub.clock()
     hub.clock.advance(5)
-    assert scene.reader.browser.post("/v1/notifications/read", json={"all": True}).status_code == 200
+    response = scene.reader.browser.post("/v1/notifications/read", json={"all": True})
+    assert (response.status_code, response.json()) == (200, {"unread": 0})
     assert _unread(scene.reader) == 0
+    assert _page(scene.reader, unread="1")["notifications"] == []
     assert board.rows("SELECT read_at FROM hub.notification WHERE id = %s", mine[0]) == [(marked_at,)]  # kept
 
 
@@ -86,6 +101,38 @@ def test_invalid_read_bodies_are_refused(board: Board) -> None:
         "/v1/notifications", params={"before": "x"}, extensions={"contract": False}
     )
     assert response.status_code == 400
+    for params, pointers in (
+        ({"unread": "0"}, ["/unread"]),
+        ({"account": "yes"}, ["/account"]),
+        ({"account": "0", "unread": "true"}, ["/account", "/unread"]),
+    ):
+        response = board.scene.reader.browser.get("/v1/notifications", params=params, extensions={"contract": False})
+        assert (response.status_code, response.json()["detail"]["pointers"]) == (400, pointers), params
+
+
+def test_the_hub_serves_detail_and_target_of_every_kind(board: Board) -> None:
+    """The shared fixture (`every-kind.json`): rows of every kind, as stored, come back with the hub's detail and target
+    exactly as the fixture holds them; the web client renders the same file and the agent tool prints it."""
+    expected = json.loads(EVERY_KIND.read_text(encoding="utf-8"))
+    reader = board.scene.reader
+    with board.scene.world.hub.pool.connection() as connection:
+        for item in expected["notifications"]:
+            connection.execute(
+                "INSERT INTO hub.notification (id, recipient_id, kind, org_id, wg_id, task_id, ref, created_at,"
+                " read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                (
+                    item["notification_id"],
+                    reader.id,
+                    item["kind"],
+                    item["org_id"],
+                    item["wg_id"],
+                    item["task_id"],
+                    item["ref"],
+                    parse_time(item["created_at"]),
+                    None if item["read_at"] is None else parse_time(item["read_at"]),
+                ),
+            )
+    assert _page(reader, account="1") == expected
 
 
 def test_the_list_is_read_logged(board: Board, hub: HubHarness) -> None:

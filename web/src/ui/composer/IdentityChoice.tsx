@@ -1,15 +1,13 @@
 // The GitHub identity of a new task (ADR-078 section 3, ADR-113): "Automatic" (the workgroup's or organization's
 // default when it is enabled for the workgroup, else the user's primary account, else the operator's) or one of the
 // identities the task may choose – the user's own accounts and the company accounts of the organization enabled for
-// the workgroup. Shown only when there is a choice. In a private organization only the own accounts are offered and a
+// the workgroup, as the hub lists them for the workgroup (`choices`, E-58). Shown only when there is a choice. In a private organization only the own accounts are offered and a
 // line says that GitHub actions always use the person's own account. With a company account chosen a line says what
 // that means: the company account commits and opens the pull request, the person is named as co-author (when the
 // person has an own GitHub account).
 import { useId } from 'react';
 import { usableIdentities } from '../../core/github/identities';
-import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
-import { useAppEnv } from '../shell/context';
 import { useIdentities, useIdentityText } from '../settings/sections/github/identities';
 import { useOrgView } from '../screens/tasks/hooks';
 import '../../core/i18n/lazy/identities';
@@ -33,17 +31,15 @@ export function IdentityChoice({
   readonly disabled?: boolean;
   readonly testId: string;
 }) {
-  const { app } = useAppEnv();
   const { t } = useI18n();
   const id = useId();
-  const userId = useStore((state) => state.me.userId, app.store);
   const { state: log } = useOrgView(org);
   const { state } = useIdentities();
   const text = useIdentityText(orgName);
-  // an organization whose log is not verified yet offers nothing but the own accounts, and says nothing about being
-  // private until the log is known
+  // the hub names what the workgroup may use; an organization whose log is not verified yet offers nothing but the
+  // own accounts, and says nothing about being private until the log is known
   const isPrivate = log === null || log.private;
-  const usable = usableIdentities(state.identities, state.enablement, userId, { org, wg, private: isPrivate });
+  const usable = usableIdentities(state.identities, state.choices, { wg, private: isPrivate });
   if (usable.length === 0) return null;
   const company = usable.some((item) => item.id === value && item.status === 'company');
   return (

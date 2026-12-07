@@ -857,13 +857,33 @@ def test_the_release_job_starts_only_for_what_can_release(
 
 
 # GitHub's rules for one run, for the expressions these workflows use: a job without `if` runs when every job it needs
-# succeeded, else it is skipped; `always()` and `!cancelled()` run it anyway. A step without `if` runs while the job has
-# not failed. Every other expression is refused, so a new one needs this player first. An output of a job it needs is
-# the job's value for it when the job succeeded and empty otherwise, as on GitHub.
+# succeeded, else it is skipped; `always()` and `!cancelled()` run it anyway, and an `if` without such a status function
+# also needs every job it needs to have succeeded (GitHub adds `success()`). A step without `if` runs while the job has
+# not failed, a step whose `if` has no status function likewise only then. Every other expression is refused, so a new
+# one needs this player first.
 _EXPR = re.compile(r"needs\.([A-Za-z0-9_-]+)\.result")
-_OUTPUT = re.compile(r"needs\.([A-Za-z0-9_-]+)\.outputs\.([A-Za-z0-9_]+)")
-EVERYTHING = {"run": "true", "guest_linux": "true"}
-"""The outputs of the jobs `plan` (scripts/ci_plan.py) that select every job: a push, or a change it cannot narrow."""
+_OUTPUT = re.compile(r"needs\.([A-Za-z0-9_-]+)\.outputs\.([A-Za-z0-9_-]+)")
+_STATUS = ("always()", "cancelled()", "success()", "failure()")
+# The outputs of the `scope` jobs of test.yml and platform-runner.yml and of the job `plan` of platform-runner.yml: a
+# change that needs every test (also every push), one of Markdown files alone in the platform areas (no legacy suite;
+# the docs job instead of the shards and the guest tests), and a code change whose selection leaves the Linux guest
+# tests out (#621).
+FULL = {
+    ("scope", "code"): "true",
+    ("scope", "legacy"): "true",
+    ("scope", "readers"): "",
+    ("plan", "guest_linux"): "true",
+}
+NARROW = {("scope", "code"): "false", ("scope", "legacy"): "false", ("scope", "readers"): ""}
+SELECTED = {**FULL, ("plan", "guest_linux"): "false"}
+SCOPES = {"full": FULL, "narrow": NARROW, "selected": SELECTED}
+DECIDES_NOTHING = frozenset({"scope", "plan"})
+"""Jobs that read the pull request's file list or change and test nothing: they run held or not and carry no test's
+check."""
+
+
+def _status_free(expression: object) -> bool:
+    return not any(function in str(expression) for function in _STATUS)
 
 
 def evaluate(
@@ -872,14 +892,15 @@ def evaluate(
     event_name: str,
     needs: Mapping[str, str],
     inputs: Mapping[str, bool] | None = None,
-    outputs: Mapping[str, Mapping[str, str]] | None = None,
+    outputs: Mapping[tuple[str, str], str] | None = None,
 ) -> bool:
     text = expression.strip()
     if text.startswith("${{") and text.endswith("}}"):
         text = text[3:-2].strip()
     text = text.replace("!cancelled()", "True").replace("always()", "True")
     text = text.replace("github.event_name", repr(event_name))
-    text = _OUTPUT.sub(lambda match: repr((outputs or {}).get(match.group(1), {}).get(match.group(2), "")), text)
+    found = FULL if outputs is None else outputs
+    text = _OUTPUT.sub(lambda match: repr(found.get((match.group(1), match.group(2)), "")), text)
     text = _EXPR.sub(lambda match: repr(needs[match.group(1)]), text)
     text = re.sub(r"inputs\.([A-Za-z0-9_-]+)", lambda match: repr(bool((inputs or {}).get(match.group(1)))), text)
     text = text.replace("&&", " and ").replace("||", " or ")
@@ -895,28 +916,27 @@ def play(
     event_name: str,
     review_1: str,
     inputs: Mapping[str, bool] | None = None,
-    selection: Mapping[str, str] = EVERYTHING,
+    outputs: Mapping[tuple[str, str], str] | None = None,
 ) -> dict[str, str]:
     """The conclusion of every job of one run. `review_1` is what the step `review 1` ends with; every other step
-    passes, except a step whose script is `exit 1`. A job that calls a reusable workflow of this repository ends as the
-    jobs of that workflow do, played with the job's `with` as its inputs. A job that succeeded gives its `outputs` the
-    values of `selection` (what a job `plan` chose)."""
+    passes, except a step whose script is `exit 1`; `outputs` are those of the `scope` and `plan` jobs (`FULL` by
+    default). A job that calls a reusable workflow of this repository ends as the jobs of that workflow do, played with
+    the job's `with` as its inputs."""
     jobs_ = workflow(path)["jobs"]
     results: dict[str, str] = {}
-    produced: dict[str, dict[str, str]] = {}
     pending = list(jobs_)
     while pending:
         name = next(n for n in pending if all(need in results for need in _needs(jobs_[n])))
         pending.remove(name)
         job = jobs_[name]
         needs = {need: results[need] for need in _needs(job)}
-        outputs = {need: produced.get(need, {}) for need in _needs(job)}
         condition = job.get("if")
-        runs = (
-            all(r == "success" for r in needs.values())
-            if condition is None
-            else evaluate(condition, event_name=event_name, needs=needs, inputs=inputs, outputs=outputs)
-        )
+        succeeded = all(r == "success" for r in needs.values())
+        if condition is None:
+            runs = succeeded
+        else:
+            runs = evaluate(condition, event_name=event_name, needs=needs, inputs=inputs, outputs=outputs)
+            runs = runs and (succeeded or not _status_free(condition))
         if not runs:
             results[name] = "skipped"
             continue
@@ -925,12 +945,16 @@ def play(
                 key: evaluate(str(value), event_name=event_name, needs=needs, inputs=inputs, outputs=outputs)
                 for key, value in (job.get("with") or {}).items()
             }
-            inner = play(job["uses"].removeprefix("./"), event_name=event_name, review_1=review_1, inputs=called)
+            inner = play(
+                job["uses"].removeprefix("./"), event_name=event_name, review_1=review_1, inputs=called, outputs=outputs
+            )
             results[name] = "failure" if "failure" in inner.values() else "success"
             continue
         status = "success"
         for step in job.get("steps", []):
             if "if" in step:
+                if status != "success" and _status_free(step["if"]):
+                    continue
                 if not evaluate(step["if"], event_name=event_name, needs=needs, inputs=inputs, outputs=outputs):
                     continue
             elif status != "success":
@@ -940,8 +964,6 @@ def play(
             elif "exit 1" in str(step.get("run", "")):
                 status = "failure"
         results[name] = status
-        if status == "success":
-            produced[name] = {key: selection.get(key, "") for key in job.get("outputs") or {}}
     return results
 
 
@@ -954,22 +976,40 @@ def _needs(job: Mapping[str, Any]) -> list[str]:
 DECIDING = {TEST: "pytest", STATIC: "static", WEB: "web", RUNNER: "combine"}
 
 
+@pytest.mark.parametrize("scope", sorted(SCOPES))
 @pytest.mark.parametrize("path", hold.CONFIG.workflows)
-def test_a_held_run_never_looks_green(path: str) -> None:
-    held = play(path, event_name="pull_request", review_1="failure")
+def test_a_held_run_never_looks_green(path: str, scope: str) -> None:
+    outputs = SCOPES[scope]
+    held = play(path, event_name="pull_request", review_1="failure", outputs=outputs)
+    released = play(path, event_name="pull_request", review_1="success", outputs=outputs)
     assert held[DECIDING[path]] == "failure"
     for name, job in workflow(path)["jobs"].items():
-        # a check that carries a job's own name fails; only a matrix job, whose check keeps the unexpanded name of the
-        # matrix while it never starts, is skipped
-        expected = "skipped" if (job.get("strategy") or {}).get("matrix") else "failure"
-        assert held[name] == expected, (path, name)
+        if name in DECIDES_NOTHING:
+            # held or not, as the scope of the change has it (`plan` serves only a code change)
+            expected = released[name]
+        elif released[name] == "skipped":
+            # the scope of the change rules the job out: it has nothing to check, held or not
+            expected = "skipped"
+        else:
+            # a check that carries a job's own name fails; only a matrix job, whose check keeps the unexpanded name of
+            # the matrix while it never starts, is skipped
+            expected = "skipped" if (job.get("strategy") or {}).get("matrix") else "failure"
+        assert held[name] == expected, (path, scope, name)
 
 
 def first_step_that_runs(path: str, job: str, *, review_1_result: str) -> str:
     """The step a job of a held run executes first (the held guard steps carry an `if`)."""
     for step in workflow(path)["jobs"][job].get("steps", []):
         condition = step.get("if")
-        needs = {"review-1": review_1_result, "shard": "skipped", "runner": "skipped", "guest-linux": "failure"}
+        needs = {
+            "review-1": review_1_result,
+            "scope": "success",
+            "shard": "skipped",
+            "runner": "skipped",
+            "docs": "skipped",
+            "timing": "failure",
+            "guest-linux": "failure",
+        }
         if condition is None or evaluate(condition, event_name="pull_request", needs=needs, inputs={"held": True}):
             return str(step.get("name") or step.get("uses") or step.get("run"))
     return ""
@@ -980,8 +1020,8 @@ def first_step_that_runs(path: str, job: str, *, review_1_result: str) -> str:
     [
         (TEST, "timing"),
         (TEST, "pytest"),
-        (RUNNER, "plan"),
         (RUNNER, "combine"),
+        (RUNNER, "docs"),
         (".github/workflows/platform-guest-linux.yml", "guest-linux"),
     ],
 )
@@ -992,20 +1032,28 @@ def test_a_held_job_fails_before_it_checks_out_or_installs_anything(path: str, j
 @pytest.mark.parametrize("path", hold.CONFIG.workflows)
 def test_a_released_run_and_a_push_run_every_job(path: str) -> None:
     for event_name, review_1 in (("pull_request", "success"), ("push", "skipped")):
-        assert set(play(path, event_name=event_name, review_1=review_1).values()) == {"success"}, (path, event_name)
+        ran = play(path, event_name=event_name, review_1=review_1, outputs=FULL)
+        # every job runs and passes; only the docs job, which runs for documentation alone, is ruled out
+        others = {name: result for name, result in ran.items() if result != "success"}
+        assert others == ({"docs": "skipped"} if path == RUNNER else {}), (path, event_name)
+    # documentation alone in the platform areas: the docs job instead of the shards and the guest tests, no legacy
+    # suite; the deciding job passes
+    narrow = play(path, event_name="pull_request", review_1="success", outputs=NARROW)
+    assert narrow[DECIDING[path]] == "success", path
+    assert "failure" not in narrow.values(), path
 
 
-@pytest.mark.parametrize(("path", "left_out"), [(WEB, "web"), (RUNNER, "guest-linux")])
-def test_a_released_pull_request_skips_only_what_its_plan_left_out(path: str, left_out: str) -> None:
-    """A pull request whose change the web client's tests and the Linux guest tests do not read (scripts/ci_plan.py)
-    skips those jobs, and only those, and the run still passes; a held run never skips them: its `plan` fails and
-    answers nothing."""
-    narrow = {"run": "false", "guest_linux": "false"}
-    released = play(path, event_name="pull_request", review_1="success", selection=narrow)
-    assert {name: result for name, result in released.items() if result != "success"} == {left_out: "skipped"}
-    held = play(path, event_name="pull_request", review_1="failure", selection=narrow)
-    assert held[left_out] == "failure"
-    assert held["plan"] == "failure"
+def test_a_code_change_skips_only_what_its_plan_left_out() -> None:
+    """A code change whose selection leaves the Linux guest tests out (scripts/ci_plan.py, #621) skips them, and only
+    them besides the docs job, and the run passes; held, `plan` still answers and the run fails at `combine`, and a
+    `plan` that failed answers nothing, so the guest tests run."""
+    released = play(RUNNER, event_name="pull_request", review_1="success", outputs=SELECTED)
+    others = {name: result for name, result in released.items() if result != "success"}
+    assert others == {"docs": "skipped", "guest-linux": "skipped"}
+    held = play(RUNNER, event_name="pull_request", review_1="failure", outputs=SELECTED)
+    assert (held["plan"], held["guest-linux"], held["combine"]) == ("success", "skipped", "failure")
+    unanswered = {**FULL, ("plan", "guest_linux"): ""}
+    assert play(RUNNER, event_name="pull_request", review_1="success", outputs=unanswered)["guest-linux"] == "success"
 
 
 def test_the_guard_lifecycle_refuses_a_held_head_and_accepts_the_released_one() -> None:

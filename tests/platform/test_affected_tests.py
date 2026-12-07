@@ -220,11 +220,9 @@ def test_the_plan_of_a_pull_request(tmp_path: Path) -> None:
         "shards": 1,
         "cover": ["src/agent_guest/attach.py"],
         "guest_linux": True,
-        "web": False,
     }
     docs = SCRIPT.plan(["docs/platform/x.md"], root)
-    assert (docs["targets"], docs["guest_linux"], docs["web"]) == (["tests/platform/test_hygiene.py"], False, False)
-    assert SCRIPT.plan(["web/src/x.ts"], root)["web"] is True
+    assert (docs["targets"], docs["guest_linux"]) == (["tests/platform/test_hygiene.py"], False)
     # the Linux guest tests: for the contracts they check against, and when a selected test of theirs reads a change
     assert SCRIPT.plan(["contracts/guest/journal/x.json"], root)["guest_linux"] is True
     assert SCRIPT.plan(["docs/platform/linux/data.json"], root)["guest_linux"] is True
@@ -233,7 +231,7 @@ def test_the_plan_of_a_pull_request(tmp_path: Path) -> None:
         ["tests/platform"], SCRIPT.SHARDS, True,
     )  # fmt: skip
     unknown = SCRIPT.plan(None, root)
-    assert (unknown["targets"], unknown["shards"], unknown["web"]) == (["tests/platform"], SCRIPT.SHARDS, True)
+    assert unknown == {"targets": ["tests/platform"], "shards": SCRIPT.SHARDS, "cover": [], "guest_linux": True}
 
 
 def test_a_change_the_selection_cannot_classify_runs_everything(tmp_path: Path) -> None:
@@ -241,8 +239,8 @@ def test_a_change_the_selection_cannot_classify_runs_everything(tmp_path: Path) 
     _graph(root)
     SCRIPT.importers.cache_clear()
     SCRIPT._readers.cache_clear()
-    # fail closed: a workflow, a build file, a file of no known kind, also next to a change it could narrow - every
-    # suite, the web client included, with the whole gate
+    # fail closed: a workflow, a build file, a file of no known kind, also next to a change it could narrow - all
+    # twelve shards, the guest tests and the whole gate
     for unknown in (".github/workflows/platform-runner.yml", "Makefile", ".coveragerc-platform", "new/thing.bin"):
         for paths in ([unknown], ["src/agent_guest/attach.py", unknown]):
             assert SCRIPT.plan(paths, root) == {
@@ -250,12 +248,7 @@ def test_a_change_the_selection_cannot_classify_runs_everything(tmp_path: Path) 
                 "shards": SCRIPT.SHARDS,
                 "cover": [],  # the whole gate
                 "guest_linux": True,
-                "web": True,
             }, paths
-    # a change it can narrow tests the web client only for what the client's tests read
-    assert SCRIPT.plan(["src/agent_hub/x.py"], root)["web"] is False
-    web = SCRIPT.plan(["web/src/x.ts"], root)
-    assert (web["targets"], web["web"]) == (["tests/platform/test_hygiene.py"], True)
 
 
 def test_many_test_files_get_more_shards(tmp_path: Path) -> None:

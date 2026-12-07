@@ -38,10 +38,11 @@ unknown revision the selection is the whole of `tests/platform`.
 `python scripts/affected_tests.py [SINCE]` prints the targets, one per line, for the files that differ between `SINCE`
 (default `HEAD^1`, the branch before the merge commit at `HEAD`) and `HEAD`.
 
-`plan(paths)` is what a pull request's CI runs (`scripts/ci_plan.py` writes it as the outputs of the jobs `plan`): the
-platform targets and how many shards they need, the changed platform modules whose coverage is gated, whether the
-Linux guest tests run and whether the web client is tested. A push to `develop` does not use it: there every suite runs
-in full. The legacy suite (`test.yml`) is a legacy file (ADR-001) and runs in full on every pull request.
+`plan(paths)` is what the platform suite of a pull request that changes code runs (`scripts/ci_plan.py` writes it as
+the outputs of the job `plan` of `platform-runner.yml`): the platform targets and how many shards they need, the
+changed platform modules whose coverage is gated and whether the Linux guest tests run. A push to `develop` does not
+use it: there every suite runs in full. The legacy suite (`test.yml`) and the web client (`platform-web.yml`) choose by
+the file list and the path filter of their own workflows.
 """
 
 from __future__ import annotations
@@ -107,8 +108,6 @@ PLATFORM_SOURCES = (
 """The platform packages below `src/`."""
 COVERED = (*PLATFORM_SOURCES, "scripts/probes/probelib/", "deploy/monitoring/agent_monitoring/")
 """The sources of `.coveragerc-platform`: a partial run gates the coverage of the ones it changed (`plan`)."""
-WEB = ("web/", "contracts/", "tests/vectors/", "src/agent_platform/guide.md", ".github/workflows/platform-web.yml")
-"""What the web client's tests read (`web/tests`): the client, the contracts, the test vectors and the guide."""
 GUEST_LINUX = (
     "src/agent_guest/",
     "contracts/",
@@ -444,7 +443,7 @@ def _cover(paths: list[str], root: Path) -> list[str]:
 def plan(paths: list[str] | None, root: Path = REPO_ROOT) -> dict[str, object]:
     """What a pull request's CI runs (module docstring); everything when the changed paths are unknown."""
     if paths is None:
-        return {"targets": [TESTS], "shards": SHARDS, "cover": [], "guest_linux": True, "web": True}
+        return {"targets": [TESTS], "shards": SHARDS, "cover": [], "guest_linux": True}
     targets = affected(paths, root)
     shards = SHARDS if targets == [TESTS] else min(SHARDS, max(1, math.ceil(_count(root, targets) / FILES_PER_SHARD)))
     cover = [] if targets == [TESTS] else _cover(paths, root)
@@ -453,15 +452,7 @@ def plan(paths: list[str] | None, root: Path = REPO_ROOT) -> dict[str, object]:
     guest_linux = any(path.startswith(GUEST_LINUX) for path in [*paths, *used]) or any(
         item == linux or item.startswith(linux + "/") or linux.startswith(item + "/") for item in targets
     )
-    # the web client for what its tests read, and, failing closed, whenever the selection cannot narrow the change
-    web = targets == [TESTS] or any(path.startswith(WEB) for path in paths)
-    return {
-        "targets": targets,
-        "shards": shards,
-        "cover": cover,
-        "guest_linux": guest_linux,
-        "web": web,
-    }
+    return {"targets": targets, "shards": shards, "cover": cover, "guest_linux": guest_linux}
 
 
 def main(argv: Sequence[str] | None = None, root: Path = REPO_ROOT) -> int:

@@ -34,7 +34,6 @@ FULL: dict[str, Any] = {
     "shards": 12,
     "cover": [],
     "guest_linux": True,
-    "web": True,
 }
 
 
@@ -42,14 +41,13 @@ def test_everything_runs_outside_a_pull_request(tmp_path: Path) -> None:
     assert PLAN.changed_paths({"EVENT": "push"}, tmp_path) is None
     assert PLAN.changed_paths({"EVENT": "pull_request"}, tmp_path) is None  # no target branch
     assert PLAN.changed_paths({"EVENT": "pull_request", "BASE_REF": "develop"}, tmp_path) is None  # no checkout
-    assert PLAN.outputs("platform", FULL, True, tmp_path) == {
+    assert PLAN.outputs(FULL, True, tmp_path) == {
         "targets": "tests/platform",
         "shards": "12",
         "shard_list": json.dumps(list(range(1, 13))),
         "cover": "",
         "guest_linux": "true",
     }
-    assert PLAN.outputs("web", FULL, True, tmp_path) == {"run": "true"}
 
 
 def test_a_pull_request_gets_its_selection(tmp_path: Path) -> None:
@@ -60,20 +58,16 @@ def test_a_pull_request_gets_its_selection(tmp_path: Path) -> None:
         "shards": 2,
         "cover": ["src/agent_guest/attach.py", "src/agent_guest/gone.py"],
         "guest_linux": False,
-        "web": False,
     }
-    assert PLAN.outputs("platform", plan, False, tmp_path) == {
+    assert PLAN.outputs(plan, False, tmp_path) == {
         "targets": "tests/platform/guest tests/platform/test_x.py",
         "shards": "2",
         "shard_list": "[1, 2]",
         "cover": "*/src/agent_guest/attach.py",  # a deleted module has nothing to gate
         "guest_linux": "false",
     }
-    assert PLAN.outputs("web", plan, False, tmp_path) == {"run": "false"}
     nothing = {**plan, "cover": []}
-    assert PLAN.outputs("platform", nothing, False, tmp_path)["cover"] == "none"
-    with pytest.raises(ValueError, match="unknown suite"):
-        PLAN.outputs("other", plan, False, tmp_path)
+    assert PLAN.outputs(nothing, False, tmp_path)["cover"] == "none"
 
 
 def _git(root: Path, *args: str) -> None:
@@ -96,8 +90,11 @@ def test_the_command_reads_the_change_against_the_target_branch(
     _git(root, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "b")
     env = {"EVENT": "pull_request", "BASE_REF": "develop"}
     assert PLAN.changed_paths(env, root) == ["web/x.ts"]
-    assert PLAN.main(["web"], env, root) == 0
-    assert capsys.readouterr().out == "run=true\n"
+    # a change the platform tests do not read: the top-level tests in one shard, nothing to gate, no guest tests
+    assert PLAN.main(["platform"], env, root) == 0
+    assert capsys.readouterr().out == (
+        "targets=tests/platform/test_top.py\nshards=1\nshard_list=[1]\ncover=none\nguest_linux=false\n"
+    )
     # a push to develop runs every suite in full, with the whole gate, whatever it changed
     push = {"EVENT": "push", "BASE_REF": ""}
     assert PLAN.main(["platform"], push, root) == 0
@@ -105,14 +102,13 @@ def test_the_command_reads_the_change_against_the_target_branch(
         "targets=tests/platform\nshards=12\nshard_list=[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]\ncover=\n"
         "guest_linux=true\n"
     )
-    assert PLAN.main(["web"], push, root) == 0
-    assert capsys.readouterr().out == "run=true\n"
     # a pull request the selection cannot narrow runs everything, with the whole coverage gate
     (root / "pyproject.toml").write_text("")
     _git(root, "add", ".")
     _git(root, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "c")
     assert PLAN.main(["platform"], env, root) == 0
     assert "cover=\n" in capsys.readouterr().out
+    assert PLAN.main(["web"], env, root) == 2  # the web client chooses by the path filter of its workflow
     assert PLAN.main(["nonsense"], env, root) == 2
     assert PLAN.main([], env, root) == 2
     assert PLAN.main(["measured", "extra"], env, root) == 2

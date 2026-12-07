@@ -1,14 +1,12 @@
-"""The outputs of a CI workflow's `plan` job (`.github/workflows/platform-runner.yml`, `platform-web.yml`):
-what this run tests, as `name=value` lines for `$GITHUB_OUTPUT`.
+"""The outputs of the job `plan` of `.github/workflows/platform-runner.yml`: what this run tests, as `name=value` lines
+for `$GITHUB_OUTPUT`.
 
 A pull request (`EVENT=pull_request`) tests what its change touches: `affected_tests.plan` of the files that differ
 between the merge base with its target branch (`origin/$BASE_REF`) and the checked-out merge. Every other event (a
-push to develop, a manual run) tests everything. One suite per call:
-
-- `platform`: `targets` (space-separated pytest targets), `shards` and `shard_list` (the matrix), `cover` (the changed
-  platform modules whose coverage is gated, as `--include` patterns; empty: the whole gate; `none`: nothing to gate)
-  and `guest_linux` (`true`/`false`);
-- `web`: `run` (`true`/`false`).
+push to develop, a manual run) tests everything. `ci_plan.py platform` writes `targets` (space-separated pytest
+targets), `shards` and `shard_list` (the matrix), `cover` (the changed platform modules whose coverage is gated, as
+`--include` patterns; empty: the whole gate; `none`: nothing to gate) and `guest_linux` (`true`/`false`). The web
+client runs by the path filter of `platform-web.yml`.
 
 `ci_plan.py measured` is the step of `combine` before the coverage report of a pull request: it reads the combined
 coverage data (`.coverage`) and fails, naming them, when a changed module of `COVER` (the `cover` output) is not in it.
@@ -60,22 +58,18 @@ def changed_paths(env: Mapping[str, str], root: Path = REPO_ROOT) -> list[str] |
     return cast(list[str] | None, affected_tests.changed(done.stdout.strip(), root))
 
 
-def outputs(suite: str, plan: Mapping[str, object], full: bool, root: Path = REPO_ROOT) -> dict[str, str]:
-    """The outputs of one suite (module docstring)."""
-    if suite == "platform":
-        shards = cast(int, plan["shards"])
-        existing = [path for path in cast(list[str], plan["cover"]) if (root / path).is_file()]
-        cover = "" if full else ",".join(f"*/{path}" for path in existing) or "none"
-        return {
-            "targets": " ".join(cast(list[str], plan["targets"])),
-            "shards": str(shards),
-            "shard_list": json.dumps(list(range(1, shards + 1))),
-            "cover": cover,
-            "guest_linux": "true" if plan["guest_linux"] else "false",
-        }
-    if suite == "web":
-        return {"run": "true" if plan["web"] else "false"}
-    raise ValueError(f"unknown suite {suite!r}")
+def outputs(plan: Mapping[str, object], full: bool, root: Path = REPO_ROOT) -> dict[str, str]:
+    """The outputs of the platform suite (module docstring)."""
+    shards = cast(int, plan["shards"])
+    existing = [path for path in cast(list[str], plan["cover"]) if (root / path).is_file()]
+    cover = "" if full else ",".join(f"*/{path}" for path in existing) or "none"
+    return {
+        "targets": " ".join(cast(list[str], plan["targets"])),
+        "shards": str(shards),
+        "shard_list": json.dumps(list(range(1, shards + 1))),
+        "cover": cover,
+        "guest_linux": "true" if plan["guest_linux"] else "false",
+    }
 
 
 def unmeasured(cover: str, measured: Iterable[str]) -> list[str]:
@@ -105,14 +99,14 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
         for path in missing:
             sys.stderr.write(f"changed module without coverage data in this run: {path}\n")
         return 1 if missing else 0
-    if len(args) != 1 or args[0] not in ("platform", "web"):
-        sys.stderr.write("usage: ci_plan.py platform|web|measured\n")
+    if args != ["platform"]:
+        sys.stderr.write("usage: ci_plan.py platform|measured\n")
         return 2
     paths = changed_paths(env, root)
     plan = affected_tests.plan(paths, root)
     # the whole coverage gate whenever the whole suite runs (a push, or a change the selection cannot narrow)
     full = paths is None or plan["targets"] == [affected_tests.TESTS]
-    for name, value in outputs(args[0], plan, full, root).items():
+    for name, value in outputs(plan, full, root).items():
         print(f"{name}={value}")
     return 0
 
