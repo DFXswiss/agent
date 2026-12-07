@@ -142,7 +142,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/settings` | account and security: the account ID, passkeys and recovery code, connected agents, sign out (§3.6, §8.3; ADR-642: a former anchor `/settings#<section>` leads to the page of that section) | user |
 | `/settings/preferences` | personal rules, push notifications, language (§2.5, §8.2a, §10.6) | user |
 | `/settings/connections` | GitHub, mailboxes (§8.1) | user |
-| `/subscriptions` | the overview of the category "AI subscriptions": every subscription of the user with its readings (§4.0 "My subscriptions", ADR-091) | user |
+| `/subscriptions` | the overview of the category "AI subscriptions": every subscription of the user with its readings and, apart, every subscription of another owner the user's sessions may use, without its owner (§4.0 "My subscriptions", ADR-091, ADR-703) | user |
 | `/subscriptions/usage` | who used how much of the user's subscriptions (§4.0 "Who used how much", ADR-103) | user |
 | `/subscriptions/manage` | manage the Claude subscriptions: add, log in, name, use, log out, remove (§8.2) | user |
 | `/subscriptions/access` | model access, credentials, model access of the organization (§8.2) | user |
@@ -454,7 +454,14 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   browser (name, note, address, logged in or not, use; ADR-090), for the platform role `operator` also the
   token-file subscriptions of `GET /v1/orgs/{org}/quotas` of the granted organizations (an organization whose answer
   fails is left out; a token file named like an own record, ignoring case, is not listed again – the record's row
-  stays, with the file's reading when it has none); refreshed every minute. Every account names the source of its
+  stays, with the file's reading when it has none), and the subscriptions of other owners the user's sessions may use
+  (`shared`, ADR-703: the operator's pool, an organization's share), named by a sentence ("Shared
+  subscription") with their ID as a small second line (ADR-073 `NoName`), never by their owner, counted in the totals of "DFX Workspace" and listed apart below
+  the own ones under "Used by your tasks, owned by others", their third level with the user's own use per running
+  window (tokens, sessions, share of the tokens, estimated share of the quota) and the user's tasks on them that the user
+  can open, each a link to its page (a note below them when the hub listed only the newest 100 sessions) (at most the
+  100 most recently changed; when the hub's bound left some out, a note under them says
+  so); refreshed every minute. Every account names the source of its
   reading (device or token file); a closed provider line one of whose counted headline readings is older than 60
   minutes is marked old. "Add subscription" leads to the page "Manage subscriptions" (`/subscriptions/manage`), the one
   place of its forms (ADR-642). The page has the switch "Fable only (5h, week and week of Fable)" at the top (off by
@@ -532,7 +539,10 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   rule as the page: the unlocked user, the overview once the user's subscriptions are read. Only the sub-page reads the
   usage, and only while it is open; it loads lazily. The period is the running 5-hour window, the running week or a
   span of days the user chooses (at most 92; an invalid span is refused before any request). Per subscription a
-  heading (an own one by its name as in the list, another person's as "Subscription of <name>"), the span, the
+  heading (an own one by its name as in the list, a further one of another owner as the list names the shared ones,
+  "Shared subscription" with its ID as a second line - ADR-703 §6, also one the list does not hold -, another person's
+  own one as "Subscription of <name>"), the
+  span, the
   measured use of the window with its age or "no measurement", and a table (scrolling sideways on a phone): person
   (oneself "you", an agent as "Agent of …"), input, output, cache read, cache write, tokens in total, sessions, share
   of the tokens and "share of the quota (estimated)" (`≈ 30%`, "—" without a measurement), with a total line for an
@@ -646,8 +656,9 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   rights profile, KOR-51), active/total subagents, "Rename" for writers, "Open task" and the agent tree on demand. Works on a phone (single column,
   controls ≥ 44 px).
 - **Audit** (§9.2): an actor `main_agent` / `subagent` reads "Main agent `<name> #42` on behalf of `<person>`" /
-  "Subagent `#42.1` of `<name> #42` on behalf of `<person>`" (`actors` of the response; the name when the task's
-  name is in the store, else the handle); the filter "On behalf of" (`on_behalf_of`).
+  "Subagent `#42.1` of `<name> #42` on behalf of `<person>`" (`actors` of the response with the handles the hub
+  computed, `handle` and `main_handle`, rule E-58; the name when the task's name is in the store, else the handle);
+  the filter "On behalf of" (`on_behalf_of`).
 
 ### 4.0b "Prozesse optimieren" (KOR-53, [ADR-097](../adr/097-process-analysis.md))
 
@@ -1215,8 +1226,9 @@ and with "Reload" (a failed re-read keeps the figures shown; a first read that f
   the key breaking a tie): role (main session or subagent and its level), model, state, runtime, USD equivalent,
   tokens, comparison value, CPU and memory per session, and the Claude subscriptions that served it
   (`consumption.session.subscriptions`, ADR-103 §5): each named - an own record as "My subscriptions" names it (the
-  records are opened once, only when an own record served a session), another person's "Subscription of <person>",
-  never by its ID - with its tokens and the four counts, requests, its share of the session's tokens, its first and
+  records are opened once, only when an own record served a session), a further one of another owner as "My
+  subscriptions" names the shared ones, "Shared subscription (ID: …)" (ADR-703 §6, by its `primary` flag, no list
+  read), another person's own one "Subscription of <person>", never by its ID - with its tokens and the four counts, requests, its share of the session's tokens, its first and
   last use and "(in use now)" for the current one;
   "now on no subscription (<access>)" for a session on an API key, the platform or not started; the tokens no
   subscription holds; "not reported by the hub" from an older hub; measured runtime, CPU and memory per work VM; per
@@ -2032,13 +2044,15 @@ stored credentials (§8.2) shows the record with its length.
 
 ### 9.2 Audit
 
-- `/o/:org/audit`: filters action, actor, workgroup, task, session, time; newest first; rows show actor display
+- `/o/:org/audit`: filters action, actor, workgroup, task, session, time; the hub applies every filter, the time
+  window too (`from`/`to`, both inclusive; rule E-58 – the client computes no filter of its own and shows the rows the
+  hub sends); newest first; rows show actor display
   name, action, result, target names (decrypted where available), link to the referenced event. Admin: "Verify chain"
   (`GET /v1/orgs/{org}/audit/verify`) with result.
 - Task tab Audit: same view filtered by task.
 - Volume (ADR-086 §1): the rows are a windowed list (lists `audit` and `task.audit`): 100 rows at first, 50 more per
   "show older" or loaded page, at most 200 rendered; "Load more" (hub cursor) appears when the window reaches the
-  loaded end, or alone while a time filter hides every loaded row. Task titles are pulled once per distinct task of
+  loaded end. Task titles are pulled once per distinct task of
   the loaded rows and read, like agent names, with one selector per list; rows are memoized and never subscribe to
   the store themselves.
 

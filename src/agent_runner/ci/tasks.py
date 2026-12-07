@@ -15,6 +15,9 @@ The area is switched on per device by the file `<HOME>/ci/area.json` (`agent-ci 
   is switched on per repository by the operator by hand (install never writes it) only once the checks carry it
   (stage R3); until then one review is enough and green checks are not required (rule of the owner).
 
+The account whose statuses the gate counts is not a setting: the controller names its app to the area (op `app`,
+`Area.app_login`), and the task keeps the area on the daemon's context (`AREA_ATTRIBUTE`) for the merge gate.
+
 On an enrolled device the area also reads the hub's pull-request links of its workgroups (`pulls_for`, `ci.links`), so
 pull requests other devices' sessions created are attributed too (spec 16 section 18.6), and writes the controller's
 reports as events `ci.check` of the owner's session through the device's outbox (`emit`, ADR-691).
@@ -42,6 +45,8 @@ from agent_runner.sessions.events import session_event
 from agent_runner.workvm.service import Capturer, browsers_of, workvms_for
 
 AREA_FILE = Path("ci") / "area.json"
+AREA_ATTRIBUTE = "ci_area"
+"""The daemon context's attribute that holds the running `Area` (None while the task does not serve it)."""
 
 
 @dataclass(frozen=True)
@@ -91,6 +96,13 @@ def gated(home: Path, repo: str) -> bool:
     """`github.merge` of `repo` needs green checks (`merge_gate` of `area.json`); a missing or unfit file: off."""
     found = settings(home)
     return found is not None and repo.lower() in found.merge_gate
+
+
+def checks_login(context: Any) -> str | None:
+    """The account whose statuses the merge gate counts: `<slug>[bot]` of the app the controller named to the running
+    area (`Area.app_login`), None while no area runs or the controller has named none."""
+    login = getattr(getattr(context, AREA_ATTRIBUTE, None), "app_login", None)
+    return login if isinstance(login, str) else None
 
 
 def _line(context: Any, text: str) -> None:
@@ -156,10 +168,12 @@ async def run_ci(context: Any) -> None:
         emit=emit,
     )
     server = await serve(found.socket, area.handle, gid=found.gid, failed=failed)
+    setattr(context, AREA_ATTRIBUTE, area)
     _line(context, "runner.ci listening")
     try:
         await context.stopping.wait()
     finally:
+        setattr(context, AREA_ATTRIBUTE, None)
         server.close()
         await area.close()
 

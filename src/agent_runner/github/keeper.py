@@ -110,7 +110,11 @@ renamed in that round). A notice handed over in a later round (step
 which then waits), or the renames from the merge commit message of a merge the keeper made (it carries the note
 whenever there is one).
 
-**The notice** (`notify`) is a platform prompt with the sender line `speaker.PLATFORM_BRANCH`, stored with the person of
+**The notice** (`notify`) is a platform prompt with the sender line `speaker.PLATFORM_BRANCH` (with the imitation note
+when its text holds a look-alike of a sender line, `speaker.register`); each of its paragraphs - the outcome text with
+the branch names and conflicting paths, and every migration note (`keeper_migrations.note`, `merge_note`) - is one line
+with its control characters and backslashes escaped (`notice_text`, `speaker.inline`), whatever the paths hold; the
+rows and merge commit messages keep the notes as they are. It is stored with the person of
 the session's last turn (`credentials.acting.continuation`, cause `branch`), so a turn that resolves conflicts acts for
 that person. A suspended session is resumed for it, as for the continuations of `model.retry` - but never while a
 prompt of a person waits for the session (`_interrupted`, also a prompt stored for the task whose routing is still on
@@ -388,10 +392,10 @@ def prompt_id(item: Candidate, base_sha: str, created_at: datetime) -> str:
     return uuid7(int(created_at.timestamp() * 1000), seed[:10])
 
 
-def notice_text(row: Row, item: Candidate, pull: Pull, migrations: str = "") -> str:
-    """The notice of a row, with the paragraph on migration numbers when there is one (module docstring)."""
-    text = _outcome_text(row, item, pull)
-    return f"{text}\n\n{migrations}" if migrations else text
+def notice_text(row: Row, item: Candidate, pull: Pull, *notes: str) -> str:
+    """The notice of a row, then each of `notes` that is not empty (the notes of earlier merges, the paragraph on
+    migration numbers) as a paragraph of its own; every paragraph is one line (`speaker.inline`, module docstring)."""
+    return "\n\n".join(speaker.inline(part) for part in (_outcome_text(row, item, pull), *notes) if part)
 
 
 def _outcome_text(row: Row, item: Candidate, pull: Pull) -> str:
@@ -1035,8 +1039,7 @@ async def notice_of(
     for old in earlier:
         notes += [_outcome_text(old, item, pull)] if old.outcome == STALE else []
         notes.append(await merge_note(client, item.repo, str(old.merge_sha)))
-    text = "\n\n".join(note for note in (*notes, migrations) if note)
-    return notice_text(row, item, pull, text), [str(old.merge_sha) for old in earlier]
+    return notice_text(row, item, pull, *notes, migrations), [str(old.merge_sha) for old in earlier]
 
 
 async def told_earlier(env: SessionEnv, item: Candidate, untold: list[str]) -> None:

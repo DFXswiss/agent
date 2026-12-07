@@ -454,7 +454,13 @@ def test_the_history_lists_the_own_records_and_the_granted_token_files(keys: Key
     }
     # a person outside the organization sees no token files and none of the writer's records
     stranger = meter.scene.stranger
-    assert _history(stranger, **query).json() == {**query, "step": 1800, "subscriptions": [], "operator": []}
+    assert _history(stranger, **query).json() == {
+        **query,
+        "step": 1800,
+        "subscriptions": [],
+        "shared": [],
+        "operator": [],
+    }
     assert audit_rows(meter.desk, "read.me.subscriptions.history")
     refused = writer.browser.get(
         "/v1/me/subscriptions/history", params={"since": query["since"], "step": "60"}, extensions={"contract": False}
