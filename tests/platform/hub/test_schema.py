@@ -1472,6 +1472,9 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # the market prices (ADR-477 section 7) are append-only for the writer by its grant alone: no refuse-change
             # trigger, since a restore replaces the seeded rows (`agent_hub.backup.restore.insert`)
             assert granted == {"SELECT", "INSERT"}, table
+        elif table == "task_link":
+            # a link is created or deleted, never changed (ADR-455 section 4, migration 0080_task_links)
+            assert granted == {"SELECT", "INSERT", "DELETE"}, table
         else:
             assert granted == {"SELECT", "INSERT", "UPDATE", "DELETE"}, table
 

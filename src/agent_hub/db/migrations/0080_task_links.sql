@@ -25,5 +25,6 @@ CREATE UNIQUE INDEX task_link_pair
 CREATE INDEX task_link_from ON hub.task_link (from_task_id);
 CREATE INDEX task_link_to ON hub.task_link (to_task_id);
 
+-- A link is never changed, only created or deleted: the writer gets no UPDATE.
 REVOKE ALL ON hub.task_link FROM PUBLIC;
-GRANT SELECT, INSERT, UPDATE, DELETE ON hub.task_link TO {writer};
+GRANT SELECT, INSERT, DELETE ON hub.task_link TO {writer};

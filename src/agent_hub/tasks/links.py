@@ -200,15 +200,17 @@ def delete(context: HubContext, user: UUID, task_id: UUID, link_id: UUID) -> dic
     """`DELETE /v1/tasks/{task}/links/{link}` (module docstring)."""
     now = context.clock()
     with context.pool.connection() as connection, connection.transaction():
-        # held until the commit: a concurrent delete of the same link waits and then finds it gone
-        stored = _stored(connection, link_id, " FOR UPDATE")
+        # the delete itself locks the row until the commit (the writer holds no UPDATE, so no `FOR UPDATE`): a
+        # concurrent delete of the same link waits and then finds it gone; a refusal below rolls the delete back
+        stored: tuple[Any, ...] | None = connection.execute(
+            f"DELETE FROM hub.task_link WHERE id = %s RETURNING {_COLUMNS}", (link_id,)
+        ).fetchone()
         if stored is None or task_id not in (stored[2], stored[3]):
             raise HubError("not_found")
         _readable(connection, user, task_id)
         tasks = cast(tuple[TaskRow, TaskRow], tuple(_task_row(connection, stored[index]) for index in (2, 3)))
         if not any(rights.can(connection, user, rights.TASK_WRITE, wg_id=task.wg_id) for task in tasks):
             raise HubError("forbidden")
-        connection.execute("DELETE FROM hub.task_link WHERE id = %s", (link_id,))
         _audit_both(connection, "task.unlink", stored, tasks, user=user, now=now)
     return {"link_id": str(link_id)}
 
