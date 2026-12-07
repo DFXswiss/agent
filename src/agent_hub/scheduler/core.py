@@ -55,8 +55,9 @@ below the measured figure) is not; `queued` - the work and CI VMs waiting in the
 they have their RAM (`memory_free_mib - memory_queued_mib`; alone when the RAM itself is free). A runner before
 CAPACITY-STATE reports only `memory_free_mib`, already less its queue: `memory` then means that figure. A runner that
 reports no free memory: `slots` - `vm_slots_free` is under 10 % of `vm_slots_total` (a device without them is low).
-The warning is the same as before the reasons (a device with a reason ranks after one without); the reasons only name
-it.
+The device lists keep this warning (`Capacity.low`) as before; the reasons only name it. The placement order uses its
+two halves separately (ADR-626): `Candidate.cpu_over`, which also counts the starts in flight, then
+`Capacity.memory_short`, the memory reasons.
 """
 
 from __future__ import annotations
