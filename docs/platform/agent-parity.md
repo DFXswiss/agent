@@ -388,7 +388,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | `GET /v1/tasks/{task}/logs/{object}/chunks/{index}` | test-runs |
 | `POST /v1/tasks/{task}/model-consent` | attention-model-consent |
 | `GET /v1/tasks/{task}/operations` | operations, session-workvm, task-waiting, triggered-by |
-| `PUT /v1/tasks/{task}/placement` | task-create, task-view |
+| `PUT /v1/tasks/{task}/placement` | task-view |
 | `POST /v1/tasks/{task}/prompts` | task-prompt, pr-fix-conflicts, task-start |
 | `PUT /v1/tasks/{task}/github-identity` | task-github-identity |
 | `POST /v1/tasks/{task}/prompts/{event}/withdraw` | task-prompt-withdraw |
