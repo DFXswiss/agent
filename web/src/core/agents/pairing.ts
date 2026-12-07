@@ -7,24 +7,24 @@
 // 2. `pairingGen`: the same request signed by the user's session after the passkey gesture also names `gen`, the
 //    generation the user's certificate must carry (the hub counts it per user).
 // 3. `preparePairing`: draws the handover secret `r` (32 bytes) and computes the fixed part of `POST /v1/me/agents` –
-//    the delegation certificate signed by the user's identity, the user's public keys and the certificate sealed to
+//    the delegation certificate signed by the user's identity (in the current form `v: 2`, ADR-432: valid in a log only
+//    where the agent is added `alongside`), the user's public keys and the certificate sealed to
 //    the agent under `k` (`user_ct`), the label sealed to the user's own identity key, the claim hash. The agent never
 //    receives the user's identity. The fixed part is computed once per screen: a retry after
 //    `pairing_gesture_required` (a new passkey gesture) sends the same values, so a confirmation that reached the hub
 //    but whose answer was lost is answered alike, not `id_conflict`.
 // 4. `confirmationBatches`: per organization of the user (`GET /v1/me`), one append batch built from the verified log
-//    by `buildBatch` (`agent_add` by the user; when the user's previous main orchestrator is in that log it has a
-//    lower generation and is replaced at the same `seq`, so the batch also rotates R and wraps the new epochs for every
-//    remaining reader; every epoch the browser holds of every scope the user reads is wrapped to the new agent), and
-//    `cred_wraps`: every epoch of the user's `CK` the browser opens, wrapped to the agent.
+//    by `buildBatch` (`agent_add` by the user with `alongside: true`, ADR-432: the agent is added next to the user's
+//    other agents, which stay; every epoch the browser holds of every scope the user reads is wrapped to the new
+//    agent), and `cred_wraps`: every epoch of the user's `CK` the browser opens, wrapped to the agent.
 // 5. `confirmPairing`: `POST /v1/me/agents`, signed by the session of the pairing-tagged login ceremony. The log job of
 //    every org runs first (with the jobs it starts: agents, credential-key rotation), and the batches and CK wraps are
 //    built and sent under the CK lock (`exclusive`), so a rotation the jobs owe never races the confirmation; after
 //    `seq_conflict`, `agent_batches_incomplete` or `epoch_stale` the logs and CK epochs are read again and the
 //    confirmation rebuilt (at most `BATCH_ATTEMPTS` times). Then the logs are read again from the hub (the hub may have
 //    answered a repeat without applying its batches), the confirmed agent and its certificate are remembered in this
-//    browser's preferences (`Prefs.confirmedAgents`), the new scope keys of a batch the hub applied are kept, and the
-//    user's `CK` is rotated when the verified logs owe it (a replaced orchestrator lost its entitlement:
+//    browser's preferences (`Prefs.confirmedAgents`; an `alongside` batch rotates no scope, so it brings no new scope
+//    keys), and the user's `CK` is rotated when the verified logs owe it (an agent revoked meanwhile lost its entitlement:
 //    `rotateCredentialKey`, remembered as handled), before the page hands over to the agent.
 // 6. `loopbackForm`: the top-level form POST the same tab submits to the agent's loopback listener; only there does
 //    `r` leave the browser. `r` is a form field, never part of a URL (it would stay in the browser history).
@@ -58,13 +58,11 @@ import { exclusive } from '../jobs/credential-rewrap';
 import { buildWraps } from '../log/catchup';
 import type { Entry, LogFields } from '../log/entries';
 import { buildBatch, type BuiltBatch } from '../log/rotation';
-import { epochKey } from '../log/state';
 import { compareSlots, CRED, type WrapRecord } from '../log/wraps';
 import { HubError, type SignedClient } from '../net/signedFetch';
 import { actorOf, BATCH_ATTEMPTS, keyRing, verifiedPlatform } from '../org/batch';
 import { isRecord } from '../registry';
 import type { AgentEntry } from '../store/slices/agents';
-import { addKeys, orgEntry } from '../store/slices/orgs';
 import type { Store } from '../store/store';
 import type { PairingLink } from './link';
 
@@ -197,6 +195,7 @@ export async function confirmationBatches(context: ConfirmContext, prepared: Pre
     pub: agent.pub,
     gen: agent.gen,
     cert: agent.cert,
+    alongside: true,
   };
   const ts = formatTime(context.now());
   const batches: ConfirmBatch[] = [];
@@ -226,15 +225,6 @@ export async function confirmationBatches(context: ConfirmContext, prepared: Pre
   return { batches, cred_wraps: credWraps, built };
 }
 
-/** Keeps the new scope keys of a batch the hub applied (the refreshed log ends where the batch ended). */
-function keepKeys(store: Store, org: string, built: BuiltBatch): void {
-  const log = orgEntry(store.getState().orgs, org).log;
-  if (log?.head.hash !== built.log.head.hash) return;
-  // every scope the batch rotates is one the replaced agent read through the user: the user reads it too
-  const keys = new Map(built.newKeys.map((key) => [epochKey(key.scope, key.scope_id, key.epoch), key.key]));
-  addKeys(store, org, keys);
-}
-
 /**
  * `POST /v1/me/agents` with the batches of the current logs (module comment, step 5); the hub answers with the agent
  * ID, which is the pairing ID.
@@ -262,10 +252,8 @@ export async function confirmPairing(context: ConfirmContext, prepared: Prepared
     });
   }
   context.prefs?.addConfirmedAgent(prepared.userId, prepared.agent.id, prepared.agent.cert);
-  for (const [org, built] of confirmation.built) {
-    await context.refreshLog(org);
-    keepKeys(store, org, built);
-  }
+  // an `alongside` batch rotates nothing (ADR-432): there are no new scope keys to keep
+  for (const org of confirmation.built.keys()) await context.refreshLog(org);
   const handled = handledFor(store, context.prefs);
   const result = await exclusive(store, () => rotateCredentialKey(context, handled));
   if (result?.status === 'rotated') rememberHandled(store, handled, context.prefs);

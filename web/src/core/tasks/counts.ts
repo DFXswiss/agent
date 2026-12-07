@@ -1,10 +1,12 @@
 // The counters of the task dashboard (ADR-108 section 1): per status, per urgency and per situation of the open tasks
 // (the start page's tiles, HOT-53: the same numbers there, here and in `task overview`) the number of tasks of the
-// readable
-// workgroups, from `GET /v1/orgs/{org}/tasks/counts` of every organization shown, summed. The hub filters of the list
-// apply (state, person, topic; one workgroup); each group of counters ignores its own filter, so a click on a counter
-// gives that many rows. The sealed filters (title search, "only mine", GitHub organisation and repository) narrow only
-// the list, never the counters.
+// readable workgroups: of one organization from `GET /v1/orgs/{org}/tasks/counts`, of several from
+// `GET /v1/me/tasks/counts` leaving out the organizations not listed (`exclude_org`: not verified or not chosen by a
+// view, `countsScope`); of the workgroups a view chose
+// one workgroup from its organization's route, several from `GET /v1/me/tasks/counts?wg=…` – always counted by the hub
+// (HOME-TOTALS, rule E-58). The hub filters of the list apply (state, person, topic); each group of counters ignores
+// its own filter, so a click on a counter gives that many rows. The sealed filters (title search, "only mine", GitHub
+// organisation and repository) narrow only the list, never the counters.
 import { isRecord } from '../registry';
 import { HubError } from '../net/signedFetch';
 import type { StoreState } from '../store/store';
@@ -33,24 +35,72 @@ const countsOf = (value: unknown, names: readonly string[]): Record<string, numb
     ? Object.fromEntries(names.map((name) => [name, value[name] as number]))
     : null;
 
-/** The request target of one organization's counters for the list key `filter` (and one workgroup, `wg`). */
-export function countsTarget(org: string, filter: string | null, wg: string | null): string {
+/** The organizations one `GET /v1/me/tasks/counts` leaves out at most (`exclude_org`, repeated; the hub's
+ *  `EXCLUDED_MAX`, `400 request_invalid` beyond). */
+export const EXCLUDED_MAX = 100;
+
+/** The workgroups one `GET /v1/me/tasks/counts` counts at most (`wg`, repeated; the hub's `WG_MAX`,
+ *  `400 request_invalid` beyond). */
+export const WG_MAX = 100;
+
+/** Whether the counters wait (pending, no request, no error) because one address cannot carry the list: of the chosen
+ *  workgroups `wgs` while more than `WG_MAX` are chosen, else over several organizations `orgs` while more than
+ *  `EXCLUDED_MAX` are left out, `excluded` (logs not yet verified; asked once at most that many remain). */
+export const countsPending = (
+  orgs: readonly string[],
+  excluded: readonly string[],
+  wgs: readonly string[] = [],
+): boolean => (wgs.length > 0 ? wgs.length > WG_MAX : orgs.length > 1 && excluded.length > EXCLUDED_MAX);
+
+/** What the dashboard's counters name (rule E-58: the hub counts them): the workgroups a view chose, `picked`, when
+ *  there are some; else every organization of the user it does not list, `unlisted` (a log not yet verified, or one a
+ *  view did not choose), left out – and while more than `EXCLUDED_MAX` are, over several listed organizations `orgs`
+ *  their listed workgroups `listed` instead, when there are at most `WG_MAX` (else the counters wait:
+ *  `countsPending`). */
+export function countsScope<T>(
+  orgs: readonly string[],
+  picked: readonly T[],
+  listed: readonly T[],
+  unlisted: readonly string[],
+): { readonly picked: readonly T[]; readonly excluded: readonly string[] } {
+  if (picked.length > 0) return { picked, excluded: [] };
+  if (orgs.length > 1 && unlisted.length > EXCLUDED_MAX && listed.length > 0 && listed.length <= WG_MAX) {
+    return { picked: listed, excluded: [] };
+  }
+  return { picked: [], excluded: unlisted };
+}
+
+/** The request target of the counters of the shown organizations `orgs` (at least one) for the list key `filter`: of
+ *  one organization with at most one chosen workgroup `wgs` its own route (`wg`); else the hub's count over the chosen
+ *  workgroups (`wg` repeated, at most `WG_MAX`) or, without, over every organization of the user but the ones not
+ *  listed, `excluded` (`exclude_org` repeated, at most `EXCLUDED_MAX`: see `countsPending`; none once every
+ *  organization is listed). */
+export function countsTarget(
+  orgs: readonly string[],
+  filter: string | null,
+  wgs: readonly string[] = [],
+  excluded: readonly string[] = [],
+): string {
   const params = new URLSearchParams();
+  const across = orgs.length > 1 || wgs.length > 1;
+  if (wgs.length === 0 && orgs.length > 1) for (const org of excluded) params.append('exclude_org', org);
   filterParams(filter, params, false);
-  if (wg !== null) params.set('wg', wg);
-  const target = `/v1/orgs/${encodeURIComponent(org)}/tasks/counts`;
+  for (const wg of wgs) params.append('wg', wg);
+  const target = across ? '/v1/me/tasks/counts' : `/v1/orgs/${encodeURIComponent(orgs[0]!)}/tasks/counts`;
   const query = params.toString();
   return query === '' ? target : `${target}?${query}`;
 }
 
-/** One organization's counters (`unavailable` for an answer of another form). */
+/** The counters of the shown organizations (and chosen workgroups) as the hub counts them (HOME-TOTALS: the client
+ *  adds nothing up); `unavailable` for an answer of another form. */
 export async function loadCounts(
   context: Pick<TasksContext, 'client'>,
-  org: string,
+  orgs: readonly string[],
   filter: string | null,
-  wg: string | null,
+  wgs: readonly string[] = [],
+  excluded: readonly string[] = [],
 ): Promise<TaskCounts> {
-  const body = await context.client.request('GET', countsTarget(org, filter, wg));
+  const body = await context.client.request('GET', countsTarget(orgs, filter, wgs, excluded));
   if (!isRecord(body) || !isCount(body.total)) throw new HubError('unavailable', 200);
   const byStatus = countsOf(body.by_status, STATUSES);
   const byUrgency = countsOf(body.by_urgency, URGENCIES);
@@ -74,19 +124,4 @@ export function selectCountsSignature(key: string): (state: StoreState) => strin
       .map((row) => `${row.task_id}:${row.state}:${rowStatus(row)}:${row.urgency ?? 'normal'}`)
       .sort()
       .join();
-}
-
-/** The sum of several organizations' counters. */
-export function sumCounts(all: readonly TaskCounts[]): TaskCounts {
-  const sum = <K extends string>(names: readonly K[], pick: (item: TaskCounts) => Readonly<Record<K, number>>) =>
-    Object.fromEntries(names.map((name) => [name, all.reduce((total, item) => total + pick(item)[name], 0)])) as Record<
-      K,
-      number
-    >;
-  return {
-    byStatus: sum(STATUSES, (item) => item.byStatus),
-    byUrgency: sum(URGENCIES, (item) => item.byUrgency),
-    byOverview: sum(OVERVIEWS, (item) => item.byOverview),
-    total: all.reduce((total, item) => total + item.total, 0),
-  };
 }

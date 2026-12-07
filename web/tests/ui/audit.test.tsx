@@ -323,7 +323,6 @@ describe('audit view', () => {
           gen: null,
           revokedReason: null,
           sessionId: null,
-          main: true,
         },
       ]),
     );

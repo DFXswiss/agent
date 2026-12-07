@@ -4,8 +4,9 @@ step 3).
 The inbox hands every verified `settings.workgroup` event (E1-E5, author `wg:write` at `lh`, decrypted with a held
 scope key) to `keep`: the body must be exactly `{repositories, protected_branches, pr_draft_default}` with the contract
 shapes, optionally with `merge_criteria` and `separate_duties` (KOR-51, ADR-094 sections 5 and 6) and
-`unsigned_commits` (FIX-03: whether `github.commit` may leave a commit unsigned on request; default false), else the
-event is refused (`settings_invalid`). The latest event per workgroup wins by its signed header (`ts`, then the
+`unsigned_commits` (FIX-03: whether `github.commit` may leave a commit unsigned on request; default false) and
+`fixed_tasks` (CI-04: the fixed task of a repository, spec 16 sections 17.3 and 17.9; default none), else the event is
+refused (`settings_invalid`). The latest event per workgroup wins by its signed header (`ts`, then the
 event ID), never by the hub's scope order (`scope_seq`) or the arrival order, so an older event served again never
 replaces a newer one (ADR-039); it is kept as received with the author's verified signing key
 (`runner.workgroup_settings`) and opened again only into memory (`load`). The signed `ts` is read from the stored
@@ -42,6 +43,7 @@ from psycopg.types.json import Jsonb
 
 from agent_runner.crypto.encoding import parse_time
 from agent_runner.crypto.errors import CryptoError
+from agent_runner.crypto.ids import is_uuid7
 from agent_runner.operations.rules import DEFAULT_PROTECTED
 from agent_runner.operations.stored import open_stored
 from agent_runner.sync.http import TIME_WINDOW_S
@@ -49,7 +51,7 @@ from agent_runner.sync.http import TIME_WINDOW_S
 INVALID = "settings_invalid"
 TIME_SKEW = "time_skew"
 KEYS = frozenset({"repositories", "protected_branches", "pr_draft_default"})
-OPTIONAL_KEYS = frozenset({"merge_criteria", "separate_duties", "unsigned_commits"})
+OPTIONAL_KEYS = frozenset({"merge_criteria", "separate_duties", "unsigned_commits", "fixed_tasks"})
 CRITERIA_KEYS = frozenset({"passed_verdicts", "verdict_profile", "checks_green", "github_approvals"})
 _PROFILE_RE = re.compile(r"^[a-z][a-z0-9_-]{0,39}$")
 MAX_REPOSITORIES = 500
@@ -82,6 +84,8 @@ class WorkgroupSettings:
     separate_duties: bool = False
     unsigned_commits: bool = False
     """A commit may be left unsigned when the request asks `signing:"none"` (FIX-03); default: every commit signed."""
+    fixed_tasks: frozenset[tuple[str, str]] = frozenset()
+    """`(repository, task ID)` of each repository's fixed task (CI-04); empty: none."""
     unreadable: bool = False
     """The stored event no longer opens or parses: no repository is allowed (fail closed)."""
 
@@ -92,6 +96,10 @@ class WorkgroupSettings:
 
     def allows(self, repo: str) -> bool:
         return not self.restricted or repo.lower() in self.repositories
+
+    def is_fixed_task(self, task_id: str) -> bool:
+        """True when the workgroup names `task_id` as the fixed task of one of its repositories (CI-04)."""
+        return any(task == task_id for _repo, task in self.fixed_tasks)
 
 
 DEFAULTS = WorkgroupSettings(repositories=frozenset(), protected_branches=DEFAULT_PROTECTED, pr_draft_default=True)
@@ -135,6 +143,17 @@ def _criteria(value: object) -> MergeCriteria:
     )
 
 
+def _fixed_tasks(value: object) -> frozenset[tuple[str, str]]:
+    if not isinstance(value, Mapping) or len(value) > MAX_REPOSITORIES:
+        raise SettingsInvalid("fixed_tasks")
+    for repo, task in value.items():
+        if not isinstance(repo, str) or _REPO_RE.fullmatch(repo) is None:
+            raise SettingsInvalid("fixed_tasks")
+        if not is_uuid7(task):
+            raise SettingsInvalid("fixed_tasks")
+    return frozenset(value.items())
+
+
 def parse(body: Mapping[str, object]) -> WorkgroupSettings:
     """The settings of a `settings.workgroup` body (`SettingsInvalid` for any other shape)."""
     if not KEYS <= set(body) <= KEYS | OPTIONAL_KEYS or not isinstance(body["pr_draft_default"], bool):
@@ -146,6 +165,7 @@ def parse(body: Mapping[str, object]) -> WorkgroupSettings:
         merge_criteria=_criteria(body.get("merge_criteria", {})),
         separate_duties=_flag(body.get("separate_duties", False)),
         unsigned_commits=_flag(body.get("unsigned_commits", False)),
+        fixed_tasks=_fixed_tasks(body.get("fixed_tasks", {})),
     )
 
 

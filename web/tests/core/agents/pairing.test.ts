@@ -182,7 +182,7 @@ describe('confirmPairing', () => {
     expect(t.hub.rotations).toEqual([]);
   });
 
-  it('replaces the previous orchestrator in the same batch with its rotations, keeps the new keys, rotates CK', async () => {
+  it('adds a second orchestrator next to the first: nobody is replaced, nothing rotated (ADR-432)', async () => {
     const t = await confirmWorld();
     const [first, second] = [await actor('first bot'), await actor('second bot')];
     t.world.add(first, second);
@@ -195,23 +195,45 @@ describe('confirmPairing', () => {
     await confirmPairing({ ...t.context, prefs }, await prepare(t, first, 1));
     await confirmPairing({ ...t.context, prefs }, await prepare(t, second, 2));
     const batches = t.confirm.bodies[1]!.batches as { entries: { body: Record<string, unknown> }[] }[];
-    expect(batches[0]!.entries.map((entry) => entry.body.type)).toEqual(['agent_add', 'rotate', 'rotate']);
-    // the CK rotation for the replaced orchestrator is remembered: a reload does not rotate again
-    expect(prefs.handledLosses(t.me.id)).toEqual([expect.stringMatching(new RegExp(`^${first.id} `))]);
+    expect(batches[0]!.entries.map((entry) => [entry.body.type, entry.body.alongside])).toEqual([['agent_add', true]]);
+    expect(prefs.handledLosses(t.me.id)).toEqual([]);
     expect(Object.keys(prefs.confirmedAgents(t.me.id)).sort()).toEqual([first.id, second.id].sort());
-    const entry = orgEntry(t.store.getState().orgs, t.org);
-    const state = entry.log!.state;
-    expect(state.member(first.id)).toBeNull();
-    expect(state.activeAgent(t.me.id)!.id).toBe(second.id);
-    expect(entry.keys.has(epochKey('org', t.org, state.epoch('org', t.org)))).toBe(true);
-    expect(state.epoch('org', t.org)).toBe(2);
-    // the replaced orchestrator lost the credential key: CK_2 for the user, the device and the new agent only
+    const state = orgEntry(t.store.getState().orgs, t.org).log!.state;
+    expect(state.activeAgents(t.me.id).map((agent) => agent.id)).toEqual([first.id, second.id]);
+    expect(state.epoch('org', t.org)).toBe(1);
+    // both read the current keys; the credential key was wrapped to each, never rotated
+    expect(t.world.currentKey(first.id, 'org', t.org)).toBe(t.world.currentKey(t.me.id, 'org', t.org));
+    expect(t.world.currentKey(second.id, 'org', t.org)).toBe(t.world.currentKey(t.me.id, 'org', t.org));
+    expect(
+      (t.confirm.bodies[1]!.cred_wraps as { recipient_id: string; epoch: number }[]).map((w) => [
+        w.recipient_id,
+        w.epoch,
+      ]),
+    ).toEqual([[second.id, 1]]);
+    expect(t.hub.rotations).toEqual([]);
+  });
+
+  it('rotates the credential key the logs owe for an agent disconnected before, and remembers it', async () => {
+    const t = await confirmWorld();
+    const [first, second] = [await actor('first bot'), await actor('second bot')];
+    t.world.add(first, second);
+    const items = new Map<string, string>();
+    const prefs = new Prefs({
+      getItem: (key) => items.get(key) ?? null,
+      setItem: (key, value) => void items.set(key, value),
+      removeItem: (key) => void items.delete(key),
+    });
+    await confirmPairing({ ...t.context, prefs }, await prepare(t, first, 1));
+    // the user disconnected the first one in the log: it lost the credential key
+    await t.world.batch(t.me, [{ type: 'remove', subject: first.id }]);
+    await confirmPairing({ ...t.context, prefs }, await prepare(t, second, 2));
+    expect(prefs.handledLosses(t.me.id)).toEqual([expect.stringMatching(new RegExp(`^${first.id} `))]);
     expect(t.hub.rotations.map((rotation) => rotation.epoch)).toEqual([2]);
     const recipients = t.hub.rotations[0]!.wraps.map((wrap) => wrap.recipient_id).sort();
     expect(recipients).toEqual([t.me.id, t.device.id, second.id].sort());
   });
 
-  it('lets a member without admin right replace its orchestrator with the rotations it owes', async () => {
+  it('lets a member without admin right add a second orchestrator', async () => {
     const t = await confirmWorld({ member: true });
     expect(t.world.state.isAdmin(t.me.id)).toBe(false);
     const [first, second] = [await actor('first bot'), await actor('second bot')];
@@ -219,13 +241,10 @@ describe('confirmPairing', () => {
     await confirmPairing(t.context, await prepare(t, first, 1));
     await confirmPairing(t.context, await prepare(t, second, 2));
     const batches = t.confirm.bodies[1]!.batches as { entries: { body: Record<string, unknown> }[] }[];
-    expect(batches[0]!.entries.map((entry) => [entry.body.type, entry.body.by])).toEqual([
-      ['agent_add', t.me.id],
-      ['rotate', t.me.id],
-      ['rotate', t.me.id],
-    ]);
+    expect(batches[0]!.entries.map((entry) => [entry.body.type, entry.body.by])).toEqual([['agent_add', t.me.id]]);
     const state = orgEntry(t.store.getState().orgs, t.org).log!.state;
-    expect(state.member(first.id)).toBeNull();
+    expect(state.member(first.id)).not.toBeNull();
+    expect(state.member(second.id)).not.toBeNull();
     expect(state.agentOwed.size).toBe(0);
   });
 
@@ -260,7 +279,7 @@ describe('confirmPairing', () => {
     expect(await codeOf(() => confirmPairing(other.context, prepared))).toBe('header_invalid');
   });
 
-  it('keeps no keys of a batch the hub did not apply (a repeat answered alike)', async () => {
+  it('reads the logs again after a repeat the hub answered alike without applying its batch', async () => {
     const t = await confirmWorld();
     const [first, second] = [await actor('first bot'), await actor('second bot')];
     t.world.add(first, second);
@@ -269,7 +288,7 @@ describe('confirmPairing', () => {
     t.confirm.before.push(() => ({ agent_id: second.id }));
     await confirmPairing(t.context, prepared);
     const entry = orgEntry(t.store.getState().orgs, t.org);
-    expect(entry.log!.state.activeAgent(t.me.id)!.id).toBe(first.id);
+    expect(entry.log!.state.activeAgents(t.me.id).map((agent) => agent.id)).toEqual([first.id]);
     expect(entry.keys.has(epochKey('org', t.org, 2))).toBe(false);
   });
 
@@ -362,7 +381,6 @@ describe('pairingOutcome', () => {
     gen: 1,
     revokedReason: null,
     sessionId: null,
-    main: state === 'confirmed' || state === 'active',
   });
 
   it('waits while confirmed, connects when active, fails otherwise', () => {

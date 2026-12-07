@@ -30,7 +30,8 @@ from urllib.parse import parse_qs, urlsplit
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from agent_cli.keys import request_text, response_text
-from agent_hub.attention.derive import OVERVIEW, overview_of, served
+from agent_hub.attention.derive import OVERVIEW, SITUATIONS, overview_of, served, situation_of
+from agent_hub.attention.read import SUMMARY_FIELDS
 from agent_hub.invites import orgs as invite_orgs
 from agent_hub.placement.service import shown as placement_shown
 from agent_hub.requests import purposes
@@ -98,6 +99,8 @@ class AgentRow:
     remote: bool = False
     nonce: bytes | None = None
     handover_ct: str | None = None
+    session_id: str | None = None
+    """The platform session of an orchestrator on the platform (ADR-320)."""
 
 
 @dataclass
@@ -116,6 +119,8 @@ class Request:
     user: str | None
     agent: str | None
     raw: bytes
+    lists: dict[str, list[str]] = field(default_factory=dict)
+    """Every value of each query parameter (`query` keeps the first; a repeated parameter such as `org`)."""
 
 
 class HubFake:
@@ -474,7 +479,7 @@ class HubFake:
                 if row.state == "confirmed" and (method, parts.path) not in CONFIRMED_ROUTES:
                     return 403, {"error": "forbidden"}, signed
             body = json.loads(raw) if raw else None
-            request = Request(method, parts.path, query, user, agent, raw)
+            request = Request(method, parts.path, query, user, agent, raw, parse_qs(parts.query))
             self.requests.append(request)
             hook = self.hooks.get((method, parts.path))
             if hook is not None:
@@ -552,7 +557,9 @@ class HubFake:
             ("GET", r"/v1/workgroups/(?P<wg>[0-9a-f-]+)/tasks", self.r_wg_tasks),
             ("GET", r"/v1/orgs/(?P<org>[0-9a-f-]+)/attention", self.r_attention),
             ("GET", r"/v1/orgs/(?P<org>[0-9a-f-]+)/attention/summary", self.r_attention_summary),
+            ("GET", r"/v1/me/attention/summary", self.r_me_attention_summary),
             ("GET", r"/v1/orgs/(?P<org>[0-9a-f-]+)/tasks/counts", self.r_task_counts),
+            ("GET", r"/v1/me/tasks/counts", self.r_me_task_counts),
             *self.routes,
         ]
         for route_method, pattern, handler in table:
@@ -1050,18 +1057,52 @@ class HubFake:
         end = start + int(request.query.get("limit", "50"))
         return 200, {"tasks": rows[start:end], "next_before": str(end) if end < len(rows) else None}
 
-    def r_task_counts(self, request: Request, body: Any, org: str) -> tuple[int, Any]:
-        """The dashboard counters (ADR-108 section 1) of the org's tasks the fake holds (rows of an older hub without
-        ticket fields count as inProgress/completed and normal)."""
-        if self._member(request, org) is None:
-            return 404, {"error": "not_found"}
-        rows = [t["task"] for t in self.tasks.values() if self.org_of_wg(t["task"]["wg_id"]) == org]
+    @staticmethod
+    def _tally(rows: list[Json]) -> Json:
+        """The dashboard counters of `rows` (rows of an older hub without ticket fields count as
+        inProgress/completed and normal)."""
         by_status = {"todo": 0, "inProgress": 0, "completed": 0}
         by_urgency = {"low": 0, "normal": 0, "high": 0, "urgent": 0}
         for row in rows:
             by_status[row.get("status", "completed" if row["state"] == "closed" else "inProgress")] += 1
             by_urgency[row.get("urgency", "normal")] += 1
-        return 200, {"by_status": by_status, "by_urgency": by_urgency, "total": len(rows)}
+        return {"by_status": by_status, "by_urgency": by_urgency, "total": len(rows)}
+
+    def r_task_counts(self, request: Request, body: Any, org: str) -> tuple[int, Any]:
+        """The dashboard counters (ADR-108 section 1) of the org's tasks the fake holds, of one workgroup with `wg`."""
+        if self._member(request, org) is None:
+            return 404, {"error": "not_found"}
+        wg = request.query.get("wg")
+        rows = [
+            t["task"]
+            for t in self.tasks.values()
+            if self.org_of_wg(t["task"]["wg_id"]) == org and wg in (None, t["task"]["wg_id"])
+        ]
+        return 200, self._tally(rows)
+
+    def r_me_task_counts(self, request: Request, body: Any) -> tuple[int, Any]:
+        """`GET /v1/me/tasks/counts` (HOME-TOTALS): the dashboard counters over every org of the user but the ones
+        `exclude_org` names, or over the workgroups `wg` names (each in an org of the user, else 404), as the hub
+        counts them."""
+        chosen = request.lists.get("wg", [])
+        if chosen:
+            if any(self._member(request, self.org_of_wg(wg) or "") is None for wg in chosen):
+                return 404, {"error": "not_found"}
+            return 200, self._tally([t["task"] for t in self.tasks.values() if t["task"]["wg_id"] in chosen])
+        excluded = request.lists.get("exclude_org", [])
+        each = [
+            self.r_task_counts(request, body, org.id)[1]
+            for org in self.orgs.values()
+            if org.log.state.member(cast(str, request.user)) is not None and org.id not in excluded
+        ]
+        groups = {"by_status": ("todo", "inProgress", "completed"), "by_urgency": ("low", "normal", "high", "urgent")}
+        return 200, {
+            **{
+                group: {name: sum(item[group][name] for item in each) for name in names}
+                for group, names in groups.items()
+            },
+            "total": sum(item["total"] for item in each),
+        }
 
     # --- the situation view (the shapes of 03-api.md section 4.6 and agent_hub's attention endpoints) ---
 
@@ -1121,17 +1162,33 @@ class HubFake:
         def count(category: str, mine: bool = False) -> int:
             return sum(1 for t, a in rows if a["category"] == category and (not mine or t["owner_id"] == request.user))
 
+        situations = {
+            name: sum(1 for _t, a in rows if situation_of(a["category"], a["reason"]) == name) for name in SITUATIONS
+        }
         return 200, {
             "needs_decision": count("needs_decision"),
             "needs_decision_mine": count("needs_decision", mine=True),
             "blocked": count("blocked"),
             "working": count("working"),
             "done_since": count("done"),
+            "closed_since": sum(1 for _t, a in rows if (a["category"], a["reason"]) == ("done", "closed")),
+            **{f"open_{name}": number for name, number in situations.items()},
             **{
                 f"open_{name}": sum(1 for _t, a in rows if overview_of(a["category"], a["reason"]) == name)
                 for name in OVERVIEW
             },
+            "open_total": sum(situations.values()),
         }
+
+    def r_me_attention_summary(self, request: Request, body: Any) -> tuple[int, Any]:
+        """`GET /v1/me/attention/summary` (HOME-TOTALS): the summary of every org of the user and their sums."""
+        each = [
+            {"org_id": org.id, "summary": self.r_attention_summary(request, body, org.id)[1]}
+            for org in self.orgs.values()
+            if org.log.state.member(cast(str, request.user)) is not None
+        ]
+        total = {name: sum(entry["summary"][name] for entry in each) for name in SUMMARY_FIELDS}
+        return 200, {"total": total, "orgs": each}
 
 
 def head_of(log: VerifiedLog) -> Head:

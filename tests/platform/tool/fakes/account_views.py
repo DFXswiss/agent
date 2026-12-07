@@ -36,7 +36,6 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
 
-from agent_hub.agents.store import is_main
 from agent_hub.audit.agents import handles
 from agent_hub.monitoring.read import RANGES, range_window
 from agent_hub.notifications import view
@@ -342,7 +341,7 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
                 "last_used_at": None,
                 "revoked_at": None,
                 "replaces": None,
-                "main": is_main(row.state),  # the hub's own rule (KONZEPT E-58)
+                "session_id": row.session_id,
             }
             for row in hub.agents.values()
             if row.user == request.user and row.label_ct is not None

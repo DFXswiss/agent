@@ -1,10 +1,11 @@
 # ADR-056: Delegated agent access – the user's own AI agent sets up the account
 
 Status: Accepted (2026-11-23); amended 2026-11-23 by the owner's decision "Nachtrag 2" (one main orchestrator
-per user, concept idea 34; §4a, §9); §4a and the confirmation exception of §4 superseded by ADR-563 §10.4 and §10.5
-(rule E-55, 2026-12-04; built by AUTH-07): a new main orchestrator is confirmed by a fresh proof of any sign-in method
-of the account (passkey, password or access key), never by the delegated agent key alone; one main orchestrator per
-user stays.
+per user, concept idea 34; §4a, §9); §4a superseded by [ADR-432](432-any-number-of-orchestrators.md) (2026-12-02: any
+number of orchestrators per user, a pairing replaces none); §4a and the confirmation exception of §4 superseded by
+ADR-563 §10.4 and §10.5 (rule E-55, 2026-12-04; built by AUTH-07): a new main orchestrator is confirmed by a fresh
+proof of any sign-in method of the account (passkey, password or access key), never by the delegated agent key alone;
+how many orchestrators a user has follows ADR-432.
 
 - [KONZEPT](../KONZEPT.md): §1, §4, §5, §8
 - Deviates from DESIGN.md: no
@@ -114,6 +115,11 @@ inside the registration (§6).
   a browser session (600/min per key).
 
 ### 4a. Exactly one main orchestrator per user (owner's decision "Nachtrag 2", concept idea 34)
+> **Superseded by [ADR-432](432-any-number-of-orchestrators.md) (2026-12-02):** a user has any number of orchestrators
+> at once; a new pairing (still confirmed with the passkey gesture) is added next to the others and replaces none, and
+> the index `agent_one_per_user` is dropped. "An agent pairs no further agents" and "only controlled platform
+> operations" below stay in force.
+
 - **Decision of the owner (2026-11-23, 19:35 CET, "Nachtrag 2", verbatim excerpt):** „**Genau ein aktiver
   Hauptorchestrator je Nutzer.** Zwei gleichzeitig aktive gibt es nie. Eine neue Kopplung **ersetzt** den bisherigen –
   nur mit Passkey-Freigabe des Nutzers und klarer Anzeige („ersetzt <Name>“); der bisherige ist damit sofort
@@ -123,9 +129,7 @@ inside the registration (§6).
   (dein Werkzeug, die API) – im ADR festhalten; kein Seitenweg an Prüfung und Audit vorbei.“
 - A user has at most one `confirmed` or `active` agent: the main orchestrator. The hub enforces it with the unique
   index `agent_one_per_user` on `hub.agent (user_id) WHERE state IN ('confirmed','active')`, and confirmations of one
-  user are serialised. `GET /v1/me/agents` marks that agent `main: true` (a confirmed one past its claim deadline,
-  shown `expired`, is none); the clients read the mark and never derive it from the states (rule E-58 of KONZEPT,
-  2026-12-04: "Kann nicht sein, dass irgendwas im Frontend berechnet wird, was ins Backend gehört.").
+  user are serialised.
 - The passkey confirmation of a new pairing **replaces** the previous main orchestrator: in the same transaction the
   previous row is revoked (sealed identity deleted, `key_revoked` from its next request, its open live streams closed)
   and the new row records it in `replaces`. The approval page names the one it replaces ("replaces <name>", the name

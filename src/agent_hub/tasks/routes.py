@@ -13,7 +13,10 @@ captures a task without an agent, `PUT /v1/tasks/{task}/fields` changes status, 
 HOT-53): the device reports what became of the pull requests its sessions opened, and the system books a task whose
 pull requests all ended as completed (`agent_hub.tasks.completion`). Links between two tasks (ADR-455 section 4):
 `POST`/`GET /v1/tasks/{task}/links` and `DELETE /v1/tasks/{task}/links/{link}` (`agent_hub.tasks.links`); a captured
-task may come from a bulk import (`imported`, ADR-455 section 7).
+task may come from a bulk import (`imported`, ADR-455 section 7). The counters of the task
+dashboard (ADR-108 section 1) come per org (`GET /v1/orgs/{org}/tasks/counts`) and over every org of the caller but the
+ones it leaves out (`GET /v1/me/tasks/counts?exclude_org=…`) or over the workgroups it chose (`?wg=…`), rule E-58:
+counted once by the hub.
 """
 
 from __future__ import annotations
@@ -25,6 +28,7 @@ from datetime import datetime
 from typing import Annotated, Any, Literal, cast
 from uuid import UUID
 
+from fastapi import Query
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints
 
 from agent_hub.agents.identity import actor
@@ -41,6 +45,7 @@ from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.notifications.rules import publish_rows
 from agent_hub.orgs import rights
+from agent_hub.orgs.logs import member_orgs
 from agent_hub.placement.service import AUTOMATIC, Requested
 from agent_hub.scheduler import settings as scheduler_settings
 from agent_hub.scheduler import signals as scheduler_signals
@@ -374,6 +379,85 @@ async def task_counts(
     user = cast(UUID, principal.principal_id)
     work = functools.partial(_counts, wg=chosen, state=state, ticket=ticket)
     return await asyncio.to_thread(work, context, user, path_id(org))
+
+
+EXCLUDED_MAX = 100
+"""The organizations one `GET /v1/me/tasks/counts` leaves out at most (`exclude_org`, repeated): the ones a client
+does not list (an unverified log, or one a saved view did not choose); a client that lists every org of the user
+names none."""
+
+
+def _excluded(exclude_org: list[str] | None) -> set[UUID]:
+    """The organizations of the repeated `exclude_org` (`request_invalid` at `/exclude_org` for a malformed ID or more
+    than `EXCLUDED_MAX`)."""
+    found = exclude_org or []
+    if len(found) > EXCLUDED_MAX:
+        raise HubError("request_invalid", detail={"pointers": ["/exclude_org"]})
+    return {body_id(value, "/exclude_org") for value in found}
+
+
+WG_MAX = 100
+"""The workgroups one `GET /v1/me/tasks/counts` counts at most (`wg`, repeated): the workgroups a dashboard view chose,
+of one or several orgs (ADR-455 section 6)."""
+
+
+def _chosen(wg: list[str] | None, excluded: set[UUID]) -> set[UUID] | None:
+    """The workgroups of the repeated `wg`, None without (`request_invalid` at `/wg` for a malformed ID, more than
+    `WG_MAX` or together with `exclude_org`)."""
+    if wg is None:
+        return None
+    if len(wg) > WG_MAX or excluded:
+        raise HubError("request_invalid", detail={"pointers": ["/wg"]})
+    return {body_id(value, "/wg") for value in wg}
+
+
+def _counts_across(
+    context: HubContext,
+    user: UUID,
+    *,
+    excluded: set[UUID],
+    chosen: set[UUID] | None,
+    state: str | None,
+    ticket: read.TicketFilter,
+) -> dict[str, Any]:
+    with context.pool.connection() as connection:
+        members = [found.id for found in member_orgs(connection, user) if found.id not in excluded]
+        readable = [wg for org in members for wg in readable_workgroups(connection, org, user)]
+        if chosen is None:
+            return read.count_tasks(connection, readable, state=state, ticket=ticket)
+        # a chosen workgroup the caller cannot read (or of an org it is no member of) is not found, as on the org route
+        if not chosen <= set(readable):
+            raise HubError("not_found")
+        return read.count_tasks(connection, [wg for wg in readable if wg in chosen], state=state, ticket=ticket)
+
+
+@router.get("/v1/me/tasks/counts", auth="browser", right="user", read_resource="me.tasks.counts")
+async def task_counts_across(
+    context: Context,
+    principal: CurrentPrincipal,
+    *,
+    exclude_org: Annotated[list[str] | None, Query()] = None,
+    wg: Annotated[list[str] | None, Query()] = None,
+    state: str | None = None,
+    status: str | None = None,
+    urgency: str | None = None,
+    assignee: str | None = None,
+    topic: str | None = None,
+    overview: str | None = None,
+    situation: str | None = None,
+) -> dict[str, Any]:
+    """The counters of the task dashboard over the readable workgroups of every org of the caller except those
+    `exclude_org` names (the orgs a client does not list), or over the readable workgroups `wg` names (the ones a
+    dashboard view chose) - E-58: the hub counts them once instead of each client summing one answer per org or
+    workgroup."""
+    excluded = _excluded(exclude_org)
+    chosen = _chosen(wg, excluded)
+    if state is not None and state not in TASK_STATES:
+        raise HubError("request_invalid", detail={"pointers": ["/state"]})
+    ticket = _ticket_filter(status, urgency, assignee, topic, overview=overview, situation=situation)
+    user = cast(UUID, principal.principal_id)
+    work = functools.partial(_counts_across, excluded=excluded, chosen=chosen, state=state, ticket=ticket)
+    return await asyncio.to_thread(work, context, user)
 
 
 def _task(context: HubContext, user: UUID, task: UUID) -> dict[str, Any]:

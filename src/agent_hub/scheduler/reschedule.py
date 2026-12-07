@@ -5,11 +5,11 @@ A waiting session is a session in state `requested` without a device whose task 
 (an attempt held back after repeated refusals, ADR-075 section 7) has passed. `reschedule(context, wg_ids)` loads the
 scheduler's inputs once per workgroup and runs the scheduler for each of its waiting sessions, oldest first, with the
 task's chosen device and VM (`hub.task.placement_*`), booking every placement on the chosen candidate (a pending
-session there; a new VM it needs takes a slot), so a device that comes back with one free slot does not get every
-waiting session: with a device the session is placed (hint `session.start`, task `starting`); without one the task
-keeps waiting and gets the current reason; a session whose reason did not change is left untouched. Each session is
-handled in its own short transaction under the lock order of the tasks area (task row, then session row); a session
-that got a device or ended meanwhile is skipped. The effects go out after each commit.
+session and a start in flight there; a new VM it needs takes a slot), so a device that comes back with one free slot
+does not get every waiting session: with a device the session is placed (hint `session.start`, task `starting`);
+without one the task keeps waiting and gets the current reason; a session whose reason did not change is left
+untouched. Each session is handled in its own short transaction under the lock order of the tasks area (task row, then
+session row); a session that got a device or ended meanwhile is skipped. The effects go out after each commit.
 """
 
 from __future__ import annotations
@@ -46,8 +46,12 @@ def waiting_wgs(connection: Any, now: datetime, where: str = "", params: tuple[A
 
 def booked(found: list[Candidate], device_id: str) -> list[Candidate]:
     """The candidates after a session of the workgroup was placed on `device_id`: one more pending session there (it
-    uses the room of the device's VMs of the workgroup, else a new VM, `agent_hub.scheduler.core`)."""
-    return [item if item.device_id != device_id else replace(item, pending=item.pending + 1) for item in found]
+    uses the room of the device's VMs of the workgroup, else a new VM, `agent_hub.scheduler.core`) and one more start
+    in flight (its CPU, ADR-626)."""
+    return [
+        item if item.device_id != device_id else replace(item, pending=item.pending + 1, starting=item.starting + 1)
+        for item in found
+    ]
 
 
 def reschedule(context: Any, wg_ids: Iterable[UUID]) -> int:

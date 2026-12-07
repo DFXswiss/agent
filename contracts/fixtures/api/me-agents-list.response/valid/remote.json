@@ -20,8 +20,7 @@
         "sig": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
       },
       "cert": null,
-      "session_id": null,
-      "main": true
+      "session_id": null
     }
   ]
 }

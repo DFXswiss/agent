@@ -52,8 +52,6 @@ const row = (agentId: string, state: string, remote?: boolean) => ({
   revoked_at: null,
   replaces: null,
   ...(remote === undefined ? {} : { remote }),
-  // the hub's mark of the main orchestrator (KONZEPT E-58): the one confirmed or active row
-  main: state === 'active' || state === 'confirmed',
 });
 
 interface World {
@@ -257,7 +255,9 @@ describe('the banner of a main orchestrator on another computer', () => {
     });
     await account(w, '/settings', true);
     const banner = await screen.findByTestId('shell.remote-agent');
-    expect(banner).toHaveTextContent('Your main orchestrator runs on another computer (unknown computer), connected');
+    expect(banner).toHaveTextContent(
+      'One of your orchestrators runs on another computer (unknown computer), connected',
+    );
     expect(banner).toHaveAttribute('data-agent', OLD);
     expect(await screen.findByTestId('agents.item.remote')).toHaveTextContent('Runs on another computer');
     fireEvent.click(screen.getByTestId('shell.remote-agent.disconnect'));

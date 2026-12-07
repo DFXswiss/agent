@@ -41,7 +41,7 @@ from agent_platform.commands import Context, Tree
 from agent_platform.customfields import folded, invalid, new_kind_events, posted
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import open_item, seal, uuid_argument
-from agent_platform.sessions import OVERVIEW_HELP, TASK_STATES, Dashboard, task_overview
+from agent_platform.sessions import OVERVIEW_HELP, TASK_STATES, Dashboard, task_overview, view_counts
 from agent_runner.crypto.encoding import parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7, uuid7
@@ -809,6 +809,7 @@ def _applied(account: Account, org: str, view: str) -> dict[str, Any]:
     ref = find_view(found, view)
     chosen = found[ref]
     query, ignored = dashboard(org, chosen)
+    filters = chosen["filters"]
     result = task_overview(account, query)
     rows = [row for row in result["tasks"] if row_matches(row, chosen["filters"])]
     checked: dict[str, Any] = {}
@@ -820,7 +821,8 @@ def _applied(account: Account, org: str, view: str) -> dict[str, Any]:
         "org_id": org,
         "view": _row(ref, chosen),
         "columns": chosen["columns"],
-        "counts": result["counts"],
+        # the counters of exactly the view's organizations and workgroups, as the web client counts them (rule E-58)
+        "counts": view_counts(account, query, filters.get("orgs") or [], filters.get("workgroups") or []),
         "rows": shown,
         # "not unique" that could not check every task of a topic makes the answer incomplete too (`unchecked`)
         "complete": result["complete"] and checked.get("complete", True),

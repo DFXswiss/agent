@@ -16,6 +16,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from agent_runner import spawner
 from agent_runner.metrics.parsers import ProbeError
 
 PROBE_TIMEOUT_S = 5.0
@@ -32,9 +33,10 @@ ProbeRun = Callable[[Sequence[str], float], "subprocess.CompletedProcess[str]"]
 
 
 def run_probe(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
-    """Run `argv` (list form) with `timeout`; a missing binary answers 127, a timeout 124 (the child is killed)."""
+    """Run `argv` (list form) with `timeout` through `agent_runner.spawner` (`posix_spawn`); a missing binary answers
+    127, a timeout 124 (the child is killed)."""
     try:
-        return subprocess.run(list(argv), capture_output=True, text=True, check=False, timeout=timeout)
+        return spawner.run(list(argv), capture_output=True, text=True, check=False, timeout=timeout)
     except FileNotFoundError:
         return subprocess.CompletedProcess(list(argv), 127, "", f"{argv[0]}: not found")
     except subprocess.TimeoutExpired:

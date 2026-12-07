@@ -665,7 +665,7 @@ The recommendation flips (research 2 §7):
 | Approval is no test result (`:156,182`) | Monitoring separates "approved" from "green" |
 | Head/base are checked again before the POST; a residual race remains (`:184`) | VM isolation must hold even after a wrong approval |
 | Same-repository PRs get no fork approval (`:159`) | Approval is no general protection |
-| Workflow changes are policy migrations (`:124,130`) | Label changes need maintainer approval, except a guard-docs change set that touches only `.github/workflows/a38-guard.yml` and/or markdown (`docs/a38-guard.md:124`); the pool B switch therefore needs its own review |
+| Workflow changes are policy migrations (`:124,130`) | Label changes need maintainer approval, also in a guard-docs change set that touches only `.github/workflows/a38-guard.yml` and/or markdown (`docs/a38-guard.md:133`); the pool B switch also needs its own review |
 
 ### 9.3 Guest → host isolation
 - Present: slot account per VM, pf anchor fail-closed, no mounts and no forwards (`13-work-vm.md` §6.1, §6.2, §6.5).
@@ -929,8 +929,8 @@ Present: 15 s sampling and textfile (`05-runner.md` §14, sinks in `08-monitorin
 3. The runner policy, its exception markers and its exact-match contract test in the infrastructure repository
    [OPS].
 4. The canonical preflight of the image builds replaced [OPS].
-5. A38 inventory and policy approval where A38 is enforced; a guard-docs change set (only
-   `.github/workflows/a38-guard.yml` and/or markdown) needs none, so the pool B switch needs its own review (§9.2).
+5. A38 inventory and policy approval where A38 is enforced, also for a guard-docs change set (only
+   `.github/workflows/a38-guard.yml` and/or markdown); the pool B switch also needs its own review (§9.2).
 6. Runtime tables of the CI runner policy measured again [OPS].
 
 ### 12.2 Stages (research 1 §8)
@@ -1314,7 +1314,9 @@ Ordered by the client on 2026-11-27 ("mach du das mit browser use"): no person c
 
 1. **Create** in the organisation of the first repository through GitHub's app-manifest flow, in a session of the
    platform browser ([ADR-085](../adr/085-browser-as-platform-operation.md)) of the repository's fixed task, driven
-   by the controller over the runner's socket (op `browser`, only navigate, evaluate, click, snapshot, wait): open
+   by the controller over the runner's socket (op `browser`, only navigate, evaluate, click, snapshot, wait; only for
+   the open main session of a task that the workgroup's verified `settings.workgroup` names in `fixed_tasks` and that
+   the device runs, else `owner_not_fixed` - [ADR-670](../adr/670-fixed-task-in-the-workgroup-settings.md)): open
    `organizations/<org>/settings/apps/new`, post the manifest with a random `state`, confirm "Create GitHub App".
    Manifest: name "agent CI" (or `--name`, §18.4), webhook off, no events, `public` only when several organisations install it, and only
    the permission `organization_self_hosted_runners: write` – the right to register runners of the organisation,
@@ -1426,10 +1428,23 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    (§18.6); until then the status is `pending` "waiting for the defect-free Review 1 comment of this head" and
    `agent_ci_checks_held_total` counts the ticks. The head of a release rule's pull request (§18.2) is not held: its
    commits were each reviewed in their own pull request. It then starts only while a CI VM of its size would start now
-   (`capacity`, the device's admission, kind `ci`, §6.6); otherwise it waits in the controller. The area then obtains a fresh work VM of
-   scope `ci` whose row names the pull request's task and creating session (D-13), unpacks the head archive into
-   `/workspace` (`sudo -n /bin/sh -c 'tar -xz --strip-components=1 …'`), runs the command as a job of the VM's job
-   helper (`bash -lc` as root in `/workspace/<cwd>`) and follows it like a test run
+   (`capacity`, the device's admission, kind `ci`, §6.6); otherwise it waits in the controller - unless the hub sends
+   `capacity_move` (ADR-631 §8, behind `AGENT_HUB_CAPACITY_MOVE`): then the runner of a device short of room - its
+   device state carries `handover_room: true` while it is short for a check and another device has room, a hint on
+   which the area may answer the controller's capacity probe with fits - first asks `POST /v1/device/ci-handovers/room`
+   whether the hub would book a device now (no: it uploads nothing and the check waits here), then resolves the owner
+   (`pull`) as before, seals the controller's head archive with the check as an object of kind `workspace` of the
+   owner's session and hands it through the hub (`POST /v1/device/ci-handovers`, audit `ci.handover`) to a device with
+   room, which runs it like a local check and stores the log for the owner's task (`agent_runner.handover.ci`). The
+   controller's `result` and `cancel` go through this runner and the hub to the target; the source reads the state,
+   the result and `started_at` from `ci_handovers_out` of its device state. After a restart of this runner, or of the
+   target once the check started there (`started_at` set), the check is gone and `result` answers `not_found` (D-14
+   open); a check the target lost (`gone`) before it started there - in a restart, or because it cannot read the copy
+   now (`restore_failed`, `context_unavailable`) - the source may run itself; the controller sets the
+   commit status as before. Without a device with room (`target: null`) the check waits here as before. The area then obtains a fresh
+   work VM of scope `ci` whose row names the pull request's task and creating session (D-13), unpacks the head archive
+   into `/workspace` (`sudo -n /bin/sh -c 'tar -xz --strip-components=1 …'`), runs the command as a job of the VM's
+   job helper (`bash -lc` as root in `/workspace/<cwd>`) and follows it like a test run
    ([ADR-080](../adr/080-test-runs-as-operations.md)): time limit on the host clock (`timed_out`), credit of the
    organization (`cancelled`, `credit_exhausted`), cancellation by the controller (`superseded`, `closed`), a VM that
    stops answering (`error`, `vm_lost`). Always: the output is kept as an encrypted log of the task (`Capturer`, like a

@@ -25,7 +25,6 @@ from .fakes.account_views import grant_inviter, platform_entry, views
 from .hubfake import AgentRow, HubFake, User, now_ms_text
 
 FLEET = Path(__file__).parents[3] / "contracts/fixtures/api/platform-fleet.response/valid/figures.json"
-MAIN = Path(__file__).parents[3] / "contracts/fixtures/api/me-agents-list.response/valid/main.json"
 
 
 def passkey(credential: str) -> dict[str, Any]:
@@ -92,22 +91,29 @@ def test_recovery_code(tool: Tool, hub: HubFake, account: User) -> None:
 def test_agents(tool: Tool, hub: HubFake, account: User) -> None:
     other = uuid7()
     hub.agents[other] = AgentRow(other, b"k" * 32, b"s" * 32, state="active", user=account.id, label_ct="AAAA")
+    hosted, session = uuid7(), uuid7()
+    hub.agents[hosted] = AgentRow(
+        hosted, b"k" * 32, b"s" * 32, state="active", user=account.id, label_ct="AAAA", session_id=session
+    )
     code, listed = tool.run("agents", "list")
     assert code == 0, listed
+    # every orchestrator of the person at once (ADR-432): name, kind, place, last use and state
     rows = {row["agent_id"]: row for row in listed["agents"]}
     me = next(row for row in rows.values() if row["this"])
     assert me["label"] == {"name": "Claude Code", "host": "mac"}
-    assert (rows[other]["label"], rows[other]["this"], rows[other]["main"]) == (None, False, True)
+    assert (me["name"], me["kind"], me["place"], me["state"]) == ("Claude Code", "local", "mac", "active")
+    assert "last_used_at" in me
+    assert "replaces" not in me
+    assert (rows[other]["label"], rows[other]["this"], rows[other]["kind"], rows[other]["place"]) == (
+        None,
+        False,
+        "local",
+        None,
+    )
+    assert (rows[hosted]["kind"], rows[hosted]["place"], rows[hosted]["name"]) == ("platform", session, None)
+    del hub.agents[hosted]
     hub.hooks[("GET", "/v1/me/agents")] = lambda body, request: (200, {"agents": [{"agent_id": 1}, "x"]})
     assert tool.run("agents", "list")[1]["agents"] == []
-    # KONZEPT E-58 (`contracts/fixtures/api/me-agents-list.response/valid/main.json`, which the hub tests produce and
-    # the web client renders): the tool prints the hub's `main` and decides nothing itself
-    fixture = json.loads(MAIN.read_text())
-    hub.hooks[("GET", "/v1/me/agents")] = lambda body, request: (200, fixture)
-    printed = tool.run("agents", "list")[1]["agents"]
-    assert [(row["agent_id"], row["main"]) for row in printed] == [
-        (row["agent_id"], row["main"]) for row in fixture["agents"]
-    ]
     del hub.hooks[("GET", "/v1/me/agents")]
     revoked = tool.run("agents", "revoke", "--id", other)[1]
     assert (revoked["revoked"], revoked["this_agent_revoked"], hub.agents[other].state) == (1, False, "revoked")

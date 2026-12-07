@@ -31,6 +31,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from agent_runner import spawner
 from agent_runner.crypto.browserframe import seal_frame
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.sync.http import HubRefusal, HubTransportError
@@ -64,9 +65,10 @@ class Link:
 
 
 async def spawn_process(shell: Any, argv: Sequence[str]) -> asyncio.subprocess.Process:
-    """`argv` in the VM of a `VmShell` as a process with stdin and stdout pipes (stderr dropped)."""
-    return await asyncio.create_subprocess_exec(
-        *shell.argv(argv),
+    """`argv` in the VM of a `VmShell` as a process with stdin and stdout pipes (stderr dropped), started through
+    `agent_runner.spawner` (`posix_spawn`)."""
+    return await spawner.start(
+        shell.argv(argv),
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL,
