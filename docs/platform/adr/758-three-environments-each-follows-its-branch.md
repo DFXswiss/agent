@@ -163,8 +163,10 @@ hub. Which devices belong to DEV and to STG is a decision of the owner, taken ou
 
 ## Consequences
 
-- Production runs what `main` holds, and only what ran on STG before: `staging` contains it, and STG followed
-  `staging`.
+- Production runs what `main` holds, and `main` gets only what `staging` holds. That it also ran on STG is the check
+  of the person who merges `staging` -> `main` (the checklist of the release pull request): nothing in this
+  repository waits for the STG release, so a merge right after the `staging` merge, or after a red STG release,
+  ships a commit STG does not run.
 - A red release needs no person to keep the environment up: the previous commit keeps running. It needs a person, or
   a session, to bring the fix as a new commit along the same path.
 - A migration reaches production only after it ran on the DEV and the STG database. Their data differ from
