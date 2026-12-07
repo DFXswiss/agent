@@ -34,7 +34,7 @@ import { formatTime, parseTime } from '../encoding/time';
 import { CryptoError } from '../crypto/errors';
 import { openCredential, verifyCredential } from '../crypto/credential';
 import type { Fields } from '../crypto/fields';
-import { type OwnKey, ownKeys, sealRecord } from '../credentials/records';
+import { listOwnKeys, type OwnKey, ownKeys, sealingKey, sealRecord } from '../credentials/records';
 import { ORG, USER } from '../log/state';
 import { revokedAgents } from '../log/wraps';
 import { HubError } from '../net/signedFetch';
@@ -416,10 +416,14 @@ const CONCURRENT: ReadonlySet<string> = new Set(['version_conflict', 'epoch_stal
 
 // --- re-sealing under the newest own key ---
 
-/** Re-seals one own record under the newest `CK` (same ID, version + 1, author the user); false when skipped. */
-async function reseal(context: RequestsContext, meta: IdentityMeta, keys: readonly OwnKey[]): Promise<boolean> {
+/** Re-seals one own record under `latest` (same ID, version + 1, author the user); false when skipped. */
+async function reseal(
+  context: RequestsContext,
+  meta: IdentityMeta,
+  keys: readonly OwnKey[],
+  latest: OwnKey,
+): Promise<boolean> {
   const { userId, identity } = context.store.getState().me;
-  const latest = keys[0]!;
   const answer = await fetchIdentity(context, meta.id);
   if (answer === null) return false;
   let opened: OpenedIdentity;
@@ -457,12 +461,17 @@ export async function rewrapOwnIdentities(context: RequestsContext): Promise<num
   const listed = await listIdentities(context);
   const own = listed.identities.filter((item) => item.ownerKind === USER && item.ownerId === userId && !item.primary);
   if (own.length === 0) return 0;
-  const keys = await ownKeys(context, userId, identity);
-  const latest = keys[0];
-  if (latest === undefined) return 0;
+  const owned = await listOwnKeys(context, userId, identity);
+  let latest: OwnKey;
+  try {
+    latest = sealingKey(context.store, owned);
+  } catch {
+    // no own key, or one only an agent wrapped while a log is missing or blocked: a later run re-seals
+    return 0;
+  }
   let count = 0;
   for (const meta of own) {
-    if (meta.epoch < latest.epoch && (await reseal(context, meta, keys))) count += 1;
+    if (meta.epoch < latest.epoch && (await reseal(context, meta, owned.keys, latest))) count += 1;
   }
   return count;
 }
