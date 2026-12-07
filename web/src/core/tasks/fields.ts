@@ -810,11 +810,15 @@ export async function scanTopic(
   for (const wg of wgs) {
     while (loading(wg)) await changed();
     if (!signal.aborted && list(wg).status !== 'ready') await loadTasks(context, wg, key);
-    // every page to the end; a page that fails or brings no rows ends the reading (incomplete)
+    // every page to the end, decided on the list's state, not on the rows of a page: an empty page with a further
+    // cursor reads on; a page that failed (`loadTasks` records `error` and returns no rows) or did not move the cursor
+    // (a load dropped by a newer generation) ends the reading (incomplete)
     for (;;) {
       while (loading(wg)) await changed();
       if (signal.aborted || list(wg).status !== 'ready' || list(wg).nextBefore === null) break;
-      if ((await loadTasks(context, wg, key, true)).length === 0 && !loading(wg)) break;
+      const cursor = list(wg).nextBefore;
+      await loadTasks(context, wg, key, true);
+      if (!loading(wg) && list(wg).status === 'ready' && list(wg).nextBefore === cursor) break;
     }
     if (signal.aborted || list(wg).status !== 'ready' || list(wg).nextBefore !== null) complete = false;
   }

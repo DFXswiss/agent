@@ -1202,13 +1202,27 @@ describe('findHolders', () => {
     expect(await findHolders(t.context, query)).toEqual({ tasks: [], complete: false });
 
     const u = await taskWorld();
-    // a further page that brings no rows ends the reading
-    u.client.on(`GET /v1/workgroups/${u.wg}/tasks`, (_body, target) =>
-      target.includes('before=') ? page([], 'c2') : page([row(u, { task_id: 't1' })], 'c1'),
-    );
+    // a further page that brings no rows but a further cursor reads on, to the end (complete)
+    u.client.on(`GET /v1/workgroups/${u.wg}/tasks`, (_body, target) => {
+      if (target.includes('before=c2')) return page([], null);
+      return target.includes('before=') ? page([], 'c2') : page([row(u, { task_id: 't1' })], 'c1');
+    });
     u.client.on(`GET /v1/scopes/${u.wg}/events`, () => ({ events: [], next_before: null }));
-    expect(await findHolders(u.context, { ...query, wgs: [u.wg] })).toEqual({ tasks: [], complete: false });
-    expect(u.client.of(`GET /v1/workgroups/${u.wg}/tasks`)).toHaveLength(2);
+    expect(await findHolders(u.context, { ...query, wgs: [u.wg] })).toEqual({ tasks: [], complete: true });
+    expect(u.client.of(`GET /v1/workgroups/${u.wg}/tasks`)).toHaveLength(3);
+
+    // a further page that fails, or one that does not move the cursor, ends the reading (incomplete)
+    for (const next of ['fail', 'same'] as const) {
+      const w = await taskWorld();
+      w.client.on(`GET /v1/workgroups/${w.wg}/tasks`, (_body, target) => {
+        if (!target.includes('before=')) return page([row(w, { task_id: 't1' })], 'c1');
+        if (next === 'fail') throw new HubError('unavailable', 503);
+        return page([], 'c1');
+      });
+      w.client.on(`GET /v1/scopes/${w.wg}/events`, () => ({ events: [], next_before: null }));
+      expect(await findHolders(w.context, { ...query, wgs: [w.wg] })).toEqual({ tasks: [], complete: false });
+      expect(w.client.of(`GET /v1/workgroups/${w.wg}/tasks`)).toHaveLength(2);
+    }
 
     const v = await taskWorld();
     let count = 0;
