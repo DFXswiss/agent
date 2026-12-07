@@ -1615,7 +1615,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 - **Datum:** 2026-12-03
 - **Regel:** Das lokale Fenster ([E-51](#e-51)) – ein Doppelklick auf das Programm „DFX Cloud Task“, `window new` und
-  `window open <task>` – ist ein echtes `tmux attach` über OpenSSH an die tmux-Pane der Hauptsession in ihrer VM: die
+  `window open <task>` – ist ein echtes `tmux attach` über OpenSSH an die tmux-Pane der Hauptsession in ihrer VM (seit
+  der Änderung vom 2026-12-04 unten: an die Pane jeder Session des Tasks, auch eines Unteragenten): die
   Person arbeitet im echten Claude Code des Tasks, genau wie mit einem lokalen `claude` in tmux (ganze Fläche,
   Farben, Grösse, Scrollen, Maus, Kopieren und Einfügen, alle Tasten, weil es tmux über SSH ist). Claude Code läuft in
   der VM des Tasks auf den Claude-Abos der Plattform, nie auf dem Rechner der Person. `window new` fragt nichts: es
@@ -1658,6 +1659,32 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   `sshd -i` in der VM mit erzwungenem `tmux attach`, `window new` mit einer Hauptsession ohne ersten Prompt.
   **Geändert durch [E-65](#e-65):** ein getippter Turn handelt nicht mehr für niemanden, sondern wie jeder Turn als
   Agent des Tasks.
+- **Änderung 2026-12-04 (jede Session, Button „tmux starten“):** Jede Session eines Tasks lässt sich anhängen, die
+  eines Unteragenten genauso wie die Hauptsession; die Rechte sind die des Tasks (wer schreiben darf, hängt schreibend
+  an, wer nur lesen darf, liest mit). Auf der Seite eines Tasks hat jede laufende Session einen Button „tmux
+  starten“: ein Klick öffnet das Terminal auf dem Mac der Person, angehängt an Claude Code dieser Session, ohne
+  weiteren Schritt. Ein Browser kann kein Programm starten; deshalb registriert `agent-platform window install` einmal
+  einen kleinen Handler für Links `dfx-agent://open?task=<id>&session=<id>`, der nur genau diese Form annimmt und
+  nichts anderes ausführt als `window open <task> --session <session>` in einem neuen Terminal-Fenster. Ist der Handler
+  nicht installiert, sagt die Seite in Worten, wie man ihn installiert. macOS fragt beim ersten Klick einmal, ob „DFX
+  Agent Link“ das Terminal steuern darf (der Browser fragt einmal, ob er den Link öffnen darf); wird das verweigert,
+  sagt ein Hinweis, wo man es erlaubt. Solange ein Terminal an der Pane eines
+  Unteragenten hängt, wird er nicht pausiert, und seine Leerlaufzeit zählt ab dem Moment, in dem das letzte Terminal
+  gegangen ist, wie bei der Hauptsession. Ein in die Pane eines Unteragenten getippter Turn folgt derselben Regel wie
+  einer in der Hauptsession (Task 01a24211, Pull Request #636: der Agent handelt als Agent seines Tasks). Wortlaut:
+  > Können wir das so machen, dass ich mit tmux auf jede Claude Code Session zugreifen kann? Das wäre mega.
+
+  und
+
+  > das bitte als Button einbauen. Auf agent.defense.sys kann ich eine Session, also einen Task auswählen. Zu jedem Task
+  > möchte ich die Sessions sehen und dann bei der Session gibt es sowas wie Tmux starten als Button und da kann ich
+  > draufdrücken und dann startet das vollautomatisch.
+
+  und auf die Aussage, dass das heute nur für die Hauptsession geht:
+  > Oben schreibst du, dass es nur für die Hauptsession geht und nicht für Unteragenten. Aber warum? Ein Unteragent
+  > wird ja auch ganz normal als Claude Code gestartet.
+
+  Umgesetzt in [ADR-544](adr/544-window-ssh-tmux-attach.md), Abschnitt „Change of 2026-12-04“.
 - **Nachtrag 2026-12-04 – Bilder und Dateien ins Fenster:** Nachdem Claude Code in der Cloud einen ins Fenster
   gezogenen Bildschirmfoto-Pfad des Macs nicht öffnen konnte, wurde dem Auftraggeber erklärt: „Claude läuft nicht auf
   deinem Mac, sondern in der Cloud, und kann deshalb deine Bilder nicht sehen, wenn du sie ins Fenster ziehst ... Soll
@@ -1933,7 +1960,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Auf die Frage nach den drei Stellen, an denen ohne Person der Zugang einer Person an andere ginge (persönliche
   GitHub-Verbindung, Lesen anderer Workgroups, DFX-Debug-Anmeldung), mit den Optionen und der Empfehlung „1B 2C 3A“:
   > 1B 2C 3A. Bitte so umsetzen und den PR #636 fertigstellen.
-- **Bezug:** **ändert [E-65](#e-65)** (ein Turn ohne bekannten Anweisenden handelt nicht mehr „mit keiner Identität“,
+- **Bezug:** **ändert [E-64](#e-64)** (ein Turn ohne bekannten Anweisenden handelt nicht mehr „mit keiner Identität“,
   und das eigene Konto des Besitzers handelt nur mit Freigabe an die Workgroup, Punkt 1B; Zähler und Alarm für die
   Wahl eines fremden Kontos bleiben), **ändert [E-52](#e-52)** („ein getippter Turn handelt für niemanden: keine
   persönlichen Zugangsdaten“) und den gleichen Satz in [E-56](#e-56); **entscheidet [A11](#a-11)** (Lesen über
@@ -2018,7 +2045,7 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 - **A15 – Gemeinsame Sessions:** Jede Anweisung trägt den verifizierten Menschen, der sie gegeben hat, und ihre
   Folgen gehören ihm: Jede Operation daraus nennt ihn im Audit („ausgelöst durch“), der Verbrauch wird weiter der
   Organization belastet ([Idee 36](#k-idee-36), [Idee 37](#k-idee-37)). Mit welcher GitHub-Identität ein Schritt
-  handelt, regelt seit dem 2026-12-04 [E-65](#e-65) ([§9 Punkt 3](#k-9-b3)). Entschieden durch [E-65](#e-65): der Agent
+  handelt, regelt seit dem 2026-12-04 [E-64](#e-64) ([§9 Punkt 3](#k-9-b3)). Entschieden durch [E-65](#e-65): der Agent
   handelt als Agent seines Tasks; GitHub-Aktionen laufen mit den Identitäten des Tasks und mit dem freigegebenen
   eigenen Konto seines Besitzers, der anweisende Mensch wird nur im Audit genannt.
 <a id="a-16"></a>

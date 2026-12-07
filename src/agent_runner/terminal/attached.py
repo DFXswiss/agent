@@ -1,9 +1,12 @@
 """The sessions a person's terminal is attached to right now, in this daemon (KONZEPT E-56, ADR-544), and the people
 attached to write (KONZEPT E-65, ADR-636).
 
-`agent_runner.terminal.requests` counts each connection while it is joined; the idle suspension of the prompt delivery
-(`prompts.deliver.Deliverer.suspend_idle`, `pause`) leaves such a session alone: a person who reads or thinks in front
-of Claude Code is not idle, and a suspension would end the pane under the person's eyes.
+`agent_runner.terminal.requests` counts each connection while it is joined; the idle suspension leaves such a session
+alone: a person who reads or thinks in front of Claude Code is not idle, and a suspension would end the pane under the
+person's eyes. Two parts of the runner suspend idle sessions, and each asks on its own (`touched`): the prompt delivery
+for main sessions (`prompts.deliver.Deliverer.suspend_idle`, `pause`) and the subagent controller for subagent sessions
+(`subagents.controller.Subagents.tick`, `subagents.turns.Turns`; every session can be attached since the change of
+2026-12-04 of E-56).
 
 **Writers** (`writing`, `writer`): a connection the hub paired with `write` access - the person's verified device
 request (`flow.user`, the person also for a request of the person's agent) and the hub's own check of `task:write`
@@ -24,10 +27,17 @@ from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
+DELIVERY = "delivery"
+"""The idle suspension of main sessions (`prompts.deliver`)."""
+SUBAGENTS = "subagents"
+"""The idle suspension of subagent sessions (`subagents.controller`)."""
+CONSUMERS = (DELIVERY, SUBAGENTS)
+
 COUNTS: Counter[str] = Counter()
-SEEN: set[str] = set()
-"""Sessions a terminal attached to since the idle suspension last looked (`touched`): an attach that begins and ends
-between two of its rounds still restarts the session's idle time."""
+SEEN: dict[str, set[str]] = {consumer: set() for consumer in CONSUMERS}
+"""Per consumer, the sessions a terminal attached to since it last looked (`touched`): an attach that begins and ends
+between two of its rounds still restarts the session's idle time. Each consumer has its own set, so one that looks
+never takes an attach away from the other."""
 WRITERS: dict[str, Counter[str]] = {}
 """Per session: the people attached to write now, with their number of connections."""
 LEFT: dict[str, dict[str, float]] = {}
@@ -41,7 +51,8 @@ CLOCK: Callable[[], float] = time.monotonic
 def held(session_id: str) -> Iterator[None]:
     """Count the session as attached while the block runs."""
     COUNTS[session_id] += 1
-    SEEN.add(session_id)
+    for seen in SEEN.values():
+        seen.add(session_id)
     try:
         yield
     finally:
@@ -84,8 +95,18 @@ def sessions() -> frozenset[str]:
     return frozenset(COUNTS)
 
 
-def touched() -> frozenset[str]:
-    """The sessions attached now or since the last call (`SEEN`, emptied here)."""
-    found = frozenset(SEEN) | frozenset(COUNTS)
-    SEEN.clear()
+def touched(consumer: str) -> frozenset[str]:
+    """The sessions attached now or since `consumer` last called (its `SEEN` set, emptied here)."""
+    seen = SEEN[consumer]
+    found = frozenset(seen) | frozenset(COUNTS)
+    seen.clear()
     return found
+
+
+def clear() -> None:
+    """Forget every connection, every consumer's view and every writer (tests)."""
+    COUNTS.clear()
+    for seen in SEEN.values():
+        seen.clear()
+    WRITERS.clear()
+    LEFT.clear()

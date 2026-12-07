@@ -566,8 +566,24 @@ point 9).
   (`limactl delete`); the reconciliation then marks the VM `deleted`.
 - A workgroup may have several VMs on a device (ADR-075); a VM belongs to exactly one workgroup for its life. The
   VM of a session is chosen under the in-process lock of its workgroup, and the session row names its VM before the
-  lock is released, so two starts never both take the last place of a VM. Order (deterministic): (1) the VM the hub
-  names (`vm_id_pref`, a user's choice) when it is a live VM of the workgroup; (2) for a subagent the VM of its parent,
+  lock is released, so two starts never both take the last place of a VM. **Host check** (ADR-626 addendum of
+  2026-12-07, `VmManager._host_gate`): before any VM is chosen, a new main session - not a subagent, not a resume, not
+  the restart of a failed start (HOT-42), not a test task's own VM - is refused `capacity_exhausted` (`host_cpu`,
+  `host_memory`; `runner.vm.slot_refused`, with the hold of every refusal, §3.8) while the admission would refuse a
+  session's VM for the CPU (§3.8, the verdict the heartbeat reports as `cpu_load_pct` over `cpu_load_max_pct`) or less
+  than a tenth of the RAM above the reserve is really free (`memory_measured_free_mib`; the promise and the queue bound
+  new VMs only): the room check of (3) measures the VM, never the host, so without it a host over its capacity would
+  still fill its running VMs. The refusal does not wait for a passing peak (`PASSING`): the hub places the next
+  attempt elsewhere (ADR-049). The attempt right after such a refusal is the hub's last resort - it found no better
+  device, or the task is pinned here - and passes (`runner.vm.host_last_resort wg_id= reason= …`): the task's newest
+  other main session on this device ended `failed` without a VM (`runner.session`, so also after a restart and however
+  long the hub held the attempt back), and the hub's `resume_from` of the new session is absent or older than that
+  refusal, so no session of the task ran in between (`vm.records.refused_before`). A device refuses a task at most once
+  in a row, and an old refusal lets no later session through - except when the hub names no `resume_from` because the
+  previous main session had not ended when the new one was created (a failover successor): then an older refusal of
+  the task on this device admits it once (ADR-626 addendum of 2026-12-07). A start placed on a running VM holds `START_CORES` for
+  `START_S` like a boot (§3.8), so the next check counts it. Order (deterministic): (1) the VM the hub names
+  (`vm_id_pref`, a user's choice) when it is a live VM of the workgroup; (2) for a subagent the VM of its parent,
   for a main session with `resume_from` the VM of that session, for a resume the session's own VM – regardless of
   their size; a running one gets the room check of (3) and is taken when it has room; without room the session leaves
   it for the next step when nothing live ties it there, else it stays (§3.3.1 "Preferred VMs", HOT-48). A new
@@ -831,10 +847,12 @@ live channel announces `log.org_assign` and `vm.choice` (`Agent-Features`, ADR-0
 heartbeat order the devices before their free RAM - a device over its bound with the sessions the hub placed there
 that do not work yet (75 % of one core each) goes after every device that is not over it (the last resort, a device whose
 work starts wait - ADR-471 addendum of 2026-12-07 - and a device whose inbox is catching up still go last, in this
-order from the last), and the CPU headroom counts in steps of 20 points. The runner reports the same figures as before and keeps its own refusal path unchanged: its admission starts no
-VM over the CPU bound (§3.8) and a full VM refuses a new task with `capacity_exhausted` (§3.3.1). It does not refuse a
-session for the device's CPU alone, because it knows no other device: the hub, which knows all of them, sends the
-session elsewhere, and when every device is over its bound a refusal would only delay the task.
+order from the last), and the CPU headroom counts in steps of 20 points. The runner reports the same figures as
+before. Its admission starts no VM over the CPU bound (§3.8), a full VM refuses a new task with `capacity_exhausted`
+(§3.3.1), and since the ADR-626 addendum of 2026-12-07 the host check of §3.3 refuses a new main session while the host
+is over its CPU bound or short of really free memory, also into a running VM with room - the hub's view lags a
+heartbeat. The hub places the next attempt elsewhere; the attempt right after such a refusal passes as the last resort,
+so with every device over its bound a task is refused at most once per device in a row.
 
 ### 3.5 Lifecycle rules
 
@@ -1016,7 +1034,13 @@ counts only while its VM is needed, and **the free resources, not a fixed number
 - **Stopped VMs**: the next tool call or `workvm.request` of the session starts it again with its disk (`created`
   again, `created:false`). It starts only in its own slot (its disk is in that slot's Lima home; the host filter opens
   only that slot's port for it): it waits in the queue until that slot is free and its RAM fits; a ready pool entry in
-  that slot gives the slot back. A VM that does not start is deleted (`failed`) and the call obtains a new one; a
+  that slot gives the slot back. Before the queue it waits for the volume of the slot homes as a new start does (a
+  `workvm.request` up to 90 s, a tool call not) and the VM stays stopped: a `workvm.request` is answered
+  `workvm_unavailable` with the volume's sentence, a tool call the tool error `unavailable` with "The stopped work VM
+  could not start yet: " and that sentence; no pool entry gives its slot back while the volume is away (13 §6.1). A VM
+  that does not start is deleted (`failed`) and the call obtains a new one - one whose instance Lima did not find only
+  when a fresh look finds the volume in place and its slot listed again lacks it, else it stays stopped
+  (`deletion_held step=resume`, answered as above); a
   call whose stopped VM still waits when the queue time ends answers `unavailable` ("The stopped work VM could not
   start yet: …") and the VM stays stopped. A stopped VM is deleted after `WORKVM_KEEP_STOPPED_SECONDS` (`idle`), with
   its session or task (above), when the disk quota needs its space for a waiting request (the oldest first, `idle`),
@@ -2284,7 +2308,7 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
 - **Continuation keeps the person** (HOT-28, ADR-070): a continuation the runner writes itself – the sentences above
   and the continuation after a credit (`billing.pause`, ADR-062 section 6) – is no new instruction, but it continues the turn of one. The pause
   records the acting user of the interrupted turn (`model_pause.actor_id`, `credit_pause.actor_id`: the session's
-  `turn_actor` then) and whether that turn was typed (`actor_typed`, runner migration `0077_continuation_actor_typed`);
+  `turn_actor` then) and whether that turn was typed (`actor_typed`, runner migration `0078_continuation_actor_typed`);
   the prompt is stored with both (`runner.platform_prompt`) before it is handed to the guest, and its
   `prompt_accepted` makes that person the acting user of the continued turn (once, only for that session) - the
   continuation of a typed turn a typed turn again, so its writer is never a co-author or passed on (ADR-636 point 5) -
@@ -2528,12 +2552,19 @@ given up, the login or the browser session ended), `idle` (120 s without a recor
 Root `{session, window, public_key}`, slot `window` (a reconnect of the same window replaces its former flow), 12 hours
 (`requests.service.EXPIRY_BY_KIND`; `terminal/requests.py`); follow-ups `{session, files}` while the connection lasts
 (below, files into the window). Sent by the person or the person's
-agent alike (E-49). The requester must be able to read the session's workgroup in the verified org log, and the session
-must be a main session (`depth = 0`), before the device wakes it or says anything about it (`terminal.readable`; else
-`failed no_terminal`, as for a session that is not there). The session must run on this device with its pane
-(`agent_starting`, `prompt_delivering`, `working`, `idle`) in a VM whose golden has the guest change `ADR-544`; a
-suspended main session is woken first without a prompt (`prompts.deliver.Deliverer.wake_session`) and its pane awaited
-(180 s); else `failed no_terminal`. The VM's host key (`agent-guest-attach.sh hostkey` over `limactl shell`; `failed
+agent alike (E-49). The requester must be able to read the session's workgroup in the verified org log before the
+device wakes the session or says anything about it (`terminal.readable`; else `failed no_terminal`, as for a session
+that is not there). Every session of a task can be attached, a subagent's as well as the main session (KONZEPT E-56,
+change of 2026-12-04). The session must run on this device with its pane (`agent_starting`, `prompt_delivering`,
+`working`, `idle`) in a VM whose golden has the guest change `ADR-544`; a suspended session is woken first without a
+prompt - a main session by the prompt delivery (`prompts.deliver.Deliverer.wake_session`), a subagent by the subagent
+controller with its limits and harness line (`subagents.turns.Turns.wake_child`), both through
+`prompts.resume.Resumer.wake` (a wake to be tried again before its request went to the guest puts the session back to
+`suspended` when that wake moved it out of `suspended`, never a session that was `resuming` already), its `resuming`
+transition with the reason `terminal_wake`, kept as the row's
+`resume_reason` - and its pane awaited (180 s): once its guest reports the
+resumed agent ready (`prompt_delivering`, no transition from `resuming`) the journal makes it `idle`
+(`sessions/journal.py`), also when the window closed meanwhile; else `failed no_terminal`. The VM's host key (`agent-guest-attach.sh hostkey` over `limactl shell`; `failed
 upstream_error` when it cannot be read) and a fresh tunnel key go out as `{step:"terminal", key, host_key}`; the device
 joins `GET /v1/device/terminal/{request}` and waits up to 120 s for the hub's `{"type":"paired","session","access"}`
 (`unpaired`; another session or no access: `refused`; a closed socket: `closed`). Only then it runs
@@ -2542,10 +2573,14 @@ directory `/run/sshd` made when missing), the forced command `tmux attach` to th
 (`agent_guest.attach`) - and joins its standard input and output with the tunnel (`vnc/tunnel.py`). It ends `closed`
 (the person detached or left, the pane ended, the tunnel went), `timeout`, `broken` or `unreachable`; the `sshd` ends
 with its input (killed after 5 s otherwise); final `{step:"done", reason}`. While a connection is joined the session is
-not suspended for idleness (`terminal.attached`), and its idle time counts from when the last terminal left, also for a
-connection that began and ended between two rounds of the idle suspension (`attached.touched`). Nothing of the stream is
-logged, only `runner.terminal attached|closed|failed` lines (and, for files into the window, the lines below). A turn of text typed into a main session's pane (an
-accepted prompt the runner never delivered) is reported `working` with the reason `typed_prompt`
+not suspended for idleness (`terminal.attached`) - a main session by the prompt delivery, a subagent by the subagent
+controller (`subagents.controller.Subagents.on_pane_at`; the end of its turn is still handled and pinged to its parent
+at once), and neither is ended by a VM move (`subagents.turns.Turns.rests`) -, and its idle time counts from when the
+last terminal left, also for a connection that began and ended between two rounds of the idle suspension
+(`attached.touched`, each of the two with its own view). Nothing of the stream is logged, only `runner.terminal
+attached|closed|failed` lines (and, for files into the window, the lines below). A turn of text typed into a session's
+pane (an accepted prompt the runner never delivered - for a subagent no instruction of its parent) is reported
+`working` with the reason `typed_prompt`
 (`sessions/journal.py`), which the hub does not count as a delivered prompt. Such a turn acts as the agent of the task
 like every turn (KONZEPT E-65, ADR-636); its acting user, for the audit only, is the one person attached to write
 (`terminal.attached.writer`: a connection paired with `write`, its verified requester; none when no or several writers
@@ -3052,7 +3087,17 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   is the result of that instruction and the parent gets the ping `subagent.finished` (per turn, ping ID stable per
   child and instruction, `ref` = the child; only for a parent that has not ended). A turn that ends with
   `StopFailure` fails the child `agent_exited`. An idle child is suspended after `AGENT_RUNNER_SESSION_IDLE_SECONDS`
-  like a main session (never while an instruction waits) and resumed with its conversation by the next instruction.
+  like a main session (never while an instruction waits, never while a person's terminal is on its pane, its idle time
+  counting from when the last one left) and resumed with its conversation by the next instruction or by a person's
+  window (section 11.3b; a child woken so is `idle` once its agent is ready and is suspended again the same way). A
+  turn a person types into its pane is no instruction's turn: the result of an instruction is the last message of its
+  own transcript turn (the newest of the child's messages with a `turn` at or above the instruction's `turn_floor`,
+  the turn its acceptance counted: one above the higher of the child's newest message turn and its last prompt's
+  turn, `prompt_turn`, and below its `turn_ceiling`, the turn counted for the next prompt the child accepted; without
+  one, the child's newest message when that prompt was accepted, `ceiling_message`, since the guest counts the turns
+  of one agent start only; runner migration `0075_subagent_result_message`), kept as
+  `result_message` once its end is handled, and the parent's ping for it does not wait for a typed turn that
+  followed at once.
 - **Instructions.** `subagent.instruct {session_id, prompt}` gives a child of the requesting session its next
   instruction (runner pre-check: a child of this session in the same task that has not ended, else `not_found`; a
   suspended child is resumed on its own VM when that VM has room for it, else the instruction fails retryable

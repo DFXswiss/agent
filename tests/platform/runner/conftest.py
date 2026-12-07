@@ -268,8 +268,6 @@ def no_fork(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 @pytest.fixture(autouse=True)
 def _no_terminal_left_attached() -> Iterator[None]:
     """`agent_runner.terminal.attached` is process state: every test starts and ends without an attached terminal."""
-    for state in (attached.COUNTS, attached.SEEN, attached.WRITERS, attached.LEFT):
-        state.clear()
+    attached.clear()
     yield
-    for state in (attached.COUNTS, attached.SEEN, attached.WRITERS, attached.LEFT):
-        state.clear()
+    attached.clear()

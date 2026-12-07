@@ -143,6 +143,11 @@ NEXT: dict[str, str] = {
         "/usr/bin/ssh; elsewhere install the OpenSSH client and run the command again. The task on agent.dfx.swiss is "
         "not affected."
     ),
+    "terminal_refused": (
+        "macOS did not let this program open a Terminal window (`osascript` failed), most often because the question "
+        "whether it may control Terminal was answered No: allow it in System Settings > Privacy & Security > "
+        "Automation, then try again; `open` names the command that opens the window by hand."
+    ),
     "kas_refused": (
         "The KAS API of the mail provider refused the stored KAS login or answered in a form this tool does not read "
         "(see `reason`), so nothing was changed. Check the login with `agent-platform credentials list` and store it "
@@ -182,6 +187,27 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The pairing may have completed at the hub while its answer was lost, so the hub may list this agent as "
         "connected although it kept nothing. Ask your user to disconnect it in the settings (Connected agents), "
         "then pair again."
+    ),
+    ("install_failed", "handler_osacompile"): (
+        'The handler of the button "tmux starten" could not be built on this Mac (`osacompile` failed); run '
+        "`agent-platform window install` again. Until then `agent-platform window open <task_id> --session "
+        "<session_id>` opens a session by hand."
+    ),
+    ("install_failed", "handler_codesign"): (
+        'The handler of the button "tmux starten" could not be signed on this Mac (`codesign` failed); run '
+        "`agent-platform window install` again. Until then `agent-platform window open <task_id> --session "
+        "<session_id>` opens a session by hand."
+    ),
+    ("install_failed", "handler_foreign_app"): (
+        'Another program already lies at the handler\'s place (`path`): it is not the "DFX Agent Link" of this tool, '
+        "so it is left alone. Move it away, then run `agent-platform window install` again."
+    ),
+    ("invalid_argument", "link_invalid"): (
+        'The handler takes only the links of the button "tmux starten", exactly '
+        "`dfx-agent://open?task=<task_id>&session=<session_id>`; nothing else is opened."
+    ),
+    ("invalid_argument", "session_not_in_task"): (
+        "The session is not one of this task's: `agent-platform task show --task <task_id>` lists its sessions."
     ),
     ("invalid_argument", "view_name_taken"): (
         "Another of your own views already has this name (any case): choose another name, or save into that view with "

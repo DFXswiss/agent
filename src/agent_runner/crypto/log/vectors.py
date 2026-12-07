@@ -595,6 +595,18 @@ def alongside_other_builder() -> LogBuilder:
 ALONGSIDE_OTHER_COUNT = 3
 
 
+def alongside_returning_builder() -> LogBuilder:
+    """The agents log up to bob's second invitation (`agents_builder`, ADR-082), then bob rejoins through `bot5` in
+    the form of ADR-432 (`alongside`, its certificate `v: 1`): `bot5` replaced `bot2` in the older form and keeps
+    that mark when it comes back, so `bot2` stays superseded."""
+    log = LogBuilder(ORG, agents_builder().entries[:16])
+    log.accept("bob", code_label="bob-again", agent=agent_member("bot5", "bob", 2, alongside=True, version=1))  # 16
+    return log
+
+
+ALONGSIDE_RETURNING_COUNT = 17
+
+
 def other_org_builder() -> LogBuilder:
     """A second org of alice in which she adds `bot6` (generation 2): it supersedes `bot` in every log."""
     log = LogBuilder(ORG_B)
@@ -1321,6 +1333,7 @@ def build_log() -> Json:
     alongside, alongside_other = alongside_builder(), alongside_other_builder()
     ctx.logs["alongside"] = alongside.entries
     ctx.logs["alongside_other"] = alongside_other.entries
+    ctx.logs["alongside_returning"] = alongside_returning_builder().entries
     alongside_valid, alongside_invalid = _alongside_log_part(ctx, alongside, alongside_other)
     invalid += alongside_invalid
     return {
@@ -1341,6 +1354,7 @@ def build_log() -> Json:
             "support": support_builder().entries,
             "alongside": alongside.entries,
             "alongside_other": alongside_other.entries,
+            "alongside_returning": ctx.logs["alongside_returning"],
         },
         "excluded": [
             {"platform": _platform_ref(), "log": _ref("main", 27), "excluded": []},
@@ -1483,6 +1497,8 @@ def _alongside_log_part(ctx: Context, alongside: LogBuilder, other: LogBuilder) 
     ]
     states = [verified.state]
     both = [verified.state, verified_other.state]
+    returning = verify.verify_log(ctx.logs["alongside_returning"], sig_pk("alice"))
+    assert pid("bot2") in wraps.revoked_agents([returning.state])  # superseded by bot5, also after its return
     section = {
         "log": _ref("alongside", ALONGSIDE_COUNT),
         "heads": [{"seq": s.seq, "hash": s.head} for s in verified.states],
@@ -1493,6 +1509,12 @@ def _alongside_log_part(ctx: Context, alongside: LogBuilder, other: LogBuilder) 
             "log": _ref("alongside_other", ALONGSIDE_OTHER_COUNT),
             "heads": [{"seq": s.seq, "hash": s.head} for s in verified_other.states],
             "revoked_agents": sorted(wraps.revoked_agents(both)),
+        },
+        # an agent of the older, replacing form that comes back `alongside` with its user keeps its mark
+        "returning": {
+            "log": _ref("alongside_returning", ALONGSIDE_RETURNING_COUNT),
+            "heads": [{"seq": s.seq, "hash": s.head} for s in returning.states],
+            "revoked_agents": sorted(wraps.revoked_agents([returning.state])),
         },
     }
     return section, invalid

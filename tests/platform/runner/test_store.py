@@ -126,7 +126,11 @@ TABLES = {
         # 0068_session_model_label: the access a session last ran on (the pool is no own subscription)
         "model_label",
         "model_key",
-        # 0075_session_turn_typed (ADR-636): the current turn holds text typed into the pane
+        # 0075_subagent_result_message (ADR-544, change of 2026-12-04): why the last resume began, the turn of a
+        # subagent's last accepted prompt
+        "resume_reason",
+        "prompt_turn",
+        # 0076_session_turn_typed (ADR-636): the current turn holds text typed into the pane
         "turn_typed",
     ],
     # 0003 (RUN-05) adds task_id, scope_seq, channel and attempts
@@ -184,7 +188,7 @@ TABLES = {
         "held_next",
         # 0046 (ADR-110 section 6): the admission of a `dfx.debug` query
         "dfx_admitted_at",
-        # 0076_operation_actor_typed (ADR-636): the operation came from a typed turn
+        # 0077_operation_actor_typed (ADR-636): the operation came from a typed turn
         "actor_typed",
     ],
     "guest_cursor": ["vm_id", "journal_seq"],
@@ -280,7 +284,7 @@ TABLES = {
     "operator_binding": ["session_id", "file_name", "bound_at"],
     "billing_meter": ["vm_id", "measured_through"],
     "operator_origin": ["session_id", "bound_at"],
-    # actor_id: 0040; actor_typed: 0077_continuation_actor_typed (ADR-636)
+    # actor_id: 0040; actor_typed: 0078_continuation_actor_typed (ADR-636)
     "credit_pause": ["session_id", "org_id", "interrupted", "paused_at", "resumed_at", "actor_id", "actor_typed"],
     # 0022 (KOR-50, ADR-081 sections 2-4): used-up and refused accesses, the model pauses of main sessions
     "access_limit": ["access_key", "kind", "until", "readable", "limited_at", "identity"],
@@ -296,10 +300,10 @@ TABLES = {
         "suspended",
         "resumed_at",
         "actor_id",  # 0040 (HOT-28)
-        "actor_typed",  # 0077_continuation_actor_typed (ADR-636)
+        "actor_typed",  # 0078_continuation_actor_typed (ADR-636)
     ],
     # 0040 (HOT-28): the continuation prompts the platform wrote, with the person of the turn they continue;
-    # 0077_continuation_actor_typed (ADR-636): whether that turn was typed
+    # 0078_continuation_actor_typed (ADR-636): whether that turn was typed
     "platform_prompt": ["prompt_id", "session_id", "actor_id", "cause", "created_at", "accepted_at", "actor_typed"],
     # 0041 (FIX-02): turns a retryable model error ended and that the platform continues
     "turn_retry": ["session_id", "stop_error", "failed_at", "attempts", "due_at", "continued_at"],
@@ -478,6 +482,11 @@ TABLES = {
         "delivered_at",
         "accepted_at",
         "ended_at",
+        # 0075_subagent_result_message (ADR-544, change of 2026-12-04): the result of an instruction by transcript turn
+        "turn_floor",
+        "turn_ceiling",
+        "ceiling_message",
+        "result_message",
     ],
     # 0032 (KOR-69, ADR-090): subscription records fetched by ID
     "subscription_cache": ["id", "owner_id", "is_primary", "version", "record"],

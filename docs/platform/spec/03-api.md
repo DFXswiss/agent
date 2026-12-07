@@ -450,6 +450,22 @@ stopped the session. Refusals in a row for the same prompts (sessions refused be
 (`capacity_exhausted`) and is not placed before `AGENT_HUB_REFUSAL_HOLD_SECONDS` (default 60, `session.not_before`)
 – the task never fails for want of capacity (ADR-075 §7). The attempt resumes from the last session that
 ran, on whichever device (§4.6.3; a refused session never ran an agent).
+**A device over its capacity** (ADR-626 and its addendum of 2026-12-07): the order above puts a device over its CPU
+bound (with its starts in flight) or short of memory after every usable device that is not, at every level - a running
+VM of the workgroup does not make it win; only the last resort, a device whose work starts wait and a device catching
+up rank after it - on every path that places a main session (a new task, a follow-up after a stop, an attempt after a
+refusal, re-scheduling, a failover). Its runner refuses a new main session with
+`capacity_exhausted` while the host is over its CPU bound or less than a tenth of its RAM above the reserve is really
+free, also into a running VM with room (`05-runner.md` §3.3), so the hub's lag of a heartbeat places the attempt
+elsewhere as above. When every candidate is over its capacity the hub still places the session (the least over first);
+the attempt right after a refusal that it sends back to the refusing device is the last resort and is admitted there
+(`vm.host_last_resort`), also for a chosen device: the runner reads the refusal from its store and ties it to the
+attempt by the session's `resume_from` (no session of the task ran in between), so each device refuses a task at most
+once in a row however long the attempts are held back, and an old refusal lets no later session through - except when
+the hub names no `resume_from` because the previous main session had not ended when the new one was created (a
+failover successor): then an older refusal of the task on that device admits it once (ADR-626 addendum of
+2026-12-07). A running session, a follow-up to a live session, a resume on its own VM and a subagent are not refused
+for it.
 Capacity warning: the device carries `capacity_low:true` in all device lists (UI badge) when its CPU or its memory is
 short by the runner's own rule (`contracts/changes/DEVICE-CPU.md`): the CPU load over the admission's bound
 (`cpu_load_pct > cpu_load_max_pct`) or less than 10 % of the RAM above the reserve free for a new VM once the work VMs
@@ -791,8 +807,8 @@ device for the person's terminal on the session's tmux pane; its tunnel joins th
 `GET /v1/sessions/{session}/terminal/{request}` and the device's `GET /v1/device/terminal/{request}` (§6.1) the same
 way, with the audit rows `terminal.connect {session_id, access}` and `terminal.close {reason, seconds, bytes}`. It
 carries one SSH connection from the person's `ssh` to an `sshd` the device starts in the session's VM for it; the hub
-decides the access, the device attaches read-only for `read`. Only a task's main session is attached (a subagent's
-session is refused like an unknown one). The hub checks the person's right again every minute while the tunnel is
+decides the access, the device attaches read-only for `read`. Every session of a task can be attached, a subagent's
+as well as the main session (KONZEPT E-56, change of 2026-12-04): the rights are its task's. The hub checks the person's right again every minute while the tunnel is
 open and closes it when the right or the access changed, or when the check itself fails. Such a request expires after
 12 hours (a window connects again by itself). A file the person drags or pastes into the window is uploaded as a
 prompt attachment of the task's workgroup (§4.6, `task:write`) and named in a follow-up `{session, files}` of the
