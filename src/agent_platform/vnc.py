@@ -94,6 +94,40 @@ async def bridge(
 ) -> str:
     """Listen on the loopback, open the viewer and join its connection with the tunnel; why it ended locally:
     `not_opened` (no viewer connected in time), `unpaired` (the device did not join), or the end of `splice`."""
+
+    def started(port: int) -> None:
+        _tell(port, password, opener(port, password))
+
+    reason, _granted = await join(
+        url,
+        headers,
+        Tunnel(key, request_id, CLIENT),
+        started,
+        lambda message: "paired" if message == PAIRED else None,
+        connect=connect,
+        accept_seconds=accept_seconds,
+        pair_seconds=pair_seconds,
+    )
+    return reason
+
+
+async def join(
+    url: str,
+    headers: Mapping[str, str],
+    tunnel: Tunnel,
+    started: Callable[[int], object],
+    accept: Callable[[object], str | None],
+    *,
+    mismatch: str = "unpaired",
+    connect: Connect = websocket_connect,
+    accept_seconds: float = ACCEPT_SECONDS,
+    pair_seconds: float = PAIR_SECONDS,
+) -> tuple[str, str | None]:
+    """The local end of a device tunnel (the VNC viewer here, the person's `ssh` in `agent_platform.terminal`): listen
+    on the loopback, name the port (`started`), take its first connection only and join it with the hub's tunnel once
+    `accept` takes the hub's pairing message. Why it ended locally and what `accept` named: `not_opened` (nothing
+    connected in time), `unpaired` (no pairing in time), `mismatch` (a pairing `accept` refuses) or the end of
+    `splice`."""
     accepted: asyncio.Queue[tuple[asyncio.StreamReader, asyncio.StreamWriter]] = asyncio.Queue()
     taken: list[bool] = []
 
@@ -101,27 +135,27 @@ async def bridge(
         if accepted.empty() and not taken:
             accepted.put_nowait((reader, writer))
             return
-        await close_writer(writer)  # one viewer per connection
+        await close_writer(writer)  # one local connection per tunnel
 
     server = await asyncio.start_server(arrive, HOST, 0)
-    port = int(server.sockets[0].getsockname()[1])
-    _tell(port, password, opener(port, password))
+    started(int(server.sockets[0].getsockname()[1]))
     try:
         reader, writer = await asyncio.wait_for(accepted.get(), accept_seconds)
     except TimeoutError:
-        return "not_opened"
+        return "not_opened", None
     finally:
         server.close()
     taken.append(True)
     try:
         async with connect(url, dict(headers)) as socket:
             try:
-                paired = await asyncio.wait_for(socket.recv(), pair_seconds)
+                message = await asyncio.wait_for(socket.recv(), pair_seconds)
             except TimeoutError:
-                return "unpaired"
-            if paired != PAIRED:
-                return "unpaired"
-            return await splice(reader, writer, socket, Tunnel(key, request_id, CLIENT))
+                return "unpaired", None
+            granted = accept(message)
+            if granted is None:
+                return mismatch, None
+            return await splice(reader, writer, socket, tunnel), granted
     finally:
         await close_writer(writer)
 

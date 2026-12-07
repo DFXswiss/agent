@@ -4,7 +4,8 @@
 //   `agent.account_change` without org) (`next_before` for more); live rows arrive as
 //   `notification` frames of the org channel (only those of the active org: the hub filters the stream per org);
 // - `readNotification` / `readAll`: `POST /v1/notifications/read` with `{ids:[…]}` or `{all:true}`, then the rows are
-//   read in the store and the bell's count drops (answers arriving after a sign-out change nothing);
+//   read in the store and the bell shows the answer's `unread`, the hub's count (answers arriving after a sign-out
+//   change nothing);
 // - `pullNames`: the profile events of each named org (shared with the task screens) and the title of each named task
 //   (`task.meta`), so the texts can name them; `device.profile` events when a device accepted an invitation. Only for
 //   orgs whose log is verified (the reader needs it) and workgroups the user reads (others are `not_found`); the
@@ -16,6 +17,7 @@ import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import {
   ACCOUNT_KIND,
+  hubCount,
   isNotificationRow,
   markAllRead,
   markRead,
@@ -53,18 +55,27 @@ export async function loadNotifications(context: TasksContext, more = false): Pr
   }
 }
 
+/** The hub's unread count of a read answer (`{unread}`), null when it sent none. */
+function answeredUnread(answer: unknown): number | null {
+  return isRecord(answer) ? hubCount(answer.unread) : null;
+}
+
 /** Marks one notification read at the hub, then in the store. */
 export async function readNotification(context: TasksContext, id: string): Promise<void> {
   const generation = context.store.generation;
-  await context.client.request('POST', '/v1/notifications/read', { body: { ids: [id] } });
-  if (context.store.generation === generation) markRead(context.store, [id], formatTime(context.now()));
+  const answer = await context.client.request('POST', '/v1/notifications/read', { body: { ids: [id] } });
+  if (context.store.generation === generation) {
+    markRead(context.store, [id], formatTime(context.now()), answeredUnread(answer));
+  }
 }
 
 /** Marks every notification read. */
 export async function readAll(context: TasksContext): Promise<void> {
   const generation = context.store.generation;
-  await context.client.request('POST', '/v1/notifications/read', { body: { all: true } });
-  if (context.store.generation === generation) markAllRead(context.store, formatTime(context.now()));
+  const answer = await context.client.request('POST', '/v1/notifications/read', { body: { all: true } });
+  if (context.store.generation === generation) {
+    markAllRead(context.store, formatTime(context.now()), answeredUnread(answer));
+  }
 }
 
 /** Pulls the names the texts of `rows` need (module comment); failures leave the fallbacks. */

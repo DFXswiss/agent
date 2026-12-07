@@ -5,10 +5,14 @@
 | `PUT /v1/device/contexts/{object}/chunks/{index}`, `POST /v1/device/contexts/{object}/commit` | `device:session` |
 | `GET /v1/device/contexts/{object}`, `GET /v1/device/contexts/{object}/chunks/{index}` | `device:wg` |
 | `POST /v1/device/pr-links` | `device:session` |
+| `GET /v1/device/pr-links/{wg}/{epoch}/{tag}` (spec 16 section 18.6) | `device:wg` |
 | `GET /v1/tasks/{task}/contexts` | `task:read` |
 | `GET /v1/tasks/{task}/logs/{object}`, `GET /v1/tasks/{task}/logs/{object}/chunks/{index}` (KOR-43) | `task:read` |
 | `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}`, `GET /v1/workgroups/{wg}/pr-links` | `wg:read` |
 | `POST /v1/workgroups/{wg}/pr-links`, `DELETE /v1/workgroups/{wg}/pr-links/{epoch}/{tag}` | `wg:write` |
+| `POST /v1/device/pr-involvement` (ADR-650, `agent_hub.contexts.involvement`) | `device:session` |
+| `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}` (ADR-650) | `wg:read` |
+| `POST /v1/workgroups/{wg}/pr-involvement` (ADR-650) | `wg:write` |
 
 The rules live in `agent_hub.contexts.store`; a chunk refused for a quota is audited (`session.context_refused`) in a
 transaction of its own after the refused one was rolled back. A malformed path ID, index, epoch or tag names nothing
@@ -33,7 +37,7 @@ from uuid import UUID
 from fastapi import Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from agent_hub.contexts import store
+from agent_hub.contexts import involvement, store
 from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.db.pool import transaction
@@ -96,6 +100,44 @@ class LinkRequest(BaseModel):
     tag: Tag
     sealed: Sealed
     task_id: Uuid7
+
+
+DeviceRole = Literal[
+    "created",
+    "adopted",
+    "pushed",
+    "rebased",
+    "resolved_conflicts",
+    "commented",
+    "reviewed",
+    "updated",
+    "merged",
+    "read",
+]
+
+
+class InvolvementRequest(BaseModel):
+    """Body of `POST /v1/device/pr-involvement` (ADR-650)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    session_id: Uuid7
+    operation_id: Uuid7
+    epoch: int = Field(ge=1, le=MAX_EPOCH)
+    tag: Tag
+    role: DeviceRole
+    sealed: Sealed
+
+
+class AskRequest(BaseModel):
+    """Body of `POST /v1/workgroups/{wg}/pr-involvement` (ADR-650)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    id: Uuid7
+    epoch: int = Field(ge=1, le=MAX_EPOCH)
+    tag: Tag
+    sealed: Sealed
+    task_id: Uuid7
+    role: Literal["asked"]
 
 
 def _number(text: str, pattern: re.Pattern[str]) -> int:
@@ -237,6 +279,19 @@ async def post_pr_link(context: Context, principal: ActiveDevice, body: PrLinkRe
     )
     effects.flush()
     return {"replayed": replayed}
+
+
+@router.get("/v1/device/pr-links/{wg}/{epoch}/{tag}", auth="device", right="device:wg", read_resource="device.pr_link")
+async def get_device_pr_link(
+    context: Context, principal: ActiveDevice, wg: str, epoch: str, tag: str
+) -> dict[str, Any]:
+    wg_id, number, found = _link_path(wg, epoch, tag)
+    return await _device_work(
+        context,
+        principal,
+        lambda connection, view, _device: store.device_pr_link(connection, view, wg_id, number, found),
+        read=True,
+    )
 
 
 def _task_contexts(context: HubContext, user: UUID, task: UUID) -> dict[str, Any]:
@@ -388,3 +443,75 @@ async def delete_pr_link(
     user = cast(UUID, principal.principal_id)
     await asyncio.to_thread(_unlink, context, user, _link_path(wg, epoch, tag), context.clock())
     return {"deleted": True}
+
+
+# --- who took part in a pull request (ADR-650, `agent_hub.contexts.involvement`) -----------------------------------
+
+
+@router.post("/v1/device/pr-involvement", auth="device", right="device:session")
+async def post_pr_involvement(context: Context, principal: ActiveDevice, body: InvolvementRequest) -> dict[str, Any]:
+    now = context.clock()
+    replayed = await _device_work(
+        context,
+        principal,
+        lambda connection, view, device: involvement.register(
+            connection,
+            view,
+            device,
+            session_id=body.session_id,
+            operation_id=body.operation_id,
+            epoch=body.epoch,
+            tag=body.tag,
+            role=body.role,
+            sealed=body.sealed,
+            now=now,
+        ),
+    )
+    return {"replayed": replayed}
+
+
+def _involvement(context: HubContext, user: UUID, wg: UUID, epoch: int, tag: str) -> dict[str, Any]:
+    with context.pool.connection() as connection:
+        rights.require(connection, user, rights.WG_READ, wg_id=wg)
+        return involvement.read(connection, wg, epoch, tag)
+
+
+@router.get(
+    "/v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}",
+    auth="browser",
+    right="wg:read",
+    read_resource="workgroup.pr_involvement",
+)
+async def get_pr_involvement(
+    context: Context, principal: CurrentPrincipal, wg: str, epoch: str, tag: str
+) -> dict[str, Any]:
+    user = cast(UUID, principal.principal_id)
+    return await asyncio.to_thread(_involvement, context, user, *_link_path(wg, epoch, tag))
+
+
+def _ask(context: HubContext, user: UUID, wg: UUID, body: AskRequest, now: datetime) -> tuple[bool, dict[str, Any]]:
+    with transaction(context.pool) as connection:
+        rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
+        return involvement.ask(
+            connection,
+            user,
+            wg,
+            row_id=body.id,
+            epoch=body.epoch,
+            tag=body.tag,
+            sealed=body.sealed,
+            task_id=body.task_id,
+            role=body.role,
+            now=now,
+        )
+
+
+@router.post("/v1/workgroups/{wg}/pr-involvement", auth="browser", right="wg:write")
+async def post_workgroup_pr_involvement(
+    context: Context, principal: CurrentPrincipal, response: Response, wg: str, body: AskRequest
+) -> dict[str, Any]:
+    user, wg_id = cast(UUID, principal.principal_id), path_id(wg)
+    created, row = await asyncio.to_thread(_ask, context, user, wg_id, body, context.clock())
+    if created:
+        response.status_code = 201
+    return {"created": created, "involvement": row}

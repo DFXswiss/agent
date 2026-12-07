@@ -58,6 +58,8 @@ class ContextEnv:
     upload_wake: asyncio.Event = field(default_factory=asyncio.Event)
     """Set when an object was sealed (the upload loop runs at once)."""
     locks: dict[str, asyncio.Lock] = field(default_factory=dict)
+    conversations: dict[str, str] = field(default_factory=dict)
+    """Per `working` session the hash of its conversation at its last export (`checkpoint._watch_turn`)."""
     _blobs: Blobs | None = None
 
     @property

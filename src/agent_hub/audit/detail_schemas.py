@@ -365,6 +365,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "wg_id": [
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
             ],
+            "app_id": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
+            "app_slug": [{"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,33}$"}],
         },
         "required": ["kind", "version"],
     },
@@ -411,6 +413,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "vnc.open",
                         "mac.restore",
                         "process.profile",
+                        "terminal.attach",
                     ],
                 }
             ],
@@ -432,6 +435,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "vnc.open",
                         "mac.restore",
                         "process.profile",
+                        "terminal.attach",
                     ],
                 }
             ],
@@ -453,6 +457,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "vnc.open",
                         "mac.restore",
                         "process.profile",
+                        "terminal.attach",
                     ],
                 }
             ],
@@ -474,6 +479,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "vnc.open",
                         "mac.restore",
                         "process.profile",
+                        "terminal.attach",
                     ],
                 }
             ],
@@ -495,6 +501,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "vnc.open",
                         "mac.restore",
                         "process.profile",
+                        "terminal.attach",
                     ],
                 }
             ],
@@ -560,6 +567,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "browser.action",
                         "browser.state",
                         "mac.state",
+                        "ci.check",
                     ],
                 }
             ],
@@ -1542,6 +1550,30 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["epoch", "outcome"],
     },
+    "pr.involved": {
+        "properties": {
+            "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "role": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "created",
+                        "adopted",
+                        "pushed",
+                        "rebased",
+                        "resolved_conflicts",
+                        "commented",
+                        "reviewed",
+                        "updated",
+                        "merged",
+                        "read",
+                        "asked",
+                    ],
+                }
+            ],
+        },
+        "required": ["epoch", "role"],
+    },
     "pr.unlinked": {
         "properties": {"epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}]},
         "required": ["epoch"],
@@ -1560,6 +1592,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.attachment.chunk": {"properties": {}, "required": []},
     "read.device.context.chunk": {"properties": {}, "required": []},
     "read.device.context": {"properties": {}, "required": []},
+    "read.device.pr_link": {"properties": {}, "required": []},
     "read.device.credential": {"properties": {}, "required": []},
     "read.device.github_identities": {"properties": {}, "required": []},
     "read.device.github_identity": {"properties": {}, "required": []},
@@ -1869,6 +1902,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.workgroup": {"properties": {}, "required": []},
     "read.workgroup.placement": {"properties": {}, "required": []},
     "read.workgroup.pr_link": {"properties": {}, "required": []},
+    "read.workgroup.pr_involvement": {"properties": {}, "required": []},
     "read.workgroup.pr_links": {"properties": {}, "required": []},
     "read.workgroup.tasks": {"properties": {}, "required": []},
     "read.wraps": {"properties": {}, "required": []},
@@ -2097,6 +2131,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ]
         },
         "required": ["since"],
+    },
+    "session.pr_resealed": {
+        "properties": {"epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}]},
+        "required": ["epoch"],
     },
     "session.pr_linked": {
         "properties": {"epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}]},
@@ -2339,6 +2377,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "browser.action",
                         "browser.state",
                         "mac.state",
+                        "ci.check",
                     ],
                 }
             ],
@@ -2461,6 +2500,28 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "vm_id": [{"type": "string", "pattern": "^vm-[0-9a-f]{8}$"}, {"type": "null"}],
         },
         "required": ["device_id", "vm_id"],
+    },
+    "terminal.close": {
+        "properties": {
+            "reason": [
+                {
+                    "type": "string",
+                    "enum": ["client_left", "device_left", "record_invalid", "record_too_large", "expired"],
+                }
+            ],
+            "seconds": [{"type": "integer", "minimum": 0}],
+            "bytes": [{"type": "integer", "minimum": 0}],
+        },
+        "required": ["reason", "seconds", "bytes"],
+    },
+    "terminal.connect": {
+        "properties": {
+            "session_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "access": [{"type": "string", "enum": ["read", "write"]}],
+        },
+        "required": ["session_id", "access"],
     },
     "vm.switch_requested": {
         "properties": {

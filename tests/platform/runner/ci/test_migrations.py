@@ -325,6 +325,8 @@ def test_the_app_reads_a_blob() -> None:
     double.installations[11] = Installation({REPO}, {"pull_requests": "read", "contents": "read"})
     content = b"-- requires: 0001_a\n"
     double.blobs[(REPO.lower(), gitobj.blob_sha(content))] = content
+    # a blob of a SHA-256 repository: 64 digits on the route, checked in SHA-256
+    double.blobs[(REPO.lower(), gitobj.blob_sha(content, gitobj.SHA256))] = content
 
     def handler(request: httpx.Request) -> httpx.Response:
         status, headers, body = double.handle(
@@ -340,7 +342,8 @@ def test_the_app_reads_a_blob() -> None:
     )
     repository = config().repositories[0]
 
-    async def main() -> bytes:
-        return await app.blob(repository, gitobj.blob_sha(content))
+    async def main(sha: str) -> bytes:
+        return await app.blob(repository, sha)
 
-    assert asyncio.run(main()) == b"-- requires: 0001_a\n"
+    assert asyncio.run(main(gitobj.blob_sha(content))) == b"-- requires: 0001_a\n"
+    assert asyncio.run(main(gitobj.blob_sha(content, gitobj.SHA256))) == b"-- requires: 0001_a\n"

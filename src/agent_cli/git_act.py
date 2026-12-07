@@ -12,7 +12,7 @@ Runner = Callable[[list[str]], Completed]
 
 PROTECTED = frozenset({"develop", "main", "master"})
 
-_SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
+_SHA_RE = re.compile(r"^[0-9a-fA-F]{7,64}$")
 _REPO_NAME = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 
 

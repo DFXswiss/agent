@@ -40,22 +40,42 @@ Routes (`ROUTES`, the REST subset the runner uses, 05-runner.md §11.4 and §12.
   are ``403 Resource not accessible by integration`` (the App of ADR-015 requests no "SSH signing keys" account
   permission), fine-grained tokens ``403 Resource not accessible by personal access token`` (the double models no
   account permissions of fine-grained tokens).
+- GitHub Apps of organizations (ADR-681, seeded under ``apps``, `agent_doubles.github.repos`): with the App's JWT
+  (`agent_doubles.github.appjwt`; a JWT that does not verify is ``401`` with GitHub's text, a JWT on any other route
+  ``403 Resource not accessible by integration``) ``GET /app``, ``GET /app/installations``, ``GET
+  /app/installations/{id}``, ``GET /repos/{owner}/{repo}/installation`` (``404`` when the App is not installed there)
+  and ``POST /app/installations/{id}/access_tokens`` (``{repositories?, permissions?}`` narrow the token; ``201
+  {token: "ghs_…", expires_at (one hour), permissions, repository_selection, repositories?}``; ``422`` for a
+  repository or permission the installation lacks). An installation token acts as the bot user ``<slug>[bot]``: it
+  reaches only its repositories (``404`` otherwise; a public repository's data it reads like anyone, as at GitHub),
+  writes only with its permissions (``403 Resource not accessible
+  by integration``), has no user routes (``GET /user`` and the others are ``403``), lists ``GET
+  /installation/repositories``, and expires (``401 Bad credentials``). Pull requests, comments and reviews it creates
+  are the bot's (``user.type`` ``Bot``). ``POST …/git/commits`` with it and without ``author``, ``committer`` and
+  ``signature`` makes the bot author and committer (``<bot id>+<slug>[bot]@users.noreply.github.com``) and is
+  verified ``valid`` (signed by GitHub; the double stores the commit object without GitHub's ``gpgsig`` and names its
+  signature only in ``verification``); with a custom author or committer it stays ``unsigned``. A ref update (or a
+  new ref) with it to a commit that changes ``.github/workflows/``, and a merge of a pull request whose changes reach
+  there, need ``workflows: write`` (``403`` otherwise).
+  ``GET /users/{login}`` answers the public profile of any seeded account (a bot with ``type: Bot``; an unknown login
+  ``404``), also without a credential, as GitHub does (`PUBLIC_ROUTES`: the only route that takes no credential; an
+  unknown or revoked credential stays ``401``).
 - ``POST /credentials/revoke`` (``{"credentials": [token, ...]}``, KOR-40): unauthenticated like GitHub's (a request
   with ``Authorization`` is ``403`` and a failure); known tokens are forgotten, answered ``202 {}``. The journal
   keeps only the length of each token (`CREDENTIAL_FIELDS`, HOT-11), like the ``Authorization`` header.
 
 API requests must carry ``Accept: application/vnd.github+json``, ``X-GitHub-Api-Version: 2022-11-28`` and
 ``Authorization: Bearer <token>`` (``token <token>`` is accepted too, as by GitHub). A missing or different header is
-answered as GitHub would and recorded as a failure (an unsupported version is ``400``, a missing credential ``401``);
-an unknown or revoked token is a plain ``401 Bad credentials`` (no failure: revoked tokens are a legitimate test
-case). With a GitHub App token a repository the token's user cannot reach through an installation is ``404``, a write
-without the installation permission ``403 Resource not accessible by integration``. A personal access token
-(``classic``, ``fine_grained``) reaches its repositories without an installation; installation routes answer it
-``403``, a classic token without the scope ``repo`` (``public_repo`` for a public repository) cannot write
-(``403 Resource not accessible by personal access token``), and ``GET /user`` names its scopes in ``X-OAuth-Scopes``.
-``personal_tokens`` of the seed
-(KOR-27) are classic tokens with the scope ``repo``. A repository of an organisation in the token's ``sso`` list is
-``403`` with ``X-GitHub-SSO`` (SAML enforcement; the authorisation URL is on the double's own web origin). An OAuth
+answered as GitHub would and recorded as a failure (an unsupported version is ``400``, a missing credential ``401`` -
+except on the public ``GET /users/{login}``); an unknown or revoked token is a plain ``401 Bad credentials`` (no
+failure: revoked tokens are a legitimate test case). With a GitHub App token a repository the token's user cannot
+reach through an installation is ``404``, a write without the installation permission ``403 Resource not accessible
+by integration``. A personal access token (``classic``, ``fine_grained``) reaches its repositories without an
+installation; installation routes answer it ``403``, a classic token without the scope ``repo`` (``public_repo`` for
+a public repository) cannot write (``403 Resource not accessible by personal access token``), and ``GET /user`` names
+its scopes in ``X-OAuth-Scopes``. ``personal_tokens`` of the seed (KOR-27) are classic tokens with the scope
+``repo``. A repository of an organisation in the token's ``sso`` list is ``403`` with
+``X-GitHub-SSO`` (SAML enforcement; the authorisation URL is on the double's own web origin). An OAuth
 token (``gho_``, the device flow of the OAuth App or a seeded one) reaches every repository of its user; an
 organisation's OAuth App restriction and classic-token policy answer ``403`` with GitHub's messages (KOR-65).
 Unknown routes answer ``404``, are journaled and are
@@ -103,7 +123,7 @@ from urllib.parse import parse_qsl, unquote, urlencode, urlsplit
 from agent_doubles.common.journal import Entry, Journal, decode_body, redact_fields, redact_headers
 from agent_doubles.common.server import BodyError, DoubleHandler, DoubleServer
 from agent_doubles.common.state import state_document
-from agent_doubles.github import gitpack, render
+from agent_doubles.github import appjwt, gitpack, render
 from agent_doubles.github.deviceflow import DeviceFlow, DeviceFlowError
 from agent_doubles.github.faults import CONTINUING, Fault, FaultError, Plan, parse_expectation, parse_fault
 from agent_doubles.github.objects import (
@@ -119,8 +139,10 @@ from agent_doubles.github.objects import (
 from agent_doubles.github.repos import (
     SHA_RE,
     STATE_REASONS,
+    App,
     CheckRun,
     CommitStatus,
+    Installation,
     Issue,
     Pull,
     Repo,
@@ -128,7 +150,9 @@ from agent_doubles.github.repos import (
     SeedError,
     Token,
     User,
+    Verification,
     World,
+    diff_trees,
     noreply_email,
     parse_iso,
     tarball,
@@ -192,6 +216,7 @@ _PARAM_PATTERNS = {
     "path": r".+",
     "basehead": r".+",
     "key_id": r"[0-9]+",
+    "login": r"[^/]+",
 }
 
 
@@ -227,6 +252,13 @@ ROUTES = (
     Route("POST", "/user/ssh_signing_keys", "api", "create_signing_key"),
     Route("GET", "/user/ssh_signing_keys/{key_id}", "api", "get_signing_key"),
     Route("DELETE", "/user/ssh_signing_keys/{key_id}", "api", "delete_signing_key"),
+    Route("GET", "/users/{login}", "api", "get_user"),
+    Route("GET", "/app", "api", "app"),
+    Route("GET", "/app/installations", "api", "app_installations"),
+    Route("GET", "/app/installations/{installation_id}", "api", "app_installation"),
+    Route("POST", "/app/installations/{installation_id}/access_tokens", "api", "app_access_token"),
+    Route("GET", "/installation/repositories", "api", "token_repositories"),
+    Route("GET", "/repos/{owner}/{repo}/installation", "api", "repo_installation"),
     Route("GET", "/repos/{owner}/{repo}", "api", "repository"),
     Route("GET", "/repos/{owner}/{repo}/forks", "api", "list_forks"),
     Route("POST", "/repos/{owner}/{repo}/forks", "api", "create_fork"),
@@ -287,8 +319,65 @@ WRITE_PERMISSIONS = {
     "create_issue": "issues",
     "update_issue": "issues",
 }
+PULL_WRITES = frozenset({"update_issue", "create_comment"})
+"""Issue routes GitHub decides by `pull_requests: write` instead of `issues: write` for an App's installation token
+when the number is a pull request (`_installation_write`)."""
+INSTALLATION_WRITES = {**WRITE_PERMISSIONS, "merge_pull": "contents"}
+"""Which permission a write route needs at ``write`` for an App's installation token (ADR-681): the routes of
+`WRITE_PERMISSIONS`, and a merge of a pull request, which GitHub refuses without ``contents: write``."""
+READ_PERMISSIONS: dict[str, tuple[str, ...]] = {
+    "repository": ("metadata",),
+    "list_forks": ("metadata",),
+    "commit": ("contents",),
+    "tarball": ("contents",),
+    "contents": ("contents",),
+    "get_ref": ("contents",),
+    "get_blob": ("contents",),
+    "get_tree": ("contents",),
+    "get_commit": ("contents",),
+    "compare": ("contents",),
+    "list_pulls": ("pull_requests",),
+    "get_pull": ("pull_requests", "contents"),
+    "pull_files": ("pull_requests",),
+    "pull_commits": ("pull_requests",),
+    "list_reviews": ("pull_requests",),
+    "list_issues": ("issues",),
+    "get_issue": ("issues",),
+    "list_comments": ("issues", "pull_requests"),
+    "list_check_runs": ("checks",),
+    "combined_status": ("statuses",),
+}
+"""Which installation permission a read route needs at ``read`` or more, as GitHub's "Permissions required for GitHub
+Apps" lists them (ADR-681): one of them where GitHub takes either (`GET /pulls/{n}`: pull requests or contents; the
+comments of an issue: issues or pull requests); ``metadata`` every installation token holds."""
 SIGNING_SCOPES = ("read:ssh_signing_key", "write:ssh_signing_key", "admin:ssh_signing_key")
 """The classic scopes of SSH signing keys, each including the ones before it."""
+JWT_ROUTES = frozenset({"app", "app_installations", "app_installation", "app_access_token", "repo_installation"})
+"""The routes an App answers with its JWT (ADR-681); every other route refuses a JWT."""
+USER_ROUTES = frozenset(
+    {
+        "user",
+        "installations",
+        "installation_repositories",
+        "user_repos",
+        "list_signing_keys",
+        "create_signing_key",
+        "get_signing_key",
+        "delete_signing_key",
+    }
+)
+"""The routes of the authenticated user: an installation token has none (``403``)."""
+PUBLIC_ROUTES = frozenset({"get_user"})
+"""Routes GitHub answers without a credential (a public profile; `agent-platform github connect --app-id` reads the
+App's bot user so, ADR-681 section 6); with a credential they are checked like every route."""
+NOT_BY_INTEGRATION = "Resource not accessible by integration"
+WORKFLOW_REFUSED = "refusing to allow a GitHub App to create or update workflow `{path}` without `workflows` permission"
+INSTALLATION_TOKEN_NEEDED = "You must authenticate with an installation access token in order to access this endpoint."
+GITHUB_SIGNATURE = (
+    "-----BEGIN PGP SIGNATURE-----\n\nwsBcBAABCAAQBQJdouble GitHub web-flow signature of the double\n"
+    "-----END PGP SIGNATURE-----\n"
+)
+"""The ``verification.signature`` of a commit GitHub signs for an App (the double keeps no real key of GitHub)."""
 
 
 GRAPHQL_MUTATIONS = ("convertPullRequestToDraft", "markPullRequestReadyForReview")
@@ -361,6 +450,10 @@ class Call:
     token: Token | None = None
     repo: Repo | None = None
     fault: Fault | None = None
+    app: App | None = None
+    """The App of a request made with its JWT (ADR-681)."""
+    anonymous: bool = False
+    """A request of a public route without any credential (`PUBLIC_ROUTES`)."""
 
     @property
     def the_user(self) -> User:
@@ -854,20 +947,43 @@ class _Handler(DoubleHandler):
         if call.headers.get("accept") != ACCEPT:
             double.fail(f"{route.key}: Accept is not {ACCEPT}")
         scheme, _, token = call.headers.get("authorization", "").partition(" ")
+        if (scheme.lower() not in {"bearer", "token"} or not token) and route.name in PUBLIC_ROUTES:
+            call.anonymous = True  # GitHub answers public data without a credential
+            return
         if scheme.lower() not in {"bearer", "token"} or not token:
             double.fail(f"{route.key}: request without credentials")
             raise Reply(401, render.error_body(401, "Requires authentication"))
-        with double.world.lock:
-            call.user = double.world.user_for_token(token.strip())
-            call.token = double.world.tokens.get(token.strip()) if call.user is not None else None
+        token = token.strip()
+        world = double.world
+        with world.lock:
+            if appjwt.looks_like(token):  # an App's JWT (ADR-681)
+                found = appjwt.verify(token, world.app_for_issuer, double.clock())
+                if isinstance(found, str):
+                    raise Reply(401, render.error_body(401, found))
+                call.app = found
+                return
+            call.user = world.user_for_token(token)
+            call.token = world.tokens.get(token) if call.user is not None else None
+            expires = call.token.expires if call.token is not None else None
+            if expires is not None and expires <= double.clock():  # an installation token lives one hour
+                call.user, call.token = None, None
 
     def _api(self, call: Call) -> None:
         route = call.route
         world = self.double.world
         with world.lock:
-            if call.user is None:
+            if call.app is not None:
+                if route.name not in JWT_ROUTES:
+                    raise Reply(403, render.error_body(403, NOT_BY_INTEGRATION))
+            elif call.anonymous:
+                pass  # a public route without a credential (`PUBLIC_ROUTES`)
+            elif call.user is None:
                 raise Reply(401, render.error_body(401, "Bad credentials"))
-            if "owner" in call.params:
+            elif route.name in JWT_ROUTES:
+                raise Reply(401, render.error_body(401, appjwt.UNDECODABLE))
+            elif call.the_token.kind == "installation" and route.name in USER_ROUTES:
+                raise Reply(403, render.error_body(403, NOT_BY_INTEGRATION))
+            elif "owner" in call.params:
                 self._check_repo_access(call)
             status, payload, headers = getattr(self, f"_r_{route.name}")(call)
         self._answer(call, status, payload, headers)
@@ -884,6 +1000,19 @@ class _Handler(DoubleHandler):
         if repo is None:
             self._check_moved(call)
         needed = WRITE_PERMISSIONS.get(call.route.name)
+        if token.kind == "installation":  # an App's installation token (ADR-681): its repositories, its permissions
+            needed = INSTALLATION_WRITES.get(call.route.name)
+            if repo is None or not (token.reaches(repo) or (needed is None and not repo.private)):
+                raise not_found()
+            if not token.reaches(repo):  # a public repository's data: every installation token reads it
+                return
+            needed = self._installation_write(call, repo, needed)
+            if needed is not None and not token.grants(needed):
+                raise Reply(403, render.error_body(403, NOT_BY_INTEGRATION))
+            readable = READ_PERMISSIONS.get(call.route.name, ())
+            if needed is None and readable and not any(token.reads(name) for name in readable):
+                raise Reply(403, render.error_body(403, NOT_BY_INTEGRATION))
+            return
         self._check_policies(token, owner, repo, needed is not None)
         read_only = repo is not None and needed == "contents" and repo.key in call.the_user.readonly
         if token.kind != "app":
@@ -897,6 +1026,15 @@ class _Handler(DoubleHandler):
             raise not_found()
         if read_only or (needed is not None and inst.permissions.get(needed) != "write"):
             raise Reply(403, render.error_body(403, "Resource not accessible by integration"))
+
+    @staticmethod
+    def _installation_write(call: Call, repo: Repo, needed: str | None) -> str | None:
+        """The write permission an installation token needs for the route: on an issue number that is a pull request,
+        GitHub decides `PATCH /issues/{n}` and `POST /issues/{n}/comments` by `pull_requests: write` and refuses
+        `issues: write` alone (`403`); on an issue, by `issues: write`."""
+        number = call.params.get("number")
+        on_pull = isinstance(number, str) and number.isdigit() and int(number) in repo.pulls
+        return "pull_requests" if call.route.name in PULL_WRITES and on_pull else needed
 
     def _check_moved(self, call: Call) -> None:
         """The redirect of a former name of a repository the token reaches (HOT-56, `repos` module docstring)."""
@@ -1034,6 +1172,84 @@ class _Handler(DoubleHandler):
         repos = self.double.world.token_repos(call.the_user, call.the_token)
         page, headers = self._paginate(call, repos)
         return 200, [render.repository(self.double.urls, r, push=self._can_push(call, r)) for r in page], headers
+
+    def _r_get_user(self, call: Call) -> Result:
+        """``GET /users/{login}``: the public profile of a seeded account (an App's bot user ``<slug>[bot]`` has the
+        type ``Bot``), also without a credential (`PUBLIC_ROUTES`); an unknown login is ``404``."""
+        user = self.double.world.users.get(call.params["login"].lower())
+        if user is None:
+            raise not_found()
+        return 200, render.public_user(self.double.urls, user, self.double.world.base_time), []
+
+    # --- GitHub Apps of organizations (ADR-681) ----------------------------------------------------
+
+    def _r_app(self, call: Call) -> Result:
+        """``GET /app`` with the App's JWT."""
+        assert call.app is not None
+        return 200, render.github_app(self.double.urls, call.app), []
+
+    def _r_app_installations(self, call: Call) -> Result:
+        """``GET /app/installations`` with the App's JWT (a plain array, paginated)."""
+        assert call.app is not None
+        world = self.double.world
+        page, headers = self._paginate(call, world.app_installations(call.app))
+        return 200, [render.installation(self.double.urls, world, inst) for inst in page], headers
+
+    def _app_installation(self, call: Call) -> Installation:
+        assert call.app is not None
+        found = self.double.world.installations.get(int(call.params["installation_id"]))
+        if found is None or found.app_id != call.app.id:
+            raise not_found()
+        return found
+
+    def _r_app_installation(self, call: Call) -> Result:
+        """``GET /app/installations/{id}`` with the App's JWT; another App's installation is ``404``."""
+        return 200, render.installation(self.double.urls, self.double.world, self._app_installation(call)), []
+
+    def _r_app_access_token(self, call: Call) -> Result:
+        """``POST /app/installations/{id}/access_tokens`` with the App's JWT and an optional body ``{repositories,
+        permissions}`` (`World.mint`): ``201`` with the token, ``422`` for a repository or permission the installation
+        does not have."""
+        assert call.app is not None
+        inst = self._app_installation(call)
+        body = call.json_body() if call.raw else {}
+        names, permissions = body.get("repositories"), body.get("permissions")
+        if names is not None and (not isinstance(names, list) or not all(isinstance(n, str) for n in names)):
+            raise not_a("repositories", names, "of type array")
+        if permissions is not None and (
+            not isinstance(permissions, dict) or not all(isinstance(v, str) for v in permissions.values())
+        ):
+            raise not_a("permissions", permissions, "of type object")
+        try:
+            token, repos = self.double.world.mint(call.app, inst, names, permissions, int(self.double.clock()))
+        except SeedError as refused:
+            raise unprocessable(str(refused)) from None
+        call.entry.extra["minted"] = {"repositories": names, "permissions": token.permissions}
+        return 201, render.access_token(self.double.urls, token, repos), []
+
+    def _r_repo_installation(self, call: Call) -> Result:
+        """``GET /repos/{owner}/{repo}/installation`` with the App's JWT: the App's installation that covers the
+        repository, ``404`` when there is none (or the repository does not exist)."""
+        assert call.app is not None
+        world = self.double.world
+        repo = world.repo(call.params["owner"], call.params["repo"])
+        inst = world.app_installation_for(call.app, repo) if repo is not None else None
+        if inst is None:
+            raise not_found()
+        return 200, render.installation(self.double.urls, world, inst), []
+
+    def _r_token_repositories(self, call: Call) -> Result:
+        """``GET /installation/repositories`` with an installation token: the repositories the token reaches."""
+        token = call.the_token
+        if token.kind != "installation":
+            raise Reply(403, render.error_body(403, INSTALLATION_TOKEN_NEEDED))
+        world = self.double.world
+        repos = sorted((repo for repo in world.repos.values() if token.reaches(repo)), key=lambda repo: repo.key)
+        page, headers = self._paginate(call, repos)
+        push = token.grants("contents")
+        listed = [render.repository(self.double.urls, repo, form="installation", push=push) for repo in page]
+        inst = world.installations[int(token.installation or 0)]
+        return 200, {"total_count": len(repos), "repository_selection": inst.selection, "repositories": listed}, headers
 
     # --- SSH signing keys ---------------------------------------------------------------------------
 
@@ -1200,7 +1416,8 @@ class _Handler(DoubleHandler):
         """Git's smart HTTP fetch, protocol version 2 (HOT-58, `gitpack`): HTTP Basic with the token as password;
         a private repository needs a token that reaches it (``401`` without a usable credential, ``404`` when the
         token does not reach it). Every commit reachable from a ref or a pull request head of the repository is
-        served; another ``want`` is an ``ERR not our ref`` line."""
+        served; another ``want`` is an ``ERR not our ref`` line, and a request whose ``object-format`` (``sha1`` when
+        it names none) is not the repository's is an ``ERR mismatched object format`` line, as git answers."""
         double = self.double
         if call.headers.get("git-protocol") != "version=2":
             double.fail("git-upload-pack without Git-Protocol: version=2")
@@ -1221,7 +1438,9 @@ class _Handler(DoubleHandler):
                 if head is not None and head not in served:
                     served |= repo.ancestors(head)
             missing = [want for want in wants if want not in served]
-            if missing:
+            if gitpack.requested_format(call.raw) != repo.objects.object_format:
+                data = gitpack.error("upload-pack: mismatched object format")
+            elif missing:
                 data = gitpack.error(f"upload-pack: not our ref {missing[0]}")
             else:
                 data = gitpack.answer(gitpack.pack(repo.objects, wants))
@@ -1243,7 +1462,7 @@ class _Handler(DoubleHandler):
             challenge = (("www-authenticate", 'Basic realm="GitHub"'),)
             raise Reply(401, render.error_body(401, "Authentication failed"), challenge)
         reached = found.reaches(repo) if found.kind != "app" else world.installation_for(user, repo) is not None
-        if not reached:
+        if not reached or (found.kind == "installation" and not found.reads("contents")):
             raise Reply(404, render.error_body(404, "Repository not found."))
 
     # --- refs -----------------------------------------------------------------------------------------
@@ -1269,6 +1488,7 @@ class _Handler(DoubleHandler):
         sha = self._commit_sha(call, body.get("sha"))
         if name in repo.refs:
             raise unprocessable("Reference already exists")
+        self._workflow_gate(call, repo.branch(repo.default_branch), sha)
         repo.refs[name] = sha
         payload = render.ref(self.double.urls, repo, name, sha)
         return 201, payload, [("location", payload["url"])]
@@ -1286,8 +1506,27 @@ class _Handler(DoubleHandler):
         sha = self._commit_sha(call, body.get("sha"))
         if not forced and repo.refs[name] not in repo.ancestors(sha):
             raise unprocessable("Update is not a fast forward")
+        self._workflow_gate(call, repo.refs[name], sha)
         repo.refs[name] = sha
         return 200, render.ref(self.double.urls, repo, name, sha), []
+
+    def _workflow_gate(self, call: Call, old: str | None, new: str) -> None:
+        """An installation token without ``workflows: write`` may not move a ref to a commit that changes a file below
+        ``.github/workflows/`` against `old` (the default branch's tip for a new ref), nor merge a pull request whose
+        changes since its merge base do (`old` the base tip, `new` the head): ``403`` as GitHub refuses an App's
+        workflow change (ADR-681)."""
+        token = call.the_token
+        if token.kind != "installation" or token.grants("workflows"):
+            return
+        repo = call.the_repo
+        base = repo.merge_base(old, new) if old is not None else None
+        objects = repo.objects
+        old_tree = objects.commit(base).tree if base is not None else objects.put_tree([])
+        changes = diff_trees(objects, old_tree, objects.commit(new).tree)
+        names = [name for change in changes for name in (change.path, change.previous) if name is not None]
+        path = next((name for name in names if name.startswith(".github/workflows/")), None)
+        if path is not None:
+            raise Reply(403, render.error_body(403, WORKFLOW_REFUSED.format(path=path)))
 
     # --- git data -------------------------------------------------------------------------------------
 
@@ -1400,7 +1639,13 @@ class _Handler(DoubleHandler):
         committer = _signature(body.get("committer"), author, "committer")
         commit = Commit(tree, tuple(parents), author, committer, message, signature)
         sha = objects.put_commit(commit)
-        if signature is not None and sha not in repo.verifications:
+        plain = all(body.get(name) is None for name in ("author", "committer", "signature"))
+        if call.the_token.kind == "installation" and plain and sha not in repo.verifications:
+            # GitHub signs a commit an App creates without custom author, committer and signature (ADR-681): the bot
+            # is author and committer, the verification is GitHub's
+            signed = commit.unsigned_payload().decode()
+            repo.verifications[sha] = Verification(True, "valid", GITHUB_SIGNATURE, signed, world.stamp())
+        elif signature is not None and sha not in repo.verifications:
             repo.verifications[sha] = world.verify(commit)
         payload = render.git_commit(self.double.urls, repo, sha)
         return 201, payload, [("location", payload["url"])]
@@ -1548,9 +1793,12 @@ class _Handler(DoubleHandler):
         """``POST /graphql`` (HOT-30): the two mutations of a pull request's draft state,
         ``convertPullRequestToDraft`` and ``markPullRequestReadyForReview`` with ``variables.id``, answered like GitHub:
         ``200`` with ``data`` or ``errors`` (``NOT_FOUND`` for a node the token cannot see, ``FORBIDDEN`` without the
-        right to write pull requests, ``UNPROCESSABLE`` for a closed pull request). Any other query is a failure."""
+        right to write pull requests, ``UNPROCESSABLE`` for a closed pull request), and the A38 guard's query of a pull
+        request's ``reviewThreads`` (`_review_threads`). Any other query is a failure."""
         body = call.json_body()
         query, variables = body.get("query"), body.get("variables")
+        if isinstance(query, str) and "reviewThreads" in query and isinstance(variables, dict):
+            return self._review_threads(call, variables)
         mutation = next((name for name in GRAPHQL_MUTATIONS if isinstance(query, str) and name in query), None)
         if mutation is None or not isinstance(variables, dict):
             self.double.fail(f"{call.route.key}: unsupported GraphQL request")
@@ -1571,6 +1819,21 @@ class _Handler(DoubleHandler):
             return 200, graphql_error(mutation, "UNPROCESSABLE", "Pull request is closed"), []
         pull.draft, pull.updated = mutation == "convertPullRequestToDraft", self.double.world.stamp()
         return 200, {"data": {mutation: {"pullRequest": {"isDraft": pull.draft}}}}, []
+
+    def _review_threads(self, call: Call, variables: dict[str, Any]) -> Result:
+        """The review threads of a pull request (the A38 guard's query): the double keeps none, so one empty page. A
+        token that does not reach the repository is ``NOT_FOUND``; an App's installation token needs ``pull_requests:
+        read`` (GitHub's "Permissions required for GitHub Apps"), else ``FORBIDDEN``."""
+        owner, name, number = variables.get("owner"), variables.get("name"), variables.get("number")
+        named = isinstance(owner, str) and isinstance(name, str)
+        repo = self.double.world.repo(str(owner), str(name)) if named else None
+        token = call.the_token
+        if repo is None or not isinstance(number, int) or number not in repo.pulls or not token.reaches(repo):
+            return 200, graphql_error(None, "NOT_FOUND", "Could not resolve to a PullRequest."), []
+        if token.kind == "installation" and not token.reads("pull_requests"):
+            return 200, graphql_error(None, "FORBIDDEN", "Resource not accessible by integration"), []
+        threads = {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": []}
+        return 200, {"data": {"repository": {"pullRequest": {"reviewThreads": threads}}}}, []
 
     def _r_pull_files(self, call: Call) -> Result:
         repo = call.the_repo
@@ -1622,6 +1885,7 @@ class _Handler(DoubleHandler):
         expected = body.get("sha")
         if expected is not None and expected != head:
             raise Reply(409, render.error_body(409, "Head branch was modified. Review and try the merge again."))
+        self._workflow_gate(call, base, head)  # an App's merge of workflow changes needs `workflows` (ADR-681)
         world = self.double.world
         when = world.stamp()
         signature = Signature(call.the_user.name or call.the_user.login, noreply_email(call.the_user), when)

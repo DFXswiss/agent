@@ -65,10 +65,13 @@ the token user's fork (or answers the existing one, whatever its name; a taken n
 ``POST …/merge-upstream {branch}`` fast-forwards the fork's branch to the parent's (``merge_type`` ``none`` when it is
 not behind; ``409`` when the two diverged, ``422`` when either side lacks the branch or the repository is no fork). A
 pull request whose ``head`` is ``<owner>:<branch>`` of another account comes from that account's fork.
-``former_names`` (HOT-56) are full names the repository had before a rename or transfer (`World.rename` renames one
-later): a request to a former name that no repository uses now answers ``301 Moved Permanently`` (``307`` for other
-methods than ``GET``) with ``Location`` ``<api>/repositories/<id>``, as GitHub answers the old name of a renamed
-repository, when the token reaches the repository; otherwise ``404``.
+``object_format`` (``sha1``, the default, or ``sha256``) is the repository's object format: a ``sha256`` repository
+hashes every object with SHA-256 and answers 64-digit object ids everywhere, as GitHub does for a repository created
+with that format (a fork shares its parent's objects and so its format). ``former_names`` (HOT-56) are full names
+the repository had before a rename or transfer (`World.rename` renames one later): a request to a former name that
+no repository uses now answers ``301 Moved Permanently`` (``307`` for other methods than ``GET``) with ``Location``
+``<api>/repositories/<id>``, as GitHub answers the old name of a renamed repository, when the token reaches the
+repository; otherwise ``404``.
 ``ssh_signing_keys`` registers SSH signing keys of the user (a key line or ``{"key", "title"}``), as
 ``POST /user/ssh_signing_keys`` would (`agent_doubles.github.sshsig`: Ed25519 only; a key belongs to one account).
 Which token may manage keys follows its ``kind`` and ``scopes`` (`agent_doubles.github.server`).
@@ -93,6 +96,17 @@ until head or base move again. ``mergeable`` is false when merging the base tip 
 (`Repo.merges_cleanly`): a path changed differently on both sides since their merge base, or a file of one side where
 the other side changed something below the same path as a directory. A pull request is never merged by the double.
 
+**GitHub Apps of organizations** (ADR-681): ``"apps": [{"id": 77, "slug": "octo-agent", "name": "Octo agent",
+"client_id": "Iv23.x", "owner": "octo-org", "owner_type": "Organization", "bot_id": 4242, "public_key": "<PEM>",
+"permissions": {"contents": "write", ...}}]`` (only ``slug``, ``owner`` and ``public_key`` are required; the public key
+is the RSA public key of the App's private key in PEM, ``PUBLIC KEY`` or ``RSA PUBLIC KEY``; tests generate a key pair
+for this, never a real one). Each App gets its bot user ``<slug>[bot]`` (type ``Bot``, id ``bot_id``). An installation
+with ``"app_id": 77`` belongs to that App: it is reached only with the App's tokens, never with a user token. The App
+authenticates with a JWT (`agent_doubles.github.appjwt`: RS256 signed with its key, ``iss`` its client ID or App ID,
+at most 10 minutes) and mints installation tokens (`World.mint`, kind ``installation``, ``ghs_…``, one hour): a token
+narrowed to ``repositories`` reaches only those, and holds only the requested ``permissions`` (each at most the
+installation's level; anything else is ``422`` with GitHub's message). The token acts as the bot user.
+
 `World.add_commit` (``POST /_double/commits``) advances an existing branch by one commit in the seed's commit format
 (``{"repo": "octo-org/hello", "branch": "main", "commit": {"message": "...", "files": {"README.md": "new\\n"}}}``),
 so a test can move a base with a conflicting change; it answers the new commit id.
@@ -112,12 +126,14 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from agent_doubles.github import sshsig
+from agent_doubles.github import appjwt, sshsig
 from agent_doubles.github.objects import (
     BLOB_MODES,
     EXEC_MODE,
     FILE_MODE,
     LINK_MODE,
+    OBJECT_FORMATS,
+    SHA1,
     Commit,
     ObjectError,
     ObjectStore,
@@ -135,9 +151,22 @@ STATE_REASONS = frozenset({"completed", "not_planned", "reopened", "duplicate"})
 TOKEN_KINDS = frozenset({"app", "oauth", "classic", "fine_grained"})
 LABEL_COLOR = "ededed"
 LOGIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
+APP_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,33}$")
+APP_KEYS = {"id", "slug", "name", "client_id", "owner", "owner_type", "bot_id", "public_key", "permissions"}
+INSTALLATION_KEYS = {
+    "id",
+    "account",
+    "account_type",
+    "repository_selection",
+    "repositories",
+    "users",
+    "permissions",
+    "app_id",
+}
 REPO_NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
-SHA_RE = re.compile(r"^[0-9a-f]{40}$")
-SHORT_SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")
+SHA_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
+"""A full object id of a SHA-1 (40 hex digits) or a SHA-256 repository (64)."""
+SHORT_SHA_RE = re.compile(r"^[0-9a-f]{7,64}$")
 
 
 class SeedError(ValueError):
@@ -252,16 +281,33 @@ class Token:
     (lower case)."""
     client: str | None = None
     """The OAuth App of an ``oauth`` token (its client ID)."""
+    installation: int | None = None
+    """The installation of an ``installation`` token (ADR-681), which a seeded App minted."""
+    permissions: dict[str, str] | None = None
+    """The permissions of an ``installation`` token."""
+    expires: int | None = None
+    """When an ``installation`` token expires (seconds since the epoch, the double's clock)."""
 
     def reaches(self, repo: Repo) -> bool:
-        """Whether this personal access token names `repo`."""
+        """Whether this personal access token (or installation token) names `repo`."""
         if self.collaborator is not None:
             return repo.owner.lower() == self.login or repo.key in self.collaborator
         return self.repositories is None or repo.key in self.repositories
 
+    def grants(self, permission: str) -> bool:
+        """Whether this installation token holds `permission` at ``write``."""
+        return (self.permissions or {}).get(permission) == "write"
+
+    def reads(self, permission: str) -> bool:
+        """Whether this installation token holds `permission` at ``read`` or ``write`` (``metadata`` always: GitHub
+        grants every installation token the repository metadata)."""
+        return permission == "metadata" or (self.permissions or {}).get(permission) in PERMISSION_LEVELS
+
     def can_write(self, repo: Repo) -> bool:
         """Whether this personal access token may write to `repo` (classic tokens: scope ``repo``, or
-        ``public_repo`` for a public repository)."""
+        ``public_repo`` for a public repository; an installation token: ``contents: write``)."""
+        if self.kind == "installation":
+            return self.grants("contents")
         if self.kind == "fine_grained":
             return True
         return "repo" in self.scopes or ("public_repo" in self.scopes and not repo.private)
@@ -318,6 +364,31 @@ class Installation:
     users: set[str]
     permissions: dict[str, str]
     created: int
+    app_id: int | None = None
+    """The seeded App of the installation (ADR-681); None: the platform's App of ADR-015 (user tokens)."""
+
+
+@dataclass
+class App:
+    """A GitHub App owned by an organization (ADR-681): its RSA public key (`n`, `e`) checks the App's JWTs, its bot
+    user (`bot_login`, `bot_id`) acts with the installation tokens it mints."""
+
+    id: int
+    slug: str
+    name: str
+    client_id: str
+    owner: str
+    owner_id: int
+    owner_type: str
+    bot_id: int
+    n: int
+    e: int
+    permissions: dict[str, str]
+    created: int
+
+    @property
+    def bot_login(self) -> str:
+        return f"{self.slug}[bot]"
 
 
 @dataclass
@@ -712,6 +783,7 @@ class World:
             self.organizations: dict[str, Organization] = {}
             self.signing_keys: dict[int, SigningKey] = {}
             self.moved: dict[str, Repo] = {}
+            self.apps: dict[int, App] = {}
             self._tick = 0
             self._ids = 1000
 
@@ -794,16 +866,72 @@ class World:
         return 900000 + sum(login.lower().encode())
 
     def visible_installations(self, user: User) -> list[Installation]:
-        """Installations `user` can see (listed as user, or installed on the user's own account), by id."""
+        """Installations of the platform's App `user` can see (listed as user, or installed on the user's own account),
+        by id; an installation of a seeded App (ADR-681) is reached only with that App's tokens."""
         return sorted(
             (
                 inst
                 for inst in self.installations.values()
-                if user.login in inst.users
-                or (inst.account_type == "User" and inst.account.lower() == user.login.lower())
+                if inst.app_id is None
+                and (
+                    user.login in inst.users
+                    or (inst.account_type == "User" and inst.account.lower() == user.login.lower())
+                )
             ),
             key=lambda inst: inst.id,
         )
+
+    # --- GitHub Apps of organizations (ADR-681) -------------------------------------------------------
+
+    def app_for_issuer(self, issuer: object) -> App | None:
+        """The App a JWT's ``iss`` names: its client ID or its App ID (as text or number)."""
+        for app in self.apps.values():
+            if issuer in (app.client_id, str(app.id), app.id) and not isinstance(issuer, bool):
+                return app
+        return None
+
+    def app_installations(self, app: App) -> list[Installation]:
+        """The installations of `app`, by id."""
+        return sorted((inst for inst in self.installations.values() if inst.app_id == app.id), key=lambda i: i.id)
+
+    def app_installation_for(self, app: App, repo: Repo) -> Installation | None:
+        """The installation of `app` that covers `repo`."""
+        return next((inst for inst in self.app_installations(app) if repo in self.installation_repos(inst)), None)
+
+    def mint(
+        self, app: App, inst: Installation, names: list[str] | None, permissions: dict[str, str] | None, now: int
+    ) -> tuple[Token, list[Repo] | None]:
+        """An installation token of `inst` for one hour (``POST …/access_tokens``), narrowed to the repositories
+        `names` (names without owner, of the installation) and to `permissions` (each at most the installation's
+        level); `SeedError` with GitHub's message for a repository or permission the installation does not have."""
+        covered = {repo.name.lower(): repo for repo in self.installation_repos(inst)}
+        repos = None
+        if names is not None:
+            if any(name.lower() not in covered for name in names):
+                raise SeedError(
+                    "There is at least one repository that does not exist or is not accessible to the parent"
+                    " installation."
+                )
+            repos = [covered[name.lower()] for name in names]
+        granted = dict(inst.permissions)
+        if permissions is not None:
+            for name, level in permissions.items():
+                given = inst.permissions.get(name)
+                if level not in PERMISSION_LEVELS or given is None or (level == "write" and given != "write"):
+                    raise SeedError("The permissions requested are not granted to this installation.")
+            granted = dict(permissions)
+        reach = [repo.key for repo in (repos if repos is not None else covered.values())]
+        token = Token(
+            f"ghs_double{self.new_id():030d}",
+            app.bot_login.lower(),
+            "installation",
+            repositories=sorted(reach),
+            installation=inst.id,
+            permissions=granted,
+            expires=now + 3600,
+        )
+        self.tokens[token.token] = token
+        return token, repos
 
     def installation_repos(self, inst: Installation) -> list[Repo]:
         """The repositories an installation covers, by full name."""
@@ -932,7 +1060,16 @@ class World:
         data = _object(payload, "seed")
         _check_keys(
             data,
-            {"users", "installations", "repositories", "organizations", "device_flow", "faults", "expectations"},
+            {
+                "users",
+                "installations",
+                "repositories",
+                "organizations",
+                "apps",
+                "device_flow",
+                "faults",
+                "expectations",
+            },
             "seed",
         )
         saved = (
@@ -944,12 +1081,14 @@ class World:
             self._tick,
             self._ids,
         )
-        organizations, moved = dict(self.organizations), dict(self.moved)
+        organizations, moved, apps = dict(self.organizations), dict(self.moved), dict(self.apps)
         try:
             for raw in _list(data.get("users", []), "users"):
                 self._seed_user(_object(raw, "user"))
             for raw in _list(data.get("repositories", []), "repositories"):
                 self._seed_repo(_object(raw, "repository"))
+            for raw in _list(data.get("apps", []), "apps"):
+                self._seed_app(_object(raw, "app"))
             for raw in _list(data.get("installations", []), "installations"):
                 self._seed_installation(_object(raw, "installation"))
             for raw in _list(data.get("organizations", []), "organizations"):
@@ -957,8 +1096,46 @@ class World:
         except SeedError:
             # A refused seed leaves nothing behind (seeding only adds new objects, so restoring the tables suffices).
             self.users, self.tokens, self.installations, self.repos, self.signing_keys, self._tick, self._ids = saved
-            self.organizations, self.moved = organizations, moved
+            self.organizations, self.moved, self.apps = organizations, moved, apps
             raise
+
+    def _seed_app(self, data: dict[str, Any]) -> None:
+        """A GitHub App of an organization (ADR-681, module docstring) and its bot user."""
+        _check_keys(data, APP_KEYS, "app")
+        app_id = _int(data, "id", "app", self.new_id())
+        slug = _text(data, "slug", "app")
+        if app_id in self.apps or not APP_SLUG_RE.match(slug) or f"{slug}[bot]" in self.users:
+            raise SeedError(f"app {app_id} or slug {slug!r} is invalid or taken")
+        owner = _text(data, "owner", "app")
+        owner_type = _text(data, "owner_type", "app", "Organization")
+        if owner_type not in ACCOUNT_TYPES:
+            raise SeedError(f"app.owner_type must be one of {sorted(ACCOUNT_TYPES)}")
+        try:
+            n, e = appjwt.public_numbers(_text(data, "public_key", "app"))
+        except appjwt.KeyInvalid as exc:
+            raise SeedError("app.public_key must be an RSA public key in PEM") from exc
+        permissions = dict(DEFAULT_PERMISSIONS)
+        for key, level in _object(data.get("permissions", {}), "app.permissions").items():
+            if level not in PERMISSION_LEVELS:
+                raise SeedError(f"app.permissions.{key} must be read or write")
+            permissions[key] = level
+        bot_id = _int(data, "bot_id", "app", self.new_id())
+        app = App(
+            app_id,
+            slug,
+            _text(data, "name", "app", slug),
+            _text(data, "client_id", "app", f"Iv23.double{app_id}"),
+            owner,
+            self.account_id(owner),
+            owner_type,
+            bot_id,
+            n,
+            e,
+            permissions,
+            self.stamp(),
+        )
+        self.apps[app_id] = app
+        self.users[app.bot_login.lower()] = User(app.bot_login, bot_id, None, None, "Bot")
 
     def _seed_user(self, data: dict[str, Any]) -> None:
         _check_keys(
@@ -1049,11 +1226,10 @@ class World:
         )
 
     def _seed_installation(self, data: dict[str, Any]) -> None:
-        _check_keys(
-            data,
-            {"id", "account", "account_type", "repository_selection", "repositories", "users", "permissions"},
-            "installation",
-        )
+        _check_keys(data, INSTALLATION_KEYS, "installation")
+        app_id = data.get("app_id")
+        if app_id is not None and (isinstance(app_id, bool) or app_id not in self.apps):
+            raise SeedError(f"installation app {app_id!r} is not seeded")
         inst_id = _int(data, "id", "installation", self.new_id())
         if inst_id in self.installations:
             raise SeedError(f"installation {inst_id} already exists")
@@ -1091,6 +1267,7 @@ class World:
             users,
             permissions,
             self.stamp(),
+            app_id,
         )
 
     def _seed_repo(self, data: dict[str, Any]) -> None:
@@ -1111,9 +1288,13 @@ class World:
                 "fork_of",
                 "allow_forking",
                 "former_names",
+                "object_format",
             },
             "repository",
         )
+        object_format = _text(data, "object_format", "repository", SHA1)
+        if object_format not in OBJECT_FORMATS:
+            raise SeedError(f"repository.object_format must be one of {sorted(OBJECT_FORMATS)}")
         full_name = _text(data, "full_name", "repository")
         owner, sep, name = full_name.partition("/")
         if not sep or not LOGIN_RE.match(owner) or not REPO_NAME_RE.match(name):
@@ -1132,6 +1313,7 @@ class World:
             _optional_text(data, "description", "repository"),
             self.stamp(),
             _bool(data, "has_issues", "repository", True),
+            objects=ObjectStore(object_format),
             allow_forking=_bool(data, "allow_forking", "repository", True),
         )
         if "fork_of" in data:

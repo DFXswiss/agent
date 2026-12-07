@@ -289,6 +289,43 @@ def test_the_merge_gate_leaves_out_what_an_earlier_definition_of_the_base_left_o
     run10(store_dsn, github, tmp_path, body)
 
 
+def test_the_merge_gate_takes_the_aggregate_of_the_current_definition_for_every_check(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """Spec 16 section 18.1 steps 6 and 7: a repository whose setting `statuses` is `aggregate` gets no `agent/<name>`;
+    the app's `agent/ci` `success` under the digest of the base's file stands for every check of that file. One of an
+    earlier definition, of another account or without a digest does not."""
+    github = start_github(world=with_base_checks(BASE_CHECKS))
+    head = feature(github)
+    statuses = repo(github).statuses
+
+    def post(state: str, creator: str = BOT, version: str | None = VERSION) -> None:
+        text = "x" if version is None else stamped(version, "x")
+        statuses.append(CommitStatus(900 + len(statuses), head, "agent/ci", state, creator, text))
+
+    async def body(r: R10) -> None:
+        sid = await gated_on(r, tmp_path)
+        post("success", version=version_of(b'{"checks": []}'))  # of an earlier definition of the base
+        earlier = await r.run(sid, "github.merge", merge(head))
+        assert refused(earlier) == "rights_denied"
+        assert "they are none" in message(earlier)  # left out of the state, and it counts for no check
+        post("success", version=None)  # of the app, without a digest
+        plain = await r.run(sid, "github.merge", merge(head), key="plain")
+        assert "they are missing agent/lint, agent/unit" in message(plain)
+        post("success", creator="octo-user")  # newer, of another account
+        foreign = await r.run(sid, "github.merge", merge(head), key="foreign")
+        assert "they are missing agent/lint, agent/unit" in message(foreign)
+        post("pending")
+        post("success", creator="octo-user")
+        waiting = await r.run(sid, "github.merge", merge(head), key="waiting")
+        assert "they are missing agent/lint, agent/unit" in message(waiting)
+        post("success")
+        op = await r.run(sid, "github.merge", merge(head), key="green")
+        assert op.state == "succeeded", op.answer
+
+    run10(store_dsn, github, tmp_path, body)
+
+
 def test_the_criterion_of_green_checks_reads_the_state_of_the_merge_gate(
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:
