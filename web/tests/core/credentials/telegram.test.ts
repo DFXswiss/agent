@@ -62,6 +62,8 @@ describe('the body', () => {
   it('accepts exactly the body of the contract', () => {
     expect(isTelegramBotBody(botBody())).toBe(true);
     expect(isTelegramBotBody(botBody({ bot_username: null, accounts: [account(1), account(2)] }))).toBe(true);
+    for (const name of ['abcde', `a${'b'.repeat(31)}`, 'Fake_Bot_2'])
+      expect(isTelegramBotBody(botBody({ bot_username: name })), name).toBe(true);
     const many = Array.from({ length: MAX_ACCOUNTS }, (_, i) => account(i + 1));
     expect(isTelegramBotBody(botBody({ accounts: many }))).toBe(true);
     for (const broken of [
@@ -69,6 +71,13 @@ describe('the body', () => {
       { bot_id: BOT_ID + 1 },
       { bot_id: String(BOT_ID) },
       { bot_username: 7 },
+      // the username of the contract: 5 to 32 letters, digits and underscores, starting with a letter, without `@`
+      { bot_username: '' },
+      { bot_username: 'abcd' },
+      { bot_username: '1fake_bot' },
+      { bot_username: '@fake_test_bot' },
+      { bot_username: 'fake-test-bot' },
+      { bot_username: `a${'b'.repeat(32)}` },
       { accounts: 'x' },
       { accounts: [...many, account(MAX_ACCOUNTS + 1)] },
       { accounts: [account(1), account(1)] },
@@ -97,6 +106,13 @@ describe('the form', () => {
     expect(parseUsername('fake_test_bot')).toBe('fake_test_bot');
     expect(parseUsername('ab')).toBe(false);
     expect(parseUsername('1bot_name')).toBe(false);
+    expect(parseUsername('fake-test-bot')).toBe(false);
+    expect(parseUsername(`a${'b'.repeat(32)}`)).toBe(false);
+    // every name the form takes is one the record's body takes
+    for (const typed of ['@abcde', ` a${'b'.repeat(31)} `]) {
+      const name = parseUsername(typed);
+      expect(isTelegramBotBody(botBody({ bot_username: name })), typed).toBe(true);
+    }
   });
 });
 
@@ -355,6 +371,7 @@ describe('loadTelegramStatus', () => {
       {},
       { telegram: 'odd' },
       { telegram: { ...state, bot_id: '1' } },
+      { telegram: { ...state, bot_id: 0 } },
       { telegram: { ...state, state: 'fine' } },
       { telegram: { ...state, refused: -1 } },
       { telegram: { ...state, blocked: 'x' } },

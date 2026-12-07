@@ -42,13 +42,11 @@ import {
   submitRequest,
 } from '../requests/client';
 import { listOwnKeys } from './records';
-import { botIdOf, isTelegramBotBody, type TelegramBotBody } from './telegram-body';
+import { botIdOf, isTelegramBotBody, type TelegramBotBody, USERNAME_RE } from './telegram-body';
 
 export const KIND = 'telegram_bot';
 const PATH = `/v1/me/credentials/${KIND}`;
 const CONCURRENT = new Set(['version_conflict', 'epoch_stale']);
-/** A Telegram bot username: 5 to 32 letters, digits and underscores, starting with a letter. */
-export const USERNAME_RE = /^[A-Za-z][A-Za-z0-9_]{4,31}$/;
 /** The link code: 8 Crockford-32 characters (40 random bits). */
 export const LINK_CODE_LENGTH = 8;
 /** How long the link request lives at the hub (`telegram.link`). */
@@ -72,7 +70,8 @@ export function parseToken(text: string): { readonly token: string; readonly bot
   return botId === null ? null : { token, botId };
 }
 
-/** The username as typed without a leading `@` (empty: none), or false when it is not a bot username. */
+/** The username as typed without a leading `@` (empty: none), or false when it is not a bot username of the contract
+ *  (`USERNAME_RE`, the same check as the record's body). */
 export function parseUsername(text: string): string | null | false {
   const name = text.trim().replace(/^@/, '');
   if (name === '') return null;
@@ -258,9 +257,9 @@ export interface TelegramStatus {
   readonly state: TelegramState;
   /** Unix ms since the state holds, null when the hub names none. */
   readonly stateAt: number | null;
-  /** Messages of accounts that are not linked, refused. */
+  /** Messages the bot did not take (senders not linked, group chats, bots), as the device counted them. */
   readonly refused: number;
-  /** Linked accounts whose chat refused the bot's answers. */
+  /** Messages to a linked chat Telegram refused because the account blocked the bot, as the device counted them. */
   readonly blocked: number;
 }
 
@@ -275,6 +274,7 @@ export async function loadTelegramStatus(context: RequestsContext): Promise<Tele
   if (
     !isRecord(found) ||
     !Number.isSafeInteger(found.bot_id) ||
+    (found.bot_id as number) < 1 ||
     !(STATES as readonly unknown[]).includes(found.state) ||
     !isCount(found.refused) ||
     !isCount(found.blocked)

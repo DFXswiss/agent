@@ -161,9 +161,11 @@ describe('TelegramView', () => {
     expect(screen.getByTestId('telegram.connect')).toBeDisabled();
     fireEvent.change(token, { target: { value: TOKEN } });
     expect(screen.queryByTestId('telegram.token.invalid')).toBeNull();
-    fireEvent.change(screen.getByTestId('telegram.username'), { target: { value: 'a b' } });
-    expect(screen.getByTestId('telegram.username.invalid')).toBeVisible();
-    expect(screen.getByTestId('telegram.connect')).toBeDisabled();
+    for (const name of ['a b', 'abcd', '1fake_bot', 'fake-test-bot']) {
+      fireEvent.change(screen.getByTestId('telegram.username'), { target: { value: name } });
+      expect(screen.getByTestId('telegram.username.invalid')).toBeVisible();
+      expect(screen.getByTestId('telegram.connect')).toBeDisabled();
+    }
     fireEvent.change(screen.getByTestId('telegram.username'), { target: { value: '' } });
     hub.taken.add(BOT_ID);
     fireEvent.click(screen.getByTestId('telegram.connect'));
@@ -324,10 +326,10 @@ describe('TelegramView', () => {
     expect(within(status).getByTestId('telegram.status.state')).toHaveTextContent(text);
     expect(within(status).getByTestId('telegram.status.since')).toHaveTextContent('Since');
     expect(within(status).getByTestId('telegram.status.refused')).toHaveTextContent(
-      'Messages of accounts that are not linked, refused: 4',
+      'Messages the bot did not take (accounts not linked, group chats, bots): 4',
     );
     expect(within(status).getByTestId('telegram.status.blocked')).toHaveTextContent(
-      "Linked accounts whose chat refused the bot's answers: 2",
+      'Answers Telegram refused because a linked account blocked the bot: 2',
     );
   });
 

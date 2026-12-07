@@ -7,6 +7,8 @@ import { isRecord } from '../registry';
 
 /** The form of a bot token: the bot's numeric ID, a colon and the secret part. */
 export const TOKEN_RE = /^[0-9]{5,20}:[A-Za-z0-9_-]{30,64}$/;
+/** A Telegram bot username (without `@`): 5 to 32 letters, digits and underscores, starting with a letter. */
+export const USERNAME_RE = /^[A-Za-z][A-Za-z0-9_]{4,31}$/;
 /** At most this many linked Telegram accounts. */
 export const MAX_ACCOUNTS = 10;
 
@@ -62,7 +64,8 @@ export const isTelegramBotBody = (value: unknown): value is TelegramBotBody =>
   keysAre(value, BODY_KEYS) &&
   botIdOf(value.token) !== null &&
   value.bot_id === botIdOf(value.token) &&
-  (value.bot_username === null || typeof value.bot_username === 'string') &&
+  (value.bot_username === null ||
+    (typeof value.bot_username === 'string' && USERNAME_RE.test(value.bot_username))) &&
   Array.isArray(value.accounts) &&
   value.accounts.length <= MAX_ACCOUNTS &&
   value.accounts.every(isAccount) &&

@@ -253,8 +253,10 @@ describe('telegram.link', () => {
     expect(checkResponseBody('telegram.link', { step: 'done' })).toEqual({ step: 'done' });
     expect(checkResponseBody('telegram.link', { step: 'done', valid: true })).toBeNull();
     expect(checkResponseBody('telegram.link', { step: 'progress', stage: 'verified' })).toBeNull();
-    expect(checkResponseBody('telegram.link', { step: 'failed', code: 'code_invalid' })).not.toBeNull();
-    expect(checkResponseBody('telegram.link', { step: 'failed', code: 'timeout' })).not.toBeNull();
+    for (const code of ['code_invalid', 'timeout', 'busy', 'credential_missing'])
+      expect(checkResponseBody('telegram.link', { step: 'failed', code }), code).toEqual({ step: 'failed', code });
+    expect(checkResponseBody('telegram.link', { step: 'failed', code: 'bot_in_use' })).toBeNull();
+    expect(checkResponseBody('telegram.link', { step: 'failed', code: 'busy', user_id: 1 })).toBeNull();
   });
 });
 
