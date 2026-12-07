@@ -1,16 +1,19 @@
 // The compact pull-request line of a situation-view entry (KOR-48, ADR-084 section 3, 06-web.md section 4.0): an entry
 // whose task has linked pull requests names each with its state and conflict state, and offers "Fix conflicts" right
-// there for a conflict (users who may write in the task's workgroup). The workgroup's links are loaded once
-// (`ensureLinks`); the states are read lazily – only for the entries on the screen (the window of a group), batched
-// into one device request. At most `LINE_MAX` links are named (ADR-086 section 1), the rest are counted with a link to
-// the task's "Pull requests" tab (the windowed list of all of them).
+// there for a conflict (users who may write in the task's workgroup). Whether the task has links, and how many, the hub
+// says on its row (`pr_links`, contracts/changes/PR-LINKS.md): only then the task's own links are loaded
+// (`GET .../pr-links?task=`, again when `pr_links` or `pr_open` changes - a new, removed or ended link) - never the
+// links of the whole workgroup. The states are
+// read lazily – only for the entries on the screen (the window of a group), batched into one device request, and never
+// for a link the hub knows as merged or closed. At most `LINE_MAX` links are named (ADR-086 section 1), the rest of the
+// hub's number are counted with a link to the task's "Pull requests" tab (the windowed list of all of them).
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
 import { pullLabel } from '../../../core/pulls/address';
 import { fixConflicts } from '../../../core/pulls/fix';
-import { ensureLinks } from '../../../core/pulls/links';
-import { canFix } from '../../../core/pulls/view';
+import { loadLinks } from '../../../core/pulls/links';
+import { canFix, endedOf, stateOf } from '../../../core/pulls/view';
 import { linkList, listKey, type PullLink } from '../../../core/pulls/state';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import type { StoreState } from '../../../core/store/store';
@@ -25,13 +28,13 @@ export const LINE_MAX = 3;
 
 type Status = { kind: 'idle' } | { kind: 'sending' } | { kind: 'sent' } | { kind: 'error'; code: string };
 
-/** The loaded links of `task` (the same array while the workgroup's list and the links are unchanged). */
+/** The loaded links of the task's own list (the same array while the list and the links are unchanged). */
 export function selectTaskLinks(wg: string, task: string) {
   let last: { list: unknown; links: unknown; items: readonly PullLink[] } | null = null;
   return (state: StoreState): readonly PullLink[] => {
-    const list = linkList(state.pulls, listKey(wg, null));
+    const list = linkList(state.pulls, listKey(wg, task));
     if (last !== null && last.list === list && last.links === state.pulls.links) return last.items;
-    const items = list.ids.map((id) => state.pulls.links[id]!).filter((link) => link.taskId === task);
+    const items = list.ids.map((id) => state.pulls.links[id]!);
     last = { list, links: state.pulls.links, items };
     return items;
   };
@@ -41,9 +44,9 @@ function PullEntry({ org, link, writer }: { readonly org: string; readonly link:
   const { app } = useAppEnv();
   const { t, error } = useI18n();
   const { pull, wg, taskId: task } = link;
-  const { display } = usePull({ org, wg, task }, pull);
+  const { display } = usePull({ org, wg, task }, pull, endedOf(link));
   const [status, setStatus] = useState<Status>({ kind: 'idle' });
-  const state = display.kind === 'found' ? display.state : display.kind;
+  const state = stateOf(display);
   const conflict = display.kind === 'found' ? display.conflict : null;
   const fix = async () => {
     setStatus({ kind: 'sending' });
@@ -61,6 +64,7 @@ function PullEntry({ org, link, writer }: { readonly org: string; readonly link:
       data-pull={pull === null ? '' : pullLabel(pull)}
       data-state={state}
       data-conflict={conflict ?? ''}
+      data-at={display.kind === 'ended' ? display.at : undefined}
     >
       <span className="break-all font-mono">{pull === null ? t('pulls.unavailable') : pullLabel(pull)}</span>
       {pull !== null && (
@@ -107,11 +111,13 @@ export function PullLine({
   const { t, locale } = useI18n();
   const select = useMemo(() => selectTaskLinks(task.wg_id, task.task_id), [task.wg_id, task.task_id]);
   const links = useStore(select, app.store);
+  const count = task.pr_links ?? 0;
+  const open = task.pr_open ?? 0;
   useEffect(() => {
-    void ensureLinks(app.tasks, org, task.wg_id);
-  }, [app, org, task.wg_id]);
-  if (links.length === 0) return null;
-  const more = links.length - LINE_MAX;
+    if (count > 0) void loadLinks(app.tasks, org, task.wg_id, task.task_id);
+  }, [app, org, task.wg_id, task.task_id, count, open]);
+  if (count === 0 || links.length === 0) return null;
+  const more = count - LINE_MAX;
   return (
     <div className="flex flex-col gap-1 px-2 pb-2 text-sm">
       <ul className="flex flex-col gap-1" aria-label={t('pulls.tab')} data-testid="attention.pulls">

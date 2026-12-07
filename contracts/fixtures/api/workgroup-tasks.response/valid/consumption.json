@@ -20,7 +20,9 @@
         "memory_peak": 4096,
         "runtime": 4800000,
         "equivalent": 2558083
-      }
+      },
+      "pr_links": 0,
+      "pr_open": 0
     },
     {
       "task_id": "01930003-0000-7000-8000-000000000005",
@@ -42,7 +44,9 @@
         "memory_peak": null,
         "runtime": 0,
         "equivalent": 0
-      }
+      },
+      "pr_links": 0,
+      "pr_open": 0
     }
   ],
   "next_before": null

@@ -3,6 +3,7 @@
 Status: Proposed (2026-12-04; concept only – nothing is built until the owner takes the decisions of §10 and orders
 the steps of §9). On acceptance it amends [ADR-098](098-working-modes.md) §5 (outside messages are content-free) by the
 one exception `report.mail` (§4).
+Target of [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): where this concept lets "the device" or "the runner" open the mailbox record and send the mail (the mailboxes row of the context, §4.1, the consequences), the central executor opens the record and sends it, never a runner device of the platform (§4, P4); the hub still never sees the text.
 
 - [KONZEPT](../KONZEPT.md): [E-57](../KONZEPT.md#e-57), [E-14](../KONZEPT.md#e-14), [E-15](../KONZEPT.md#e-15), [E-32](../KONZEPT.md#e-32), [E-46](../KONZEPT.md#e-46), [E-49](../KONZEPT.md#e-49), [E-50](../KONZEPT.md#e-50), [E-56](../KONZEPT.md#e-56), [§5 Punkt 2](../KONZEPT.md#k-5-b2), [§8 Punkt 5](../KONZEPT.md#k-8-b5), [§8 Punkt 6](../KONZEPT.md#k-8-b6), [§10 Punkt 3](../KONZEPT.md#k-10-b3), [§12 Punkt 5](../KONZEPT.md#k-12-b5), [A4](../KONZEPT.md#a-4), [A15](../KONZEPT.md#a-15), [A22](../KONZEPT.md#a-22)
 - Deviates from DESIGN.md: no

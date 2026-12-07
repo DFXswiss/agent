@@ -438,7 +438,11 @@ def test_pair_sends_a_new_challenge_instead_of_the_stored_one(monkeypatch, capsy
             challenge = json.loads(request.content)["challenge"]
             prepared.append(challenge)
             return httpx.Response(
-                200, json={"pair_url": f"https://hub.example/pair?challenge={challenge}"}
+                200,
+                json={
+                    "pair_url": f"https://hub.example/pair?challenge={challenge}",
+                    "pair_code": "ABCD-EFGH",
+                },
             )
         assert request.url.path == "/pair/wait"
         if request.url.params["challenge"] == "expired-challenge":
