@@ -1180,7 +1180,8 @@ the UI health report names it `task.details`. "Claude Code" (§5.2a) and Chat fo
   (`task_row.owner_id`) "Changes" it, as a writer of the workgroup on an open task, with the select of §4.1, saved with
   `PUT /v1/tasks/{task}/model` ("Default (settings)" sends `null`): the list describes the caller's own accesses and
   default, and the task runs on its owner's accesses (the hub answers anyone else `403 forbidden`). The form says that
-  a change applies from the agent's next turn and that a running turn ends on its model. A list that cannot be read is
+  a change applies from the agent's next turn, that a running turn ends on its model and that an orchestrator or an
+  agent with an open terminal window gets it at its next start (ADR-641 §3). A list that cannot be read is
   an alert with "Reload"; a refused change is an alert in the words of the error catalog. Everyone but the owner sees
   the value read-only, without a picker. Nowhere else on the page shows the task's model.
 - **Custom fields and labels** ([ADR-455](../adr/455-jira-like-tickets.md) §2, §3; `TaskCustomFields`, inside the
