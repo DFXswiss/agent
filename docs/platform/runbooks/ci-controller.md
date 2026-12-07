@@ -292,10 +292,9 @@ no live log. Who may read the task reads the page; nobody else.
   its main session must run on this device or have registered a link, or its page stays empty.
 - **After a restart of the controller** a head it follows again is a new run; the tab lists the newest run of each
   head by this device, and the address of an older run says it was replaced and links to the newest. The restart also
-  draws a new key of the audit targets and forgets the heads the controller accepted and refused: each of them that is
-  still open is attributed anew, so its `accepted` or `refused` row and the `ended` rows of its checks are written again, each under
-  a new `ci:` target; only the `ci.audit` and `ci.audit_failed` lines of `agent-ci.log` tie the targets of before and
-  after the restart to the same pull request number.
+  draws a new key of the audit targets: the `ci.job` rows the controller writes for a head after the restart carry
+  other `ci:` targets than its rows before it; only the `ci.audit` and `ci.audit_failed` lines of `agent-ci.log` tie
+  the targets of before and after the restart to the same pull request number.
 - **The link of the commit statuses:** every status of a check - the aggregate `agent/ci` (§9) and each `agent/<name>`,
   in every setting of `statuses` - links to the head's page; the controller computes the address with `CiConfig.page`
   (`page_of`, `target`). Two exceptions link to the task (`<task_url>` alone): the `error` of a definition that does
@@ -319,17 +318,15 @@ no live log. Who may read the task reads the page; nobody else.
 - The runner's log shows `runner.ci pull_found source=hub task_id=<task> session_id=<session>` for a pull request of
   another device, `runner.ci check_started`, `runner.ci vm_ready` and `runner.ci check_ended`.
 - The audit of the workgroup on agent.dfx.swiss shows `ci.job` rows under the pull request's task with the opaque
-  target `ci:<24 hex>`: `accepted`, then one `ended` per check (`ci:<24 hex>:<8 hex>`); the controller's log line `ci.audit number=<n> target=<target> stage=<stage>` ties a target to its pull request
-  number, and so does `ci.audit_failed number=<n> target=<target> stage=<stage> error=<error>` of a call that failed
+  target `ci:<24 hex>`: `accepted`, then one `ended` per check (`ci:<24 hex>:<8 hex>`); the controller's log line
+  `ci.audit number=<n> target=<target> stage=<stage>` ties a target to its pull request number, and so does `ci.audit_failed number=<n> target=<target> stage=<stage> error=<error>` of a call that failed
   (the runner may still have taken that row when the connection broke after it; both lines name no repository; next
   to them stand the lines `ci.head_accepted`, `ci.head_refused`, `ci.check_ended` and, for checks cancelled with their
   head, `ci.head_ended` of the same number); a pull request no session created gives one `refused` row under the fixed
   task (`pull_request_not_from_agent`), unless a release rule serves it (an `accepted` row under the fixed task with
-  reason `release_rule`). These rows are written each time the controller attributes a head and each time one of its
-  checks ends: they come again under the same targets whenever it attributes the same head anew (for example when a
-  poll saw the pull request closed and it is reopened, when the head returns after another head, or when the base
-  changes `.agent/ci.json`), and under new targets after a restart of the controller ("After a restart of the
-  controller" above). Rows stored before the opaque form keep their former targets. A lookup of another device's pull
+  reason `release_rule`). Within one start of the controller a head and its checks keep their targets, so rows the
+  controller writes again for the same head carry the same targets; after a restart they carry new ones ("After a
+  restart of the controller" above). Rows stored before the opaque form keep their former targets. A lookup of another device's pull
   request leaves a read row `read.device.pr_link` of this device.
 - On GitHub the head commit carries, by the repository's setting `statuses` (§9), the aggregate `agent/ci` of all its
   checks and/or one status `agent/<name>` per check (`agent/ci` also carries the `error` of a definition that does not

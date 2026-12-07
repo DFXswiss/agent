@@ -9,9 +9,9 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    (`superseded`; their statuses become `error` "superseded by a newer head").
 2. **A new head** is attributed (`attribution.attribute`, the runner's records of this device, else the hub's link of
    a pull request another device's session created; spec 16 section 18.6): a pull request that no session of the
-   platform created is refused - audited each time its head is attributed (`ci.job` `refused` under the repository's
-   fixed task, result `denied`; the controller remembers the refused head in memory and does not audit it again
-   while it does), counted, and nothing runs, no status is written. First, though, a
+   platform created is refused - audited when it is refused (`ci.job` `refused` under the repository's fixed task,
+   result `denied`; the controller remembers the refused head in memory and does not audit it again while it
+   does), counted, and nothing runs, no status is written. First, though, a
    release rule of the repository (`releases`, `attribution.release_attribution`; extension of D-12 of 2026-12-06):
    a pull request from the repository's own branch (equal repository IDs, no fork) with exactly a rule's head and
    base branch is served whoever opened it, attributed to the fixed task (audited `accepted` with basis
@@ -435,8 +435,8 @@ class Controller:
     wall: Callable[[], float] = time.time
     heads: dict[tuple[str, int], Head] = field(default_factory=dict)
     refused: dict[tuple[str, int], str] = field(default_factory=dict)
-    """Heads not checked: `(repository key, number)` -> head SHA (audited when it is attributed; not again while the
-    entry stands: it goes with a restart, when a poll sees the pull request closed, and with a new head)."""
+    """Heads not checked: `(repository key, number)` -> head SHA (audited when it is refused, and not again while
+    the entry names that head; the entries live in memory only)."""
     unattributed: set[tuple[str, int]] = field(default_factory=set)
     """Pull requests without an owner yet that are asked again until `LINK_WAIT_S` (logged once)."""
     missing: set[tuple[str, str, str]] = field(default_factory=set)
