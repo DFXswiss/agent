@@ -647,8 +647,14 @@ def _create(context: Known, item: Planned, names: Mapping[str, str]) -> str:
     if item.plain.get("assignee_id") is not None:
         plain["assignee_id"] = item.plain["assignee_id"]
     meta = {name: value for name, value in item.meta.items() if value != ""}
-    tickets.capture_request(account, (org, wg, task), meta, plain, True)
-    item.task_id = task  # created: a run that stops after this point names it (`orphan_task_id`)
+    item.task_id = task  # drawn: a run that stops from here on names it
+    try:
+        tickets.capture_request(account, (org, wg, task), meta, plain, True)
+    except PlatformError as error:
+        # a repetition the hub refused may follow an attempt that created the task: `attempted_task_id`
+        error.fields["attempted_task_id"] = task
+        raise
+    # created: a run that stops after this point names it (`orphan_task_id`)
     # the key first: a run that fails after this point finds the task again and updates it instead of a duplicate
     values = {key: value for key, value in item.values.items() if value is not None}
     found = [names[folded(name)] for name in item.labels or []]
@@ -671,9 +677,6 @@ def _update(context: Known, item: Planned, names: Mapping[str, str]) -> None:
         # the task's own newest `task.meta`, read again: a locked one is refused, never merged over an older one
         merged = tickets.merged_meta(tickets.editable_meta(account, org, wg, task), changed)
         post_event(account, seal(account, org, (WG, wg), "task.meta", merged, wg=wg, task=task))
-    plain = {name: item.plain[name] for name in item.plain_changes}
-    if plain:
-        tickets.answered_task(account.call("PUT", f"/v1/tasks/{segment(task)}/fields", plain), task)
     if item.custom:
         # read again right before the write: a value another writer set meanwhile is kept, only the file's columns
         # change; values that cannot be opened (any more) are never overwritten
@@ -684,6 +687,10 @@ def _update(context: Known, item: Planned, names: Mapping[str, str]) -> None:
         values = customfields.applied(fresh.values, item.values)
         found = fresh.labels if item.labels is None else [names[folded(name)] for name in item.labels]
         customfields.write(account, (org, wg, task), values, list(dict.fromkeys(found)))
+    # the plain fields last, as `_create`: a status `completed` closes the task, after which its values stay unwritten
+    plain = {name: item.plain[name] for name in item.plain_changes}
+    if plain:
+        tickets.answered_task(account.call("PUT", f"/v1/tasks/{segment(task)}/fields", plain), task)
 
 
 def write(context: Known, planned: Sequence[Planned], names: Mapping[str, str]) -> None:
@@ -698,7 +705,9 @@ def write(context: Known, planned: Sequence[Planned], names: Mapping[str, str]) 
             elif item.action == "update":
                 _update(context, item, names)
         except PlatformError as error:
-            orphan = item.task_id if item.action == "create" else None  # set once the task exists
+            # created (its capture answered), not only attempted (`attempted_task_id` of `_create`)
+            created = item.action == "create" and "attempted_task_id" not in error.fields
+            orphan = item.task_id if created else None
             stopped = PlatformError(error.code, **error.fields, stopped_at_row=item.row, rows_done=done)
             if orphan is not None:
                 stopped.fields["orphan_task_id"] = orphan

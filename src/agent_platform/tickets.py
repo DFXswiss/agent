@@ -564,7 +564,12 @@ def task_capture(account: Account, wg: str, ticket: Ticket) -> dict[str, Any]:
     _check_unique(account, org, topic, task, custom)
     row = capture_request(account, (org, wg, task), meta, plain, False)
     if custom is not None:
-        customfields.write(account, (org, wg, task), custom.values, custom.labels)
+        try:
+            customfields.write(account, (org, wg, task), custom.values, custom.labels)
+        except PlatformError as error:
+            # the task exists without its values: the refusal names it, so they can be set with `task edit`
+            error.fields["task_id"] = task
+            raise
     return {
         "org_id": org,
         "wg_id": wg,

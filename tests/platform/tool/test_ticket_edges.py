@@ -343,6 +343,49 @@ def test_an_import_update_keeps_a_concurrent_value(monkeypatch: pytest.MonkeyPat
     assert len(written) == 2
 
 
+def test_an_import_update_writes_the_values_before_the_status(monkeypatch: pytest.MonkeyPatch) -> None:
+    """As a new task: the values first, then the plain fields (a status `completed` closes the task)."""
+    order: list[str] = []
+    monkeypatch.setattr(customfields, "write", lambda *_args: order.append("task.fields"))
+    monkeypatch.setattr(customfields, "task_values", lambda *_args, **_kwargs: {T1: customfields.EMPTY})
+    monkeypatch.setattr(tickets, "answered_task", lambda *_args: {})
+    known = Known([])
+
+    def answer(method: str, path: str, _body: object) -> dict[str, Any]:
+        order.append(f"{method} {path}")
+        return {}
+
+    known.account = Hub(answer)
+    item = taskimport.Planned(
+        1, values={F1: "K-1"}, plain={"status": "completed"}, task_id=T1, custom=True, plain_changes=["status"]
+    )
+    taskimport._update(known, item, {})  # type: ignore[arg-type]
+    assert order == ["task.fields", f"PUT /v1/tasks/{T1}/fields"]
+
+
+def test_a_capture_whose_values_fail_names_its_task(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`task capture` creates the task first: when its values cannot be written, the refusal names the new task."""
+    monkeypatch.setattr(tickets, "find_org", lambda *_args: ORG)
+    monkeypatch.setattr(tickets, "_topic_choice", lambda *_args: TOPIC)
+    monkeypatch.setattr(tickets, "custom_changes", lambda *_args: tickets.Custom({F1: "K-1"}, [], [], {}, {}, [], []))
+    monkeypatch.setattr(tickets, "_check_unique", lambda *_args: None)
+    captured: list[str] = []
+
+    def capture(_account: Any, place: tuple[str, str, str], *_args: Any) -> dict[str, Any]:
+        captured.append(place[2])
+        return {}
+
+    monkeypatch.setattr(tickets, "capture_request", capture)
+
+    def refused(*_args: Any) -> None:
+        raise _refusal(503)
+
+    monkeypatch.setattr(customfields, "write", refused)
+    with pytest.raises(PlatformError) as error:
+        tickets.task_capture(Hub(lambda *_args: {}), WG, tickets.Ticket(title="New", topic=TOPIC))  # type: ignore[arg-type]
+    assert (error.value.fields["status"], error.value.fields["task_id"]) == (503, captured[0])
+
+
 def test_an_unverified_newest_set_refuses_the_writes(monkeypatch: pytest.MonkeyPatch) -> None:
     """The re-read right before a write (`task edit`, the update of `task import`): a newest `task.fields` that does not
     verify locks the task (`fields_locked`, as the web) - never the older readable set written over; a bulk read (a
@@ -479,6 +522,13 @@ def test_a_stopped_import_names_its_orphan_and_the_rows_done(monkeypatch: pytest
         taskimport.write(known, [taskimport.Planned(4, action="update")], {})  # type: ignore[arg-type]
     assert "orphan_task_id" not in error.value.fields
     assert error.value.fields["rows_done"] == []
+    # a capture refused for good (perhaps after an attempt that reached the hub) names the drawn ID as attempted only
+    monkeypatch.setattr(tickets, "capture_request", lambda *_args: (_ for _ in ()).throw(_refusal(409)))
+    refused = taskimport.Planned(5, meta={"title": "Five"})
+    with pytest.raises(PlatformError) as error:
+        taskimport.write(known, [refused], {})  # type: ignore[arg-type]
+    assert error.value.fields["attempted_task_id"] == refused.task_id is not None
+    assert "orphan_task_id" not in error.value.fields
     # the next run: the orphan (imported, no key value, the row's title) is found as if by its key
     orphan = str(rows[1].task_id)
     known = Known([(WG, {"task_id": orphan, "status": "todo"}, customfields.EMPTY)])
