@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-25); §3 corrected 2026-11-26 (what is left, all windows per subscription); §3b added
 2026-12-01 (one count of the subscriptions); §3c added 2026-12-02 ("net free" over time); §3d added 2026-12-02
-(preview of the next 7 days)
+(preview of the next 7 days); §3d changed 2026-12-04 (the chart's preview as long as the range, "now" in the middle)
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
@@ -220,20 +220,21 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
    each with its own gaps. Parity: `agent-platform subscriptions history --range --fable` (one line per category and provider).
    - A subscription removed since has no line part any more (its samples go with its record); one added later counts
      from its first measurement; "view only" is the use of today, not of the time of the measurement.
-3d. **Preview of the next 7 days** (2026-12-02: "dann hätte ich gern eine vorschau auf die nächsten 7 tage in dem ich
+3d. **Preview** (2026-12-02, the next 7 days; since 2026-12-04 as long as the range, "One time axis" below;
+   2026-12-02: "dann hätte ich gern eine vorschau auf die nächsten 7 tage in dem ich
    sehen kann wie sich das kontingent wieder auf 100% erhohlt"; the owner approved a mock of exactly this
    presentation). The chart of §3c shows how the figure "net x% free" of each of its lines (category and provider)
    recovers if nothing more is used from now on.
-   - **In the chart of §3c**, not a second one: left of "now" the course of the chosen range as before, a vertical line
-     "now", right of it the next 168 hours on the same linear time axis on a light background with the caption
-     "Preview · without further use" (its short form "Preview" where the area is too narrow, nothing where even that
-     does not fit). Each line continues there dashed and as steps (the value holds until the next reset, then jumps),
-     with a dot where it first reaches 100 % (since 2026-12-04 as long as the range, "now" in the middle: "One time
-     axis" below). A switch "Preview next 7 days" next to the range switch, on by default;
-     off, the chart is exactly the chart of §3c. While it is on, one sentence above the chart says that right of "now"
-     is the recovery without further use and that every step is the reset of a window or a release; below the chart,
-     per line, when
-     it reaches 50 %, 75 % and 100 % free – the time and the time to it as the page writes a release (`formatClock`:
+   - **In the chart of §3c**, not a second one: left of "now" the course of the chosen range R, a vertical line "now"
+     in the middle, right of it the next R (until 2026-12-04: the next 168 hours, whatever the range; "One time axis"
+     below) on the same linear time axis on a light background with the caption "Preview · without further use" (its
+     short form "Preview" where the area is too narrow, nothing where even that does not fit). Each line continues
+     there dashed and as steps (the value holds until the next reset, then jumps), with a dot where it first reaches
+     100 %. A switch "Preview as long as the range" ("Vorschau gleich lang wie der Zeitraum"; until 2026-12-04 "Preview
+     next 7 days") next to the range switch, on by default; off, the chart is exactly the chart of §3c. While it is
+     on, one sentence above the chart says that right of "now" is the recovery without further use and that every step
+     is the reset of a window or a release; below the chart, per line, when it reaches 50 %, 75 % and 100 % free
+     within the next 7 days, whatever the range – the time and the time to it as the page writes a release (`formatClock`:
      the time of day, with the date when it is not today – "from 12/06/2026 13:00 (in 3 d 18 h)"), "already now" for a mark it holds now, "not within 7 days" for one it does not reach; a line
      without a figure has none. The tooltip, the legend ("… · preview") and the data table (the time "… · preview", now
      "… · now") mark the foreseen values, so the dashes are never the only sign of the preview. A phone's sparkline
@@ -251,7 +252,7 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
      product to count with after its release), stays 0 % for the whole preview, so it never drops out of the mean while
      nothing resets. A subscription without a figure now (no reading, unreadable, no state) is left out, as on the
      page. So the value is constant between the resets of the counted windows and the releases that lie in
-     `(now, now + 7 days]`: those are the steps, never a grid, and a moment at which no line changes is no point. The
+     `(now, now + R]` for the chart (`(now, now + 7 days]` for the milestones): those are the steps, never a grid, and a moment at which no line changes is no point. The
      preview starts at the page's clock, the time the list is computed at; its value there is the figure the list
      shows, also when a reset or a release lies between the last read of the course (§3c reads it again every minute)
      and now. No hub change, no new endpoint, nothing stored.

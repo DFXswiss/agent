@@ -1,9 +1,9 @@
 // U-WEB-ui-subscriptions (SUB-HISTORY, ADR-091 sections 3c and 3d): the course of "net free" at the very top of
 // `/subscriptions` – one line per category and provider (uPlot replaced here, drawn in the browser specs), the data
 // table with the exact values, the range switch (1 h, 5 h, 24 h, 7, 30, 90 days), the switch "Fable" of the page,
-// loading, failure and reload, the refresh, and answers that arrive after the page was left; the preview as long as the
-// range ("now" in the middle of the axis, also as the clock goes on) with its switch, its sentence, its rows in the data
-// table and its milestones of the next 7 days. The data come from the fake hub routes.
+// loading, failure and reload, the refresh, and answers that arrive after the page was left; the preview as long as
+// the range ("now" in the middle of the axis, also as the clock goes on) with its switch, its sentence, its rows in the
+// data table and its milestones of the next 7 days. The data come from the fake hub routes.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
