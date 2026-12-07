@@ -14,9 +14,10 @@ push to develop, a manual run) tests everything. One suite per call:
 coverage data (`.coverage`) and fails, naming them, when a changed module of `COVER` (the `cover` output) is not in it.
 `coverage report --include` reports only the files its data names, so without this step a changed module the data
 does not name would drop out of the gate instead of failing it (and with no such file at all the report would say
-"No data to report"). The `source` of `.coveragerc-platform` makes every run record the modules of its packages that
-no test loaded, at 0 %; this step does not rely on that (a file outside a package, or data that did not arrive). A
-push and a change the selection cannot narrow gate the whole configuration, which this step does not need.
+"No data to report"). The `source` of `.coveragerc-platform` records the modules no test loaded, at 0 %, only for the
+packages the run imported: a package no test of the run imported is absent from the data (coverage warns
+`module-not-imported`), as is a file outside a package or data that did not arrive, and this step fails for each of
+them. A push and a change the selection cannot narrow gate the whole configuration, which this step does not need.
 """
 
 from __future__ import annotations
