@@ -2,7 +2,8 @@
 
 The check runs on small repositories in `tmp_path`, on copies of this repository's hub and runner series with a
 duplicate put back (among them the hub pair `0079_pr_link_session` / `0079_github_app` that reached develop with
-#681), and on this repository.
+#681, and the hub pair 0085 and the runner pair 0072 that reached it with #432 and #581 behind #667), and on this
+repository.
 """
 
 from __future__ import annotations
@@ -195,6 +196,24 @@ def test_the_duplicate_of_develop_is_found(tmp_path: Path) -> None:
     assert (hub / "0079_pr_link_session.sql").is_file()
     (hub / "0079_github_app.sql").write_bytes((hub / "0080_github_app.sql").read_bytes())
     assert TOOL.problems(tmp_path) == (2, ["hub: duplicate: 0079_pr_link_session"])
+
+
+@pytest.mark.parametrize(
+    ("series", "stays", "moved", "old"),
+    [
+        ("hub", "0085_session_release_item", "0087_agents_alongside", "0085_agents_alongside"),
+        ("runner", "0072_session_release_item", "0074_mac_erase_confirmed", "0072_mac_erase_confirmed"),
+    ],
+)
+def test_the_duplicates_of_develop_after_667_are_found(
+    tmp_path: Path, series: str, stays: str, moved: str, old: str
+) -> None:
+    """The series of this repository with one duplicate put back, as develop held hub 0085 and runner 0072 after #432
+    and #581 were merged behind #667: the repaired migration under the number it had then."""
+    directory = _copy_of_this_repository(tmp_path)[series]
+    assert (directory / f"{stays}.sql").is_file()
+    (directory / f"{moved}.sql").rename(directory / f"{old}.sql")
+    assert TOOL.problems(tmp_path) == (2, [f"{series}: duplicate: {stays}"])
 
 
 @pytest.mark.parametrize("series", ["hub", "runner"])
