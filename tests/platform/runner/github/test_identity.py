@@ -548,6 +548,33 @@ def test_an_owner_who_no_longer_writes_is_refused_and_not_held(store_dsn: str, m
     run(store_dsn, body)
 
 
+def test_a_device_without_the_organizations_log_does_not_say_the_owner_left(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #636: without a verified log of the organization on this device nothing tells whether the owner
+    left (`acting.NOT_ACTING_REASON`): the own records do not open, the operation is not rejected with
+    `acting.OWNER_LEFT` but fails as for a record the hub refuses (not connected)."""
+
+    async def body(env: Env, hub: IdentityHub) -> None:
+        await legacy(env)
+        further = hub.add(identity_body(login="octo-second", user_id=102), owner=ALICE)
+
+        async def unknown(_context: Any, _operation: Any) -> bool:
+            raise cache.CredentialUnavailable(acting.NOT_ACTING_REASON)
+
+        monkeypatch.setattr(acting, "_owner_writes", unknown)
+        for params in (None, {"github_identity": further}):
+            with pytest.raises(CheckFailed) as failed:
+                await resolve(env, params)
+            assert failed.value.code == "github_not_connected"
+        with pytest.raises(CheckFailed) as failed:
+            await precheck.verified_connection(request_of(env))
+        assert failed.value.code == "github_not_connected"
+        assert failed.value.message != acting.OWNER_LEFT
+
+    run(store_dsn, body)
+
+
 def test_a_record_without_the_key_on_this_device_says_why(store_dsn: str) -> None:
     """ADR-470 section 6 d: the person's own record exists, but this device holds no `CK` to open it yet."""
 

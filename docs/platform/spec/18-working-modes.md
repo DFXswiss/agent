@@ -42,7 +42,7 @@ Design: [ADR-098](../adr/098-working-modes.md); rule [E-32](../KONZEPT.md#e-32);
   the quote must be a part of it with white space collapsed and case folded. Otherwise `rejected`
   `mode_not_instructed` ("Only a person's instruction can switch on a mode; ask with human.question."). A child
   session, a turn of several persons, an unreadable prompt and a turn of text typed into the session's window
-  (`runner.session.turn_typed`, migration `0071_session_turn_typed`: typed text is stored nowhere, E-46, so there is
+  (`runner.session.turn_typed`, migration `0072_session_turn_typed`: typed text is stored nowhere, E-46, so there is
   no verified instruction to quote; ADR-636) never pass.
 - The executor reports the outcome with `PUT /v1/device/tasks/{task}/modes/{mode}` `{on, operation_id}`. The hub
   accepts it only for an `accepted`/`executing` `task.mode` of that task registered by the calling device; switching

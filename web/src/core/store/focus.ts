@@ -32,6 +32,8 @@ export const BULK_KINDS: ReadonlySet<string> = new Set([
 export const OTHER_KINDS: readonly string[] = [
   // the state of a session's browser (ADR-085): one per open and close, never in masses
   'browser.state',
+  // one check of a pull request head on the platform's own CI (ADR-691): a few per check, never in masses
+  'ci.check',
   'device.profile',
   // a session's dedicated Mac (ADR-325): waiting, assigned, released - a handful per Mac
   'mac.state',

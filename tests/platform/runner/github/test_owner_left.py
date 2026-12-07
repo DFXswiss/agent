@@ -18,6 +18,7 @@ import pytest
 
 from agent_runner.credentials import acting
 from agent_runner.credentials.cache import CredentialUnavailable, _store
+from agent_runner.crypto.ids import uuid7
 from agent_runner.orgs.db import session as store_session
 
 from ..credentials.kit import ALICE, github_body, make_record
@@ -87,5 +88,11 @@ def test_the_owners_record_does_not_open_in_a_workgroup_the_owner_no_longer_writ
         own_read = SimpleNamespace(type="github.list_issues", owner_id=ALICE, org_id=ORG, wg_id=WG_ONE, own_read=True)
         async with acting.opened(env.context, own_read, "github") as opened:
             assert opened["token"] == TOKEN
+        # an organization this device holds no verified log of: a state of the device, never `owner_left`
+        unknown = SimpleNamespace(type="github.list_issues", owner_id=ALICE, org_id=uuid7(), wg_id=WG_ONE)
+        with pytest.raises(CredentialUnavailable) as not_acting:
+            async with acting.opened(env.context, unknown, "github"):
+                pass
+        assert not_acting.value.reason == acting.NOT_ACTING_REASON
 
     run10(store_dsn, github, tmp_path, body, extra=SIGNED)

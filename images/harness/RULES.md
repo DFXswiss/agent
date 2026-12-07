@@ -372,7 +372,8 @@ repository keeps its tests in the work VMs, because GitHub's runners cost minute
   `github.get_pull_request` with `brief`. Their result is the evidence: name it in a review verdict as evidence of kind
   `url` (the check run) or `note`, and say in your answer which checks passed on which head.
 - Checks that fail are fixed in the change; checks that stay `pending` because the repository holds the runs of a pull
-  request from a fork wait for the repository's approval. Never run them in a work VM instead.
+  request from a fork wait for the repository's approval. Never run them in a work VM instead. A held run of
+  DFXswiss/agent is no failure of the change (section "The full test suite runs only after Review 1").
 - Building, trying things out and debugging a single test in the work VM stay allowed, also for a public repository.
 
 ## The full test suite runs only after Review 1
@@ -393,6 +394,10 @@ of the changed files, named by file or test ID. A new head needs a new Review 1 
   refuses a local CI report whose run started before that comment. Only the release pull request of a repository's
   release rule (for example `develop` -> `main` from the repository's own branch) has its CI checks run without that
   hold, because each of its commits was reviewed in its own pull request.
+- DFXswiss/agent holds its own GitHub Actions checks the same way (its ADR-692): until that comment exists, the check
+  `review 1` and the jobs of the run fail with "waiting for the defect-free Review 1 comment of this head". Such a
+  failure is no defect of the change: post the Review 1 comment, and the workflow `platform-review-hold` starts the
+  run again by itself.
 - A pull request that changes only markdown files runs no suite at all.
 
 ## A task that changes a repository

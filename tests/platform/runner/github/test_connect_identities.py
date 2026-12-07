@@ -6,14 +6,14 @@ PostgreSQL and the GitHub double (classic tokens with and without `write:ssh_sig
   record, `identity_id` reconnects a named record (also the primary one), a missing or foreign record is
   `credential_missing`, a primary record that cannot be opened is replaced as before;
 - company (`org_id`): only an active admin, only on a device assigned in the organization, nothing stored, the body
-  answered (the operator's token with `source:"operator"` for `OPERATOR_GITHUB_ORG`);
+  answered only for `OPERATOR_GITHUB_ORG` (the operator's token with `source:"operator"`); any other organization
+  ends `flow_unavailable` before any call to GitHub (ADR-681);
 - `signing_key`: registered, `scope_missing`, `refused`, a network error, and never for the operator's copy.
 """
 
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -539,52 +539,37 @@ def test_a_network_error_of_the_registration_ends_the_connect(store_dsn: str) ->
 # --- company accounts ------------------------------------------------------------------------------------------------
 
 
-def test_an_admin_gets_the_company_body_and_nothing_is_stored(store_dsn: str, gh: GitHub) -> None:
+@pytest.mark.parametrize(
+    "request_body",
+    [
+        {},  # the device flow (`github connect --org`)
+        {"app": "oauth_app"},
+        {"app": "github_app"},
+        {"token": OCTO},  # `--token - --org`, `--from-gh --org`
+        {"token": OCTO, "signing_key": True, "identity_id": "named"},
+    ],
+)
+def test_a_company_connect_for_an_organization_that_is_not_the_operators_ends_before_github(
+    store_dsn: str, gh: GitHub, request_body: Json
+) -> None:
+    """A person's account is no company account (ADR-681): the device ends the request right after the admin check -
+    no device code, no `GET /user`, no signing key, nothing stored and nothing remembered for revocation."""
+
     async def body(env: Env) -> None:
-        named = uuid7()  # ignored for a company account
-        (answer,) = await connect(env, {"token": OCTO, "org_id": ORG_A, "signing_key": True, "identity_id": named})
-        company = answer.pop("body")
-        assert answer == {
-            "step": "done",
-            "login": "octo-user",
-            "scopes": ["repo", "write:ssh_signing_key"],
-            "source": "token",
-            "signing": "registered",
-        }
-        assert (company["token"], company["login"], company["user_id"], company["source"]) == (
-            OCTO,
-            "octo-user",
-            101,
-            "token",
-        )
-        assert company["signing_key"]["github_key_id"] == next(iter(gh.double.world.signing_keys))
-        assert SCHEMAS.errors("credentials/github.json", company) == []
+        sent = {**request_body, "org_id": ORG_A}
+        if sent.get("identity_id") == "named":
+            sent["identity_id"] = uuid7()
+        assert await connect(env, sent) == [{"step": "failed", "code": "flow_unavailable"}]
+        assert f"code=flow_unavailable org={ORG_A} step=request kind=org reason=not_operator" in env.log()
+        assert env.clock.sleeps == []
         assert env.hub.records == {}
         assert hub(env).identities == {}
-        assert await env.rows("SELECT owner_id FROM runner.github_minted") == []  # an existing token
+        assert await env.rows("SELECT owner_id FROM runner.github_minted") == []
         assert OCTO not in env.log()
-        assert f"source=token org={ORG_A} scopes=repo,write:ssh_signing_key signing=registered" in env.log()
 
     run(store_dsn, gh, body)
-
-
-def test_a_company_token_of_the_device_flow_is_remembered_for_the_organization(store_dsn: str, gh: GitHub) -> None:
-    async def body(env: Env) -> None:
-        def on_sleep(seconds: float) -> None:
-            gh.clock.now += seconds
-            if len(env.clock.sleeps) == 1:
-                gh.decide("authorize", login="octo-user")
-
-        env.clock.on_sleep = on_sleep
-        first, last = await connect(env, {"org_id": ORG_A})
-        assert first["step"] == "device_code"
-        company = last.pop("body")
-        assert (last["source"], company["source"], company["login"]) == ("device_flow", "device_flow", "octo-user")
-        digest = hashlib.sha256(company["token"].encode()).hexdigest()
-        assert await env.rows("SELECT owner_id::text, token_sha256 FROM runner.github_minted") == [(ORG_A, digest)]
-        assert env.hub.records == {}
-
-    run(store_dsn, gh, body)
+    assert gh.paths() == []
+    assert gh.double.world.signing_keys == {}
 
 
 def test_a_member_who_is_no_admin_and_an_organization_without_this_device_are_refused(

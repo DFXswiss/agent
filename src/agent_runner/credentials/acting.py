@@ -55,7 +55,7 @@ only for the audit (`triggered_by` of the registration, `stamp`), so every opera
   wait; both survive a restart of the daemon in their pause rows) is no new instruction of a person, but it continues
   the turn of one. The pause records the acting user of the interrupted turn (`TURN_ACTOR`: the session's
   `turn_actor` when the pause is recorded, NULL when that turn had none) and whether that turn was typed
-  (`TURN_TYPED`, runner migration `0073_continuation_actor_typed`); before the prompt is handed to the guest,
+  (`TURN_TYPED`, runner migration `0074_continuation_actor_typed`); before the prompt is handed to the guest,
   `continuation` stores both with the prompt (`runner.platform_prompt`). Its `prompt_accepted` then makes that person
   the acting user, exactly like the prompt of the turn it continues - once (`accepted_at`), only for the session it
   was written for - and the continuation of a typed turn a typed turn again, so the audit keeps its writer while a
@@ -147,10 +147,13 @@ OWNER_LEFT_REASON = "owner_left"
 workgroup (removed from the organization or without write access there, `still_acting`)."""
 OWNER_LEFT = (
     "The task owner no longer writes in this workgroup (removed from the organization or without write access), so"
-    " the owner's own GitHub account no longer acts for the task. Only a company account enabled for this workgroup"
-    " or the operator's account acts (`github.list_identities`); otherwise a writer of the workgroup continues the"
-    " work in a task of their own. Nothing was sent."
+    " the owner's own GitHub account no longer acts for the task. A writer of the workgroup continues the work in a"
+    " task of their own. Nothing was sent."
 )
+NOT_ACTING_REASON = "not_acting"
+"""`CredentialUnavailable.reason` while this device holds no verified log of the operation's organization (its copy
+not verified yet, the organization stopped, the device decertified): a state of the device, never `owner_left` - the
+call fails as for a record the hub refuses (`_owner_writes`)."""
 OWNER_UNKNOWN = (
     "The owner of this task is not known on this device, so none of the owner's records may be used (a GitHub"
     " connection, the DFX debug sign-in). Nothing was sent."
@@ -212,7 +215,7 @@ async def prompt_accepted(
     the pane - a prompt ID that names neither a delivery nor a continuation of this session, the `typed_prompt` of
     `sessions.journal.turn_reason` - is attributed to `typed_by`, the one person attached to write
     (`terminal.attached.writer`; module docstring, "Typed turn"), and marks the turn typed (`turn_typed`, migration
-    `0071_session_turn_typed`) until the next turn: such a turn has no verified text of an instruction."""
+    `0072_session_turn_typed`) until the next turn: such a turn has no verified text of an instruction."""
     known = prompt_id if _UUID_RE.fullmatch(prompt_id) else None
     await conn.execute(
         "UPDATE runner.session s SET turn_actor = CASE WHEN s.turn_open AND s.turn_actor IS DISTINCT FROM a.author"
@@ -346,12 +349,17 @@ async def _writes(context: Any, conn: AsyncConnection[Any], org_id: str, wg_id: 
 
 async def _owner_writes(context: Any, operation: Acting) -> bool:
     """The task owner still writes in the operation's workgroup (`still_acting`): an own record of an owner who was
-    removed or lost write access never acts for the task (ADR-636). A stand-in without its organization - the branch
-    keeper's, which opens the owner only after `writing_owner` - is checked by its caller."""
+    removed or lost write access never acts for the task (ADR-636). Without a verified log of the organization on this
+    device nothing tells whether the owner left: `NOT_ACTING_REASON`, never False. A stand-in without its organization
+    - the branch keeper's, which opens the owner only after `writing_owner` - is checked by its caller."""
     org_id, wg_id, owner = getattr(operation, "org_id", None), getattr(operation, "wg_id", None), operation.owner_id
     if not isinstance(org_id, str) or not isinstance(wg_id, str) or owner is None:
         return True
     async with store_session(context.pool) as conn:
+        book = book_for(context)
+        await book.ensure_loaded(conn)
+        if book.log(org_id) is None:
+            raise cache.CredentialUnavailable(NOT_ACTING_REASON)
         return await _writes(context, conn, org_id, wg_id, owner)
 
 

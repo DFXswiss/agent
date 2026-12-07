@@ -3,7 +3,8 @@
 The body (`contracts/requests/github.connect.request.json`, `parse_request`) may hold `token` (an existing GitHub
 token: a GitHub CLI login or a personal access token; without it a device flow runs) or `app` (the device flow of
 the named app: `oauth_app` or `github_app`, KOR-65; not together with `token`),
-`identity_id` (the record of the requesting user to fill), `org_id` (a company account of that organization),
+`identity_id` (the record of the requesting user to fill), `org_id` (the operator's account as the company account of
+that organization, ADR-078 section 7; a team organization's company account is its GitHub App, ADR-681),
 `signing_key` (also an own signing key) and `release_wg` (store the connection released to this workgroup as well:
 the workgroup of the task whose operation waits for it, KONZEPT E-58 point 1B, ADR-636; ignored for a company
 account); IDs are UUIDv7 text. Any other key or form is `upstream_error`, a token that
@@ -16,12 +17,15 @@ a named record that is missing or not the user's is `credential_missing`. With `
 its verified membership log that it acts in that organization and is assigned to one of its workgroups
 (`credential_missing` otherwise: it could never read the organization's records) and that the requesting user is an
 active admin of it (`upstream_error` otherwise: the hub admits such requests from admins only, so this is a forged or
-outdated one); then it runs the flow, stores **nothing** and answers `{step:"done", login, scopes, source, body}`
-with the credential body (`contracts/credentials/github.json`), which the admin's client seals under the
-organization's key; the answer is end-to-end encrypted to that admin like every response, and the body is cleared
-from memory once sent. `identity_id` is ignored for a company account (the admin's client chooses the record). A
-token this device minted through the device flow is remembered for the organization (`revoke.remember`), so the
-devices revoke it when the company record is purged; an existing or the operator's token is not.
+outdated one). Only the operator's account is a company account a device answers (`operator.for_org`, ADR-078
+section 7, below); for any other organization a person's token is no company account (ADR-681), so the request ends
+`flow_unavailable` right after these checks - before any call to GitHub: no device code, no token read or checked,
+no signing key, nothing remembered. For the operator's organization it stores **nothing** and answers
+`{step:"done", login, scopes, source, body}` with the credential body (`contracts/credentials/github.json`), which
+the admin's client seals under the organization's key; the answer is end-to-end encrypted to that admin like every
+response, and the body is cleared from memory once sent. `identity_id` and `token` are ignored for a company account
+(the admin's client chooses the record; the body is the operator's token), and no company token is minted, so none
+is remembered for an organization (`revoke.remember`).
 
 **Signing key (ADR-078 section 5).** With `signing_key: true`, after the account is checked, the device creates an
 Ed25519 key (`github.signing`) and registers it with `POST /user/ssh_signing_keys` `{title: "agent.dfx.swiss
@@ -75,8 +79,8 @@ as the first response as well. An unusable file is `credential_missing`; log lin
 (`operator.for_org`, ADR-078 section 7): the operator's token becomes the answered body with `source:"operator"`.
 
 Failures end with `{step:"failed", code}` (final): `flow_unavailable` (the asked device flow is not set up on this
-device), `upstream_error`, `upstream_unreachable`, `timeout`, `token_invalid`
-(an access token that is not printable ASCII up to 4096 characters), `token_refused`, `scope_missing`,
+device, or an `org_id` that is not the operator's organization), `upstream_error`, `upstream_unreachable`, `timeout`,
+`token_invalid` (an access token that is not printable ASCII up to 4096 characters), `token_refused`, `scope_missing`,
 `sso_required`, `credential_missing` (this device holds no `CK` of the owner) - the codes of
 `contracts/requests/objects.json`. The token is never logged or answered. A failure of a GitHub call is logged with
 its step (`device_code`, `poll`, `user`, `signing_key`), the error kind and, for a transport error, its class
@@ -479,10 +483,8 @@ async def _connected(flow: Flow, request: Request, by_operator: bool) -> tuple[d
     body = _body(flow, account, key)
     answer: dict[str, Any] = {"step": "done", "login": account.login, "scopes": account.scopes}
     answer["source"] = account.source
-    if request.org_id is not None:
+    if request.org_id is not None:  # only the operator's account (`connect`), never minted here
         answer["body"] = body  # the device stores nothing; the admin's client seals it (ADR-078 section 1)
-        if account.minted:  # revoked when the company record is purged, like a personal one (KOR-40)
-            await revoke.remember(flow.context, request.org_id, account.token)
     else:
         answer["identity_id"] = await _store(flow, body, request, account)
     if outcome is not None:
@@ -499,6 +501,8 @@ async def connect(flow: Flow) -> None:
             org = f" org={request.org_id}"
             await _check_org(flow, request.org_id)
             by_operator = operator.for_org(flow.context, request.org_id)
+            if not by_operator:  # a person's account is no company account (ADR-681): nothing reaches GitHub
+                raise ConnectFailed("flow_unavailable", "step=request kind=org reason=not_operator")
         else:
             by_operator = operator.approved(flow.context, flow.user)
         answer, source = await _connected(flow, request, by_operator)

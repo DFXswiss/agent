@@ -41,7 +41,9 @@ Decision for [E-58](../KONZEPT.md#e-58). (Numbered after its pull request, `adr/
    log (`acting._owner_writes`, the check of `still_acting`; else `CredentialUnavailable("owner_left")`): an owner
    removed from the organization or without write access there is refused `identity_unavailable` (`acting.OWNER_LEFT`,
    not held), before any request reaches GitHub - for every operation, as `writing_owner` does for the background
-   work (Review 2 of #636). A person's own read and the operator's copy stay exempt. The owner releases
+   work (Review 2 of #636). A device that holds no verified log of the organization cannot tell, so it never says
+   `owner_left`: the record does not open (`CredentialUnavailable("not_acting")`) and the call fails as for a record
+   the hub refuses. A person's own read and the operator's copy stay exempt. The owner releases
    with `agent-platform credentials release-github --wg <wg>... | --none` (`agent_platform.creds.release_github`): the
    record, written by the device that made the connection, is opened, its release changed and sealed again as the
    owner; a version a device wrote meanwhile is never overwritten (`github_changed`). The settings section "GitHub" of
@@ -75,14 +77,14 @@ Decision for [E-58](../KONZEPT.md#e-58). (Numbered after its pull request, `adr/
    writer left, while another person is attached to write, names that other person. The name is attribution in the
    audit only and grants nothing (points 1-4), so the limit is accepted and stated here; for the same reason a commit
    never publishes that guess: the operation is stamped as coming from a typed turn at its receipt
-   (`runner.operation.actor_typed`, runner migration `0072_operation_actor_typed`), and `github.commit` names its
+   (`runner.operation.actor_typed`, runner migration `0073_operation_actor_typed`), and `github.commit` names its
    writer neither as the automatic first `Co-authored-by` nor accepts them in `co_authors` without a delivered prompt
    (`github.commit._turn_person`). A company or App commit of such a turn (and of a turn without one known person)
    names the task owner first instead, whose agent the session is - the same person the keeper's App merge commit names
    - so it still carries a human trailer where a repository's guard requires one (ADR-113 section 5). A continuation
    of a typed turn keeps its writer for the audit like every continuation keeps its acting user, and is a typed turn
    again: the pause and the continuation prompt record the person with the typed flag (`acting.TURN_TYPED`,
-   `acting.continue_turn`, runner migration `0073_continuation_actor_typed`). The guess is not passed on to a child:
+   `acting.continue_turn`, runner migration `0074_continuation_actor_typed`). The guess is not passed on to a child:
    a child's instruction from a typed turn and its sender line carry nobody (`subagents.turns.passed_on`), and a
    child takes no person from a typed `subagent.request` (`acting.stamp`). That person is named as
    `triggered_by` of every operation of the turn and so as `on_behalf_of` of the hub's audit row `operation.<state>`
@@ -90,7 +92,7 @@ Decision for [E-58](../KONZEPT.md#e-58). (Numbered after its pull request, `adr/
    attribution only: what the turn may do follows from the task (points 1-4). One thing needs a person's verified
    words and so stays closed to a typed turn: switching a working mode on (`task.mode`, ADR-098 section 3) quotes the
    instruction of the turn, and typed text is stored nowhere (E-46). `prompt_accepted` marks such a turn
-   (`runner.session.turn_typed`, runner migration `0071_session_turn_typed`; set for the open turn until `idle`) and
+   (`runner.session.turn_typed`, runner migration `0072_session_turn_typed`; set for the open turn until `idle`) and
    `modes.quote.instructed` refuses it `mode_not_instructed`.
 6. **The sender line** (`agent_runner.prompts.speaker.PERSON`) no longer says "GitHub and other personal actions of
    this turn act as this person" but "You act as the agent of this task: its operations use the task's access,
@@ -171,12 +173,12 @@ Decision for [E-58](../KONZEPT.md#e-58). (Numbered after its pull request, `adr/
 | only a person with `task:write` types (pairing `write` vs `read`) | `tests/platform/hub/stream/test_terminal_tunnel.py` (unchanged) |
 | the hub's audit row names the writer as `on_behalf_of` | `tests/platform/hub/operations/test_github_identity.py` |
 | reads: own workgroup only, an analysis too | `tests/platform/runner/queries/test_cross_workgroup.py`, `test_analysis.py`; end to end E2E-68 and E2E-73 (`e2e/platform/specs/e2e-73-process-analysis.spec.ts`: another workgroup of the organization and one of another organization are refused alike) |
-| a continuation of a typed turn keeps its writer for the audit and stays typed (`actor_typed`, migration `0073_continuation_actor_typed`) | `tests/platform/runner/credentials/test_continuations.py`, `tests/platform/runner/billing/test_pause.py`, `tests/platform/runner/model/test_fallback.py` |
+| a continuation of a typed turn keeps its writer for the audit and stays typed (`actor_typed`, migration `0074_continuation_actor_typed`) | `tests/platform/runner/credentials/test_continuations.py`, `tests/platform/runner/billing/test_pause.py`, `tests/platform/runner/model/test_fallback.py` |
 | DFX debug with the release, whoever instructs | `tests/platform/runner/dfxdebug/test_executors.py` |
 | `release-github`, the release kept on reconnect, the body forms | `tests/platform/tool/test_github_release.py`, `tests/platform/runner/github/test_connect_identities.py`, `web/tests/core/requests/bodies.test.ts` |
 | the web release, `release_wg` of a connect from a waiting card | `web/tests/core/github/release.test.ts`, `web/tests/ui/github.test.tsx`, `tests/platform/runner/github/test_connect_identities.py` |
-| a commit of a typed turn never names its writer as a co-author but the task owner, also when checked in a later turn (`actor_typed`, migration `0072_operation_actor_typed`) | `tests/platform/runner/github/test_commit_identity.py` |
-| a typed turn cannot switch a mode on (`turn_typed`, migration `0071_session_turn_typed`) | `tests/platform/runner/modes/test_sentence.py`, `tests/platform/runner/operations/test_acting.py` |
+| a commit of a typed turn never names its writer as a co-author but the task owner, also when checked in a later turn (`actor_typed`, migration `0073_operation_actor_typed`) | `tests/platform/runner/github/test_commit_identity.py` |
+| a typed turn cannot switch a mode on (`turn_typed`, migration `0072_session_turn_typed`) | `tests/platform/runner/modes/test_sentence.py`, `tests/platform/runner/operations/test_acting.py` |
 
 ## Rollout
 Hub and runner together, in one release. The hub's H2a of before checks `github_identity` against `triggered_by`, so a

@@ -35,6 +35,12 @@ def fast_polls(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(devicereq, "POLL_S", 0.01)
 
 
+def test_the_failure_codes_are_the_contracts() -> None:
+    """Every failure code of `contracts/requests/objects.json` is read as a failure (also `flow_unavailable`)."""
+    objects = json.loads((Path(__file__).resolve().parents[3] / "contracts/requests/objects.json").read_text())
+    assert frozenset(objects["$defs"]["failure_code"]["enum"]) == devicereq.FAILURE_CODES
+
+
 def device_record(hub: HubFake, user: User, author: str, kind: str, body: object, *, epoch: int = 1) -> None:
     """A credential record written by a device (or forged with another epoch)."""
     stored = hub.credentials.get((user.id, kind))

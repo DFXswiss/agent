@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/requests/github.connect.request.json",
   "title": "device request body github.connect",
-  "description": "no parameters: the device flow of the GitHub App; token: store an existing GitHub token (a GitHub CLI login or a personal access token) after the device checked it (KOR-25); org_id: a company account of the organization (KOR-47); signing_key: also an own signing key (KOR-47); release_wg: store the connection released to this workgroup as well, the workgroup of the task whose operation waits for it (ADR-636)",
+  "description": "no parameters: the device flow of the GitHub App; token: store an existing GitHub token (a GitHub CLI login or a personal access token) after the device checked it (KOR-25); org_id: the operator's account as the company account of the operator's organization (KOR-47, ADR-078 section 7) - a team organization's company account is its GitHub App, connected with the agent tool, never a person's token (ADR-681); signing_key: also an own signing key (KOR-47); release_wg: store the connection released to this workgroup as well, the workgroup of the task whose operation waits for it (ADR-636)",
   "type": "object",
   "properties": {
     "token": {
@@ -22,7 +22,7 @@
     },
     "org_id": {
       "$ref": "../common.json#/$defs/uuid",
-      "description": "requested by an admin of this organization: the device stores nothing and the final answer carries the credential body for the admin's client (ADR-078 section 1); the agent tool seals and stores it only when it is the operator's account (source operator) and refuses any other token (github_app_refused, reason token_company, nothing stored), the browser stores none: the company account of a team organization is its GitHub App, connected with the agent tool (ADR-681)"
+      "description": "requested by an admin of this organization: for an organization that is not the operator's the device ends the request failed flow_unavailable before any call to GitHub (no device code, no token checked, no signing key, nothing remembered; ADR-681); for the operator's the device stores nothing and the final answer carries the credential body for the admin's client (ADR-078 section 1); the agent tool seals and stores it only when it is the operator's account (source operator) and refuses any other token (github_app_refused, reason token_company, nothing stored), the browser stores none: the company account of a team organization is its GitHub App, connected with the agent tool (ADR-681)"
     },
     "signing_key": {
       "type": "boolean",

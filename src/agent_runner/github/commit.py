@@ -91,15 +91,16 @@ Executor: `POST /repos/{r}/git/blobs` (base64) for every added or modified file 
 checked against its SHA, each answer's SHA compared with the local one; `POST /repos/{r}/git/trees` with `base_tree` =
 the parent tree, deletions (`sha: null`) first, then the files; GitHub's tree SHA must equal the local one
 (`tree_mismatch`, not retryable); `POST /repos/{r}/git/commits {message, tree, parents: [parent], author, committer,
-signature?}`. An identity that may only read the repository commits in its fork (HOT-33, `fork.route` in the
-pre-check: the parent is the head of the branch in the fork, the fork is created at execution when there is none yet,
-`fork.ensure`); the workspace directory stays the repository's and the result names the fork (`fork`). Author and
-committer are always sent (explicit attribution, also for the acting identity) with one
-runner time (UTC, whole seconds; `signing.Person`). The co-authors follow the message as `Co-authored-by: <login>
-<email>` trailer lines after one blank line (a message that ends with a line feed gets one more, one that does not
-gets two) and the trailers end with a line feed (`full_message`). With `signing:"key"` the committer identity's seed
-signs exactly the commit object GitHub stores (`signing.commit_text`) and the armoured SSH signature is sent as
-`signature`; a key that is gone or not valid then is `identity_unavailable`. Result
+signature?}` - for a GitHub App committer only `{message, tree, parents}` (above). An identity that may only read the
+repository commits in its fork (HOT-33, `fork.route` in the pre-check: the parent is the head of the branch in the
+fork, the fork is created at execution when there is none yet, `fork.ensure`); the workspace directory stays the
+repository's and the result names the fork (`fork`). For every committer that is no GitHub App, author and committer
+are sent (explicit attribution, also for the acting identity) with one runner time (UTC, whole seconds;
+`signing.Person`); a GitHub App's commit sends neither, GitHub sets `<slug>[bot]`. The co-authors follow the message
+as `Co-authored-by: <login> <email>` trailer lines after one blank line (a message that ends with a line feed gets one
+more, one that does not gets two) and the trailers end with a line feed (`full_message`). With `signing:"key"` the
+committer identity's seed signs exactly the commit object GitHub stores (`signing.commit_text`) and the armoured SSH
+signature is sent as `signature`; a key that is gone or not valid then is `identity_unavailable`. Result
 `{commit_sha, parent_sha, tree_sha, files_changed}`. The scratch directory is removed when the operation ends, kept
 after a retryable failure for the next attempt; the snapshot never leaves the device except as these blobs.
 """
@@ -177,7 +178,8 @@ USE_SIGNER = (
 KEEP_SIGNED = ' Next step: commit without signing "none": the commits of {login} are signed.'
 NO_SIGNER = (
     " Next step: the task owner connects a GitHub account with a signing key (and releases it to this workgroup), or"
-    " an admin of the organization enables a company account with a signing key for this workgroup."
+    " an admin of the organization connects the organization's GitHub App as its company account and enables it for"
+    " this workgroup (GitHub signs the App's commits)."
 )
 MERGE_PENDING = (
     "A merge of this repository was prepared in this session and is not pushed yet: commit it with merge: true and push"

@@ -107,7 +107,7 @@ TABLES = {
         # 0068_session_model_label: the access a session last ran on (the pool is no own subscription)
         "model_label",
         "model_key",
-        # 0071_session_turn_typed (ADR-636): the current turn holds text typed into the pane
+        # 0072_session_turn_typed (ADR-636): the current turn holds text typed into the pane
         "turn_typed",
     ],
     # 0003 (RUN-05) adds task_id, scope_seq, channel and attempts
@@ -165,7 +165,7 @@ TABLES = {
         "held_next",
         # 0046 (ADR-110 section 6): the admission of a `dfx.debug` query
         "dfx_admitted_at",
-        # 0072_operation_actor_typed (ADR-636): the operation came from a typed turn
+        # 0073_operation_actor_typed (ADR-636): the operation came from a typed turn
         "actor_typed",
     ],
     "guest_cursor": ["vm_id", "journal_seq"],
@@ -261,7 +261,7 @@ TABLES = {
     "operator_binding": ["session_id", "file_name", "bound_at"],
     "billing_meter": ["vm_id", "measured_through"],
     "operator_origin": ["session_id", "bound_at"],
-    # actor_id: 0040; actor_typed: 0073_continuation_actor_typed (ADR-636)
+    # actor_id: 0040; actor_typed: 0074_continuation_actor_typed (ADR-636)
     "credit_pause": ["session_id", "org_id", "interrupted", "paused_at", "resumed_at", "actor_id", "actor_typed"],
     # 0022 (KOR-50, ADR-081 sections 2-4): used-up and refused accesses, the model pauses of main sessions
     "access_limit": ["access_key", "kind", "until", "readable", "limited_at", "identity"],
@@ -277,10 +277,10 @@ TABLES = {
         "suspended",
         "resumed_at",
         "actor_id",  # 0040 (HOT-28)
-        "actor_typed",  # 0073_continuation_actor_typed (ADR-636)
+        "actor_typed",  # 0074_continuation_actor_typed (ADR-636)
     ],
     # 0040 (HOT-28): the continuation prompts the platform wrote, with the person of the turn they continue;
-    # 0073_continuation_actor_typed (ADR-636): whether that turn was typed
+    # 0074_continuation_actor_typed (ADR-636): whether that turn was typed
     "platform_prompt": ["prompt_id", "session_id", "actor_id", "cause", "created_at", "accepted_at", "actor_typed"],
     # 0041 (FIX-02): turns a retryable model error ended and that the platform continues
     "turn_retry": ["session_id", "stop_error", "failed_at", "attempts", "due_at", "continued_at"],
@@ -415,6 +415,8 @@ TABLES = {
         "close_reason",
     ],
     "context_pr_link": ["operation_id", "state", "attempts", "next_at", "updated_at", "epoch", "tag"],
+    # who took part in a pull request: the registration of each operation (ADR-650, migration 0071_pr_involvement)
+    "context_pr_involvement": ["operation_id", "state", "attempts", "waits", "next_at", "updated_at"],
     # the last audited list of OPERATOR_GITHUB_USERS, keyed hashes only (KOR-47, migration 0022)
     "operator_github_user": ["user_hmac"],
     # the preparation of a merge commit and the workspace digests (KOR-48, migration 0027_merge_prep)
