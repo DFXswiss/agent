@@ -270,9 +270,10 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
      shrinks as above. The milestones below the chart keep the next 7 days, whatever the range. Switching the preview
      off gives the past the whole width again, "now" at the right end, as before. No second scale.
    - Parity: `agent-platform subscriptions history --preview [--fable]` adds `preview` – per line its points and its
-     milestones over the next 7 days (the milestones of the page; the chart's own preview follows its range),
-     computed by the same rule from the newest measurement of each subscription (its reading and the hub's states as
-     the list shows them; `agent_platform.subpreview`).
+     milestones over the next 7 days (the milestones of the page), computed by the same rule. A written exception
+     (`docs/platform/agent-parity.md`): the tool does not follow the chart's preview of the range, because it answers
+     with data and has no time axis whose middle "now" would be; its 7 days are those of the milestones. Computed from the newest measurement of each subscription (its reading and
+     the hub's states as the list shows them; `agent_platform.subpreview`).
 
 4. **Where.** A card on the home page (the situation view of the landing organization, which needs no choice since
    KOR-68 stage 0), the same three levels, with a link to the page `/subscriptions` (the switches, the

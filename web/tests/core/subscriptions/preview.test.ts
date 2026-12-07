@@ -1,6 +1,7 @@
-// U-WEB-core-subscriptions (ADR-091 section 3d): the preview of the next 7 days – the page's own total (`sections`)
-// evaluated at the resets of the counted windows and the releases ahead, as steps, with the milestones 50 %, 75 % and
-// 100 % free, and the course of the chart continued by it. Invented subscriptions and times only.
+// U-WEB-core-subscriptions (ADR-091 section 3d): the preview – the page's own total (`sections`) evaluated at the
+// resets of the counted windows and the releases ahead, as steps, over the next 7 days with the milestones 50 %, 75 %
+// and 100 % free, or as long as the range of the chart with "now" in the middle of its axis, and the course of the
+// chart continued by it. Invented subscriptions and times only.
 import { describe, expect, it } from 'vitest';
 import { lineTotals } from '../../../src/core/subscriptions/history';
 import {
