@@ -80,6 +80,7 @@
   "chat.countdown.starting": "Session starting",
   "sessions.label": "Sessions",
   "sessions.empty": "No sessions yet.",
+  "sessions.starts": "Who started whom in this task",
   "sessions.main": "Main session",
   "sessions.device": "On {device}",
   "sessions.device.none": "No device",

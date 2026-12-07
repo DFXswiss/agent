@@ -38,6 +38,7 @@ from agent_platform import (
     rules,
     security,
     sessions,
+    starts,
     subhistory,
     subscriptions,
     support,
@@ -97,4 +98,5 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     taskhistory.register,
     taskviews.register,
     taskimport.register,
+    starts.register,
 )

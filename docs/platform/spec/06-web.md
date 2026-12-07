@@ -1347,7 +1347,28 @@ sessions and their usage, rows are memoized. The reachability of the sessions' d
 (`useDevicePresence`: pages of the device list until every shown device is found, the list ends or the hub's cap of
 10 000 is read), not per row. Every row, and every node of the situation view's agent tree (§4.0), shows the role of
 the session: the name of the rights profile it works with (its own, else its parent's, else its task's; a built-in role
-in the catalog's words; nothing without a profile, KOR-51, ADR-094 §7).
+in the catalog's words; nothing without a profile, KOR-51, ADR-094 §7). Above the tree a link "Who started whom in
+this task" leads to the start tree of the task (§5.3a).
+
+### 5.3a Who started whom (`/o/:org/starts`, one task: `?task=<id>`, [ADR-715](../adr/715-who-started-whom.md))
+
+A page of the category "Tasks": a tree from the creator of each task over the task's main session down to every
+subagent, at any depth. A line from a node down to a node below it means that the upper one started the lower one. The
+creator is the one the hub names for the task (the author of its first `task.meta` written by a person or an agent): an
+orchestrator session the user reads is itself a node and the tasks it created hang below it; otherwise the agent or the
+person is a node at the top, or "Creator not recorded". Each session shows exactly its short ID (the first two groups
+of the ID), its model (the name in a badge whose colour follows the model family – colour and name, never colour
+alone), its start time (§12.4) and how many sessions or tasks it started; a task's main session also its title (a link
+to the task) and the pin. The header names the time of the data and the number of sessions, in total and per model.
+Structure only: no prompt, answer, brief or tool call.
+
+The tree comes from one read (`GET /v1/orgs/{org}/session-starts`, 03-api.md §4.6; never one request per session; the
+titles come from the event reader as in the task lists). The order is the hub's: the tasks the user pinned first, then
+the latest activity. A pin (`PUT`/`DELETE /v1/tasks/{task}/pin`) is stored on the hub for the person (rule E-50) and
+holds in every browser. Live: the `session` frames of the listed tasks join the tree at once; a session of a task the
+read did not list (a task created since) reads the tree again after two seconds. The rows are a windowed list
+`starts.tree` (100 rows at first, 50 per move, at most 200), indented by depth up to four levels (deeper rows name their
+level). The tab "Sessions" of a task (§5.3) keeps its operational facts (state, device, usage) and links here.
 
 ### 5.4 Operations tab
 

@@ -253,6 +253,11 @@ class Estate:
                 (new_id(), org, captured, self.task, writer.id, now),
             ),
             (
+                # the writer's pin of the task (ADR-715)
+                "INSERT INTO hub.task_pin (user_id, task_id, org_id, pinned_at) VALUES (%s, %s, %s, %s)",
+                (writer.id, self.task, org, now),
+            ),
+            (
                 "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at, reported_by)"
                 " VALUES (%s, 1, 'working', %s, %s, %s)",
                 (self.session, now, now, device.id),

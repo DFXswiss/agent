@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/session-starts.response.json",
+  "title": "GET /v1/orgs/{org}/session-starts response",
+  "description": "Body of a successful response to GET /v1/orgs/{org}/session-starts (03-api.md section 4.6, ADR-715): who started whom. The tasks of the workgroups the caller reads that have a session - open, closed within 24 hours or pinned by the caller; with `task` only that task - pinned first (newest pin first), then newest activity first, at most 200 (`more` counts the rest), each with its creator; the sessions of these tasks oldest first with ID, task, parent, model and start time only, at most 5000 (`sessions_cut`). Structure only: no title, prompt or output.",
+  "type": "object",
+  "properties": {
+    "generated_at": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "tasks": {
+      "type": "array",
+      "items": {
+        "$ref": "objects.json#/$defs/start_task"
+      },
+      "minItems": 0,
+      "maxItems": 200
+    },
+    "more": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "sessions": {
+      "type": "array",
+      "items": {
+        "$ref": "objects.json#/$defs/start_session"
+      },
+      "minItems": 0,
+      "maxItems": 5000
+    },
+    "sessions_cut": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "generated_at",
+    "tasks",
+    "more",
+    "sessions",
+    "sessions_cut"
+  ],
+  "additionalProperties": false
+}

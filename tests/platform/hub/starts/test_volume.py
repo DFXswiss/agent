@@ -1,0 +1,88 @@
+"""U-HUB-starts (volume, E-02): 1 000 open tasks in 10 workgroups, each with a main session, three subagents and a
+child of each subagent, plus 2 000 tasks closed long ago - the start tree of the readable half comes in one request
+within a generous time bound: the newest 200 tasks with all 1 000 of their sessions, the rest counted, nothing of the
+other half and nothing closed long ago (ADR-715)."""
+
+from __future__ import annotations
+
+import time
+from datetime import timedelta
+from typing import Any
+
+import pytest
+
+from agent_hub.sessions import starts as read
+from tests.platform.hub.attention.support import Situation
+from tests.platform.hub.orgs.support import new_id
+
+OPEN, CLOSED = 1000, 2000
+WORKGROUPS = 10
+SECONDS = 5.0
+"""Generous: the work device runs other suites in parallel; the read takes milliseconds on an idle machine."""
+
+V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
+"""A random UUID with the version digit of a UUIDv7 (the contracts accept only those IDs)."""
+_TASKS = """
+INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, closed_at)
+SELECT {V7}, %(org)s, (%(wgs)s::uuid[])[1 + i %% %(groups)s], %(owner)s,
+  CASE WHEN i < %(open)s THEN 'working' ELSE 'closed' END,
+  %(now)s - i * interval '1 second', %(now)s - i * interval '1 second', %(now)s - i * interval '1 second',
+  CASE WHEN i >= %(open)s THEN %(now)s - interval '3 days' END
+FROM generate_series(0, %(last)s) i
+""".replace("{V7}", V7)
+_MAIN = """
+INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, depth, state, model_id, created_at)
+SELECT {V7}, t.id, t.org_id, t.wg_id, t.owner_id, 0, 'working', 'claude-fable-5-2', t.created_at
+FROM hub.task t WHERE t.org_id = %(org)s
+""".replace("{V7}", V7)
+_CHILDREN = """
+INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, parent_session_id, depth, state, model_id, created_at)
+SELECT {V7}, p.task_id, p.org_id, p.wg_id, p.owner_id, p.id, p.depth + 1, 'working', 'claude-opus-5-5',
+  p.created_at + c * interval '1 millisecond'
+FROM hub.session p CROSS JOIN generate_series(1, %(count)s) c WHERE p.org_id = %(org)s AND p.depth = %(depth)s
+""".replace("{V7}", V7)
+
+
+@pytest.mark.timing
+def test_hundreds_of_sessions_in_one_request(situation: Situation) -> None:
+    scene, desk = situation.scene, situation.desk
+    wgs = [new_id() for _ in range(WORKGROUPS)]
+    with situation.hub.pool.connection() as connection, connection.transaction():
+        for index, wg in enumerate(wgs):
+            connection.execute(
+                "INSERT INTO hub.wg (id, org_id, is_default, created_seq) VALUES (%s, %s, false, 0)", (wg, desk.org)
+            )
+            if index % 2 == 0:
+                connection.execute(
+                    "INSERT INTO hub.wg_access (wg_id, user_id, access, granted_seq) VALUES (%s, %s, 'read', 0)",
+                    (wg, scene.reader.id),
+                )
+        values: dict[str, Any] = {
+            "org": desk.org,
+            "wgs": wgs,
+            "groups": WORKGROUPS,
+            "owner": scene.writer.id,
+            "open": OPEN,
+            "now": situation.hub.clock() - timedelta(seconds=1),
+            "last": OPEN + CLOSED - 1,
+        }
+        connection.execute(_TASKS, values)
+        connection.execute(_MAIN, values)
+        connection.execute(_CHILDREN, {**values, "count": 3, "depth": 0})
+        connection.execute(_CHILDREN, {**values, "count": 1, "depth": 1})
+        connection.execute("ANALYZE hub.task, hub.session, hub.event")  # what autovacuum does after a load
+    readable = set(wgs[::2])
+    started = time.monotonic()
+    response = scene.reader.browser.get(f"/v1/orgs/{desk.org}/session-starts")
+    assert time.monotonic() - started < SECONDS
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert len(body["tasks"]) == read.TASKS_MAX
+    assert body["more"] == OPEN // 2 - read.TASKS_MAX  # the open tasks of the readable half; none closed long ago
+    assert {row["task"]["wg_id"] for row in body["tasks"]} <= readable
+    activity = [(row["task"]["last_activity_at"], row["task"]["task_id"]) for row in body["tasks"]]
+    assert activity == sorted(activity, reverse=True)
+    listed = {row["task"]["task_id"] for row in body["tasks"]}
+    assert {row["task_id"] for row in body["sessions"]} == listed
+    assert len(body["sessions"]) == read.TASKS_MAX * 7  # main, three subagents, three grandchildren
+    assert body["sessions_cut"] is False

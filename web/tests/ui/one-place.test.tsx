@@ -48,6 +48,8 @@ const VIEWS: Readonly<Record<string, string>> = {
   AddSeveral: 'src/ui/subscriptions/SubscriptionManager.tsx',
   SubscriptionRequests: 'src/ui/screens/home/HomeScreen.tsx',
   PeopleView: 'src/ui/screens/home/HomeScreen.tsx',
+  // who started whom (ADR-715): the start tree of the organization, and with `?task=` of one task
+  StartsScreen: 'src/ui/screens/starts/routes.tsx',
 };
 
 /** View components rendered by several modules, with why that is one place. */
@@ -206,6 +208,8 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   '?tab=pulls': ['src/ui/screens/home/PullLine.tsx', 'src/ui/task-tabs/details/DetailsTab.tsx'],
   '?tab=charges': ['src/ui/task-tabs/details/DetailsTab.tsx'],
   '?tab=consumption': ['src/ui/task-tabs/details/DetailsTab.tsx'],
+  // the tab "Sessions" of a task leads to the start tree of that task (ADR-715)
+  '/o/:org/starts': ['src/ui/task-tabs/sessions/SessionsTab.tsx'],
 };
 
 function sources(dir: string): string[] {

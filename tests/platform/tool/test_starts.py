@@ -1,0 +1,244 @@
+"""Who started whom in the agent tool (ADR-715): `session starts` prints the start tree of an organization or of one
+task from one read - creators, main sessions with their verified titles, subagents at any depth with short ID, model,
+start time and how many they started, an orchestrator session with the tasks it created below it (inside the tree, at
+the top, in a cycle), the sessions per model - and `task pin` / `task unpin` store the pin at the hub, against the hub
+double. Answers outside the API shape are counted or refused."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from agent_platform import starts as tool_starts
+from agent_runner.crypto.ids import uuid7
+
+from .conftest import Tool
+from .fakes.session_starts import starts
+from .hubfake import HubFake, User
+from .test_attention import World
+
+FABLE, OPUS = "claude-fable-5-2", "claude-opus-5-5"
+
+
+def _session(task: str, sid: str, second: int, parent: str | None = None, model: str | None = OPUS) -> dict[str, Any]:
+    row = {
+        "session_id": sid,
+        "task_id": task,
+        "parent_session_id": parent,
+        "depth": 0 if parent is None else 1,
+        "state": "working",
+        "model_id": model,
+        "created_at": f"2026-12-07T12:00:{second:02d}.000Z",
+    }
+    return {"session": row, "usage": None, "transitions": []}
+
+
+def _tree(shown: dict[str, Any]) -> list[tuple[Any, ...]]:
+    return [(node["level"], node["kind"], node.get("session_id") or node.get("creator")) for node in shown["nodes"]]
+
+
+def test_starts_prints_the_tree_from_one_read(tool: Tool, hub: HubFake, account: User) -> None:
+    world = World(tool, hub, account)
+    first = world.task("Review the login flow")
+    second = world.task("Draft the release notes")
+    closed = world.task("An old task")
+    main, child, grandchild, great, other = (uuid7() for _ in range(5))
+    hub.tasks[first]["sessions"] = [
+        _session(first, main, 1, model=FABLE),
+        _session(first, child, 2, main),
+        _session(first, grandchild, 3, child),
+        _session(first, great, 4, grandchild, model=None),
+    ]
+    hub.tasks[second]["sessions"] = [_session(second, other, 5)]
+    hub.tasks[closed]["sessions"] = [_session(closed, uuid7(), 6)]
+    hub.tasks[closed]["task"]["state"] = "closed"
+    # the second task was created by an orchestrator: the main session of the first
+    orchestrator = {
+        "session_id": main,
+        "task_id": first,
+        "parent_session_id": None,
+        "model_id": FABLE,
+        "created_at": "2026-12-07T12:00:01.000Z",
+    }
+    starts(hub).creators[second] = {"kind": "agent", "id": uuid7(), "session": orchestrator}
+    code, shown = tool.run("session", "starts", "--org", world.org)
+    assert code == 0, shown
+    assert _tree(shown) == [
+        (0, "creator", "user"),
+        (1, "session", main),
+        (2, "session", child),
+        (3, "session", grandchild),
+        (4, "session", great),
+        (2, "session", other),
+    ]
+    nodes = {node.get("session_id"): node for node in shown["nodes"]}
+    assert nodes[None]["id"] == account.id
+    assert nodes[None]["started"] == 1
+    assert nodes[main] | {"title": None} == {
+        "level": 1,
+        "kind": "session",
+        "session_id": main,
+        "short_id": "-".join(main.split("-")[:2]),
+        "model_id": FABLE,
+        "model": "Fable 5.2",
+        "started_at": "2026-12-07T12:00:01.000Z",
+        "started": 2,
+        "task_id": first,
+        "number": hub.tasks[first]["task"]["number"],
+        "pinned": False,
+        "title": None,
+    }
+    assert nodes[main]["title"] == "Review the login flow"
+    assert nodes[other]["title"] == "Draft the release notes"
+    assert nodes[great]["model"] is None
+    assert nodes[great]["started"] == 0
+    assert "task_id" not in nodes[great]
+    assert shown["sessions"] == 5
+    assert shown["models"] == [
+        {"model_id": OPUS, "model": "Opus 5.5", "sessions": 3},
+        {"model_id": None, "model": None, "sessions": 1},  # equal counts by ID, no model first (as the web client)
+        {"model_id": FABLE, "model": "Fable 5.2", "sessions": 1},
+    ]
+    assert (shown["more"], shown["sessions_cut"], shown["unverified"]) == (0, False, 0)
+    assert isinstance(shown["generated_at"], str)
+    # the limit of the hub: the rest is counted
+    starts(hub).limit = 1
+    assert tool.run("session", "starts", "--org", world.org)[1]["more"] == 1
+
+
+def test_pin_orders_the_tasks_and_is_kept_at_the_hub(tool: Tool, hub: HubFake, account: User) -> None:
+    world = World(tool, hub, account)
+    older = world.task("Older task")
+    newer = world.task("Newer task")
+    for task, second in ((older, 1), (newer, 2)):
+        hub.tasks[task]["sessions"] = [_session(task, uuid7(), second)]
+    hub.tasks[older]["task"]["last_activity_at"] = "2026-12-07T11:00:00.000Z"
+    hub.tasks[newer]["task"]["last_activity_at"] = "2026-12-07T12:00:00.000Z"
+
+    def order() -> list[Any]:
+        return [node.get("task_id") for node in tool.run("session", "starts", "--org", world.org)[1]["nodes"]]
+
+    assert order() == [None, newer, older]
+    code, pinned = tool.run("task", "pin", "--task", older)
+    assert code == 0, pinned
+    assert pinned["task_id"] == older
+    assert pinned["pinned"] is True
+    assert isinstance(pinned["pinned_at"], str)
+    assert order() == [None, older, newer]
+    shown = tool.run("session", "starts", "--org", world.org)[1]
+    assert [node.get("pinned") for node in shown["nodes"]] == [None, True, False]
+    code, removed = tool.run("task", "unpin", "--task", older)
+    assert code == 0, removed
+    assert {key: removed[key] for key in ("task_id", "pinned", "pinned_at")} == {
+        "task_id": older,
+        "pinned": False,
+        "pinned_at": None,
+    }
+    assert order() == [None, newer, older]
+    # an answer about another task is refused
+    hub.hooks[("PUT", f"/v1/tasks/{older}/pin")] = lambda body, request: (200, {"task_id": newer, "pinned_at": None})
+    code, refused = tool.run("task", "pin", "--task", older)
+    assert code != 0, refused
+    assert refused["reason"] == "response_invalid", refused
+
+
+def test_one_task_and_the_creators_outside_the_tree(tool: Tool, hub: HubFake, account: User) -> None:
+    world = World(tool, hub, account)
+    host = world.task("The orchestrator's own task")
+    made = world.task("A task it made")
+    unknown = world.task("A task without a recorded creator")
+    host_main, made_main, unknown_main = uuid7(), uuid7(), uuid7()
+    hub.tasks[host]["sessions"] = [_session(host, host_main, 1, model=FABLE)]
+    hub.tasks[made]["sessions"] = [_session(made, made_main, 2)]
+    hub.tasks[unknown]["sessions"] = [_session(unknown, unknown_main, 3)]
+    agent = uuid7()
+    host_session = {
+        "session_id": host_main,
+        "task_id": host,
+        "parent_session_id": None,
+        "model_id": FABLE,
+        "created_at": "2026-12-07T12:00:01.000Z",
+    }
+    starts(hub).creators |= {made: {"kind": "agent", "id": agent, "session": host_session}, unknown: None}
+    # the view of one task: the orchestrator's task is not listed, so its session is the node at the top
+    code, shown = tool.run("session", "starts", "--org", world.org, "--task", made)
+    assert code == 0, shown
+    assert shown["task_id"] == made
+    assert _tree(shown) == [(0, "session", host_main), (1, "session", made_main)]
+    assert shown["nodes"][0]["started"] == 1
+    assert "task_id" not in shown["nodes"][0]
+    assert shown["sessions"] == 2
+    # the whole organization: an unknown creator and an agent without a session at the top
+    starts(hub).creators[host] = {"kind": "agent", "id": agent, "session": None}
+    whole = tool.run("session", "starts", "--org", world.org)[1]
+    tops = [(node["creator"], node["id"]) for node in whole["nodes"] if node["kind"] == "creator"]
+    assert sorted(tops, key=str) == sorted([("unknown", None), ("agent", agent)], key=str)
+    # a cycle of creators: the first orchestrator is a node at the top, the second below it once
+    made_session = host_session | {"session_id": made_main, "task_id": made, "model_id": OPUS}
+    starts(hub).creators[host] = {"kind": "agent", "id": agent, "session": made_session}
+    cycle = tool.run("session", "starts", "--org", world.org)[1]
+    shown_ids = [node["session_id"] for node in cycle["nodes"] if node["kind"] == "session"]
+    assert len(shown_ids) - len(set(shown_ids)) == 1  # the orchestrator at the top is also a node below
+    assert sum(1 for node in cycle["nodes"] if node["level"] == 0) == 2
+
+
+def test_answers_outside_the_api_shape(tool: Tool, hub: HubFake, account: User) -> None:
+    world = World(tool, hub, account)
+    task = world.task("A task")
+    main = uuid7()
+    hub.tasks[task]["sessions"] = [_session(task, main, 1)]
+    path = ("GET", f"/v1/orgs/{world.org}/session-starts")
+    row = hub.tasks[task]["task"]
+    session = {
+        "session_id": main,
+        "task_id": task,
+        "parent_session_id": None,
+        "model_id": OPUS,
+        "created_at": "2026-12-07T12:00:01.000Z",
+    }
+    person = {"kind": "user", "id": account.id, "session": None}
+    bad_tasks = [
+        "x",
+        {"task": "x", "pinned_at": None, "creator": None},
+        {"task": row, "pinned_at": None, "creator": {"kind": "device", "id": account.id, "session": None}},
+        {"task": row, "pinned_at": None, "creator": {"kind": "agent", "id": "x", "session": None}},
+        {"task": row, "pinned_at": None, "creator": {"kind": "agent", "id": account.id, "session": {"x": 1}}},
+        {"task": row | {"org_id": uuid7()}, "pinned_at": None, "creator": person},
+        {"task": row | {"task_id": "x"}, "pinned_at": None, "creator": person},
+        {"task": row | {"wg_id": "x"}, "pinned_at": None, "creator": person},
+    ]
+    bad_sessions = [
+        "x",
+        session | {"session_id": "x"},
+        session | {"task_id": "x"},
+        session | {"parent_session_id": "x"},
+        session | {"model_id": 5},
+        session | {"created_at": None},
+        session | {"task_id": uuid7()},
+    ]
+    answer = {
+        "generated_at": "2026-12-07T12:00:00.000Z",
+        "tasks": [*bad_tasks, {"task": row, "pinned_at": None, "creator": person}],
+        "more": -1,
+        "sessions": [*bad_sessions, session],
+        "sessions_cut": "yes",
+    }
+    hub.hooks[path] = lambda body, request: (200, answer)
+    code, shown = tool.run("session", "starts", "--org", world.org)
+    assert code == 0, shown
+    assert shown["unverified"] == len(bad_tasks) + len(bad_sessions)
+    assert (shown["more"], shown["sessions_cut"], shown["sessions"]) == (0, False, 1)
+    # the view of one task keeps only that task
+    focused = tool.run("session", "starts", "--org", world.org, "--task", uuid7())[1]
+    assert focused["nodes"] == []
+    assert focused["unverified"] == len(bad_tasks) + 1 + len(bad_sessions) + 1
+    hub.hooks[path] = lambda body, request: (200, {"tasks": None, "sessions": []})
+    code, refused = tool.run("session", "starts", "--org", world.org)
+    assert code != 0, refused
+    assert refused["reason"] == "response_invalid", refused
+
+
+def test_model_names_and_short_ids() -> None:
+    assert tool_starts.model_name("claude-sonnet-5-5") == "Sonnet 5.5"
+    assert tool_starts.model_name("gpt-5") == "gpt-5"
+    assert tool_starts.model_name(None) is None
+    assert tool_starts.short_id("0193000a-1b2c-7000-8000-000000000001") == "0193000a-1b2c"

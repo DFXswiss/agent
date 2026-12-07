@@ -1,0 +1,434 @@
+// "Who started whom" (ADR-715, 06-web.md section 5.3a): the start tree of the sessions of an organization - or, with
+// `?task=<id>`, of one task (the task's tab "Sessions" links here) - from the agent or person that created each task
+// over the task's main session down to every subagent. A line from a node down to a node below it means: the upper
+// one started the lower one. Each session shows exactly its short ID, its model (colour and name), its start time and
+// how many sessions or tasks it started; a task's main session also its title, a link to the task and the pin. The
+// header names the time of the data and the number of sessions, in total and per model. Structure only: no prompt, no
+// answer, no tool call.
+//
+// Data: one read of the hub (`core/sessions/starts.ts`, `loadStarts`); live: the sessions the live channel brings for
+// the listed tasks join the tree at once, a session of a task the read did not list (a task created since) reads the
+// tree again after `RELOAD_MS` (one request, never one per session). A pin is stored on the hub for the person (E-50)
+// and the tree is read again. The rows go through `WindowedList` (`starts.tree`), memoized on their content.
+import '../../../core/i18n/lazy/starts';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { formatEventTime, formatNumber, localTimeZone } from '../../../core/i18n';
+import { parseTime } from '../../../core/encoding/time';
+import { indentLevel, INDENT_LEVELS } from '../../../core/sessions/tree';
+import {
+  dataTime,
+  flattenStarts,
+  liveSessions,
+  loadStarts,
+  type ModelFamily,
+  modelFamily,
+  modelLabel,
+  type Origin,
+  SESSIONS_MAX,
+  setPin,
+  shortId,
+  type StartRow,
+  type Starts,
+  startTotals,
+  startTree,
+  TASKS_MAX,
+  unknownTask,
+} from '../../../core/sessions/starts';
+import { taskNumber } from '../../../core/agents/name';
+import { sendErrorCode } from '../../../core/tasks/send';
+import { useStore } from '../../hooks/useStore';
+import { useI18n } from '../../i18n';
+import { WindowedList } from '../../lists/WindowedList';
+import { useAppEnv } from '../../shell/context';
+import { useDirectory, useOrgView, useRowInfo, useTitles } from '../tasks/hooks';
+
+/** A session of a task the read did not list reads the tree again after this long (several arrive together). */
+export const RELOAD_MS = 2000;
+
+/** Rows shown at first, added per move, rendered at most. */
+export const WINDOW = 100;
+export const PAGE = 50;
+export const MAX_ROWS = 200;
+
+/** The colours of a model family: the left edge of the node and the badge (the badge always names the model). */
+export const FAMILY: Readonly<Record<ModelFamily, { readonly edge: string; readonly badge: string }>> = {
+  fable: { edge: 'border-l-purple-600', badge: 'bg-purple-100 text-purple-900' },
+  opus: { edge: 'border-l-green-700', badge: 'bg-green-100 text-green-900' },
+  sonnet: { edge: 'border-l-indigo-600', badge: 'bg-indigo-100 text-indigo-900' },
+  haiku: { edge: 'border-l-amber-600', badge: 'bg-amber-100 text-amber-900' },
+  other: { edge: 'border-l-gray-400', badge: 'bg-gray-100 text-gray-800' },
+};
+
+/** Indentation by `indentLevel` (static classes, `INDENT_LEVELS` + 1 entries); the line shows who started the row. */
+const INDENT: readonly string[] = [
+  '',
+  'ml-4 border-l-2 border-gray-300 pl-3',
+  'ml-8 border-l-2 border-gray-300 pl-3',
+  'ml-12 border-l-2 border-gray-300 pl-3',
+  'ml-16 border-l-2 border-gray-300 pl-3',
+];
+
+type Status =
+  { readonly kind: 'loading' } | { readonly kind: 'ready' } | { readonly kind: 'error'; readonly code: string };
+
+interface Item {
+  readonly row: StartRow;
+  readonly org: string;
+  /** The task's title (or its fallback) on a task's main session, null on every other node. */
+  readonly title: string | null;
+  /** Whether a session node links to its session page (its task is one of the read's). */
+  readonly linked: boolean;
+  /** The name of an agent or a person at the top (null for every other node). */
+  readonly name: string | null;
+  readonly pinned: boolean;
+  readonly busy: boolean;
+  readonly onPin: (task: string, pinned: boolean) => void;
+}
+
+const key = (item: Item): string => item.row.node.key;
+
+export const sameItem = (a: Item, b: Item): boolean =>
+  a.row.node === b.row.node &&
+  a.row.depth === b.row.depth &&
+  a.org === b.org &&
+  a.title === b.title &&
+  a.linked === b.linked &&
+  a.name === b.name &&
+  a.pinned === b.pinned &&
+  a.busy === b.busy &&
+  a.onPin === b.onPin;
+
+/** The model badge: colour and name, never colour alone. */
+export function ModelBadge({ model }: { readonly model: string | null }) {
+  const { t } = useI18n();
+  const family = modelFamily(model);
+  return (
+    <span
+      className={`rounded-full px-2 text-xs font-semibold ${FAMILY[family].badge}`}
+      data-testid="starts.model"
+      data-family={family}
+    >
+      {modelLabel(model) ?? t('starts.model.unknown')}
+    </span>
+  );
+}
+
+function StartTime({ at }: { readonly at: string }) {
+  const { app } = useAppEnv();
+  const { locale } = useI18n();
+  return (
+    <span className="text-xs text-gray-600" data-testid="starts.time">
+      {formatEventTime(parseTime(at), { locale, timeZone: localTimeZone(), now: app.tasks.now() })}
+    </span>
+  );
+}
+
+function Started({ count }: { readonly count: number }) {
+  const { t, locale } = useI18n();
+  return count === 0 ? null : (
+    <span className="text-xs text-gray-600" data-testid="starts.started" data-count={count}>
+      {t('starts.started', { count: formatNumber(count, locale) })}
+    </span>
+  );
+}
+
+function originText(t: (key: string, params?: Record<string, string>) => string, origin: Origin, name: string | null) {
+  if (origin.kind === 'unknown') return t('starts.origin.unknown');
+  if (origin.kind === 'session') return t('starts.origin.session');
+  const shown = name ?? shortId(origin.id);
+  return t(origin.kind === 'agent' ? 'starts.origin.agent' : 'starts.origin.user', { name: shown });
+}
+
+function Node({ item }: { readonly item: Item }) {
+  const { t } = useI18n();
+  const { node, depth } = item.row;
+  const level =
+    depth > INDENT_LEVELS ? (
+      <span className="text-xs text-gray-600">{t('starts.level', { depth: String(depth) })}</span>
+    ) : null;
+  if (node.kind === 'origin') {
+    const origin = node.origin;
+    const session = origin.kind === 'session' ? origin.session : null;
+    return (
+      <div
+        className={`inline-flex flex-wrap items-center gap-2 rounded-lg border border-l-4 border-gray-200 bg-white px-3 py-1.5 ${FAMILY[modelFamily(session?.model_id ?? null)].edge}`}
+        data-testid="starts.origin"
+        data-origin={origin.kind}
+      >
+        <b className="font-semibold">{originText(t, origin, item.name)}</b>
+        {session !== null && (
+          <>
+            <code className="font-mono text-sm">{shortId(session.session_id)}</code>
+            <ModelBadge model={session.model_id} />
+            <StartTime at={session.created_at} />
+          </>
+        )}
+        <Started count={node.children.length} />
+        {level}
+      </div>
+    );
+  }
+  const session = node.session;
+  const id = <code className="font-mono text-sm">{shortId(session.session_id)}</code>;
+  const task = node.task;
+  return (
+    <div
+      className={`inline-flex flex-wrap items-center gap-2 rounded-lg border border-l-4 border-gray-200 bg-white px-3 py-1.5 ${FAMILY[modelFamily(session.model_id)].edge}`}
+      data-testid="starts.session"
+      data-session={session.session_id}
+    >
+      {item.title !== null && task !== null && (
+        <Link
+          className="font-semibold text-blue-800 underline"
+          to={`/o/${encodeURIComponent(item.org)}/t/${encodeURIComponent(task.task.task_id)}`}
+          data-testid="starts.task"
+        >
+          {item.title}
+        </Link>
+      )}
+      {node.task === null && depth === 0 && <b className="font-semibold">{t('starts.origin.session')}</b>}
+      {item.linked ? (
+        <Link
+          className="text-blue-800 underline"
+          to={`/o/${encodeURIComponent(item.org)}/s/${encodeURIComponent(session.session_id)}`}
+          data-testid="starts.link"
+        >
+          {id}
+        </Link>
+      ) : (
+        id
+      )}
+      <ModelBadge model={session.model_id} />
+      <StartTime at={session.created_at} />
+      <Started count={node.children.length} />
+      {level}
+      {task !== null && (
+        <button
+          type="button"
+          className="min-h-11 rounded-lg px-2 text-sm text-blue-800 hover:bg-gray-50 disabled:text-gray-500"
+          aria-pressed={item.pinned}
+          disabled={item.busy}
+          onClick={() => item.onPin(task.task.task_id, !item.pinned)}
+          data-testid="starts.pin"
+          data-pinned={item.pinned}
+        >
+          {t(item.pinned ? 'starts.unpin' : 'starts.pin')}
+        </button>
+      )}
+    </div>
+  );
+}
+
+const attributes = (item: Item) => ({
+  className: `py-1 ${INDENT[indentLevel(item.row.depth)]!}`,
+  'data-testid': 'starts.node',
+  'data-key': item.row.node.key,
+  'data-depth': item.row.depth,
+});
+
+/** Reads the tree once per org and task, and again on `reload()`; a newer read replaces an older one. */
+function useStarts(org: string, task: string | null) {
+  const { app } = useAppEnv();
+  const [state, setState] = useState<{ readonly status: Status; readonly starts: Starts | null }>({
+    status: { kind: 'loading' },
+    starts: null,
+  });
+  const [round, setRound] = useState(0);
+  useEffect(() => {
+    let live = true;
+    loadStarts(app.tasks, org, task).then(
+      (starts) => live && setState({ status: { kind: 'ready' }, starts }),
+      (failure: unknown) =>
+        live && setState((previous) => ({ ...previous, status: { kind: 'error', code: sendErrorCode(failure) } })),
+    );
+    return () => {
+      live = false;
+    };
+  }, [app, org, task, round]);
+  const reload = useCallback(() => setRound((value) => value + 1), []);
+  return { ...state, reload };
+}
+
+export function StartsScreen() {
+  const { org } = useParams() as { readonly org: string };
+  const [params] = useSearchParams();
+  const task = params.get('task');
+  const { app } = useAppEnv();
+  const { t, locale, error } = useI18n();
+  const { state } = useOrgView(org);
+  const directory = useDirectory(org, state !== null);
+  const { status, starts, reload } = useStarts(org, task);
+  const [pinning, setPinning] = useState<{ readonly task: string | null; readonly code: string | null }>({
+    task: null,
+    code: null,
+  });
+  const sessions = useStore((store) => store.tasks.sessions, app.store);
+  const live = useMemo(() => (starts === null ? [] : liveSessions(starts, sessions)), [starts, sessions]);
+  // a session of a task the read did not list: read again (the overview only; one task is one task)
+  const stale = starts !== null && task === null && unknownTask(starts, org, sessions);
+  useEffect(() => {
+    if (!stale) return;
+    const timer = setTimeout(reload, RELOAD_MS);
+    return () => clearTimeout(timer);
+  }, [stale, reload]);
+  const rows = useMemo(() => (starts === null ? [] : starts.tasks.map((item) => item.task)), [starts]);
+  useTitles(rows);
+  const info = useRowInfo(rows);
+  const onPin = useCallback(
+    (id: string, pinned: boolean) => {
+      setPinning({ task: id, code: null });
+      setPin(app.tasks, id, pinned).then(
+        () => {
+          setPinning({ task: null, code: null });
+          reload();
+        },
+        (failure: unknown) => setPinning({ task: null, code: sendErrorCode(failure) }),
+      );
+    },
+    [app, reload],
+  );
+  const tree = useMemo(() => (starts === null ? [] : flattenStarts(startTree(starts, live))), [starts, live]);
+  const items = useMemo(() => {
+    if (starts === null) return [];
+    const listed = new Set(starts.tasks.map((item) => item.task.task_id));
+    return tree.map((row): Item => {
+      const node = row.node;
+      const main = node.kind === 'session' ? node.task : null;
+      const title = main === null ? null : info.get(main.task.task_id)?.title;
+      const number = main === null ? null : taskNumber(main.task);
+      const origin = node.kind === 'origin' ? node.origin : null;
+      return {
+        row,
+        org,
+        title:
+          main === null
+            ? null
+            : title?.status === 'verified'
+              ? title.text
+              : number === null
+                ? t('starts.task.unnamed')
+                : t('starts.task.untitled', { number: String(number) }),
+        linked: node.kind === 'session' && listed.has(node.session.task_id),
+        name:
+          origin !== null && (origin.kind === 'agent' || origin.kind === 'user')
+            ? (directory.members.get(origin.id) ?? null)
+            : null,
+        pinned: main !== null && main.pinned_at !== null,
+        busy: main !== null && pinning.task === main.task.task_id,
+        onPin,
+      };
+    });
+  }, [starts, tree, info, org, t, directory, pinning.task, onPin]);
+  const totals = useMemo(() => startTotals(tree), [tree]);
+  const base = `/o/${encodeURIComponent(org)}`;
+  return (
+    <main
+      className="mx-auto flex w-full max-w-5xl flex-col gap-4 p-4"
+      data-testid="starts.screen"
+      data-task={task ?? ''}
+    >
+      <h1 className="text-xl font-semibold">{t('starts.title')}</h1>
+      <p className="text-sm text-gray-700">{t('starts.intro')}</p>
+      <div className="flex flex-wrap items-center gap-3">
+        {task !== null && (
+          <>
+            <span className="text-sm font-medium" data-testid="starts.focus">
+              {t('starts.focus')}
+            </span>
+            <Link className="text-sm text-blue-800 underline" to={`${base}/starts`} data-testid="starts.all">
+              {t('starts.all')}
+            </Link>
+          </>
+        )}
+        <button
+          type="button"
+          className="min-h-11 rounded-lg border border-gray-300 bg-white px-3 text-sm hover:bg-gray-50"
+          onClick={reload}
+          data-testid="starts.reload"
+        >
+          {t('starts.reload')}
+        </button>
+      </div>
+      {status.kind === 'error' && (
+        <p role="alert" className="text-sm text-red-800" data-testid="starts.error" data-code={status.code}>
+          {error(status.code).title}
+        </p>
+      )}
+      {pinning.code !== null && (
+        <p role="alert" className="text-sm text-red-800" data-testid="starts.pin.error">
+          {t('starts.pin.failed', { error: error(pinning.code).title })}
+        </p>
+      )}
+      {starts === null ? (
+        status.kind === 'loading' && (
+          <p className="text-sm text-gray-600" data-testid="starts.loading">
+            {t('starts.loading')}
+          </p>
+        )
+      ) : (
+        <>
+          <section className="flex flex-col gap-2" aria-label={t('starts.models')} data-testid="starts.header">
+            <p className="text-sm text-gray-700" data-testid="starts.as-of">
+              {t('starts.as-of', {
+                time: formatEventTime(dataTime(starts, live), {
+                  locale,
+                  timeZone: localTimeZone(),
+                  now: app.tasks.now(),
+                }),
+                count: formatNumber(totals.sessions, locale),
+              })}
+            </p>
+            <ul className="flex flex-wrap gap-3 text-sm" data-testid="starts.totals">
+              {totals.models.map((entry) => (
+                <li
+                  key={entry.model ?? ''}
+                  className="flex items-center gap-2"
+                  data-testid="starts.total"
+                  data-model={entry.model ?? ''}
+                  data-count={entry.count}
+                >
+                  <ModelBadge model={entry.model} />
+                  <span>{formatNumber(entry.count, locale)}</span>
+                </li>
+              ))}
+            </ul>
+            {starts.more > 0 && (
+              <p className="text-sm text-gray-600" data-testid="starts.more" data-count={starts.more}>
+                {t('starts.more', { count: formatNumber(starts.more, locale), max: formatNumber(TASKS_MAX, locale) })}
+              </p>
+            )}
+            {starts.sessionsCut && (
+              <p className="text-sm text-gray-600" data-testid="starts.cut">
+                {t('starts.cut', { max: formatNumber(SESSIONS_MAX, locale) })}
+              </p>
+            )}
+          </section>
+          <section aria-label={t('starts.title')} className="overflow-x-auto">
+            <WindowedList
+              listId="starts.tree"
+              items={items}
+              getKey={key}
+              Row={Node}
+              same={sameItem}
+              newest="start"
+              size={WINDOW}
+              page={PAGE}
+              maxRows={MAX_ROWS}
+              as="ul"
+              className="flex flex-col"
+              rowHeight="sm"
+              rowAttributes={attributes}
+              testId="starts.tree"
+              empty={
+                <p className="text-sm text-gray-600" data-testid="starts.empty">
+                  {t('starts.empty')}
+                </p>
+              }
+            />
+          </section>
+        </>
+      )}
+    </main>
+  );
+}

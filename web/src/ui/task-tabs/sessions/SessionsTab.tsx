@@ -5,7 +5,8 @@
 // `ui/screens/devices/labels.ts`), model and usage (tokens and cost of the session, slice `usage`), "Cancelled
 // because the device failed" for a session the hub ended when it moved the task to another device (ADR-087
 // section 3); each node links to the session detail `/o/:org/s/:session`
-// (session chat, children, browser).
+// (session chat, children, browser). Above the tree a link leads to "Who started whom" of the task (ADR-715,
+// `/o/:org/starts?task=<id>`), the one place of the start tree.
 //
 // Many sessions (ADR-086 section 1): the tree is flattened depth first (the depth indents a row) into a
 // `WindowedList` (`WINDOW` rows at first, `PAGE` per move, at most `MAX_ROWS`); one selector delivers the task's
@@ -308,6 +309,7 @@ export function SessionsTab({ orgId, taskId }: TaskTabProps) {
     [nodes],
   );
   const presence = useDevicePresence(orgId, devices);
+  const startsQuery = new URLSearchParams({ task: taskId }).toString();
   const items = useMemo(
     () =>
       nodes.map((node): Item => {
@@ -325,7 +327,14 @@ export function SessionsTab({ orgId, taskId }: TaskTabProps) {
     [nodes, orgId, number, taskIdentity, name, presence, own.usage],
   );
   return (
-    <section aria-label={t('task.sessions.label')} data-testid="sessions">
+    <section aria-label={t('task.sessions.label')} className="flex flex-col gap-2" data-testid="sessions">
+      <Link
+        className="flex min-h-11 items-center self-start text-sm text-blue-800 underline"
+        to={`/o/${encodeURIComponent(orgId)}/starts?${startsQuery}`}
+        data-testid="sessions.starts"
+      >
+        {t('task.sessions.starts')}
+      </Link>
       <WindowedList
         listId="task.sessions"
         items={items}
