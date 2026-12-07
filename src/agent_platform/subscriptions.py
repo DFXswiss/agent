@@ -24,9 +24,10 @@ measure only). The token is created on the device and never printed here.
   selection skips it meanwhile. Apart from them, under `shared` (ADR-703): every subscription of another owner the
   user's sessions may use (the operator's pool, an organization's share; the hub's `shared`, none from an older hub),
   most room first - `label` (`shared-` and the last eight characters of its ID; no owner, no name, no address), `use`
-  (`pool`, the user's organizations it is shared with), the last reading as above without the measuring device,
-  `state`, `mine` (per running window, `five_hour` and `week`, the user's requests, tokens, sessions, `token_share`
-  and `estimated_percent`) and `tasks` (the user's tasks with their sessions on it in the running week);
+  (`pool`, the organizations its use names that the user and the owner are both active members of), the last reading
+  as above without the measuring device, `state`, `mine` (per running window, `five_hour` and `week`, the user's
+  requests, tokens, sessions, `token_share` and `estimated_percent`) and `tasks` (the user's tasks with their sessions
+  on it in the running week);
   `shared_truncated` says the hub listed only the 100 most recently changed of them (ADR-086 section 2).
 - `subscriptions add --name [--note] [--automatic [--email]]`: a new record ID and `claude.login` with
   `subscription_id`, `name`, `note` (and `email`) to the device the hub prefers for the purpose `subscription_login`

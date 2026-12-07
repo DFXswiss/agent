@@ -37,8 +37,9 @@ The user decided (2026-12-03):
    after the second review of #703: the owner's client writes the mirror, so without this an outsider could name any
    organization and fill its members' lists; amended again 2026-12-07 after the second review of #730: this is
    narrower than what a device fetches and the runner allows - `store.shared_for` takes a record when the device is
-   eligible for its owner through any organization they share, and `Pool.allowed` checks only the sealed use - so on a
-   device that serves several organizations a session may use a record this list leaves out), or puts it into the
+   eligible for its owner through any organization they share, and `Pool.allowed` checks the sealed use, not the
+   owner's membership - so on a device that serves several organizations a session may use a record this list leaves
+   out), or puts it into the
    operator's pool while the verified platform log
    grants the operator's subscriptions to one of those organizations and the owner holds the platform role `operator`
    there - the rule the runner applies to the sealed use (ADR-090 §3). The hub knows only the mirror. The runner's check
