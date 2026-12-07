@@ -1041,10 +1041,11 @@ expired → `duplicate`; H6 accept: take the slot with `expires_at = now + windo
 stored as `rejected` without H2–H6 (still audited). Every outcome writes `operation` + transition + audit.
 GitHub identities (KOR-47, ADR-078 §6): `triggered_by` is the human whose instruction the operation follows and
 `github_identity` the identity a `github.*` operation acts with (for `subagent.request`: the child session's
-identity). The hub stores both on the operation and in its audit and returns them with the operation rows. With H2 it
-denies (`rights_denied`) a `triggered_by` that is no active member of the task's organization and a
-`github_identity` that is neither an own record of that human (or of the task owner without `triggered_by`) nor a
-company record of an organization the human is an active member of; and a `github.*` registration without
+identity). The hub stores both on the operation and in its audit and returns them with the operation rows. With H2a
+(as amended by ADR-636, KONZEPT E-58) it denies (`rights_denied`) a `github_identity` that is neither an own record of
+the task owner nor - never in a private organization, ADR-113 - a company record of an organization the owner is an
+active member of; `triggered_by` decides nothing: one that names no active member of the task's organization is
+accepted, and the audit then names nobody. It also denies a `github.*` registration without
 `github_identity` (a runner from before KOR-47) when the task or session has a GitHub identity or a default of the
 task's workgroup or organization exists, so an old runner never acts with another account than the chosen one.
 `subagent.request`: the child session gets the registration's `github_identity`, else its parent's.

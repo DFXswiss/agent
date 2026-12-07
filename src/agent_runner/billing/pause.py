@@ -26,10 +26,11 @@ session, so no prompt is handed over in between:
 
 **The person of the interrupted turn** (HOT-28): the pause records the acting user of the session's turn
 (`runner.credit_pause.actor_id`, `acting.TURN_ACTOR`); the continuation is stored with that person before it is handed
-over (`acting.continuation`), so the continued turn acts for the same person - also after a restart of the daemon -
-while its sender line stays the platform's. A turn without acting user stays without one, and so does a turn whose
-person no longer writes in the session's workgroup (`acting.still_acting`, checked in the transaction that stores the
-continuation). The audit `session.continued` (`acting.continued`) names the person the continued turn acts for.
+over (`acting.continuation`), so the continued turn is attributed to the same person for the audit only - also after a
+restart of the daemon - while its sender line stays the platform's; its access follows the task (ADR-636,
+`credentials.acting`). A turn without acting user stays without one, and so does a turn whose person no longer writes
+in the session's workgroup (`acting.still_acting`, checked in the transaction that stores the continuation). The audit
+`session.continued` (`acting.continued`) names the person the continued turn is attributed to.
 
 `deferred(env, session)`: while its org is exhausted no prompt is handed to a session this device acts on - neither
 to a suspended one (no resume) nor to one that is still idle before the pause; the prompt stays pending and is
