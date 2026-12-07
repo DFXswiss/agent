@@ -4,7 +4,10 @@
 // page by page on demand – never every page in a loop.
 //
 // An old hub does not know `before` and answers it with `400 request_invalid` (or, ignoring it, with an ascending
-// page: `next_after` instead of `next_before`). The client then repeats the request once without it (or takes that
+// page: `next_after` instead of `next_before`); a hub that refuses the query's first ascending page as well refuses the
+// query itself (a kind it does not know): that refusal is passed on (`refusesQuery`), the hub keeps its `before`. A
+// newest-first page whose `next_before` does not lie below its `before` is `unavailable` (no caller loops on it). For a
+// refused `before` the client repeats the request once without it (or takes that
 // page), remembers for this hub (per signed client, i.e. per loaded configuration) that `before` is not supported,
 // and reads the same page with bounded ascending pages instead: a window of `OLD_SPAN` scope seqs below `before`,
 // widened at most `OLD_WINDOWS` times while it holds fewer than `limit` matching events. The scope's head is learned
@@ -91,6 +94,22 @@ export const ascending = (items: readonly StoredEvent[]): StoredEvent[] =>
   items.map(normal).sort((a, b) => a.scope_seq - b.scope_seq);
 
 /**
+ * Whether the hub refuses `query` itself (`400 request_invalid` also for its first ascending page, which an old hub
+ * without `before` answers): then a refused `before` page was the query's fault (an unknown kind), not `before`'s.
+ * Only a probe the hub answered shows a hub without `before`: any other failure of the probe (`503`, a lost
+ * connection) is passed on, and the hub is not taken for an old one.
+ */
+async function refusesQuery(client: Client, scopeId: string, query: EventsQuery): Promise<boolean> {
+  try {
+    await client.request('GET', eventsTarget(scopeId, query, { after: 0 }, 1));
+    return false;
+  } catch (error) {
+    if (error instanceof HubError && error.code === 'request_invalid') return true;
+    throw error;
+  }
+}
+
+/**
  * The newest page of `query` below `before` (default: the newest of all), at most `limit` events. An old hub is
  * served by bounded ascending pages (module comment).
  */
@@ -107,6 +126,9 @@ export async function eventsBefore(
       body = await client.request('GET', eventsTarget(scopeId, query, { before }, limit));
     } catch (error) {
       if (!(error instanceof HubError && error.code === 'request_invalid')) throw error;
+      // the same query without `before` refused as well: the query itself is unknown to the hub (a kind of a newer
+      // contract, ADR-455 section 9), not `before` – passed on, the hub is not taken for one without `before`
+      if (await refusesQuery(client, scopeId, query)) throw error;
       unsupported.add(client);
       return (await oldPages()).ascendingBefore(client, scopeId, query, before, limit);
     }
@@ -120,7 +142,9 @@ export async function eventsBefore(
       !isRecord(body) ||
       !Array.isArray(body.events) ||
       !body.events.every(isStored) ||
-      !(body.next_before === null || isSeq(body.next_before))
+      !(body.next_before === null || isSeq(body.next_before)) ||
+      // a page that leads no further back would make every caller's loop read it again without end
+      (body.next_before !== null && body.next_before >= before)
     )
       throw new HubError('unavailable', 200);
     const events = ascending(body.events).filter((item) => item.scope_seq < before);
