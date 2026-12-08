@@ -1043,7 +1043,7 @@ main session (`core/sessions/failover.ts`; missing or malformed: nothing is show
 
 | Field | Shown (en / de) |
 |---|---|
-| `interrupted_at`, session not `stopped`/`failed` | warning box (`role="status"`) "Interrupted – the device has been unreachable since {time}. The task continues once the device is back or another suitable device can take it over." / "Unterbrochen – das Gerät ist seit {time} nicht erreichbar. …", with "Choose automatically" for writers while the task is pinned to the failed device |
+| `interrupted_at` (the hub sends it null once the session ended) | warning box (`role="status"`) "Interrupted – the device has been unreachable since {time}. The task continues once the device is back or another suitable device can take it over." / "Unterbrochen – das Gerät ist seit {time} nicht erreichbar. …", with "Choose automatically" for writers while the task is pinned to the failed device |
 | `failover_of` without `cut: true` | muted line "Continued on another device after a device failure (from the last saved checkpoint)" / "Nach einem Geräteausfall auf einem anderen Gerät fortgesetzt (Stand des letzten gesicherten Checkpoints)" |
 | `failover_of` with `cut: true` (ADR-631 §6 step 4) | no device failure line: the session repeats a turn cut on a device short of room, and the move note below shows it |
 
@@ -1054,7 +1054,7 @@ error code).
 **A move off a device short of room** (ADR-631 §9; the hub writes it only with `AGENT_HUB_CAPACITY_MOVE=1`).
 No step before a move: the person is not asked. Afterwards `TaskMoveNote`, below the device failure notice, shows the
 newest audit row `task.moved {from_device, to_device, reason, cut}` of the task (`core/sessions/moves.ts`, read from
-`GET /v1/orgs/{org}/audit?action=task.moved&task=` like the model switch line, §5.1c: when the page opens, when the
+`GET /v1/orgs/{org}/audit?action=task.moved&task=`: when the page opens, when the
 task or its main session changes state and after a reconnect; a row outside the contract is left out). The row names
 the released session; the note is shown while that session is the task's current main session (right after its end,
 also when the end created no next session), or the session the current one continues after a cut (`failover_of`), or
@@ -1085,10 +1085,10 @@ error code); it does not claim that a move happened, since a release may end wit
 ### 5.1c Model switch line (task page, KOR-50, [ADR-081](../adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md) §5)
 
 Below the resume notice the task page shows the newest switch of the model access of one of its sessions (audit row
-`session.model_switched`, read from `GET /v1/orgs/{org}/audit?action=session.model_switched&task=`): "Model switched:
+`session.model_switched`, served by the hub as `model_switch` of `GET /v1/tasks/{task}`): "Model switched:
 own subscription → DFX access over OpenRouter (model) · used up until 14:05" (cause `exhausted` with or without
 the time, `unusable`, `released`; the owner's own subscription is named "own subscription" / "eigenes Abo", the operator's pool "organization's subscription" / "Abo der Organisation"; no customer text says "operator" / "Betreiber"). A session the platform continued after its access was renewed (cause `renewed`, HOT-26, ADR-092 §5) shows the quiet line "Access renewed – continuing (own subscription)" / "Zugang erneuert – weiter (eigenes Abo)" instead; a session that waits because no subscription covers its model (cause `model_unavailable`, ADR-081 §4 point 8) shows "Waiting: no subscription with access to <model> free" / "Wartet: kein Abo mit Zugang zu <Modell> frei". It is read when the page opens, when the task or its main session changes state and
-after a reconnect; without a switch, or when the audit cannot be read, nothing is shown.
+after a reconnect; without a switch, or when the task cannot be read, nothing is shown.
 
 ### 5.2a Claude Code (`/o/:org/t/:task?tab=terminal`, [E-43](../KONZEPT.md#e-43), [ADR-105](../adr/105-claude-code-view-as-task-default.md))
 
@@ -1193,7 +1193,8 @@ the UI health report names it `task.details`. "Claude Code" (§5.2a) and Chat fo
   page's card (§4.0 "One state per card": "Result ready – waiting for you", "Agent is working", "Failed · …", "No agent
   started", …, the hub's `agent_state` of the task's attention record: `attention` of `GET /v1/tasks/{task}`, then the
   `attention` frames; no state is shown until the hub's record arrives), the same line as in the head of the task –, created by (the
-  signed author, KOR-04) and when, the last change (the later of the last activity and the last state change), and the
+  signed author, KOR-04) and when, the last change (the hub's `last_change_at`: the later of the last activity and the
+  last state change; "–" from an older hub), and the
   total of the task's charges as a link
   to the tab Costs (`GET /v1/tasks/{task}/charges`, read again when the task changes its state and after a reconnect;
   left out when the hub refuses it with `forbidden` or `not_found`; any other failure is the Costs tab's alert with
@@ -1425,9 +1426,14 @@ one the hub refuses (`not_found`, `forbidden`) reads "a task you cannot read".
   reader writes settled events to the store at most once per frame (16 ms), so a burst of thousands of events costs
   a few store updates.
 - Input: only here, only for `task:write`. Send = `prompt` event via `POST /v1/tasks/{task}/prompts`. While the main
-  session is `working`, input stays enabled (prompt is queued by the session) and a **Stop** button (`interrupt`)
-  plus a menu **End session** (`stop`) are shown (`POST /v1/sessions/{id}/control`). "Close task"
-  (`POST /v1/tasks/{task}/close`) in the task menu.
+  session is `working`, input stays enabled (prompt is queued by the session). A **Stop** button (`interrupt`) and a
+  menu **End session** (`stop`) are shown while the main session's row offers them (`session_row.controls` of the hub:
+  `interrupt` while it is `working`, `stop` until it begins to end; `POST /v1/sessions/{id}/control`). "Close task"
+  (`POST /v1/tasks/{task}/close`) in the task menu. The task page offers its actions - "Close task", "Rename" of the
+  agent, the GitHub identity, the profile ("Change"), the working modes and "Start agent" - only where the hub's
+  `task_row.actions` names them (by the task's state; contracts/changes/TASK-SESSION-FACTS.md) and the user is a writer
+  by the verified log (zero trust: both must hold). The runtime of the task and of each session is the hub's
+  (`runtime_ms`, or the clock from `runtime_since` while it runs), the role badge of a session its `effective_profile`.
 - Read-only users see no composer and no control buttons; a notice "You have read access" is shown.
 - **Queue (KOR-46, ADR-083 §3)**, above the composer for every reader: `GET /v1/tasks/{task}/queue`, reloaded when
   the task's prompts, sessions or the task change. "N instructions waiting" (none: nothing shown), the waiting prompts
@@ -1542,9 +1548,11 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   chosen offset – at most 2 MiB from a chunk boundary – into an off-screen terminal, then shows it; playback
   1×/4×/16×).
 - An orchestrator on DFX hardware (KOR-57, `11-agent-access.md` §11, ADR-082 §6, ADR-432): for the task owner of a
-  running (`working`, `idle`) main session the header asks `GET /v1/sessions/{id}/orchestrator` and offers "Make this
-  session an orchestrator" / "Diese Session als Orchestrator" only when the hub says `available` (the owner's private
-  organization, a platform device); a session that is an orchestrator already says so. The dialog (loaded when it
+  running main session (the hub's `running` of the session row, TASK-SESSION-FACTS; a row of an older hub without it
+  counts as not running) the header asks `GET /v1/sessions/{id}/orchestrator`, again whenever the session's state
+  changes, and offers "Make this session an orchestrator" / "Diese Session als Orchestrator" only when the hub says
+  `available` (the owner's private organization, a platform device; the hub refuses a `starting` or `suspended`
+  session with `not_running`); a session that is an orchestrator already says so. The dialog (loaded when it
   opens) asks for the session's keys, checks `device_sig` and the fingerprint under the device key of the verified
   platform log (`pairing_mismatch` otherwise), names the session, its device and the full access, says "It becomes one
   of your orchestrators. Your other orchestrators stay connected." (it names no orchestrator to replace, ADR-432), runs

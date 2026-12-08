@@ -7,7 +7,8 @@ subscribes). A closed task is never changed here; `close_task` closes it and `re
 back to the derivation (a follow-up prompt after closing).
 
 Lock order of the tasks area (every writer keeps it, so no two writers deadlock): a follow-up prompt first takes the
-per-task prompt lock (`agent_hub.tasks.service.add_prompt`, an advisory lock no other writer takes), then events
+per-task prompt lock (`agent_hub.tasks.service.add_prompt`, an advisory lock only the writers of a task's prompts
+take, each before any other lock: also the withdrawal of a prompt and the conflict watch's report), then events
 (`append_events`: org rows, scope heads), then the task row (`lock_task`), then its session rows, then audit rows.
 Both `refresh_task` and `close_task` end with the refresh of the task's attention record (`agent_hub.attention.store`,
 ADR-076), which takes the audit lock before the attention row. A task that `refresh_task` leaves `idle` is then booked

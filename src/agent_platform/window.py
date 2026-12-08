@@ -28,7 +28,8 @@ switched-off computer never stop, pause or change the session; opening it again 
   nothing itself: the window it opens does, and the hub decides the rights as for every window.
 - `window open TASK [--session SESSION]`: the window of any task the person may read, also one not created here and
   on another computer; with `--session`, the window of that session of the task - a subagent's as well as the main
-  session (E-56, change of 2026-12-04); it ends when that session ends instead of waiting for the next main session.
+  session (E-56, change of 2026-12-04); it ends when that session ends (the hub's `running` is false) instead of
+  waiting for the next main session; with an older hub that serves no `running` it keeps waiting and says so.
   In a terminal it says in one line that Claude Code is starting while the main session has no pane yet, then attaches
   (`terminal.attach`) and gives this terminal to `ssh`: full screen, colours, resize, scrolling, mouse, copy and paste
   and every key are tmux's own. A person who may only read the task watches (`tmux attach -r`); the hub refuses a person
@@ -608,18 +609,23 @@ def window_open(account: Account, local: Local, task: str, session: str | None =
 
 
 def named(account: Account, task: str, session: str) -> dict[str, Any]:
-    """Device, VM and state of the session `session`, read on its own (`GET /v1/sessions/{id}`, `sessions.session_row`:
-    a task's answer lists only its first sessions); `invalid_argument` `session_not_in_task` when it belongs to another
-    task."""
+    """Device, VM, state and the hub's `running` of the session `session`, read on its own (`GET /v1/sessions/{id}`,
+    `sessions.session_row`: a task's answer lists only its first sessions); `invalid_argument` `session_not_in_task`
+    when it belongs to another task."""
     row = sessions.session_row(account, session)["session"]
     if row.get("task_id") != task:
         raise PlatformError("invalid_argument", reason="session_not_in_task")
-    return {key: row.get(key) for key in ("session_id", "state", "device_id", "vm_id")}
+    return {key: row.get(key) for key in ("session_id", "state", "running", "device_id", "vm_id")}
 
 
 ENDED_SESSION = (
     "This session ended on agent.dfx.swiss; the window closes. `agent-platform window open {task}` opens the task's"
     " main session.\n"
+)
+UNKNOWN_SESSION = (
+    "agent.dfx.swiss does not say whether this session still runs (an older hub); this window attaches when its"
+    " Claude Code runs and waits until then. Ctrl-b d or closing the window ends it; `agent-platform window open"
+    " {task}` opens the task's main session.\n"
 )
 
 
@@ -653,8 +659,8 @@ class Window:
             try:
                 main = self.target(answer)
                 state = None if main is None else main.get("state")
-                if self.session is not None and state in tasks.ENDED:
-                    # the named session ended: its window has nothing to wait for
+                if self.session is not None and main is not None and main.get("running") is False:
+                    # the named session ended (the hub's `running`): its window has nothing to wait for
                     self.local.say(ENDED_SESSION.format(task=self.task))
                     return {"task_id": self.task, "opened": "ended", "connections": self.connections}
                 if main is not None and state in PANE_STATES and isinstance(main.get("device_id"), str):
@@ -663,8 +669,13 @@ class Window:
                         return {"task_id": self.task, "opened": "attached", "connections": self.connections}
                 else:
                     # no Claude Code yet: it starts (a new session), or the task waits for something the situation names
-                    starting = main is not None and state not in tasks.ENDED
-                    self.say(f"{STARTING if starting else situation(answer) + ' ' + AGAIN}\n")
+                    running = None if main is None else main.get("running")
+                    if self.session is not None and running is None:
+                        # an older hub serves no `running`: the window cannot tell an ended session from one that
+                        # starts, keeps waiting for the named session's pane and says so (no client state rule, E-58)
+                        self.say(UNKNOWN_SESSION.format(task=self.task))
+                    else:
+                        self.say(f"{STARTING if running is True else situation(answer) + ' ' + AGAIN}\n")
                     self.local.sleep(RETRY_S)
                 answer = tasks.task_answer(self.account, self.task)
             except PlatformError as error:

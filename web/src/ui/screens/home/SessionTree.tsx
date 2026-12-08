@@ -111,7 +111,7 @@ export function SessionTree({
                 >
                   {t(`task.state.${node.entry.row.state}`)}
                 </span>
-                <RoleBadge session={node.entry.row.session_id} task={row.task_id} />
+                <RoleBadge session={node.entry.row.session_id} />
                 <TriggeredBy org={row.org_id} user={node.entry.row.triggered_by} testId="attention.tree.triggered-by" />
                 {identity !== null && (
                   <span className="text-xs text-gray-700" data-testid="attention.tree.identity">

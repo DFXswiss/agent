@@ -2,14 +2,14 @@
 // do what its human may (A1, E-11).
 //
 // - `profileOf(value)`: a well-formed `agent_profile` snapshot of a task or session row (kept as received), else null.
-// - `sessionRole(sessions, session, taskProfile)`: the name of the profile a session works with - its own (a child
-//   started with one), else the nearest parent's, else its task's; null without any (every right).
+// - The profile a session works with is the hub's `effective_profile` of its row (contracts/changes/
+//   TASK-SESSION-FACTS.md, `ui/profiles/RoleBadge.tsx`).
 // - `listProfiles` (`GET /v1/workgroups/{wg}/agent-profiles`): the built-in roles and the own profiles usable in the
 //   workgroup; `saveProfile` / `deleteProfile` (`PUT`/`DELETE …/agent-profiles/{name}` of a workgroup or an
 //   organization); `setTaskProfile` (`PUT /v1/tasks/{task}/agent-profile`; the task row in the store follows).
 import type { RequestsContext } from '../requests/client';
 import { isRecord } from '../registry';
-import { putTasks, type SessionEntry } from '../store/slices/tasks';
+import { putTasks } from '../store/slices/tasks';
 
 export const NAME_RE = /^[a-z][a-z0-9_-]{0,39}$/;
 export const REACHES = ['task', 'workgroup', 'all'] as const;
@@ -51,26 +51,6 @@ export function profileOf(value: unknown): AgentProfile | null {
 /** The text of a profile: its name, else `none` (every right, E-11). */
 export function profileLabel(profile: AgentProfile | null, none: string): string {
   return profile === null ? none : profile.name;
-}
-
-/** The profile name a session works with (module comment). */
-export function sessionRole(
-  sessions: Readonly<Record<string, SessionEntry>>,
-  session: string,
-  taskProfile: unknown,
-): string | null {
-  const seen = new Set<string>();
-  let current: string | null = session;
-  while (current !== null && !seen.has(current)) {
-    seen.add(current);
-    const row: Readonly<Record<string, unknown>> | undefined = sessions[current]?.row as
-      Readonly<Record<string, unknown>> | undefined;
-    if (row === undefined) break;
-    const own = profileOf(row.agent_profile);
-    if (own !== null) return own.name;
-    current = typeof row.parent_session_id === 'string' ? row.parent_session_id : null;
-  }
-  return profileOf(taskProfile)?.name ?? null;
 }
 
 function listed(value: unknown): ListedProfile | null {

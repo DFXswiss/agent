@@ -1,0 +1,746 @@
+"""U-HUB-contexts (ADR-608): the central conflict watch - the hub assigns every linked pull request of an open task to
+the device of the task's newest main session, keeps the merge state it reports, keeps a conflict notice no live
+session could take and starts a new main session of a failed task for it (`agent_hub.contexts.watch`).
+
+Red on the old state: there was no assignment and no stored state - only the device that opened a pull request
+watched it, only for a live session, and `pr list` read every state live through one device.
+"""
+
+from __future__ import annotations
+
+from typing import Any, cast
+
+import pytest
+
+from agent_hub.contexts import watch as hub_watch
+from agent_hub.crypto import context
+from agent_hub.sessions import prompts, recovery
+from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints, error
+from tests.platform.hub.contexts.test_pr_links import OTHER, TAG, sealed
+from tests.platform.hub.contexts.test_pr_links import link as person_link
+from tests.platform.hub.contexts.test_pr_links import post as device_link
+from tests.platform.hub.tasks.support import audit_rows
+
+TARGET = "/v1/device/pr-watch"
+KEY = "B" * 42 + "Q"
+NEWER = "C" * 42 + "g"
+NOTICE = "D" * 400
+
+
+def watched(checkpoints: Checkpoints, device: Any = None) -> dict[str, Any]:
+    status, body = error(checkpoints.client(device).get(TARGET))
+    assert status == 200, body
+    return dict(body)
+
+
+def report(checkpoints: Checkpoints, *items: dict[str, Any], device: Any = None, **options: Any) -> tuple[int, Any]:
+    checkpoints.outbox.hub.clock.advance(1)
+    return error(checkpoints.client(device).post(TARGET, json={"items": list(items)}, **options))
+
+
+def item(state: str = "conflict", *, tag: str = TAG, key: str | None = KEY, **extra: Any) -> dict[str, Any]:
+    wg = checkpoints_wg[0]
+    return {
+        "wg_id": wg,
+        "epoch": 1,
+        "tag": tag,
+        "state": state,
+        "conflict_key": key if state == "conflict" else None,
+        **extra,
+    }
+
+
+checkpoints_wg: list[str] = [""]
+"""The workgroup of the scene (set by `scene`)."""
+
+
+def scene(checkpoints: Checkpoints) -> tuple[str, str]:
+    """A task with a working session on the device and a device link of it."""
+    checkpoints_wg[0] = str(checkpoints.outbox.desk.wg)
+    task, session = checkpoints.outbox.session()
+    assert device_link(checkpoints, session, sealed=sealed(task, f"device:{session}"))[0] == 200
+    return task, session
+
+
+def state(checkpoints: Checkpoints, session: str, value: str) -> None:
+    checkpoints.outbox.desk.execute("UPDATE hub.session SET state = %s WHERE id = %s", value, session)
+
+
+def failed(checkpoints: Checkpoints, session: str, reason: str) -> None:
+    checkpoints.outbox.desk.execute(
+        "UPDATE hub.session SET state = 'failed', state_reason = %s WHERE id = %s", reason, session
+    )
+
+
+def links(checkpoints: Checkpoints) -> list[dict[str, Any]]:
+    path = f"/v1/workgroups/{checkpoints.outbox.desk.wg}/pr-links"
+    status, body = error(checkpoints.scene.reader.browser.get(path))
+    assert status == 200, body
+    return list(body["items"])
+
+
+def answer(wake: str | None = None, *, tag: str = TAG, found: bool = True) -> dict[str, Any]:
+    body: dict[str, Any] = {"wg_id": checkpoints_wg[0], "epoch": 1, "tag": tag, "found": found}
+    if wake is not None:
+        body["wake"] = wake
+    return body
+
+
+def test_every_link_of_an_open_task_goes_to_the_device_of_its_newest_main_session(checkpoints: Checkpoints) -> None:
+    scene_ = checkpoints.scene
+    task, session = scene(checkpoints)
+    # a pull request a person linked to the same task (another task's or a person's pull request) is watched too
+    person = context.pr_link_tag(context.pr_link_key(WK), "example-org/example-repo", 99)
+    body = sealed(task, f"user:{scene_.writer.id}", tag=person)
+    assert person_link(checkpoints, task, tag=person, sealed=body)[0] == 201
+    found = watched(checkpoints)
+    assert sorted((entry["tag"], entry["origin"]) for entry in found["items"]) == sorted(
+        [(TAG, f"device:{session}"), (person, f"user:{scene_.writer.id}")]
+    )
+    for entry in found["items"]:
+        assert (entry["task_id"], entry["session_id"], entry["session_state"]) == (task, session, "working")
+        assert (entry["state"], entry["told_key"], entry["checked_at"]) == (None, None, None)
+    assert found["notices"] == []
+    # another device holds no session of the task: nothing for it, and its report changes nothing
+    assert watched(checkpoints, scene_.other_device) == {"items": [], "notices": []}
+    assert report(checkpoints, item(), device=scene_.other_device) == (200, {"items": [answer(found=False)]})
+    # a failed newest main session is still watched by its device
+    state(checkpoints, session, "failed")
+    assert {entry["session_state"] for entry in watched(checkpoints)["items"]} == {"failed"}
+    # the least recently reported come first (`polled_at`), so a device with more links than one read assigns reads them
+    # all in turn
+    assert report(checkpoints, item("clean", tag=person), item("clean")) == (
+        200,
+        {"items": [answer(tag=person), answer()]},
+    )
+    assert [entry["tag"] for entry in watched(checkpoints)["items"]] == [person, TAG]
+    assert report(checkpoints, item("clean", tag=person))[0] == 200
+    assert [entry["tag"] for entry in watched(checkpoints)["items"]] == [TAG, person]
+    # a link the device could not read (`checking`) goes behind the others but keeps the time its state was read, so
+    # `pr list` does not take an old state for a recent one (defect 2 of review 1 round 4)
+    read = {entry["tag"]: entry["watch"]["checked_at"] for entry in links(checkpoints)}
+    assert report(checkpoints, item("checking"))[0] == 200
+    assert [entry["tag"] for entry in watched(checkpoints)["items"]] == [person, TAG]
+    assert {entry["tag"]: entry["watch"]["checked_at"] for entry in links(checkpoints)} == read
+
+
+def test_closed_tasks_ended_pull_requests_and_links_without_a_body_are_not_watched(checkpoints: Checkpoints) -> None:
+    desk = checkpoints.outbox.desk
+    task, session = scene(checkpoints)
+    _other_task, other_session = checkpoints.outbox.session()
+    assert device_link(checkpoints, other_session, tag=OTHER)[0] == 200  # an older runner: no sealed body
+    assert [entry["tag"] for entry in watched(checkpoints)["items"]] == [TAG]
+    desk.execute("UPDATE hub.pr_link SET outcome = 'merged', outcome_at = now(), outcome_seen_at = now()")
+    assert watched(checkpoints)["items"] == []
+    desk.execute("UPDATE hub.pr_link SET outcome = NULL, outcome_at = NULL, outcome_seen_at = NULL")
+    closed = checkpoints.scene.writer.browser.post(f"/v1/tasks/{task}/close", json={})
+    assert closed.status_code == 200, closed.text
+    assert watched(checkpoints)["items"] == []
+    # a report of a closed task is not found: the conflict stays where the last report left it, nothing is reopened
+    assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [answer(found=False)]})
+    assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(1,)]
+    assert desk.rows("SELECT state FROM hub.task WHERE id = %s", task) == [("closed",)]
+    del session
+
+
+def test_the_state_is_kept_and_shown_with_the_link(checkpoints: Checkpoints) -> None:
+    _task, session = scene(checkpoints)
+    assert [entry["watch"] for entry in links(checkpoints)] == [None]
+    assert report(checkpoints, item("checking")) == (200, {"items": [answer()]})
+    first = links(checkpoints)[0]["watch"]
+    assert (first["state"], first["conflict_since"], first["told_at"]) == ("checking", None, None)
+    assert first["current"] is False  # `checking` is no state yet: a client reads it fresh
+    assert report(checkpoints, item()) == (200, {"items": [answer()]})
+    since = links(checkpoints)[0]["watch"]["conflict_since"]
+    assert since is not None
+    # the same conflict reported again keeps its start; the session told is shown with its time
+    assert report(checkpoints, item(told_session_id=session)) == (200, {"items": [answer("told")]})
+    shown = links(checkpoints)[0]["watch"]
+    assert (shown["state"], shown["conflict_since"]) == ("conflict", since)
+    assert shown["told_at"] is not None
+    assert watched(checkpoints)["items"][0]["told_key"] == KEY
+    # the time of the stored state goes with the assignment: a device that forgot when it read the pull request clean
+    # takes it for that read (review 1 round 22)
+    assert watched(checkpoints)["items"][0]["checked_at"] == shown["checked_at"]
+    # a new conflict is not told yet and keeps the start of the unbroken conflict; a clean state ends it
+    assert report(checkpoints, item(key=NEWER)) == (200, {"items": [answer()]})
+    shown = links(checkpoints)[0]["watch"]
+    assert (shown["conflict_since"], shown["told_at"]) == (since, None)
+    assert report(checkpoints, item("clean")) == (200, {"items": [answer()]})
+    [row] = links(checkpoints)
+    shown = row["watch"]
+    assert (shown["state"], shown["conflict_since"], shown["told_at"]) == ("clean", None, None)
+    # the link of ADR-650's involvement answer, which `pr show` reads, carries the same state
+    path = f"/v1/workgroups/{checkpoints.outbox.desk.wg}/pr-involvement/{row['epoch']}/{TAG}"
+    status, body = error(checkpoints.scene.reader.browser.get(path))
+    assert (status, body["link"]["watch"]) == (200, shown)
+    # a pull request with an outcome is no longer assigned: the link shows the outcome, not its last report (review 1
+    # round 19: a merged pull request stayed `clean`), and no conflict of it
+    assert report(checkpoints, item(told_session_id=session))[0] == 200
+    assert links(checkpoints)[0]["watch"]["state"] == "conflict"
+    # the hub says on its own clock whether a stored state is current (KONZEPT E-58; review 1 round 25: the tool
+    # compared the hub's time with its own clock): a settled one while its report is at most `CURRENT_S` old
+    assert links(checkpoints)[0]["watch"]["current"] is True
+    checkpoints.outbox.hub.clock.advance(hub_watch.CURRENT_S + 1)
+    assert links(checkpoints)[0]["watch"]["current"] is False
+    desk = checkpoints.outbox.desk
+    desk.execute("UPDATE hub.pr_link SET outcome = 'merged', outcome_at = now(), outcome_seen_at = now()")
+    [row] = links(checkpoints)
+    shown = row["watch"]
+    assert (shown["state"], shown["conflict_since"], shown["told_at"]) == ("merged", None, None)
+    assert shown["current"] is True  # merged never changes: current at any age
+
+
+def test_a_notice_for_a_live_session_waits_for_it_once_per_conflict(checkpoints: Checkpoints) -> None:
+    desk = checkpoints.outbox.desk
+    task, session = scene(checkpoints)
+    assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [answer("live")]})
+    notices = watched(checkpoints)["notices"]
+    assert notices == [
+        {
+            "wg_id": checkpoints_wg[0],
+            "epoch": 1,
+            "tag": TAG,
+            "task_id": task,
+            "conflict_key": KEY,
+            "sealed": NOTICE,
+            "session_id": session,
+        }
+    ]
+    # the same conflict again keeps the one notice; a stopping session takes none meanwhile
+    assert report(checkpoints, item(notice="E" * 400)) == (200, {"items": [answer("live")]})
+    assert [entry["sealed"] for entry in watched(checkpoints)["notices"]] == [NOTICE]
+    state(checkpoints, session, "stopping")
+    assert watched(checkpoints)["notices"] == []
+    state(checkpoints, session, "idle")
+    # told: the notice goes, and the same conflict is never kept again
+    assert report(checkpoints, item(told_session_id=session)) == (200, {"items": [answer("told")]})
+    assert watched(checkpoints)["notices"] == []
+    assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [answer("told")]})
+    assert desk.rows("SELECT count(*) FROM hub.pr_link_notice") == [(0,)]
+    # a newer conflict replaces nothing told and waits; a clean report drops it
+    assert report(checkpoints, item(key=NEWER, notice=NOTICE)) == (200, {"items": [answer("live")]})
+    assert report(checkpoints, item("clean")) == (200, {"items": [answer()]})
+    assert desk.rows("SELECT count(*) FROM hub.pr_link_notice") == [(0,)]
+
+
+def test_a_notice_that_cannot_be_handed_out_goes_behind_the_others(checkpoints: Checkpoints) -> None:
+    """Defect of review 1 round 32: the kept notices of links the device read with its last report come first, so the
+    notices of links it cannot read (`checking`: the task owner or the person no longer writes in the workgroup)
+    never hold the page of `NOTICES_MAX` against a notice that can be handed out; read again, a link is back in
+    its place."""
+    scene_ = checkpoints.scene
+    task, _session = scene(checkpoints)
+    person = context.pr_link_tag(context.pr_link_key(WK), "example-org/example-repo", 99)
+    body = sealed(task, f"user:{scene_.writer.id}", tag=person)
+    assert person_link(checkpoints, task, tag=person, sealed=body)[0] == 201
+    assert report(checkpoints, item(notice=NOTICE))[0] == 200
+    assert report(checkpoints, item(tag=person, notice=NOTICE))[0] == 200
+    assert [entry["tag"] for entry in watched(checkpoints)["notices"]] == [TAG, person]
+    # the first notice's link is reported again without being read: its notice goes behind the other
+    assert report(checkpoints, item("checking"))[0] == 200
+    assert [entry["tag"] for entry in watched(checkpoints)["notices"]] == [person, TAG]
+    assert report(checkpoints, item())[0] == 200
+    assert [entry["tag"] for entry in watched(checkpoints)["notices"]] == [TAG, person]
+
+
+def test_a_failed_task_gets_a_new_session_for_its_conflict(checkpoints: Checkpoints) -> None:
+    desk = checkpoints.outbox.desk
+    task, session = scene(checkpoints)
+    failed(checkpoints, session, "guest_unreachable")
+    assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [answer("started")]})
+    rows = desk.rows(
+        "SELECT s.id::text, s.triggered_by, t.reason FROM hub.session s JOIN hub.session_transition t"
+        " ON t.session_id = s.id AND t.seq = 1 WHERE s.task_id = %s AND s.id <> %s",
+        task,
+        session,
+    )
+    assert [(row[1], row[2]) for row in rows] == [(None, "platform_branch")]
+    started = rows[0][0]
+    # round 9: like HOT-51's attempt, the new session takes over the prompts the failed one did not deliver, and
+    # HOT-51's count of attempts goes on across it (no restart loop of the watch and HOT-51 in turn)
+    with desk.hub.pool.connection() as connection:
+        assert [main.retry for main in prompts.main_sessions(connection, [task])[task]] == [False, True]
+    # the device the new session is placed on gets the notice once the session lives there
+    desk.execute(
+        "UPDATE hub.session SET device_id = %s, state = 'prompt_delivering' WHERE id = %s",
+        checkpoints.outbox.device.id,
+        started,
+    )
+    assert [entry["session_id"] for entry in watched(checkpoints)["notices"]] == [started]
+    # the failed session is no longer the newest: its report is not found; the new one's report of the told conflict is
+    assert report(checkpoints, item(told_session_id=session)) == (200, {"items": [answer(found=False)]})
+    assert report(checkpoints, item(told_session_id=started)) == (200, {"items": [answer("told")]})
+    assert watched(checkpoints)["notices"] == []
+    # one start per conflict: the same report again starts nothing more
+    assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [answer("told")]})
+    assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(2,)]
+    # no loop: the session the watch started fails as well - a newer conflict waits for a person or HOT-51
+    failed(checkpoints, started, "guest_unreachable")
+    assert report(checkpoints, item(key=NEWER, notice=NOTICE)) == (200, {"items": [answer("waits")]})
+    assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(2,)]
+    assert desk.rows("SELECT conflict_key FROM hub.pr_link_notice") == [(NEWER,)]
+
+
+def test_a_link_that_moves_to_another_task_forgets_what_the_old_task_was_told(checkpoints: Checkpoints) -> None:
+    """Defect 2 of review 1 round 2: a device's link replaces a person's link of another task; the conflict a session
+    of the old task was told and the notice kept for it go, the stored merge state stays - the new task's session is
+    told. A device link of the same task keeps both."""
+    desk = checkpoints.outbox.desk
+    checkpoints_wg[0] = str(desk.wg)
+    old_task, old_session = checkpoints.outbox.session()
+    assert person_link(checkpoints, old_task)[0] == 201
+    assert report(checkpoints, item(told_session_id=old_session)) == (200, {"items": [answer("told")]})
+    assert report(checkpoints, item(key=NEWER, notice=NOTICE)) == (200, {"items": [answer("live")]})
+    assert device_link(checkpoints, old_session, sealed=sealed(old_task, f"device:{old_session}"))[0] == 200
+    assert desk.rows("SELECT told_key FROM hub.pr_link_watch") == [(KEY,)]  # the same task: nothing to forget
+    desk.execute("UPDATE hub.pr_link SET session_id = NULL, linked_by = %s", checkpoints.scene.writer.id)
+    new_task, new_session = checkpoints.outbox.session()
+    assert device_link(checkpoints, new_session, sealed=sealed(new_task, f"device:{new_session}"))[0] == 200
+    assert desk.rows("SELECT state, told_key, told_session_id FROM hub.pr_link_watch") == [("conflict", None, None)]
+    assert desk.rows("SELECT count(*) FROM hub.pr_link_notice") == [(0,)]
+
+
+def test_a_failure_a_person_must_change_starts_nothing(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Defect 1 of review 1 round 2 and defect 3 of round 3: a session is started again for a notice only where HOT-51
+    would start one - never after a failure a person or the organization must change (credit, budget, a refused prompt,
+    a model access without the owner's credential), without a reason, or once HOT-51 gave up on the task after
+    `recovery.MAX_ATTEMPTS`; within that limit a platform failure is."""
+    desk = checkpoints.outbox.desk
+    task, session = scene(checkpoints)
+    # `model_access_unavailable` counts only while the owner holds a model credential (HOT-51), and the scene has none
+    for reason in ("credit_exhausted", "budget_exceeded", "prompt_refused", "model_access_unavailable"):
+        failed(checkpoints, session, reason)
+        assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [answer("waits")]}), reason
+    desk.execute("UPDATE hub.session SET state_reason = NULL WHERE id = %s", session)
+    assert report(checkpoints, item(key=NEWER, notice=NOTICE)) == (200, {"items": [answer("waits")]})
+    # HOT-51 gave up on the task (its next attempt would be past `MAX_ATTEMPTS`, its own count `attempt_number`): the
+    # task stays `failed` for a person's "Retry"; within the limit a platform failure gets its session
+    failed(checkpoints, session, "agent_exited")
+    monkeypatch.setattr(recovery, "attempt_number", lambda *_a: recovery.MAX_ATTEMPTS + 1)
+    assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [answer("waits")]})
+    monkeypatch.setattr(recovery, "attempt_number", lambda *_a: recovery.MAX_ATTEMPTS)
+    assert report(checkpoints, item(key=NEWER, notice=NOTICE)) == (200, {"items": [answer("started")]})
+    assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(2,)]
+
+
+def test_a_session_that_stopped_gets_a_new_session_for_its_conflict(checkpoints: Checkpoints) -> None:
+    """A session that stopped without a person's stop (its idle end) is followed by a session for the notice."""
+    desk = checkpoints.outbox.desk
+    task, session = scene(checkpoints)
+    state(checkpoints, session, "stopped")
+    assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [answer("started")]})
+    assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(2,)]
+
+
+def test_a_session_the_closing_of_its_task_ended_is_not_started_again(checkpoints: Checkpoints) -> None:
+    """Defect 3 of review 1 round 5: a person closed the task (its session ended `stopped`) and reopened it later
+    without a session (a change of its status, ADR-108); a conflict waits for the person instead of starting one."""
+    desk, scene_ = checkpoints.outbox.desk, checkpoints.scene
+    task, session = scene(checkpoints)
+    closed = scene_.writer.browser.post(f"/v1/tasks/{task}/close", json={})
+    assert closed.status_code == 200, closed.text
+    state(checkpoints, session, "stopped")
+    reopened = scene_.writer.browser.put(f"/v1/tasks/{task}/fields", json={"status": "todo"})  # without a session
+    assert reopened.status_code == 200, reopened.text
+    assert desk.rows("SELECT state FROM hub.task WHERE id = %s", task) != [("closed",)]
+    assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [answer("waits")]})
+    assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(1,)]
+    assert desk.rows("SELECT conflict_key FROM hub.pr_link_notice") == [(KEY,)]
+
+
+def test_a_session_a_person_stopped_is_not_started_again(checkpoints: Checkpoints) -> None:
+    desk, scene_ = checkpoints.outbox.desk, checkpoints.scene
+    task, session = scene(checkpoints)
+    response = scene_.writer.browser.post(f"/v1/sessions/{session}/control", json={"action": "stop"})
+    assert response.status_code == 200, response.text
+    assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [answer("waits")]})
+    state(checkpoints, session, "stopped")
+    assert report(checkpoints, item(key=NEWER, notice=NOTICE)) == (200, {"items": [answer("waits")]})
+    assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(1,)]
+    # the notice waits for the next session of the task
+    assert desk.rows("SELECT conflict_key FROM hub.pr_link_notice") == [(NEWER,)]
+
+
+def test_a_full_page_of_sealed_notices_is_taken(checkpoints: Checkpoints) -> None:
+    """Defect 1 of review 1 round 6: a sealed notice is always 21883 characters, so a page of 100 items with notices is
+    about 2.2 MB - more than the default body limit of 1 MiB; the route takes the event batch limit."""
+    checkpoints_wg[0] = str(checkpoints.outbox.desk.wg)
+    sealed_text = "N" * 21883
+    items = [item(tag=f"{index:042d}A", notice=sealed_text) for index in range(100)]
+    status, body = report(checkpoints, *items)
+    assert status == 200, body
+    assert [entry["found"] for entry in body["items"]] == [False] * 100  # none of them is a link of the device
+
+
+def test_reports_the_hub_does_not_take_and_repeats(checkpoints: Checkpoints) -> None:
+    """A workgroup the device does not serve is not found; a told conflict told again changes nothing and audits
+    nothing; a workgroup without links lists none."""
+    checkpoints_wg[0] = str(checkpoints.outbox.desk.wg)
+    assert links(checkpoints) == []
+    desk = checkpoints.outbox.desk
+    _task, session = scene(checkpoints)
+    foreign = {**item(), "wg_id": "01930033-0000-7000-8000-0000000000ff"}
+    assert report(checkpoints, foreign)[1]["items"][0]["found"] is False
+    assert report(checkpoints, item(told_session_id=session)) == (200, {"items": [answer("told")]})
+    told_at = links(checkpoints)[0]["watch"]["told_at"]
+    assert report(checkpoints, item(told_session_id=session)) == (200, {"items": [answer("told")]})
+    assert links(checkpoints)[0]["watch"]["told_at"] == told_at
+    events = [row[3]["event"] for row in audit_rows(desk, "pr.conflict")]
+    assert events == ["detected", "told"]
+
+
+def test_a_start_is_decided_again_under_the_task_lock(checkpoints: Checkpoints) -> None:
+    """The start for a notice reads the task's newest main session again under the task's lock: a session that
+    lives again, a newer one or a closed task starts nothing (a report that raced with a follow-up)."""
+    from uuid import UUID  # noqa: PLC0415
+
+    from agent_hub.contexts import watch  # noqa: PLC0415
+    from agent_hub.sessions.effects import Effects  # noqa: PLC0415
+
+    desk = checkpoints.outbox.desk
+    task, session = scene(checkpoints)
+    hub = desk.hub
+
+    def wake(session_id: str) -> str:
+        with hub.pool.connection() as connection, connection.transaction():
+            return watch._wake(
+                connection, UUID(task), UUID(session_id), now=hub.clock(), online_seconds=60, effects=Effects()
+            )
+
+    assert wake(session) == "waits"  # the session lives (it works again)
+    failed(checkpoints, session, "guest_unreachable")
+    assert wake("01930033-0000-7000-8000-0000000000ee") == "waits"  # a report of a session that is not the newest
+    closed = checkpoints.scene.writer.browser.post(f"/v1/tasks/{task}/close", json={})
+    assert closed.status_code == 200, closed.text
+    assert wake(session) == "waits"  # the task was closed meanwhile
+    assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(1,)]
+
+
+def test_a_start_keeps_the_lock_order_and_the_order_of_a_follow_up(checkpoints: Checkpoints) -> None:
+    """Defect 1 of review 1 round 9: the report takes the prompt lock of a task it may start a session for before any
+    other lock (the lock order of `tasks.service.add_prompt`), and the new session comes at least one tick after the
+    task's newest main session - also when the clock was read before the locks."""
+    from datetime import timedelta  # noqa: PLC0415
+    from types import SimpleNamespace  # noqa: PLC0415
+    from uuid import UUID  # noqa: PLC0415
+
+    from agent_hub.contexts import watch  # noqa: PLC0415
+    from agent_hub.sessions.effects import Effects  # noqa: PLC0415
+    from agent_hub.tasks.service import PROMPT_LOCK  # noqa: PLC0415
+
+    desk = checkpoints.outbox.desk
+    task, session = scene(checkpoints)
+    failed(checkpoints, session, "guest_unreachable")
+    created = desk.rows("SELECT created_at FROM hub.session WHERE id = %s", session)[0][0]
+    view = SimpleNamespace(reads_wg=lambda _wg: True)
+    entry = watch.Item(checkpoints_wg[0], 1, TAG, "conflict", KEY, None, NOTICE)
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        answer = watch.report(
+            connection,
+            cast(Any, view),
+            UUID(str(checkpoints.outbox.device.id)),
+            [entry],
+            now=created - timedelta(seconds=5),
+            online_seconds=60,
+            effects=Effects(),
+        )
+        held = connection.execute(
+            "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND classid::bigint = %s"
+            " AND pid = pg_backend_pid()",
+            (PROMPT_LOCK,),
+        ).fetchone()
+    assert answer["items"][0]["wake"] == "started"
+    assert held == (1,)
+    started = desk.rows("SELECT created_at FROM hub.session WHERE task_id = %s AND id <> %s", task, session)
+    assert started[0][0] > created
+
+
+def test_the_report_takes_the_prompt_and_audit_locks_before_any_row(checkpoints: Checkpoints) -> None:
+    """Defect 2 of review 1 round 10 (and the test gap of defect 1): while another writer holds the audit lock, the
+    report already holds the prompt lock of the task it may start a session for and holds no row yet - neither the
+    link's watch row nor the task row - so it never waits for the audit lock with a row a writer that audits first
+    needs (no deadlock)."""
+    import threading  # noqa: PLC0415
+    import time  # noqa: PLC0415
+    from types import SimpleNamespace  # noqa: PLC0415
+    from uuid import UUID  # noqa: PLC0415
+
+    from agent_hub.audit.chain import AUDIT_LOCK  # noqa: PLC0415
+    from agent_hub.contexts import watch  # noqa: PLC0415
+    from agent_hub.sessions.effects import Effects  # noqa: PLC0415
+    from agent_hub.tasks.service import PROMPT_LOCK  # noqa: PLC0415
+
+    desk = checkpoints.outbox.desk
+    task, session = scene(checkpoints)
+    assert report(checkpoints, item("checking")) == (200, {"items": [answer()]})  # the link's watch row exists
+    failed(checkpoints, session, "guest_unreachable")
+    view = SimpleNamespace(reads_wg=lambda _wg: True)
+    entry = watch.Item(checkpoints_wg[0], 1, TAG, "conflict", KEY, None, NOTICE)
+    found: dict[str, Any] = {}
+
+    def run() -> None:
+        try:
+            with desk.hub.pool.connection() as connection, connection.transaction():
+                found["answer"] = watch.report(
+                    connection,
+                    cast(Any, view),
+                    UUID(str(checkpoints.outbox.device.id)),
+                    [entry],
+                    now=desk.hub.clock(),
+                    online_seconds=60,
+                    effects=Effects(),
+                )
+        except Exception as error:  # reported by the assertion below
+            found["error"] = error
+
+    pool = desk.hub.pool
+    with pool.connection() as blocker, pool.connection() as probe, blocker.transaction():
+        kept = probe.autocommit
+        probe.autocommit = True
+        blocker.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        worker = threading.Thread(target=run)
+        worker.start()
+        waiting = 0
+        for _ in range(100):
+            waiting = cast(
+                tuple[int],
+                probe.execute(
+                    "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND objid = %s",
+                    (AUDIT_LOCK,),
+                ).fetchone(),
+            )[0]
+            if waiting:
+                break
+            time.sleep(0.05)
+        assert waiting == 1  # the report waits for the audit lock
+        prompt = probe.execute(
+            "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted AND classid::bigint = %s",
+            (PROMPT_LOCK,),
+        ).fetchone()
+        assert prompt == (1,)  # ... with the task's prompt lock taken first
+        with probe.transaction():
+            probe.execute(
+                "SELECT 1 FROM hub.pr_link_watch WHERE wg_id = %s AND epoch = 1 AND tag = %s FOR UPDATE NOWAIT",
+                (checkpoints_wg[0], TAG),
+            )
+            probe.execute("SELECT 1 FROM hub.task WHERE id = %s FOR UPDATE NOWAIT", (task,))
+        probe.autocommit = kept
+    worker.join(10)  # the blocker's transaction ended with the block: the audit lock went, the report went on
+    assert "error" not in found, found
+    assert found["answer"]["items"][0]["wake"] == "started"
+
+
+def test_a_writer_that_locks_the_link_first_never_deadlocks_with_the_report(checkpoints: Checkpoints) -> None:
+    """Defect 1 of review 1 round 11: `link_pr` and `pr unlink` lock the link's row and then take the audit lock. The
+    report takes its key share of the link's row before the audit lock, so it waits for such a writer instead of
+    holding the audit lock that writer needs while it waits for the row (the foreign key of its insert)."""
+    import threading  # noqa: PLC0415
+    import time  # noqa: PLC0415
+    from types import SimpleNamespace  # noqa: PLC0415
+    from uuid import UUID  # noqa: PLC0415
+
+    from agent_hub.audit.chain import AUDIT_LOCK  # noqa: PLC0415
+    from agent_hub.contexts import watch  # noqa: PLC0415
+    from agent_hub.sessions.effects import Effects  # noqa: PLC0415
+
+    desk = checkpoints.outbox.desk
+    _task, _session = scene(checkpoints)  # a link without a watch row: the report inserts one
+    view = SimpleNamespace(reads_wg=lambda _wg: True)
+    entry = watch.Item(checkpoints_wg[0], 1, TAG, "conflict", KEY, None, NOTICE)
+    found: dict[str, Any] = {}
+
+    def run() -> None:
+        try:
+            with desk.hub.pool.connection() as connection, connection.transaction():
+                found["answer"] = watch.report(
+                    connection,
+                    cast(Any, view),
+                    UUID(str(checkpoints.outbox.device.id)),
+                    [entry],
+                    now=desk.hub.clock(),
+                    online_seconds=60,
+                    effects=Effects(),
+                )
+        except Exception as error:  # reported by the assertion below
+            found["error"] = error
+
+    pool = desk.hub.pool
+    with pool.connection() as blocker, pool.connection() as probe, blocker.transaction():
+        kept = probe.autocommit
+        probe.autocommit = True
+        blocker.execute(
+            "SELECT 1 FROM hub.pr_link WHERE wg_id = %s AND epoch = 1 AND tag = %s FOR UPDATE", (checkpoints_wg[0], TAG)
+        )
+        worker = threading.Thread(target=run)
+        worker.start()
+        waiting = 0
+        for _ in range(100):
+            waiting = cast(tuple[int], probe.execute("SELECT count(*) FROM pg_locks WHERE NOT granted").fetchone())[0]
+            if waiting:
+                break
+            time.sleep(0.05)
+        assert waiting  # the report waits for the link's row ...
+        probe.autocommit = kept
+        blocker.execute("SET LOCAL lock_timeout = '5s'")
+        blocker.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))  # ... and does not hold the audit lock
+    worker.join(10)
+    assert "error" not in found, found
+    assert found["answer"]["items"][0]["wake"] == "live"
+
+
+def _beside(checkpoints: Checkpoints, lock: str, args: tuple[Any, ...], *items: dict[str, Any]) -> tuple[bool, Any]:
+    """Run a report while another transaction holds `lock`: whether it finished without waiting for that lock, and its
+    answer (the other transaction ends before the answer is read)."""
+    import threading  # noqa: PLC0415
+
+    found: dict[str, Any] = {}
+
+    def run() -> None:
+        found["answer"] = report(checkpoints, *items)
+
+    with checkpoints.outbox.desk.hub.pool.connection() as blocker:
+        with blocker.transaction():
+            blocker.execute(lock, args)
+            worker = threading.Thread(target=run)
+            worker.start()
+            worker.join(5)
+            finished = not worker.is_alive()
+        worker.join(10)
+    return finished, found.get("answer")
+
+
+def test_a_report_without_a_conflict_takes_the_links_before_any_watch_row(checkpoints: Checkpoints) -> None:
+    """Defect 1 of review 1 round 12: also a report without a conflict takes its key shares of the links' rows first -
+    while a writer holds a link's row (`pr unlink`, `link_pr`), the report holds no watch row of another link (which
+    that writer's other half may need after its audit)."""
+    import threading  # noqa: PLC0415
+    import time  # noqa: PLC0415
+
+    desk = checkpoints.outbox.desk
+    task, session = scene(checkpoints)
+    other = sealed(task, f"device:{session}", tag=OTHER)
+    assert device_link(checkpoints, session, sealed=other, tag=OTHER)[0] == 200
+    assert report(checkpoints, item("checking")) == (200, {"items": [answer()]})  # the first link's watch row exists
+    found: dict[str, Any] = {}
+
+    def run() -> None:
+        found["answer"] = report(checkpoints, item("clean"), item("checking", tag=OTHER))
+
+    pool = desk.hub.pool
+    with pool.connection() as blocker, pool.connection() as probe, blocker.transaction():
+        kept = probe.autocommit
+        probe.autocommit = True
+        blocker.execute(
+            "SELECT 1 FROM hub.pr_link WHERE wg_id = %s AND epoch = 1 AND tag = %s FOR UPDATE",
+            (checkpoints_wg[0], OTHER),
+        )
+        worker = threading.Thread(target=run)
+        worker.start()
+        waiting = 0
+        for _ in range(100):
+            waiting = cast(tuple[int], probe.execute("SELECT count(*) FROM pg_locks WHERE NOT granted").fetchone())[0]
+            if waiting:
+                break
+            time.sleep(0.05)
+        assert waiting  # the report waits for the other link's row ...
+        with probe.transaction():  # ... and holds no watch row
+            probe.execute(
+                "SELECT 1 FROM hub.pr_link_watch WHERE wg_id = %s AND epoch = 1 AND tag = %s FOR UPDATE NOWAIT",
+                (checkpoints_wg[0], TAG),
+            )
+        probe.autocommit = kept
+    worker.join(10)
+    assert found["answer"] == (200, {"items": [answer(), answer(tag=OTHER)]})
+
+
+def test_a_task_row_another_writer_holds_is_never_waited_for(checkpoints: Checkpoints) -> None:
+    """Defect 2 of review 1 round 12: a session's transition and `pr-outcomes` lock the task row first and audit
+    afterwards; the report holds the audit lock by the time it needs the task row, so it never waits for it - the
+    notice waits for the next report: no notice kept while a writer holds the row, no start while one holds a share."""
+    desk = checkpoints.outbox.desk
+    task, session = scene(checkpoints)
+    held = "SELECT 1 FROM hub.task WHERE id = %s FOR UPDATE"
+    assert _beside(checkpoints, held, (task,), item(notice=NOTICE)) == (True, (200, {"items": [answer("waits")]}))
+    assert desk.rows("SELECT count(*) FROM hub.pr_link_notice") == [(0,)]
+    failed(checkpoints, session, "guest_unreachable")
+    shared = "SELECT 1 FROM hub.task WHERE id = %s FOR KEY SHARE"
+    assert _beside(checkpoints, shared, (task,), item(key=NEWER, notice=NOTICE)) == (
+        True,
+        (200, {"items": [answer("waits")]}),
+    )
+    assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(1,)]
+    assert report(checkpoints, item(key=NEWER, notice=NOTICE)) == (200, {"items": [answer("started")]})
+
+
+def test_a_session_that_ended_after_the_locks_waits_for_the_next_report(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Defect 1 of review 1 round 10: the report starts a session only for a task whose prompt lock it took before any
+    other lock; a newest main session that ended after that (the device's failing transition arrives at the same time)
+    gets no start in this report - it waits for the next one, which locks it first."""
+    import dataclasses  # noqa: PLC0415
+
+    from agent_hub.contexts import watch  # noqa: PLC0415
+
+    desk = checkpoints.outbox.desk
+    task, session = scene(checkpoints)
+    failed(checkpoints, session, "guest_unreachable")
+    real = watch._watched
+    calls: list[int] = []
+
+    def live_at_the_locks(*args: Any) -> Any:
+        scope = real(*args)
+        calls.append(1)
+        return dataclasses.replace(scope, session_state="working") if len(calls) == 1 and scope else scope
+
+    monkeypatch.setattr(watch, "_watched", live_at_the_locks)
+    assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [answer("waits")]})
+    assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(1,)]
+    monkeypatch.setattr(watch, "_watched", real)
+    assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [answer("started")]})
+
+
+def test_pending_data_changes_nothing_and_ended_pull_requests_settle(checkpoints: Checkpoints) -> None:
+    """Conformity 4 and defect 5 of review 1, defect 1 of round 8: `checking` keeps a stored conflict, its start and
+    its notice; a notice is handed out while the link is in a conflict - also a newer one (the device then takes only
+    the person sealed into it) - and not once the conflict is resolved; `merged`/`closed` drop the notice, and a merged
+    pull request is no longer assigned; a session told of a newer conflict ends an older waiting notice."""
+    desk = checkpoints.outbox.desk
+    _task, _session = scene(checkpoints)
+    assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [answer("live")]})
+    since = links(checkpoints)[0]["watch"]["conflict_since"]
+    assert report(checkpoints, item("checking")) == (200, {"items": [answer()]})
+    kept = links(checkpoints)[0]["watch"]
+    assert (kept["state"], kept["conflict_since"]) == ("conflict", since)
+    assert [entry["conflict_key"] for entry in watched(checkpoints)["notices"]] == [KEY]
+    # a newer conflict without a notice of its own: the old notice is still handed out (for its person), a told
+    # session ends it
+    assert report(checkpoints, item(key=NEWER)) == (200, {"items": [answer()]})
+    assert [entry["conflict_key"] for entry in watched(checkpoints)["notices"]] == [KEY]
+    assert desk.rows("SELECT conflict_key FROM hub.pr_link_notice") == [(KEY,)]
+    assert report(checkpoints, item(key=NEWER, told_session_id=_session)) == (200, {"items": [answer("told")]})
+    assert desk.rows("SELECT count(*) FROM hub.pr_link_notice") == [(0,)]
+    # ended: the notice goes; closed stays assigned (it may be reopened), merged does not
+    assert report(checkpoints, item(key=KEY, notice=NOTICE)) == (200, {"items": [answer("live")]})
+    assert report(checkpoints, item("closed")) == (200, {"items": [answer()]})
+    assert desk.rows("SELECT count(*) FROM hub.pr_link_notice") == [(0,)]
+    assert [entry["state"] for entry in watched(checkpoints)["items"]] == ["closed"]
+    assert report(checkpoints, item("merged")) == (200, {"items": [answer()]})
+    assert watched(checkpoints)["items"] == []
+    assert links(checkpoints)[0]["watch"]["state"] == "merged"
+
+
+def test_malformed_reports_are_refused(checkpoints: Checkpoints) -> None:
+    _task, session = scene(checkpoints)
+    cases = [
+        (item(key=None), "/items/0/conflict_key"),
+        (item("clean", conflict_key=KEY), "/items/0/conflict_key"),
+        (item("clean", notice=NOTICE), "/items/0/state"),
+        (item("clean", told_session_id=session), "/items/0/state"),
+    ]
+    for body, pointer in cases:
+        found = report(checkpoints, body, extensions=NOT_CONTRACT)
+        assert found == (400, {"error": "request_invalid", "detail": {"pointers": [pointer]}}), body

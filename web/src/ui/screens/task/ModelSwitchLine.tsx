@@ -3,14 +3,15 @@
 // header – "Model switched: Claude subscription → DFX access over OpenRouter · used up until 14:05"; a session the
 // platform continued after its access was renewed (cause `renewed`, HOT-26) gets the quiet line "Access renewed –
 // continuing (Claude subscription)"; a session that waits because no subscription covers its model (cause
-// `model_unavailable`) shows "Waiting: no subscription with access to claude-… free". Read from the
-// audit (`core/credentials/switches.ts`) when the task opens, when the task or its main session changes state (a
-// switch pauses and resumes the session) and after a reconnect; nothing is shown without a switch or when the audit
-// cannot be read.
-import { useEffect, useState } from 'react';
-import { loadModelSwitch, type ModelSwitch } from '../../../core/credentials/switches';
+// `model_unavailable`) shows "Waiting: no subscription with access to claude-… free". The hub names it with the task
+// (`model_switch` of `GET /v1/tasks/{task}`, kept in the store by `loadTask`; `core/credentials/switches.ts`): the page
+// reads the task when it opens and after a reconnect, and this line reads it again when the task or its main session
+// changes state (a switch pauses and resumes the session); nothing is shown without a switch, and a failed read keeps
+// what is shown.
+import { useEffect, useMemo, useRef } from 'react';
+import { modelSwitch } from '../../../core/credentials/switches';
 import type { TaskRow } from '../../../core/store/slices/tasks';
-import { useLiveReload } from '../../hooks/useLiveReload';
+import { loadTask } from '../../../core/tasks/send';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
@@ -26,19 +27,16 @@ export function ModelSwitchLine({ row }: { readonly row: TaskRow }) {
     (state) => (main === null ? null : (state.tasks.sessions[main]?.row.state ?? null)),
     app.store,
   );
-  const [found, setFound] = useState<ModelSwitch | null>(null);
-  const [round, setRound] = useState(0);
-  useLiveReload(app.store, () => setRound((value) => value + 1));
+  const served = useStore((state) => state.tasks.modelSwitches[row.task_id] ?? null, app.store);
+  const found = useMemo(() => modelSwitch(served), [served]);
+  // the page read the task when it opened: only a change of state reads it again
+  const states = `${row.task_id} ${row.state_at} ${sessionState ?? ''}`;
+  const seen = useRef(states);
   useEffect(() => {
-    let live = true;
-    loadModelSwitch(app.tasks, row.org_id, row.task_id).then(
-      (latest) => live && setFound(latest),
-      () => undefined,
-    );
-    return () => {
-      live = false;
-    };
-  }, [app, row.org_id, row.task_id, row.state_at, sessionState, round]);
+    if (seen.current === states) return;
+    seen.current = states;
+    loadTask(app.tasks, row.task_id).catch(() => null);
+  }, [app, row.task_id, states]);
   if (found === null) return null;
   const access = (kind: string, model: string | null) =>
     t(model === null ? `model.switch.access.${kind}` : 'model.switch.with-model', {

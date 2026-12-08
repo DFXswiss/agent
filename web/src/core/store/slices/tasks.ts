@@ -57,6 +57,15 @@ export interface TaskRow {
   readonly no_pr_at?: string;
   /** The model chosen for the task (ADR-641 section 1); null or absent: the person's default (`settings.model_id`). */
   readonly model_id?: string | null;
+  /** The facts the hub computes (contracts/changes/TASK-SESSION-FACTS.md); absent from an older hub, which shows none
+   * of them: the later of the last activity and the last state change, */
+  readonly last_change_at?: string;
+  /** the whole runtime of a closed task (ms), else null, */
+  readonly runtime_ms?: number | null;
+  /** the start the runtime counts from while the task is open, else null, */
+  readonly runtime_since?: string | null;
+  /** and what may be done to the task by its state (`core/tasks/details.ts` `taskAction`). */
+  readonly actions?: readonly string[];
   /** The step a person may take while the task waits for a place to run (contracts/changes/ATTENTION-STATE.md):
    *  assign a device, or let the platform choose; absent for every other task. */
   readonly waiting_action?: 'assign' | 'automatic';
@@ -84,8 +93,21 @@ export interface SessionRow {
   readonly ended_at?: string | null;
   /** The person whose instruction created the session (ADR-083 section 2); absent from an older hub. */
   readonly triggered_by?: string | null;
-  /** The rights profile a child was started with (ADR-094 section 1; `profiles.sessionRole`). */
+  /** The rights profile a child was started with (ADR-094 section 1). */
   readonly agent_profile?: unknown;
+  /** The facts the hub computes (contracts/changes/TASK-SESSION-FACTS.md); absent from an older hub, which shows none
+   * of them: the session has not ended, */
+  readonly running?: boolean;
+  /** the actions of `POST /v1/sessions/{session}/control` it takes now (`interrupt`, `stop`), */
+  readonly controls?: readonly string[];
+  /** its whole runtime once ended (ms), else null, */
+  readonly runtime_ms?: number | null;
+  /** the start its runtime counts from while its clock runs, else null, */
+  readonly runtime_since?: string | null;
+  /** the profile it works with (its own, its ancestors' and its task's; ADR-094; `RoleBadge`), */
+  readonly effective_profile?: unknown;
+  /** and since when its device has failed (ADR-087; null once it ended; `sessions/failover.ts`). */
+  readonly interrupted_at?: string | null;
   /** A subagent's place below its main agent, handle `#<number>.<agent_path>` (ADR-095); null for a main session. */
   readonly agent_path?: string | null;
   /** The GitHub identity the session acts with (ADR-078); absent from an older hub. */
@@ -113,13 +135,12 @@ export interface SessionEntry {
   readonly estimatedAt: number | null;
 }
 
-const FINAL = new Set(['stopped', 'failed']);
 const PROGRESS = ['requested', 'vm_assigning', 'vm_ready', 'sandbox_ready', 'agent_starting', 'prompt_delivering'];
 
 /**
  * A session row older than the stored one (a `GET` answer overtaken by frames, a replayed frame). Rows carry no
- * version, so: a row whose own transitions end below the newest known one; a non-final row after a final one; a row
- * without `first_working_at` after one with it; a start-up state before the stored start-up state.
+ * version, so: a row whose own transitions end below the newest known one; a running row after an ended one (the hub's
+ * `running`); a row without `first_working_at` after one with it; a start-up state before the stored start-up state.
  */
 export function staleSession(
   known: SessionEntry | undefined,
@@ -130,7 +151,7 @@ export function staleSession(
   const newest = known.transitions.at(-1)?.seq ?? 0;
   const own = transitions.reduce((max, item) => Math.max(max, item.seq), 0);
   if (transitions.length > 0 && own < newest) return true;
-  if (FINAL.has(known.row.state) && !FINAL.has(row.state)) return true;
+  if (known.row.running === false && row.running === true) return true;
   if (known.row.first_working_at !== null && row.first_working_at === null) return true;
   const before = PROGRESS.indexOf(known.row.state);
   const after = PROGRESS.indexOf(row.state);
@@ -168,6 +189,9 @@ export interface TasksState {
   readonly launches: Readonly<Record<string, Launch>>;
   /** Hub clock minus browser clock (ms) from the last `hello`; null before the first one. */
   readonly hubOffsetMs: number | null;
+  /** The newest model switch per task as the hub names it (`model_switch` of `GET /v1/tasks/{task}`, kept as received;
+   * `core/credentials/switches.ts` reads it). */
+  readonly modelSwitches: Readonly<Record<string, unknown>>;
 }
 
 declare module '../store' {
@@ -178,7 +202,7 @@ declare module '../store' {
 
 export const slice: Slice<'tasks'> = {
   name: 'tasks',
-  initial: () => ({ tasks: {}, sessions: {}, lists: {}, launches: {}, hubOffsetMs: null }),
+  initial: () => ({ tasks: {}, sessions: {}, lists: {}, launches: {}, hubOffsetMs: null, modelSwitches: {} }),
 };
 
 // --- validation of hub rows (malformed rows are ignored, never half-applied) ---
@@ -397,6 +421,15 @@ export function putSession(store: Store, row: SessionRow, transitions: readonly 
     const entry: SessionEntry = { row: current, transitions: sorted, estimatedAt };
     return { ...state, sessions: { ...state.sessions, [row.session_id]: entry } };
   });
+}
+
+/** Stores the newest model switch the hub names for `task` (null: none; absent from an older hub: none). */
+export function putModelSwitch(store: Store, task: string, found: unknown): void {
+  store.update('tasks', (state) =>
+    state.modelSwitches[task] === found
+      ? state
+      : { ...state, modelSwitches: { ...state.modelSwitches, [task]: found } },
+  );
 }
 
 /** Records the launch of a task created by this browser (the countdown's anchor). */

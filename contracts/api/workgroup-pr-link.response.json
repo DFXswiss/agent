@@ -29,6 +29,9 @@
         "created_at": {
           "$ref": "../common.json#/$defs/time"
         },
+        "watch": {
+          "$ref": "objects.json#/$defs/pr_watch"
+        },
         "outcome": {
           "type": "null",
           "description": "contracts/changes/PR-LINKS.md: no outcome (the pull request is open or nothing was reported)"
@@ -81,6 +84,9 @@
         "outcome_at": {
           "$ref": "../common.json#/$defs/time",
           "description": "contracts/changes/PR-LINKS.md: GitHub's time of the outcome"
+        },
+        "watch": {
+          "$ref": "objects.json#/$defs/pr_watch"
         }
       },
       "required": [
@@ -111,6 +117,9 @@
         },
         "created_at": {
           "$ref": "../common.json#/$defs/time"
+        },
+        "watch": {
+          "$ref": "objects.json#/$defs/pr_watch"
         },
         "outcome": {
           "type": "null",
