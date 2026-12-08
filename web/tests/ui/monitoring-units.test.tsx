@@ -36,15 +36,18 @@ describe('axis ticks of the monitoring charts', () => {
     expect(de.tick(AT, 7 * DAY)).toBe('04.12., 13:05');
   });
 
-  it('makes each format once per locale, time zone and kind of span', () => {
+  it('makes each format once per locale, time zone and kind of span', async () => {
+    // a fresh module, so no earlier test has filled its cache (without a provider the locale is English)
+    vi.resetModules();
+    const fresh = await import('../../src/ui/screens/monitoring/units');
     const made = vi.spyOn(Intl, 'DateTimeFormat');
-    const en = units('en');
-    // a locale and span this module has not formatted yet
+    const en = renderHook(() => fresh.useUnits()).result.current;
     en.tick(AT, 30 * DAY);
     en.tick(AT + 60, 2 * DAY);
     en.tick(AT + 120, 3 * DAY);
+    en.tick(AT, HOUR);
     const long = made.mock.calls.filter(([, options]) => options?.day === '2-digit' && options.hour === '2-digit');
-    expect(long.length).toBeLessThanOrEqual(1);
+    expect(long).toHaveLength(1);
     const before = made.mock.calls.length;
     en.tick(AT, 30 * DAY);
     en.tick(AT, HOUR);
