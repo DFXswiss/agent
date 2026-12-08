@@ -36,7 +36,9 @@ of `hub.session`; `stopped`/`failed` stay final. A follow-up after `stopping`/`s
 still creates a new main session row (03-api.md §4.6.3), but that row **continues the same conversation**: the runner
 restores the newest context checkpoint of the task into the new sandbox and starts `claude --resume
 <claude_session_id>` with the **same** `claude_session_id`. The transcript keeps every earlier turn; nothing is
-summarised. The `idle`/`suspended` fast path on the same VM is unchanged.
+summarised. The `idle`/`suspended` fast path on the same VM is unchanged. A closed task keeps its checkpoint only
+until the next `storage.context_retention` pass after its close (§6, [ADR-111](111-bounded-hub-storage.md) addendum
+2026-12-08, rule E-67); a follow-up after that pass takes the emergency path `context_missing` (§7).
 
 ### 2. Checkpoint content (context archive v1)
 A checkpoint is a tar archive produced by the guest (`POST /v1/sessions/{id}/context/export`), members in this order:
@@ -267,7 +269,8 @@ drop unknown entry types silently). A 62 MB transcript resumed in 2.8 s, one com
 compacted transcripts resume across VMs. Damaged lines are never reported. Details: `decisions/KOR-33.md`.
 
 ## Consequences
-- Idea 40/43.4/39/§16 hold after close, stop, failure, VM deletion, more than seven days and on another VM or device.
+- Idea 40/43.4/39/§16 hold after stop, failure, VM deletion, more than seven days and on another VM or device, and
+  after close until the next retention pass deletes the closed task's checkpoint (addendum 2026-12-08 of ADR-111).
 - The hub stores large opaque objects (MB to GB per task); quotas and the cascade bound it.
 - The transcript format is internal to Claude Code and may change; the version rule and the reported fallback keep
   a broken format visible instead of losing the task.

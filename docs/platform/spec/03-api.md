@@ -546,7 +546,9 @@ main session (depth 0, same task) on the scheduler's device, **on any device of 
 releases the session (its mark is open, or it is `stopping` with `device_short`): then the prompt is held back and the
 session's end creates the next one on the device with room (below). That session
 **continues the same conversation** (ADR-072): its device state names `resume_from` = the task's previous main
-session once it had ended (a session refused for lack of capacity before it worked is skipped) and `context
+session once it had ended (a session refused for lack of capacity before it worked is skipped; a reopened closed task
+has a checkpoint only until the next `storage.context_retention` pass after its close, rule E-67, ADR-111 addendum
+2026-12-08 part B - afterwards it has none and the session takes the emergency path `context_missing`) and `context
 {object_id,session_id,created_at,size}` = the task's newest complete context checkpoint, unless a start from that
 checkpoint failed (`agent_hub.contexts.start_failures`, 05-runner.md §6.6): then the entry carries `context_refused
 {object_id}` instead of `context` - when the task's previous start failed from it, or always after two such failures -
