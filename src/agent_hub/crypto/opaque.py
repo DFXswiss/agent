@@ -130,6 +130,19 @@ def _seed(seed: bytes | None) -> bytes | None:
     return None if seed is None else require_bytes(seed, SEED_BYTES)
 
 
+def _wire(kind: str, raw: object) -> bytes:
+    """A message handed to the binding: bytes of exactly `WIRE_BYTES[kind]` (`header_invalid` otherwise). The library
+    ignores bytes after a message, so the length is checked here, as the web client does."""
+    return require_bytes(raw, WIRE_BYTES[kind])
+
+
+def _raw(value: object) -> bytes:
+    """A state, setup or identity handed to the binding: non-empty bytes (`header_invalid` otherwise)."""
+    if not isinstance(value, bytes) or not value:
+        fail("header_invalid")
+    return value
+
+
 def password_bytes(password: object) -> bytes:
     """The OPAQUE input of a password or passphrase: the UTF-8 of its NFC form (`header_invalid` for no text)."""
     if not isinstance(password, str) or not password:
@@ -196,10 +209,11 @@ def client_registration_finish(
     state: bytes, password: str, response: bytes, client_identity: bytes, seed: bytes | None = None
 ) -> Registered:
     """The 192-byte record and the 64-byte export key from the server's registration response."""
+    raw_state, raw_response, identity = _raw(state), _wire("registration_response", response), _raw(client_identity)
     secret, fixed = password_bytes(password), _seed(seed)
     record, export_key = _native(
         lambda: agent_opaque.client_registration_finish(
-            state, secret, response, client_identity, SERVER_IDENTITY, fixed
+            raw_state, secret, raw_response, identity, SERVER_IDENTITY, fixed
         )
     )
     return Registered(record, export_key)
@@ -214,9 +228,10 @@ def client_login_start(password: str, seed: bytes | None = None) -> Started:
 
 def client_login_finish(state: bytes, password: str, ke2: bytes, client_identity: bytes) -> LoggedIn:
     """`KE3` and the keys of a login; a wrong password or an unknown identity is `decrypt_failed`."""
+    raw_state, raw_ke2, identity = _raw(state), _wire("ke2", ke2), _raw(client_identity)
     secret = password_bytes(password)
     ke3, session_key, export_key = _native(
-        lambda: agent_opaque.client_login_finish(state, secret, ke2, client_identity, SERVER_IDENTITY),
+        lambda: agent_opaque.client_login_finish(raw_state, secret, raw_ke2, identity, SERVER_IDENTITY),
         "decrypt_failed",
     )
     return LoggedIn(ke3, session_key, export_key)
@@ -229,12 +244,18 @@ def server_setup(seed: bytes | None = None) -> bytes:
 
 def server_public_key(setup: bytes) -> bytes:
     """The 32-byte key-exchange public key of a server setup."""
-    return _native(lambda: agent_opaque.server_public_key(setup))
+    raw_setup = _raw(setup)
+    return _native(lambda: agent_opaque.server_public_key(raw_setup))
 
 
 def server_registration(setup: bytes, request: bytes, credential_identifier: bytes) -> bytes:
     """The 64-byte registration response (deterministic under the setup and the identifier)."""
-    return _native(lambda: agent_opaque.server_registration(setup, request, credential_identifier))
+    raw_setup, raw_request, identifier = (
+        _raw(setup),
+        _wire("registration_request", request),
+        _raw(credential_identifier),
+    )
+    return _native(lambda: agent_opaque.server_registration(raw_setup, raw_request, identifier))
 
 
 def server_login_start(
@@ -247,9 +268,12 @@ def server_login_start(
     seed: bytes | None = None,
 ) -> Started:
     """The server state and the 320-byte `KE2`; without a record the fake answer of RFC 9807 section 10.9."""
+    raw_setup, raw_ke1, fixed = _raw(setup), _wire("ke1", ke1), _seed(seed)
+    raw_record = None if record is None else _wire("registration_record", record)
+    identifier, identity = _raw(credential_identifier), _raw(client_identity)
     state, ke2 = _native(
         lambda: agent_opaque.server_login_start(
-            setup, record, ke1, credential_identifier, client_identity, SERVER_IDENTITY, _seed(seed)
+            raw_setup, raw_record, raw_ke1, identifier, identity, SERVER_IDENTITY, fixed
         )
     )
     return Started(state, ke2)
@@ -257,8 +281,9 @@ def server_login_start(
 
 def server_login_finish(state: bytes, ke3: bytes, client_identity: bytes) -> bytes:
     """The 64-byte session key; a wrong `KE3` (wrong password, unknown identity) is `signature_invalid`."""
+    raw_state, raw_ke3, identity = _raw(state), _wire("ke3", ke3), _raw(client_identity)
     return _native(
-        lambda: agent_opaque.server_login_finish(state, ke3, client_identity, SERVER_IDENTITY), "signature_invalid"
+        lambda: agent_opaque.server_login_finish(raw_state, raw_ke3, identity, SERVER_IDENTITY), "signature_invalid"
     )
 
 

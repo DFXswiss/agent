@@ -4,6 +4,7 @@ device that announced `subscriptions`), `rename`, `note`, `logout` (sealed again
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, cast
 
 import pytest
@@ -20,8 +21,9 @@ from agent_runner.crypto.ids import uuid7
 from .conftest import Tool, wait_for
 from .fakes.relay import opened, relay
 from .fakes.subscriptions import KIND, add, state_of
-from .hubfake import HubFake, Json, User, now_ms_text
+from .hubfake import HubFake, Json, Request, User, now_ms_text
 from .seeding import assign_device
+from .test_admit import paired, team
 
 TOKEN = "double-SUBSCRIPTIONCANARY-0123456789"
 AUTHORIZE = {"step": "authorize", "url": "https://claude.ai/oauth/authorize?x=1"}
@@ -232,13 +234,16 @@ def _window_use(tokens: int, measured: Json | None, estimated: float | None) -> 
             else 0, "token_share": share, "estimated_percent": estimated}  # fmt: skip
 
 
-def _shared_row(record: str, reading: Json | None, *, pool: bool, mine: int = 0) -> Json:
+def _shared_row(
+    record: str, reading: Json | None, *, pool: bool, mine: int = 0, org: str = ORG, owner: str | None = None
+) -> Json:
     measured = None if reading is None else {"used_percent": 40.0, "resets_at": "2026-12-03T11:00:00.000Z",
                                              "fetched_at": "2026-12-03T09:00:00.000Z"}  # fmt: skip
-    task = {"task_id": uuid7(), "org_id": ORG, "sessions": [uuid7()], "last_used_at": "2026-12-03T09:25:00.000Z"}
+    task = {"task_id": uuid7(), "org_id": org, "sessions": [uuid7()], "last_used_at": "2026-12-03T09:25:00.000Z"}
     return {
         "id": record,
-        "via": {"pool": pool, "orgs": [] if pool else [ORG]},
+        "via": {"pool": pool, "orgs": [] if pool else [org]},
+        **({} if owner is None else {"owner_id": owner}),
         "reading": reading,
         "state": None if reading is None else {"usable": True, "binding": "seven_day", "release": None},
         "fable_state": None if reading is None else {"usable": True, "binding": "seven_day", "release": None},
@@ -250,22 +255,55 @@ def _shared_row(record: str, reading: Json | None, *, pool: bool, mine: int = 0)
     }
 
 
-def test_list_shows_the_subscriptions_of_other_owners_apart(tool: Tool, hub: HubFake, account: User) -> None:
-    """ADR-703: the subscriptions of other owners the user's sessions may use, under `shared`, most room first -
-    labelled by their ID, with their reading (no device), the user's use and tasks; nothing about their owner."""
+def _entries(listed: Json) -> list[Json]:
+    """Every subscription of another owner of `list`, out of its groups."""
+    return [entry for group in listed["shared"] for entry in group["subscriptions"]]
+
+
+def _ids(listed: Json) -> list[tuple[str | None, list[str]]]:
+    """The groups of `shared` of `list`: per group its organization and the IDs of its subscriptions in order."""
+    return [(group["org_id"], [item["id"] for item in group["subscriptions"]]) for group in listed["shared"]]
+
+
+def test_list_shows_the_subscriptions_of_other_owners_apart(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path
+) -> None:
+    """ADR-703, ADR-754: the subscriptions of other owners the user's sessions may use, under `shared`, grouped by the
+    organization they are usable through (by organization ID, the operator's pool last), most room first in each group
+    - labelled by their ID, with their reading (no device), the user's use and tasks; an organization share names its
+    owner by ID and by the member name the organization's verified names give, the pool names nobody."""
+    hub.anchor_user(account)
+    acme, beta = team(tool, "Acme"), team(tool, "Beta")
+    bob, _bob_tool = paired(hub, tmp_path, "Bob")
+    code, admitted = tool.run("org", "admit", "--org", acme, "--user", bob.id, "--name", "Bob")
+    assert code == 0, admitted
+    stranger = uuid7()  # named by no organization of the user
     own = add(hub, account.id, sealed(hub, account, body(name="Team")), reading(10.0))
-    pooled, org_share, unread = uuid7(), uuid7(), uuid7()
+    pooled, org_share, unread, both, elsewhere = uuid7(), uuid7(), uuid7(), uuid7(), uuid7()
     measured = {key: value for key, value in reading(70.0).items() if key != "device_id"}
+    roomy = {**measured, "windows": [{**measured["windows"][0], "used_percent": 20.0}]}
     state_of(hub).shared = [
         _shared_row(pooled, measured, pool=True, mine=4000),
-        _shared_row(org_share, {**measured, "windows": [{**measured["windows"][0], "used_percent": 20.0}]}, pool=False),
-        _shared_row(unread, None, pool=False),
+        _shared_row(org_share, roomy, pool=False, org=acme, owner=bob.id),
+        _shared_row(unread, None, pool=False, org=acme, owner=bob.id),
+        # usable through both organizations: listed once, under the first by ID, its use names both
+        {
+            **_shared_row(both, measured, pool=False, org=acme, owner=bob.id),
+            "via": {"pool": True, "orgs": [beta, acme]},
+        },
+        _shared_row(elsewhere, None, pool=False, org=beta, owner=stranger),
     ]
     code, listed = tool.run("subscriptions", "list")
     assert code == 0, listed
     assert [item["id"] for item in listed["subscriptions"]] == [own]
-    first, second, third = listed["shared"]
-    assert [first["id"], second["id"], third["id"]] == [org_share, pooled, unread]  # most room first, unknown last
+    assert _ids(listed) == [(acme, [org_share, both, unread]), (beta, [elsewhere]), (None, [pooled])]
+    assert [group["org"] for group in listed["shared"]] == ["Acme", "Beta", None]
+    (first, middle, third), (other,), (second,) = (group["subscriptions"] for group in listed["shared"])
+    assert (first["owner_id"], first["owner"], middle["owner"], third["owner"]) == (bob.id, "Bob", "Bob", "Bob")
+    assert middle["use"] == {"pool": True, "orgs": [beta, acme]}
+    # an organization that names the owner nowhere: its ID, no name; the operator's pool names nobody
+    assert (other["owner_id"], other["owner"]) == (stranger, None)
+    assert (second["owner_id"], second["owner"]) == (None, None)
     assert (second["label"], second["use"]) == (f"shared-{pooled[-8:]}", {"pool": True, "orgs": []})
     assert (second["week_percent"], second["state"]["usable"]) == (70.0, True)
     assert "device_id" not in second
@@ -273,16 +311,21 @@ def test_list_shows_the_subscriptions_of_other_owners_apart(tool: Tool, hub: Hub
     assert len(second["tasks"]) == 1
     assert (third["measured_at"], third["state"], third["tasks"]) == (None, None, [])
     assert (second["tasks_truncated"], third["tasks_truncated"]) == (False, False)  # an older hub sends none
-    assert not {"owner_id", "name", "email"} & set(second)
+    assert not {"name", "email", "note"} & set(first)
     # the hub's bound of sessions cut the tasks (ADR-086 section 2): said per subscription
     state_of(hub).shared = [{**_shared_row(pooled, None, pool=True), "tasks_truncated": True}]
-    assert tool.run("subscriptions", "list")[1]["shared"][0]["tasks_truncated"] is True
-    state_of(hub).shared = [_shared_row(pooled, measured, pool=True, mine=4000),
-        _shared_row(org_share, {**measured, "windows": [{**measured["windows"][0], "used_percent": 20.0}]}, pool=False),
-        _shared_row(unread, None, pool=False)]  # fmt: skip
+    assert tool.run("subscriptions", "list")[1]["shared"][0]["subscriptions"][0]["tasks_truncated"] is True
+    # an older hub names no owner: the groups stay, nobody is named
+    state_of(hub).shared = [_shared_row(org_share, roomy, pool=False, org=acme), _shared_row(pooled, None, pool=True)]
+    older = tool.run("subscriptions", "list")[1]
+    assert _ids(older) == [(acme, [org_share]), (None, [pooled])]
+    assert (older["shared"][0]["subscriptions"][0]["owner_id"], older["shared"][0]["subscriptions"][0]["owner"]) == (
+        None,
+        None,
+    )
     # only shared ones: no own record is opened
     del state_of(hub).records[own]
-    assert [item["id"] for item in tool.run("subscriptions", "list")[1]["shared"]] == [org_share, pooled, unread]
+    assert _ids(tool.run("subscriptions", "list")[1]) == [(acme, [org_share]), (None, [pooled])]
     assert listed["shared_truncated"] is False
     # an older hub sends none
     state_of(hub).shared = None
@@ -291,14 +334,59 @@ def test_list_shows_the_subscriptions_of_other_owners_apart(tool: Tool, hub: Hub
     state_of(hub).raw_list = {"subscriptions": [], "shared": [], "shared_truncated": True}
     assert tool.run("subscriptions", "list")[1]["shared_truncated"] is True
     broken: Json
+    row = _shared_row(pooled, None, pool=True)
     for broken in (
         {"subscriptions": [], "shared": {}},
         {"subscriptions": [], "shared": [{"id": pooled}]},
         {"subscriptions": [], "shared": [], "shared_truncated": "no"},
-        {"subscriptions": [], "shared": [{**_shared_row(pooled, None, pool=True), "tasks_truncated": "no"}]},
+        {"subscriptions": [], "shared": [{**row, "tasks_truncated": "no"}]},
+        {"subscriptions": [], "shared": [{**row, "via": {"pool": "yes", "orgs": []}}]},
+        {"subscriptions": [], "shared": [{**row, "via": {"pool": True, "orgs": "all"}}]},
+        {"subscriptions": [], "shared": [{**row, "via": {"pool": True, "orgs": [7]}}]},
+        # an owner only beside an organization, and only as an ID
+        {"subscriptions": [], "shared": [{**row, "owner_id": bob.id}]},
+        {"subscriptions": [], "shared": [{**_shared_row(org_share, None, pool=False, org=acme), "owner_id": 7}]},
     ):
         state_of(hub).raw_list = broken
         assert tool.run("subscriptions", "list")[1]["reason"] == "response_invalid"
+
+
+def test_the_names_of_shared_subscriptions_are_read_only_for_list_and_never_break_it(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path
+) -> None:
+    """ADR-754: the callers that use the entries only (`named` false: history, `OwnNames`, the KAS mailboxes) read no
+    names; an organization whose names cannot be read leaves its group and owners unnamed, never the rest of the list
+    (as the page shows an unknown person)."""
+    hub.anchor_user(account)
+    acme, beta = team(tool, "Acme"), team(tool, "Beta")
+    bob, _bob_tool = paired(hub, tmp_path, "Bob")
+    assert tool.run("org", "admit", "--org", acme, "--user", bob.id, "--name", "Bob")[0] == 0
+    one, two = uuid7(), uuid7()
+    state_of(hub).shared = [
+        _shared_row(one, None, pool=False, org=acme, owner=bob.id),
+        _shared_row(two, None, pool=False, org=beta, owner=bob.id),
+    ]
+    opened = Account.open(Home.from_env(tool.env))
+    try:
+        quiet = subscriptions.overview(opened, named=False)
+    finally:
+        opened.close()
+    assert [(group["org_id"], group["org"]) for group in quiet["shared"]] == [(acme, None), (beta, None)]
+    assert [(entry["owner_id"], entry["owner"]) for entry in _entries(quiet)] == [
+        (bob.id, None),
+        (bob.id, None),
+    ]
+    original = hub.r_events
+
+    def refused(request: Request, body: Any, scope: str) -> tuple[int, Any]:
+        return (503, {"error": "unavailable"}) if scope == beta else original(request, body, scope)
+
+    hub.override("r_events", refused)
+    code, partly = tool.run("subscriptions", "list")
+    hub.restore("r_events")
+    assert code == 0, partly
+    assert [group["org"] for group in partly["shared"]] == ["Acme", None]
+    assert [entry["owner"] for entry in _entries(partly)] == ["Bob", None]
 
 
 def test_the_re_seal_after_a_rotation_leaves_what_it_cannot_open(

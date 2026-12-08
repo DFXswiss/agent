@@ -23,7 +23,8 @@ file of the operator's pool, `dfxkey:<device_id>` for the DFX key of an org devi
     `limits.STREAK_S` without a successful one in between mark it until `now + limits.PROBE_S`. A single `429` marks
     nothing (Claude Code retries it); an access that is marked already is not marked again by a streak;
 - `402` of a `platform` session of an org device (its DFX key reached the limit the issuer set): `dfxkey:<device_id>`
-  is marked until `now + limits.DFX_KEY_S`.
+  is marked until `now + limits.DFX_KEY_S`, again at each further `402`; while the issuer's room of the day is used up
+  the limit stays until 00:00 UTC (ADR-081 section 7).
 
 A mark of the owner's own subscription is reported at once to a hub with `model_fallback.api` as a `quota` item with
 `limited` (the windows of the reading, or `unavailable: true` when the endpoint refused the token). Tokens are used for

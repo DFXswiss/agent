@@ -161,6 +161,11 @@ Design: [ADR-075](../adr/075-resource-choice.md). Runner and agent tool: the dec
    default), so choosing "Automatic" while a default exists sends the task without `placement` and then
    `PUT /v1/tasks/{task}/placement` with nulls (best effort; a session already placed keeps its device). A retry
    re-uses the prepared request only with the same choice.
+   *Addendum 2026-12-04 (rule E-58 of KONZEPT, ADR-075 addendum E-58):* `POST /v1/tasks` now takes
+   `placement: "automatic"`. The composer sends "Automatic" that way in one request wherever the choice is
+   shown (the hub delivers the web client itself, so it serves `effective_placement` and takes the name; where the
+   choice is not shown - the devices are not read, or the workgroup has none - no field is sent); the follow-up `PUT` with nulls is gone. It preselects the hub's `effective_placement` of `GET /v1/workgroups/{wg}` and no
+   longer checks whether the default's device and VM are still listed itself.
 7. **Send sequence.** `ensureDevice` no longer refuses: when nothing can be assigned (no admin, no platform access, no
    certified candidate) the task is created and waits. The automatic assignment itself is `assignFirstCandidate`,
    reused by "Assign a device" of a task waiting with `no_device` (which shows `no_device_available` with its catalog

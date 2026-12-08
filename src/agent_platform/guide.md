@@ -307,8 +307,13 @@ A device given to the whole organization runs tasks of every workgroup, also of 
 the keys of all of them: it can read their tasks, chats and whiteboards and the credentials of their members. Give a
 device to single workgroups (`--wg`) to keep the others off it. The platform picks a device and a VM by itself; to
 choose them for one task use `task create --wg <wg_id> --text <prompt> --device <device_id> [--vm <vm_id>]`
-(`device list` shows the IDs). A task is always created: when every device is full or none is assigned it waits
+(`device list` shows the IDs), and `task create … --auto` to let the platform choose for one task although the
+workgroup has a default device. A task is always created: when every device is full or none is assigned it waits
 (`task show` prints `waiting` with the reason, `diagnose --task` the next step) and starts by itself.
+`wg placement` prints the stored default (`placement`) and the one new tasks really get (`effective_placement`, as the
+hub decides it: a default whose device is no longer assigned counts as automatic, one whose VM is gone as the device
+alone; `default_stale: true` then). `wg vm-switch --preview` prints the hub's `status` of an outdated VM (`moves`,
+`switching`, `held`) and `without_state`, the sessions a switch now would continue without the VM's state.
 
 **Tasks.** When your user says "put this into agent.dfx.swiss as a task":
 
@@ -1054,7 +1059,10 @@ there and never comes to a computer of your user. `subscriptions add` answers th
 user opens it, approves and gives you the code, which you send with `claude login --request <request_id> --code`
 (stdin); with `--automatic` the device signs in through your user's mailbox credential. A new subscription is only
 measured until your user switches it on with `subscriptions use` (organizations by ID; `--pool` for the shared
-pool of DFX); nobody else's session uses it otherwise. The primary one (`own sessions`, written by `claude login` and `claude
+pool of DFX); nobody else's session uses it otherwise. `subscriptions list` also lists, under `shared`, the
+subscriptions of other owners your user's sessions may use, grouped by organization (`org_id`, `org`) with the
+operator's pool last; one another member shared with an organization names its owner (`owner_id`, `owner`: the
+member name in that organization). You cannot change them. The primary one (`own sessions`, written by `claude login` and `claude
 connect`) serves your user's own sessions. `status` per subscription: `logged_in`, `not_logged_in` (then `next` names the login command),
 `relogin` (the device could not renew the login: log it in again, `next`), `not_readable` (the provider refuses to show
 its quota - an older login with a setup token: log it in again, `next`) or `unverifiable`. A login made since KOR-71

@@ -7,7 +7,12 @@
   (`switch_requested_at`, the time of the newest request - a repeated request confirms the holds shown now, HOT-24;
   `switch_requested_by`) and the device is woken (hint `reconcile`, after the commit); a current VM (`upgrade` NULL)
   stores nothing. Either way the write is audited (`vm.switch_requested {vm_id, device_id, requested}`). The answer
-  is the preview: the VM's status as reported, `requested` and `requested_at`.
+  is the preview: the VM's status as reported (`shown`), `requested` and `requested_at`.
+- `shown(upgrade)`: the switch status as the device reported it with what the hub derives from it (KONZEPT E-58:
+  clients show these, they compute nothing): `status` - `switching`, `moves` (waiting without holds: it moves at the
+  next pass) or `held` - and `without_state`, the sessions a switch by hand continues without the state of the old VM
+  (a `checkpoint_impossible` hold with its session, HOT-24) with the save each continues from (`checkpoint_at`, null:
+  fresh). Derived at every read from the stored report, so nothing stored depends on it. None stays None (current).
 - `requested(connection, device)`: the VMs of the device with a request that are still live and outdated, oldest
   request first, with the time of the request (the desired state's `vm_switch` and `vm_switch_at`). The time is the
   hub's clock; the device compares it with the time it first reported a hold, so the usual clock skew between the two
@@ -82,9 +87,23 @@ def request_switch(
         "golden_version": golden,
         "requested": upgrade is not None,
         "requested_at": None if upgrade is None or requested_at is None else format_time(requested_at),
-        "upgrade": upgrade,
+        "upgrade": shown(upgrade),
     }
     return answer, wake
+
+
+def shown(upgrade: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The reported switch status with `status` and `without_state` (module docstring)."""
+    if upgrade is None:
+        return None
+    holds = upgrade["holds"]
+    status = "switching" if upgrade["state"] == "switching" else "held" if holds else "moves"
+    without = [
+        {"session_id": hold["session_id"], "checkpoint_at": hold.get("checkpoint_at")}
+        for hold in holds
+        if hold["reason"] == "checkpoint_impossible" and "session_id" in hold
+    ]
+    return {**upgrade, "status": status, "without_state": without}
 
 
 def requested(connection: Connection, device: UUID) -> list[tuple[str, datetime]]:
