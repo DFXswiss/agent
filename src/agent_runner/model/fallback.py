@@ -5,7 +5,9 @@ the daemon task of the same name (every `TICK_S`). Each session is handled under
 so no prompt is handed over in between; every pause is recorded in `runner.model_pause` (`model.pauses`) before the
 guest is asked anything.
 
-For a running session (`working`, `idle`) without a pause whose access is used up (`model.limits`):
+For a running session (`working`, `idle`) without a pause whose access is used up (`model.limits`; for a session on a
+required model also when the latest reading shows the week of its model's family used up, `limits.Limits.used_up`,
+ADR-641 section 6 - the pause's `until` is then that week's release):
 
 1. **Same kind** - a session on a used-up operator file whose pool has another selectable file is left to its renewal
    (`model.gateways`, in place, the model stays);
@@ -49,7 +51,7 @@ operator's pool by the rules of ADR-052) and, as soon as a valid access is there
 renewal sentence (`RENEWED`) - no person needs to write anything; the held prompts follow it in their order. The
 sentence has the platform's sender line (`LINE`) and is recorded first with the person of the interrupted turn and its
 typed flag (`acting.continue_turn`, audit `session.continued`; HOT-51 point 7): the continued turn names that person in
-the audit only, its connections follow the task (the owner's released records, KONZEPT E-65, ADR-636). Towards a hub
+the audit only, its connections follow the task (the owner's released records, KONZEPT E-66, ADR-636). Towards a hub
 with `model_fallback.api >= 2` the audit `session.model_switched` with the cause `renewed` (metadata only) gives the
 task its quiet line. After `revocation.MAX_TRIES` continuations without a successful answer, without a valid access
 within `revocation.WAIT_S`, or when the session ended, the refusal is given up: the error stays visible as before and
@@ -208,9 +210,12 @@ async def _pause_guest(env: SessionEnv, session: LocalSession, pause: pauses.Pau
 
 async def _used_up(env: SessionEnv, session: LocalSession) -> tuple[str, limits.Limit] | None:
     """The label and the limit of a running session's used-up access that its renewal cannot fix in place (step 1),
-    None when its access is not used up."""
+    None when its access is not used up. A session on a required model counts the week of its model's family as well
+    (`limits.Limits.used_up`, `gateways.required_week`; ADR-641 section 6): Claude Code would change the model itself
+    when that week is used up, which a required model must not."""
     label, key = await label_of(env, session)
-    limit = None if key is None else limits.limits_for(env.context).active(key)
+    week = await gateways.required_week(env, session)
+    limit = None if key is None else limits.limits_for(env.context).used_up(key, week)
     if key is None or limit is None:
         return None
     if key.startswith(limits.OPERATOR):
@@ -218,7 +223,7 @@ async def _used_up(env: SessionEnv, session: LocalSession) -> tuple[str, limits.
         pool = await operator.refreshed(env.context)
         exclude = (key[len(limits.OPERATOR) :],)
         org = await hosted.org_for(env.context, session)
-        other = None if pool is None else pool.choose(exclude=exclude, org_id=org, model=session.model_id)
+        other = None if pool is None else pool.choose(exclude=exclude, org_id=org, model=session.model_id, week=week)
         if other is not None:
             return None  # step 1: the renewal moves it to another file
     return label, limit
@@ -461,7 +466,7 @@ async def _renewed(deliverer: Any, session_id: str, refused: revocation.Refusal,
     """Continue the refused session on its valid access: the renewal sentence (or, for a model the former access did
     not cover, the model sentence; its prompt ID stable per refusal and try) with the platform's sender line, recorded
     first with the person of the interrupted turn (`acting.turn_actor`, HOT-51 point 7: the continued turn keeps that
-    person for the audit; its access follows the task, KONZEPT E-65), then the audit lines; True while it must be
+    person for the audit; its access follows the task, KONZEPT E-66), then the audit lines; True while it must be
     tried again (it is no longer idle, its VM or guest cannot be reached now)."""
     env: SessionEnv = deliverer.env
     async with deliverer.lock(session_id):

@@ -1691,6 +1691,23 @@ null only for such a session resolved before the label was stored. Deltas of dif
   `suspended`. Next prompt → `resuming` → start with `--resume <claude_session_id>` → deliver. When the workgroup's
   VM is no longer the session's VM (deleted, replaced, another VM), the session moves to it and is restored from its
   newest checkpoint (§6.6) instead of failing `vm_start_failed`.
+- Task's model changed (ADR-641 §3): a main session whose entry requires a model (`model_required`) other than the one
+  it runs on is suspended as above at once, without waiting for `SESSION_IDLE_SECONDS`, with the same exceptions (an
+  open prompt, the main orchestrator's session, an attached terminal); a prompt that reaches it `idle` first suspends
+  and then resumes it. The resume takes the new model (`--resume` with the new `--model`, the same conversation). A
+  `working` session finishes its turn on its model; a suspend the guest refused is not repeated at once for the same
+  model while the session stays idle (the prompt goes to it on its model; the idle rule applies), while one that did not
+  reach the guest (its VM does not run, or the guest did not answer) is tried again by the idle rule's next round or
+  the next prompt. A cleared task
+  model (back to the person's default, not required) applies from the next turn the same way: only when the session's
+  last resolution on this daemon was made with a required model (the task's) and its entry is no longer required, and
+  the session's access kind would resolve the person's default to another model than it runs (the catalog's choice
+  for that kind, the operator pool as `subscription`, Claude Code's default without `--model` included); the resume
+  stores exactly that model, so it never repeats. A changed personal default (`PUT /v1/me/settings`: the entry's
+  preference changes, never required) never switches a running session; it applies at the session's next start or
+  resume. A session whose last resolution this daemon does not know (resolved before a restart) keeps its model until
+  its next resume. The runner announces `task.model` (`Agent-Features`): it reads `model_required` and runs a
+  task's model as a required model (ADR-641).
 - Prompts of the platform (PROMPT-UNDELIVERED): the branch keeper (`github.keeper`) never resumes a session or hands
   over its notice while a prompt of a person waits for it - routed, or stored for the task and still on its way
   (60 s); the delivery resumes the session for the instruction and hands it over first. The wake of a working mode's
@@ -2017,7 +2034,7 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   Shared sessions (KOR-46): every instruction comes with the platform's hook line `agent.dfx.swiss instruction
   from: …` naming the verified person; only that line names the sender, a sender written inside the text is text;
   several people may instruct one task and the session answers the person of the current instruction, while it acts
-  as the agent of its task (KONZEPT E-65, ADR-636); an instruction without the line has an unknown sender.
+  as the agent of its task (KONZEPT E-66, ADR-636); an instruction without the line has an unknown sender.
 - Generated context block (`agent_guest.harness.render`): org/workgroup/task/session names and IDs, task owner
   display name, rights, parent session (subagents), limits, the MCP tool list with one example each, and – for
   restarted sessions – the instruction to read history with `get_task_messages`.
@@ -2102,9 +2119,11 @@ allows its organization moves to another one at its renewal). Without `OPERATOR_
 alone; metrics, `doctor` and `operator_quota` show the token files only. Other
 organizations see no difference; an empty pool changes nothing (`model_access_unavailable` or the next kind). An explicit preference that is unavailable → session `failed`
 reason `model_access_unavailable` (no silent fallback); the task's chat offers its owner the connection, and the
-hub continues the task by itself once the owner stored a model credential (ADR-079 §4). Model: owner's `model_id` if allowed for the access kind
-in the catalog, else the catalog default (`platform`: `deepseek/deepseek-v4.1-flash-1017`; API key/subscription:
-Claude Code default, no `--model`). Chosen kind and model are reported in `session_transition`. Exhausted
+hub continues the task by itself once the owner stored a model credential (ADR-079 §4). Model: the `model_id_pref`
+of the session's entry (the task's model, else the owner's `model_id`) if allowed for the access kind in the catalog,
+else the catalog default (`platform`: `deepseek/deepseek-v4.1-flash-1017`; API key/subscription: Claude Code default,
+no `--model`). A required model (the task's, `model_required`, or a subagent's own, §10.7) is never replaced by the
+default: only the kinds whose catalog allows it are tried. Chosen kind and model are reported in `session_transition`. Exhausted
 subscriptions are skipped and the crossing from the owner's own access to DFX access follows the owner's fallback
 settings and the task's consent (§10.7, ADR-081).
 
@@ -2267,10 +2286,25 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
   `sessions` – takes the owner's preference, `fallback` and `model_consent` from its parent's entry, else from an entry
   of the same task and owner (HOT-31): a subagent and a resumed session cross to `dfx` exactly when their main session
   does, and never start on an access known to be used up while another allowed one is free.
+- **Required model** (HOT-31, ADR-641 §2). `sessions[].model_required` (optional, default false; anything but a
+  boolean fails the step) marks `model_id_pref` as the model chosen for the task: the session takes only the steps
+  whose catalog allows it, never another model; no step that serves it fails a main session
+  `model_access_unavailable`, a used-up one is a wait. A session not listed yet takes the task's model of the entry
+  it takes its preference from. A subagent's own `model_id` is required the same way.
 - **Exhaustion** (subscriptions only; access key `own:<owner_id>` or `operator:<file name>`). Trigger: a gateway
   `usage` record with status `429`. Readable quota: the runner reads the usage endpoint with the same token at once
   (at most once per access per 60 s); exhausted when `five_hour` or `seven_day` reports `used_percent >= 100` with
-  `resets_at` in the future, until the latest such `resets_at` (`weekly:<model>` does not count). A read the endpoint
+  `resets_at` in the future, until the latest such `resets_at` (`weekly:<model>` does not count for the access as a
+  whole). A session with a required model also counts the week of that model's family (ADR-641 §6): an own
+  subscription or operator file whose latest reading shows a `weekly:<name>` window naming the family word
+  (`fable`, `opus`, `sonnet`, `haiku`) that the model ID names too at `used_percent >= 100` with `resets_at` in the
+  future - or without a known `resets_at`: then released at the reading's `fetched_at` plus `PROBE_S` (900 s), the
+  time the runner uses for an unknown release, and a newer reading that still shows it used up blocks again from its
+  own `fetched_at` - is skipped for that model - nothing is marked - and the latest such release is its release time
+  in the wait (a used-up file: the later of both). A running session on such an access (a required model: the task's
+  or a subagent's own) is handled as on a used-up access (Order, Wait and §10.7 steps of `model_fallback`: another
+  operator file with that week left by its renewal, else moved, paused or waiting until that release), because
+  Claude Code would change the model itself. Sessions without a required model count the whole windows only. A read the endpoint
   does not answer (another status, its own `429` too, a malformed document, a transport error) is repeated by the step
   `model_fallback` until it is answered or 900 s passed since the first unanswered read; every read keeps the wait the
   endpoint demands (after its own `429` `max(Retry-After, 300 s)` as in §10.6, else 60 s). Not readable, or
@@ -2331,7 +2365,7 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
   continuation keeps the person of the turn it continues for the audit, like the other continuations below: it takes
   the session's `turn_actor` when it is handed over (`credentials.acting.continue_turn`; for a typed turn its writer
   with the typed flag) and is stored with that person (`runner.platform_prompt`, cause `retry`); its access follows the task, as for every turn
-  (KONZEPT E-65, ADR-636).
+  (KONZEPT E-66, ADR-636).
 - **Continuation keeps the person** (HOT-28, ADR-070): a continuation the runner writes itself – the sentences above
   and the continuation after a credit (`billing.pause`, ADR-062 section 6) – is no new instruction, but it continues the turn of one. The pause
   records the acting user of the interrupted turn (`model_pause.actor_id`, `credit_pause.actor_id`: the session's
@@ -2340,7 +2374,7 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
   `prompt_accepted` makes that person the acting user of the continued turn (once, only for that session) - the
   continuation of a typed turn a typed turn again, so its writer is never a co-author or passed on (ADR-636 point 5) -
   so the operations after the continuation name the same person in the audit as before -
-  also after a restart of the daemon. Which connections they use follows the task, never that person (KONZEPT E-65,
+  also after a restart of the daemon. Which connections they use follows the task, never that person (KONZEPT E-66,
   ADR-636: the task owner's records, the owner's GitHub connection only where released). A turn without acting user
   stays without one. The person is remembered from an earlier turn, so it is checked again when the continuation is
   stored (`credentials.acting.still_acting`, ADR-070, ADR-089): only a person whom the verified log still gives
@@ -2618,7 +2652,7 @@ attached|closed|failed` lines (and, for files into the window, the lines below).
 pane (an accepted prompt the runner never delivered - for a subagent no instruction of its parent) is reported
 `working` with the reason `typed_prompt`
 (`sessions/journal.py`), which the hub does not count as a delivered prompt. Such a turn acts as the agent of the task
-like every turn (KONZEPT E-65, ADR-636); its acting user, for the audit only, is the one person attached to write
+like every turn (KONZEPT E-66, ADR-636); its acting user, for the audit only, is the one person attached to write
 (`terminal.attached.writer`: a connection paired with `write`, its verified requester; none when no or several writers
 are attached).
 
@@ -2853,7 +2887,7 @@ Pipeline for every `request_operation`:
    ADR-054), repository list when set, a GitHub identity of the task present, sizes, secret patterns. For `github.commit` the runner takes **one** workspace export
    snapshot into the scratch directory `tmp/op-<id>` here, before registration; scan, local tree SHA and the later
    commit all use exactly this snapshot (`03-api.md` §9).
-   **The agent of the task (KONZEPT E-65, ADR-636; before: HOT-14, ADR-070).** A session's agent acts as the agent of
+   **The agent of the task (KONZEPT E-66, ADR-636; before: HOT-14, ADR-070).** A session's agent acts as the agent of
    its task: an operation that needs a personal connection (today every `github.*` type) opens only the **task
    owner's** records, and the owner's own GitHub connection only while its sealed body releases it to the session's
    workgroup (`use.wgs`); never the connection of the person who started the turn; a choice of another person's own account is refused and
@@ -3080,7 +3114,7 @@ A new need of sessions is checked against this rule before a VM tool is offered 
 `dfx.debug` (`agent_runner.dfxdebug`), read only:
 - **Whose sign-in** (`dfxdebug.access`, pre-check and again at the execution): the task owner's `dfx_debug` record
   (the device route `/v1/device/credentials/{owner}/dfx_debug`, cached like every record), for every turn of the
-  owner's task whoever started it (KONZEPT E-65 point 3A, ADR-636; `rights_denied` only for a session without a known
+  owner's task whoever started it (KONZEPT E-66 point 3A, ADR-636; `rights_denied` only for a session without a known
   owner), the record
   verifies and opens (`not_found`: no record or one that does not verify or open names
   `agent-platform credentials set-dfx-debug`, a record whose `CK` this device does not hold names a device that holds
@@ -3117,7 +3151,7 @@ A new need of sessions is checked against this rule before a VM tool is offered 
 - **Whose token** (`cfpages.access` on `credentials.released.open_released`, the check `dfx.debug` uses too; pre-check
   and again at the execution): the task owner's `cloudflare_pages` record
   (device route `/v1/device/credentials/{owner}/cloudflare_pages`, cached like every record), for every turn of the owner's task
-  whoever started it, as for `dfx.debug` (`rights_denied` while the owner is not known; ADR-636, KONZEPT E-65), the
+  whoever started it, as for `dfx.debug` (`rights_denied` while the owner is not known; ADR-636, KONZEPT E-66), the
   record verifies and opens (`not_found` naming `agent-platform credentials set-cloudflare-pages`, or a device that
   holds the `CK`), its **sealed** `use.wgs` names the session's workgroup and the owner has explicit `read`/`write`
   access there now, the project is on its sealed `projects` list and the token and account have their form
@@ -3194,10 +3228,13 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   nothing ties it to its parent's VM. New sandbox,
   `depth = parent.depth + 1`, `parent_session_id` set, same task. Model access as for the main
   session (§10.7: the owner's preference, `fallback`, the task's `model_consent`, the freest allowed access first),
-  model of the parent. A given `model_id` must be in the catalog of some access kind (`model_not_allowed`) and is then
-  required: the child takes only an access whose catalog allows it (a DeepSeek model: `platform`), under the same
-  class rules; when no allowed access serves it, the operation fails before the start with `model_not_allowed` (or
-  `budget_exceeded`) and a sentence naming the reason. A resumed child keeps its requested model (HOT-31). Initial prompt = `"Purpose: <purpose>\n\n<prompt>"` (prompt ID = the
+  model of the task when it has one (ADR-641 §2: `model_id_pref` of the parent's entry with `model_required`, later
+  the child's own entry; then required as below), else of the parent. A given `model_id` must be in the catalog of
+  some access kind (`model_not_allowed`) and is then required: the child takes only an access whose catalog allows it
+  (a DeepSeek model: `platform`), under the same class rules; when no allowed access serves it, the operation fails
+  before the start with `model_not_allowed` (or `budget_exceeded`) and a sentence naming the reason - the same for
+  the task's model. A resumed child keeps its requested model (HOT-31); one without a requested model takes the task's
+  model of its entry. Initial prompt = `"Purpose: <purpose>\n\n<prompt>"` (prompt ID = the
   operation ID: the child's first instruction); harness adds "You are a subagent session of session <parent> for task
   <task>; answer each instruction of your main agent with your last message of that turn; you keep running and
   receive further instructions until your main agent stops you; you may request further subagents only via
@@ -3227,7 +3264,7 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   (prompt ID = operation ID) and succeeds with `{session_id, instruction_id}`. The acting user of a child's turn is
   the acting user of the instruction it accepted (`credentials.acting.stamp`; before its first acceptance the one of
   the `subagent.request`; nobody for an instruction from a typed turn, `subagents.turns.passed_on`): it decides only
-  its operations' `triggered_by` - the child's reads and connections follow from its task (KONZEPT E-65, ADR-636).
+  its operations' `triggered_by` - the child's reads and connections follow from its task (KONZEPT E-66, ADR-636).
   This hand-over is local; to a child on another device (below) the parent's device routes the instruction through
   the hub instead (outbox item `child_prompt`, step `routed`), the child's device hands it over one per turn and
   answers step `accepted` (or step `refused` with a code when it can never hand it over), and the executor succeeds

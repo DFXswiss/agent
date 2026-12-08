@@ -104,7 +104,9 @@ Model access with fallback (KOR-50, migration `0025_model_fallback`,
 default false (a person allowed DFX access for the task while its own access is used up), `session.wait_until`
 timestamptz NULL and `session.dfx_choice` bool default false (the wait of a session suspended with
 `model_quota_exhausted`) and `task_attention.wait_until` timestamptz NULL (the time a `quota_wait` / `quota_choice`
-record continues by itself). HOT-52 (hub migration `0074_github_wait`): `session.github_wait_until` and
+record continues by itself). The model of a task (KONZEPT E-65, hub migration `0094_task_model`,
+[ADR-641](../adr/641-choose-the-model-of-every-task.md) §1) adds `task.model_id` text NULL (the form of a model ID):
+the model chosen for the task, NULL for the owner's default (`user_settings.model_id`). HOT-52 (hub migration `0074_github_wait`): `session.github_wait_until` and
 `session.github_wait_at` timestamptz NULL - the earliest end of the GitHub quota waits of the session's operations and
 the device time of that report (item `session_wait` with `cause: github_quota`); a live session's wait gives the task
 `working/github_wait` with that time.
@@ -214,7 +216,7 @@ main session failed and no retry is pending; `closed` only by user action.
 | Table / column | Content | Notes |
 |---|---|---|
 | `session.triggered_by` NULL | the person whose instruction created the session: the author of the prompt a main session was created for, the triggering person of the `subagent.request` of a child | ID only; null for rows before KOR-46 or when unknown |
-| `operation.triggered_by` NULL | the person whose instruction the operation follows from (the runner's stamp of ADR-070; for a typed turn the attached writer, a guess), for the audit only: it decides no right (KONZEPT E-65, ADR-636), and one that names no active member of the organization leaves the audit without a person | `actor_id` stays the task owner, whose access the operation uses |
+| `operation.triggered_by` NULL | the person whose instruction the operation follows from (the runner's stamp of ADR-070; for a typed turn the attached writer, a guess), for the audit only: it decides no right (KONZEPT E-66, ADR-636), and one that names no active member of the organization leaves the audit without a person | `actor_id` stays the task owner, whose access the operation uses |
 | `charge.triggered_by` NULL, `charge_person_daily` | the person of a consumption item (`usage`/`runtime`) and the daily sum per organization, person (null = unattributed) and kind | IDs and amounts only ([A4](../KONZEPT.md#a-4)); booking to the organization unchanged |
 | `prompt_withdrawal` | `event_id` PK (a `prompt` event), `task_id`, `requested_by`, `requested_at`, `withdrawn_at` NULL | `withdrawn_at` set at once for a session without device, else when the device reports `session.prompt_withdrawn`; withdrawn prompts leave the routing |
 

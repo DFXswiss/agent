@@ -5,20 +5,22 @@
 - **Start** (`start_child`, the executor of `subagent.request`, `executors.py`): only after the hub accepted the
   operation and named the child (`child_session_id`). The child is started through the session start of RUN-04
   (`SessionService.schedule_start`) with `depth = parent.depth + 1`, the parent as `parent_session_id`, the parent's
-  task, owner and model (or the requested, checked `model_id`); the parent's VM is its first preference, and it is
-  placed by the rules of a new task (`vm.lifecycle`, ADR-075 addendum 9): a full, unmeasured, outdated or
-  older-size parent VM gives it another VM of the workgroup, and a stalled start is set up again on another VM
-  (`startguard`, the request is kept until the agent started, `forget_started`; ADR-364 addendum 1). The hub lists the
-  child only later: its model access follows the owner's preference, fallback settings and the task's consent of the
-  parent's entry in the desired state, so it moves to another allowed access exactly as its main session does
+  task, owner and model (or the requested, checked `model_id`, or the task's model); the parent's VM is its first
+  preference, and it is placed by the rules of a new task (`vm.lifecycle`, ADR-075 addendum 9): a full, unmeasured,
+  outdated or older-size parent VM gives it another VM of the workgroup, and a stalled start is set up again on another
+  VM (`startguard`, the request is kept until the agent started, `forget_started`; ADR-364 addendum 1). The hub lists
+  the child only later: its model access follows the owner's preference, fallback settings and the task's consent of
+  the parent's entry in the desired state, so it moves to another allowed access exactly as its main session does
   (`child_desired`, HOT-31; without that entry the parent's recorded access and the defaults). A requested `model_id` is
   required: the child takes only an access whose catalog serves it (a DeepSeek model: `platform`), and when no allowed
   access can serve it the operation fails before the start with the reason (`model_refusal`: `model_not_allowed`, or
-  `budget_exceeded`); a child that only waits for a used-up access fails `model_quota_exhausted` at its start. The
-  request amender (`amend`, `session_request.py`) gives it the initial prompt `"Purpose: <purpose>\\n\\n<prompt>"`
-  (prompt ID = operation ID) with the child's sender line (ADR-083 section 1, `prompts.speaker.for_child`: written by
-  the parent session, which works on an instruction of the acting user of the `subagent.request`, `operation.actor_id`),
-  the resource limits (`rules.child_limits`: `RuntimeMaxSec` = the runtime setting when set) and the harness line of 05
+  `budget_exceeded`). A child that names no model runs on the task's model as a required model when the parent's entry
+  carries one (`model_required`, ADR-641 section 2; checked by `model_refusal` the same way), else on the parent's
+  model; a child that only waits for a used-up access fails `model_quota_exhausted` at its start. The request amender
+  (`amend`, `session_request.py`) gives it the initial prompt `"Purpose: <purpose>\\n\\n<prompt>"` (prompt ID =
+  operation ID) with the child's sender line (ADR-083 section 1, `prompts.speaker.for_child`: written by the parent
+  session, which works on an instruction of the acting user of the `subagent.request`, `operation.actor_id`), the
+  resource limits (`rules.child_limits`: `RuntimeMaxSec` = the runtime setting when set) and the harness line of 05
   section 13; a session with `depth` > 0 that this controller did not ask for is never started (the amender refuses it,
   the start fails). The operation's result is `{session_id}` once the start ran; a child whose start failed is `failed`
   like any session. The request is the child's first instruction (`turns.Turns.record_request`).
@@ -203,11 +205,17 @@ def child_desired(
     the owner's access preference comes from the parent's entry (`model.policy.preference`; without one the parent's
     recorded access): the child walks the same steps as its main session, and the access resolution takes the owner's
     fallback settings and the task's consent from that entry as well (HOT-31). The model is the requested one - then
-    required: only an access that serves it is taken (`Desired.model_required`) -, else the parent's."""
+    required: only an access that serves it is taken (`Desired.model_required`) -, else the task's model as a required
+    model when that entry carries one (`model.policy.task_model`, ADR-641 section 2), else the parent's."""
     assert parent.owner_id is not None
     assert parent.model_access is not None
     preference = policy.preference(state, task_id=parent.task_id, owner_id=parent.owner_id, parent_id=parent.id)
     requested = isinstance(model_id, str) and bool(model_id)
+    task = (
+        None
+        if requested
+        else policy.task_model(state, task_id=parent.task_id, owner_id=parent.owner_id, parent_id=parent.id)
+    )
     return Desired(
         session_id=child_id,
         task_id=parent.task_id,
@@ -218,8 +226,8 @@ def child_desired(
         depth=parent.depth + 1,
         owner_id=parent.owner_id,
         model_access_pref=preference or parent.model_access,
-        model_id_pref=model_id if isinstance(model_id, str) and requested else parent.model_id,
-        model_required=requested,
+        model_id_pref=model_id if isinstance(model_id, str) and requested else task or parent.model_id,
+        model_required=requested or task is not None,
     )
 
 

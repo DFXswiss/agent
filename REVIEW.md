@@ -73,7 +73,7 @@ it. No test of this repository catches these mistakes. Each of these is a defect
   credit or model pause) does not keep the acting user of the interrupted turn (`triggered_by` of `session.continued`,
   [03-api.md](docs/platform/spec/03-api.md); none when that turn had none, or when that person no longer writes in the
   session's workgroup when the continuation is stored) for the audit; its access follows the task, never that person
-  ([KONZEPT E-65](docs/platform/KONZEPT.md#e-65), ADR-636). Its instruction still comes from the platform, not from a
+  ([KONZEPT E-66](docs/platform/KONZEPT.md#e-66), ADR-636). Its instruction still comes from the platform, not from a
   person (#280, #312).
 - **A choice that ignores starts in flight.** A choice of a VM, subscription or start slot does not count the starts
   already in flight, or a released scope leaves its own start running (#278, #304, #441, #452, #461).

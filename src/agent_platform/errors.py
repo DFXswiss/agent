@@ -223,6 +223,18 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "another workgroup than its default one, `--wg <wg_id>`. `agent-platform org list` shows their names; in a "
         "terminal `agent-platform window install` asks."
     ),
+    ("invalid_argument", "model_invalid"): (
+        "A model ID is 1 to 128 letters, digits and `._:/@+-`, starting with a letter or digit; `agent-platform models "
+        "--org <org_id>` lists the models you can choose (`task model` also takes `default`)."
+    ),
+    ("invalid_argument", "model_unknown"): (
+        "The platform offers no such model: `agent-platform models --org <org_id>` lists the models you can choose, "
+        "which accesses offer each now and why not, and the models the provider does not offer at all."
+    ),
+    ("hub_refused", "task_owner_only"): (
+        "Only the task's owner chooses its model (the task runs on the owner's model access): ask the owner, or create "
+        "a task of your own with `agent-platform task create --model <model_id>`."
+    ),
     ("invalid_argument", "owner_root"): (
         "Run `device add` as the account that is to own the device, not as root; if that account may use sudo "
         "without a password, it needs no dialog."

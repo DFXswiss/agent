@@ -1366,7 +1366,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   ein tippbares Terminal im Browser, Tasten wie Esc, Umschalt+Tab oder Pfeiltasten und Slash-Befehle sind jetzt
   erlaubt, entstehen aber erst, wenn der Auftraggeber sie beauftragt. Unberührt bleiben, weil sie eigene Regeln sind:
   wer in einen Task schreiben darf (Rechte), der signierte Nachweis, wer was über die Plattform geschrieben hat
-  (Prompts bleiben signierte Ereignisse; geändert durch [E-65](#e-65): ein getippter Turn handelt wie jeder Turn als
+  (Prompts bleiben signierte Ereignisse; geändert durch [E-66](#e-66): ein getippter Turn handelt wie jeder Turn als
   Agent des Tasks, die tippende Person wird nur im Audit genannt),
   die Verschlüsselung gegenüber dem Hub und [E-46](#e-46) (nur Text: nichts von Bildschirm, Terminal oder Video wird
   aufgezeichnet oder gespeichert; die Live-Übertragung des Fensters von [E-56](#e-56) ist nach der Klarstellung vom
@@ -1653,13 +1653,13 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   dem `ssh` der Person und dem `sshd` der VM hin und her; gespeichert, aufgezeichnet oder protokolliert wird davon
   nichts (kein `pipe-pane`, kein Abgreifen der Verbindung durch die Plattform, nichts in Gast, Runner, Hub, Checkpoints, Sicherungen oder Web; zum Fenster auf dem Rechner der Person siehe den Nachtrag vom 2026-12-04), die
   Session wird weiter in Textform protokolliert. Folgt [E-52](#e-52) (Tippen ins Terminal ist erlaubt; der getippte
-  Turn handelt seit [E-65](#e-65) als Agent des Tasks) und [E-49](#e-49) (das Fenster ist das Agentenwerkzeug der Person: was die Person darf,
+  Turn handelt seit [E-66](#e-66) als Agent des Tasks) und [E-49](#e-49) (das Fenster ist das Agentenwerkzeug der Person: was die Person darf,
   darf es), [E-50](#e-50) (die Schlüssel einer Verbindung entstehen für sie und vergehen mit ihr; nichts liegt nur auf
   einem Gerät) und [§10](#k-10) (die Person bekommt keine Shell in der VM, nur die Pane von Claude Code).
 - **Umsetzung:** gebaut – [ADR-544](adr/544-window-ssh-tmux-attach.md): Gerätanfrage `terminal.attach`, der Tunnel
   des Hubs (das Relais der VNC-Tunnel von [ADR-106](adr/106-vnc-when-a-human-is-needed.md)), je Verbindung ein
   `sshd -i` in der VM mit erzwungenem `tmux attach`, `window new` mit einer Hauptsession ohne ersten Prompt.
-  **Geändert durch [E-65](#e-65):** ein getippter Turn handelt nicht mehr für niemanden, sondern wie jeder Turn als
+  **Geändert durch [E-66](#e-66):** ein getippter Turn handelt nicht mehr für niemanden, sondern wie jeder Turn als
   Agent des Tasks.
 - **Änderung 2026-12-04 (jede Session, Button „tmux starten“):** Jede Session eines Tasks lässt sich anhängen, die
   eines Unteragenten genauso wie die Hauptsession; die Rechte sind die des Tasks (wer schreiben darf, hängt schreibend
@@ -1931,10 +1931,34 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   (der Eigentümer der Aufgabe), Hub-Prüfung H2a und die Wahl der Aufgaben-Identität gegen den Eigentümer, Zähler
   `agent_runner_github_identity_foreign_total` und Alarm `agent-runner-github-identity-foreign`.
 
-
 <a id="e-65"></a>
 
-### E-65 – Der Agent einer Session handelt als Agent seines Tasks, nicht für die Person, die den Turn anstösst
+### E-65 – Das Cloud-Modell jedes Agenten ist frei wählbar
+
+- **Datum:** 2026-12-04
+- **Regel:** Wer einen Agenten startet – einen Task im Webformular, mit `task create` oder `task start` des
+  Agentenwerkzeugs, mit `window new` –, wählt sein Cloud-Modell frei aus allen Modellen, die die Plattform auf den
+  Zugängen der Person (eigenes Abo, DFX-Zugang, eigener API-Schlüssel) ausführen kann, ältere eingeschlossen (etwa Opus
+  4.8, Fable 5.2, Sonnet), nicht nur das heutige Standardmodell. Die Wahl gilt je Task für seine Hauptsession und jeden
+  Subagenten, der kein eigenes Modell nennt; sie ist am Task und an der Session sichtbar und ab dem nächsten Turn
+  änderbar. Ohne Wahl gilt die Voreinstellung der Person (`settings.model_id`). Die Liste der Modelle kommt von der
+  Plattform, eine Quelle für Web und Werkzeug, mit dem Zugang, auf dem jedes verfügbar ist, und dem Grund, warum eines
+  es nicht ist (ein Abo bietet es nicht an, sein Kontingent ist aufgebraucht); ein Modell, das der Anbieter gar nicht
+  anbietet, nennt die Liste mit Grund, und die Plattform setzt kein anderes an seine Stelle. Kontingent und Abrechnung
+  folgen dem gewählten Modell (etwa das Wochenfenster von Fable). Das Desktop-Programm fragt weiterhin nichts
+  ([E-56](#e-56)) und nimmt die Voreinstellung; `window new --model` wählt.
+- **Wortlaut:**
+  > Ich möchte, wenn ich einen Agent laufen lasse, das Cloud-Modell frei wählen können, also auch Opus 4.8 oder Fable
+  > 5.2 oder Sonnet, soll alles frei wählbar sein. Das bitte auch als Task erfassen und in Arbeit geben.
+- **Bezug:** folgt [E-50](#e-50) (die Wahl liegt zentral am Task, auf jedem Gerät gleich) und [E-30](#e-30) (die
+  Kontingente der Abos); lässt [E-56](#e-56) unverändert (das Desktop-Programm fragt nichts).
+- **Umsetzung:** [ADR-641](adr/641-choose-the-model-of-every-task.md): `task.model_id`, `PUT /v1/tasks/{task}/model`,
+  die Liste `GET /v1/orgs/{org}/models` aus dem Modellkatalog und den Zugängen der Person, das Modell als verlangtes
+  Modell der Sessions ab dem nächsten Turn, Kontingent je Modell.
+
+<a id="e-66"></a>
+
+### E-66 – Der Agent einer Session handelt als Agent seines Tasks, nicht für die Person, die den Turn anstösst
 
 - **Datum:** 2026-12-04 (Entscheid der drei Freigabe-Fragen am 2026-12-05)
 - **Regel:** Der Agent einer Session handelt als Agent seines Tasks. Welche Plattformoperationen er nutzen darf
@@ -2036,7 +2060,7 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 - **A11 – Lesen über Workgroups:** Eine Session liest so weit, wie **sowohl** der Besitzer der Aufgabe **als auch**
   der Mensch lesen darf, dessen Anweisung sie gerade bearbeitet ([§8 Punkt 5](#k-8-b5), [Idee 43](#k-idee-43)).
   Fremde Workgroups ohne Recht bleiben unsichtbar („Keine pauschale Einsicht in fremde Workgroups“). Entschieden durch
-  [E-65](#e-65) (2026-12-05, Punkt 2C): Eine Session liest nur ihre eigene Workgroup und die Ebene der Organisation.
+  [E-66](#e-66) (2026-12-05, Punkt 2C): Eine Session liest nur ihre eigene Workgroup und die Ebene der Organisation.
 <a id="a-12"></a>
 - **A12 – Support:** „DFX-Support“ ([Idee 29](#k-idee-29)) sind Menschen mit einer Plattformrolle – ein eigener
   Prinzipal, der eine Workgroup nur nach deren Freigabe liest oder schreibt. Das Ausführungsgerät ist Technik, kein
@@ -2052,7 +2076,7 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 - **A15 – Gemeinsame Sessions:** Jede Anweisung trägt den verifizierten Menschen, der sie gegeben hat, und ihre
   Folgen gehören ihm: Jede Operation daraus nennt ihn im Audit („ausgelöst durch“), der Verbrauch wird weiter der
   Organization belastet ([Idee 36](#k-idee-36), [Idee 37](#k-idee-37)). Mit welcher GitHub-Identität ein Schritt
-  handelt, regelt seit dem 2026-12-04 [E-64](#e-64) ([§9 Punkt 3](#k-9-b3)). Entschieden durch [E-65](#e-65): der Agent
+  handelt, regelt seit dem 2026-12-04 [E-64](#e-64) ([§9 Punkt 3](#k-9-b3)). Entschieden durch [E-66](#e-66): der Agent
   handelt als Agent seines Tasks; GitHub-Aktionen laufen mit den Identitäten des Tasks und mit dem freigegebenen
   eigenen Konto seines Besitzers, der anweisende Mensch wird nur im Audit genannt.
 <a id="a-16"></a>
