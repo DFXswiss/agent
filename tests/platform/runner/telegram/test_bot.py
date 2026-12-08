@@ -98,9 +98,9 @@ def test_the_states_and_the_account_limit_are_defined_once() -> None:
 
 DEVIATION = (
     "The deviation from E-62 / ADR-538 named in ADR-706 (open owner decision): the runner device that serves the"
-    " hosted orchestrator holds the bot token in plaintext, writes new versions of the `telegram_bot` record and handles the"
-    " Telegram chat texts in plaintext; it is to move to the central executor of ADR-538 once it exists, which needs an"
-    " amendment of ADR-538."
+    " hosted orchestrator holds the bot token in plaintext, writes new versions of the `telegram_bot` record and"
+    " handles the Telegram chat texts in plaintext; it is to move to the central executor of ADR-538 once it exists,"
+    " which needs an amendment of ADR-538."
 )
 DEVIATION_PLACES = (
     "docs/platform/spec/05-runner.md",
