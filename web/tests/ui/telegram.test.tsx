@@ -254,12 +254,16 @@ describe('TelegramView', () => {
     await waitFor(() =>
       expect(within(flow).getByTestId('tglink.waiting')).toHaveAttribute('data-read-error', 'unavailable'),
     );
-    expect(within(flow).getByTestId('tglink.waiting')).toHaveTextContent('The state of the link could not be read (');
+    // the credential views' own text for an unread request (`credentials.read-failed`)
+    expect(within(flow).getByTestId('tglink.waiting')).toHaveTextContent('The answer could not be read yet: ');
     d.state.failRead = null;
     // the runner writes the record's next version with the account and answers the request
     await hub.seed(botBody({ accounts: [account(42)] }), { author: t.device, version: 2 });
     await d.respond(0, { step: 'done' });
     expect(await within(flow).findByTestId('tglink.done')).toHaveTextContent('The Telegram account is linked.');
+    // the countdown belongs to the open request only
+    expect(within(flow).queryByTestId('tglink.expires')).toBeNull();
+    expect(within(flow).queryByTestId('tglink.announce')).toBeNull();
     expect(await screen.findByTestId('telegram.account.42')).toHaveTextContent('Telegram user 42');
     fireEvent.click(within(screen.getByTestId('tglink')).getByTestId('tglink.close'));
     expect(screen.queryByTestId('tglink')).toBeNull();
@@ -294,34 +298,42 @@ describe('TelegramView', () => {
         h.hosted = orchestrator(w, 'paused', w.device.id);
       },
     });
+    const expired: number[] = [];
     const run = async (index: number, end: () => Promise<void>) => {
       fireEvent.click(await screen.findByTestId('telegram.link'));
       await screen.findByTestId('tglink.waiting');
       await end();
       const failed = await screen.findByTestId('tglink.failed');
       const shown = [failed.getAttribute('data-code'), failed.textContent];
+      // the ended request shows its step only, no countdown beside it
+      expect(screen.queryByTestId('tglink.expires')).toBeNull();
+      expect(screen.queryByTestId('tglink.announce')).toBeNull();
+      expired.push((screen.getByTestId('tglink').textContent!.match(/expired/g) ?? []).length);
       fireEvent.click(screen.getByTestId('tglink.close'));
       expect(d.sent).toHaveLength(index + 1);
       return shown;
     };
-    // the hub's expiry has passed: the countdown says so before the request's own end arrives
+    // the hub's expiry has passed: the countdown is shown while the request is open, until the request's own end
+    // arrives; then the failed step alone says that the code expired
     d.state.expires = new Date(Date.now() - 1_000).toISOString();
     const expireLate = async () => {
       const expires = await screen.findByTestId('tglink.expires');
-      expect(expires).toHaveTextContent('The code has expired.');
+      expect(screen.getByTestId('tglink.waiting')).toBeVisible();
       expect(expires).toHaveAttribute('data-expired', 'true');
-      expect(screen.getByTestId('tglink.announce')).toHaveTextContent('The code has expired.');
       await d.expire(0);
     };
     expect(await run(0, expireLate)).toEqual([
       'timeout',
       'The code expired before the bot received it. Start a new link.',
     ]);
+    // one "expired" only: the failed step's
+    expect(expired).toEqual([1]);
     // wrong codes never end the request (the device counts them per sender); a failure the device answers is the
     // generic line with its reason
     const [code, text] = await run(1, () => d.respond(1, { step: 'failed', code: 'busy' }));
     expect(code).toBe('busy');
     expect(text).toContain('The account could not be linked:');
+    expect(expired).toEqual([1, 0]);
     expect(hub.puts).toEqual([]);
   });
 
@@ -391,7 +403,10 @@ describe('TelegramView', () => {
     fireEvent.click(screen.getByTestId('telegram.disconnect'));
     hub.failDelete = new HubError('forbidden', 403);
     fireEvent.click(screen.getByTestId('telegram.disconnect.yes'));
-    expect(await screen.findByTestId('telegram.disconnect.failed')).toHaveAttribute('data-code', 'forbidden');
+    const failed = await screen.findByTestId('telegram.disconnect.failed');
+    expect(failed).toHaveAttribute('data-code', 'forbidden');
+    // the stored credentials' own text for a failed delete (`credentials.delete.failed`)
+    expect(failed).toHaveTextContent('Deleting failed: ');
     hub.failDelete = null;
     fireEvent.click(screen.getByTestId('telegram.disconnect.yes'));
     expect(await screen.findByTestId('telegram.notice')).toBeVisible();

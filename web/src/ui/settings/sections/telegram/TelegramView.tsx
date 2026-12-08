@@ -314,7 +314,7 @@ function Disconnect({ onDone }: { readonly onDone: () => void }) {
           <p>{t('telegram-bot.disconnect.confirm')}</p>
           {failure !== null && (
             <p role="alert" data-testid="telegram.disconnect.failed" data-code={failure}>
-              {t('telegram-bot.disconnect.failed', { reason: reason(failure) })}
+              {t('credentials.delete.failed', { reason: reason(failure) })}
             </p>
           )}
           <div className="flex flex-wrap gap-2">

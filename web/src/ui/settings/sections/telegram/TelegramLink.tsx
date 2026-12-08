@@ -2,7 +2,7 @@
 // (`core/credentials/telegram.ts`), sent from the click on the button, or the note that all accounts are linked. Without a hosted orchestrator on a device that is running, connecting or paused
 // (`LINK_PHASES`) the flow says so and points to the page "Orchestrator". Otherwise it shows the code and the deep link to the bot, and follows the request
 // (`useRequestView`, `checkProgress`): the expiry the hub keeps for the request (`expires_at` of its view, once read) as
-// the countdown of GitHub's device code (`CodeExpiry`),
+// the countdown of GitHub's device code (`CodeExpiry`, only while the request is open),
 // `done` (the runner wrote the record with the account; the section reads it again), expired (wrong codes never end the
 // request: the device counts them per Telegram sender) or another failure with its reason. "Close" (offered once the
 // start has its outcome) leads back to the button.
@@ -49,7 +49,7 @@ function Outcome({
       <p aria-live="polite" data-testid={`${ID}.waiting`} data-read-error={readError ?? ''}>
         {readError === null
           ? t('telegram-bot.link.waiting')
-          : t('telegram-bot.link.read-failed', { reason: reason(readError) })}
+          : t('credentials.read-failed', { reason: reason(readError) })}
       </p>
     );
   if (progress.step === 'done')
@@ -83,6 +83,8 @@ function LinkRequest({
 }) {
   const { t } = useI18n();
   const { view, readError } = useRequestView(prepared);
+  // the countdown belongs to the open request only: once it ended, its step says so (an expired code once)
+  const open = view !== null && checkProgress(view).step === 'waiting';
   return (
     <>
       <p data-testid={`${ID}.code`}>{t('telegram-bot.link.code', { code })}</p>
@@ -99,7 +101,7 @@ function LinkRequest({
           {t('telegram-bot.link.deep')}
         </a>
       )}
-      {view !== null && <CodeExpiry expiresAt={view.expiresAt} testId={ID} />}
+      {open && <CodeExpiry expiresAt={view.expiresAt} testId={ID} />}
       <Outcome view={view} readError={readError} onLinked={onLinked} />
     </>
   );
