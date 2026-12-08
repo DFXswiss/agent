@@ -28,6 +28,15 @@ one worker) and about the same in the merge gate. Two things made it serial:
    all without `--project` or with a pattern; like Playwright, `--project` takes every value up to the next option,
    without regard to case). A Vitest test checks that every lane names a project of the configuration and that every
    lane project runs one test at a time.
+   Amendment 2026-12-08 (#710): one exception to "nothing depends on anything", a second phase of about a minute at
+   the end. The time to interactive of 06-web.md section 12.2 (`e2e/performance.spec.ts`: CPU ×4 and Fast 3G, median
+   of three loads, no tolerance) is the profile of a phone, not of a machine that also seeds and measures the lanes:
+   measured with every lane at once the same build took 3240/3040/2894 ms (desktop/phone/iPhone, 4 CPUs; the nightly
+   of 2026-12-06 4000/4880/3374 ms), without the other lanes 2730/2746/2766 ms against the budget of 3000 ms. Its three
+   projects (`performance`, `performance-mobile`, `performance-mobile-iphone`) depend on every other project and run
+   after them; the budget and the profile are unchanged. They do not run when a project before them failed. Naming
+   one with `--project` runs the whole suite before it, so `lanesOf` then starts every lane (`isAfterSuite`); with
+   `--no-deps` it runs alone, in the main lane only (`--project=performance --no-deps`, one project name each).
 2. **Ports**: the main lane keeps `WP_PORT_BASE+2` (hub), `+3` (probe server) and `+4` (device double);
    `e2e/performance.spec.ts` keeps `+5…+7`; lane n ≥ 1 takes `PORT + 6 + 2 (n − 1)` and the port after it. Six
    lanes besides `main` fill the package range exactly up to `WP_PORT_BASE+19` (a Vitest test checks the bound).
@@ -43,15 +52,8 @@ one worker) and about the same in the merge gate. Two things made it serial:
    inside the worker fixture; a repeat answers the finished seed). Its ids go to
    `test-results/.volume/seed-<project>.json`; the global teardown's completeness check reads every seed file. The
    `volume-seed` setup project is gone.
-   Amendment 2026-12-08 (#710): one exception, a second phase of about a minute at the end. The time to interactive
-   of 06-web.md section 12.2 (`e2e/performance.spec.ts`: CPU ×4 and Fast 3G, median of three loads, no tolerance) is
-   the profile of a phone, not of a machine that also seeds and measures the lanes: measured with every lane at once
-   the same build took 3240/3040/2894 ms (desktop/phone/iPhone, 4 CPUs; the nightly of 2026-12-06 4000/4880/3374 ms),
-   without the other lanes 2730/2746/2766 ms against the budget of 3000 ms. Its three projects (`performance`,
-   `performance-mobile`, `performance-mobile-iphone`) depend on every other project and run after them; the budget
-   and the profile are unchanged. They do not run when a project before them failed; alone:
-   `--project='performance*' --no-deps`.
-6. **No quiet machine needed**: the volume gate no longer waits for the rest of the suite. Its time budgets were
+6. **No quiet machine needed** (except for the time to interactive, amendment of point 1): the volume gate no longer
+   waits for the rest of the suite. Its time budgets were
    already scaled by the slowdown calibrated in the measured tab (KOR-35 §7, `volume/speed.ts`); structural bounds
    (DOM elements, heap, rows) were never scaled. The measured runs (`board` report) show the slowdown the lanes cause.
 7. **The cached data set** (`scripts/hub_test_volume_cache.py`): a lane of the volume gate starts its hub with
