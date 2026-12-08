@@ -4,6 +4,8 @@
 // Chrome's DevTools. The build is served gzip
 // compressed with the hub's headers and `/v1/config` (`fixtures/server.ts`), as the edge in front of the hub delivers
 // it (decision WEB-13). This spec does not use the coverage fixture: the minified build is not the build under coverage.
+// It runs after every other project of the suite (`PERFORMANCE` of playwright.config.ts): the profile is a phone, not a
+// machine that also seeds and measures the volume lanes.
 import { type BrowserContextOptions, expect, type Page, test } from '@playwright/test';
 import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
@@ -25,7 +27,8 @@ export const FAST_3G = {
   uploadThroughput: ((750 * 1000) / 8) * 0.9,
   latency: 150 * 3.75,
 };
-const PROJECTS = ['desktop', 'mobile', 'mobile-iphone'];
+/** The projects of this spec (`PERFORMANCE` of playwright.config.ts: last, on a quiet machine), each on a port of its own. */
+const PROJECTS = ['performance', 'performance-mobile', 'performance-mobile-iphone'];
 
 test.describe.configure({ mode: 'serial' });
 

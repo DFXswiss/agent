@@ -4,7 +4,7 @@
 // another: Playwright runs dependent projects in phases one after the other; the projects that must not share a hub
 // run at the same time in lanes of their own instead (`e2e/fixtures/env.ts`, decisions/HOT-21.md).
 import { cpus } from 'node:os';
-import { defineConfig, devices } from '@playwright/test';
+import { defineConfig, devices, type Project } from '@playwright/test';
 import { laneOf, laneOrigin, lanesOf, ORIGIN } from './e2e/fixtures/env.ts';
 
 /** Specs that use the device double (`e2e/helpers/director.ts`) live in `e2e/devices/` (discovered, no list). */
@@ -25,7 +25,6 @@ const MOBILE_SPECS = [
   'a11y.spec.ts',
   'security.spec.ts',
   'errors.spec.ts',
-  'performance.spec.ts',
   'community.spec.ts',
   'subscriptions.spec.ts',
   'support.spec.ts',
@@ -51,6 +50,14 @@ const MOBILE_DEVICE_SPECS = [
   // the memory and CPU bars of a device card and the (i) of its capacity warning (DEVICE-CPU) on a phone too
   '**/devices/capacity.spec.ts',
 ];
+/**
+ * The time to interactive of 06-web.md section 12.2 (`performance.spec.ts`): measured on a quiet machine, so its
+ * projects – the desktop and both phones – run last, in a phase of their own after every other project (about a
+ * minute), never while the volume lanes seed and measure: then the same build measured 3.0-4.9 s instead of 2.7 s
+ * (decisions/HOT-21.md). They do not run when a project before them failed (Playwright's dependencies); alone:
+ * `--project='performance*' --no-deps`.
+ */
+const PERFORMANCE = '**/e2e/performance.spec.ts';
 /** The volume gate (ADR-086 §4, KOR-35): its own projects, each in a lane of its own (own hub and data set). */
 const VOLUME_SPECS = '**/volume/*.spec.ts';
 /** The hub of a project's lane. */
@@ -61,6 +68,65 @@ const lane = (project: string) => ({ baseURL: laneOrigin(laneOf(project)) });
  * pages.
  */
 const WORKERS = Math.max(1, Math.floor(cpus().length / 2)) + lanesOf(process.argv).length - 1;
+
+/** Every project but the time to interactive's (they run before it, side by side). */
+const SUITE: Project[] = [
+  // the lanes first: the dispatcher hands out workers in this order, so each lane starts at once
+  // one worker each (one signed-in user per project); the data set is seeded once per lane (`volume/data.ts`)
+  {
+    name: 'volume',
+    use: { ...devices['Desktop Chrome'], ...lane('volume') },
+    testMatch: VOLUME_SPECS,
+    workers: 1,
+    timeout: 300_000,
+    // the shared helpers (onboarding, join) wait for states with the default 5 s; a large org takes longer
+    expect: { timeout: 60_000 },
+  },
+  {
+    name: 'volume-mobile',
+    use: { ...devices['Pixel 7'], ...lane('volume-mobile') },
+    testMatch: VOLUME_SPECS,
+    // live load and scaling run on the desktop only (`PHONE_EXEMPT` of e2e/volume/completeness.ts, ADR-086 §4)
+    testIgnore: '**/volume/live.spec.ts',
+    workers: 1,
+    timeout: 600_000,
+    expect: { timeout: 120_000 },
+  },
+  // the phones' signed-in route sweep of the device specs (06-web.md section 12.7, WEB-13), each phone in a lane of
+  // its own
+  ...PHONES.map(([name, use]) => ({
+    name: `${name}-devices`,
+    use: { ...use, ...lane(`${name}-devices`) },
+    testMatch: MOBILE_DEVICE_SPECS,
+    workers: 1,
+  })),
+  // specs with the device double run one at a time in their lane: each new device is the first platform candidate
+  // of its hub (WEB-04)
+  {
+    name: 'attention-volume',
+    use: { ...devices['Desktop Chrome'], ...lane('attention-volume') },
+    testMatch: ATTENTION_VOLUME,
+    workers: 1,
+  },
+  {
+    name: 'devices',
+    use: { ...devices['Desktop Chrome'], ...lane('devices') },
+    testMatch: DEVICE_SPECS,
+    testIgnore: ATTENTION_VOLUME,
+    workers: 1,
+  },
+  { name: 'desktop', use: { ...devices['Desktop Chrome'] }, testIgnore: [DEVICE_SPECS, VOLUME_SPECS, PERFORMANCE] },
+  // the phones of 06-web.md section 12.7 on Chromium (WEB-13): the mobile specs
+  ...PHONES.map(([name, use]) => ({ name, use, testMatch: MOBILE_SPECS, testIgnore: DEVICE_SPECS })),
+];
+
+/** The time to interactive on the desktop and both phones, after every project of `SUITE` (`PERFORMANCE`). */
+const TIME_TO_INTERACTIVE: Project[] = (
+  [
+    ['performance', devices['Desktop Chrome']],
+    ...PHONES.map(([name, use]) => [`performance-${name}`, use] as const),
+  ] as const
+).map(([name, use]) => ({ name, use, testMatch: PERFORMANCE, dependencies: SUITE.map((project) => project.name!) }));
 
 export default defineConfig({
   testDir: './e2e',
@@ -80,53 +146,5 @@ export default defineConfig({
     trace: { mode: 'retain-on-failure', screenshots: false, snapshots: true, sources: true },
     video: 'off',
   },
-  projects: [
-    // the lanes first: the dispatcher hands out workers in this order, so each lane starts at once
-    // one worker each (one signed-in user per project); the data set is seeded once per lane (`volume/data.ts`)
-    {
-      name: 'volume',
-      use: { ...devices['Desktop Chrome'], ...lane('volume') },
-      testMatch: VOLUME_SPECS,
-      workers: 1,
-      timeout: 300_000,
-      // the shared helpers (onboarding, join) wait for states with the default 5 s; a large org takes longer
-      expect: { timeout: 60_000 },
-    },
-    {
-      name: 'volume-mobile',
-      use: { ...devices['Pixel 7'], ...lane('volume-mobile') },
-      testMatch: VOLUME_SPECS,
-      // live load and scaling run on the desktop only (`PHONE_EXEMPT` of e2e/volume/completeness.ts, ADR-086 §4)
-      testIgnore: '**/volume/live.spec.ts',
-      workers: 1,
-      timeout: 600_000,
-      expect: { timeout: 120_000 },
-    },
-    // the phones' signed-in route sweep of the device specs (06-web.md section 12.7, WEB-13), each phone in a lane of
-    // its own
-    ...PHONES.map(([name, use]) => ({
-      name: `${name}-devices`,
-      use: { ...use, ...lane(`${name}-devices`) },
-      testMatch: MOBILE_DEVICE_SPECS,
-      workers: 1,
-    })),
-    // specs with the device double run one at a time in their lane: each new device is the first platform candidate
-    // of its hub (WEB-04)
-    {
-      name: 'attention-volume',
-      use: { ...devices['Desktop Chrome'], ...lane('attention-volume') },
-      testMatch: ATTENTION_VOLUME,
-      workers: 1,
-    },
-    {
-      name: 'devices',
-      use: { ...devices['Desktop Chrome'], ...lane('devices') },
-      testMatch: DEVICE_SPECS,
-      testIgnore: ATTENTION_VOLUME,
-      workers: 1,
-    },
-    { name: 'desktop', use: { ...devices['Desktop Chrome'] }, testIgnore: [DEVICE_SPECS, VOLUME_SPECS] },
-    // the phones of 06-web.md section 12.7 on Chromium (WEB-13): the mobile specs
-    ...PHONES.map(([name, use]) => ({ name, use, testMatch: MOBILE_SPECS, testIgnore: DEVICE_SPECS })),
-  ],
+  projects: [...SUITE, ...TIME_TO_INTERACTIVE],
 });
