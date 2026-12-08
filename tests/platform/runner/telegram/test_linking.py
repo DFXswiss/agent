@@ -354,6 +354,26 @@ def test_the_write_names_the_stored_bot(store_dsn: str, monkeypatch: pytest.Monk
     run(store_dsn, monkeypatch, body)
 
 
+def test_an_unexpected_error_of_the_write_answers_the_request(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Defect D7 of Review 1: the request is taken before the write; an error other than `LinkFailed` still answers it
+    `failed` (`upstream_error`) and ends it, so it never stays taken without an answer."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+
+        async def broken(*_args: object) -> int:
+            raise RuntimeError("unexpected")
+
+        monkeypatch.setattr(linking, "add_account", broken)
+        outcome, answers, log = await attempt(rig, 6020)
+        assert (outcome, answers) == (linking.FAILED, FAILED)
+        assert "link_failed owner=" in log
+        assert "code=RuntimeError" in log
+        assert ALICE not in linking.links(rig.context) or linking.links(rig.context)[ALICE].ended.is_set()
+
+    run(store_dsn, monkeypatch, body)
+
+
 def test_the_record_read_and_its_failures(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     async def body(rig: Rig) -> None:
         await ready(rig)

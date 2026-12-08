@@ -17,7 +17,9 @@ learns the code itself.
   user ID): the sender's fifth miss bars that sender from this request (`barred`, nothing compared any more), never
   the request itself, so a stranger who writes to the bot cannot end the owner's link; the request ends by a match or
   its expiry. A request counts the misses of at most `MAX_SENDERS` senders; any further sender is `barred` at once.
-  Without an open request (none, expired, answered) nothing is linked.
+  Without an open request (none, expired, answered) nothing is linked. Any failure of the write - also an error
+  nobody expected - answers the request `failed` (`upstream_error`), so the request taken for the write never stays
+  open without an answer.
 
 `add_account` writes as the device answering the request (`PUT /v1/device/credentials/{owner}/telegram_bot`): the
 current record is read and verified (`credentials.cache.fetch`), the account is added to its body (a known `user_id`
@@ -165,8 +167,9 @@ async def on_start(
     link.taken = True
     try:
         await add_account(context, link.flow, user_id, chat_id)
-    except LinkFailed as failed:
-        context.log.write(f"runner.telegram link_failed owner={owner} code={failed.code}\n")
+    except Exception as exc:  # any failure of the write (not only `LinkFailed`) gives the request back as failed
+        code = exc.code if isinstance(exc, LinkFailed) else type(exc).__name__
+        context.log.write(f"runner.telegram link_failed owner={owner} code={code}\n")
         context.log.flush()
         await _answer(link, {"step": "failed", "code": "upstream_error"})
         return FAILED
@@ -212,16 +215,15 @@ async def _prepared(context: Any, owner: str, account: bot.Account) -> tuple[int
         raise LinkFailed(refused.code) from None
     if record is None:
         raise LinkFailed("not_found")
-    header = record["header"]
-    try:
-        async with cache.opened(context, owner, bot.KIND) as body:
+    try:  # the version of the very record the body was opened from (a fetch in between never pairs another one)
+        async with cache.opened_version(context, owner, bot.KIND) as (version, body):
             _token, bot_id, accounts = bot.checked(body)
             changed = with_account(body, accounts, account)
             plaintext = body_json(changed)
             changed.clear()
     except CredentialUnavailable as unavailable:
         raise LinkFailed(unavailable.reason) from None
-    return int(header["version"]), str(header["id"]), plaintext, bot_id
+    return version, str(record["header"]["id"]), plaintext, bot_id
 
 
 async def add_account(context: Any, flow: Flow, user_id: int, chat_id: int) -> int:
