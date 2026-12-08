@@ -50,8 +50,9 @@ Decision for [E-65](../KONZEPT.md#e-65). (Numbered after its pull request, `adr/
    `Desired.model_required` and resolves the access exactly as for a subagent that asked for a model: only accesses
    whose catalog allows the model, in the order of the person's access preference; no access that serves it fails the
    session `model_access_unavailable` (it is never run on another model), a used-up one makes it wait as before
-   (ADR-081 section 3). A subagent that names a `model_id` of its own keeps it (HOT-31); one that names none runs on the
-   task's model (its entry of the device state carries it; until it is listed, the parent's entry).
+   (ADR-081 section 3). A subagent that names a `model_id` of its own keeps it (HOT-31) - at its start, at every resume
+   and when the startguard sets a stalled start up again (`prompts.resume.child_model`) -; one that names none runs on
+   the task's model (its entry of the device state carries it; until it is listed, the parent's entry).
 3. **From the next turn.** A main session whose task's model differs from the model it runs on gets the new model at
    its next turn: the runner suspends it while it is idle (the guest action `suspend` of the idle rule, at once instead
    of after `SESSION_IDLE_SECONDS`) and resumes it with the next prompt (`claude --resume` with the new `--model`: the
