@@ -43,6 +43,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the three consents of a new account and the organisations the user belongs to (a handful)',
   },
   'src/ui/settings/SettingsScreen.tsx': { count: 1, reason: 'settings sections of the registry (a handful)' },
+  'src/ui/settings/sections/org-skills/index.tsx': {
+    count: 3,
+    reason:
+      'the workgroups of the organization with their skill source and as choices of the form (a handful) and the three' +
+      ' fields of a source (ADR-433)',
+  },
   'src/ui/screens/task/Tabs.tsx': { count: 1, reason: 'task tabs of the registry (a handful)' },
   'src/ui/task-tabs/ci/CiTab.tsx': {
     count: 1,
@@ -234,10 +240,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'native <option>s of the devices assigned to one workgroup (administrative assignments, as GET ' +
       '/v1/workgroups/{wg}) and of the live VMs of one device (bounded by its VM limit)',
   },
-  'src/ui/screens/devices/DevicesScreen.tsx': {
+  'src/ui/screens/devices/DeviceCard.tsx': {
     count: 2,
     reason:
-      "the capacity details of one device (closed list of fields) and its live VMs (bounded by the device's VM limit)",
+      'the capacity details of one device (closed list of fields) and its measured facts (network, uptime, prepared ' +
+      'VMs: at most three)',
   },
   'src/ui/browser/BrowserTab.tsx': {
     count: 2,

@@ -420,7 +420,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("updated_at", TS),
         ("completed_at", TS),
         ("kind", T),  # KOR-43, migration 0024
-        ("released_at", TS),  # ADR-631 section 8, migration 0097_handed_runs: a workspace copy no longer used (E-66)
+        ("released_at", TS),  # ADR-631 section 8, migration 0099_handed_runs: a workspace copy no longer used (E-66)
     ],
     "context_chunk": [("object_id", U), ("chunk_index", INT), ("ct", B), ("sha256", B)],
     # failed starts from a checkpoint (migration 0073_context_start_failures)
@@ -541,11 +541,11 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("finished_at", TS),
         ("github_identity", U),  # KOR-47, migration 0022
         ("triggered_by", U),
-        ("handed_to", U),  # ADR-631 section 8, migration 0097_handed_runs: a test run handed to another device
+        ("handed_to", U),  # ADR-631 section 8, migration 0099_handed_runs: a test run handed to another device
         ("handed_object", U),
         ("handed_mib", INT),
     ],
-    # ADR-631 section 8, migration 0097_handed_runs: CI checks handed to a device with room
+    # ADR-631 section 8, migration 0099_handed_runs: CI checks handed to a device with room
     "ci_handover": [
         ("id", U),
         ("org_id", U),
@@ -1300,6 +1300,7 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         ("agent", "user_id, gen) WHERE (gen IS NOT NULL"),  # ADR-432, migration 0087_agents_alongside
         ("personal_rules_use", "owner_id, wg_id"),  # migration 0075_personal_rules_per_workgroup (ADR-478)
         ("task_pin", "user_id, task_id) WHERE (unpinned_at IS NULL"),  # one open pin, ADR-715, 0096_task_pins
+        ("hosted_orchestrator_task", "user_id"),  # ADR-763, migration 0097_hosted_orchestrator_one_per_user
     ],
 )
 def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns: str) -> None:
@@ -1351,7 +1352,7 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("event", "(task_id, scope_seq DESC) WHERE (kind = 'task.agent_name'::text)"),
         ("session", "(wg_id, created_at DESC, id DESC)"),  # KOR-53, migration 0039 (ADR-097)
         ("operation", "(wg_id, created_at DESC, id DESC)"),
-        # 0097_handed_runs (ADR-631 section 8): the runs and checks booked on a device
+        # 0099_handed_runs (ADR-631 section 8): the runs and checks booked on a device
         ("operation", "(handed_to) WHERE (handed_to IS NOT NULL)"),
         ("ci_handover", "(target_id) WHERE (state = ANY (ARRAY['booked'::text, 'running'::text]))"),
         ("context_object", "(org_id) WHERE ((kind = 'workspace'::text) AND (released_at IS NULL))"),
@@ -1425,8 +1426,8 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
             ],
         ),
         ("context_object", "state", ["uploading", "complete"]),
-        ("context_object", "kind", ["context", "log", "workspace"]),  # workspace: ADR-631, 0097_handed_runs
-        ("ci_handover", "state", ["booked", "running", "ended", "gone"]),  # ADR-631, migration 0097_handed_runs
+        ("context_object", "kind", ["context", "log", "workspace"]),  # workspace: ADR-631, 0099_handed_runs
+        ("ci_handover", "state", ["booked", "running", "ended", "gone"]),  # ADR-631, migration 0099_handed_runs
         ("ci_handover", "cancel", ["superseded", "closed", "stopped"]),
         ("attachment_object", "state", ["uploading", "complete"]),
         ("vm", "state", ["pool", "assigning", "running", "stopping", "stopped", "deleted"]),
@@ -1465,6 +1466,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "support.people",
                 "subscription.attention",
                 "task.reply",  # ADR-351
+                "skills.failed",  # ADR-433, migration 0098_skill_sets
             ],
         ),
         (
@@ -1593,7 +1595,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # a link is created or deleted, never changed (ADR-455 section 4, migration 0082_task_links)
             assert granted == {"SELECT", "INSERT", "DELETE"}, table
         elif table == "ci_handover":
-            # a handed CI check is kept after it ended (KONZEPT E-66, migration 0097_handed_runs)
+            # a handed CI check is kept after it ended (KONZEPT E-66, migration 0099_handed_runs)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         else:
             assert granted == {"SELECT", "INSERT", "UPDATE", "DELETE"}, table
@@ -1609,7 +1611,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
     ],
 )
 def test_handed_rows_never_go_with_a_device_or_session(owner: psycopg.Connection[Any], table: str, column: str) -> None:
-    """0097_handed_runs (KONZEPT E-66): no delete of a device or session takes a handed run or check along."""
+    """0099_handed_runs (KONZEPT E-66): no delete of a device or session takes a handed run or check along."""
     row = owner.execute(
         "SELECT c.confdeltype FROM pg_constraint c JOIN pg_attribute a ON a.attrelid = c.conrelid"
         " AND a.attnum = ANY(c.conkey) WHERE c.conrelid = %s::regclass AND c.contype = 'f' AND a.attname = %s",

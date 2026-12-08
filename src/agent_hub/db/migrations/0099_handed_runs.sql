@@ -1,4 +1,4 @@
--- 0097_handed_runs: test runs and CI checks on a device with room (ADR-631 section 8; implementation step 5).
+-- 0099_handed_runs: test runs and CI checks on a device with room (ADR-631 section 8; implementation step 5).
 --
 -- The object kind `workspace`: the sealed copy of the workspace a `test.run` is handed over with, or the sealed head
 -- archive and check of a CI check (`agent_hub.handover`). It is never a checkpoint and never a log. The hub never

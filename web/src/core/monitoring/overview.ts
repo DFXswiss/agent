@@ -23,7 +23,6 @@ import {
   capacityReasons,
   isCapacity,
 } from '../org/capacity';
-import { withNameHint } from '../org/name-hint';
 import { isRecord } from '../registry';
 
 export interface MetricSample {
@@ -110,8 +109,7 @@ export interface MonitoredDevice extends Sampled, CapacityFigures {
   readonly capacity_low: boolean;
   /** What the hub found short (`capacityReasons`, CAPACITY-STATE; null from an older hub). */
   readonly capacity_reasons: readonly CapacityReason[] | null;
-  /** The hardware name the device's runner proposed (`nameHint`), absent while none is known. */
-  readonly name_hint?: string;
+  // the hub's `name_hint` of a row is not read here: a device is named on its card from the device list (ADR-760)
 }
 
 export interface MonitoredVm extends Sampled {
@@ -220,7 +218,6 @@ function device(item: unknown): MonitoredDevice | null {
     capacity_low: item.capacity_low,
     ...figures,
     capacity_reasons: capacityReasons(item.capacity_reasons),
-    ...withNameHint(item.name_hint),
     ...part,
   };
 }

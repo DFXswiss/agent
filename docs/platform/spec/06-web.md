@@ -1860,6 +1860,22 @@ lost)": each "from its save of …" (`checkpoint_at`) or "fresh – it reads the
 
 ### 7.3 Devices (`/o/:org/devices`)
 
+- **The one place of a device** (ADR-760, ADR-642): each device of the organization is shown here once, as its card,
+  and nowhere else in the organization's pages. Besides what the next point lists, the card shows what the monitoring
+  overview (§9.1) measured: the age of the newest value (greyed when stale), "Unreachable", a stopped synchronisation
+  (`sync_fatal`), the disk as a third bar of the same style ("10 GiB of 100 GiB disk space in use"; its share is the hub's
+  `disk_share`, the client computes none, so without it there is no disk bar), network ("Network:
+  ↓ … ↑ …", the hub's rates, else the totals), uptime ("Running for …") and the prepared VMs ("Prepared VMs: 1"), and the
+  buttons "VMs of your workgroups (n)" – its VM, session and work VM rows follow the card in the same windowed list, as
+  §9.1 describes them – and "Charts". Beside the memory bar stands the installed RAM the runner reports (`memory_total_mib`)
+  with the words that the bar counts the memory above the reserve the system keeps ("32 GiB installed; the bar counts
+  the memory above the reserve the system keeps for itself"; the client computes no reserve, E-58), so the bar's "18 of
+  28 GiB" is never read as a second figure of the same memory; the sample's own CPU and memory figures are not shown
+  (the bars carry the hub's, the charts both series), and the details leave out what a bar names (the installed memory is
+  never a detail, it always stands beside the memory bar; the free disk only while there is no disk bar). R-7.2 stays met on the card: CPU and RAM by their bars, storage by the
+  disk bar or the free disk, network, runtime as uptime, reachability as presence and "Unreachable", state as presence
+  and a stopped synchronisation, free capacity as the rest of the memory bar, the prepared VMs and the capacity badge;
+  the history of each in its charts.
 - List (windowed, §7.1; newest device first): label (decrypted `device.profile`), kind (platform/org), online state,
   last seen, agent version, assigned workgroups (chips bounded as in §7.1) or **"Whole organization"**, two capacity
   bars of one style, one under the other – memory ("229 of 488 GiB memory in use") and, when the runner reports its
@@ -1877,10 +1893,11 @@ lost)": each "from its save of …" (`checkpoint_at`) or "fresh – it reads the
   and both bars take their red from the same reasons) and its (i): the rule with the device's load, bound, really free
   memory, promise, queue and threshold, each with the hub's verdict (the load per core in percent when the runner does
   not report its cores; a hub that names no reasons is said to be older instead; an (i) still open when a poll ends the
-  warning stays and says that the warning has ended); the monitoring and fleet pages name the same reasons in their
-  badge, the queue there with its number ("VMs waiting for memory: 2", the card has it in its queue line), and the details CPUs (only while there is no CPU bar, which names the cores; §12.3b), memory, free disk, running
-  VMs, active sessions, the limits "sessions per VM" and "VMs" and, per VM, its workgroup and sessions ("vm-… ·
-  Research · 3 of 16 sessions", the limit the hub's `session_limit`) (ADR-075); for a platform device the line "Organizations served: 12" and, when it joined this
+  warning stays and says that the warning has ended); the fleet page (`/platform/fleet`) names the same reasons in its badge, the
+  queue there with its number ("VMs waiting for memory: 2", the card has it in its queue line), and the details CPUs
+  (only while there is no CPU bar, which names the cores; §12.3b), free disk (only while there is no disk bar), running
+  VMs, active sessions and the limits "sessions per VM" and "VMs" (ADR-075; the VMs themselves with their workgroup and
+  "Sessions (3 of 16)", the limit the hub's `session_limit`, are the drill-down of the card, ADR-760); for a platform device the line "Organizations served: 12" and, when it joined this
   organization by itself, "Joined by itself, without an assignment by an admin" (`serves` of the hub's list, ADR-471;
   its sessions and VMs are not repeated, the details above name them). The rows come from the verified log, the presence from the hub's list (pages of
   200, newest enrolment first, §7.1): while older pages exist the list ends with the last device the loaded pages
@@ -1910,8 +1927,8 @@ lost)": each "from its save of …" (`checkpoint_at`) or "fresh – it reads the
 - Rename (admin, `device.profile`).
 - **Names of devices without a label.** The runner proposes a name from the hardware (`name_hint` of the hub's device
   lists, `03-api.md` §6.2: "Mac Studio M5 Ultra", "MacBook Pro M4 Max", a Linux computer's maker and model, else the
-  host name). Wherever a hub list names the device – this list, monitoring, the "Device" choice of the composer and the
-  default device of a workgroup – a device without a label is shown by that proposal; "Device without a name" only
+  host name). Wherever a hub list names the device – this list (the one card of a device, ADR-760; the monitoring pages name
+  no device), the "Device" choice of the composer and the default device of a workgroup – a device without a label is shown by that proposal; "Device without a name" only
   remains while neither is known. An admin's client writes the proposal once as the label of every device without one
   when it opens the organization (no dialog; only after every page of the org's `device.profile` events was read –
   at most 20 pages of 1 000, a longer history writes nothing –, at most once per org and sign-in). A label a person
@@ -2104,7 +2121,11 @@ there).
   a runner device of the platform.
 - **Claude subscription (setup-token relay):** device request `claude.login` → response shows the authorize link →
   user authorizes in a new tab and pastes the displayed code into the field → follow-up device request message with
-  the code → success shows the subscription e-mail; the token never appears in the UI.
+  the code → success shows the subscription e-mail; the token never appears in the UI. The device choice offers only
+  devices that can run the login (`loginDevices`: `GET /v1/me/devices?purpose=subscription_login`, the choice of a
+  further subscription and of the agent tool's login), never one whose login program is missing (it announced
+  `login.cli_missing`, 05-runner.md §11.2; 2026-12-07); when none can, the section says so and names that cause
+  when a device of the user announced it.
 - **Mailbox automation:** form for IMAP host/port/user/password/e-mail stored as `mailbox` credential; then
   `claude.login` with "automatic" mode; progress responses are displayed; fallback to the manual relay on
   `login_automation_failed`.
@@ -2127,7 +2148,9 @@ there).
 with status, address and note; "Add a subscription" (name, note, optionally "sign in through my mailbox" with an
 address) and "Log in now"/"Log in again" start `claude.login` with the subscription's ID on the device the hub prefers
 for it (`GET /v1/me/devices?purpose=subscription_login`: online, able to run the login by its announced
-`subscriptions`, rule E-58) – no device choice – and continue as the relay of the credentials section (link in a new
+`subscriptions`, rule E-58) – no device choice; without such a device the flow says so and names a missing login
+program when a device announced `login.cli_missing` (`noDeviceCause`, as "Add several" and the check of a
+subscription's own mailbox do) – and continue as the relay of the credentials section (link in a new
 tab, paste the code); "Name and note", "Use" (only measure, for sessions of the user's organizations, "The shared
 pool of DFX" for the role `operator`; an organization or the pool already chosen stays visible to be switched off), "Log out"
 (with the place to revoke the token at the provider) and "Remove" (with a confirmation; also for a record that does
@@ -2189,6 +2212,23 @@ the record. A record that does not open or holds a body outside the contract is 
 saving new rules replaces it. Every new session of the user reads the rules; running sessions keep theirs. The list of
 stored credentials (§8.2) shows the record with its length.
 
+### 8.2b Organization skills (ADR-433, rule E-68)
+
+The page "Organization skills" of the category "Organization" (`/o/:org/skills`, ADR-642; settings section
+`settings/org-skills`, page `skills` of `settings/pages.ts`; the former `/settings#org-skills` leads there) of the
+active organization
+(`ActiveOrg`): the organization's source of the team's Claude Code skills (repository, branch or commit, manifest
+path, or "No source"), for each workgroup the source its sessions use (its own override, the organization's, or none)
+and a link to the starts in the audit of the organization (`/o/:org/audit?action=session.skills`: the commit and the
+number of skills, or the error; the audit is their one place, E-61). Admins
+choose the organization or a workgroup, enter repository, branch or commit and manifest path and "Save source" (a
+`settings.skills` event of the org scope, sealed in the browser, `core/org-skills/skills.ts`) or "Remove source"; a
+field outside the rules is named before anything is sent. Members read the section; there is no default source. A
+start that could not use the source is a notification `skills.failed` to the admins that opens this section of its own organization (the click makes that
+organization the active one, `notificationOrg`), and the
+task's chat names the source and the commit of every start (`session.status` `skills`; a setting the device could not
+read names no source and says so).
+
 ### 8.3 Connected agents (KOR-24, `11-agent-access.md`)
 
 - `/settings` → "Connected agents": `GET /v1/me/agents`, each with name and computer (opened from the sealed label),
@@ -2209,15 +2249,18 @@ stored credentials (§8.2) shows the record with its length.
 
 ### 9.1 Monitoring (`/o/:org/monitoring`)
 
-- Overview (`GET /v1/monitoring/overview?org=`, live via SSE with `monitoring=1`): devices (CPU, RAM, disk, network,
-  uptime, reachability, state, free capacity), drill-down to VMs of own workgroups, then sessions (CPU, memory,
-  tasks, workspace size, state, usage: tokens, cost, context %), below a session its work VMs (KOR-29: CPU, memory,
-  disk, network, runtime, charts). A workgroup VM and a work VM show the memory inside them like §7.6 (light with
-  reasons, available memory and share, reserve, pressure, OOM kills, swap; `08-monitoring.md` §1.1); their host
-  memory is then labelled "Host (VM process)". Above the tree a warning gives the hub's count of the VMs and work VMs
-  with a memory alarm in a sample that is not stale, also while their device is closed (`summary.memory_alarms` of the
-  overview, refreshed with every read of it), and one the hub's count of the devices with low capacity
-  (`summary.capacity_low`). The network shows the hub's rates of the newest sample (`net_rx_rate`/`net_tx_rate`),
+- Overview (`GET /v1/monitoring/overview?org=`, live via SSE with `monitoring=1`). The devices are not shown here
+  (ADR-760): each device is shown once, as its card on the page "Devices" (§7.3), which holds its measured values,
+  the drill-down to the VMs of own workgroups, then sessions (CPU, memory, tasks, workspace size, state, usage: tokens,
+  cost, context %), below a session its work VMs (KOR-29: CPU, memory, disk, network, runtime, charts), and the charts
+  of each. The page shows a warning with the hub's count of the VMs and work VMs with a memory alarm in a sample that
+  is not stale, also while their device is closed (`summary.memory_alarms` of the overview, refreshed with every read
+  of it), one with the hub's count of the devices with low capacity (`summary.capacity_low`; the badge of each device
+  on "Devices" names what is short), "No warnings: …" while both are 0, and a link to "Devices". A workgroup VM and a
+  work VM show the memory inside them like §7.6 (light with reasons, available memory and share, reserve, pressure,
+  OOM kills, swap; `08-monitoring.md` §1.1); their host memory is then labelled "Host (VM process)"; a VM of a device
+  names the hub's session limit of the device in its toggle ("Sessions (3 of 16)"). The network shows the hub's rates
+  of the newest sample (`net_rx_rate`/`net_tx_rate`),
   else the totals; memory and disk the hub's shares of the sample (`mem_share`, `disk_share`), the context % the hub's
   `context_share` of the session; the cost is the hub's `cost_micro_usd` shown in USD (presentation only). A value is
   greyed with its age once the client clock is past the hub's `stale_at` of its sample.
@@ -2228,14 +2271,16 @@ stored credentials (§8.2) shows the record with its length.
   link back. The monitoring page reaches it through one quiet link with the hub's number of them (`summary.unassigned`,
   counted before the session cap), "Not assigned (N)", absent while N = 0. View type of the UI health report:
   `monitoring.unassigned`.
-- Volume (ADR-086 §1): the tree is flattened into rows (device, its VMs and their sessions while opened, each
-  session's work VM rows right after it; on the subpage the unassigned VMs and sessions the same way) and shown as the
-  windowed list `monitoring.tree`: 100 rows at first, 50 per move, at most 200 rendered; rows are memoized on their
+- Volume (ADR-086 §1): the tree is flattened into rows. On "Devices" the VMs of an open card and their sessions while
+  opened, each session's work VM rows right after it, follow the card in the device list `devices` (§7.3; its labels
+  count entries, a card and each row below it, and while older pages of devices exist its total is every device of the
+  log plus the rows of the open cards). On the subpage the unassigned VMs and sessions are shown the same way as the
+  windowed list `monitoring.tree`: 100 rows at first, 50 per move, at most 200 rendered. Rows are memoized on their
   content. The ages ("Updated 5 s ago") count in their
   own cells on one shared one-second clock; the tree re-renders only when its data changes or an entity turns stale.
   Task titles come from one selector for the whole list. When the hub cut the overview (at most 2 000 sessions,
-  `truncated`, ADR-086 §2) the screen says "Showing the 2,000 most recently active of N sessions"; when it cut the
-  devices at 10 000 (`devices_truncated`) it says "Showing the first N devices; the hub has more".
+  `truncated`, ADR-086 §2) "Devices" and the subpage say "Showing the 2,000 most recently active of N sessions"; when it
+  cut the devices at 10 000 (`devices_truncated`) they say "Showing the first N devices; the hub has more".
 - Charts (uPlot) via `GET /v1/monitoring/series?range=`: ranges 15 min, 1 h, 6 h, 24 h, 7 d, 30 d, 90 d; the hub
   answers each range's window and whether it read raw samples or rollups, which the line under the range switch names
   once the first chart is loaded; a chart with two metrics reads the second with the window (`from`, `to`, `step`)
@@ -2451,7 +2496,10 @@ which brings it to 223.9 KiB. The slot rules of the sign-in methods in the ident
 (AUTH-02, #615), which every sign-in runs, took it to 225.1 KiB (measured with `npm run build:check` on fe0dbd2c); the
 area `platform-fleet`, which only the lazily loaded platform overview uses, is lazily added as well (the label of its
 navigation entry is the area `platform-fleetnav`), which brings it to 224.0 KiB (measured on develop f212b33 with this
-change).
+change). The texts of the one device card (ADR-760: its memory line, disk, network, uptime, prepared VMs, the toggle of
+its VMs, the session limit of a VM row and the monitoring page's sentences around it) are the lazily added area
+`device-card`, used only by the lazily loaded device and monitoring screens: 223.8 KiB (measured with
+`npm run build:check` on the merge of #760 with develop 2101dad2).
 ### 12.3 Accessibility
 
 Semantic HTML, labels for all inputs, focus visible, keyboard operable dialogs with focus trap, `aria-live` for
