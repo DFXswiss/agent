@@ -386,3 +386,11 @@ the hub serves on every task row the number of the task's links and of those wit
 (`GET /v1/workgroups/{wg}/pr-links?task=`, which applies no `assignee` default), so it needs no store list of its own;
 every link row carries `outcome` and `outcome_at` (contracts/changes/PR-LINKS.md, ADR-084 addendum of the same date).
 The rest of point 4 and point 9 are unchanged.
+
+### Amendment (2026-12-07, ADR-608)
+Point 9, bullet "Live state on request": since
+[ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md) `pr list` and `pr show` show by default the
+merge state the platform keeps for a link (`watch`) while the hub calls it current, and read a link through a device
+only when its state is not current, with `--fresh`, and for `pr show` of a kept `conflict`; a link with an outcome is
+never read. "`pr show` keeps it by default" holds only for those reads. When point 9 is built, its `--status` is the
+read of `--fresh`, which already exists; the rest of point 9 is unchanged.

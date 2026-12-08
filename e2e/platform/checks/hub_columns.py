@@ -137,7 +137,7 @@ device: logs | id:uuid@ids kind:code kem_pub:bytes sig_pub:bytes owner_org:uuid 
   placement_paused_at:time@placement placement_paused_by:uuid@placement placement_pause_reason:operator@placement
 device_enrollment: logs | invite_id:code device_id:uuid request:json created_at:time certified_at:time
 device_presence: metrics | device_id:uuid hub_instance:code connected_at:time last_heartbeat_at:time
-  inbox_drained:uuids
+  inbox_drained:uuids disconnected_at:time
 device_request: operations | id:uuid user_id:uuid device_id:uuid kind:code state:code envelope:json@ciphertext
   created_at:time expires_at:time org_id:uuid slot:uuid
 device_response: operations | request_id:uuid seq:number envelope:json@ciphertext created_at:time
@@ -201,6 +201,10 @@ support_person: support | user_id:uuid active:flag name:operator changed_at:time
 support_release: support | wg_id:uuid org_id:uuid access:code granted_seq:number granted_at:time
 pr_link: contexts | wg_id:uuid@ids epoch:number tag:code task_id:uuid@ids session_id:uuid@ids created_at:time
   sealed:code@ciphertext linked_by:uuid@ids outcome:code outcome_at:time outcome_seen_at:time
+pr_link_watch: contexts | wg_id:uuid@ids epoch:number tag:code state:code conflict_key:code checked_at:time
+  polled_at:time conflict_since:time told_key:code told_at:time told_session_id:uuid@ids
+pr_link_notice: contexts | wg_id:uuid@ids epoch:number tag:code task_id:uuid@ids conflict_key:code
+  sealed:code@ciphertext created_at:time
 pr_involvement: contexts | id:uuid@ids wg_id:uuid@ids epoch:number tag:code task_id:uuid@ids session_id:uuid@ids
   user_id:uuid@ids role:code sealed:code@ciphertext at:time created_at:time
 principal: ids | id:uuid kind:code created_at:time disabled_at:time

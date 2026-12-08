@@ -815,7 +815,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   „Meine Abos“ (Kategorie „KI-Abos“); die Startseite zeigt statt der Karte den Link „Zu deinen KI-Abos“
   ([ADR-642](adr/642-every-view-in-one-place.md) §3). Die Abos fremder Inhaber (2026-12-03): gebaut –
   [ADR-703](adr/703-subscriptions-my-tasks-may-use.md) (`shared` von `GET /v1/me/subscriptions`, Seite „Meine Abos“,
-  `agent-platform subscriptions list`).
+  `agent-platform subscriptions list`). Geändert 2026-12-07 („If I can use it, it must be shown to me“): ein mit einer
+  Organisation geteiltes Abo nennt den Mitgliedern dieser Organisation seinen Besitzer, nach Organisation gruppiert;
+  der Pool des Betreibers bleibt ohne Besitzer – [ADR-754](adr/754-the-owner-of-an-organizations-shared-subscription.md).
 
 <a id="e-31"></a>
 
@@ -1898,7 +1900,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Bezug:** löst „genau einer“ in [Idee 34](#k-idee-34) und [A3](#a-3) ab (die jüngere ausdrückliche Aussage gilt,
   [E-01](#e-01)); Passkey-Freigabe, eigene Identität, Audit und Widerruf aus Idee 34 bleiben. Die Ausnahme der
   Passkey-Zustimmung in [E-49](#e-49) gilt weiter für jeden neuen Orchestrator eines Kontos mit Passkey.
-- **Umsetzung:** [ADR-432](adr/432-any-number-of-orchestrators.md).
+  Präzisiert am 2026-12-07 durch den Auftraggeber: der von der Plattform gehostete Orchestrator unter `/orchestrator`
+  ist genau einer je Nutzer und immer derselbe („es gibt pro nutzer nur einen einzigen hostet
+  https://agent.dfx.swiss/orchestrator orchestrator“); daneben bleiben beliebig viele weitere Orchestratoren erlaubt
+  ([ADR-763](adr/763-one-hosted-orchestrator-per-user.md)).
+- **Umsetzung:** [ADR-432](adr/432-any-number-of-orchestrators.md), für den gehosteten Orchestrator
+  [ADR-763](adr/763-one-hosted-orchestrator-per-user.md).
 
 <a id="e-64"></a>
 
@@ -1923,7 +1930,52 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 <a id="e-65"></a>
 
-### E-65 – Entwickelt wird nur auf agent.dfx.swiss: die Regeln und das Wissen des Teams sind in jeder Session
+### E-65 – Das Cloud-Modell jedes Agenten ist frei wählbar
+
+- **Datum:** 2026-12-04
+- **Regel:** Wer einen Agenten startet – einen Task im Webformular, mit `task create` oder `task start` des
+  Agentenwerkzeugs, mit `window new` –, wählt sein Cloud-Modell frei aus allen Modellen, die die Plattform auf den
+  Zugängen der Person (eigenes Abo, DFX-Zugang, eigener API-Schlüssel) ausführen kann, ältere eingeschlossen (etwa Opus
+  4.8, Fable 5.2, Sonnet), nicht nur das heutige Standardmodell. Die Wahl gilt je Task für seine Hauptsession und jeden
+  Subagenten, der kein eigenes Modell nennt; sie ist am Task und an der Session sichtbar und ab dem nächsten Turn
+  änderbar. Ohne Wahl gilt die Voreinstellung der Person (`settings.model_id`). Die Liste der Modelle kommt von der
+  Plattform, eine Quelle für Web und Werkzeug, mit dem Zugang, auf dem jedes verfügbar ist, und dem Grund, warum eines
+  es nicht ist (ein Abo bietet es nicht an, sein Kontingent ist aufgebraucht); ein Modell, das der Anbieter gar nicht
+  anbietet, nennt die Liste mit Grund, und die Plattform setzt kein anderes an seine Stelle. Kontingent und Abrechnung
+  folgen dem gewählten Modell (etwa das Wochenfenster von Fable). Das Desktop-Programm fragt weiterhin nichts
+  ([E-56](#e-56)) und nimmt die Voreinstellung; `window new --model` wählt.
+- **Wortlaut:**
+  > Ich möchte, wenn ich einen Agent laufen lasse, das Cloud-Modell frei wählen können, also auch Opus 4.8 oder Fable
+  > 5.2 oder Sonnet, soll alles frei wählbar sein. Das bitte auch als Task erfassen und in Arbeit geben.
+- **Bezug:** folgt [E-50](#e-50) (die Wahl liegt zentral am Task, auf jedem Gerät gleich) und [E-30](#e-30) (die
+  Kontingente der Abos); lässt [E-56](#e-56) unverändert (das Desktop-Programm fragt nichts).
+- **Umsetzung:** [ADR-641](adr/641-choose-the-model-of-every-task.md): `task.model_id`, `PUT /v1/tasks/{task}/model`,
+  die Liste `GET /v1/orgs/{org}/models` aus dem Modellkatalog und den Zugängen der Person, das Modell als verlangtes
+  Modell der Sessions ab dem nächsten Turn, Kontingent je Modell.
+
+<a id="e-66"></a>
+
+### E-66 – Der Hub löscht nicht: vollständiges Löschverbot für erhaltene Daten
+
+- **Datum:** 2026-12-07
+- **Regel:** Allgemeine Regel: Der Hub löscht nicht. Alle Daten, die der Hub bekommt und die irgendwie informativ
+  oder nützlich sind, haben ein vollständiges Löschverbot. Die Regel gilt im Agent-Repository allgemein:
+  `CONTRIBUTING.md` und `REVIEW.md` machen ihren Bruch zum Review-Befund.
+- **Wortlaut:** „der hub darf nicht löschen“ – „der hub darf nicht löschen, das ist eine generelle regel! alle daten
+  die der hub bekommt und irgendwie informativ nützlich sind haben ein vollständiges löschverbot!“
+- **Bezug:** Anlass war die Zeit des letzten Kontakts eines Geräts, die der Hub beim Trennen löschte (die Geräteliste
+  zeigte „Noch nie gesehen“ für ein laufendes Gerät). Bestehende Regeln und Dokumente, die das Löschen erhaltener
+  Daten vorsehen (etwa die Regel vom 1. Dezember in [ADR-111](adr/111-bounded-hub-storage.md) und
+  `src/agent_hub/storage/bounds.py`, [E-46](#e-46) zu gespeicherten Terminal-Aufzeichnungen, die Aufbewahrungsfristen
+  und Aufräumjobs), sind mit dieser Regel nicht abgeglichen: das entscheidet der Auftraggeber
+  ([Offene Abweichungen](#d-offen)).
+- **Umsetzung:** teils – die letzte Kontaktzeit eines Geräts bleibt erhalten (`device_presence.disconnected_at`,
+  Migration `0095_device_presence_kept`); die übrigen Stellen, an denen der Hub löscht, stehen unter
+  [Offene Abweichungen](#d-offen).
+
+<a id="e-67"></a>
+
+### E-67 – Entwickelt wird nur auf agent.dfx.swiss: die Regeln und das Wissen des Teams sind in jeder Session
 
 - **Datum:** 2026-12-02
 - **Regel:** Alle Mitarbeitenden entwickeln ausschließlich auf agent.dfx.swiss, nie lokal. Die Regeln und das Wissen,
@@ -2119,4 +2171,5 @@ Stand 2026-12-04. Was hier steht, widerspricht dem gebauten Stand noch und wird 
 | [E-58](#e-58) Berechnungen im Client | Der Web-Client und das Agentenwerkzeug berechnen noch fachliche Grössen, Zustände und Regeln selbst aus Rohwerten des Hubs (Liste mit Stellen und Zielfeldern in [frontend-logic-inventory.md](frontend-logic-inventory.md)); Spezifikationstexte, die eine solche Berechnung im Browser beschreiben, gelten bis zu ihrem Umzug (die Zahlen der Seite „Abos“ sind umgezogen: der Hub berechnet sie, [ADR-091](adr/091-subscriptions-at-a-glance.md) §3e) | Die Pull Requests je Bereich in frontend-logic-inventory.md |
 | [E-62](#e-62) Ein Runner ist nur Hardware | Der Runner-Dienst auf jedem Plattform-Gerät hält den Plattform-Schlüssel und die `CK` aller Personen, öffnet jede Zugangsdaten-Aufzeichnung, gibt Modell-Zugangsdaten im Klartext an das Gateway der VM, meldet Claude-Abos an (Setup-Token über Claude Code auf dem Gerät, Postfach-Automation mit Chromium), erneuert und misst sie, führt jede GitHub-, Postfach- und `dfx.debug`-Operation mit Zugangsdaten aus und liest Dateien des Betreibers (`OPERATOR_SUBSCRIPTION_DIR`, `OPERATOR_GITHUB_TOKEN_FILE`, `OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE`); auf einem Mac-Controller ruft er mit dem Konnektor `MAC_MDM_COMMAND` die Programmierschnittstelle des MDM mit dem Zugang des Betreibers auf; der CI-Controller `agent-ci` eines Pool-Geräts hält den privaten Schlüssel der GitHub App „agent CI“ und ruft GitHub damit auf; er hält die Schlüssel der Organisationen und öffnet damit Prompts und Sitzungsdaten, die er nur weiterleiten soll; auch ohne diese Schlüssel liest er in seinem Prozess, was seine Sitzungen durch ihn schicken: die Antworten der Lese-Werkzeuge der Plattform, Parameter und Ergebnisse der Operationen, die er auf seinen VMs ausführt (`workvm.*`, `test.run`, `browser.*` mit dem dort getippten Text, auch Passwörtern, und den Aufzeichnungen `browser.action` und `browser.state`, dem Live-Bild des Browsers und dem Bildschirm von `vnc.open` der Art `session`, `subagent.*`), den Text der Aufgaben-Operationen sowie von `review.verdict` und `security.report`, die Protokolle der Testläufe und Work-VM-Jobs, den gespiegelten Workspace und, auf einem dedizierten Mac, Befehle, Ausgabe und Workspace von `mac.*` und dessen Bildschirm | [ADR-538](adr/538-a-runner-is-only-hardware.md), Pakete P1–P7 (P7 erst mit seinen letzten Schritten, §4a und §7); dedizierte Macs: eigener Schritt nach P7, den der Auftraggeber bestellt (§4a) |
 | [E-62](#e-62) Geräte einer Organisation | Ausnahme bis zum Entscheid: Geräte einer Organisation (eigene Hardware eines Kunden, auch der eigene Mac von [ADR-074](adr/074-own-device-without-terminal.md)) behalten auch nach P6 die `cred`-Schlüssel, die sie mit der Zustimmung von [ADR-060](adr/060-direct-admission-of-existing-accounts.md) bekommen, die Zugangsdaten-Funktionen, die sie heute ausführen, und die Programme dafür ([ADR-538](adr/538-a-runner-is-only-hardware.md) §6) | Entscheid D-538-1 des Auftraggebers ([ADR-538](adr/538-a-runner-is-only-hardware.md) §9), dann Paket |
+| [E-66](#e-66) Der Hub löscht nicht | Der Hub löscht an diesen Stellen Daten, die er bekommen hat, oder ersetzt sie durch neuere (Stand 2026-12-07): Fristen und Aufräumjobs – Kontext-Checkpoints und Protokollobjekte (`storage.context_retention`, `contexts/store.py`, `agent-hub storage-cleanup`), abgebrochene Uploads (`contexts.expire`, `attachments/store.py`), Outbox-Quittungen (`outbox.prune_receipts`), Rohmesswerte und Rollups (`monitoring/rollup.py`), Abo- und Token-Verläufe (`subscriptions.prune_history`), Zeremonien (`auth.ceremony_purge`), Anfrage-Nonces (`http/nonces.py`), Browser-Beobachtung und Live-Bild (`stream/browser.py`), UI-Zähler (`telemetry/store.py`), offene Kopplungen von Agenten (`agents/store.py`), nicht abgeschlossene Registrierungen mit allem Gespeicherten (`auth.orphan_registrations`), gelesene Zugangsdaten-Hinweise (`credentials.prune_notices`); das Entfernen gespeicherter `session.terminal`- und vorbereitet `browser.action`-Ereignisse ([ADR-111](adr/111-bounded-hub-storage.md), [E-46](#e-46)); Tabellen der Art `latest` in `src/agent_hub/storage/bounds.py`, deren Zeile die neuere ersetzt (Quota- und Abo-Lesungen, VM-Startwarteschlange, `device.capacity`, `device.features`, `device_presence`: ein Verbinden ersetzt `hub_instance`, `connected_at` und `inbox_drained` der vorigen Verbindung) oder die beim Zustellen, Buchen oder Lesen gehen (`session_ping`, `charge_pending`, `dfx_key_cost`, `quota_snapshot`, `quota_unreadable`, `subscription_need`); Zeilen, die eine Person oder ein Gerät entfernt (Passkeys, Bundles, Agenten, Zugangsdaten und ihre Nutzung, GitHub-Vorgaben, Profile, Push-Abos, Aufgaben-Links, Pull-Request-Links, Support-Freigaben, Moderatoren, Beitrittsanfragen, DFX-Aussteller, Platzierung, Duplikat-Slots); Projektionen, die aus den signierten Logs neu aufgebaut werden (`orgs/projection.py`, `platform/projections.py`, `whiteboards/projection.py`); der Restore, der Zeilen durch die exportierten ersetzt (`backup/restore.py`); und der Export, der die Tabellen von `EXCLUDED` in `backup/tables.py` nicht mitnimmt (darunter `device_presence` mit der letzten Kontaktzeit, so dass ein Restore sie verliert); dazu (zweite Durchsicht, Stand 2026-12-08): Überschreiben ohne Verlauf – mehrere Lesungen im selben 5-Minuten-Fenster (`subscriptions/history.py`), `device.name_hint`, die VM-Zeile (`outbox/handlers_vm.py`), die Platzierung einer Session (`sessions/lifecycle.py`), Einstellungen und Definitionen per `ON CONFLICT … DO UPDATE`; Zurücksetzen auf NULL – `device.offline_since`, Herkunft einer Kopplung (`agent.source`, `source_net`), Inhalt gelöschter Community-Nachrichten und Stummschaltungen (`community/store.py`), voriger Besitzer eines Pull-Request-Links und sein Hinweisstand (`contexts/store.py`, `contexts/watch.py`), Grund und Treiberzustand eines Arbeitsmodus (`modes/store.py`), ein erledigter VM-Wechselwunsch (`vmswitch/service.py`), versiegeltes Schlüsselmaterial (Einladungspakete, DFX-Schlüssel, Agenten-Bundles, Schlüssel-Wraps, Identitäts-Bundles); Kaskaden über `ON DELETE CASCADE` (das Löschen eines Zugangs nimmt auch `subscription_usage` und den Abo-Verlauf mit; Kaskaden von `pr_link`, `principal`, `device` und `task`); einmalige Datenänderungen in Migrationen (0022, 0054, 0065, 0076, 0089, 0092); eingehende Daten, die der Hub gar nicht speichert (abgewiesene `session.terminal`-Ereignisse, Zwischenbilder des Live-Browsers im Speicher) | Entscheid des Auftraggebers je Stelle, dann Paket |
 | Ideen 27–47, §16 | Stand je Idee in [spec/01-requirements.md](spec/01-requirements.md) Block R-16 | dort genannt |

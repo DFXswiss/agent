@@ -13,7 +13,7 @@ from collections.abc import Callable
 from typing import Any
 
 from agent_runner.operations.extensions import OperationContext, OperationFailed
-from agent_runner.workvm.manager import NOT_ENABLED
+from agent_runner.workvm.manager import NOT_ENABLED, for_operation
 from agent_runner.workvm.service import browsers_for, testruns_for, workvms_for
 
 
@@ -21,7 +21,8 @@ async def request_workvm(ctx: OperationContext) -> dict[str, Any]:
     workvms = workvms_for(ctx.context)
     if workvms is None:
         raise OperationFailed("workvm_unavailable", message=NOT_ENABLED)
-    return await workvms.request(ctx.session, ctx.params, triggered_by=ctx.operation.actor_id, env=ctx.env)
+    with for_operation(ctx.operation.id):  # its queue request names it (a cut sets aside only a waiting one)
+        return await workvms.request(ctx.session, ctx.params, triggered_by=ctx.operation.actor_id, env=ctx.env)
 
 
 async def release_workvm(ctx: OperationContext) -> dict[str, Any]:

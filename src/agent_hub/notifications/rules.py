@@ -440,7 +440,8 @@ def waiting_rule(connection: Connection, event_ids: Iterable[str], now: datetime
     an agent's prompt is its user's) - (module docstring)."""
     found = connection.execute(
         f"SELECT e.id, {PERSON_OF_AUTHOR}, t.org_id, t.wg_id, t.id FROM hub.event e JOIN hub.task t ON t.id = e.task_id"
-        " WHERE e.id = ANY(%s::uuid[]) AND e.kind = 'prompt' AND NOT EXISTS (SELECT 1 FROM hub.notification n"
+        " AND t.wg_id = e.scope_id WHERE e.id = ANY(%s::uuid[]) AND e.kind = 'prompt'"
+        " AND NOT EXISTS (SELECT 1 FROM hub.notification n"
         f" WHERE n.kind = %s AND n.ref = e.id::text AND n.recipient_id = {PERSON_OF_AUTHOR})"
         " ORDER BY e.scope_seq, e.id",
         (sorted(set(event_ids)), WAITING_FOR_DEVICE),

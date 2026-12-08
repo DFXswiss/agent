@@ -343,7 +343,7 @@ def test_a_shutdown_during_the_connect_refuses_the_socket(
 
     def present() -> Any:
         with hub.pool.connection() as connection:
-            query = "SELECT count(*) FROM hub.device_presence WHERE device_id = %s"
+            query = "SELECT count(*) FROM hub.device_presence WHERE device_id = %s AND disconnected_at IS NULL"
             return connection.execute(query, (key.principal.principal_id,)).fetchone()
 
     assert wait_for(lambda: present() == (0,))

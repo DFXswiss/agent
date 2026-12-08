@@ -1,22 +1,27 @@
 """Presence of the devices (02-data-model.md section 2.1 `device_presence`, 03-api.md sections 6.2 and 12).
 
-A device is **online** while its heartbeats arrive: its `device_presence` row exists and `last_heartbeat_at` is less
-than `AGENT_HUB_DEVICE_ONLINE_SECONDS` (30) ago (`is_online`, `online_devices`; other areas such as the scheduler and
-the device lists ask here). The device WebSocket (`agent_hub.stream.ws`) writes the rows:
+A device is **online** while its heartbeats arrive: its `device_presence` row belongs to a connection that has not
+ended (`disconnected_at` NULL) and `last_heartbeat_at` is less than `AGENT_HUB_DEVICE_ONLINE_SECONDS` (30) ago
+(`is_online`, `online_devices`; other areas such as the scheduler and the device lists ask the same of the row). The
+row is never deleted: its `last_heartbeat_at` is the device's last contact time, which the device lists
+return as `last_seen_at` also while the device is offline (NULL only for a device without an audited contact: for a
+device offline when migration 0095_device_presence_kept ran, it carried over the last contact the hub recorded in its
+audit as an ended row, the time the hub saw the connection end). The device
+WebSocket (`agent_hub.stream.ws`) writes the rows:
 
 - `connect`: the device must be usable by the rule of the signature gate (`agent_hub.device.keys`: `active`, its
   principal enabled, an org device still an active member of its org); the row is (re)written for this connection
-  (`hub_instance`, `connected_at`, heartbeat = now, no `inbox_drained`: the drained scopes of an earlier pull no
-  longer say anything after the device was away, `agent_hub.device.pull`), `device.offline_since` is cleared and
-  `device.connect` is audited;
+  (`hub_instance`, `connected_at`, heartbeat = now, `disconnected_at` NULL, no `inbox_drained`: the drained scopes of an
+  earlier pull no longer say anything after the device was away, `agent_hub.device.pull`), `device.offline_since` is
+  cleared and `device.connect` is audited;
 - `heartbeat`: the heartbeat time and `device.capacity` are updated - only while the row still belongs to this
-  connection and the device is still usable (otherwise the connection was superseded by a newer one, or the device was
-  decertified or removed, and the socket closes);
-- `disconnect`: the row of this connection is deleted and `device.disconnect` is audited (not again when the row was
-  taken over or expired);
-- `expire` (job of this area, every few seconds in every hub process): rows whose heartbeat is older than the online
-  window are deleted - a hub process that died leaves rows behind, a socket that stopped sending is closed by its own
-  process - and `device.disconnect` is audited.
+  connection, the connection has not ended and the device is still usable (otherwise the connection was superseded by
+  a newer one, expired, or the device was decertified or removed, and the socket closes);
+- `disconnect`: the row of this connection gets `disconnected_at` and `device.disconnect` is audited (not again when
+  the row was taken over or had ended already by `expire`);
+- `expire` (job of this area, every few seconds in every hub process): rows of connections that have not ended and
+  whose heartbeat is older than the online window get `disconnected_at` - a hub process that died leaves rows behind, a
+  socket that stopped sending is closed by its own process - and `device.disconnect` is audited.
 
 When a device goes offline by `disconnect` or `expire`, `device.offline_since` gets the hub time (only when unset:
 the first moment counts); the failover of ADR-087 measures its deadline from there (`agent_hub.failover`).
@@ -114,17 +119,19 @@ def connect(
     record_features(connection, device_id, features)
     record_name(connection, device_id, name)
     previous = connection.execute(
-        "SELECT last_heartbeat_at FROM hub.device_presence WHERE device_id = %s FOR UPDATE", (device_id,)
+        "SELECT last_heartbeat_at, disconnected_at FROM hub.device_presence WHERE device_id = %s FOR UPDATE",
+        (device_id,),
     ).fetchone()
     connection.execute(
         "INSERT INTO hub.device_presence (device_id, hub_instance, connected_at, last_heartbeat_at)"
         " VALUES (%s, %s, %s, %s) ON CONFLICT (device_id) DO UPDATE SET hub_instance = EXCLUDED.hub_instance,"
-        " connected_at = EXCLUDED.connected_at, last_heartbeat_at = EXCLUDED.last_heartbeat_at, inbox_drained = NULL",
+        " connected_at = EXCLUDED.connected_at, last_heartbeat_at = EXCLUDED.last_heartbeat_at, inbox_drained = NULL,"
+        " disconnected_at = NULL",
         (device_id, instance, now, now),
     )
     connection.execute("UPDATE hub.device SET offline_since = NULL WHERE id = %s", (device_id,))
     _audit(connection, "device.connect", device_id, now)
-    return previous is not None and _fresh(previous[0], now, window)
+    return previous is not None and previous[1] is None and _fresh(previous[0], now, window)
 
 
 def heartbeat(
@@ -141,7 +148,7 @@ def heartbeat(
     device = _device(connection, device_id, "UPDATE")
     owned = connection.execute(
         "UPDATE hub.device_presence SET last_heartbeat_at = %s"
-        " WHERE device_id = %s AND hub_instance = %s AND connected_at = %s RETURNING 1",
+        " WHERE device_id = %s AND hub_instance = %s AND connected_at = %s AND disconnected_at IS NULL RETURNING 1",
         (now, device_id, instance, connected_at),
     ).fetchone()
     if owned is None or device is None or not device[0]:
@@ -159,13 +166,15 @@ def heartbeat(
 
 
 def disconnect(connection: Connection, device_id: UUID, instance: str, connected_at: datetime, now: datetime) -> bool:
-    """Remove the row of this connection; True when the device went offline by it (audited as `device.disconnect`).
-    A row taken over by a newer socket or deleted by `expire` is left alone and not audited again."""
-    removed = connection.execute(
-        "DELETE FROM hub.device_presence WHERE device_id = %s AND hub_instance = %s AND connected_at = %s RETURNING 1",
-        (device_id, instance, connected_at),
+    """End the row of this connection (`disconnected_at`; the row and its last heartbeat stay); True when the device
+    went offline by it (audited as `device.disconnect`). A row taken over by a newer socket or ended by `expire` is
+    left alone and not audited again."""
+    ended = connection.execute(
+        "UPDATE hub.device_presence SET disconnected_at = %s"
+        " WHERE device_id = %s AND hub_instance = %s AND connected_at = %s AND disconnected_at IS NULL RETURNING 1",
+        (now, device_id, instance, connected_at),
     ).fetchone()
-    if removed is None:
+    if ended is None:
         return False
     went_offline(connection, [device_id], now)
     _audit(connection, "device.disconnect", device_id, now)
@@ -182,10 +191,12 @@ def went_offline(connection: Connection, device_ids: Sequence[UUID], now: dateti
 
 
 def expire(connection: Connection, now: datetime, window: int) -> list[UUID]:
-    """Delete the rows whose heartbeat is older than the online window; the devices that went offline."""
+    """End the rows of connections that have not ended and whose heartbeat is older than the online window
+    (`disconnected_at`; the rows and their last heartbeat stay); the devices that went offline."""
     rows = connection.execute(
-        "DELETE FROM hub.device_presence WHERE last_heartbeat_at <= %s RETURNING device_id",
-        (now - timedelta(seconds=window),),
+        "UPDATE hub.device_presence SET disconnected_at = %s"
+        " WHERE disconnected_at IS NULL AND last_heartbeat_at <= %s RETURNING device_id",
+        (now, now - timedelta(seconds=window)),
     ).fetchall()
     devices = sorted(UUID(str(row[0])) for row in rows)
     went_offline(connection, devices, now)
@@ -200,7 +211,8 @@ def online_devices(connection: Connection, device_ids: Iterable[UUID | str], now
     if not ids:
         return set()
     rows = connection.execute(
-        "SELECT device_id FROM hub.device_presence WHERE device_id = ANY(%s::uuid[]) AND last_heartbeat_at > %s",
+        "SELECT device_id FROM hub.device_presence WHERE device_id = ANY(%s::uuid[]) AND disconnected_at IS NULL"
+        " AND last_heartbeat_at > %s",
         (ids, now - timedelta(seconds=window)),
     ).fetchall()
     return {UUID(str(row[0])) for row in rows}

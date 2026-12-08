@@ -206,10 +206,13 @@ ADR544_AUDIT = "terminal.connect terminal.close"
 """ADR-544: the tunnel of the person's terminal on a session's pane joined and ended (metadata only)."""
 # ADR-477 section 7 (contracts/changes/ADR-477.md): the operator adds a market price of the USD equivalent.
 ADR477_AUDIT = "consumption.price_added"
+# ADR-608: a linked pull request's new conflict, the session told of it, the session started for it.
+ADR608_AUDIT = "pr.conflict"
 # ADR-078 (contracts/changes/KOR-47.md): defaults, primary mark and the task's identity; the reads come from INDEX.json.
 KOR47_AUDIT = "github.default github.primary task.github_identity runner.operator_github_users"
 # ADR-081 section 5 (contracts/changes/KOR-50.md): a session moved to another model access, a task's consent.
 KOR50_AUDIT = "session.model_switched task.model_consent"
+ADR641_AUDIT = "task.model"
 # ADR-084 section 1 (contracts/changes/KOR-48.md): a person's pull-request link and its removal.
 KOR48_AUDIT = "pr.linked pr.unlinked"
 HOT53_AUDIT = "pr.outcome"

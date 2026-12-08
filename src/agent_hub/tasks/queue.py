@@ -230,7 +230,8 @@ def withdraw(context: HubContext, user: UUID, task_id: UUID, event_id: UUID) -> 
         connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (PROMPT_LOCK, str(task_id)))
         task = cast(TaskRow, lock_task(connection, task_id))
         author = connection.execute(
-            "SELECT author_id FROM hub.event WHERE id = %s AND task_id = %s AND kind = 'prompt'", (event_id, task_id)
+            "SELECT author_id FROM hub.event WHERE id = %s AND task_id = %s AND scope_id = %s AND kind = 'prompt'",
+            (event_id, task_id, found[0]),
         ).fetchone()
         if author is None:
             raise HubError("not_found")

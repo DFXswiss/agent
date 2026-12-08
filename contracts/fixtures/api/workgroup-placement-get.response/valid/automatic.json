@@ -1,3 +1,5 @@
 {
-  "placement": null
+  "placement": null,
+  "effective_placement": null,
+  "default_stale": false
 }

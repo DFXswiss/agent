@@ -11,11 +11,14 @@ the host, 00-overview.md section 3 B4: a guest never speaks for another VM's ses
   keeper notice or a continuation, `runner.platform_prompt` -, and `typed_prompt` for a session's turn of text typed
   into its pane, no prompt or instruction the runner delivered (KONZEPT E-52, E-56): the hub counts only the other
   `working` transitions as delivered prompts of a person, so neither a notice nor typed text takes the place of an
-  instruction; a repeated state with a new `claude_session_id` only updates the ID, decisions/GST-05.md item 8); a
-  `resuming` session woken for a person's terminal (`resume_reason` `terminal_wake`, KONZEPT E-56) whose guest reports
-  `prompt_delivering` - its resumed agent is ready - becomes `idle`, the step of a resumed agent that comes back
-  without a prompt (the start chain is never entered again from `resuming`), so the window finds its pane and the idle
-  suspension takes it again once nobody is on it - also when the window closed before the agent was ready;
+  instruction; a repeated state with a new `claude_session_id` only updates the ID, decisions/GST-05.md item 8); the
+  accepted prompt of a main session is remembered as its running turn with that reason (`sessions.moving`, the cut of
+  ADR-631 section 6); the `stopped` report of a main session released or cut for a move carries `device_short` and,
+  after a cut, `cut` and `prompt_event_id` (`Moves.ends`), as the device's own end does; a `resuming` session woken
+  for a person's terminal (`resume_reason` `terminal_wake`, KONZEPT E-56) whose guest reports `prompt_delivering` -
+  its resumed agent is ready - becomes `idle`, the step of a resumed agent that comes back without a prompt (the start
+  chain is never entered again from `resuming`), so the window finds its pane and the idle suspension takes it again
+  once nobody is on it - also when the window closed before the agent was ready;
   `failed` (only with a reason a guest can know, `GUEST_FAILURES`) also writes a `session.status` event
   (`events.fail`); `prompt_refused` writes the audit `session.prompt_refused`; then the observers of
   `session_state.py:OBSERVERS`.
@@ -58,9 +61,10 @@ from psycopg import AsyncConnection
 
 from agent_runner.guestlink.client import JournalRecord
 from agent_runner.model import gateways
-from agent_runner.sessions import records
+from agent_runner.sessions import moving, records
 from agent_runner.sessions.clip import cap, clip
 from agent_runner.sessions.events import fail, reports_restore, session_event
+from agent_runner.sessions.moving import move_end, moves_of
 from agent_runner.sessions.records import TERMINAL_WAKE, LocalSession
 from agent_runner.sync import outbox as deferred
 
@@ -245,6 +249,26 @@ async def turn_reason(conn: AsyncConnection[Any], session: LocalSession, prompt_
     return None if delivered else TYPED_TURN
 
 
+async def _turn_began(
+    journal: Any, conn: AsyncConnection[Any], session: LocalSession, prompt_id: object, kind: str | None
+) -> None:
+    """The new turn of a main session for a cut (`sessions.moving`, ADR-631 section 6): its prompt, how it began and
+    the store time of this transaction - the time an operation journaled after it in the same page is stamped with as
+    well, so none of them is taken for an earlier one."""
+    cur = await conn.execute("SELECT extract(epoch FROM now())::float8")
+    row = await cur.fetchone()
+    assert row is not None
+    moves_of(journal.env.context).turn_began(session.id, session.task_id, prompt_id, kind, float(row[0]))
+
+
+TURN_ENDS = frozenset({"idle", "suspended", "stopping", "stopped", "failed"})
+"""States a main session's turn ends with: its turn is forgotten (`sessions.moving.Moves.turns`), so a turn that
+ended is never taken for the running one of a cut."""
+MOVED_END = moving.MOVED_END
+"""The reason of the `stopped` transition of a main session released or cut for a move (ADR-631 sections 3 and 6),
+also when the guest's report of the end comes before the device's own (`sessions.moving.move_end`)."""
+
+
 UNREADABLE = "guest_unreachable"
 """The failure reason of a session whose guest report could not be read or applied: the guest did not answer in a
 form the runner understands (`15-prerequisites.md`)."""
@@ -269,14 +293,27 @@ async def _apply_state(journal: Any, conn: AsyncConnection[Any], session: LocalS
             target = "idle"
         if state == "prompt_accepted":
             # the hub never counts a turn of the platform's own prompt or of typed text as a delivered prompt
-            reason = await turn_reason(conn, session, record.body.get("prompt_id")) or reason
+            kind = await turn_reason(conn, session, record.body.get("prompt_id"))
+            reason = kind or reason
+            if session.depth == 0:
+                await _turn_began(journal, conn, session, record.body.get("prompt_id"), kind)
+        elif session.depth == 0 and target in TURN_ENDS:
+            # the turn ended: it is never cut (ADR-631 section 6), only the next one that begins
+            moves_of(journal.env.context).turns.pop(session.id, None)
         outbox = journal.env.outbox
         if target == "failed":
             assert reason is not None
             report = reports_restore(journal.env)
             moved = await fail(conn, outbox, session.id, reason, at=at, fields=fields, report_restore=report)
         else:
-            moved = await records.advance(conn, outbox, session.id, target, at=at, reason=reason, fields=fields)
+            extra = None
+            ending = await move_end(conn, journal.env.context, session.id) if target == "stopped" else None
+            if ending is not None:
+                # a session released or cut for a move ends with `device_short` (and the cut), whoever reports it first
+                reason, extra = MOVED_END, ending
+            moved = await records.advance(
+                conn, outbox, session.id, target, at=at, reason=reason, fields=fields, extra=extra
+            )
         if moved is not None:
             journal.reached(session.id, target)
 

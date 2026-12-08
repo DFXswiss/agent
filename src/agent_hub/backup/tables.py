@@ -240,6 +240,9 @@ RULES: tuple[TableRule, ...] = (
     # failed starts from a checkpoint (`agent_hub.contexts.start_failures`): no foreign key, by their task
     TableRule("context_start_failure", TASK_ROWS),
     TableRule("pr_link", WG_ROWS),
+    # the merge state of a link and the conflict notice that waits for a session (ADR-608): after their link
+    TableRule("pr_link_watch", WG_ROWS),
+    TableRule("pr_link_notice", WG_ROWS),
     # who took part in a pull request (ADR-650): rows of a workgroup, by their task
     TableRule("pr_involvement", WG_ROWS),
     # attachments of prompts (ADR-109): the chunks reference their object
@@ -254,7 +257,10 @@ RULES: tuple[TableRule, ...] = (
 EXCLUDED: Mapping[str, str] = {
     "schema_version": "the target is migrated by `agent-hub migrate`; the header names the applied migrations",
     "ceremony": "passkey ceremonies live 300 s and are purged after a day; open ceremonies end with the old hub",
-    "device_presence": "runtime state: a device is online again once it reconnects to the restored hub",
+    "device_presence": (
+        "runtime state: a device is online again once it reconnects to the restored hub; the last contact times of"
+        " devices that stay away are not carried by an export"
+    ),
     "device_vm_queue": "runtime state: a device's newest VM start queue, sent again with its next sample (VM-QUEUE)",
     "browser_watch": "runtime state: watch leases end within 30 s and the open streams write them again (KOR-44)",
     "browser_live": "runtime state: the latest live frame of a watched browser, replaced by the next one (KOR-44)",

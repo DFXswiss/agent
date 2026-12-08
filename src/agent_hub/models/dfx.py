@@ -79,7 +79,8 @@ def issuer(connection: Connection, now: datetime, window: int) -> UUID | None:
     row = connection.execute(
         "SELECT d.id FROM hub.dfx_issuer i JOIN hub.device d ON d.id = i.device_id AND d.kind = 'platform'"
         " AND d.state = 'active' JOIN hub.principal p ON p.id = d.id AND p.disabled_at IS NULL"
-        " JOIN hub.device_presence dp ON dp.device_id = d.id AND dp.last_heartbeat_at > %s"
+        " JOIN hub.device_presence dp ON dp.device_id = d.id AND dp.disconnected_at IS NULL"
+        " AND dp.last_heartbeat_at > %s"
         " ORDER BY d.id::text LIMIT 1",
         (now - timedelta(seconds=window),),
     ).fetchone()

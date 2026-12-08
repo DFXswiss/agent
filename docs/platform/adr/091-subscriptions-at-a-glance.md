@@ -6,7 +6,8 @@ Status: Accepted (2026-11-25); §3 corrected 2026-11-26 (what is left, all windo
 §3e added 2026-12-04 (the hub computes every figure, the page and the agent tool show the same; §§3b-3d changed
 accordingly; "Sorted by"); amended by ADR-703 (2026-12-03): §1, §3b, §3c and §5 - the page also lists and counts
 the subscriptions of other owners the user's sessions may use, from the hub's new `shared` of the list, counted by
-the hub's summary (§3e)
+the hub's summary (§3e); §3d changed 2026-12-07 (the switch is called "Preview"); amended by ADR-754 (2026-12-07):
+§5 - one shared with an organization names its owner to the organization's members
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
@@ -254,12 +255,13 @@ subscriptions of the operator, records measured by the central executor, and end
      below) on the same linear time axis on a light background with the caption "Preview · without further use" (its
      short form "Preview" where the area is too narrow, nothing where even that does not fit). Each line continues
      there dashed and as steps (the value holds until the next reset, then jumps), with a dot where it first reaches
-     100 %. A switch "Preview as long as the range" ("Vorschau gleich lang wie der Zeitraum"; until 2026-12-04 "Preview
-     next 7 days") next to the range switch, on by default; off, the chart is exactly the chart of §3c. While it is
-     on, one sentence above the chart says that right of "now" is the recovery without further use and that every step
-     is the reset of a window or a release; below the chart, per line, when it reaches 50 %, 75 % and 100 % free
-     within the next 7 days, whatever the range – the time and the time to it as the page writes a release (`formatClock`:
-     the time of day, with the date when it is not today – "from 12/06/2026 13:00 (in 3 d 18 h)"), "already now" for a mark it holds now, "not within 7 days" for one it does not reach; a line
+     100 %. A switch "Preview" ("Vorschau"; until 2026-12-07 "Preview as long as the range", "Vorschau gleich lang wie
+     der Zeitraum"; until 2026-12-04 "Preview next 7 days") next to the range switch, on by default; off, the chart is
+     exactly the chart of §3c. While it is on, one sentence above the chart says that right of "now" is the recovery
+     without further use and that every step is the reset of a window or a release; below the chart, per line, when it
+     reaches 50 %, 75 % and 100 % free within the next 7 days, whatever the range – the time and the time to it as the
+     page writes a release (`formatClock`: the time of day, with the date when it is not today – "from 12/06/2026 13:00
+     (in 3 d 18 h)"), "already now" for a mark it holds now, "not within 7 days" for one it does not reach; a line
      without a figure has none. The tooltip, the legend ("… · preview") and the data table (the time "… · preview", now
      "… · now") mark the foreseen values, so the dashes are never the only sign of the preview. A phone's sparkline
      draws the same on one time axis (solid up to the line "now", dashed steps on the light background after it, the
@@ -290,12 +292,13 @@ subscriptions of the operator, records measured by the central executor, and end
      left end: the read window ends with the step that holds now, so the page reads one step more at its start
      (`leadRange`), the step that holds `now − R`, and draws it cut at the left end; without the preview that step is
      left out (`withoutLead`), so the chart is the range as before. "Now" is the hub's time of the answer, so it is the
-     middle of the axis at every read (every minute). The switch is called "Preview as long as the range" ("Vorschau
-     gleich lang wie der Zeitraum"). The axis ticks are uPlot's for the whole span, with the date beyond a day, and
-     each tick gets the room of its widest label, so labels never overlap; the line "now" is labelled "now" at its top
-     whenever the area of the preview leaves room for it, and the caption shrinks as above. The milestones below the
-     chart keep the next 7 days (the hub's `preview`), whatever the range. Switching the preview off gives the past the
-     whole width again, "now" at the right end, as before. No second scale.
+     middle of the axis at every read (every minute). The switch is called "Preview" ("Vorschau"; 2026-12-07:
+     "'Vorschau gleich lang wie der Zeitraum' ersetzen mit 'Vorschau'"). The axis ticks are uPlot's for the whole
+     span, with the date beyond a day, and each tick gets the room of its widest label, so labels never overlap; the
+     line "now" is labelled "now" at its top whenever the area of the preview leaves room for it, and the caption
+     shrinks as above. The milestones below the chart keep the next 7 days (the hub's `preview`), whatever the range.
+     Switching the preview off gives the past the whole width again, "now" at the right end, as before. No second
+     scale.
    - Parity: `agent-platform subscriptions history --preview [--fable]` adds `preview` – per line its points and its
      milestones over the next 7 days (the milestones of the page), as the hub gives them (§3e); `subscriptions summary`
      names the milestones of each category. A written exception (`docs/platform/agent-parity.md`): the tool does not
@@ -354,7 +357,8 @@ subscriptions of the operator, records measured by the central executor, and end
    admins and other members see nothing of it here. Amended by [ADR-703](703-subscriptions-my-tasks-may-use.md): the
    caller also sees every subscription of another owner the caller's sessions may use, with its measured use, never
    its owner and nothing of other people's use; the caller's own use and tasks on it are on "Who used how much"
-   (rule E-61).
+   (rule E-61). Amended by [ADR-754](754-the-owner-of-an-organizations-shared-subscription.md): one shared with an
+   organization names its owner, as that organization's member list names the member; the pool's names nobody.
 6. **One presentation, two categories, (i)** (2026-12-02). The page showed every subscription twice – in the levels
    and again in the table. The table is removed (rule 06-web.md §12.3b: every piece of information once on a page);
    what only it showed (status, note, use, listed, plan, changed) is on the third level, "Log in now" in the line of

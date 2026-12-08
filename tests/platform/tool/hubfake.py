@@ -32,8 +32,13 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from agent_cli.keys import request_text, response_text
 from agent_hub.attention.derive import OVERVIEW, SITUATIONS, overview_of, served, situation_of
 from agent_hub.attention.read import SUMMARY_FIELDS
+from agent_hub.crypto.encoding import parse_time as hub_parse_time
+from agent_hub.crypto.errors import CryptoError as HubCryptoError
 from agent_hub.invites import orgs as invite_orgs
+from agent_hub.placement.service import shown as placement_shown
 from agent_hub.requests import purposes
+from agent_hub.scheduler.load import Pin
+from agent_hub.sessions import rows as hub_rows
 from agent_platform.batch import build_batch, make_wrap
 from agent_runner.crypto import agent as agent_crypto
 from agent_runner.crypto import enroll
@@ -64,10 +69,50 @@ Hook = Callable[[Json | None, "Request"], tuple[Any, ...] | None]
 
 # The states of a task at the hub (agent_hub/sessions/derive.py TASK_STATES).
 TASK_STATES = ("scheduling", "starting", "working", "idle", "failed", "closed")
+# The models the fake's catalog allows for some access kind (ADR-641 section 1: the union of `/v1/config.models`).
+CATALOG_MODELS = ("claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2", "claude-opus-4-8")
 
 
 def now_ms_text(offset: timedelta = timedelta()) -> str:
     return format_time(datetime.now(UTC) + offset)
+
+
+def _hub_time(value: object) -> datetime | None:
+    try:
+        return hub_parse_time(value)
+    except HubCryptoError:
+        return None
+
+
+def task_facts(row: Json) -> Json:
+    """A task row with the facts the hub serves on it (contracts/changes/TASK-SESSION-FACTS.md), computed by the hub's
+    own functions (`agent_hub.sessions.rows`) from the fake's stored fields; a fact a test stored itself stays (the
+    answer of an older or a broken hub)."""
+    state = str(row.get("state"))
+    found: Json = {
+        "actions": hub_rows.task_actions(
+            state, row.get("analysis"), row.get("main_session_id"), row.get("agent_profile")
+        )
+    }
+    state_at, activity, created = (_hub_time(row.get(name)) for name in ("state_at", "last_activity_at", "created_at"))
+    if state_at is not None and activity is not None:
+        found["last_change_at"] = format_time(max(state_at, activity))
+    if created is not None:
+        found |= hub_rows.runtime(created, _hub_time(row.get("closed_at")), row.get("state") != "closed")
+    return {**found, **row}
+
+
+def session_facts(row: Json) -> Json:
+    """A session row with the facts the hub serves on it (as `task_facts`; `effective_profile` is the hub's walk over
+    the stored sessions and is left to the tests that need it)."""
+    state = row.get("state")
+    found: Json = hub_rows.session_facts(str(state))
+    started = _hub_time(row.get("first_working_at")) or _hub_time(row.get("created_at"))
+    if started is not None:
+        clock = found["running"] and state != "suspended"
+        found |= hub_rows.runtime(started, _hub_time(row.get("ended_at")), clock)
+    # the hub sends `interrupted_at` null once the session ended (`agent_hub.sessions.rows.SESSION_COLUMNS`)
+    return {**found, **row} | ({} if found["running"] else {"interrupted_at": None})
 
 
 @dataclass
@@ -140,9 +185,14 @@ class HubFake:
         self.devices: dict[str, list[Any]] = {}
         self.candidates: dict[str, list[Any]] = {}
         self.placements: dict[str, Any] = {}
+        self.effective_placements: dict[str, Pin | None] = {}
+        """What still holds of a workgroup's stored default (`_placement_answer`; absent: all of it)."""
         self.vm_per_task: set[str] = set()
         """The test workgroups (ADR-112)."""
         self.no_device: set[str] = set()
+        self.model_outdated: list[str] = []
+        """The devices of the orgs that have not announced the feature `task.model` (ADR-641, the hub's
+        `agent_hub.models.allowed.require_feature`): choosing a model is `409 peer_outdated` naming them."""
         self.tasks: dict[str, Json] = {}
         self.attention: dict[str, Json] = {}
         """Attention records by task (KOR-39): the hub derives them; tests set them."""
@@ -958,8 +1008,17 @@ class HubFake:
     def r_candidates(self, request: Request, body: Any, wg: str) -> tuple[int, Any]:
         return 200, {"candidates": self.candidates.get(wg, [])}
 
+    def _placement_answer(self, wg: str) -> Json:
+        """The answer of the placement routes, built by the hub's own `placement.service.shown` (KONZEPT E-58). The
+        double does not model candidacy: a test names what still holds of a stored default in `effective_placements`
+        (absent: all of it)."""
+        stored = self.placements.get(wg)
+        pin = None if stored is None else Pin(stored["device_id"], stored["vm_id"])
+        effective = self.effective_placements.get(wg, pin)
+        return {**placement_shown(pin, effective), "vm_per_task": wg in self.vm_per_task}
+
     def r_placement_get(self, request: Request, body: Any, wg: str) -> tuple[int, Any]:
-        return 200, {"placement": self.placements.get(wg), "vm_per_task": wg in self.vm_per_task}
+        return 200, self._placement_answer(wg)
 
     def r_placement_put(self, request: Request, body: Json, wg: str) -> tuple[int, Any]:
         per_task = body.get("vm_per_task")
@@ -973,11 +1032,26 @@ class HubFake:
         self.placements[wg] = None if body["device_id"] is None else chosen
         if per_task is not None:  # ADR-112: a test workgroup; absent: unchanged
             (self.vm_per_task.add if per_task else self.vm_per_task.discard)(wg)
-        return 200, {"placement": self.placements[wg], "vm_per_task": wg in self.vm_per_task}
+        self.effective_placements.pop(wg, None)  # a default just stored holds (the hub checked it)
+        return 200, self._placement_answer(wg)
 
     def r_task(self, request: Request, body: Any, task: str) -> tuple[int, Any]:
         found = self.tasks.get(task)
-        return (404, {"error": "not_found"}) if found is None else (200, found)
+        if found is None:
+            return 404, {"error": "not_found"}
+        # the facts go only on well-formed rows; a malformed answer a test stored stays as the hub would send it
+        answer = dict(found)
+        if isinstance(found.get("task"), dict):
+            answer["task"] = task_facts(found["task"])
+        sessions = found.get("sessions")
+        if isinstance(sessions, list):
+            answer["sessions"] = [
+                {**item, "session": session_facts(item["session"])}
+                if isinstance(item, dict) and isinstance(item.get("session"), dict)
+                else item
+                for item in sessions
+            ]
+        return 200, answer
 
     def r_task_queue(self, request: Request, body: Any, task: str) -> tuple[int, Any]:
         """`GET /v1/tasks/{task}/queue`: nothing waiting (a test that needs prompts sets a hook)."""
@@ -993,6 +1067,18 @@ class HubFake:
             (h["scope"], h["scope_id"], h["task"]) == ("wg", wg, task) for h in headers
         )
 
+    def model_refused(self, model: object) -> tuple[int, Json] | None:
+        """The hub's checks of a chosen model (ADR-641): `400 params_invalid` at `/model_id` for a model the catalog
+        does not allow (`agent_hub.models.allowed.check`), then `409 peer_outdated` with the devices while one has not
+        announced `task.model` (`require_feature`); None (clearing, or a model that passes) goes on."""
+        if model is None:
+            return None
+        if model not in CATALOG_MODELS:
+            return 400, {"error": "params_invalid", "detail": {"pointers": ["/model_id"]}}
+        if self.model_outdated:
+            return 409, {"error": "peer_outdated", "detail": {"devices": list(self.model_outdated)}}
+        return None
+
     def r_task_create(self, request: Request, body: Json) -> tuple[int, Any]:
         wg, task = body["wg_id"], body["task_id"]
         org = self.org_of_wg(wg)
@@ -1000,12 +1086,20 @@ class HubFake:
             return 404, {"error": "not_found"}
         if task in self.tasks:
             return 200, {**self.tasks[task]["created"], "replayed": True}
-        # `start` (ADR-544): only the task.meta, and the main session starts without a first prompt
-        kinds = ["task.meta"] if body.get("start") is True else ["task.meta", "prompt"]
+        # `start` (ADR-544): only the task.meta, and the main session starts without a first prompt; a captured task
+        # (ADR-107) is the task.meta alone as well, without an agent: it waits as `todo` for its first prompt
+        captured = body.get("start") is not True and self._task_events(wg, task, body["events"], ["task.meta"])
+        kinds = ["task.meta"] if body.get("start") is True or captured else ["task.meta", "prompt"]
         if not self._task_events(wg, task, body["events"], kinds):
             return 400, {"error": "invalid"}
         if wg in self.no_device:
             return 409, {"error": "no_device"}
+        # ADR-641 section 1: a model of the catalog the platform can run, else `params_invalid` at `/model_id`, behind
+        # the feature gate `task.model` (`agent_hub.tasks.service.create`: the catalog first, then the gate)
+        model = body.get("model_id")
+        refused = self.model_refused(model)
+        if refused is not None:
+            return refused
         for event in body["events"]:
             self.store_event(wg, event)
         row = {"task_id": task, "org_id": org, "wg_id": wg, "owner_id": request.user, "state": "scheduling"}
@@ -1013,8 +1107,12 @@ class HubFake:
         row |= {"number": 1 + sum(1 for t in self.tasks.values() if t["task"]["org_id"] == org), "name_event_id": None}
         row |= {"state_reason": None, "created_at": now_ms_text(), "last_activity_at": now_ms_text(), "closed_at": None}
         placement = body.get("placement")
-        row["placement"] = None if placement is None else {"vm_id": None, **placement}
+        # "automatic" stores no choice, as the hub does (`placement.service.for_new_task`, KONZEPT E-58)
+        row["placement"] = None if placement in (None, "automatic") else {"vm_id": None, **placement}
         row["analysis"] = body.get("analysis")  # ADR-097 section 1: null for every other task
+        row["model_id"] = model  # ADR-641 section 1: null is the person's default
+        if captured:
+            row["status"] = "todo"
         created = {"task": row, "session": {"session_id": uuid7()}, "events": []}
         self.tasks[task] = {"task": row, "sessions": [], "transitions": [], "created": created}
         return 200, created
@@ -1026,6 +1124,8 @@ class HubFake:
         wg = found["task"]["wg_id"]
         if not self._task_events(wg, task, [body["event"]], ["prompt"]):
             return 400, {"error": "invalid"}
+        if found["task"].get("status") == "todo":  # the first prompt of a captured task starts it (ADR-107 section 5)
+            found["task"]["status"] = "inProgress"
         self.store_event(wg, body["event"])
         return 200, {"scope_seq": len(self.events[wg]), "session_id": found["created"]["session"]["session_id"]}
 
