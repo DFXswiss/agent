@@ -1,0 +1,359 @@
+"""U-HUB-starts (reads and pins): `GET /v1/orgs/{org}/session-starts` - the whole start tree of an organization in one
+request (three levels below a main session), the creator of each task (a person, an agent, an orchestrator session
+only where the caller reads it), the window of the tasks (open, closed within a day, pinned), their order (pinned
+first, then the newest activity), the limits and the view of one task - and the caller's pin, `PUT` / `DELETE
+/v1/tasks/{task}/pin`, stored centrally with its audit rows. The rights: a workgroup the caller cannot read never shows
+up, neither as a task nor as a session nor in a count (03-api.md section 4.6, ADR-715). Every answer is checked
+against its contract by the test client."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from typing import Any
+
+import pytest
+
+from agent_hub.attention.read import DONE_WINDOW
+from agent_hub.crypto.encoding import format_time
+from agent_hub.sessions import starts as read
+from tests.platform.hub.attention.support import Situation
+from tests.platform.hub.mainagents.support import NOT_CONTRACT, hidden_workgroup
+from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.starts.support import (
+    FABLE,
+    OPUS,
+    agent,
+    captured,
+    meta,
+    pin,
+    session,
+    starts,
+    task,
+    tree,
+    unpin,
+)
+
+
+def _ids(body: dict[str, object], key: str = "tasks") -> list[str]:
+    rows = body[key]
+    assert isinstance(rows, list)
+    if key == "tasks":
+        return [row["task"]["task_id"] for row in rows]
+    return [row["session_id"] for row in rows]
+
+
+def test_the_whole_tree_comes_in_one_request(situation: Situation) -> None:
+    scene, hub = situation.scene, situation.hub
+    created, main = situation.started()  # a task the writer created through the browser API: a signed task.meta
+    situation.desk.execute("UPDATE hub.session SET model_id = %s WHERE id = %s", FABLE, main)
+    hub.clock.advance(1)
+    first = session(situation, created, parent=main)
+    hub.clock.advance(1)
+    second = session(situation, created, parent=main, model=None)
+    hub.clock.advance(1)
+    grandchild = session(situation, created, parent=first, model=FABLE)
+    hub.clock.advance(1)
+    great = session(situation, created, parent=grandchild)
+    body = tree(situation, scene.reader)
+    assert body["generated_at"] == format_time(hub.clock())
+    assert _ids(body) == [created]
+    item = body["tasks"][0]
+    assert item["task"]["task_id"] == created
+    assert item["task"]["org_id"] == situation.desk.org
+    assert item["pinned_at"] is None
+    assert item["creator"] == {"kind": "user", "id": scene.writer.id, "session": None}
+    assert body["more"] == 0
+    assert body["sessions_cut"] is False
+    nodes = {row["session_id"]: row for row in body["sessions"]}
+    assert _ids(body, "sessions") == [main, first, second, grandchild, great]  # oldest first
+    assert nodes[main]["parent_session_id"] is None
+    assert nodes[main]["model_id"] == FABLE
+    assert nodes[first]["parent_session_id"] == main
+    assert nodes[first]["model_id"] == OPUS
+    assert nodes[second]["parent_session_id"] == main
+    assert nodes[second]["model_id"] is None
+    assert nodes[grandchild]["parent_session_id"] == first
+    assert nodes[great]["parent_session_id"] == grandchild  # three levels below the main session
+    assert all(
+        set(row) == {"session_id", "task_id", "parent_session_id", "model_id", "created_at"} for row in nodes.values()
+    )
+
+
+def test_a_workgroup_the_caller_cannot_read_never_shows_up(situation: Situation) -> None:
+    scene = situation.scene
+    reader, writer = scene.reader, scene.writer
+    hidden = hidden_workgroup(situation)
+    secret = task(situation, wg=hidden)
+    secret_main = session(situation, secret, wg=hidden, model=FABLE)
+    session(situation, secret, parent=secret_main, wg=hidden)
+    # the orchestrator runs in the hidden workgroup and created a task the reader may read
+    orchestrator = agent(situation, writer.id, secret_main)
+    visible = task(situation)
+    main = session(situation, visible)
+    meta(situation, visible, orchestrator, kind="agent")  # as the hub stores an agent's own event
+    seen = tree(situation, reader)
+    assert _ids(seen) == [visible]
+    assert _ids(seen, "sessions") == [main]
+    assert seen["more"] == 0  # the hidden task is not counted either
+    # the creator is named as the agent, without the session the reader cannot read: no ID, no model
+    assert seen["tasks"][0]["creator"] == {"kind": "agent", "id": orchestrator, "session": None}
+    full = tree(situation, writer)
+    assert set(_ids(full)) == {visible, secret}
+    creator = next(row for row in full["tasks"] if row["task"]["task_id"] == visible)["creator"]
+    assert creator["kind"] == "agent"
+    assert creator["session"]["session_id"] == secret_main
+    assert creator["session"]["task_id"] == secret
+    assert creator["session"]["model_id"] == FABLE
+    assert len(full["sessions"]) == 3
+    # the view of the hidden task is refused like an unknown one
+    assert starts(reader, situation.desk.org, {"task": secret}).status_code == 404
+    assert starts(reader, situation.desk.org, {"task": new_id()}).status_code == 404
+    assert tree(situation, writer, task=secret)["tasks"][0]["task"]["task_id"] == secret
+    # a stranger of the org and an unknown org alike
+    assert starts(scene.stranger, situation.desk.org).status_code == 404
+    assert starts(reader, new_id()).status_code == 404
+
+
+def test_the_creator_is_the_first_author_of_a_task_meta(situation: Situation) -> None:
+    scene = situation.scene
+    writer, reader = scene.writer, scene.reader
+    unbound = agent(situation, writer.id)
+    by_agent = task(situation)
+    session(situation, by_agent)
+    meta(situation, by_agent, scene.device.id, kind="device")  # a device's event names no creator
+    meta(situation, by_agent, unbound, kind="agent")  # an agent's own event (`author_kind` agent)
+    meta(situation, by_agent, writer.id)  # a later author does not change the creator
+    situation.hub.clock.advance(1)
+    # the first task.meta of another workgroup's scope (its own `scope_seq` count, here lower) decides nothing
+    elsewhere = hidden_workgroup(situation)
+    scoped = task(situation)
+    session(situation, scoped)
+    for _ in range(3):
+        meta(situation, by_agent, writer.id)  # more events in the task's own scope
+    meta(situation, scoped, writer.id)
+    meta(situation, scoped, reader.id, scope=elsewhere)
+    situation.hub.clock.advance(1)
+    unknown = task(situation)
+    session(situation, unknown)  # no task.meta at all
+    situation.hub.clock.advance(1)
+    by_person = task(situation)
+    session(situation, by_person)
+    meta(situation, by_person, reader.id)
+    situation.hub.clock.advance(1)
+    # an orchestrator bound to a main session the reader reads: that session is the creator
+    host = task(situation)
+    host_main = session(situation, host, model=FABLE)
+    orchestrated = task(situation)
+    session(situation, orchestrated)
+    # one agent account per person
+    meta(situation, orchestrated, agent(situation, scene.admin.id, host_main), kind="agent")
+    body = tree(situation, reader)
+    creators = {row["task"]["task_id"]: row["creator"] for row in body["tasks"]}
+    assert creators[by_agent] == {"kind": "agent", "id": unbound, "session": None}
+    assert creators[by_person] == {"kind": "user", "id": reader.id, "session": None}
+    assert creators[scoped] == {"kind": "user", "id": writer.id, "session": None}
+    assert (
+        situation.desk.rows(
+            "SELECT min(scope_seq) FROM hub.event WHERE task_id = %s AND scope_id = %s", scoped, elsewhere
+        )[0][0]
+        < situation.desk.rows(
+            "SELECT min(scope_seq) FROM hub.event WHERE task_id = %s AND scope_id <> %s", scoped, elsewhere
+        )[0][0]
+    )
+    assert creators[unknown] is None
+    assert creators[host] is None
+    session_of = creators[orchestrated]["session"]
+    assert session_of == {
+        "session_id": host_main,
+        "task_id": host,
+        "parent_session_id": None,
+        "model_id": FABLE,
+        "created_at": body["sessions"][_ids(body, "sessions").index(host_main)]["created_at"],
+    }
+
+
+def test_a_task_a_session_captured_was_created_by_that_session(situation: Situation) -> None:
+    scene = situation.scene
+    writer, reader = scene.writer, scene.reader
+    # a main session asked a person with `person.request`: the captured task's task.meta is the device's
+    asker_task = task(situation)
+    asker = session(situation, asker_task, model=FABLE)
+    situation.hub.clock.advance(1)
+    asked = task(situation)
+    asked_main = session(situation, asked)
+    meta(situation, asked, scene.device.id, kind="device")
+    meta(situation, asked, reader.id)  # a later edit of the title does not make its author the creator
+    captured(situation, asked, asker)
+    body = tree(situation, reader)
+    creators = {row["task"]["task_id"]: row["creator"] for row in body["tasks"]}
+    # the person the session acted for (the task's owner) and the asking session, which the reader reads
+    assert creators[asked]["kind"] == "user"
+    assert creators[asked]["id"] == writer.id
+    assert creators[asked]["session"]["session_id"] == asker
+    assert creators[asked]["session"]["model_id"] == FABLE
+    assert asked_main in _ids(body, "sessions")
+    # an asking session in a workgroup the reader cannot read is not named: no ID, no model
+    hidden = hidden_workgroup(situation)
+    secret = task(situation, wg=hidden)
+    secret_main = session(situation, secret, wg=hidden)
+    situation.hub.clock.advance(1)
+    other = task(situation)
+    session(situation, other)
+    captured(situation, other, secret_main)
+    seen = {row["task"]["task_id"]: row["creator"] for row in tree(situation, reader)["tasks"]}
+    assert seen[other] == {"kind": "user", "id": writer.id, "session": None}
+    assert secret not in seen
+    full = {row["task"]["task_id"]: row["creator"] for row in tree(situation, writer)["tasks"]}
+    assert full[other]["session"]["session_id"] == secret_main
+
+
+def test_the_window_and_the_order_of_the_tasks(situation: Situation, monkeypatch: pytest.MonkeyPatch) -> None:
+    reader = situation.scene.reader
+    now = situation.hub.clock()
+    old = task(situation, at=now - timedelta(days=3))  # open: listed however old
+    session(situation, old, at=now - timedelta(days=3))
+    recent = task(situation, state="closed", at=now - timedelta(days=2), closed=now - timedelta(hours=23))
+    session(situation, recent)
+    gone = task(situation, state="closed", at=now - timedelta(days=2), closed=now - timedelta(hours=25))
+    session(situation, gone)
+    captured = task(situation)  # no session: not part of the tree
+    newest = task(situation, at=now - timedelta(minutes=1))
+    session(situation, newest)
+    assert _ids(tree(situation, reader)) == [newest, recent, old]
+    # a pin brings any task of the caller to the top, also one closed long ago; the newest pin first
+    assert pin(reader, gone).status_code == 200
+    situation.hub.clock.advance(5)
+    assert pin(reader, old).status_code == 200
+    assert _ids(tree(situation, reader)) == [old, gone, newest, recent]
+    # another person's pins change nothing for the caller
+    assert pin(situation.scene.writer, recent).status_code == 200
+    body = tree(situation, reader)
+    assert _ids(body) == [old, gone, newest, recent]
+    assert [row["pinned_at"] is not None for row in body["tasks"]] == [True, True, False, False]
+    # the limit keeps the first tasks of the order and counts the others
+    monkeypatch.setattr(read, "TASKS_MAX", 2)
+    cut = tree(situation, reader)
+    assert _ids(cut) == [old, gone]
+    assert cut["more"] == 2
+    assert {row["task_id"] for row in cut["sessions"]} == {old, gone}
+    # the view of one task: whatever its state and age, without a session it is not part of the tree
+    assert _ids(tree(situation, reader, task=gone)) == [gone]
+    assert starts(reader, situation.desk.org, {"task": captured}).status_code == 404
+    malformed = starts(reader, situation.desk.org, {"task": "not-a-task"}, extensions=NOT_CONTRACT)
+    assert malformed.status_code == 400
+    assert malformed.json()["detail"] == {"pointers": ["/task"]}
+
+
+def test_the_sessions_are_cut_at_their_limit(situation: Situation, monkeypatch: pytest.MonkeyPatch) -> None:
+    now = situation.hub.clock()
+    # the older task's sessions are the newest ones, the newer task's the oldest: the cut follows the tasks' order
+    later = task(situation, at=now - timedelta(minutes=5))
+    later_main = session(situation, later, at=now - timedelta(minutes=1))
+    session(situation, later, parent=later_main, at=now - timedelta(seconds=30))
+    first = task(situation, at=now)
+    first_main = session(situation, first, at=now - timedelta(minutes=9))
+    children = [session(situation, first, parent=first_main, at=now - timedelta(minutes=8 - n)) for n in range(2)]
+    monkeypatch.setattr(read, "SESSIONS_MAX", 2)
+    body = tree(situation, situation.scene.reader)
+    assert _ids(body) == [first, later]
+    assert _ids(body, "sessions") == [first_main, children[0]]
+    assert body["sessions_cut"] is True
+    monkeypatch.setattr(read, "SESSIONS_MAX", 4)
+    whole = tree(situation, situation.scene.reader)
+    # oldest first over both tasks
+    assert _ids(whole, "sessions") == [first_main, children[0], children[1], later_main]
+    assert whole["sessions_cut"] is True
+    monkeypatch.setattr(read, "SESSIONS_MAX", 5)
+    assert tree(situation, situation.scene.reader)["sessions_cut"] is False
+
+
+def _audit(situation: Situation, created: str) -> list[tuple[str, str]]:
+    rows = situation.desk.rows(
+        "SELECT action, actor_id::text FROM hub.audit WHERE task_id = %s AND action IN ('task.pin', 'task.unpin')"
+        " ORDER BY seq",
+        created,
+    )
+    return [(str(action), str(actor)) for action, actor in rows]
+
+
+def test_a_pin_is_stored_centrally_and_audited(situation: Situation) -> None:
+    scene, hub = situation.scene, situation.hub
+    reader = scene.reader
+    created = task(situation)
+    session(situation, created)
+    first = pin(reader, created)
+    assert first.status_code == 200, first.text
+    pinned_at = first.json()["pinned_at"]
+    assert first.json() == {"task_id": created, "pinned_at": pinned_at}
+    hub.clock.advance(10)
+    again = pin(reader, created)  # a repeat keeps the time and writes no row
+    assert again.json() == {"task_id": created, "pinned_at": pinned_at}
+    assert situation.desk.rows(
+        "SELECT org_id::text FROM hub.task_pin WHERE user_id = %s AND task_id = %s", reader.id, created
+    ) == [(situation.desk.org,)]
+    assert tree(situation, reader)["tasks"][0]["pinned_at"] == pinned_at
+    assert _audit(situation, created) == [("task.pin", reader.id)]
+    hub.clock.advance(10)
+    removed = unpin(reader, created)
+    assert removed.status_code == 200
+    assert removed.json() == {"task_id": created, "pinned_at": None}
+    hub.clock.advance(10)
+    assert unpin(reader, created).json() == {"task_id": created, "pinned_at": None}  # no open pin: nothing changes
+    assert _audit(situation, created) == [("task.pin", reader.id), ("task.unpin", reader.id)]
+    assert tree(situation, reader)["tasks"][0]["pinned_at"] is None
+    # the hub does not delete (E-66): the unpin ended the row, it is still there with the time of the first unpin
+    ended = situation.desk.rows(
+        "SELECT pinned_at, unpinned_at FROM hub.task_pin WHERE user_id = %s AND task_id = %s", reader.id, created
+    )
+    assert len(ended) == 1
+    assert ended[0][1] is not None
+    assert ended[0][1] > ended[0][0]
+    # a new pin is a new row; the ended one stays as it is
+    hub.clock.advance(10)
+    renewed = pin(reader, created).json()["pinned_at"]
+    assert renewed != pinned_at
+    assert tree(situation, reader)["tasks"][0]["pinned_at"] == renewed
+    assert situation.desk.rows(
+        "SELECT count(*), count(unpinned_at) FROM hub.task_pin WHERE user_id = %s AND task_id = %s", reader.id, created
+    ) == [(2, 1)]
+    # a task the caller cannot read is unknown to it, for a pin and for its removal
+    hidden = task(situation, wg=hidden_workgroup(situation))
+    assert pin(reader, hidden).status_code == 404
+    assert unpin(reader, hidden).status_code == 404
+    assert pin(reader, new_id()).status_code == 404
+    assert pin(scene.stranger, created).status_code == 404
+    # a deleted task neither deletes its pins nor is blocked by them (no foreign key); they are never listed again
+    situation.desk.execute("DELETE FROM hub.session WHERE task_id = %s", created)
+    situation.desk.execute("DELETE FROM hub.task WHERE id = %s", created)
+    assert situation.desk.rows("SELECT count(*) FROM hub.task_pin WHERE task_id = %s", created) == [(2,)]
+    assert all(entry["task"]["task_id"] != created for entry in tree(situation, reader)["tasks"])
+
+
+def test_the_read_sees_one_snapshot(situation: Situation, monkeypatch: pytest.MonkeyPatch) -> None:
+    created, _main = situation.started()
+    original = read.starts
+    seen: list[tuple[str, int]] = []
+
+    def gone_meanwhile(connection: Any, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        # a task leaves the window after the read began (here: another connection closes it three days ago); the
+        # read's statements still see the state of its snapshot, so the list and its count (`more`) agree
+        with situation.hub.pool.connection() as other:
+            other.execute(
+                "UPDATE hub.task SET state = 'closed', closed_at = %s WHERE id = %s",
+                (situation.hub.clock() - timedelta(days=3), created),
+            )
+        isolation = connection.execute("SHOW transaction_isolation").fetchone()[0]
+        body = original(connection, *args, **kwargs)
+        seen.append((isolation, body["more"]))
+        return body
+
+    monkeypatch.setattr(read, "starts", gone_meanwhile)
+    body = tree(situation, situation.scene.reader)
+    assert seen == [("repeatable read", 0)]
+    assert _ids(body) == [created]
+
+
+def test_the_limits_of_the_contract() -> None:
+    assert read.TASKS_MAX == 200
+    assert read.SESSIONS_MAX == 5000
+    assert timedelta(hours=24) == DONE_WINDOW  # the window of the situation view, reused
