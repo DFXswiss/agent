@@ -131,13 +131,19 @@ In this order, for the head commit of the environment's branch; the running hub 
    file is applied in one transaction. Red (`failed <step>`): the transaction is rolled back, the schema is the old
    one; start the previous image and mark the commit. No restore is needed. The one exception is a connection that
    breaks during the commit of that transaction: `failed migrate` is printed although the migration may be applied,
-   so after a red step 5 of a release whose plan (step 2) had a pending migration the timer reads the plan again
-   (`migrate --plan` of the new image) before any image starts: still the same pending versions - rolled back,
-   start the previous image as above; nothing pending any more - the migration is applied, take the way back of
-   step 6 for an applied migration (restore point, then the previous image). When that second plan is red as well
-   (the database is still unreachable), whether the migration is applied is unknown: no image starts, the hub stays
-   stopped, the timer raises an alert and reads the plan again until it answers, and only its answer decides the way
-   back. A release whose step 2 had nothing pending needs no second read: its schema did not change (apart from the
+   so after a red step 5 of a release whose plan (step 2) had a pending migration no image starts until a second
+   read of the plan decides the way back. `migrate --plan` takes no lock and sees only committed rows, while the
+   migrate transaction holds the advisory lock `MIGRATE_LOCK` of `agent_hub.db.migrate` until it has ended on the
+   server - also after its client lost the connection. So the timer first waits until no backend holds that lock
+   (`pg_locks`, `locktype = 'advisory'`), and only then runs `migrate --plan --list` of the new image:
+   - the same pending versions as in step 2: rolled back, start the previous image as above;
+   - nothing pending any more: the migration is applied, take the way back of step 6 for an applied migration
+     (restore point, then the previous image);
+   - anything else - the lock check or the plan red (the database is still unreachable, or a fault of the host
+     that stays), or another set of pending versions: whether the migration is applied is unknown. No image starts,
+     the hub stays stopped, the timer raises an alert that says so and repeats the lock check and the plan until
+     they answer; a fault that stays needs a person. Meanwhile no newer head of the branch starts a release.
+   A release whose step 2 had nothing pending needs no second read: its schema did not change (apart from the
    one-time widening of `hub.schema_version.version`, which the previous image accepts).
 6. **Start** the hub of the new image and **check** it: `GET /v1/health`, and the checks of the stack. Red without a
    migration in step 5: start the previous image on the same database. Red after a migration was applied: the way
@@ -146,7 +152,8 @@ In this order, for the head commit of the environment's branch; the running hub 
    so the previous image would start on the newer schema without complaint and run on a schema it was not built
    for (only its `migrate` refuses, with `failed checksum`). The commit is marked in both cases.
 
-A marked commit is not tried again. The environment stays on its previous commit until the branch has a new head.
+A marked commit is not tried again. The environment stays on its previous commit until the branch has a new head -
+except while the second read of step 5 has no answer: then it runs no hub at all until that read decides.
 
 ### 6. Runner devices follow the hub of their environment
 
@@ -174,7 +181,8 @@ hub. Which devices belong to DEV and to STG is a decision of the owner, taken ou
   repository waits for the STG release, so a merge right after the `staging` merge, or after a red STG release,
   ships a commit STG does not run.
 - A red release needs no person to keep the environment up: the previous commit keeps running. It needs a person, or
-  a session, to bring the fix as a new commit along the same path.
+  a session, to bring the fix as a new commit along the same path. The one exception is a red migrate whose outcome
+  stays unknown (section 5, step 5): the hub stays stopped and the alert brings in a person.
 - A migration reaches production only after it ran on the DEV and the STG database. Their data differ from
   production's; a migration that depends on data is checked there only as far as their data go.
 - An account, a passkey, an organization, a device pairing and an operator enrollment exist per environment. Nothing
