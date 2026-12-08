@@ -1297,6 +1297,18 @@ agent-platform audit --org <org_id> --on-behalf-of <user_id>         # what agen
 Renaming needs write access to the task's workgroup; the name is encrypted like the title (1-80 characters, one line).
 Two main agents may have the same name; the handle tells them apart.
 
+**Who started whom.** One read gives the start tree of every session you may read in an organization: who created each
+task (a person, an agent, or the orchestrator session itself), the task's main session, and every subagent below the
+session that started it, each with its short ID, model, start time and how many it started; also the number of
+sessions per model. No content of a session is part of it. A pin puts a task first, for you on every device.
+
+```sh
+agent-platform session starts --org <org_id>                         # the tree of the organization
+agent-platform session starts --org <org_id> --task <task_id>        # the tree of one task
+agent-platform task pin --task <task_id>                             # first in your tree, in every browser too
+agent-platform task unpin --task <task_id>
+```
+
 ## 5. When something does not work
 
 ```sh

@@ -3067,6 +3067,63 @@
     },
     {
       "method": "GET",
+      "path": "/v1/orgs/{org}/session-starts",
+      "name": "session-starts",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/session-starts.request.json",
+      "response": "api/session-starts.response.json",
+      "read_resource": "org.session_starts",
+      "streaming": false,
+      "owner": "ADR-715"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/tasks/{task}/pin",
+      "name": "task-pin-put",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:read"
+      ],
+      "path_params": {
+        "task": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/task-pin-put.request.json",
+      "response": "api/task-pin-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-715"
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/tasks/{task}/pin",
+      "name": "task-pin-delete",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:read"
+      ],
+      "path_params": {
+        "task": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/task-pin-delete.request.json",
+      "response": "api/task-pin-delete.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-715"
+    },
+    {
+      "method": "GET",
       "path": "/v1/orgs/{org}/people/agents",
       "name": "people-agents",
       "section": "4.6",

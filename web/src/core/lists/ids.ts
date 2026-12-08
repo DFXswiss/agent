@@ -40,6 +40,8 @@ export const LIST_IDS = [
   'support.tasks',
   // the record of the production log queries of a workgroup (ADR-775 section 3)
   'wg-settings.logs',
+  // who started whom (ADR-715): the start tree of the sessions of an organization
+  'starts.tree',
 ] as const;
 
 export type ListId = (typeof LIST_IDS)[number];

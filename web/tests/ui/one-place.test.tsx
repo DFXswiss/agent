@@ -47,6 +47,8 @@ const VIEWS: Readonly<Record<string, string>> = {
   AddSeveral: 'src/ui/subscriptions/SubscriptionManager.tsx',
   SubscriptionRequests: 'src/ui/screens/home/HomeScreen.tsx',
   PeopleView: 'src/ui/screens/home/HomeScreen.tsx',
+  // who started whom (ADR-715): the start tree of the organization (one task's is its tab "Sessions")
+  StartsScreen: 'src/ui/screens/starts/routes.tsx',
   TaskModel: 'src/ui/task-tabs/details/DetailsTab.tsx',
   // ADR-775: the release of a workgroup for production logs and the record of its log queries
   ProductionLogsSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
@@ -222,6 +224,8 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   '?tab=pulls': ['src/ui/screens/home/PullLine.tsx', 'src/ui/task-tabs/details/DetailsTab.tsx'],
   '?tab=charges': ['src/ui/task-tabs/details/DetailsTab.tsx'],
   '?tab=consumption': ['src/ui/task-tabs/details/DetailsTab.tsx'],
+  // the tab "Sessions" of a task (the start tree of that task) leads to the one of the organization (ADR-715)
+  '/o/:org/starts': ['src/ui/task-tabs/sessions/SessionsTab.tsx'],
 };
 
 function sources(dir: string): string[] {
