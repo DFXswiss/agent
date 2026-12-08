@@ -295,8 +295,9 @@ def task_create(
 
 
 def existing_task(account: Account, wg: str, task: str) -> dict[str, Any]:
-    """`task create --id` whose new sealing the hub refused with `id_conflict` (an earlier attempt created the task,
-    its answer was lost): the task when it is in `wg` (`existing` true, nothing was sent again), else the refusal."""
+    """`task create --id` / `task capture --id` whose new sealing the hub refused with `id_conflict` (an earlier attempt
+    created the task, its answer was lost): the task when it is in `wg` (`existing` true, nothing was sent again), else
+    the refusal."""
     row = _task_row(account, task)
     if row["wg_id"] != wg:
         raise PlatformError("hub_refused", hub_error="id_conflict", status=409, task_id=task)

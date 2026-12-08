@@ -38,7 +38,7 @@ from agent_platform import customfields, labels, whiteboards
 from agent_platform.account import Account
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import open_item, post_event, seal, uuid_argument
-from agent_platform.hub import segment
+from agent_platform.hub import may_have_taken_effect, segment
 from agent_platform.modelaccess import model_choice, set_task_model
 from agent_platform.orgs import find_org
 from agent_platform.reader import scope_events
@@ -548,8 +548,11 @@ def capture_request(
     return answered_task(answer, task)
 
 
-def task_capture(account: Account, wg: str, ticket: Ticket) -> dict[str, Any]:
-    """`task capture`: a task without an agent (module docstring), with its custom field values and labels."""
+def task_capture(account: Account, wg: str, ticket: Ticket, task_id: str | None = None) -> dict[str, Any]:
+    """`task capture`: a task without an agent (module docstring), with its custom field values and labels; `task_id`
+    the ID to use (`--id`, checked before anything is written), else a new one. A failure after which the task may
+    exist all the same (`hub.may_have_taken_effect`) names its `task_id`, so the command is repeated with `--id`."""
+    task = uuid7() if task_id is None else uuid_argument(task_id)
     meta = captured_meta(ticket)
     plain: dict[str, Any] = {}
     if ticket.urgency is not None:
@@ -561,10 +564,14 @@ def task_capture(account: Account, wg: str, ticket: Ticket) -> dict[str, Any]:
     topic = _topic_choice(account, org, ticket.topic, ticket.new_topic)
     if topic is not None:
         plain["topic_id"] = topic
-    task = uuid7()
     custom = custom_changes(account, org, topic, customfields.EMPTY, ticket)
     _check_unique(account, org, topic, task, custom)
-    row = capture_request(account, (org, wg, task), meta, plain, False)
+    try:
+        row = capture_request(account, (org, wg, task), meta, plain, False)
+    except PlatformError as error:
+        if may_have_taken_effect(error):
+            error.fields.setdefault("task_id", task)  # its answer may be lost: `--id` with it creates no second task
+        raise
     if custom is not None:
         try:
             customfields.write(account, (org, wg, task), custom.values, custom.labels)

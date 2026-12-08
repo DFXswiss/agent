@@ -466,9 +466,15 @@ def cmd_task_create(account: Account, args: argparse.Namespace, context: Context
             model_id=args.model,
         )
     except PlatformError as error:
-        if args.id is None or error.fields.get("hub_error") != "id_conflict":
-            raise
-        return tasks.existing_task(account, args.wg, args.id)
+        return _created_before(account, args, error)
+
+
+def _created_before(account: Account, args: argparse.Namespace, error: PlatformError) -> dict[str, Any]:
+    """A refused `task create` / `task capture` with `--id`: on `id_conflict` (an earlier attempt created the task, its
+    answer was lost) the task that exists (`tasks.existing_task`); every other failure stands."""
+    if args.id is None or error.fields.get("hub_error") != "id_conflict":
+        raise error
+    return tasks.existing_task(account, args.wg, args.id)
 
 
 def _ticket(args: argparse.Namespace, context: Context) -> tickets.Ticket:
@@ -491,7 +497,11 @@ def _ticket(args: argparse.Namespace, context: Context) -> tickets.Ticket:
 
 
 def cmd_task_capture(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
-    return tickets.task_capture(account, args.wg, _ticket(args, context))
+    """`task capture`; with `--id` a repetition never captures a second task, as `task create --id`."""
+    try:
+        return tickets.task_capture(account, args.wg, _ticket(args, context), args.id)
+    except PlatformError as error:
+        return _created_before(account, args, error)
 
 
 def cmd_task_edit(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
@@ -909,6 +919,10 @@ def _ticket_commands(tree: Tree, group: Any) -> None:
         then="agent-platform task start --task <task_id>",
     )
     sub.add_argument("--wg", required=True, help="the workgroup ID (`wg list --org <org_id>`, `status`)")
+    sub.add_argument(
+        "--id",
+        help="the task ID to use (a UUIDv7): the `task_id` a failed attempt names; again with it, no second task",
+    )
     _ticket_arguments(sub, edit=False)
     sub = tree.add(
         group,

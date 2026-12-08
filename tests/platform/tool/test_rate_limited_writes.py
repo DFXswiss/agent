@@ -302,6 +302,43 @@ def test_a_failed_create_names_its_task_and_create_with_id_creates_no_second(
     assert list(hub.tasks) == [task]
 
 
+def test_a_capture_whose_send_may_have_taken_effect_names_its_task_and_capture_with_id_creates_no_second(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`task capture` in the incident's case: the first send takes effect, its answer is lost and every send again is
+    refused for the rate. The failure names the task; the same command with `--id` answers that task (`existing`)
+    instead of capturing a second one. A verified refusal names nothing, and a malformed `--id` is refused."""
+    wg = default_wg(hub, account)
+    handle = hub.handle
+    sends: list[str] = []
+
+    def lost(method: str, target: str, headers: dict[str, str], raw: bytes) -> tuple[Any, ...]:
+        if (method, target) != ("POST", "/v1/tasks"):
+            return handle(method, target, headers, raw)
+        if not sends:
+            handle(method, target, headers, raw)  # only the first send is processed, its answer is lost
+        sends.append(target)
+        signed = (headers["Agent-Key"], headers["Agent-Nonce"], headers["Agent-Time"])  # the hub signs its refusal
+        return (*LIMITED[:2], signed, LIMITED[2])
+
+    with monkeypatch.context() as patched:
+        patched.setattr(hub, "handle", lost)
+        failed = tool.run("task", "capture", "--wg", wg, "--title", "Look at it")[1]
+    assert len(sends) > 1
+    assert (failed["error"], failed["hub_error"]) == ("hub_refused", "rate_limited")
+    [task] = hub.tasks
+    assert failed["task_id"] == task
+    again = tool.run("task", "capture", "--wg", wg, "--title", "Look at it", "--id", task)[1]
+    assert (again["task_id"], again["existing"], again["wg_id"]) == (task, True, wg), again
+    assert list(hub.tasks) == [task]
+    hub.hooks[("POST", "/v1/tasks")] = refused(1, (403, {"error": "forbidden"}))
+    plain = tool.run("task", "capture", "--wg", wg, "--title", "Other")[1]
+    assert (plain["hub_error"], "task_id" in plain) == ("forbidden", False)
+    malformed = tool.run("task", "capture", "--wg", wg, "--title", "Other", "--id", "x")[1]
+    assert malformed["error"] == "invalid_argument"
+    assert list(hub.tasks) == [task]
+
+
 def test_a_malformed_task_id_is_refused_before_anything_is_written(tool: Tool, hub: HubFake, account: User) -> None:
     """`--id` is checked like every argument before the first write: an admin's workgroup without a device gets no
     device assigned (`tasks.ensure_device`) for a creation that is refused anyway."""
