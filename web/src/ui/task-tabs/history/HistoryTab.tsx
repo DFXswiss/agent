@@ -17,6 +17,7 @@ import {
   type HistoryValue,
   loadHistory,
   selectHistoryEvents,
+  showHistory,
 } from '../../../core/tasks/history';
 import { sendErrorCode } from '../../../core/tasks/send';
 import { STATUSES } from '../../../core/tasks/tickets';
@@ -76,6 +77,9 @@ export function HistoryTab({ orgId, taskId }: TaskTabProps) {
   const labels = useLabels(orgId);
   const now = useNow(false);
   const [round, setRound] = useState(0);
+  // while the tab is shown it shows the task's history events as paged lists (core/store/focus.ts): the bounded event
+  // store keeps them before everything else, so title pages other views pull do not empty the shown history
+  useEffect(() => (wg === '' ? undefined : showHistory(app.store, wg, taskId)), [app, wg, taskId]);
   // what was read, for the task it belongs to (another task, or "Try again", shows "loading" until it answers); a live
   // change of the task (its activity, state, status) reads the audit rows again and keeps the last reading meanwhile
   const row = tasks[taskId];

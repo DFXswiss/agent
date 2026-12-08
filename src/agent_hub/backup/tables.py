@@ -151,6 +151,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("task_mode", TASK_ROWS),
     # the links between the org's tasks (ADR-455 section 4): both tasks are the org's, after the task rows
     TableRule("task_link", ORG_ROWS),
+    # the tasks a person pinned to the top of "Who started whom" (ADR-715), open and ended ones: the org's rows
+    TableRule("task_pin", ORG_ROWS),
     TableRule("session", ORG_ROWS),
     TableRule("session_transition", SESSION_ROWS, append_only=True),
     TableRule("vm", "wg_id = ANY(%(wgs)s) OR (wg_id IS NULL AND device_id = ANY(%(devices)s))"),
@@ -257,7 +259,10 @@ RULES: tuple[TableRule, ...] = (
 EXCLUDED: Mapping[str, str] = {
     "schema_version": "the target is migrated by `agent-hub migrate`; the header names the applied migrations",
     "ceremony": "passkey ceremonies live 300 s and are purged after a day; open ceremonies end with the old hub",
-    "device_presence": "runtime state: a device is online again once it reconnects to the restored hub",
+    "device_presence": (
+        "runtime state: a device is online again once it reconnects to the restored hub; the last contact times of"
+        " devices that stay away are not carried by an export"
+    ),
     "device_vm_queue": "runtime state: a device's newest VM start queue, sent again with its next sample (VM-QUEUE)",
     "browser_watch": "runtime state: watch leases end within 30 s and the open streams write them again (KOR-44)",
     "browser_live": "runtime state: the latest live frame of a watched browser, replaced by the next one (KOR-44)",

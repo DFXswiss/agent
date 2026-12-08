@@ -80,12 +80,14 @@ ADR-013, ADR-016 and ADR-027 were silent or ambiguous.
    `device:any`) are refused here, the socket needs right `device`. A refused upgrade is closed before it is accepted (HTTP 403, code 1008 at the ASGI level).
 16. **One presence row per device, owned by one socket.** `device_presence` (`hub_instance`, `connected_at`) identifies
    the socket that owns the row; `connected_at` is strictly increasing per device within a process. A heartbeat or a
-   disconnect touches the row only while it still belongs to that socket, so an old socket never removes a newer row,
+   disconnect touches the row only while it still belongs to that socket, so an old socket never ends a newer row,
    in this or another process. A newer socket of the same device closes the older one (1008).
-17. **Offline.** Online ⇔ the row exists and `last_heartbeat_at` is less than `AGENT_HUB_DEVICE_ONLINE_SECONDS` ago
-   (`presence.is_online`, `presence.online_devices` for HUB-08/09/13). A socket without a heartbeat for the window is
-   closed (1008) by its process; rows left by a dead process are deleted by the job `stream.presence_expire` (every
-   5 s, every process).
+17. **Offline.** Online ⇔ the row's connection has not ended (`disconnected_at` NULL) and `last_heartbeat_at` is less
+   than `AGENT_HUB_DEVICE_ONLINE_SECONDS` ago (`presence.is_online`, `presence.online_devices` for HUB-08/09/13). A
+   socket without a heartbeat for the window is closed (1008) by its process; rows left by a dead process are ended by
+   the job `stream.presence_expire` (every 5 s, every process). Amended by migration 0095_device_presence_kept: a
+   disconnect or the expiry job sets `disconnected_at` instead of deleting the row, so `last_heartbeat_at` stays the
+   device's last contact time (the hub does not delete data it received, `CONTRIBUTING.md`).
 18. **Signals instead of `presence.subscribe`.** The package text mentions `presence.subscribe`; ADR-027 §4 and the
    package's interface note define the mechanism as `agent_hub.signals`: `device.presence` (`device_id`, `online`
    1/0) on every change of the online state and `device.capacity` (`device_id`) when a heartbeat changes

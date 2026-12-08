@@ -2,12 +2,15 @@
 
 Every database test gets its own database `t_hub_<hex>` on the server of AGENT_HUB_TEST_POSTGRES (a superuser
 connection string of a throwaway PostgreSQL >= 16), owned by a fresh owner role, with a fresh writer role; both are
-dropped at the end. A missing variable fails the test, it never skips (pattern of the legacy tests/conftest.py).
+dropped at the end. A missing variable fails the test, it never skips (pattern of the legacy tests/conftest.py). A
+migrated database (`migrated_db`) is a copy of a template that `run_migrate` migrated once per test process, handed to
+the test's roles (`copy_template`).
 The app, key and client fixtures (HUB-02) follow the database fixtures.
 """
 
 from __future__ import annotations
 
+import atexit
 import json
 import os
 import re
@@ -204,11 +207,167 @@ def hub_db() -> Iterator[HubDatabase]:
             drop_database(admin, database.name, (database.writer_role, database.owner_role))
 
 
+@dataclass(frozen=True)
+class MigratedTemplate:
+    """The database of one test process that `run_migrate` migrated once, with the owner and writer roles it ran for;
+    `migrated_db` copies it instead of applying every migration again for each test."""
+
+    name: str
+    owner_role: str
+    writer_role: str
+    grants: sql.SQL
+    """The writer's privileges on the template's objects as one script of GRANT statements whose grantee is the
+    placeholder `{writer}` (`writer_grants`)."""
+
+
+# The privileges of a writer on the objects of the database, one row per privilege: the privilege (a column privilege
+# with its column), the object and whether it may be granted on; relations, sequences, columns, schemas, functions and
+# procedures, types (the forms the migrations grant).
+_WRITER_PRIVILEGES = """
+SELECT a.privilege_type, CASE WHEN c.relkind = 'S' THEN 'SEQUENCE ' ELSE 'TABLE ' END || c.oid::regclass::text,
+       a.is_grantable
+FROM pg_catalog.pg_class c, pg_catalog.aclexplode(c.relacl) a
+WHERE a.grantee = %(role)s::regrole
+UNION ALL
+SELECT a.privilege_type || ' (' || pg_catalog.quote_ident(t.attname) || ')', 'TABLE ' || t.attrelid::regclass::text,
+       a.is_grantable
+FROM pg_catalog.pg_attribute t, pg_catalog.aclexplode(t.attacl) a
+WHERE a.grantee = %(role)s::regrole
+UNION ALL
+SELECT a.privilege_type, 'SCHEMA ' || pg_catalog.quote_ident(n.nspname), a.is_grantable
+FROM pg_catalog.pg_namespace n, pg_catalog.aclexplode(n.nspacl) a
+WHERE a.grantee = %(role)s::regrole
+UNION ALL
+SELECT a.privilege_type, CASE WHEN p.prokind = 'p' THEN 'PROCEDURE ' ELSE 'FUNCTION ' END || p.oid::regprocedure::text,
+       a.is_grantable
+FROM pg_catalog.pg_proc p, pg_catalog.aclexplode(p.proacl) a
+WHERE a.grantee = %(role)s::regrole
+UNION ALL
+SELECT a.privilege_type, 'TYPE ' || y.oid::regtype::text, a.is_grantable
+FROM pg_catalog.pg_type y, pg_catalog.aclexplode(y.typacl) a
+WHERE a.grantee = %(role)s::regrole
+"""
+
+
+def writer_grants(admin: psycopg.Connection[Any], role: str) -> sql.SQL:
+    """The privileges of `role` in the database of `admin` as one script of GRANT statements, one per object and grant
+    option, whose grantee is the placeholder `{writer}` (one round trip for a copy instead of one per privilege). The
+    privilege and object texts come from the catalog (`privilege_type`, `regclass`, `regprocedure`, `regtype`, quoted
+    identifiers); braces in them are escaped for `format`."""
+    objects: dict[tuple[str, bool], list[str]] = {}
+    for privilege, target, grantable in admin.execute(_WRITER_PRIVILEGES, {"role": role}).fetchall():
+        objects.setdefault((target, grantable), []).append(privilege)
+
+    def literal(text: str) -> str:
+        return text.replace("{", "{{").replace("}", "}}")
+
+    script = "".join(
+        f"GRANT {literal(', '.join(sorted(privileges)))} ON {literal(target)} TO {{writer}}"
+        f"{' WITH GRANT OPTION' if grantable else ''};\n"
+        for (target, grantable), privileges in sorted(objects.items())
+    )
+    return sql.SQL(script)
+
+
+def make_template(params: dict[str, Any]) -> tuple[HubDatabase, MigratedTemplate]:
+    """A fresh database migrated by `run_migrate`, handed to the superuser and closed for connections, so it can be
+    copied (CREATE DATABASE ... TEMPLATE) and a copy's REASSIGN OWNED never touches the template itself."""
+    suffix = secrets.token_hex(6)
+    database = HubDatabase(
+        admin_params=params,
+        name=f"t_hub_template_{suffix}",
+        owner_role=f"t_hub_template_owner_{suffix}",
+        writer_role=f"t_hub_template_writer_{suffix}",
+        owner_password=secrets.token_hex(32),
+        writer_password=secrets.token_hex(32),
+        host=str(params["host"]),
+        port=int(params.get("port") or 5432),
+    )
+    with psycopg.connect(**params, autocommit=True) as admin:
+        if admin.info.server_version < MIN_SERVER_VERSION:
+            pytest.fail("the hub tests need PostgreSQL 16 or later", pytrace=False)
+        create_role(admin, database.owner_role, database.owner_password)
+        create_role(admin, database.writer_role, database.writer_password)
+        admin.execute(
+            sql.SQL("CREATE DATABASE {} OWNER {}").format(
+                sql.Identifier(database.name), sql.Identifier(database.owner_role)
+            )
+        )
+    try:
+        line, code = run_migrate(database.migrate_env())
+        assert code == 0, line
+        with database.admin() as admin:
+            grants = writer_grants(admin, database.writer_role)
+        with psycopg.connect(**params, autocommit=True) as admin:
+            admin.execute(sql.SQL("ALTER DATABASE {} OWNER TO CURRENT_USER").format(sql.Identifier(database.name)))
+            admin.execute(sql.SQL("ALTER DATABASE {} ALLOW_CONNECTIONS false").format(sql.Identifier(database.name)))
+    except BaseException:
+        with psycopg.connect(**params, autocommit=True) as admin:
+            drop_database(admin, database.name, (database.writer_role, database.owner_role))
+        raise
+    return database, MigratedTemplate(database.name, database.owner_role, database.writer_role, grants)
+
+
+_TEMPLATES: dict[str, MigratedTemplate] = {}
+
+
+def migrated_template(params: dict[str, Any]) -> MigratedTemplate:
+    """The migrated template of this test process on the server of `params` (each xdist worker has its own, so no
+    other session reads it while it is copied), made on first use and dropped when the process ends. A function, not
+    a fixture: the conftests that reuse `migrated_db` by importing it need nothing more."""
+    key = json.dumps(params, sort_keys=True, default=str)
+    found = _TEMPLATES.get(key)
+    if found is None:
+        database, found = make_template(params)
+        _TEMPLATES[key] = found
+        atexit.register(_drop_template, database)
+    return found
+
+
+def _drop_template(database: HubDatabase) -> None:
+    with psycopg.connect(**database.admin_params, autocommit=True) as admin:
+        drop_database(admin, database.name, (database.writer_role, database.owner_role))
+
+
+def copy_template(database: HubDatabase, template: MigratedTemplate) -> None:
+    """Replace the empty database of `hub_db` with a copy of the template, owned by the test's owner role with the
+    test's writer role, exactly as `run_migrate` leaves a fresh database (`hub/db/test_migrated_copy.py`): the objects
+    go to the owner (REASSIGN OWNED), the writer's privileges to the test's writer, and the database's own privileges
+    (a copy starts with the defaults) are those of `0001_hub`."""
+    name = sql.Identifier(database.name)
+    with psycopg.connect(**database.admin_params, autocommit=True) as admin:
+        admin.execute(sql.SQL("DROP DATABASE {}").format(name))
+        admin.execute(
+            sql.SQL("CREATE DATABASE {} TEMPLATE {} OWNER {}").format(
+                name, sql.Identifier(template.name), sql.Identifier(database.owner_role)
+            )
+        )
+    names = {
+        "template_owner": sql.Identifier(template.owner_role),
+        "owner": sql.Identifier(database.owner_role),
+        "template_writer": sql.Identifier(template.writer_role),
+        "database": name,
+        "writer": sql.Identifier(database.writer_role),
+    }
+    script = (
+        sql.SQL("BEGIN;\nREASSIGN OWNED BY {template_owner} TO {owner};\n").format(**names)
+        + template.grants.format(**names)
+        + sql.SQL(
+            "DROP OWNED BY {template_writer};\n"
+            "REVOKE ALL ON DATABASE {database} FROM PUBLIC;\n"
+            "GRANT CONNECT ON DATABASE {database} TO {writer};\n"
+            "COMMIT;"
+        ).format(**names)
+    )
+    with database.admin() as admin:
+        admin.execute(script)  # one round trip, one transaction
+
+
 @pytest.fixture
 def migrated_db(hub_db: HubDatabase) -> HubDatabase:
-    """`hub_db` with every migration applied."""
-    line, code = run_migrate(hub_db.migrate_env())
-    assert code == 0, line
+    """`hub_db` with every migration applied: a copy of the process's migrated template (applying the migrations
+    for each test cost about 0.3 s of every hub test)."""
+    copy_template(hub_db, migrated_template(hub_db.admin_params))
     return hub_db
 
 

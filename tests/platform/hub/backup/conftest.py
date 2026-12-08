@@ -6,11 +6,10 @@ from collections.abc import Iterator
 
 import pytest
 
-from agent_hub.db.migrate import run_migrate
 from agent_hub.orgs import logs
 from agent_hub.platform import log as platform_log
 from tests.platform.hub.backup.support import Estate, fresh_database
-from tests.platform.hub.conftest import HubDatabase, HubHarness
+from tests.platform.hub.conftest import HubDatabase, HubHarness, copy_template, migrated_template
 
 
 @pytest.fixture(autouse=True)
@@ -31,8 +30,7 @@ def estate(hub: HubHarness) -> Estate:
 
 @pytest.fixture
 def target() -> Iterator[HubDatabase]:
-    """An empty, migrated database (the target of a restore)."""
+    """An empty, migrated database (the target of a restore): a copy of the migrated template, like `migrated_db`."""
     with fresh_database() as database:
-        line, code = run_migrate(database.migrate_env())
-        assert code == 0, line
+        copy_template(database, migrated_template(database.admin_params))
         yield database

@@ -326,19 +326,19 @@ def test_list_shows_the_subscriptions_of_other_owners_apart(
     # only shared ones: no own record is opened
     del state_of(hub).records[own]
     assert _ids(tool.run("subscriptions", "list")[1]) == [(acme, [org_share]), (None, [pooled])]
-    assert listed["shared_truncated"] is False
+    assert "shared_truncated" not in listed  # the hub cuts none (ADR-788 section 2 l)
     # an older hub sends none
     state_of(hub).shared = None
     assert tool.run("subscriptions", "list")[1]["shared"] == []
-    # the hub's bound left some out (ADR-086 section 2): the tool says so
+    # an older hub's `shared_truncated` is not read: the list is the hub's `shared`, whatever it says
     state_of(hub).raw_list = {"subscriptions": [], "shared": [], "shared_truncated": True}
-    assert tool.run("subscriptions", "list")[1]["shared_truncated"] is True
+    found = tool.run("subscriptions", "list")[1]
+    assert (found["subscriptions"], found["shared"], "shared_truncated" in found) == ([], [], False)
     broken: Json
     row = _shared_row(pooled, None, pool=True)
     for broken in (
         {"subscriptions": [], "shared": {}},
         {"subscriptions": [], "shared": [{"id": pooled}]},
-        {"subscriptions": [], "shared": [], "shared_truncated": "no"},
         {"subscriptions": [], "shared": [{**row, "tasks_truncated": "no"}]},
         {"subscriptions": [], "shared": [{**row, "via": {"pool": "yes", "orgs": []}}]},
         {"subscriptions": [], "shared": [{**row, "via": {"pool": True, "orgs": "all"}}]},
@@ -622,7 +622,7 @@ def test_usage_shows_who_used_how_much(tool: Tool, hub: HubFake, account: User) 
 
 def test_usage_names_a_shared_subscription_by_its_label(tool: Tool, hub: HubFake, account: User) -> None:
     """ADR-703: another owner's further subscription is named by its label as `list` names the shared ones, never by
-    its owner - also one `list` does not hold (cut by its bound, or no longer shared), with and without own
+    its owner - also one `list` does not hold (no longer shared), with and without own
     subscriptions in the answer; nothing is listed when nothing was used."""
     span = {"since": "2026-11-26T10:00:00.000Z", "until": "2026-11-26T13:00:00.000Z"}
     pooled = uuid7()
