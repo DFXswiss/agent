@@ -45,6 +45,16 @@ A session's gateway holds the credential it was provisioned with at the start (`
   must have that week left. When none is usable the gateway keeps what it holds (and `model.fallback` pauses it). A
   file deferred by a `429` keeps its sessions. When the organization is no longer approved the access is withdrawn.
   The owner's record does not matter for a bound session (a purge of it does not withdraw it).
+- **Ended release** (ADR-788 section 4): a session bound to a shared subscription that is no longer released for its
+  organization (`operator.Pool.ended`: the hub's list - the one rule of the page "Subscriptions" and of the placement
+  - no longer names the organization, or the sealed use no longer allows it) moves to another usable entry of the pool
+  as above. When none can take it, the gateway never keeps the ended subscription's token (`ENDED`, not `KEEP`): the
+  access is withdrawn at once like a deleted own access - every further request is refused - and a running main
+  session (`working`, `idle`) gets a `switch` pause when another access kind is allowed now, or a `wait` pause while
+  the accesses it may use are used up (as on an exhausted pool, ADR-081); `model.fallback` suspends it and continues
+  it on the access it gets. A subagent, a session that is still starting and one without any access fail with
+  `model_access_unavailable`. A pool that has read no list yet, and an entry that is still released but cannot be
+  opened right now, keep the rules above.
 - **Refused access** (HOT-26): every provisioning of a running session (renewal, reprovisioning) is noted for
   `model.revocation`, so a session whose access the provider refused (`401`) is continued once it holds a valid one.
 - **Hand-over of a renewal** (`hand_over`, HOT-26, ADR-092 section 5): a renewal on this device puts the new token of
@@ -89,6 +99,9 @@ MOVABLE = frozenset({"working", "idle"})
 """States in which a session whose own record was deleted is moved instead of failed (`model.fallback` pauses only
 these)."""
 KEEP = "keep"
+ENDED = "release_ended"
+"""`target` of a session whose shared subscription is no longer released for its organization (ADR-788 section 4); also
+the cause of its withdrawal."""
 ACCESS_OF = {credential: kind for kind, credential in provision.CREDENTIAL_KINDS.items()}
 
 
@@ -165,6 +178,8 @@ async def operator_target(
     assert pool is not None  # `operator.bound` found a binding
     org = await hosted.org_for(env.context, session)
     if not pool.serves(org):
+        if pool.ended(name, org):
+            return _ended(env, session, name)
         _line(env, f"operator_access_revoked session_id={session.id}")
         return None
     model = revocation.model_of(env.context, session)
@@ -174,6 +189,8 @@ async def operator_target(
     if current is None:
         other = pool.choose(exclude=(name,), org_id=org, model=model, week=week)
         if other is None:
+            if pool.ended(name, org):
+                return _ended(env, session, name)
             pool.note(f"exhausted:{session.id}", name, f"operator_pool_exhausted session_id={session.id} file={name}")
             return KEEP
         await operator.bind(env.context, pool, session.id, other)
@@ -188,6 +205,13 @@ async def operator_target(
         return known, None
     upstream = access.upstream_anthropic(env.context)
     return stamp, provision.owner_credential(kind="subscription", secret=token, upstream=upstream, catalog=env.catalog)
+
+
+def _ended(env: SessionEnv, session: LocalSession, name: str) -> str:
+    """`ENDED` for a session whose shared subscription is no longer released for its organization and that no other
+    entry of the pool can take now (module docstring: ended release)."""
+    _line(env, f"shared_release_ended session_id={session.id} file={name}")
+    return ENDED
 
 
 async def put(env: SessionEnv, session: LocalSession, body: Mapping[str, Any]) -> bool:
@@ -227,7 +251,7 @@ async def _withdraw(env: SessionEnv, session: LocalSession, cause: str) -> None:
     upstream = env.upstream_openrouter if kind == "platform" else access.upstream_anthropic(env.context)
     await put(env, session, provision.withdrawn_credential(kind=kind, upstream=upstream))
     provisions(env.context).stamps.pop(session.id, None)
-    if await _moved(env, session):
+    if await _moved(env, session, cause):
         _line(env, f"access_withdrawn session_id={session.id} access={kind} cause={cause} moved=true")
         return
     async with env.transaction() as conn:
@@ -237,32 +261,38 @@ async def _withdraw(env: SessionEnv, session: LocalSession, cause: str) -> None:
         await stop_guest(env, session.id)
 
 
-async def _moved(env: SessionEnv, session: LocalSession) -> bool:
-    """A running main session on the owner's removed own access gets a `switch` pause instead of failing when another
-    access is allowed now (module docstring: removed own access); True when it got one."""
+async def _moved(env: SessionEnv, session: LocalSession, cause: str) -> bool:
+    """A running main session on the owner's removed own access, or on a shared subscription whose release ended
+    (`ENDED`), gets a pause instead of failing (module docstring: removed own access, ended release): a `switch` pause
+    when another access is allowed now; for an ended release also a `wait` pause while the accesses it may use are used
+    up, as on an exhausted pool. True when it got one."""
     if session.depth > 0 or session.model_access not in ("subscription", "api_key"):
         return False
-    if await operator.bound(env.context, session.id) is not None:
+    ended = cause == ENDED
+    if not ended and await operator.bound(env.context, session.id) is not None:
         return False  # the operator's pool: its access was revoked, not the owner's record deleted
     outcome = await access.decide(env, desired_of(env, session))
-    if not isinstance(outcome, access.Resolved):
+    wait = isinstance(outcome, access.Wait)
+    if not isinstance(outcome, access.Resolved) and not (ended and wait):
         return False
     async with env.transaction() as conn:
         current = await records.get(conn, session.id)
         if current is None or current.state not in MOVABLE:
             return False
         before = await pauses.get(conn, session.id)
-        if before is not None and before.kind == pauses.WAIT:
+        if isinstance(outcome, access.Wait):
+            await pauses.report(conn, env, session.id, outcome.until, outcome.choice)
+        elif before is not None and before.kind == pauses.WAIT:
             await pauses.report(conn, env, session.id, None, False)  # the wait became a move: it ended
         await pauses.record(
             conn,
             session.id,
-            kind=pauses.SWITCH,
+            kind=pauses.WAIT if wait else pauses.SWITCH,
             interrupted=current.state == "working",
             at=env.wall(),
-            until=None,
-            choice=False,
-            from_access=str(session.model_access),
+            until=outcome.until if isinstance(outcome, access.Wait) else None,
+            choice=outcome.choice if isinstance(outcome, access.Wait) else False,
+            from_access=access.OPERATOR if ended else str(session.model_access),
             from_model=current.model_id,
         )
     pauses.pend(env.context, session.id)
@@ -275,9 +305,9 @@ async def refresh(env: SessionEnv, session: LocalSession) -> None:
         if session.id in found.withdrawn:
             return
         wanted = await target(env, session)
-        if wanted is None:
+        if wanted is None or wanted == ENDED:
             found.withdrawn.add(session.id)
-            await _withdraw(env, session, "credential_deleted")
+            await _withdraw(env, session, "credential_deleted" if wanted is None else ENDED)
             return
         if wanted != KEEP:
             assert not isinstance(wanted, str)
@@ -449,9 +479,9 @@ async def reprovision(env: SessionEnv, session_id: str) -> None:
             return
         found.stamps.pop(session_id, None)
         wanted = await target(env, session)
-        if wanted is None:
+        if wanted is None or wanted == ENDED:
             found.withdrawn.add(session_id)
-            await _withdraw(env, session, "credential_missing")
+            await _withdraw(env, session, "credential_missing" if wanted is None else ENDED)
             return
         if isinstance(wanted, str):
             _line(env, f"reprovision_deferred session_id={session_id}")

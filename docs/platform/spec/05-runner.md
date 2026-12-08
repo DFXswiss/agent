@@ -2111,11 +2111,15 @@ pool. Token files: regular files of the runner account, mode 0600, one access to
 with `O_NOFOLLOW` and checked before reading (anything else is ignored, logged once by name and never read).
 **Shared subscriptions** (KOR-69, ADR-090 §3) join the pool as entries `sub-<record ID>`: the further subscriptions
 the desired state lists in `subscriptions.shared`, each fetched and verified like every record of its owner and used
-for a session only when the record's **sealed** `use` allows the session's organization (`orgs` names it, or `pool`
-while the owner holds the platform role `operator` and the verified platform log grants the organization the
-operator's subscriptions); a record without a token or a use is no entry. They follow the rules of the files
+for a session only when its row's `orgs` names the session's organization (the hub's one rule of the list and the
+placement, ADR-788; a row without `orgs` is left out) and the record's **sealed** `use` allows it as well (`orgs`
+names it, or `pool` while the owner holds the platform role `operator` and the organization may use the operator's
+pool); a record without a token or a use is no entry. They follow the rules of the files
 (choice, binding, renewal at a new record version, blocks, deferrals, exhaustion; a session whose entry no longer
-allows its organization moves to another one at its renewal). Without `OPERATOR_SUBSCRIPTION_DIR` the pool holds them
+allows its organization moves to another one at its renewal). A session whose entry is no longer released for its
+organization and that no other entry can take never keeps its token: the access is withdrawn at once, and a running
+main session gets a `switch` pause (another access kind is allowed) or a `wait` pause (the accesses it may use are
+used up), anything else fails with `model_access_unavailable` (ADR-788 §4). Without `OPERATOR_SUBSCRIPTION_DIR` the pool holds them
 alone; metrics, `doctor` and `operator_quota` show the token files only. Other
 organizations see no difference; an empty pool changes nothing (`model_access_unavailable` or the next kind). An explicit preference that is unavailable → session `failed`
 reason `model_access_unavailable` (no silent fallback); the task's chat offers its owner the connection, and the

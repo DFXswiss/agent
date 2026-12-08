@@ -2,7 +2,9 @@
 
 Status: Accepted (2026-12-03); amended by [ADR-754](754-the-owner-of-an-organizations-shared-subscription.md)
 (2026-12-07): the summary, §1, §2, §4, §5, the consequences and the alternatives for organization shares - one shared with an organization names its owner and the
-shared subscriptions are grouped by organization; the operator's pool stays without owner
+shared subscriptions are grouped by organization; the operator's pool stays without owner; amended by
+[ADR-788](788-one-rule-for-the-subscription-list-and-placement.md) (2026-12-08): §1 - the scope rule is also the rule
+of the placement
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
@@ -39,13 +41,15 @@ The user decided (2026-12-03):
    after the second review of #703: the owner's client writes the mirror, so without this an outsider could name any
    organization and fill its members' lists; a device of that organization never fetches such a record), or puts it into the operator's pool while the verified platform log
    grants the operator's subscriptions to one of those organizations and the owner holds the platform role `operator`
-   there - the rule the runner applies to the sealed use (ADR-090 §3). The hub knows only the mirror. The runner's check
-   (`Pool.allowed` / `Pool.allows` of `agent_runner.model.operator`) has another job: on one device it decides whether
-   one session may bind one opened record, by the sealed use and the device's own fallback list of organizations,
-   neither of which the hub has; so the hub cannot call it. The hub's own selection by the mirror for the devices
-   (`store.SHARED` / `shared_for`) has another job too: which records a device fetches, by the device's organizations
-   and its key eligibility, ordered by ID, with no role check of the pool's owner. A mirror that
-   claims more than the sealed use lists a subscription the runner then refuses. Nothing is listed that no session of
+   there - the rule the runner applies to the sealed use (ADR-090 §3). The hub knows only the mirror. (Amended by
+   [ADR-788](788-one-rule-for-the-subscription-list-and-placement.md), 2026-12-08: this rule is
+   `shared.released_in`, the one rule of the list and of the placement; the device state, `store.shared_for`, asks it
+   with the device's organizations and names per record the organizations it is released for, keeping only the
+   device's key eligibility as its own condition - where a subscription runs, not whether.) The runner's check
+   (`Pool.allowed` of `agent_runner.model.operator`) has another job: on one device it decides whether one session may
+   bind one opened record, by the sealed use - on top of the organizations the hub names for it -, which the hub does
+   not have; so the hub cannot call it. A mirror that claims more than the sealed use lists a subscription the runner
+   then refuses. Nothing is listed that no session of
    the caller could use: no primary record of another person, no record "measure only", no use of another
    organization. The user's model access setting (`own` first, fallbacks) is not part of the scope: it decides the
    order, not what may be used.

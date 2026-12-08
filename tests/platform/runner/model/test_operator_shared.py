@@ -1,7 +1,8 @@
-"""U-RUN-model (KOR-69, ADR-090 section 3): shared subscriptions of users in the operator pool. Entries `sub-<record>`
-come from `subscriptions.shared` of the desired state, are read from verified records and serve only the organizations
-their sealed `use` allows (`orgs`, or `pool` for an owner with the platform role `operator` and an organization the
-platform log grants); without a directory the pool holds them alone."""
+"""U-RUN-model (KOR-69, ADR-090 section 3, ADR-788): shared subscriptions of users in the operator pool. Entries
+`sub-<record>` come from `subscriptions.shared` of the desired state, are read from verified records and serve only the
+organizations their row names (the one rule of the hub's list) and their sealed `use` allows (`orgs`, or `pool` for an
+owner with the platform role `operator` and an organization the platform log grants); without a directory the pool
+holds them alone."""
 
 from __future__ import annotations
 
@@ -37,9 +38,19 @@ def shared_pool(clock: Clock | None = None, directory: Path | None = None) -> Po
     return Pool(directory=directory, orgs=frozenset(), clock=clock or Clock(), wall=lambda: 5000.0)
 
 
-def add_shared(pool: Pool, name: str, *, version: int = 1, pool_flag: bool = False, orgs: tuple[str, ...] = ()) -> None:
+def add_shared(
+    pool: Pool,
+    name: str,
+    *,
+    version: int = 1,
+    pool_flag: bool = False,
+    orgs: tuple[str, ...] = (),
+    released: tuple[str, ...] = (ORG, OTHER),
+) -> None:
+    """A shared entry with its sealed use; `released`: the organizations the hub's row names (ADR-788)."""
     pool.shared[name] = Entry((0, 0, version, 0), VALID, None)
     pool.uses[name] = Use(owner=ALICE, pool=pool_flag, orgs=frozenset(orgs), version=version)
+    pool.released = {**(pool.released or {}), name: frozenset(released)}
 
 
 def platform(roles: set[tuple[str, str]], granted: dict[str, bool]) -> Any:
@@ -74,6 +85,33 @@ def test_a_shared_entry_serves_only_what_its_sealed_use_allows(tmp_path: Path) -
     assert pool.state("sub-a") == USABLE
     assert pool.current("sub-a") == (VALID, (0, 0, 1, 0))
     assert VALID not in repr(pool)
+
+
+def test_a_shared_entry_serves_only_the_organizations_the_hub_releases_it_for() -> None:
+    """ADR-788: the hub's row names the organizations the one rule of the list releases the subscription for; the
+    sealed use is checked on top. `ended`: a known end of the release for an organization, never a guess."""
+    pool = shared_pool()
+    assert not pool.ended("sub-a", ORG)  # no list read yet: nothing has ended
+    add_shared(pool, "sub-a", orgs=(ORG, OTHER), released=(OTHER,))
+    assert not pool.allowed("sub-a", ORG)  # the sealed use names ORG, the hub's list does not (the owner left it)
+    assert pool.allowed("sub-a", OTHER)
+    assert (pool.ended("sub-a", ORG), pool.ended("sub-a", OTHER), pool.ended("sub-a", None)) == (True, False, True)
+    # the operator's pool: an organization the environment list alone grants is not named by the hub (case c)
+    add_shared(pool, "sub-p", pool_flag=True, released=(ORG,))
+    pool.orgs = frozenset({ORG, OTHER})
+    pool.platform = lambda: cast(Any, platform({(ALICE, "operator")}, {}))
+    assert pool.allowed("sub-p", ORG)
+    assert not pool.allowed("sub-p", OTHER)
+    # still named by the hub, but the sealed use no longer allows the organization: ended as well
+    add_shared(pool, "sub-b", orgs=(OTHER,), released=(ORG,))
+    assert pool.ended("sub-b", ORG)
+    # named and allowed: not ended; named but not opened right now (no sealed use read): not ended either
+    assert not pool.ended("sub-p", ORG)
+    assert pool.released is not None
+    pool.released["sub-d"] = frozenset({ORG})
+    assert not pool.ended("sub-d", ORG)
+    # a token file is never ended
+    assert not pool.ended("file", ORG)
 
 
 def test_the_shared_pool_serves_every_organization_the_token_files_serve(tmp_path: Path) -> None:
@@ -135,14 +173,19 @@ def test_a_refused_shared_entry_is_blocked_until_a_new_login(tmp_path: Path) -> 
 def test_the_shared_rows_of_the_desired_state_and_a_sealed_use_are_checked() -> None:
     record = "01930099-0000-7000-8000-0000000000c1"
     rows = [
-        {"subscription_id": record, "owner_id": ALICE},
-        {"subscription_id": "x", "owner_id": ALICE},
-        {"subscription_id": record},
+        {"subscription_id": record, "owner_id": ALICE, "orgs": [ORG]},
+        {"subscription_id": "x", "owner_id": ALICE, "orgs": [ORG]},
+        {"subscription_id": record, "orgs": [ORG]},
+        {"subscription_id": record, "owner_id": ALICE},  # a hub before ADR-788: never widened to every organization
+        {"subscription_id": record, "owner_id": ALICE, "orgs": "x"},
+        {"subscription_id": record, "owner_id": ALICE, "orgs": ["x"]},
         "junk",
     ]
-    assert operator.listed_shared({"subscriptions": {"api": 1, "shared": rows}}) == [(record, ALICE)]
+    found = operator.listed_shared({"subscriptions": {"api": 5, "shared": rows}})
+    assert found == [(record, ALICE, frozenset({ORG}))]
+    assert operator.listed_shared({"subscriptions": {"api": 5, "shared": []}}) == []  # a list without rows
     for desired in (None, {}, {"subscriptions": None}, {"subscriptions": {"shared": "x"}}):
-        assert operator.listed_shared(desired) == []
+        assert operator.listed_shared(desired) is None  # no list at all
     assert operator._use(ALICE, 1, {"pool": True, "orgs": [ORG]}) == Use(ALICE, True, frozenset({ORG}), 1)
     for value in (None, {"pool": "yes", "orgs": []}, {"pool": False, "orgs": "x"}, {"pool": False, "orgs": ["x"]}):
         assert operator._use(ALICE, 1, value) is None
@@ -157,9 +200,9 @@ def run(dsn: str, body: Body) -> None:
     asyncio.run(main())
 
 
-def listing(monkeypatch: pytest.MonkeyPatch, rows: list[tuple[str, str]]) -> None:
-    shared = [{"subscription_id": record, "owner_id": owner} for record, owner in rows]
-    desired = {"subscriptions": {"api": 1, "shared": shared}}
+def listing(monkeypatch: pytest.MonkeyPatch, rows: list[tuple[str, str]], orgs: tuple[str, ...] = (ORG,)) -> None:
+    shared = [{"subscription_id": record, "owner_id": owner, "orgs": list(orgs)} for record, owner in rows]
+    desired = {"subscriptions": {"api": 5, "shared": shared}}
     monkeypatch.setattr(
         gateways, "running_service", lambda _context: SimpleNamespace(env=SimpleNamespace(desired=desired))
     )
@@ -208,10 +251,24 @@ def test_without_a_directory_the_pool_is_made_for_listed_shared_subscriptions(
         # metrics and the operator's quota show token files only
         assert Sampler.operator(cast(Any, SimpleNamespace(context=context))) is None
         assert quota_operator.snapshot(context) is None
+        assert pool.released == {name: frozenset({ORG})}
+        # ADR-788: the hub releases it for another organization only - its sealed use still names ORG, but no session
+        # of ORG gets it, and a session bound to it there has an ended release
+        listing(monkeypatch, [(record, ALICE)], orgs=(OTHER,))
+        await operator.refresh_shared(context, pool)
+        assert sorted(pool.entries()) == [name]
+        assert await operator.pick(context, ORG) is None
+        assert pool.ended(name, ORG)
         # no longer listed: no entry
         listing(monkeypatch, [])
         await operator.refresh_shared(context, pool)
         assert pool.entries() == {}
+        assert pool.released == {}
+        # no list at all (no session service): nothing is known, so nothing has ended
+        monkeypatch.setattr(gateways, "running_service", lambda _context: None)
+        await operator.refresh_shared(context, pool)
+        assert cast(Any, pool).released is None
+        assert not pool.ended(name, ORG)
 
     run(store_dsn, body)
 

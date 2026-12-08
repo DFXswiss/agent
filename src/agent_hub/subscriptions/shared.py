@@ -1,27 +1,34 @@
-"""The subscriptions of other owners that the caller's sessions may use (ADR-703; 03-api.md section 4.8): the scope of
+"""The one rule which further subscriptions sessions may use (ADR-788, amends ADR-754 and ADR-703 section 1; 03-api.md
+sections 4.8 and 6.1), and the subscriptions of other owners that the caller's sessions may use (ADR-703): the scope of
 `shared` in `GET /v1/me/subscriptions` (`agent_hub.subscriptions.usage.shared_rows`) and of the rows with the source
 `shared` the figures of `GET /v1/me/subscriptions/summary` count (`agent_hub.subscriptions.summary`).
 
-- `usable_by(connection, user, platform)`: every further `claude_subscription` record of another owner whose use
-  mirror (`hub.subscription_use`, ADR-090 section 3) names an organization the caller is an active member of
-  (`agent_hub.orgs.logs.member_orgs`) and its owner is an active member of as well (2026-12-07: the mirror alone
-  would let an outsider name any organization), or puts it into the operator's pool while the verified platform log
-  grants the operator's subscriptions to one of those organizations (ADR-079) and its owner holds the platform role
-  `operator` there. That is the rule the runner applies to the sealed use (ADR-090 section 3); the hub knows only the
-  mirror, which the owner's client writes with the record, so the list follows the mirror. Newest change first, then ID
-  descending (as the own records), at most `MAX_SHARED`, with `truncated` when the bound cut more. `via()`: whether
-  the pool counts for the caller and the organizations the use names that the caller and the owner share, sorted -
-  never another organization of the owner. `owner_shown()` (ADR-754): the owner's ID while one of those organizations
-  makes it usable - the caller reads the owner's member name in that organization anyway -, none when only the pool
-  does (the operator's pool stays without owner).
+- `released_in(connection, orgs, platform)`: **the rule** (ADR-788 section 1). Every further `claude_subscription`
+  record whose use mirror (`hub.subscription_use`, ADR-090 section 3) names one of the organizations `orgs` that its
+  owner is an active member of (`named`), or puts it into the operator's pool while its owner holds the platform role
+  `operator` and the verified platform log grants the operator's subscriptions to one of `orgs` (ADR-079; `pooled`:
+  those organizations). Newest change first, then ID descending. The list asks it with the caller's organizations
+  (`usable_by`), the device state with the device's (`store.shared_for`, `GET /v1/device/state`
+  `subscriptions.shared`, the placement input of the runner), the model picker with the one organization of a task
+  (`agent_hub.models.choice.shared_with`); `OWNER_IN_ORG` is its membership condition for the set queries of
+  `agent_hub.subscriptions.accounts`. No caller adds or drops a condition of its own, so the subscriptions a session
+  of an organization is placed on are exactly those the list shows its members through that organization. The runner
+  still checks the sealed use on top (ADR-090 section 3): the hub can only narrow it.
+- `usable_by(connection, user, platform)`: the rule over the organizations the caller is an active member of
+  (`agent_hub.orgs.logs.member_orgs`), without the caller's own records (they are listed as such), at most
+  `MAX_SHARED`, with `truncated` when the bound cut more. `via()`: whether the pool counts for the caller and the
+  organizations the use names that the caller and the owner share, sorted - never another organization of the owner.
+  `owner_shown()` (ADR-754): the owner's ID while one of those organizations makes it usable - the caller reads the
+  owner's member name in that organization anyway -, none when only the pool does (the operator's pool stays without
+  owner).
 - `without_device(reading)`: a reading as somebody who is not the owner sees it, without the measuring device.
 
-This module imports nothing of the subscriptions area: `summary` and `usage` both use it.
+This module imports nothing of the subscriptions area: `summary`, `usage`, `store` and `accounts` use it.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -37,17 +44,56 @@ MAX_SHARED = 100
 """The most subscriptions of other owners one answer lists (ADR-086 section 2): the newest changes first. The operator's
 pool and the shares of a user's organizations hold a few dozen; the bound keeps the answer and the page's plain list
 (no `WindowedList`, ADR-086 section 1) bounded whatever they grow to."""
-USABLE = (
+OWNER_IN_ORG = (
+    "EXISTS (SELECT 1 FROM hub.org_member m WHERE m.principal_id = {owner} AND m.org_id::text = {org}"
+    " AND m.removed_seq IS NULL)"
+)
+"""The membership condition of the rule: the owner `{owner}` is an active member of the organization `{org}` (a text
+ID) the use names. The mirror is written by the owner's client, so an organization the owner does not belong to - never
+did or left - never counts (ADR-788 section 1)."""
+RELEASED = (
     "SELECT c.id, c.owner_id, u.pool, ARRAY(SELECT o.value FROM jsonb_array_elements_text(u.orgs) o(value)"
-    " WHERE o.value = ANY(%(orgs)s::text[]) AND EXISTS (SELECT 1 FROM hub.org_member m WHERE m.principal_id ="
-    " c.owner_id AND m.org_id::text = o.value AND m.removed_seq IS NULL)) FROM hub.subscription_use u"
+    " WHERE o.value = ANY(%(orgs)s::text[]) AND "
+    + OWNER_IN_ORG.format(owner="c.owner_id", org="o.value")
+    + ") FROM hub.subscription_use u"
     " JOIN hub.credential c ON c.id = u.credential_id AND c.kind = 'claude_subscription' AND NOT c.is_primary"
-    " WHERE c.owner_id <> %(user)s AND (u.orgs ?| %(orgs)s::text[] OR (u.pool AND %(pooled)s))"
+    " WHERE u.orgs ?| %(orgs)s::text[] OR (u.pool AND %(pooled)s)"
     " ORDER BY c.updated_at DESC, c.id DESC"
 )
-"""The candidates and, per record, the organizations its use names that both the caller and its owner are active
-members of: the mirror is written by the owner's client, so an organization the owner does not belong to never counts
-(a device of that organization would never fetch the record either, `store.shared_for`)."""
+"""The candidates and, per record, the organizations of `orgs` its use names that its owner is an active member of."""
+
+
+@dataclass(frozen=True)
+class Release:
+    """A further subscription the rule releases for some of the asked organizations (module docstring): `named` the
+    ones its use names that its owner is an active member of, `pooled` the ones the operator's pool reaches through
+    it; both sorted."""
+
+    id: UUID
+    owner: UUID
+    named: tuple[str, ...]
+    pooled: tuple[str, ...]
+
+    def orgs(self) -> list[str]:
+        """Every asked organization whose sessions may use it, sorted."""
+        return sorted({*self.named, *self.pooled})
+
+
+def released_in(connection: Connection, orgs: Sequence[str], platform: PlatformState | None) -> list[Release]:
+    """The rule (module docstring): the further subscriptions sessions of `orgs` may use; the pool counts only with a
+    verified platform state."""
+    asked = sorted(set(orgs))
+    granted = [] if platform is None else [org for org in asked if platform.operator_subscribed(org)]
+    rows = connection.execute(RELEASED, {"orgs": asked, "pooled": bool(granted)}).fetchall()
+    found = []
+    for record, owner, pool, named in rows:
+        # the pool counts only for a granted organization and when its owner holds the platform role `operator`
+        # (ADR-090 section 3); a row named by an organization may carry the pool flag as well
+        operator = bool(pool) and platform is not None and platform.has_role(str(owner), OPERATOR)
+        pooled = tuple(granted) if operator else ()
+        if named or pooled:
+            found.append(Release(record, owner, tuple(sorted(named)), pooled))
+    return found
 
 
 @dataclass(frozen=True)
@@ -81,18 +127,12 @@ class Usable:
 def usable_by(connection: Connection, user: UUID, platform: PlatformState | None) -> Usable:
     """The subscriptions of other owners the caller's sessions may use (module docstring)."""
     orgs = [str(org.id) for org in member_orgs(connection, user)]
-    granted = platform is not None and any(platform.operator_subscribed(org) for org in orgs)
-    rows = connection.execute(USABLE, {"user": user, "orgs": orgs, "pooled": granted}).fetchall()
-    found = []
-    for record, owner, pool, named in rows:
-        # only organizations of the caller its owner is a member of as well (`USABLE`)
-        mine = tuple(sorted(named))
-        # the pool counts only for a granted organization and when its owner holds the platform role `operator`
-        # (ADR-090 section 3); a row named by an organization of the caller may carry the pool flag as well
-        pooled = bool(pool) and granted and platform is not None and platform.has_role(str(owner), OPERATOR)
-        if mine or pooled:
-            found.append(Shared(record, owner, pooled, mine))
-    # the pool flag of a non-operator is filtered here, after the query: the cut comes after it (`MAX_SHARED`)
+    found = [
+        Shared(release.id, release.owner, bool(release.pooled), release.named)
+        for release in released_in(connection, orgs, platform)
+        if release.owner != user
+    ]
+    # the own records are left out before the cut (`MAX_SHARED`)
     return Usable(found[:MAX_SHARED], len(found) > MAX_SHARED)
 
 
