@@ -315,8 +315,9 @@ def test_a_fetch_between_the_two_reads_never_revokes_the_new_token(
 
 
 def test_an_owner_without_a_bot_causes_no_hub_request(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Defect D6 of Review 1: the hosted orchestrator of an owner without a cached `telegram_bot` record gets no poll
-    row, no task and no hub request; once the credential refresh brings the record in, the owner is served."""
+    """05-runner.md section 17.8 item 1: the hosted orchestrator of an owner without a cached `telegram_bot` record
+    gets no poll row, no task and no hub request; once the credential refresh brings the record in, the owner is
+    served."""
 
     async def body(rig: Rig) -> None:
         await rig.session()

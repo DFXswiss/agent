@@ -527,7 +527,7 @@ def test_the_write_names_the_stored_bot(store_dsn: str, monkeypatch: pytest.Monk
 
 
 def test_an_unexpected_error_of_the_write_answers_the_request(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Defect D7 of Review 1: the request is taken before the write; an error other than `LinkFailed` still answers it
+    """ADR-706 section 3: the request is taken before the write; an error other than `LinkFailed` still answers it
     `failed` (`upstream_error`) and ends it, so it never stays taken without an answer."""
 
     async def body(rig: Rig) -> None:
@@ -691,8 +691,8 @@ async def answered(rig: Rig, request_id: str) -> list[dict[str, Any]]:
 
 
 def test_an_owner_without_a_record_gets_credential_missing(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """R3 of Review 1: no `telegram_bot` record cached and the hub answers `404` - the request is answered `failed`
-    `credential_missing` at once instead of waiting for its expiry."""
+    """05-runner.md section 17.8 item 3: no `telegram_bot` record cached and the hub answers `404` - the request is
+    answered `failed` `credential_missing` at once instead of waiting for its expiry."""
 
     async def body(rig: Rig) -> None:
         request_id = await open_link(rig)
@@ -772,8 +772,8 @@ def test_a_request_taken_during_the_check_is_answered_by_its_link(
 
 
 def test_a_cancelled_write_gives_the_request_back(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """S2 of Review 1: a cancellation while the record is written answers the request `failed` (`upstream_error`) and
-    is raised again; the request is never left taken without an answer."""
+    """ADR-706 section 3: a cancellation while the record is written answers the request `failed` (`upstream_error`)
+    and is raised again; the request is never left taken without an answer."""
 
     async def body(rig: Rig) -> None:
         await ready(rig)

@@ -318,7 +318,7 @@ def test_an_unknown_outcome_never_ends_not_delivered(store_dsn: str, monkeypatch
 
 
 def test_a_new_token_of_the_same_bot_keeps_the_event_id(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Defect D5 of Review 1: the event ID is stored with the first hand-over and reused. A hand-over with an unknown
+    """ADR-706 section 4: the event ID is stored with the first hand-over and reused. A hand-over with an unknown
     outcome, then a new token of the same bot (another HMAC key): the update is handed over again with the stored ID,
     so the hub's repeat check holds and no second prompt arrives."""
     new_token = f"{BOT_ID}:FAKE-new-token-not-real-0000000000000"

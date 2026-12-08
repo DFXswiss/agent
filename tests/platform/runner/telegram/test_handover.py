@@ -231,7 +231,7 @@ def test_the_channel_comes_back(store_dsn: str, monkeypatch: pytest.MonkeyPatch)
         assert len(rig.bot.calls) == calls  # the record was never opened while retired
         assert (await row(rig)).retired
         assert rig.hub.sessions[-3:] == [MAIN] * 3  # asked every pass with the only candidate
-        # T2 closes: the hub names T1's session on this device again
+        # the session on device B goes away: the hub names this device's session (MAIN) again (ADR-706 section 10)
         rig.hub.serving = MAIN
         rig.bot.updates = [message(1, "after the hand-back")]
         assert await poll(rig) == 0.0
@@ -295,7 +295,8 @@ def test_ok_names_only_a_bot_get_me_confirmed(store_dsn: str, monkeypatch: pytes
         assert await poll(rig) == bridge.IDLE_S
         assert rig.bot.calls.count("getUpdates") == polls
         assert "code=request_invalid" in rig.env.log()
-        assert not (await row(rig)).served  # a refused status stops the mirror until the hub takes one again (S3)
+        # a refused status stops the mirror until the hub takes one again (05-runner.md section 17.8 item 1)
+        assert not (await row(rig)).served
 
     run(store_dsn, monkeypatch, body)
 

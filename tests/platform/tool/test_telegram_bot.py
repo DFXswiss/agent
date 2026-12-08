@@ -155,8 +155,8 @@ def test_connect_seals_the_bot_and_status_shows_it_without_the_token(
 def test_a_new_token_of_a_record_that_does_not_open_starts_without_accounts(
     tool: Tool, hub: HubFake, account: User
 ) -> None:
-    """S8 of Review 1: only an opened record of the same bot hands its accounts on; one whose author the reader's rule
-    does not admit is replaced without them."""
+    """ADR-706 section 2: only an opened record of the same bot hands its accounts on; one whose author the reader's
+    rule does not admit is replaced without them."""
     _org, _wg, device = assign_device(tool, hub, account)
     assert connect(tool, "--confirm-notice")[0] == 0
     with_accounts(tool, hub, device, 555)
@@ -516,7 +516,7 @@ def test_link_sends_the_code_hash_to_the_orchestrators_device_and_follows_it(
 
 
 def test_a_link_goes_only_to_the_newest_main_sessions_device(tool: Tool, hub: HubFake, account: User) -> None:
-    """Defect D8 of Review 1: the double answers as the hub (`agent_hub.requests.store._telegram_slot`): a new
+    """ADR-706 sections 3 and 10: the double answers as the hub (`agent_hub.requests.store._telegram_slot`): a new
     `telegram.link` ends the user's open one on any device, and a link to a device that is not the newest main
     session's is `403 device_not_assigned`."""
     _org, _wg, first = assign_device(tool, hub, account)
