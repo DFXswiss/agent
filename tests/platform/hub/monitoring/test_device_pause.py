@@ -218,7 +218,10 @@ def test_a_closed_device_cannot_be_chosen_and_a_stored_choice_waits(watch: Watch
     close(operator, other)
     # the stored default sent again (the web dialog and the CLI do so when only `vm_per_task` changes) stays
     kept = writer.put(target, json={"device_id": other, "vm_id": None, "vm_per_task": True})
-    assert (kept.status_code, kept.json()) == (200, {"placement": {"device_id": other, "vm_id": None}, "vm_per_task": True})
+    assert (kept.status_code, kept.json()) == (
+        200,
+        {"placement": {"device_id": other, "vm_id": None}, "vm_per_task": True},
+    )
     assert writer.put(target, json={"device_id": other, "vm_id": None, "vm_per_task": False}).status_code == 200
     # another closed device is a new choice
     device = desk.scene.device.id
