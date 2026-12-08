@@ -17,7 +17,7 @@ import { appendPlatform } from '../../src/core/log/platform';
 import { setPlatform } from '../../src/core/store/slices/orgs';
 import { KIND, OPERATOR_ROLE } from '../../src/core/subscriptions/subscriptions';
 import { routes } from '../../src/ui/screens/subscriptions/routes';
-import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
+import { SubscriptionsAllScreen, SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
 import { needsUnlock } from '../../src/ui/shell/guard';
 import { SubscriptionRequests } from '../../src/ui/subscriptions/SubscriptionRequests';
 import { REFRESH_MS, useSubscriptions, useSummary } from '../../src/ui/subscriptions/useSubscriptions';
@@ -46,6 +46,14 @@ import { mount } from './chat-world';
 import { names } from './org-world';
 
 const IMAGE = { width: 960, height: 600, data: '/9j/4AAQSkZJRgABAQ==' };
+
+/** The full list of "My subscriptions" (`/subscriptions/all`, ADR-796): the categories on three levels, "Fable" and
+ *  "Sorted by". The landing page `/subscriptions` with its figures, its ten rows and its charts is the subject of
+ *  `subscriptions-overview.test.tsx`. */
+const ALL = [
+  { path: '/subscriptions', element: <SubscriptionsScreen /> },
+  { path: '/subscriptions/all', element: <SubscriptionsAllScreen /> },
+];
 
 const NOW = T0 + 10 * 60_000;
 const H = 3600_000;
@@ -350,7 +358,7 @@ describe('one figure per subscription, as the hub gives it', () => {
 
   it('shows usable or not, when, and net free', async () => {
     const t = await threeWorld();
-    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    mount(t, ALL, '/subscriptions/all');
     const provider = await screen.findByTestId('subscriptions.section');
     expect(within(provider).getByTestId('subscriptions.section.usable')).toHaveTextContent('usable now: 1 of 3');
     expect(within(provider).getByTestId('subscriptions.section.release')).toHaveTextContent(
@@ -383,20 +391,21 @@ describe('one figure per subscription, as the hub gives it', () => {
 
   it('says it in German', async () => {
     const t = await threeWorld();
-    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions', 'de');
+    mount(t, ALL, '/subscriptions/all', 'de');
     const provider = await screen.findByTestId('subscriptions.section');
     expect(within(provider).getByTestId('subscriptions.section.usable')).toHaveTextContent('jetzt nutzbar: 1 von 3');
     expect(within(provider).getByTestId('subscriptions.section.release')).toHaveTextContent(
       `nächste Freigabe ${clockAt(FIVE_DONE, 'de')} (in 1 h 30 min)`,
     );
     expect(within(provider).getByTestId('subscriptions.section.total')).toHaveTextContent('3 Abos');
-    expect(within(provider).getByTestId('subscriptions.section.free')).toHaveTextContent('netto 24% frei');
+    // percentages as the locale writes them (ADR-796): a no-break space before the sign
+    expect(within(provider).getByTestId('subscriptions.section.free')).toHaveTextContent('netto 24 % frei');
     toggle(provider, true);
     await screen.findByTestId('subscriptions.section.details');
     expect(shown(id(1)).slice(2, 5)).toEqual([
       'nicht nutzbar',
       `wieder nutzbar ${clockAt(FIVE_DONE, 'de')} (in 1 h 30 min)`,
-      'netto 0% frei',
+      'netto 0 % frei',
     ]);
   });
 
@@ -441,7 +450,7 @@ describe('one figure per subscription, as the hub gives it', () => {
         ),
       ),
     );
-    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    mount(t, ALL, '/subscriptions/all');
     // the category "DFX Workspace" first, then "View only"
     const [provider] = await screen.findAllByTestId('subscriptions.section');
     expect(within(provider!).getByTestId('subscriptions.section.usable')).toHaveTextContent('usable now: 0 of 1');
@@ -475,7 +484,7 @@ describe('the refresh', () => {
     const t = await world();
     t.client.on(LIST, () => ({ subscriptions: [] }));
     summary(t, answer(NOW, variant(NOW, [])));
-    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    mount(t, ALL, '/subscriptions/all');
     expect(await screen.findByTestId('subscriptions.empty')).toBeVisible();
     act(() => vi.advanceTimersByTime(REFRESH_MS));
     await waitFor(() => expect(t.client.of(LIST)).toHaveLength(2));
@@ -493,10 +502,10 @@ describe('the refresh', () => {
     let next = 0;
     t.client.on(LIST, () => answers[next++]!.promise);
     const errors = vi.spyOn(console, 'error');
-    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    mount(t, ALL, '/subscriptions/all');
     await waitFor(() => expect(t.client.of(LIST)).toHaveLength(1));
     cleanup();
-    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    mount(t, ALL, '/subscriptions/all');
     await waitFor(() => expect(t.client.of(LIST)).toHaveLength(2));
     cleanup();
     await act(async () => {
@@ -510,10 +519,10 @@ describe('the refresh', () => {
     const figures = [deferred<unknown>(), deferred<unknown>()];
     let read = 0;
     t.client.on(SUMMARY, () => figures[read++]!.promise);
-    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    mount(t, ALL, '/subscriptions/all');
     await waitFor(() => expect(t.client.of(SUMMARY)).toHaveLength(1));
     cleanup();
-    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    mount(t, ALL, '/subscriptions/all');
     await waitFor(() => expect(t.client.of(SUMMARY)).toHaveLength(2));
     cleanup();
     await act(async () => {
@@ -551,7 +560,7 @@ describe('a subscription that does not verify (ADR-082 section 9.14, the inciden
         ),
       ),
     );
-    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions', 'de');
+    mount(t, ALL, '/subscriptions/all', 'de');
     await screen.findByTestId('subscriptions.section');
     // the hub was told: it does not verify
     expect(lastQuery(t).get('skip')).toBe(id(1));
@@ -566,7 +575,7 @@ describe('a subscription that does not verify (ADR-082 section 9.14, the inciden
     expect(within(broken).queryByTestId('subscriptions.account.state')).toBeNull();
     expect(within(broken).getByTestId('subscriptions.unverifiable')).toHaveAttribute('data-code', 'author_not_writer');
     expect(within(broken).getByTestId('subscriptions.unverifiable.why')).toHaveTextContent(
-      'zählt nicht als nutzbar, keine Sitzung nutzt es. Der Eintrag stammt von jemandem ohne (oder nicht ' +
+      'zählt nicht als nutzbar, keine Session nutzt es. Der Eintrag stammt von jemandem ohne (oder nicht ' +
         'mehr mit) Schreibrecht und wird weder angezeigt noch verwendet. Hat ihn ein früherer, inzwischen ersetzter ' +
         'Agent von dir geschrieben, signiert agent-platform credentials rotate --force ihn neu.',
     );
@@ -589,7 +598,7 @@ describe('the page', () => {
     await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'A', use: POOL });
     await serveRecord(t, 2, { ...SUBSCRIPTION, name: 'B', use: POOL });
     await serveRecord(t, 3, { kind: 'setup_token', email: null, name: 'C', use: POOL });
-    const page = () => mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    const page = () => mount(t, ALL, '/subscriptions/all');
     const unmeasured = [
       part(id(1), null, 'unmeasured'),
       part(id(2), null, 'unmeasured'),
@@ -660,6 +669,13 @@ describe('the page', () => {
     summary(t, answer(NOW, variant(NOW, [])));
     mount(t, routes as never, '/subscriptions');
     expect(await screen.findByTestId('subscriptions.page')).toHaveTextContent('My subscriptions');
+    cleanup();
+    // its full list is a route below it, with the way back
+    mount(t, routes as never, '/subscriptions/all');
+    const all = await screen.findByTestId('subscriptions.all.page');
+    expect(within(all).getByRole('heading', { level: 1 })).toHaveTextContent('All subscriptions');
+    expect(within(all).getByTestId('subscriptions.all.back')).toHaveTextContent('My subscriptions');
+    expect(within(all).getByTestId('subscriptions.all.back')).toHaveAttribute('href', '/subscriptions');
   });
 
   it('shows the loading state until the list and its figures are there, then the empty state', async () => {
@@ -668,7 +684,7 @@ describe('the page', () => {
     const figures = deferred<unknown>();
     t.client.on(LIST, () => list.promise);
     t.client.on(SUMMARY, () => figures.promise);
-    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    mount(t, ALL, '/subscriptions/all');
     expect(screen.getByTestId('subscriptions.loading')).toHaveTextContent('Loading the subscriptions…');
     expect(screen.queryByTestId('subscriptions.add')).toBeNull();
     list.resolve({ subscriptions: [] });
@@ -692,7 +708,7 @@ describe('the page', () => {
       throw new HubError('unavailable', 503);
     });
     summary(t, answer(NOW, variant(NOW, [])));
-    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    mount(t, ALL, '/subscriptions/all');
     const failed = await screen.findByTestId('subscriptions.load-failed');
     expect(failed).toHaveAttribute('data-code', 'unavailable');
     expect(failed).toHaveTextContent('The subscriptions could not be loaded');
@@ -708,7 +724,7 @@ describe('the page', () => {
     const t = await world();
     t.client.on(LIST, () => ({ subscriptions: [] }));
     t.client.on(SUMMARY, () => ({ at: iso(NOW) }));
-    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    mount(t, ALL, '/subscriptions/all');
     // a malformed answer is "unavailable"
     const failed = await screen.findByTestId('subscriptions.load-failed');
     expect(failed).toHaveAttribute('data-code', 'unavailable');
@@ -726,17 +742,25 @@ describe('the page', () => {
     const t = await world();
     setPhase(t.store, 'locked');
     t.client.on(LIST, () => ({ subscriptions: [] }));
-    const { router } = mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    const { router } = mount(t, ALL, '/subscriptions/all');
     await waitFor(() => expect(router.state.location.pathname).toBe('/login'));
-    expect(router.state.location.search).toBe('?next=%2Fsubscriptions');
+    expect(router.state.location.search).toBe('?next=%2Fsubscriptions%2Fall');
+    expect(screen.queryByTestId('subscriptions.all.page')).toBeNull();
+    cleanup();
+    const landing = mount(t, ALL, '/subscriptions');
+    await waitFor(() => expect(landing.router.state.location.pathname).toBe('/login'));
+    expect(landing.router.state.location.search).toBe('?next=%2Fsubscriptions');
     expect(screen.queryByTestId('subscriptions.page')).toBeNull();
   });
 
   it('tells the hub what only the owner knows and reads the course of the chart with the figures', async () => {
     const t = await fullWorld();
-    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    mount(t, ALL, '/subscriptions/all');
     await screen.findAllByTestId('subscriptions.section');
     let query = lastQuery(t);
+    // the full list shows no chart: its figures are read without a course
+    expect(query.get('since')).toBeNull();
+    expect(query.get('ahead')).toBeNull();
     expect(query.get('skip')).toBe(id(7));
     expect(query.get('unloaded')).toBeNull();
     // without the platform role `operator` the hub shows no token file: no keys of names
@@ -745,8 +769,9 @@ describe('the page', () => {
     // the holder of the role with a granted organization: every opened record with a name, by the key of its name –
     // never the name
     await operator(t);
-    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
-    await screen.findAllByTestId('subscriptions.section');
+    // the landing page, whose chart reads the course
+    mount(t, ALL, '/subscriptions');
+    await screen.findByTestId('subscriptions.list');
     query = lastQuery(t);
     const names = query.get('names')!.split(',');
     expect(names.map((found) => found.split(':')[0])).toEqual([id(4), id(6), id(5), id(3), id(1)]);
@@ -761,7 +786,7 @@ describe('the page', () => {
 
   it('shows every subscription once, in two categories on three levels', async () => {
     const t = await fullWorld();
-    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    mount(t, ALL, '/subscriptions/all');
     const found = await screen.findAllByTestId('subscriptions.section');
     expect(found.map((line) => line.dataset.category)).toEqual(['workspace', 'view']);
     const workspace = category('workspace');
@@ -797,7 +822,7 @@ describe('the page', () => {
 
   it('"Sorted by": alphabetical by default, least free or usable again by the hub\'s orders – sorting only', async () => {
     const t = await fullWorld();
-    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    mount(t, ALL, '/subscriptions/all');
     await screen.findAllByTestId('subscriptions.section');
     const control = screen.getByRole('combobox', { name: 'Sorted by' });
     expect(control).toBe(screen.getByTestId('subscriptions.sort'));
@@ -833,7 +858,7 @@ describe('the page', () => {
     fireEvent.change(control, { target: { value: 'name' } });
     expect(workspace()[0]).toBe(id(2));
     cleanup();
-    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions', 'de');
+    mount(t, ALL, '/subscriptions/all', 'de');
     const german = await screen.findByRole('combobox', { name: 'Sortiert nach' });
     expect(
       within(german)
@@ -852,7 +877,7 @@ describe('the page', () => {
         orders: { least_free: ranked(fableOrder), usable_again: ranked(fableOrder) },
       }),
     );
-    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    mount(t, ALL, '/subscriptions/all');
     await screen.findAllByTestId('subscriptions.section');
     toggle(category('workspace'), true);
     fireEvent.change(screen.getByTestId('subscriptions.sort'), { target: { value: 'least-free' } });
@@ -870,14 +895,13 @@ describe('the page', () => {
         .getAllByTestId('subscriptions.account.window')
         .map((line) => line.dataset.window),
     ).toEqual(['five_hour', 'seven_day', 'weekly:Fable']);
-    expect(screen.getByTestId('subscriptions.history')).toBeVisible();
     fireEvent.click(screen.getByTestId('subscriptions.fable'));
     expect(within(account(id(2))).getByTestId('subscriptions.account.free')).toHaveTextContent('net 40% free');
   });
 
   it('shows on its levels everything the removed table showed, and "Log in now"', async () => {
     const t = await fullWorld();
-    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    mount(t, ALL, '/subscriptions/all');
     await screen.findAllByTestId('subscriptions.section');
     toggle(category('workspace'), true);
     toggle(category('view'), true);
@@ -912,7 +936,7 @@ describe('the page', () => {
     expect(facts(id(1))).toEqual([
       ['status', 'logged in'],
       ['note', 'night shifts'],
-      ['use', 'pool, 1 org(s)'],
+      ['use', 'pool, 1 organization'],
       ['listed', 'listed'],
       ['plan', '—'],
       ['changed', '5 min ago'],
@@ -939,7 +963,7 @@ describe('the page', () => {
       ['plan', '—'],
       ['changed', '5 min ago'],
     ]);
-    expect(facts(id(5))[2]).toEqual(['use', '1 org(s)']);
+    expect(facts(id(5))[2]).toEqual(['use', '1 organization']);
     expect(within(account(id(7))).getByTestId('subscriptions.account.none')).toHaveTextContent(
       'not verifiable (author_not_writer)',
     );
@@ -995,7 +1019,7 @@ describe('the page', () => {
         }),
       ),
     );
-    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    mount(t, ALL, '/subscriptions/all');
     const workspace = await screen.findByTestId('subscriptions.section');
     expect(within(workspace).getByTestId('subscriptions.section.total')).toHaveTextContent('1 subscription');
     toggle(workspace, true);
@@ -1081,7 +1105,7 @@ describe('the page', () => {
     summary(t, figures([[id(1), 100, 'record'], ...others]));
     // the organization's member list names the owner (ADR-754)
     names(t as never, { [t.ada.id]: 'Ada' });
-    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    mount(t, ALL, '/subscriptions/all');
     await screen.findAllByTestId('subscriptions.section');
     const workspace = category('workspace');
     // the hub's total counts the own and the shared ones
@@ -1141,7 +1165,7 @@ describe('the page', () => {
     expect(pooled.queryByRole('link', { name: /Loading the task/ })).toBeNull();
     expect(screen.queryByRole('link', { name: new RegExp(task) })).toBeNull();
     toggle(account(id(71)), true);
-    expect(fact(id(71), 'use')).toBe('1 org(s)');
+    expect(fact(id(71), 'use')).toBe('1 organization');
     // naming the owner opens nothing to change: no way to manage it, no login (ADR-754)
     expect(within(account(id(71))).queryByTestId('subscriptions.account.manage')).toBeNull();
     expect(within(account(id(71))).queryByTestId('subscriptions.account.login')).toBeNull();
@@ -1160,7 +1184,7 @@ describe('the page', () => {
     const older = both.shared.map((item) => ({ ...item, owner_id: undefined }));
     t.client.on(LIST, () => ({ subscriptions: [], shared: older, shared_truncated: true }));
     summary(t, figures(others));
-    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    mount(t, ALL, '/subscriptions/all');
     await screen.findAllByTestId('subscriptions.section');
     toggle(category('workspace'), true);
     const details = screen.getByTestId('subscriptions.section.details');
@@ -1179,9 +1203,11 @@ describe('the page', () => {
     const t = await world();
     t.client.on(LIST, () => ({ subscriptions: [] }));
     summary(t, answer(NOW, variant(NOW, [])));
-    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions', 'de');
+    mount(t, ALL, '/subscriptions/all', 'de');
     expect(await screen.findByTestId('subscriptions.empty')).toBeVisible();
-    expect(screen.getByTestId('subscriptions.page')).not.toHaveTextContent('subscriptions.');
+    expect(screen.getByTestId('subscriptions.all.page')).not.toHaveTextContent('subscriptions.');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Alle Abos');
+    expect(screen.getByTestId('subscriptions.all.back')).toHaveTextContent('Meine Abos');
   });
 });
 
@@ -1268,6 +1294,33 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     expect(flow).toHaveAttribute('data-mode', 'automatic');
     expect(within(flow).getByTestId('sublogin.flow')).toBeVisible();
     await waitFor(() => expect(router.state.location.search).toBe(''));
+    // the rows of the landing page offer the one action a subscription asks for
+    const row = (key: string) =>
+      within(screen.getByTestId('subscriptions.list').querySelector<HTMLElement>(`[data-key="${key}"]`)!);
+    expect(row(id(1)).getByTestId('subscriptions.row.login')).toHaveTextContent('Check now');
+    expect(row(id(1)).getByTestId('subscriptions.row.state')).toHaveTextContent('Check needed');
+    // the platform logs this one in again by itself: no action
+    expect(row(id(4)).queryByTestId('subscriptions.row.login')).toBeNull();
+    expect(row(id(4)).getByTestId('subscriptions.row.state')).toHaveAttribute('data-tone', 'busy');
+    fireEvent.click(row(id(2)).getByTestId('subscriptions.row.login'));
+    expect(await screen.findByTestId('subscriptions.login')).toHaveAttribute('data-mode', 'manual');
+    fireEvent.click(row(id(3)).getByTestId('subscriptions.row.login'));
+    expect(await screen.findByTestId('settings')).toBeVisible();
+    expect(router.state.location.hash).toBe('#settings-credentials');
+  });
+
+  it('opens the login from a link on the full list as well, and from the line of a subscription there', async () => {
+    const t = await needWorld();
+    const { router } = mount(
+      t,
+      [...ALL, { path: '/subscriptions/access', element: <p data-testid="settings">settings</p> }],
+      `/subscriptions/all?login=${id(1)}&fable=1`,
+    );
+    const flow = await screen.findByTestId('subscriptions.login');
+    expect(flow).toHaveAttribute('data-key', id(1));
+    // the link is taken once; what else the address says stays
+    await waitFor(() => expect(router.state.location.search).toBe('?fable=1'));
+    expect(screen.getByTestId('subscriptions.fable')).toBeChecked();
     toggle(screen.getByTestId('subscriptions.section'), true);
     fireEvent.click(within(account(id(2))).getByTestId('subscriptions.need.action'));
     expect(await screen.findByTestId('subscriptions.login')).toHaveAttribute('data-mode', 'manual');
@@ -1280,7 +1333,7 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     const t = await needWorld();
     features(t, PARALLEL);
     const d = device(t);
-    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    mount(t, ALL, '/subscriptions/all');
     const action = async () => within(account(id(1))).getByTestId('subscriptions.need.action');
     toggle(await screen.findByTestId('subscriptions.section'), true);
     fireEvent.click(await action());
@@ -1326,7 +1379,7 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
       [{ path: '/subscriptions', element: <SubscriptionsScreen /> }],
       `/subscriptions?login=${id(9)}`,
     );
-    await screen.findByTestId('subscriptions.section');
+    await screen.findByTestId('subscriptions.list');
     await waitFor(() => expect(router.state.location.search).toBe(''));
     expect(screen.queryByTestId('subscriptions.login')).toBeNull();
     expect(router.state.location.pathname).toBe('/subscriptions');
@@ -1367,7 +1420,7 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
   it('loads the overview again at once when a notification says a subscription needs its owner', async () => {
     const t = await needWorld();
     mount(t, [{ path: '/', element: <SubscriptionsScreen /> }], '/');
-    await screen.findAllByTestId('subscriptions.section');
+    await screen.findByTestId('subscriptions.list');
     expect(t.client.of(LIST)).toHaveLength(1);
     act(() =>
       receive(t.store, {
@@ -1392,7 +1445,7 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
 describe('the (i) of every figure (2026-12-02), with the numbers of the hub', () => {
   it('explains a total: the figure of every subscription, the sum, the count and the ones left out', async () => {
     const t = await fullWorld();
-    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    mount(t, ALL, '/subscriptions/all');
     await screen.findAllByTestId('subscriptions.section');
     const why = explain(within(category('workspace')).getByTestId('subscriptions.section.why'));
     expect(why).toHaveAttribute('role', 'dialog');
@@ -1434,7 +1487,7 @@ describe('the (i) of every figure (2026-12-02), with the numbers of the hub', ()
         },
       );
     summary(t, answer(NOW, of(), of()));
-    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    mount(t, ALL, '/subscriptions/all');
     await screen.findByTestId('subscriptions.section');
     fireEvent.click(screen.getByTestId('subscriptions.fable'));
     const why = explain(screen.getByTestId('subscriptions.section.why'));
@@ -1450,7 +1503,7 @@ describe('the (i) of every figure (2026-12-02), with the numbers of the hub', ()
 
   it('explains a usable subscription: the factors, the formula, the window not multiplied and the ones not counted', async () => {
     const t = await fullWorld();
-    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    mount(t, ALL, '/subscriptions/all');
     await screen.findAllByTestId('subscriptions.section');
     toggle(category('workspace'), true);
     const why = explain(within(account(id(2))).getByTestId('subscriptions.account.why'));
@@ -1494,7 +1547,7 @@ describe('the (i) of every figure (2026-12-02), with the numbers of the hub', ()
 
   it('explains a window: what is used and free, a reset passed, and whether it is multiplied', async () => {
     const t = await fullWorld();
-    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    mount(t, ALL, '/subscriptions/all');
     await screen.findAllByTestId('subscriptions.section');
     toggle(category('workspace'), true);
     fireEvent.click(screen.getByTestId('subscriptions.fable'));
@@ -1565,7 +1618,7 @@ describe('the (i) of every figure (2026-12-02), with the numbers of the hub', ()
         }),
       ),
     );
-    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    mount(t, ALL, '/subscriptions/all');
     toggle(await screen.findByTestId('subscriptions.section'), true);
     const ada = explain(within(account(id(1))).getByTestId('subscriptions.account.why'));
     expect(within(ada).getByTestId('subscriptions.why.exhausted')).toBeVisible();
@@ -1609,7 +1662,7 @@ describe('the (i) of every figure (2026-12-02), with the numbers of the hub', ()
       { kind: 'setup_token', email: 'seat-9@example.com', use: POOL },
       { measured_at: iso(FRESH), state: 'usable', figure: figure(70, true) },
     );
-    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    mount(t, ALL, '/subscriptions/all');
     toggle(await screen.findByTestId('subscriptions.section'), true);
     const found = within(account(id(1)));
     expect(found.getByTestId('subscriptions.account.toggle')).toHaveTextContent(/^▶seat-9@example\.com$/);
@@ -1653,7 +1706,7 @@ describe('the (i) of every figure (2026-12-02), with the numbers of the hub', ()
         ),
       ),
     );
-    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    mount(t, ALL, '/subscriptions/all');
     const workspace = await screen.findByTestId('subscriptions.section');
     expect(within(workspace).getByTestId('subscriptions.section.toggle')).toHaveTextContent(/^▶DFX Workspace$/);
     expect(within(workspace).getByTestId('subscriptions.section.free')).toHaveTextContent('net 60% free');

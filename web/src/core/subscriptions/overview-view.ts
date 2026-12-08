@@ -1,0 +1,60 @@
+// How the landing page of "My subscriptions" presents the hub's figures (`summary.ts`, ADR-091) as a calm page
+// (ADR-796): every subscription once in the hub's order "least free first", what one says in a word about whether it
+// can be used, and the figures the page opens with. Only presentation: every share, count and time is the hub's; the
+// one thing the browser counts is how many subscriptions ask their owner to act, which only it knows (their status).
+import { asksOwner, type SubscriptionRow, unverifiable } from './subscriptions';
+import { type Entry, type Section, sorted, type Variant } from './summary';
+
+/** Every subscription of the page, the least free first (the hub's order `least-free`; within one rank by name). */
+export function leastFreeFirst(entries: ReadonlyMap<string, Entry>, variant: Variant): Entry[] {
+  return sorted(entries, [...entries.keys()], 'least-free', variant.orders);
+}
+
+/**
+ * What a subscription says about its use in one word: `unverifiable` (never usable, ADR-082 section 9.14), `view`
+ * (only to look at: never "usable", it shows what is left), `needs` (no figure, and it needs a login, a check or the
+ * platform's renewal), `no-data` or `not-measured` (no figure otherwise: with counted windows, or none yet), else
+ * `usable` or `unusable` by the hub's figure.
+ */
+export type RowState = 'unverifiable' | 'view' | 'needs' | 'no-data' | 'not-measured' | 'usable' | 'unusable';
+
+export function rowState({ row, account }: Entry): RowState {
+  if (unverifiable(row)) return 'unverifiable';
+  if (account.figure === null) {
+    if (row.need !== null) return 'needs';
+    return account.factors.length > 0 ? 'no-data' : 'not-measured';
+  }
+  if (account.category === 'view') return 'view';
+  return account.figure.usable ? 'usable' : 'unusable';
+}
+
+/** The login a row offers: `check` or `login` for one that asks its owner (a record only: a token file is replaced by
+ *  the operator on the device), `login` for a further subscription that holds no token, else none. */
+export function rowAction(row: SubscriptionRow): 'login' | 'check' | null {
+  if (row.source !== 'record') return null;
+  if (asksOwner(row.status)) return row.status === 'check_needed' ? 'check' : 'login';
+  return row.status === 'not_logged_in' && !row.primary ? 'login' : null;
+}
+
+/** The figures the page opens with. */
+export interface OverviewCounts {
+  /** Every subscription the page lists. */
+  readonly all: number;
+  /** The total of "DFX Workspace" (the subscriptions sessions may use), null when the page has none. */
+  readonly workspace: Section | null;
+  /** How many subscriptions are only to look at. */
+  readonly view: number;
+  /** How many ask their owner to act (a login or a check for humans). */
+  readonly asking: number;
+}
+
+export function overviewCounts(entries: ReadonlyMap<string, Entry>, variant: Variant): OverviewCounts {
+  const listed = (section: Section) => section.parts.filter((part) => entries.has(part.key)).length;
+  const view = variant.sections.find((section) => section.category === 'view');
+  return {
+    all: entries.size,
+    workspace: variant.sections.find((section) => section.category === 'workspace') ?? null,
+    view: view === undefined ? 0 : listed(view),
+    asking: [...entries.values()].filter((entry) => asksOwner(entry.row.status)).length,
+  };
+}

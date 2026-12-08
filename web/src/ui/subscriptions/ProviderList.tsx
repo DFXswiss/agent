@@ -265,7 +265,8 @@ function sharing(t: ReturnType<typeof useTexts>['t'], row: SubscriptionRow): str
   if (row.use === 'own') return t('subscriptions.use.own');
   const parts = [
     ...(row.use.pool ? [t('subscriptions.use.pool')] : []),
-    ...(row.use.orgs.length > 0 ? [t('subscriptions.use.orgs', { n: row.use.orgs.length })] : []),
+    ...(row.use.orgs.length === 1 ? [t('subscriptions.use.orgs.one')] : []),
+    ...(row.use.orgs.length > 1 ? [t('subscriptions.use.orgs', { n: row.use.orgs.length })] : []),
   ];
   return parts.length === 0 ? t('subscriptions.use.measure') : parts.join(', ');
 }
@@ -584,9 +585,10 @@ function SharedGroup({
  * The owners of the shared subscriptions of `rows` by record ID (ADR-754): of one shared with an organization the
  * member name that organization's member list shows (`personName` over its verified names, `selectDirectory`); the
  * names of those organizations are pulled as `useDirectory` pulls them, once their log is verified. One name per row,
- * so its line, its bars and every (i) of the page name it alike (`OwnerNames`, `useTexts`).
+ * so its line, its bars and every (i) of the page name it alike (`OwnerNames`, `useTexts`); the landing page of "My
+ * subscriptions" names the rows of its overview by them as well.
  */
-function useOwnerNames(rows: readonly SubscriptionRow[]): ReadonlyMap<string, string> {
+export function useOwnerNames(rows: readonly SubscriptionRow[]): ReadonlyMap<string, string> {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const owned = rows.flatMap((row) => {

@@ -17,7 +17,7 @@ import {
   type Totals,
 } from '../../core/subscriptions/summary';
 import { Explain as ExplainSheet } from '../responsive/Explain';
-import { percent, useTexts } from './texts';
+import { useTexts } from './texts';
 
 /** The (i) of a figure of this page: the shared (i) (`responsive/Explain.tsx`) with the texts of this page. */
 export function Explain({
@@ -78,7 +78,7 @@ function Measured({
 
 /** A counted window as a factor: what was used and what is left (free again once its reset passed). */
 function useFactorText() {
-  const { t, windowName, clock } = useTexts();
+  const { t, windowName, clock, percent } = useTexts();
   return (factor: Factor): string =>
     factor.reset
       ? t('subscriptions.why.factor.reset', {
@@ -111,7 +111,7 @@ export function WhyAccount({
   readonly fable: boolean;
   readonly now: number;
 }) {
-  const { t, rowName, netText, windowName, release } = useTexts();
+  const { t, rowName, netText, windowName, release, percent } = useTexts();
   const factorText = useFactorText();
   const { row, account } = entry;
   const counted = account.factors;
@@ -198,7 +198,7 @@ export function WhyWindow({
   readonly factor: Factor;
   readonly now: number;
 }) {
-  const { t, rowName, freeText, windowName, clock } = useTexts();
+  const { t, rowName, freeText, windowName, clock, percent } = useTexts();
   const { row, account } = entry;
   const shown = freeText(factor.free);
   return (
@@ -253,7 +253,7 @@ export function WhyTotal({
   readonly fable: boolean;
   readonly testId: string;
 }) {
-  const { t, rowName, netText } = useTexts();
+  const { t, rowName, netText, percent } = useTexts();
   // every part of a subscription the page lists (a key the browser has not listed yet has nothing to name it by)
   const parts = totals.parts.flatMap((part) => {
     const entry = entries.get(part.key);

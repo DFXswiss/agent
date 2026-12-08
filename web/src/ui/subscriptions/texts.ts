@@ -1,6 +1,6 @@
 // The texts of "My subscriptions" (rule E-30, KOR-68, ADR-642) shared by the page, its (i) and the
-// usage overview: the time to a reset, the age of a read, the name of a window and of a subscription, a share left, and
-// "usable" or "not usable" and when.
+// usage overview: the time to a reset, the age of a read, the name of a window and of a subscription, a share left
+// (every percentage in the format of the locale), and "usable" or "not usable" and when.
 import {
   ageParts,
   FULLEST,
@@ -8,6 +8,7 @@ import {
   unverifiable,
   untilParts,
 } from '../../core/subscriptions/subscriptions';
+import { formatPercent } from '../../core/monitoring/units';
 import type { Figure } from '../../core/subscriptions/summary';
 import { createContext, useContext } from 'react';
 import { useI18n } from '../i18n';
@@ -21,8 +22,6 @@ export const OLD_MS = 60 * 60 * 1000;
 /** How often the shown ages and times to a reset move on. */
 export const TICK_MS = 30_000;
 
-export const percent = (share: number): string => `${Math.round(share * 10) / 10}%`;
-
 /** The owners of the shared subscriptions of the page by record ID, as their organization's member list names them
  *  (ADR-754; `useOwnerNames` of `ProviderList.tsx` provides them); empty outside the list. */
 export const OwnerNames = createContext<ReadonlyMap<string, string>>(new Map());
@@ -31,6 +30,9 @@ export const OwnerNames = createContext<ReadonlyMap<string, string>>(new Map());
 export function useTexts() {
   const { t, locale } = useI18n();
   const owners = useContext(OwnerNames);
+  /** A share given in percent (0 … 100) in the format of the locale, with at most one decimal: "23.5%", "23,5 %"
+   *  (ADR-796: numbers and percentages by locale). */
+  const percent = (share: number): string => formatPercent(share / 100, locale);
   // the release time as the section "Model access and quotas" writes it (ADR-081 section 6)
   const clock = useClock();
   const until = (at: number, now: number): string => {
@@ -79,6 +81,7 @@ export function useTexts() {
   return {
     t,
     locale,
+    percent,
     clock,
     until,
     release,

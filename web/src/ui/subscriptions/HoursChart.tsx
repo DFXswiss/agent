@@ -77,7 +77,12 @@ export function HoursChart({
   return (
     <section className="flex flex-col gap-2" data-testid="subscriptions.hours" data-range={range.id}>
       {onRange !== undefined && (
-        <RangeSwitch ranges={HISTORY_RANGES} value={range} onChange={onRange} testId="subscriptions.hours.range" />
+        <span className="flex min-w-0 flex-wrap items-center gap-2">
+          <span className="text-sm text-gray-700" aria-hidden="true" data-testid="subscriptions.hours.range.label">
+            {t('monitoring.range.label')}
+          </span>
+          <RangeSwitch ranges={HISTORY_RANGES} value={range} onChange={onRange} testId="subscriptions.hours.range" />
+        </span>
       )}
       <p className="text-sm text-gray-700" data-testid="subscriptions.hours.note">
         {t(onRange === undefined ? 'subscriptions.hours.note' : 'subscriptions.hours.note.own')}

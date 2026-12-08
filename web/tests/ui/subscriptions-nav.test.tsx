@@ -13,7 +13,7 @@ import { createStore } from '../../src/core/store';
 import { setSession, signedOut } from '../../src/core/store/slices/me';
 import { setActiveOrg, setPhase } from '../../src/core/store/slices/session';
 import { I18nProvider } from '../../src/ui/i18n';
-import { type NavEntry, navEntries } from '../../src/ui/nav';
+import { isCurrent, type NavEntry, navEntries } from '../../src/ui/nav';
 import { BAR_IDS, BottomNav } from '../../src/ui/responsive/BottomNav';
 import { nav as orchestratorNav } from '../../src/ui/screens/orchestrator/nav';
 import { nav } from '../../src/ui/screens/subscriptions/nav';
@@ -158,7 +158,8 @@ describe('the category "AI subscriptions"', () => {
         .getAllByRole('link')
         .map((link) => [link.textContent, link.getAttribute('href')]),
     ).toEqual([
-      ['Overview', '/subscriptions'],
+      // one name for the page: its navigation entry says what its heading says (ADR-796)
+      ['My subscriptions', '/subscriptions'],
       ['Who used how much', '/subscriptions/usage'],
       ['Manage subscriptions', '/subscriptions/manage'],
       ['Model access', '/subscriptions/access'],
@@ -168,6 +169,22 @@ describe('the category "AI subscriptions"', () => {
     fireEvent.click(within(sub).getByTestId('shell.subnav.subscriptions-access'));
     expect(router.state.location.pathname).toBe('/subscriptions/access');
     expect(screen.getByTestId('shell.subnav.subscriptions-access')).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('keeps a page the current one on its sub-pages (ADR-796: a full list is a route below its landing page)', () => {
+    const entry = (id: string) => nav.find((found) => found.id === id)!;
+    expect(isCurrent(entry('subscriptions'), '/subscriptions')).toBe(true);
+    expect(isCurrent(entry('subscriptions'), '/subscriptions/all')).toBe(true);
+    // the other pages of the category lie below `/subscriptions` as well: they are not its sub-pages
+    expect(isCurrent(entry('subscriptions'), '/subscriptions/usage')).toBe(false);
+    expect(isCurrent(entry('subscriptions'), '/subscriptions/manage/all')).toBe(false);
+    expect(isCurrent(entry('subscriptions-usage'), '/subscriptions/usage/all')).toBe(true);
+    expect(isCurrent(entry('subscriptions-usage'), '/subscriptions/usage/0190f000-0000-7000-8000-000000000501')).toBe(
+      true,
+    );
+    expect(isCurrent(entry('subscriptions-usage'), '/subscriptions/all')).toBe(false);
+    expect(isCurrent(entry('subscriptions-manage'), '/subscriptions/manage/all')).toBe(true);
+    expect(isCurrent(entry('subscriptions-access'), '/subscriptions/manage/all')).toBe(false);
   });
 
   it('leaves out a page that needs an organization while none is active', () => {
@@ -267,7 +284,7 @@ describe('the category "AI subscriptions"', () => {
   it('shows the German label "KI-Abos"', () => {
     shell('/subscriptions', { locale: 'de' });
     expect(screen.getByTestId('shell.nav.ai')).toHaveTextContent('KI-Abos');
-    expect(screen.getByTestId('shell.subnav.subscriptions')).toHaveTextContent('Übersicht');
+    expect(screen.getByTestId('shell.subnav.subscriptions')).toHaveTextContent('Meine Abos');
     fireEvent.click(screen.getByTestId('shell.bottom.more'));
     expect(screen.getByTestId('shell.more.ai')).toHaveTextContent('KI-Abos');
   });

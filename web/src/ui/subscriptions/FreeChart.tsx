@@ -60,7 +60,13 @@ export function FreeChart({
   return (
     <section className="flex flex-col gap-2" data-testid="subscriptions.history" data-range={range.id}>
       <div className="flex flex-wrap items-center gap-x-6 gap-y-1">
-        <RangeSwitch ranges={HISTORY_RANGES} value={range} onChange={onRange} testId="subscriptions.history.range" />
+        {/* the switch says what it switches: the label is the name of its radio group, shown (ADR-796) */}
+        <span className="flex min-w-0 flex-wrap items-center gap-2">
+          <span className="text-sm text-gray-700" aria-hidden="true" data-testid="subscriptions.history.range.label">
+            {t('monitoring.range.label')}
+          </span>
+          <RangeSwitch ranges={HISTORY_RANGES} value={range} onChange={onRange} testId="subscriptions.history.range" />
+        </span>
         <label className="flex min-h-11 items-center gap-2 text-sm">
           <input
             type="checkbox"

@@ -120,8 +120,11 @@ test('two subscriptions log in side by side with progress, a check for humans an
   await expect(manualRow.getByTestId('subbatch.done')).toBeVisible();
   expect(await page.content()).not.toContain(PASSWORD);
   await page.getByTestId('subbatch.close').click();
-  // both are listed once on the overview, each in its category: the categories count them
+  // both are listed once on the overview – its figure counts them – and on its full list, each in its category: the
+  // categories count them
   await page.getByTestId('shell.subnav.subscriptions').click();
+  await expect(page.getByTestId('subscriptions.overview.figure.all')).toContainText('2');
+  await page.getByTestId('subscriptions.details').click();
   await expect
     .poll(async () =>
       (await page.getByTestId('subscriptions.section.total').allTextContents()).reduce(
@@ -171,8 +174,9 @@ test('one subscription with its own mailbox and a new account is written first a
   await answer(user.device, [{ body: { step: 'done', email: 'seat-3@example.com' }, final: true }], {
     request_id: started.request_id,
   });
-  // its use names an organization: it is in DFX Workspace of the overview, listed once
+  // its use names an organization: it is in DFX Workspace of the overview's full list, listed once
   await page.getByTestId('shell.subnav.subscriptions').click();
+  await page.getByTestId('subscriptions.details').click();
   await expect(page.getByTestId('subscriptions.section')).toHaveAttribute('data-category', 'workspace');
   await page.getByTestId('subscriptions.section.toggle').click();
   await expect(page.getByTestId('subscriptions.account')).toHaveCount(1);
