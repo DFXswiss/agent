@@ -87,6 +87,39 @@ def test_add_names_the_written_record_when_its_login_cannot_be_sent(
     assert list(state_of(hub).records) == [record]
 
 
+def test_add_names_the_record_whose_write_failed_after_it_may_have_taken_effect(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The record's own write: its first send takes effect, its answer is lost and every send again is refused for the
+    rate (the signed client's repeat on a reused connection). The failure names the record, and its `resume` logs it
+    in without a second record."""
+    parallel_device(tool, hub, account)
+    handle = hub.handle
+    sends: list[str] = []
+
+    def lost(method: str, target: str, headers: dict[str, str], raw: bytes) -> tuple[Any, ...]:
+        if method != "PUT" or not target.startswith("/v1/subscriptions/"):
+            return handle(method, target, headers, raw)
+        if not sends:
+            handle(method, target, headers, raw)  # only the first send is processed, its answer is lost
+        sends.append(target)
+        signed = (headers["Agent-Key"], headers["Agent-Nonce"], headers["Agent-Time"])  # the hub signs its refusal
+        return (*LIMITED[:2], signed, LIMITED[2])
+
+    with monkeypatch.context() as patched:
+        patched.setattr(hub, "handle", lost)
+        failed = tool.run("subscriptions", "add", "--name", "Sven", "--org", ORG, "--wait", "0")[1]
+    assert len(sends) > 1
+    assert (failed["error"], failed["hub_error"]) == ("hub_refused", "rate_limited")
+    [stored] = state_of(hub).records
+    assert failed["subscription_id"] == stored
+    assert failed["resume"] == f"agent-platform subscriptions login --id {stored}"
+    relay(hub).script["claude.login"] = [[(AUTHORIZE, False)]]
+    resumed = tool.run(*failed["resume"].split()[1:], "--wait", "0")[1]
+    assert resumed["subscription_id"] == stored, resumed
+    assert list(state_of(hub).records) == [stored]
+
+
 def test_add_without_a_record_of_its_own_fails_as_before(tool: Tool, hub: HubFake, account: User) -> None:
     """A login that writes no record before it is sent (the device stores it) names nothing when it cannot be sent."""
     parallel_device(tool, hub, account)

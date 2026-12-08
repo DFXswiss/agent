@@ -51,8 +51,9 @@ measure only). The token is created on the device and never printed here.
   on with it instead of adding another subscription: after the login was sent the failure names `subscription_id`,
   `request_id` and as `resume` the command that follows it (`subscriptions check --request <id>`); a failed login of a
   record that exists names `subscription_id` and `resume` `subscriptions login --id <id>`, which is also the step
-  after the record of a login side by side was written (below) but its login could not be sent. A failed login of a
-  record the device was to write left nothing behind.
+  after the record of a login side by side was written (below) but its login could not be sent, and after a failed
+  write of that record (a send may have taken effect with its answer lost; `login --id` answers `not_found` when
+  nothing was written). A failed login of a record the device was to write left nothing behind.
 - `subscriptions login --id`: the same for an existing subscription (log in again; name, note and use stay).
 - `subscriptions rename --id --name`, `note --id (--note | --clear)`, `logout --id`: the record is opened in memory,
   changed (`logout` drops the access and the refresh token, so the device renews nothing) and sealed again under
@@ -715,20 +716,22 @@ def _start(account: Account, target: Target, record_id: str, entry: dict[str, An
         body["extended"] = True
     if entry.get("vnc") is True:
         body["vnc"] = True
-    if entry["extended"]:
-        _create(account, record_id, entry)
-        if "account" in entry:
-            body["account"] = entry["account"]
-    else:
-        body.update({name: entry[name] for name in ("name", "note") if name in entry})
-    if "email" in entry:
-        body["email"] = entry["email"]
     try:
+        if entry["extended"]:
+            # a failure of this write may come after a send that took effect (its answer lost), so it is named below
+            # like a failure after it: `login --id` answers `not_found` when nothing was written
+            _create(account, record_id, entry)
+            if "account" in entry:
+                body["account"] = entry["account"]
+        else:
+            body.update({name: entry[name] for name in ("name", "note") if name in entry})
+        if "email" in entry:
+            body["email"] = entry["email"]
         return submit(account, (device, keys), "claude.login", body, slot=record_id if side else None)
     except PlatformError as error:
         if entry["extended"]:
-            # the record is written, its login is not sent: the failure names the record and the command that sends
-            # its login, so the caller goes on with it instead of adding another one
+            # the record is (or may be) written, its login is not sent: the failure names the record and the command
+            # that sends its login, so the caller goes on with it instead of adding another one
             resume = f"agent-platform subscriptions login --id {record_id}"
             error.fields.update(subscription_id=record_id, resume=resume)
         raise

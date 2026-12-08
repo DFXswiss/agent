@@ -98,7 +98,7 @@ code (`search no_device`) also gives that error's next step.
 The hub allows an agent 600 requests a minute, all commands of this computer together (a `task wait` alone reads
 about 60 a minute). The tool waits out a refusal for the rate (`429 rate_limited`, up to 30 s per request) and sends
 the request again; only after that does a command fail with `hub_error` `rate_limited`. A command that fails after it
-already did something says so (`task_id`, `subscription_id`, `request_id`, and `resume`: the command that goes on):
+already did something, or may have (a write whose answer was lost), says so (`task_id`, `subscription_id`, `request_id`, and `resume`: the command that goes on):
 go on with that, do not run the command again as it was, or you create a second task or subscription.
 
 The tool has a virtual environment of its own and only `agent-platform` is linked: the package also contains other
