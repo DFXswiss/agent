@@ -19,14 +19,12 @@ they fall back to ADR-798's windows within `LIVE_S`.
 **Routing an event** (`apply`): it ends exactly the kept answers it can change (`quota.ResponseCache.touch`) and wakes
 the waits for the checks of its commit (`Waiters`):
 
-| Event | Ends | Wakes the checks of its commit |
-|---|---|---|
-| `check_run` `created`, `rerequested`, or `completed` with a conclusion that is no success | the checks of its commit (and its pull request) | yes |
-| `check_run` otherwise (`in_progress`, `completed` with `success`, `neutral`, `skipped`) | nothing: the state of the commit's checks stays what it was | no |
-| `check_suite`, `workflow_run` (every action) | the checks of its commit (and its pull request) | yes |
-| `status` | the checks of its commit | yes |
-| `pull_request`, `pull_request_review`, `issue_comment` on a pull request | that pull request | no |
-| `push` | everything of the repository (its tip moved: every pull request's mergeability may change) | no |
+- `check_run` `created`, `rerequested`, or `completed` with a conclusion that is no success; `check_suite` and
+  `workflow_run` (every action); `status`: ends the checks of its commit (and its pull request), wakes their waits;
+- `check_run` otherwise (`in_progress`, `completed` with `success`, `neutral`, `skipped`): nothing - the state of the
+  commit's checks stays what it was;
+- `pull_request`, `pull_request_review`, `issue_comment` on a pull request: ends that pull request;
+- `push`: ends everything of the repository (its tip moved: every pull request's mergeability may change).
 
 So the one state a session reads (`merge.checks_state`: pending, failure, success) is never older than the event that
 changed it; the single runs' details may lag by up to the window. `push` and `pull_request` events also start the
@@ -181,7 +179,9 @@ async def pull(context: Any) -> int:
             if not isinstance(events, list) or not isinstance(following, int) or not isinstance(hooks, list):
                 _line(context, "pull_invalid")
                 break
-            owners = [str(item["owner"]) for item in hooks if isinstance(item, dict) and isinstance(item.get("owner"), str)]
+            owners = [
+                str(item["owner"]) for item in hooks if isinstance(item, dict) and isinstance(item.get("owner"), str)
+            ]
             settings.cache.set_live(owners, settings.wall() + LIVE_S)
             for item in events:
                 if isinstance(item, dict):

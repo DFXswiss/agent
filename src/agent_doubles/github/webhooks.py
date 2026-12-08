@@ -92,7 +92,7 @@ def check_run(repo: Repo, run: CheckRun, action: str, at: int, pulls: list[int] 
 
 
 def check_suite(
-    repo: Repo, sha: str, action: str, at: int, conclusion: str | None = None, pulls: list[int] | None = None
+    repo: Repo, sha: str, action: str, at: int, *, conclusion: str | None = None, pulls: list[int] | None = None
 ) -> dict[str, Any]:
     """`check_suite` (`completed`, `requested`, `rerequested`)."""
     return {
@@ -110,7 +110,7 @@ def check_suite(
 
 
 def workflow_run(
-    repo: Repo, sha: str, action: str, at: int, conclusion: str | None = None, pulls: list[int] | None = None
+    repo: Repo, sha: str, action: str, at: int, *, conclusion: str | None = None, pulls: list[int] | None = None
 ) -> dict[str, Any]:
     """`workflow_run` (`requested`, `in_progress`, `completed`)."""
     return {

@@ -211,8 +211,8 @@ class _Ask:
     generation: int
     scope: str | None = None
     touched: tuple[int, int] = (0, 0)
-    """What of the repository the read is (`quota.scope_of`) and its event generation at the start (ADR-798 A1): an event
-    of GitHub's webhooks in between makes the stored answer stale as a write does."""
+    """What of the repository the read is (`quota.scope_of`) and its event generation at the start (ADR-798 A1): an
+    event of GitHub's webhooks in between makes the stored answer stale as a write does."""
 
 
 @dataclass
@@ -567,6 +567,20 @@ class GitHubClient:
         kind = _STATUS_KINDS.get(status, "invalid_response")
         return GitHubError(kind, status=status, message=message)
 
+    def _fresh(
+        self, method: str, relative: str, repo: str | None, endpoint: str, cached: quota.Cached
+    ) -> GitHubResponse | None:
+        """The kept answer while it is fresh (`quota.fresh_for`, a window that grows while the webhooks of the
+        repository's owner are live, ADR-798 A1), else None - counted as a fallback read when only its window ended."""
+        live = self.cache.is_live(repo, self.wall())
+        window = quota.fresh_for(method, relative, quota.CALLER.get()[0], live=live) if self.fresh else 0.0
+        if self.cache.fresh(cached, window, self.wall()) and quota.keeps(relative, cached.raw):
+            self.meter.count(endpoint, "fresh")
+            return _from_cache(cached)
+        if live and window > 0 and self.cache.fallback(cached, window, self.wall()):
+            self.meter.fallback(endpoint)  # no event ended this answer - only its window did (the slow poll)
+        return None
+
     async def request(
         self,
         method: str,
@@ -599,14 +613,9 @@ class GitHubClient:
         if cached is not None and cached.etag is None:
             self.meter.count(endpoint, "cached")
             return _from_cache(cached)
-        live = self.cache.is_live(repo, self.wall())
-        window = quota.fresh_for(method, relative, quota.CALLER.get()[0], live=live) if self.fresh else 0.0
-        if cached is not None and self.cache.fresh(cached, window, self.wall()) and quota.keeps(relative, cached.raw):
-            self.meter.count(endpoint, "fresh")
-            return _from_cache(cached)
-        if live and cached is not None and window > 0 and self.cache.fallback(cached, window, self.wall()):
-            # ADR-798 A1: the webhooks are live and no event ended this answer - only its window did (the slow poll)
-            self.meter.fallback(endpoint)
+        kept = None if cached is None else self._fresh(method, relative, repo, endpoint, cached)
+        if kept is not None:
+            return kept
         generation, scope = self.cache.generation(repo), quota.scope_of(relative)
         touched = self.cache.touched(repo, scope)
         ask = _Ask(

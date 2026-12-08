@@ -128,7 +128,13 @@ def count(connection: Any, outcome: str, reason: str, now: datetime) -> None:
 def _item(row: Sequence[Any]) -> dict[str, Any]:
     seq, event, action, repo, head_sha, number, state, received = row
     item: dict[str, Any] = {"seq": int(seq), "event": str(event), "received_at": format_time(received)}
-    for name, value in (("action", action), ("repo", repo), ("head_sha", head_sha), ("number", number), ("state", state)):
+    for name, value in (
+        ("action", action),
+        ("repo", repo),
+        ("head_sha", head_sha),
+        ("number", number),
+        ("state", state),
+    ):
         if value is not None:
             item[name] = value
     return item

@@ -10,8 +10,8 @@
   `{context, state}` (at most `CHECKS_SHOWN` each, `truncated`) and one `state`: `failure` when a finished run or a
   status failed (a conclusion other than `success`, `neutral` or `skipped`; a status `failure` or `error`), else
   `pending` while one is not finished, else `success`, and `none` without any. With `wait_seconds` (at most 1800,
-  ADR-798 A1.5) it waits while the state is `pending` for an event of GitHub's webhooks on the commit's checks, and answers
-  once they finished (`get_checks`).
+  ADR-798 A1.5) it waits while the state is `pending` for an event of GitHub's webhooks on the commit's checks, and
+  answers once they finished (`get_checks`).
 - `github.merge` (pre-check and executor): the pull request is open, no draft and its head is `head_sha`
   (`merge_outdated` otherwise), its base branch is not protected by the workgroup (`branch_protected`), and the
   workgroup's merge criteria and separation of duties hold (`reviews.criteria`, `rights_denied` with the sentence of
@@ -206,8 +206,9 @@ async def _draining(pool: Any, now: datetime) -> bool:
 
 
 async def get_checks(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
-    """The checks of `ref` (`checks_of`); with `wait_seconds` (ADR-798 A1.5) the operation waits while they are `pending`
-    for GitHub to tell the hub of a change of the commit's checks (`events.wait`), reads them again after such an event
+    """The checks of `ref` (`checks_of`); with `wait_seconds` (ADR-798 A1.5) the operation waits while they are
+    `pending` for GitHub to tell the hub of a change of the commit's checks (`events.wait`), reads them again after such
+    an event
     or after the fallback time without one (`events.fallback_s`), and answers once they are no longer `pending`, the
     wait ran out (`wait_ended: timed_out`) or a planned restart began (`restart`; ask again) - with `waited_seconds`
     and `wait_ended` (`finished` for checks that finished). Its session learns of the answer with `operation.finished`

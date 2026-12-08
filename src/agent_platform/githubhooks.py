@@ -58,7 +58,7 @@ def _list(account: Account, args: Any, context: Context) -> dict[str, Any]:
 
 
 def _retire(account: Account, args: Any, context: Context) -> dict[str, Any]:
-    return retire(account, uuid_argument(args.id, "id"))
+    return retire(account, uuid_argument(args.id))
 
 
 def register(tree: Tree) -> None:

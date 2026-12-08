@@ -20,7 +20,7 @@
 
 CREATE TABLE hub.github_hook (
   id          uuid        PRIMARY KEY,
-  owner       text        NOT NULL CHECK (owner ~ '^[a-z0-9][a-z0-9-]{0,38}$'),
+  owner       text        NOT NULL CHECK (owner ~ '^[a-z0-9][a-z0-9-]{{0,38}}$'),
   secret      bytea       NOT NULL CHECK (octet_length(secret) = 32),
   created_at  timestamptz NOT NULL,
   created_by  uuid        NOT NULL,
@@ -33,12 +33,12 @@ CREATE TABLE hub.github_delivery (
   seq          bigint      PRIMARY KEY CHECK (seq > 0),
   delivery_id  text        NOT NULL UNIQUE CHECK (octet_length(delivery_id) BETWEEN 1 AND 64),
   hook_id      uuid        NOT NULL,
-  event        text        NOT NULL CHECK (event ~ '^[a-z_]{1,32}$'),
-  action       text        CHECK (action ~ '^[a-z_]{1,32}$'),
+  event        text        NOT NULL CHECK (event ~ '^[a-z_]{{1,32}}$'),
+  action       text        CHECK (action ~ '^[a-z_]{{1,32}}$'),
   repo         text        CHECK (octet_length(repo) BETWEEN 3 AND 140),
-  head_sha     text        CHECK (head_sha ~ '^([0-9a-f]{40}|[0-9a-f]{64})$'),
+  head_sha     text        CHECK (head_sha ~ '^([0-9a-f]{{40}}|[0-9a-f]{{64}})$'),
   number       integer     CHECK (number > 0),
-  state        text        CHECK (state ~ '^[a-z_]{1,32}$'),
+  state        text        CHECK (state ~ '^[a-z_]{{1,32}}$'),
   sent_at      timestamptz,
   received_at  timestamptz NOT NULL
 );
@@ -48,7 +48,7 @@ CREATE INDEX github_delivery_received ON hub.github_delivery (received_at);
 CREATE TABLE hub.github_delivery_count (
   day      date    NOT NULL,
   outcome  text    NOT NULL CHECK (outcome IN ('received', 'refused')),
-  reason   text    NOT NULL CHECK (reason ~ '^[a-z_]{1,32}$'),
+  reason   text    NOT NULL CHECK (reason ~ '^[a-z_]{{1,32}}$'),
   count    bigint  NOT NULL CHECK (count >= 0),
   PRIMARY KEY (day, outcome, reason)
 );

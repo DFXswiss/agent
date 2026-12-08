@@ -9,16 +9,15 @@ of each active secret; a missing, malformed or wrong header verifies against non
 (`owner/name` in lower case, GitHub's names ignore case), the head commit, the pull request number and a state - and
 the time the payload names (`sent_at`, for the lag). Everything else of the payload is dropped.
 
-| Event | Head commit | Number | State | Time |
-|---|---|---|---|---|
-| `check_run` | `check_run.head_sha` | first of `check_run.pull_requests` | `conclusion`, else `status` | `completed_at`, else `started_at` |
-| `check_suite` | `check_suite.head_sha` | first of `check_suite.pull_requests` | `conclusion`, else `status` | `updated_at` |
-| `workflow_run` | `workflow_run.head_sha` | first of `workflow_run.pull_requests` | `conclusion`, else `status` | `updated_at` |
-| `status` | `sha` | - | `state` | `updated_at` |
-| `pull_request`, `pull_request_review` | `pull_request.head.sha` | `pull_request.number` | `pull_request.state` | `pull_request.updated_at` |
-| `issue_comment` | - | `issue.number` of a pull request's issue | - | `comment.updated_at` |
-| `push` | `after` (none for a deleted branch) | - | - | `head_commit.timestamp` |
-| `ping` | - | - | - | - |
+- `check_run`, `check_suite`, `workflow_run` (the item `<event>`): head commit `<event>.head_sha`, number the first of
+  `<event>.pull_requests`, state its `conclusion`, else its `status`; time `completed_at`, else `started_at` of a check
+  run, `updated_at` of the others.
+- `status`: head commit `sha`, state `state`, time `updated_at`.
+- `pull_request`, `pull_request_review`: head commit `pull_request.head.sha`, number `pull_request.number`, state
+  `pull_request.state`, time `pull_request.updated_at`.
+- `issue_comment`: number `issue.number` of a pull request's issue, time `comment.updated_at`.
+- `push`: head commit `after` (none for a deleted branch), time `head_commit.timestamp`.
+- `ping`: nothing.
 
 **Owner** (`owner_of`): the GitHub owner the delivery speaks for - `repository.owner.login`, else `organization.login`
 (an organization hook's `ping`), else `sender.login` - in lower case. A hook accepts only deliveries of its own owner
@@ -30,7 +29,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -162,34 +161,51 @@ def _run(event: str, payload: Mapping[str, Any], time_keys: tuple[str, ...]) -> 
     )
 
 
+def _status(event: str, payload: Mapping[str, Any]) -> Delivery:
+    sha, state, sent = _sha(payload.get("sha")), _word(payload.get("state")), _time(payload.get("updated_at"))
+    return Delivery(event, None, repo_of(payload), sha, None, state, sent)
+
+
+def _pull(event: str, payload: Mapping[str, Any]) -> Delivery:
+    pull = _obj(payload.get("pull_request"))
+    return Delivery(
+        event,
+        _word(payload.get("action")),
+        repo_of(payload),
+        _sha(_obj(pull.get("head")).get("sha")),
+        _number(pull.get("number")),
+        _word(pull.get("state")),
+        _time(pull.get("updated_at")),
+    )
+
+
+def _comment(event: str, payload: Mapping[str, Any]) -> Delivery:
+    issue = _obj(payload.get("issue"))
+    number = _number(issue.get("number")) if issue.get("pull_request") is not None else None
+    sent = _time(_obj(payload.get("comment")).get("updated_at"))
+    return Delivery(event, _word(payload.get("action")), repo_of(payload), None, number, None, sent)
+
+
+def _push(event: str, payload: Mapping[str, Any]) -> Delivery:
+    sent = _time(_obj(payload.get("head_commit")).get("timestamp"))
+    return Delivery(event, None, repo_of(payload), _sha(payload.get("after")), None, None, sent)
+
+
+_EXTRACT: dict[str, Callable[[str, Mapping[str, Any]], Delivery]] = {
+    "check_run": lambda event, payload: _run(event, payload, ("completed_at", "started_at")),
+    "check_suite": lambda event, payload: _run(event, payload, ("updated_at",)),
+    "workflow_run": lambda event, payload: _run(event, payload, ("updated_at",)),
+    "status": _status,
+    "pull_request": _pull,
+    "pull_request_review": _pull,
+    "issue_comment": _comment,
+    "push": _push,
+}
+
+
 def extract(event: str, payload: Mapping[str, Any]) -> Delivery:
-    """The routed fields of a delivery of `event` (module docstring); an event outside `EVENTS` keeps only its name."""
-    action, repo = _word(payload.get("action")), repo_of(payload)
-    if event == "check_run":
-        return _run(event, payload, ("completed_at", "started_at"))
-    if event in ("check_suite", "workflow_run"):
-        return _run(event, payload, ("updated_at",))
-    if event == "status":
-        return Delivery(
-            event, None, repo, _sha(payload.get("sha")), None, _word(payload.get("state")), _time(payload.get("updated_at"))
-        )
-    if event in ("pull_request", "pull_request_review"):
-        pull = _obj(payload.get("pull_request"))
-        return Delivery(
-            event,
-            action,
-            repo,
-            _sha(_obj(pull.get("head")).get("sha")),
-            _number(pull.get("number")),
-            _word(pull.get("state")),
-            _time(pull.get("updated_at")),
-        )
-    if event == "issue_comment":
-        issue = _obj(payload.get("issue"))
-        number = _number(issue.get("number")) if issue.get("pull_request") is not None else None
-        return Delivery(event, action, repo, None, number, None, _time(_obj(payload.get("comment")).get("updated_at")))
-    if event == "push":
-        return Delivery(
-            event, None, repo, _sha(payload.get("after")), None, None, _time(_obj(payload.get("head_commit")).get("timestamp"))
-        )
-    return Delivery(event if _WORD_RE.fullmatch(event) else "other", action, repo)
+    """The routed fields of a delivery of `event` (module docstring); any other event keeps its name and action."""
+    found = _EXTRACT.get(event)
+    if found is not None:
+        return found(event, payload)
+    return Delivery(event if _WORD_RE.fullmatch(event) else "other", _word(payload.get("action")), repo_of(payload))

@@ -97,7 +97,7 @@ async def _in_transaction[T](context: HubContext, work: Callable[[Any], T]) -> T
 
 
 async def _refuse(context: HubContext, reason: str) -> HubError:
-    """Count the refusal in a transaction of its own (the error rolls nothing back that it needs) and build its error."""
+    """Count the refusal in a transaction of its own (the error rolls back nothing it needs); its error."""
     now = context.clock()
     await _in_transaction(context, lambda c: store.count(c, "refused", reason, now))
     code, status = REFUSALS[reason]
@@ -157,9 +157,7 @@ async def post_delivery(request: Request, context: Context) -> dict[str, Any]:
     return {"status": "stored", "seq": seq}
 
 
-@router.get(
-    "/v1/device/github-events", auth="device", right="device", read_resource="device.github_events"
-)
+@router.get("/v1/device/github-events", auth="device", right="device", read_resource="device.github_events")
 async def get_events(
     context: Context,
     principal: ActiveDevice,

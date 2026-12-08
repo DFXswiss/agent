@@ -87,8 +87,10 @@ def test_a_signed_delivery_is_stored_once_and_hints_the_platform_devices(
     operator = admin(watch)
     hook = create(operator)
     assert hook["owner"] == "dfx-org"
-    assert hook["url"].endswith(PATH) and hook["content_type"] == "application/json"
-    assert set(hook["events"]) == deliveries.EVENTS - {"ping"} and hook["rotated"] == []
+    assert hook["url"].endswith(PATH)
+    assert hook["content_type"] == "application/json"
+    assert set(hook["events"]) == deliveries.EVENTS - {"ping"}
+    assert hook["rotated"] == []
     assert audit_rows(watch.desk, "github_hook.create") == [
         ("user", UUID(operator.id), hook["id"], {"owner": "dfx-org", "rotated": 0})
     ]
@@ -105,7 +107,8 @@ def test_a_signed_delivery_is_stored_once_and_hints_the_platform_devices(
     published.clear()
     replay = send(watch, delivery, checked=False)
     assert (replay.status_code, replay.json()["error"]) == (409, "id_conflict")
-    assert len(stored(watch)) == 1 and hints(published) == []
+    assert len(stored(watch)) == 1
+    assert hints(published) == []
     assert counts(watch) == {("received", "check_run"): 1, ("refused", "replay"): 1}
 
 
@@ -127,7 +130,8 @@ def test_a_delivery_that_does_not_verify_is_refused_and_counted(
     delivery = gh.deliver("push", gh.push(repo(), "refs/heads/main", "0" * 40, SHA, 1000), secret_of(hook))
     answer = send(watch, delivery, checked=False, **change)
     assert (answer.status_code, answer.json()["error"]) == (status, code)
-    assert stored(watch) == [] and counts(watch) == {("refused", reason): 1}
+    assert stored(watch) == []
+    assert counts(watch) == {("refused", reason): 1}
 
 
 def test_a_missing_header_or_an_unknown_secret_is_refused(watch: Watch) -> None:
@@ -170,7 +174,8 @@ def test_a_hook_speaks_only_for_its_own_owner(watch: Watch) -> None:
     foreign = gh.deliver("push", gh.push(repo("someone-else"), "refs/heads/main", "0" * 40, SHA, 1000), secret_of(hook))
     answer = send(watch, foreign, checked=False)
     assert (answer.status_code, answer.json()["error"]) == (403, "forbidden")
-    assert stored(watch) == [] and counts(watch) == {("refused", "owner"): 1}
+    assert stored(watch) == []
+    assert counts(watch) == {("refused", "owner"): 1}
 
 
 def test_ping_and_events_outside_the_subscription(watch: Watch) -> None:
@@ -187,12 +192,20 @@ def test_every_event_keeps_only_its_routed_fields(watch: Watch) -> None:
     secret, found = secret_of(hook), repo()
     pull = found.pulls[12]
     payloads = [
-        ("check_suite", gh.check_suite(found, SHA, "completed", 1000, "success", [12])),
-        ("workflow_run", gh.workflow_run(found, SHA, "requested", 1000, None, [12])),
+        ("check_suite", gh.check_suite(found, SHA, "completed", 1000, conclusion="success", pulls=[12])),
+        ("workflow_run", gh.workflow_run(found, SHA, "requested", 1000, pulls=[12])),
         ("status", gh.status(found, CommitStatus(5, SHA, "ci", "pending"), 1000)),
         ("pull_request", gh.pull_request(found, pull, "synchronize", 1000)),
         ("pull_request_review", {**gh.pull_request(found, pull, "submitted", 1000), "review": {"state": "approved"}}),
-        ("issue_comment", {"action": "created", "issue": {"number": 12, "pull_request": {}}, "comment": {"updated_at": "2026-01-01T00:00:00Z"}, **gh.repository(found)}),
+        (
+            "issue_comment",
+            {
+                "action": "created",
+                "issue": {"number": 12, "pull_request": {}},
+                "comment": {"updated_at": "2026-01-01T00:00:00Z"},
+                **gh.repository(found),
+            },
+        ),
         ("issue_comment", {"action": "created", "issue": {"number": 3}, **gh.repository(found)}),
         ("push", gh.push(found, "refs/heads/gone", SHA, "0" * 40, 1000)),
     ]
@@ -212,7 +225,9 @@ def test_every_event_keeps_only_its_routed_fields(watch: Watch) -> None:
 
 def test_only_platform_devices_read_the_feed(watch: Watch) -> None:
     hook = create(admin(watch))
-    platform, org_device = watch.world.device("platform"), watch.world.device("org")
+    platform, org_device = watch.world.device("platform"), watch.own
+    # the scene's org device as its organization's own device (it is a member of `mine`)
+    watch.desk.execute("UPDATE hub.device SET owner_org = %s WHERE id = %s", watch.mine.id, org_device.id)
     reader = watch.fleet.client(platform)
     start = reader.get("/v1/device/github-events")
     assert start.status_code == 200, start.text
@@ -220,14 +235,26 @@ def test_only_platform_devices_read_the_feed(watch: Watch) -> None:
     secret = secret_of(hook)
     for n in range(3):
         sha = f"{n + 1:x}" * 40
-        assert send(watch, gh.deliver("status", gh.status(repo(), CommitStatus(n, sha, "ci", "success"), 1000), secret)).status_code == 200
+        assert (
+            send(
+                watch, gh.deliver("status", gh.status(repo(), CommitStatus(n, sha, "ci", "success"), 1000), secret)
+            ).status_code
+            == 200
+        )
     answer = reader.get("/v1/device/github-events", params={"after": "0"}).json()
-    assert [item["seq"] for item in answer["events"]] == [1, 2, 3] and answer["next"] == 3 and answer["more"] is False
+    assert [item["seq"] for item in answer["events"]] == [1, 2, 3]
+    assert answer["next"] == 3
+    assert answer["more"] is False
     assert answer["events"][0] == {
-        "seq": 1, "event": "status", "repo": "dfx-org/agent", "head_sha": "1" * 40, "state": "success",
+        "seq": 1,
+        "event": "status",
+        "repo": "dfx-org/agent",
+        "head_sha": "1" * 40,
+        "state": "success",
         "received_at": answer["events"][0]["received_at"],
     }
-    assert answer["hooks"][0]["owner"] == "dfx-org" and "last_delivery_at" in answer["hooks"][0]
+    assert answer["hooks"][0]["owner"] == "dfx-org"
+    assert "last_delivery_at" in answer["hooks"][0]
     assert reader.get("/v1/device/github-events", params={"after": "3"}).json()["events"] == []
     with watch.hub.pool.connection() as connection:
         page = store.feed(connection, 0, watch.now(), limit=2)
@@ -245,25 +272,37 @@ def test_operators_rotate_list_and_retire_hooks(watch: Watch) -> None:
         assert (refused.status_code, refused.json()["error"]) == (403, "forbidden")
     first = create(operator)
     second = create(operator)
-    assert second["rotated"] == [first["id"]] and second["secret"] != first["secret"]
+    assert second["rotated"] == [first["id"]]
+    assert second["secret"] != first["secret"]
     # the old secret stays valid for a day, so GitHub can be switched without a gap
     old = gh.deliver("ping", gh.ping("dfx-org", 70), secret_of(first))
     assert send(watch, old).status_code == 200
     watch.hub.clock.advance(store.ROTATE_GRACE_S + 1)
+    operator = admin(watch)  # the first operator's browser session ended with the day
     again = gh.deliver("ping", gh.ping("dfx-org", 70), secret_of(first))
     assert send(watch, again, checked=False).status_code == 401
     listed = admin(watch, "inviter").browser.get("/v1/platform/github-hooks")
     assert listed.status_code == 200, listed.text
     hooks = {item["id"]: item for item in listed.json()["hooks"]}
-    assert hooks[first["id"]]["active"] is False and hooks[first["id"]]["deliveries"] == 1
-    assert hooks[second["id"]]["active"] is True and "secret" not in json.dumps(listed.json())
+    assert hooks[first["id"]]["active"] is False
+    assert hooks[first["id"]]["deliveries"] == 1
+    assert hooks[second["id"]]["active"] is True
+    assert "secret" not in json.dumps(listed.json())
     assert watch.world.user().browser.get("/v1/platform/github-hooks").status_code == 403
     retired = operator.browser.post(f"/v1/platform/github-hooks/{second['id']}/retire", json={})
     assert retired.json() == {"id": second["id"], "retired": True}
     assert operator.browser.post(f"/v1/platform/github-hooks/{second['id']}/retire", json={}).status_code == 404
-    assert operator.browser.post("/v1/platform/github-hooks/nope/retire", json={}, extensions=NO_CONTRACT).status_code == 404
-    assert admin(watch, "inviter").browser.post(f"/v1/platform/github-hooks/{first['id']}/retire", json={}).status_code == 403
-    assert audit_rows(watch.desk, "github_hook.retire") == [("user", UUID(operator.id), second["id"], {"owner": "dfx-org"})]
+    assert (
+        operator.browser.post("/v1/platform/github-hooks/nope/retire", json={}, extensions=NO_CONTRACT).status_code
+        == 404
+    )
+    assert (
+        admin(watch, "inviter").browser.post(f"/v1/platform/github-hooks/{first['id']}/retire", json={}).status_code
+        == 403
+    )
+    assert audit_rows(watch.desk, "github_hook.retire") == [
+        ("user", UUID(operator.id), second["id"], {"owner": "dfx-org"})
+    ]
     assert send(watch, gh.deliver("ping", gh.ping("dfx-org", 70), secret_of(second)), checked=False).status_code == 401
     # the rows stay (E-66)
     assert len(watch.desk.rows("SELECT id FROM hub.github_hook")) == 2
@@ -281,25 +320,60 @@ def test_the_textfile_shows_deliveries_refusals_and_lag(watch: Watch) -> None:
     hook = create(admin(watch))
     sent_at = int((watch.now() - timedelta(seconds=4)).timestamp())
     run = CheckRun(1, "test", SHA, "completed", "success")
-    assert send(watch, gh.deliver("check_run", gh.check_run(repo(), run, "completed", sent_at), secret_of(hook))).status_code == 200
-    assert send(watch, gh.deliver("push", gh.push(repo(), "refs/heads/main", SHA, OTHER_SHA, sent_at), b"\x03" * 32), checked=False).status_code == 401
+    assert (
+        send(
+            watch, gh.deliver("check_run", gh.check_run(repo(), run, "completed", sent_at), secret_of(hook))
+        ).status_code
+        == 200
+    )
+    assert (
+        send(
+            watch,
+            gh.deliver("push", gh.push(repo(), "refs/heads/main", SHA, OTHER_SHA, sent_at), b"\x03" * 32),
+            checked=False,
+        ).status_code
+        == 401
+    )
     with watch.hub.pool.connection() as connection:
         found = store.measure(connection, watch.now())
-    assert found.received == (("check_run", 1),) and found.refused == (("signature", 1),)
+    assert found.received == (("check_run", 1),)
+    assert found.refused == (("signature", 1),)
     assert (found.lag_count, round(found.lag_max), round(found.lag_sum)) == (1, 4, 4)
     text = textfile.render(Sizes(1, ()), 1, 0.0, found)
     assert 'agent_hub_github_deliveries_total{event="check_run"} 1' in text
     assert 'agent_hub_github_deliveries_refused_total{reason="signature"} 1' in text
-    assert "agent_hub_github_delivery_lag_seconds_max 4.0" in text
+    assert f"agent_hub_github_delivery_lag_seconds_max {round(found.lag_max, 3)}" in text
     assert "agent_hub_github_delivery" not in textfile.render(Sizes(1, ()), 1, 0.0)
 
 
 def test_webhooks_have_a_rate_class_of_their_own() -> None:
-    spec = make_spec("POST", PATH, auth="anon", right="anon", read_resource=None, max_body=10, streaming=False, anon_limit="webhook")
-    assert spec.anon_limit == "webhook" and WEBHOOK_PER_MINUTE >= 3000
-    for auth, limit in (("browser", "webhook"), ("anon", "other")):
-        with pytest.raises(ValueError, match="anon_limit"):
-            make_spec("POST", PATH, auth=auth, right="anon", read_resource=None, max_body=10, streaming=False, anon_limit=limit)  # type: ignore[arg-type]
+    spec = make_spec(
+        "POST", PATH, auth="anon", right="anon", read_resource=None, max_body=10, streaming=False, anon_limit="webhook"
+    )
+    assert spec.anon_limit == "webhook"
+    assert WEBHOOK_PER_MINUTE >= 3000
+    with pytest.raises(ValueError, match="anon_limit"):
+        make_spec(
+            "POST",
+            PATH,
+            auth="browser",
+            right="anon",
+            read_resource=None,
+            max_body=10,
+            streaming=False,
+            anon_limit="webhook",
+        )
+    with pytest.raises(ValueError, match="anon_limit"):
+        make_spec(
+            "POST",
+            PATH,
+            auth="anon",
+            right="anon",
+            read_resource=None,
+            max_body=10,
+            streaming=False,
+            anon_limit="other",
+        )
 
 
 def test_signatures_compare_every_secret() -> None:
@@ -316,8 +390,16 @@ def test_extraction_drops_what_does_not_fit() -> None:
     assert deliveries.repo_of({"repository": {"full_name": "no slash"}}) is None
     weird = deliveries.extract(
         "check_run",
-        {"check_run": {"head_sha": "XYZ", "conclusion": "Bad Word", "status": 5, "pull_requests": [{"number": True}],
-                       "started_at": "not a time", "completed_at": "2026-01-01T00:00:00"}},
+        {
+            "check_run": {
+                "head_sha": "XYZ",
+                "conclusion": "Bad Word",
+                "status": 5,
+                "pull_requests": [{"number": True}],
+                "started_at": "not a time",
+                "completed_at": "2026-01-01T00:00:00",
+            }
+        },
     )
     assert weird == deliveries.Delivery("check_run")
     assert deliveries.extract("Not-An-Event", {}) == deliveries.Delivery("other")

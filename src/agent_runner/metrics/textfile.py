@@ -76,8 +76,9 @@ GitHub's quota (HOT-52, `github.quota`, once the daemon made a GitHub request):
 `cached`, and since ADR-798 `fresh` and `coalesced`),
 `agent_runner_github_session_requests_total{session}` (counted requests) and, per `account` (`account:<GitHub account
 ID>`) and `resource` (`core`, `graphql`, ...), `agent_runner_github_rate_limit`, `agent_runner_github_rate_remaining`
-and `agent_runner_github_rate_reset_timestamp_seconds`; since ADR-798 A1 `agent_runner_github_fallback_reads_total{endpoint}`
-(reads that asked again only because a fresh window ran out while the webhooks were live: the slow fallback poll) and
+and `agent_runner_github_rate_reset_timestamp_seconds`; since ADR-798 A1
+`agent_runner_github_fallback_reads_total{endpoint}` (reads that asked again only because a fresh window ran out
+while the webhooks were live: the slow fallback poll) and
 `agent_runner_github_webhook_total{what}` (`events` applied from the hub's feed, `woken_event` and `woken_poll`: waits
 for checks that read again after an event or after their fallback time).
 """
