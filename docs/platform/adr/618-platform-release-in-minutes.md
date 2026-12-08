@@ -167,5 +167,6 @@ differs.
   (`workvm install`, Claude Code on the host) run in the release as well. The release command's access (an SSH key
   and `sudo` without a password for an administrator) is part of installing a device (runner-installation.md §3); an
   installed device is then one line in the device list of the operator's release command. That access, the key and
-  the release settings on the operator's workstation remain an open deviation from E-50 (KONZEPT, Offene
-  Abweichungen), closed by the signed pull deployment of D-1 (c): the device fetches its release itself.
+  the release settings on the operator's workstation remain an open deviation from E-50
+  ([KONZEPT, Offene Abweichungen](../KONZEPT.md#d-offen)), closed by the signed pull deployment of D-1 (c): the device
+  fetches its release itself.

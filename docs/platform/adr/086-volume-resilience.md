@@ -87,7 +87,12 @@ Status: Accepted (2026-11-24, after an independent design review; findings and t
   `truncated`.
 - Lists that carry key material (`/v1/wraps`, catch-up, device wraps) and the membership in `GET /v1/orgs/{org}`
   stay complete by design: a cut would lose keys or members; they grow with workgroups × key epochs and members,
-  each an administrative action. A hub test lists every `GET` route with its bound (paged, capped or bounded by
+  each an administrative action. So does `shared` of `GET /v1/me/subscriptions` (amended by
+  [ADR-788](788-one-rule-for-the-subscription-list-and-placement.md) §2 l, 2026-12-08: no longer at most 100 with
+  `shared_truncated`): a session may be placed on every subscription it lists, and what may be used must be shown; it
+  grows only with the releases of the members, each an explicit act of its owner, and the page windows it (§1); no
+  count bounds it - its contract's 5000 is the most one answer holds within the 8 MiB the signed clients accept, and
+  the hub logs a caller above it instead of cutting. A hub test lists every `GET` route with its bound (paged, capped or bounded by
   structure, with the reason); a new `GET` route without an entry fails the suite.
 - Writes: the per-event bounds stay (ciphertext ≤ 256 KiB, terminal ≤ 64 KiB, 100 events and 4 MiB per request).
   **The hub never refuses or drops session events by count**: a refusal would make the runner retry forever or lose

@@ -607,6 +607,22 @@ def alongside_returning_builder() -> LogBuilder:
 ALONGSIDE_RETURNING_COUNT = 17
 
 
+def alongside_rejoining_builder() -> LogBuilder:
+    """The alongside log up to bob's join through `bot2` (`alongside_builder`, ADR-432), then bob adds `bot4` next to
+    it, is removed with both and rejoins through `bot4`; bob adds `bot2` back below it. Both agents were added
+    `alongside` and keep that mark when they come back, so neither supersedes the other."""
+    log = LogBuilder(ORG, alongside_builder().entries[:3])
+    log.agent_add("bob", "bot4", "bob", 2, alongside=True)  # 3 (bot2 stays)
+    log.add("remove", "alice", subject=pid("bob"))  # 4 (bot2 and bot4 are removed with bob)
+    log.invite_user("alice", "bob-again")  # 5
+    log.accept("bob", code_label="bob-again", agent=agent_member("bot4", "bob", 2, alongside=True))  # 6
+    log.agent_add("bob", "bot2", "bob", 1, alongside=True)  # 7 (below bot4, added by its user)
+    return log
+
+
+ALONGSIDE_REJOINING_COUNT = 8
+
+
 def other_org_builder() -> LogBuilder:
     """A second org of alice in which she adds `bot6` (generation 2): it supersedes `bot` in every log."""
     log = LogBuilder(ORG_B)
@@ -1334,6 +1350,7 @@ def build_log() -> Json:
     ctx.logs["alongside"] = alongside.entries
     ctx.logs["alongside_other"] = alongside_other.entries
     ctx.logs["alongside_returning"] = alongside_returning_builder().entries
+    ctx.logs["alongside_rejoining"] = alongside_rejoining_builder().entries
     alongside_valid, alongside_invalid = _alongside_log_part(ctx, alongside, alongside_other)
     invalid += alongside_invalid
     return {
@@ -1355,6 +1372,7 @@ def build_log() -> Json:
             "alongside": alongside.entries,
             "alongside_other": alongside_other.entries,
             "alongside_returning": ctx.logs["alongside_returning"],
+            "alongside_rejoining": ctx.logs["alongside_rejoining"],
         },
         "excluded": [
             {"platform": _platform_ref(), "log": _ref("main", 27), "excluded": []},
@@ -1499,6 +1517,8 @@ def _alongside_log_part(ctx: Context, alongside: LogBuilder, other: LogBuilder) 
     both = [verified.state, verified_other.state]
     returning = verify.verify_log(ctx.logs["alongside_returning"], sig_pk("alice"))
     assert pid("bot2") in wraps.revoked_agents([returning.state])  # superseded by bot5, also after its return
+    rejoining = verify.verify_log(ctx.logs["alongside_rejoining"], sig_pk("alice"))
+    assert not wraps.revoked_agents([rejoining.state])  # both agents of bob came back `alongside`: none superseded
     section = {
         "log": _ref("alongside", ALONGSIDE_COUNT),
         "heads": [{"seq": s.seq, "hash": s.head} for s in verified.states],
@@ -1515,6 +1535,12 @@ def _alongside_log_part(ctx: Context, alongside: LogBuilder, other: LogBuilder) 
             "log": _ref("alongside_returning", ALONGSIDE_RETURNING_COUNT),
             "heads": [{"seq": s.seq, "hash": s.head} for s in returning.states],
             "revoked_agents": sorted(wraps.revoked_agents([returning.state])),
+        },
+        # agents added `alongside` that come back `alongside` with their user keep that mark: none supersedes another
+        "rejoining": {
+            "log": _ref("alongside_rejoining", ALONGSIDE_REJOINING_COUNT),
+            "heads": [{"seq": s.seq, "hash": s.head} for s in rejoining.states],
+            "revoked_agents": sorted(wraps.revoked_agents([rejoining.state])),
         },
     }
     return section, invalid
