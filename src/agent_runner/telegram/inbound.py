@@ -3,8 +3,10 @@
 `classify(update, bot)` - only a `message` with a `text` from a person (`from` present, `from.is_bot` false) in a
 private chat (`chat.type == "private"`) whose `from.id` is a linked account of the owner's record and whose chat is that
 account's chat is a prompt. A `/start` of a private chat from a person is the link (`telegram.linking`) - also from an
-account that is not linked yet. An authorized private message of another kind (voice, audio, photo, document, sticker,
-video, an `edited_message`, any message without text) gets the fixed text-only answer. Everything else - another
+account that is not linked yet; a `/start@<name>` only when `<name>` is the bot's username of the record
+(`linking.start_argument`), otherwise it is text like any other. An authorized private message of another kind
+(voice, audio, photo, document, sticker, video, an `edited_message`, any message without text) gets the fixed
+text-only answer. Everything else - another
 person, a group or supergroup, a `channel_post`, a bot, no `from`, any other update kind - gets no answer and is counted
 `refused`.
 
@@ -95,11 +97,6 @@ def _id(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
-def _is_start(text: str) -> bool:
-    first = text.split(maxsplit=1)[0] if text.strip() else ""
-    return first == "/start" or first.startswith("/start@")
-
-
 def _message(update: Mapping[str, Any]) -> tuple[Mapping[str, Any], object] | None:
     """The update's message and its text; an `edited_message` never carries a prompt (no text), another kind is None."""
     message, edited = update.get("message"), update.get("edited_message")
@@ -133,7 +130,7 @@ def classify(update: Mapping[str, Any], bot: Bot) -> Verdict:
     if ids is None:
         return Verdict(REFUSE)
     user_id, chat_id = ids
-    if isinstance(text, str) and _is_start(text):
+    if isinstance(text, str) and linking.start_argument(text, bot.username) is not None:
         return Verdict(START, user_id, chat_id, text)
     account = bot.account(user_id)
     if account is None or account.chat_id != chat_id:
@@ -199,7 +196,9 @@ def _event_id(answer: object) -> str | None:
 async def _start(item: _Item, bot: Bot) -> str:
     """A `/start` (`telegram.linking.on_start`): `LINKED` when it linked an account, else `SETTLED`."""
     context, owner, verdict = item.context, item.owner, item.verdict
-    outcome = await linking.on_start(context, owner, verdict.text, verdict.user_id, verdict.chat_id)
+    outcome = await linking.on_start(
+        context, owner, verdict.text, verdict.user_id, verdict.chat_id, username=bot.username
+    )
     if outcome == linking.LINKED:
         await _mark(context, owner, item.update_id, store.ANSWERED)
         async with session(context.pool) as conn:

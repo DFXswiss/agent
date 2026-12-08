@@ -49,6 +49,8 @@ def test_the_metadata_of_a_body() -> None:
     assert found.account(USER) == bot.Account(USER, CHAT, LINKED_AT)
     assert found.account(CHAT + 1) is None
     assert TOKEN not in repr(found)
+    assert bot.username_of(bot_body()) == "fake_test_bot"
+    assert bot.username_of({**bot_body(), "bot_username": None}) is None
 
 
 def test_the_record_for_one_block(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -57,7 +59,7 @@ def test_the_record_for_one_block(store_dsn: str, monkeypatch: pytest.MonkeyPatc
         await rig.record(version=3)
         assert await bot.version(rig.context, ALICE) == 3
         async with bot.opened(rig.context, ALICE) as (found, client):
-            assert (found.version, found.bot_id) == (3, BOT_ID)
+            assert (found.version, found.bot_id, found.username) == (3, BOT_ID, "fake_test_bot")
             assert client.bot_id == BOT_ID
             assert TOKEN not in repr(client)
         with pytest.raises(RuntimeError):  # closed after the block: the token is gone

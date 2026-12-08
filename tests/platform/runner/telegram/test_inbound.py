@@ -341,10 +341,20 @@ def test_an_answer_without_an_event_id_is_accepted_without_one() -> None:
 
 
 def test_classify_reads_only_the_documented_fields() -> None:
-    linked = Bot(version=1, bot_id=1, accounts=(Account(USER, CHAT, "2026-11-21T12:00:00.000Z"),))
+    accounts = (Account(USER, CHAT, "2026-11-21T12:00:00.000Z"),)
+    linked = Bot(version=1, bot_id=1, accounts=accounts, username="fake_test_bot")
     assert inbound.classify({"update_id": 1}, linked).action == inbound.REFUSE
     assert inbound.classify(message(1, "/start"), linked).action == inbound.START
     assert inbound.classify(message(1, "/start@fake_test_bot ABCD2345"), linked).action == inbound.START
+    assert inbound.classify(message(1, "/start@FAKE_Test_Bot ABCD2345"), linked).action == inbound.START
+    # addressed to another bot, or to any bot while the record names no username: text like any other
+    assert inbound.classify(message(1, "/start@other_test_bot ABCD2345"), linked).action == inbound.PROMPT
+    nameless = Bot(version=1, bot_id=1, accounts=accounts)
+    assert inbound.classify(message(1, "/start@fake_test_bot ABCD2345"), nameless).action == inbound.PROMPT
+    assert inbound.classify(message(1, "/start ABCD2345"), nameless).action == inbound.START
+    stranger = message(1, "/start@other_test_bot ABCD2345", user=9999, chat=9999)
+    assert inbound.classify(stranger, linked).action == inbound.REFUSE
+    assert inbound.classify(message(1, "   "), linked).action == inbound.TEXT_ONLY
     assert inbound.classify(message(1, "/started"), linked).action == inbound.PROMPT
     assert inbound.classify(message(1, "/start", kind="edited_message"), linked).action == inbound.TEXT_ONLY
     assert inbound.classify(message(1, "x", extra={"chat": "private"}), linked).action == inbound.REFUSE

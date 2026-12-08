@@ -1,7 +1,7 @@
 """The owner's `telegram_bot` record for one use (`contracts/credentials/telegram_bot.json`) and the Telegram client
 of its token.
 
-`opened(context, owner)` yields the record's metadata (`Bot`: version, `bot_id`, linked accounts) and a client
+`opened(context, owner)` yields the record's metadata (`Bot`: version, `bot_id`, linked accounts, username) and a client
 (`telegram.client`, I10) for the duration of one block: the body exists only inside `credentials.cache.opened` and is
 cleared after it; the token goes into the client and nowhere else - never into a row, a log line, an exception or the
 status. A record whose body does not have the form of the contract is `CredentialUnavailable("invalid")`, as a record
@@ -48,6 +48,8 @@ class Bot:
     version: int
     bot_id: int
     accounts: tuple[Account, ...]
+    username: str | None = None
+    """The record's `bot_username` (None: the record names none); a `/start@<username>` is addressed to this bot."""
 
     def account(self, user_id: object) -> Account | None:
         return next((found for found in self.accounts if found.user_id == user_id), None)
@@ -84,6 +86,12 @@ def checked(body: Mapping[str, Any]) -> tuple[str, int, tuple[Account, ...]]:
     return str(token), cast(int, bot_id), accounts_of(body)
 
 
+def username_of(body: Mapping[str, Any]) -> str | None:
+    """The body's `bot_username`, None when it names none."""
+    found = body.get("bot_username")
+    return found if isinstance(found, str) else None
+
+
 def make_client(token: str) -> telegram_client.TelegramClient:
     return telegram_client.TelegramClient(token, telegram_client.TelegramOptions(transport=TRANSPORT))
 
@@ -104,6 +112,6 @@ async def opened(context: Any, owner: str) -> AsyncIterator[tuple[Bot, telegram_
         client = make_client(token)
         del token
         try:
-            yield Bot(version=current or 0, bot_id=bot_id, accounts=accounts), client
+            yield Bot(version=current or 0, bot_id=bot_id, accounts=accounts, username=username_of(body)), client
         finally:
             await client.aclose()

@@ -152,6 +152,50 @@ def test_wrong_codes_bar_their_sender_and_never_end_the_request(
     run(store_dsn, monkeypatch, body)
 
 
+def test_a_start_addressed_to_another_bot_is_no_link_attempt(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`/start@<name>` is a link attempt only when `<name>` is the bot's username of the record (without case): one
+    addressed to another bot is never compared, never a miss and gets no answer."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        guest(rig, monkeypatch)
+        request_id = await open_link(rig)
+        others = [f"/start@other_test_bot {CODE}", "/start@other_test_bot WRONG234", "/start@ WRONG234"]
+        rig.bot.updates = [message(n, text, user=STRANGER, chat=STRANGER) for n, text in enumerate(others * 2, start=1)]
+        rig.bot.updates += [message(7, f"/start@FAKE_test_BOT  {CODE}", user=STRANGER, chat=STRANGER)]
+        assert await poll(rig) == 0.0
+        assert rig.hub.bodies(request_id) == [{"step": "done"}]
+        assert [a["user_id"] for a in accounts(rig)] == [USER, STRANGER]
+        found = await states(rig)
+        assert {found[n] for n in range(1, 7)} == {store.REFUSED}
+        assert found[7] == store.ANSWERED
+        assert rig.bot.sent == [(STRANGER, texts.NOTICE)]  # nothing answered the commands of the other bot
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_the_start_command_of_this_bot() -> None:
+    assert linking.start_argument("/start", None) == ""
+    assert linking.start_argument("  /start   ABCD-2345 \n", None) == "ABCD-2345"
+    assert linking.start_argument("/start@fake_test_bot ABCD2345", "Fake_Test_Bot") == "ABCD2345"
+    assert linking.start_argument("/start@fake_test_bot ABCD2345", "other_test_bot") is None
+    assert linking.start_argument("/start@fake_test_bot ABCD2345", None) is None
+    assert linking.start_argument("/started", None) is None
+    assert linking.start_argument("", None) is None
+
+
+def test_on_start_ignores_a_start_of_another_bot(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        await open_link(rig)
+        text = f"/start@other_test_bot {CODE}"
+        found = await linking.on_start(rig.context, ALICE, text, STRANGER, STRANGER, username="fake_test_bot")
+        assert found == linking.IGNORED
+        assert linking.links(rig.context)[ALICE].misses == {}
+
+    run(store_dsn, monkeypatch, body)
+
+
 def test_a_barred_sender_is_not_compared_any_more(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     async def body(rig: Rig) -> None:
         await ready(rig)

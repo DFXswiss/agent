@@ -8,8 +8,10 @@ learns the code itself.
 - `handle(flow)` (`telegram/requests.py:HANDLERS`) holds the request open for the owner (one per owner: a newer request
   replaces the running one, `requests.service`) until it is answered, ends or expires (10 minutes,
   `requests.service.EXPIRY_BY_KIND`: the flow's own timeout answers `timeout`).
-- `on_start(context, owner, text, user_id, chat_id)` (the poller, for a `/start` of a private chat from a person): the
-  code is parsed and its hash compared in constant time with the open request's. A match writes the record's next
+- `on_start(context, owner, text, user_id, chat_id, username=...)` (the poller, for a `/start` of a private chat from a
+  person): only `/start` or `/start@<the bot's username>` is a link attempt (`start_argument`; a command addressed to
+  another bot is none and never a miss); the code is parsed and its hash compared in constant time with the open
+  request's. A match writes the record's next
   version with `{user_id, chat_id, linked_at}` added (`add_account`) and answers the request `done`; then the request is
   gone, so a second `/start` with the same code links nothing. A wrong code counts a miss of its sender (the Telegram
   user ID): the sender's fifth miss bars that sender from this request (`barred`, nothing compared any more), never
@@ -51,6 +53,7 @@ from agent_runner.sync.runtime import runtime
 from agent_runner.telegram import bot
 
 KIND = "telegram.link"
+COMMAND = "/start"
 LABEL = b"telegram-link\x00"
 CODE_LENGTH = 8
 MAX_MISSES = 5
@@ -58,6 +61,7 @@ HASH_LENGTH = 43
 """Characters of the b64u text of a SHA-256 digest."""
 ATTRIBUTE = "telegram_links"
 LINKED, MISSED, BARRED, FAILED, NO_REQUEST = "linked", "missed", "barred", "failed", "no_request"
+IGNORED = "ignored"
 
 
 class LinkFailed(Exception):
@@ -110,10 +114,21 @@ async def handle(flow: Flow) -> None:
             del registry[flow.user]
 
 
-def _code(text: str) -> str | None:
-    """The canonical code of `/start <code>`, None for anything else."""
+def start_argument(text: str, username: str | None) -> str | None:
+    """The argument of a `/start` addressed to this bot (empty without one): `/start` or `/start@<username>`, the bot's
+    username compared without case as Telegram does. None for any other text - also a `/start@` of another bot, or of
+    any bot while the record names no username: no link attempt, never a miss."""
+    parts = text.split(maxsplit=1)
+    command, at, addressee = (parts[0] if parts else "").partition("@")
+    if command != COMMAND or (at and (username is None or addressee.casefold() != username.casefold())):
+        return None
+    return parts[1].strip() if len(parts) == 2 else ""
+
+
+def _code(argument: str) -> str | None:
+    """The canonical code of the argument of `/start`, None for anything else."""
     try:
-        return parse_code(text.removeprefix("/start").strip(), CODE_LENGTH)
+        return parse_code(argument, CODE_LENGTH)
     except CryptoError:
         return None
 
@@ -129,16 +144,22 @@ async def _answer(link: Link, body: dict[str, object]) -> bool:
         link.ended.set()
 
 
-async def on_start(context: Any, owner: str, text: str, user_id: int, chat_id: int) -> str:
+async def on_start(
+    context: Any, owner: str, text: str, user_id: int, chat_id: int, *, username: str | None = None
+) -> str:
     """Match a `/start` against the owner's open request (module docstring): `linked`, `missed`, `barred` (the sender
-    has `MAX_MISSES` wrong codes), `failed` (the record could not be written) or `no_request`."""
+    has `MAX_MISSES` wrong codes), `failed` (the record could not be written), `no_request`, or `ignored` for a text
+    that is no `/start` addressed to the bot named `username` (`start_argument`; never a miss)."""
+    argument = start_argument(text, username)
+    if argument is None:
+        return IGNORED
     link = links(context).get(owner)
     if link is None or link.taken:
         return NO_REQUEST
     misses = link.misses.get(user_id, 0)
     if misses >= MAX_MISSES:
         return BARRED
-    code = _code(text)
+    code = _code(argument)
     if code is None or not hmac.compare_digest(code_hash(code), link.code_hash):
         link.misses[user_id] = misses + 1
         return MISSED
