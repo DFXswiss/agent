@@ -44,6 +44,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 |---|---|---|---|
 | connect-agent | screens/connect | `pair` | done |
 | request-message-agent | screens/connect, screens/invite (the agent's personal message on the page of the approval, rule E-28) | `pair --message`, `register --message` (an agent never approves a pairing, 11-agent-access.md §6) | done |
+| landing | screens/landing (the public page at `/` before sign-in, 06-web.md §2.4a: it presents the platform and reads nothing of a user) | (a page for people who have not signed in yet; an agent is paired with `pair` and reads its own state with `status`) | n/a |
 | register | screens/invite | `register` | done |
 | register-own | screens/invite (an account of an agent alone, no passkey, rule E-27, KOR-62) | `register --own-account --display-name` | done |
 | login-unlock | screens/login | (the agent's own key signs every request and its state holds the unlocked identity, also for an account of an agent alone: there is no sign-in step) | n/a |
@@ -262,6 +263,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | tasks-table | screens/tasks (the view switch "List \| Table" of the dashboard: chosen columns – custom fields of the chosen topic too –, sort and filter per column, inline edit, widths and order; ADR-455 §5) | `task view apply --org --view` (the rows of a view's columns in its sort), `task view save --org --name --columns --sort --width --mode`, `task overview` with its filters, `task edit --task` (inline edit) | done |
 | task-views | screens/tasks ("Views" beside the view switch: save, save as, rename, share, delete, apply; private or shared; sealed `view.profile`; ADR-455 §6) | `task view save --org --name --view --shared --mode --columns --sort --width --filter-org --wg --state --overview --status --urgency --assignee --topic --github-org --repo --label --field-filter --mine --search --not-unique --number-range --created --activity --column-title --clear-widths --no-group-by --clear-collapsed --clear-titles`, `task view list --org`, `task view apply --org --view`, `task view rename --org --view --name`, `task view share --org --view --private`, `task view delete --org --view` | done |
 | tasks-grouping | screens/tasks (group the list and the table by topic in one click, or by label, status, urgency, person or a single choice field; collapsible groups kept in a saved view; ADR-455 §5a) | `task list --wg\|--org --group-by`, `task overview --group-by`, `task view save --org --name --group-by --collapsed`, `task view apply --org --view` | done |
+| session-starts | screens/starts, screens/task (tab "Sessions": the tree of one task with start times and how many each session started, and the link to the organization's) ("Who started whom": the start tree of the sessions of an organization or of one task in one read – the creator of each task, its main session, every subagent at any depth with short ID, model, start time and how many it started; the time of the data and the sessions per model; pin a task to the top, stored on the hub; ADR-715) | `session starts --org --task`, `task pin --task`, `task unpin --task` | done |
 | task-import | – (agent only: the bulk import of a CSV or JSON file, dry run by default, idempotent on a unique field; the web client has no import, ADR-455 §7) | `task import --wg --topic --file --apply --key --repo-owner --create-labels --ignore-column --map` | done |
 
 ## Routes
@@ -346,6 +348,9 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | `GET /v1/me/tasks/counts` | tasks-dashboard |
 | `GET /v1/orgs/{org}/people/agents` | agents-by-person |
 | `GET /v1/orgs/{org}/main-agents` | agents-by-person |
+| `GET /v1/orgs/{org}/session-starts` | session-starts |
+| `PUT /v1/tasks/{task}/pin` | session-starts |
+| `DELETE /v1/tasks/{task}/pin` | session-starts |
 | `GET /v1/orgs/{org}/audit` | audit, task-model-switch, audit-agent-actor, task-history |
 | `GET /v1/orgs/{org}/audit/verify` | audit |
 | `GET /v1/orgs/{org}/billing` | settings-billing, credit-balance, consumption-per-person |

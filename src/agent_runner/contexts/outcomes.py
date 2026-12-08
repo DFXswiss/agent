@@ -18,7 +18,8 @@ this device, also of tasks that ended long ago - the one-time catch-up the owner
    operation's acting user, or of the person of the session's last turn for an operation without one, within the
    workgroup's repository list), only while that person still writes in the session's workgroup
    (`credentials.acting.still_acting`; else the read is `actor_gone`) and the task owner does too (else `owner_gone`);
-   in both cases nobody's connection is used. `merged` with
+   in both cases nobody's connection is used. The reads are background work of type `outcomes` (ADR-798: they never
+   use the last 30 % of the account's budget; below it the read fails `rate_limited` and is retried). `merged` with
    `merged_at`, `closed` with `closed_at`, else `open`; a refused or failed read is retried after `RECHECK` (logged
    with its kind, never with repository or number);
 3. **report**: the pull requests that ended, as `{session_id, epoch, tag, outcome, at}` in pages of `PAGE` items. A
@@ -42,7 +43,7 @@ from psycopg.rows import dict_row
 from agent_runner.contexts.env import ContextEnv
 from agent_runner.credentials import acting
 from agent_runner.crypto import context as crypto
-from agent_runner.github import app, identity, ops
+from agent_runner.github import app, identity, ops, quota
 from agent_runner.github.client import GitHubError
 from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.extensions import CheckFailed, PrecheckRequest
@@ -156,6 +157,7 @@ async def _read(env: ContextEnv, pull: Pull) -> tuple[str, datetime | None]:
     if owner_acts is None and owner is not None:
         raise Unread("owner_gone")  # the task owner, whose identities the read uses, no longer writes there (ADR-628)
     operation = cast(Any, Reader(actor, owner_id=session.owner_id, task_id=session.task_id, session_id=session.id))
+    caller = quota.CALLER.set(("outcomes", session.id))  # background work: never the last 30 % (ADR-798)
     try:
         found = await identity.resolve(PrecheckRequest(sessions.context, operation, session, settings, {}))
         # one repository's client: a company account's App reads with a token of exactly it (ADR-681 section 2)
@@ -171,6 +173,8 @@ async def _read(env: ContextEnv, pull: Pull) -> tuple[str, datetime | None]:
         raise Unread("github_not_found") from None
     except GitHubError as error:
         raise Unread(f"github_{error.kind}") from None
+    finally:
+        quota.CALLER.reset(caller)
 
 
 class Unread(Exception):

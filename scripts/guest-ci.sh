@@ -88,19 +88,6 @@ provision() {
       touch "$MARK"'
 }
 
-# The golden image's settings the sandbox self-test relies on (ADR-045): no executable memfd
-# (images/files/etc/sysctl.d/60-agent-guest.conf) and no socket-activated root service on an abstract unix socket that
-# a session unit could reach (iscsid, multipathd; images/provision/10-slim.sh masks or purges them). Applied on every
-# run: a template VM has neither.
-image_settings() {
-  in_vm sudo bash -euo pipefail -c '
-    sysctl -q -w vm.memfd_noexec=2
-    systemctl disable --now iscsid.socket iscsid.service multipathd.socket multipathd.service \
-      lxd-installer.socket >/dev/null 2>&1 || true
-    systemctl mask iscsid.socket iscsid.service multipathd.socket multipathd.service lxd-installer.socket \
-      >/dev/null 2>&1'
-}
-
 copy_repo() {
   local tarball
   tarball=$(mktemp -t guest-ci.XXXXXX)
@@ -189,7 +176,8 @@ run)
   [ "$(status)" = "Running" ] || limactl start -y "$vm" >/dev/null
   [ "${GUEST_CI_KEEP_RUNNING:-0}" = 1 ] || trap stop_vm EXIT
   provision
-  image_settings
+  # the golden image's vm.memfd_noexec and masked socket services: the fixture image_settings of
+  # tests/platform/guest_linux/conftest.py applies them on every host, here as in the GitHub job
   in_vm uname -r | sed 's/^/guest-ci: kernel /' >&2
   copy_repo
   rc=0
