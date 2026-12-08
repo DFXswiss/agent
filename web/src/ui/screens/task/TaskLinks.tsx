@@ -21,7 +21,9 @@ import {
   removeLink,
   type TaskLink,
 } from '../../../core/tasks/links';
+import { selectTaskRows } from '../../../core/attention/view';
 import type { StoreState } from '../../../core/store/store';
+import { titles } from '../../../core/tasks/list';
 import { loadOverview, type Overview, readableWorkgroups, selectOverview } from '../../../core/tasks/overview';
 import { loadTask, sendErrorCode } from '../../../core/tasks/send';
 import type { TaskRow } from '../../../core/store/slices/tasks';
@@ -30,6 +32,7 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { type RowProps, WindowedList } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
+import { TITLES_MS } from '../home/AttentionGroup';
 import { useOrgView, useRowInfo, useTitles } from '../tasks/hooks';
 import { useSearchScan } from '../tasks/scan';
 import { ScanStatus } from '../tasks/TaskTable';
@@ -47,10 +50,16 @@ type Loaded =
 
 const NO_LINKS: readonly TaskLink[] = [];
 
-/** The number and title of a task row (the number alone while the title is not read). */
-function useTaskNames(rows: readonly TaskRow[]): (row: TaskRow) => string {
+const NO_ROWS: readonly TaskRow[] = [];
+
+/**
+ * The number and title of a task row (the number alone while the title is not read). `pull`: pull the missing titles
+ * of `rows` here (the candidates of "Add link"); a row of the links list does not, its list pulls them for the shown
+ * links at once (`useLinkTitles`).
+ */
+function useTaskNames(rows: readonly TaskRow[], pull = true): (row: TaskRow) => string {
   const { t } = useI18n();
-  useTitles(rows);
+  useTitles(pull ? rows : NO_ROWS);
   const info = useRowInfo(rows);
   return useCallback(
     (row: TaskRow) => {
@@ -265,15 +274,14 @@ interface LinkItem {
   readonly onRemove: (link: string) => void;
 }
 
-const NO_ROWS: readonly TaskRow[] = [];
-
 function LinkRow({ item }: RowProps<LinkItem>) {
   const { t } = useI18n();
   const { link } = item;
   const other = otherTask(link);
   const found = useLinkedRow(other);
   const rows = useMemo(() => (found === null ? NO_ROWS : [found]), [found]);
-  const name = useTaskNames(rows);
+  // the title comes from the pull of the whole list (`useLinkTitles`), never a pull per row (ADR-086 section 1)
+  const name = useTaskNames(rows, false);
   const side = t(`ticketing.link.${linkSide(link)}`);
   const otherName = found === null ? t('ticketing.links.unknown') : name(found);
   return (
@@ -313,6 +321,23 @@ const linkAttributes = (item: LinkItem) => ({
   'data-task': otherTask(item.link),
 });
 
+/**
+ * The titles of the linked tasks that are read (only the shown links read their task, `useLinkedRow`): pulled for all
+ * of them at once when the list rests for `TITLES_MS`, like the lists of the start page – never a pull per row, which
+ * with hundreds of links read the workgroup's title pages hundreds of times (ADR-086 section 1).
+ */
+function useLinkTitles(links: readonly TaskLink[]): void {
+  const { app } = useAppEnv();
+  const ids = useMemo(() => links.map(otherTask), [links]);
+  const select = useMemo(() => selectTaskRows(ids), [ids]);
+  const rows = useStore(select, app.store);
+  useEffect(() => {
+    if (rows.length === 0) return;
+    const timer = setTimeout(() => void titles(app.tasks, rows), TITLES_MS);
+    return () => clearTimeout(timer);
+  }, [app, rows]);
+}
+
 export function TaskLinks({ row, writer }: { readonly row: TaskRow; readonly writer: boolean }) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
@@ -333,6 +358,7 @@ export function TaskLinks({ row, writer }: { readonly row: TaskRow; readonly wri
   }, [app, taskId, round]);
   const supported = loaded.status === 'ready' && loaded.links.supported;
   const links = loaded.status === 'ready' && loaded.links.supported ? loaded.links.links : NO_LINKS;
+  useLinkTitles(links);
   // the link being removed: its button shows it and every Remove waits (no second click while it runs)
   const [removing, setRemoving] = useState<string | null>(null);
   const remove = async (link: string) => {
