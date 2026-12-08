@@ -54,7 +54,9 @@ A change that only reorganizes placement changes no function, behavior, data, de
 
 ## The hub does not delete (E-65)
 
-This is a general rule of the owner ([KONZEPT E-65](docs/platform/KONZEPT.md#e-65)): the hub must not delete. All data
+This is a general rule of the owner ([KONZEPT E-65](docs/platform/KONZEPT.md#e-65)), in the owner's words: „der hub darf
+nicht löschen, das ist eine generelle regel! alle daten die der hub bekommt und irgendwie informativ nützlich sind haben
+ein vollständiges löschverbot!“ The hub must not delete. All data
 the hub receives that is informative or useful in any way is under a complete deletion ban. A change that makes the hub
 delete such data is a defect.
 
