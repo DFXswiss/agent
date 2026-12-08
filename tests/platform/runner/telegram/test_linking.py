@@ -543,8 +543,11 @@ def test_a_reconnect_between_the_fetch_and_the_opening_writes_the_opened_record(
             nonlocal reconnected
             found = await real_fetch(context, owner, kind)
             if not reconnected and kind == bot.KIND:
-                reconnected = True  # the reconnect lands right after the link's fetch: the cache holds the new record
+                # the disconnect (the device's purge after its hint) and the new connection land right after the link's
+                # fetch: the cache holds the new record
+                reconnected = True
                 hub.records[(ALICE, bot.KIND)] = new
+                await cache.purge(context, owner, kind)
                 await real_fetch(context, owner, kind)
             return found
 
