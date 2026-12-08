@@ -358,7 +358,8 @@ def test_a_capture_names_a_new_topic_whose_write_may_have_taken_effect_and_a_tas
 ) -> None:
     """The topic of `--new-topic`: its write takes effect, its answer is lost and every send again is refused for the
     rate. The failure names the topic; `topic create --topic` with it and the repetition with `--topic` leave one topic.
-    A failure after the task was captured (here the read of its answer) names the task and the topic."""
+    A failure after the task was captured (here the read of its answer) names the task and the topic; a topic that was
+    not written (an invalid name, a verified refusal) is not named."""
     wg = default_wg(hub, account)
     handle = hub.handle
     sends: list[str] = []
@@ -395,6 +396,13 @@ def test_a_capture_names_a_new_topic_whose_write_may_have_taken_effect_and_a_tas
     assert after["task_id"] in hub.tasks
     named = {row["topic_id"] for row in tool.run("topic", "list", "--org", org)[1]["topics"]}
     assert after["topic_id"] in named
+    # a topic that was not written is not named: a name refused before any request, and a verified refusal
+    invalid = tool.run("task", "capture", "--wg", wg, "--title", "X", "--new-topic", "x" * 500)[1]
+    assert (invalid["error"], "topic_id" in invalid) == ("invalid_argument", False), invalid
+    hub.hooks[("POST", "/v1/events")] = refused(1, (403, {"error": "forbidden"}))
+    forbidden = tool.run("task", "capture", "--wg", wg, "--title", "X", "--new-topic", "Ops")[1]
+    assert (forbidden["hub_error"], "topic_id" in forbidden) == ("forbidden", False), forbidden
+    assert {row["topic_id"] for row in tool.run("topic", "list", "--org", org)[1]["topics"]} == named
 
 
 def test_a_malformed_task_id_is_refused_before_anything_is_written(tool: Tool, hub: HubFake, account: User) -> None:

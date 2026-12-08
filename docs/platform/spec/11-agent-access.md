@@ -369,8 +369,8 @@ second record arises. The community's post limit, the paced reads of `subscripti
 failure that already wrote or may have (an answer lost or not verified, or a repeat refused for the rate:
 `hub.may_have_taken_effect`), what they wrote and how to go on: `task_id` - again with `--id`, which answers an
 existing task as `existing` (for `task capture` with the field values and labels the earlier attempt wrote; `task
-edit` sets missing ones) -, `topic_id` (the topic `task capture --new-topic` wrote or may have; the
-repetition takes `--topic <topic_id>` instead of `--new-topic`, after `topic create --org <org_id> --name <name>
+edit` sets missing ones) -, `topic_id` (the topic `task capture --new-topic` wrote or may have, which
+`topic create` and `task edit --new-topic` name as well when their write may have taken effect; the repetition takes `--topic <topic_id>` instead of `--new-topic`, after `topic create --org <org_id> --name <name>
 --topic <topic_id>`, which writes the topic under that ID when its write was lost and gives an existing one the same
 name again), `subscription_id`, `request_id` and `resume`, the command built from the IDs of this run
 (`next` stays the fixed text of the error code). Other writes name nothing: a repeated `task prompt` after such a

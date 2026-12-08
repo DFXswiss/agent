@@ -169,13 +169,21 @@ def topic_list(account: Account, org: str) -> dict[str, Any]:
 
 
 def topic_create(account: Account, org: str, name: str, topic: str | None = None) -> dict[str, Any]:
-    """`topic create` (and `--new-topic`): a new topic, or a new name of `topic`."""
+    """`topic create` (and `--new-topic`): a new topic, or a new name of `topic`. A failure of its write after which
+    the topic may exist all the same (`hub.may_have_taken_effect`) names it (`topic_id`): `topic create --topic` with
+    it writes it again under that ID instead of a second topic."""
     text = name.strip()
     if TOPIC_RE.fullmatch(text) is None:
         raise _invalid("topic_invalid")
     ref = uuid7() if topic is None else uuid_argument(topic)
     uuid_argument(org)
-    post_event(account, seal(account, org, (ORG, org), TOPIC_KIND, {"name": text}, ref=ref))
+    event = seal(account, org, (ORG, org), TOPIC_KIND, {"name": text}, ref=ref)
+    try:
+        post_event(account, event)
+    except PlatformError as error:
+        if may_have_taken_effect(error):
+            error.fields.setdefault("topic_id", ref)
+        raise
     return {"org_id": org, "topic_id": ref, "name": text}
 
 
@@ -297,14 +305,11 @@ def assignee_id(account: Account, org: str, value: str | None) -> str | None:
     return user
 
 
-def _topic_choice(
-    account: Account, org: str, topic: str | None, new_topic: str | None, ref: str | None = None
-) -> str | None:
-    """The topic of `--topic`, or the one `--new-topic` creates (under `ref` when the caller drew its ID)."""
+def _topic_choice(account: Account, org: str, topic: str | None, new_topic: str | None) -> str | None:
     if topic is not None and new_topic is not None:
         raise _invalid("topic_twice")
     if new_topic is not None:
-        return str(topic_create(account, org, new_topic, ref)["topic_id"])
+        return str(topic_create(account, org, new_topic)["topic_id"])
     return None if topic is None else uuid_argument(topic)
 
 
@@ -566,13 +571,7 @@ def task_capture(account: Account, wg: str, ticket: Ticket, task_id: str | None 
     person = assignee_id(account, org, ticket.assignee)
     if person is not None:
         plain["assignee_id"] = person
-    new_topic = None if ticket.new_topic is None else uuid7()  # drawn here, so a lost write of it can be named
-    try:
-        topic = _topic_choice(account, org, ticket.topic, ticket.new_topic, new_topic)
-    except PlatformError as error:
-        if new_topic is not None and may_have_taken_effect(error):
-            error.fields.setdefault("topic_id", new_topic)
-        raise
+    topic = _topic_choice(account, org, ticket.topic, ticket.new_topic)  # a lost write of it names it (`topic_create`)
     if topic is not None:
         plain["topic_id"] = topic
     captured = False
@@ -602,9 +601,9 @@ def task_capture(account: Account, wg: str, ticket: Ticket, task_id: str | None 
             # the task exists (maybe without its values, which `task edit` sets): the refusal names it, and a
             # repetition with `--id` answers it instead of capturing a second one
             error.fields["task_id"] = task
-        if new_topic is not None:
+        if ticket.new_topic is not None:
             # the topic of `--new-topic` is written: the failure names it, and a repetition takes `--topic` with it
-            error.fields.setdefault("topic_id", new_topic)
+            error.fields.setdefault("topic_id", topic)
         raise
 
 
