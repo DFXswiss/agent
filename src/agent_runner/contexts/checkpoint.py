@@ -35,8 +35,9 @@ coalesced:
    runner knows (`gittree.bases`) `gitpart.reduce` leaves out the files of that commit and the untracked
    rebuildable directories (`gitpart.REBUILDABLE`) and names both in `git.json`; the committed content left out is
    kept encrypted on the device (`env.blobs`) for a restore here. Every archive passes `reduce`, also one without a
-   base: it never keeps the Git bundles of `github.bundle` (`gitpart.BUNDLES`, ADR-111 addendum 2026-12-07). The log
-   line `checkpoint_taken` carries the measurement (`workspace_bytes`, `stored_bytes`, `bundle_bytes`, ...);
+   base: it never keeps Claude Code's file history (`gitpart.HISTORY`, ADR-072 addendum 2026-12-08) nor the Git
+   bundles of `github.bundle` (`gitpart.BUNDLES`, ADR-111 addendum 2026-12-07). The log line `checkpoint_taken`
+   carries the measurement (`workspace_bytes`, `stored_bytes`, `history_bytes`, `bundle_bytes`, ...);
 5. gzip, 2 MiB pieces, each sealed with `k_ctx` of a new object (UUIDv7, random salt) under the **current** epoch key
    of the workgroup (`runner.scope_key`), written to the cache; the manifest is signed with the device key and the
    object recorded `sealed` together with the content hash (one transaction); the upload task is woken.
@@ -73,9 +74,10 @@ checkpoint becomes due again, so a new object with a new ID is uploaded (review 
 visible: the hub lists only committed objects. An object larger than the hub allows (`quota_exceeded` with scope
 `object`, ADR-111 addendum 2026-12-07) is named with the limit and its size (`upload_refused code=quota_exceeded
 scope=object limit=… size=…`); what the hub received of it stays until `contexts.expire` removes it after 6 hours
-without a chunk, as for every interrupted upload, and the runner keeps that limit, so a later
-object larger than it is refused here before a chunk leaves the device (`local=1`). A runner restart forgets the limit;
-the first such object after it asks the hub again.
+without a chunk, as for every interrupted upload, and the runner keeps that limit for objects of the same kind (a
+checkpoint and a log have limits of their own at the hub, ADR-111 addendum 2026-12-08), so a later object of that kind
+larger than it is refused here before a chunk leaves the device (`local=1`). A runner restart forgets the limits; the
+first such object after it asks the hub again.
 
 **Cache** (`evict`, review no. 12): the newest object of every task is always kept; an older object of a task is
 removed once it is no longer being uploaded (committed, refused or fetched); then, while the cache is over
@@ -222,9 +224,10 @@ def _too_large(limit: int, size: int) -> str:
 class Checkpointer:
     def __init__(self, env: ContextEnv) -> None:
         self.env = env
-        self.object_limit: int | None = None
-        """The hub's limit of one object (`AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`) as its last refusal named it: a larger
-        object is refused here without sending a chunk (module docstring, ADR-111 addendum 2026-12-07)."""
+        self.object_limits: dict[str, int] = {}
+        """Object kind (`context`, `log`) -> the hub's limit of one object of that kind as its last refusal named it
+        (`AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, `AGENT_HUB_LOG_MAX_OBJECT_BYTES`): a larger object of that kind is
+        refused here without sending a chunk (module docstring, ADR-111 addenda 2026-12-07 and 2026-12-08)."""
 
     # -- one checkpoint ------------------------------------------------------------------------------------------
 
@@ -288,7 +291,8 @@ class Checkpointer:
                 bases = await gittree.bases(conn, sid)
             if key is None:
                 raise _Stop("key_missing", postpone=True)
-            # only what git does not hold (HOT-37), never the Git bundles - also without a base (ADR-111 addendum)
+            # only what git does not hold (HOT-37), never the file history (ADR-072 addendum) nor the Git bundles
+            # (ADR-111 addendum) - also without a base
             sealed_tar = scratch / "reduced.tar"
             reduction = await offload.reduce(tar, sealed_tar, bases, env.blobs, limits)
             stored = await bulkio.run(self._seal, session, key, sealed_tar)
@@ -501,8 +505,9 @@ class Checkpointer:
         oid = obj.object_id
         chunks = int(obj.manifest["chunks"])
         size = int(obj.manifest["size"])
-        if self.object_limit is not None and size > self.object_limit:
-            return await self._finish(obj, "refused", f"upload_refused {_too_large(self.object_limit, size)} local=1")
+        known = self.object_limits.get(obj.kind)
+        if known is not None and size > known:
+            return await self._finish(obj, "refused", f"upload_refused {_too_large(known, size)} local=1")
         commit = False
         try:
             for index in range(obj.uploaded, chunks):
@@ -537,7 +542,7 @@ class Checkpointer:
         limit = _object_limit(refused)
         if limit is None:
             return await self._finish(obj, "refused", f"upload_refused code={refused.code}")
-        self.object_limit = limit
+        self.object_limits[obj.kind] = limit
         return await self._finish(obj, "refused", f"upload_refused {_too_large(limit, int(obj.manifest['size']))}")
 
     async def _expired(self, obj: StoredObject, code: str) -> str:

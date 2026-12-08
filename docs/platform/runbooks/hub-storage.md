@@ -8,7 +8,8 @@ Commands run on the hub device with the hub's environment (`AGENT_HUB_*`), like 
 
 | Data | Bound | Where |
 |---|---|---|
-| Context checkpoints | the transcript, a git reference and only what git does not hold, never `bundles/`; at most `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` (500 MiB) each; `AGENT_HUB_CONTEXT_KEEP` (1) per task; a closed task's (and its logs) after `AGENT_HUB_CONTEXT_CLOSED_DAYS` (30) days | the runner before sealing; the chunk upload; the commit; job `storage.context_retention` (hourly) |
+| Context checkpoints | the transcript (without Claude Code's `file-history`), a git reference and only what git does not hold, never `bundles/`; at most `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` (32 MiB) each; `AGENT_HUB_CONTEXT_KEEP` (1) per task; a closed task's after `AGENT_HUB_CONTEXT_CLOSED_DAYS` (30) days | the guest's export; the runner before sealing; the commit; job `storage.context_retention` (hourly) |
+| Logs of test runs and work VM jobs | `AGENT_HUB_LOG_KEEP` (500) per task; a closed task's after `AGENT_HUB_CONTEXT_CLOSED_DAYS` (30) days | the commit; job `storage.context_retention` (hourly) |
 | Terminal recording (`session.terminal`) | none (rule E-46): the hub refuses the kind; every stored event goes | `storage-cleanup --phase terminal` once (section 3), `hub.prune_terminal` |
 | Tool, file and run events | `input`, `result_summary`, `patch` at most 8192 characters; `workvm.run` output head and tail (8192), the whole output in its log | the runner before sealing |
 | Outbox receipts | an hour, below the device's position | job `outbox.prune_receipts` (10 min) |
@@ -31,7 +32,7 @@ Commands run on the hub device with the hub's environment (`AGENT_HUB_*`), like 
 
 ```sh
 agent-hub storage-cleanup --kinds                  # every phase with the hub's settings
-agent-hub storage-cleanup --closed-days 1 --kinds  # free space sooner: checkpoints of tasks closed a day ago
+agent-hub storage-cleanup --closed-days 1 --kinds  # checkpoints and logs of tasks closed a day ago
 agent-hub storage-cleanup --phase terminal         # one phase (repeatable): contexts, terminal, receipts, samples
 agent-hub storage-cleanup --phase browser          # prepared, never in a default run: the browser's pictures
 ```
@@ -43,8 +44,9 @@ agent-hub storage-cleanup --phase browser          # prepared, never in a defaul
 - Runs beside the live hub as its writer role; every object, terminal batch and row batch is deleted in its own short
   transaction, with a pause of `--pause-ms` (default 50) after every batch of `--batch` (default 2000). Stop it at any
   time (Ctrl-C) and start it again: it finds its remaining work anew.
-- A task closed earlier than `--closed-days` loses the original conversation: a prompt to it starts a new main session
-  that reads the task's messages (ADR-072 §7, `context_missing`); its repositories are where it left them on GitHub.
+- A task closed earlier than `--closed-days` (default `AGENT_HUB_CONTEXT_CLOSED_DAYS`, 30) loses the original
+  conversation and its logs: a prompt to it starts a new main session that reads the task's messages (ADR-072 §7,
+  `context_missing`); its repositories are where it left them on GitHub.
 - Output, one JSON line each: `{"before": {database, tables, kinds}}`, one `{"phase", "removed", "bytes", "seconds"}`
   per phase, `{"after": …}`. Keep the lines in the incident or change record: they are the measurement.
 - Exit codes: 0 done, 2 configuration error, 3 database not reachable.
@@ -100,6 +102,6 @@ AGENT_HUB_OWNER_DATABASE=… agent-hub storage-reclaim --plain          # withou
 - The checkpoint tables are vacuumed early (migration `0097_context_chunk_autovacuum`). Whether autovacuum keeps up:
   `SELECT relname, n_dead_tup, last_autovacuum FROM pg_stat_all_tables WHERE relid IN ('hub.context_chunk'::regclass,
   (SELECT reltoastrelid FROM pg_class WHERE oid = 'hub.context_chunk'::regclass));`
-- `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` (500 MiB) bounds one checkpoint. A runner that was refused once keeps that limit
+- `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` (32 MiB) bounds one checkpoint. A runner that was refused once keeps that limit
   and refuses larger objects on the device (log line `upload_refused … local=1`) until it restarts: after raising the
   limit at the hub, restart the runners, or their larger checkpoints stay local.

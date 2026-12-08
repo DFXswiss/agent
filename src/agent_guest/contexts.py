@@ -10,11 +10,14 @@ A context archive (v1) is a tar stream with the members, in this order:
    transcript paths relative to the session's Claude directory ``home/.claude`` (sorted), ``workspace_omitted`` the
    number of workspace entries the export left out (see below)
 2. ``transcript/<path>`` - only the conversation's own files below ``home/.claude``: ``projects/<cwd key>/<id>.jsonl``,
-   the companion directory ``projects/<cwd key>/<id>/**`` (tool results, subagents), ``todos/<id>*`` and
-   ``file-history/<id>/**``. Every ``.jsonl`` among them is cut after its last line feed (an incomplete last line -
-   the agent was writing - is left out; nothing else of a transcript is ever changed). Settings, ``.claude.json``,
-   commands, agents, skills, hooks and credentials are never exported, so a session cannot plant configuration into
-   its successor
+   the companion directory ``projects/<cwd key>/<id>/**`` (tool results, subagents) and ``todos/<id>*``. Every
+   ``.jsonl`` among them is cut after its last line feed (an incomplete last line - the agent was writing - is left
+   out; nothing else of a transcript is ever changed). Settings, ``.claude.json``, commands, agents, skills, hooks and
+   credentials are never exported, so a session cannot plant configuration into its successor. Claude Code's
+   ``file-history/<id>/`` is not exported either (ADR-072 addendum 2026-12-08): it holds a copy of every file the agent
+   edited, before each edit, for Claude Code's own rewind - not the conversation, and not needed to resume it; on
+   2026-12-08 it made up 95 % of the largest checkpoint (1.5 GB against a conversation of 21 MB). An archive of an
+   older guest that still carries it is staged and restored as before
 3. ``work/<path>`` - the workspace: every directory (empty ones too, ``0755``), every regular file of the session user
    (``0755`` when any execute bit is set, else ``0644``) and every symbolic link whose target stays inside the
    workspace (a relative target as it is, an absolute one below the work directory made relative)
@@ -52,16 +55,16 @@ directories, path rules, entry and header limits, at most ``MAX_STAGE_BYTES``; e
 below ``work/`` with a relative target inside it) into a fresh directory first and then checked: top level only
 ``context.json`` (regular, at most ``MAX_CONTEXT_JSON`` bytes, a valid v1 object), ``transcript/`` and ``work/``;
 ``transcript/`` holds only the files of the conversation ``claude_session_id`` (``projects/<key of cwd>/<id>.jsonl``,
-``projects/<key of cwd>/<id>/``, ``todos/<id>*``, ``file-history/<id>/``; review no. 19). Transcript lines are not
-parsed one by one (review no. 13): the runner verified the archive (AEAD, digest, signed manifest) and Claude Code
-tolerates damaged lines of its own transcripts. Then the heavy part of the restore is done here, not in the
-``POST /v1/sessions`` that follows (review no. 9): in the contents of every transcript file the old session directory
-``/srv/sessions/<old id>/`` and the old cwd key are replaced byte for byte by those of the staged session ID, and so
-is the key in every file name (``projects/<cwd key>/`` itself included) - nothing else of the transcript changes,
-entries are never filtered or reordered (spike KOR-33: filtering broke compacted transcripts) -, and the record keys
-of the conversation files are written to ``transcript-baseline.json`` of the staging. A refused archive leaves an
-earlier staging of the session as it was; an accepted one replaces it. Stagings older than ``STAGE_TTL_SECONDS`` are
-removed at every stage and by the session cleanup (``prune``).
+``projects/<key of cwd>/<id>/``, ``todos/<id>*`` and, in an archive of an older guest, ``file-history/<id>/``; review
+no. 19). Transcript lines are not parsed one by one (review no. 13): the runner verified the archive (AEAD, digest,
+signed manifest) and Claude Code tolerates damaged lines of its own transcripts. Then the heavy part of the restore is
+done here, not in the ``POST /v1/sessions`` that follows (review no. 9): in the contents of every transcript file the
+old session directory ``/srv/sessions/<old id>/`` and the old cwd key are replaced byte for byte by those of the staged
+session ID, and so is the key in every file name (``projects/<cwd key>/`` itself included) - nothing else of the
+transcript changes, entries are never filtered or reordered (spike KOR-33: filtering broke compacted transcripts) -, and
+the record keys of the conversation files are written to ``transcript-baseline.json`` of the staging. A refused archive
+leaves an earlier staging of the session as it was; an accepted one replaces it. Stagings older than
+``STAGE_TTL_SECONDS`` are removed at every stage and by the session cleanup (``prune``).
 
 ``restore(staged, base, chown)`` (``sessions.SessionManager`` while it creates or resumes the sandbox, before
 ``sandbox_ready``, so the workspace scanner takes the restored tree as its baseline) only renames: the transcript
@@ -430,7 +433,6 @@ def _transcript(export: _ContextExport, base: int, claude_session_id: str, slug:
         export.listed(claude, f"projects/{slug}/{claude_session_id}")
         for todo in _todos(claude, claude_session_id):
             export.listed(claude, f"todos/{todo}")
-        export.listed(claude, f"file-history/{claude_session_id}")
     finally:
         os.close(claude)
 

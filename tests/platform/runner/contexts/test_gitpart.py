@@ -237,6 +237,37 @@ def test_an_executable_file_and_a_workspace_without_known_commit_are_kept(tmp_pa
     assert "git.json" not in members(reduced)
 
 
+def test_the_file_history_is_left_out_with_and_without_a_base(tmp_path: Path) -> None:
+    """ADR-072 addendum 2026-12-08: an older guest's archive still carries Claude Code's file history; `reduce` leaves
+    it out whatever the bases, keeps the conversation and the workspace, and counts what it left out."""
+    history = [
+        ("transcript/file-history", None),
+        ("transcript/file-history/cid", None),
+        ("transcript/file-history/cid/abc@v1", b"old content\n"),
+        ("transcript/file-history/cid/abc@v2", b"newer\n"),
+    ]
+    data = context_archive(work=workspace(), extra=history)
+    for bases, name in (([], "none"), ([base()], "one")):
+        source = tmp_path / f"{name}.tar"
+        source.write_bytes(data)
+        target = tmp_path / f"{name}-reduced.tar"
+        measured = gitpart.reduce(source, target, bases, blobs(tmp_path), LIMITS)
+        found = members(target)
+        assert not any(path.startswith(gitpart.HISTORY) for path in found)
+        assert any(path.startswith("transcript/projects/") and path.endswith(".jsonl") for path in found)
+        assert (measured.history_files, measured.history_bytes) == (2, len(b"old content\n") + len(b"newer\n"))
+        assert "history_files=2 history_bytes=18" in measured.line()
+    # without a base the workspace stays whole and no reference is written
+    assert files_of(tmp_path / "none-reduced.tar") == {f"work/{path}": content for path, content in workspace().items()}
+    assert "git.json" not in members(tmp_path / "none-reduced.tar")
+    # a name that only starts like the file history is no part of it
+    other = tmp_path / "other.tar"
+    other.write_bytes(context_archive(work={}, extra=[("transcript/file-history-notes", b"x")]))
+    kept = gitpart.reduce(other, tmp_path / "other-reduced.tar", [], blobs(tmp_path), LIMITS)
+    assert "transcript/file-history-notes" in members(tmp_path / "other-reduced.tar")
+    assert kept.history_files == 0
+
+
 def reduced_with_change(tmp_path: Path, store: Blobs) -> tuple[Path, dict[str, bytes]]:
     work = workspace("README.md")
     work[f"{REPO}/src/app.py"] = b"changed\n"

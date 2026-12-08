@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import random
 from datetime import timedelta
 from types import SimpleNamespace
@@ -148,7 +149,7 @@ def test_a_git_bundle_never_enters_a_checkpoint_also_without_a_base(rig: Rig) ->
         assert obj.manifest["chunks"] == 1
         assert obj.bytes < crypto.CHUNK_BYTES
         line = next(line for line in ck.lines if "checkpoint_taken" in line)
-        assert f"repos=0 bundle_files=1 bundle_bytes={len(noise)}" in line
+        assert f"repos=0 history_files=0 history_bytes=0 bundle_files=1 bundle_bytes={len(noise)}" in line
         assert "stored_bytes=4 " in line
 
     run(rig, body)
@@ -422,11 +423,12 @@ def _object_limit(ck: CKit, limit: Any, scope: str = "object") -> list[str]:
 
 
 def test_an_object_above_the_hubs_limit_is_named_and_the_next_one_stays_on_the_device(rig: Rig) -> None:
-    """ADR-111 addendum 2026-12-07: the refusal names limit and size; a later larger object sends no chunk."""
+    """ADR-111 addendum 2026-12-07: the refusal names limit and size; a later larger object of the same kind sends no
+    chunk, an object of the other kind (its own limit at the hub, addendum 2026-12-08) is sent."""
 
     async def body(env: Any) -> None:
         ck, sid = await prepared(env)
-        assert Checkpointer(ck.contexts).object_limit is None  # a new worker knows no limit
+        assert Checkpointer(ck.contexts).object_limits == {}  # a new worker knows no limit
         worker = Checkpointer(ck.contexts)
         puts = _object_limit(ck, 1)
         ck.hub.errors = [transport_error()]  # keep the object sealed while it is taken
@@ -434,7 +436,7 @@ def test_an_object_above_the_hubs_limit_is_named_and_the_next_one_stays_on_the_d
         [obj] = await objects(ck)
         size = int(obj.manifest["size"])
         assert await worker.upload(obj) == "refused"
-        assert worker.object_limit == 1
+        assert worker.object_limits == {"context": 1}
         assert any(f"upload_refused code=quota_exceeded scope=object limit=1 size={size}" in line for line in ck.lines)
         assert len(puts) == 1
         # the next object above the limit is refused here, without a chunk
@@ -443,10 +445,17 @@ def test_an_object_above_the_hubs_limit_is_named_and_the_next_one_stays_on_the_d
         assert await worker.upload((await objects(ck))[0]) == "refused"
         assert len(puts) == 1
         assert any(f"limit=1 size={size} local=1" in line for line in ck.lines)
-        # an object within the known limit is sent as before
-        worker.object_limit = size
-        assert await worker.upload((await objects(ck))[0]) == "refused"
+        # a log is not held to the limit of a checkpoint: it is sent, and its own refusal is kept for logs
+        log = dataclasses.replace((await objects(ck))[0], kind="log")
+        assert await worker.upload(log) == "refused"
         assert len(puts) == 2
+        assert worker.object_limits == {"context": 1, "log": 1}
+        # an object within the known limit is sent as before
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.context_object SET state = 'sealed', uploaded = 0")
+        worker.object_limits["context"] = size
+        assert await worker.upload((await objects(ck))[0]) == "refused"
+        assert len(puts) == 3
 
     run(rig, body)
 
@@ -465,7 +474,7 @@ def test_only_an_object_refusal_with_a_limit_is_kept(rig: Rig, scope: str | None
         ck.hub.errors = [transport_error()]
         assert await taken(ck, sid) == "taken"
         assert await worker.upload((await objects(ck))[0]) == "refused"
-        assert worker.object_limit is None
+        assert worker.object_limits == {}
         assert any("upload_refused code=quota_exceeded object_id=" in line for line in ck.lines)
 
     run(rig, body)

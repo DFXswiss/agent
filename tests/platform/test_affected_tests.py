@@ -5,6 +5,7 @@ old state: there was no such selection, every develop merge into a branch was fo
 from __future__ import annotations
 
 import importlib.util
+import json
 import subprocess
 from pathlib import Path
 from types import ModuleType
@@ -253,7 +254,7 @@ def test_a_change_the_selection_cannot_classify_runs_everything(tmp_path: Path) 
     SCRIPT.importers.cache_clear()
     SCRIPT._readers.cache_clear()
     # fail closed: a workflow, a build file, a file of no known kind, also next to a change it could narrow - all
-    # twelve shards, the guest tests and the whole gate
+    # shards of the whole suite, the guest tests and the whole gate
     for unknown in (
         ".github/workflows/platform-runner.yml",
         "Makefile",
@@ -274,10 +275,49 @@ def test_a_change_the_selection_cannot_classify_runs_everything(tmp_path: Path) 
 
 def test_many_test_files_get_more_shards(tmp_path: Path) -> None:
     root = tree(tmp_path)
-    for index in range(SCRIPT.FILES_PER_SHARD + 1):
+    # without a table every file counts the shard plugin's default: one file more than a shard holds needs a second
+    for index in range(int(SCRIPT.SHARD_SECONDS // SCRIPT.SHARD_PLUGIN.DEFAULT_SECONDS) + 1):
         (root / "tests/platform/hub" / f"test_{index}.py").write_text("")
     SCRIPT.importers.cache_clear()
     assert SCRIPT.plan(["src/agent_hub/x.py"], root)["shards"] == 2
+
+
+def test_the_shards_of_a_pull_request_follow_the_measured_seconds(tmp_path: Path) -> None:
+    root = tree(tmp_path)
+    (root / "tests/platform/hub/test_long.py").write_text("")
+    # one measured file longer than every shard together: the most shards there are, never more
+    table = {"files": {"hub/test_long.py": SCRIPT.SHARD_SECONDS * SCRIPT.SHARDS}}
+    (root / "tests/platform/shard_seconds.json").write_text(json.dumps(table), encoding="utf-8")
+    SCRIPT.importers.cache_clear()
+    assert SCRIPT.plan(["src/agent_hub/x.py"], root)["shards"] == SCRIPT.SHARDS
+    found = SCRIPT._test_files(root, ["tests/platform/hub/test_long.py", "tests/platform/absent"])
+    assert found == ["hub/test_long.py"]
+
+
+def test_the_fewest_shards_that_keep_each_within_the_limit() -> None:
+    limit = SCRIPT.SHARD_SECONDS
+    assert SCRIPT.shard_count([], {}) == 1
+    assert SCRIPT.shard_count(["a.py"], {"a.py": limit}) == 1
+    assert SCRIPT.shard_count(["a.py", "b.py"], {"a.py": limit, "b.py": 0.1}) == 2
+    assert SCRIPT.shard_count(["a.py", "b.py", "c.py"], {"a.py": limit / 2, "b.py": limit / 2, "c.py": limit}) == 2
+    files = [f"t{index}.py" for index in range(SCRIPT.SHARDS + 1)]
+    assert SCRIPT.shard_count(files, dict.fromkeys(files, limit)) == SCRIPT.SHARDS  # capped
+
+
+def _largest_shard(seconds: dict[str, float], count: int) -> float:
+    loads = [0.0] * count
+    for name, shard in SCRIPT.SHARD_PLUGIN.assign(seconds, count, seconds).items():
+        loads[shard - 1] += seconds[name]
+    return max(loads)
+
+
+def test_the_whole_suite_gets_the_fewest_shards_its_measured_seconds_allow() -> None:
+    """`SHARDS` is the smallest count that keeps every shard of the committed table within `SHARD_SECONDS` (renew it
+    with the table)."""
+    seconds = SCRIPT._seconds(REPO_ROOT)
+    assert _largest_shard(seconds, SCRIPT.SHARDS) <= SCRIPT.SHARD_SECONDS < _largest_shard(seconds, SCRIPT.SHARDS - 1)
+    # 10 % below the 360 s of tests a shard has on GitHub's runners, by the fit and by the plain ratio of 8 December
+    assert max(112 + 0.313 * SCRIPT.SHARD_SECONDS, 0.442 * SCRIPT.SHARD_SECONDS) <= 0.9 * 360
 
 
 def test_a_test_that_reads_a_changed_file_by_its_path_is_selected(tmp_path: Path) -> None:
