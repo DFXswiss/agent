@@ -10,6 +10,8 @@ that does not open.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import re
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
@@ -49,6 +51,8 @@ class Bot:
     accounts: tuple[Account, ...]
     username: str | None = None
     """The record's `bot_username` (None: the record names none); a `/start@<username>` is addressed to this bot."""
+    prompt_key: bytes = b""
+    """The key of the prompt IDs of this bot's updates (`prompt_key` of the token; in memory only, for the block)."""
 
     def account(self, user_id: object) -> Account | None:
         return next((found for found in self.accounts if found.user_id == user_id), None)
@@ -91,6 +95,12 @@ def username_of(body: Mapping[str, Any]) -> str | None:
     return found if isinstance(found, str) else None
 
 
+def prompt_key(token: str) -> bytes:
+    """The HMAC key of the prompt IDs of the token's bot (`telegram.inbound.prompt_id`): derived from the token, so
+    every device that holds it derives the same IDs and nobody without it can guess one."""
+    return hmac.new(token.encode(), b"telegram-prompt-id", hashlib.sha256).digest()
+
+
 def make_client(token: str) -> telegram_client.TelegramClient:
     return telegram_client.TelegramClient(token, telegram_client.TelegramOptions(transport=TRANSPORT))
 
@@ -109,8 +119,12 @@ async def opened(context: Any, owner: str) -> AsyncIterator[tuple[Bot, telegram_
         token, bot_id, accounts = checked(body)
         current = await version(context, owner)
         client = make_client(token)
+        key = prompt_key(token)
         del token
         try:
-            yield Bot(version=current or 0, bot_id=bot_id, accounts=accounts, username=username_of(body)), client
+            found = Bot(
+                version=current or 0, bot_id=bot_id, accounts=accounts, username=username_of(body), prompt_key=key
+            )
+            yield found, client
         finally:
             await client.aclose()

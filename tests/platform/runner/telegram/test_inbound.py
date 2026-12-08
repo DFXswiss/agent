@@ -26,6 +26,7 @@ from .support import (
     USER,
     Rig,
     bot_body,
+    bot_of,
     guest,
     message,
     refusal,
@@ -253,7 +254,7 @@ def test_an_unknown_outcome_is_handed_over_again_with_the_same_id(
         delivery.env.failures = [GuestRefused("orchestrator", 409, "id_conflict", cause="prompt_taken")]
         assert await poll(rig) == 0.0
         found = await updates(rig)
-        assert found[1] == (store.ACCEPTED, found[1][1], inbound.prompt_id(rig.hub.bot_ids[ALICE], message(1, "x")))
+        assert found[1] == (store.ACCEPTED, found[1][1], inbound.prompt_id(bot_of(), message(1, "x")))
         assert len(set(delivery.env.prompt_ids)) == 1  # every hand-over of the update carried the same ID
         assert rig.bot.sent == []
         assert "deliver_unknown owner=" in rig.env.log()
@@ -276,6 +277,42 @@ def test_an_unknown_outcome_is_handed_over_again_with_the_same_id(
     run(store_dsn, monkeypatch, body)
 
 
+def test_an_unknown_outcome_never_ends_not_delivered(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Defect 4 of Review 1: once a hand-over had an unknown outcome, the update keeps it on its row (`unknown`), and
+    holds for any other reason afterwards (`state_conflict` until `MAX_HOLDS`) end `uncertain` with "may not have
+    arrived" - never "not delivered" for a text that may have arrived. The same for an update found `delivering`."""
+    monkeypatch.setattr(inbound, "MAX_HOLDS", 3)
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        rig.bot.updates = [message(1, "maybe arrived")]
+        delivery.env.failures = [
+            GuestUnreachable("orchestrator"),
+            GuestRefused("orchestrator", 409, "state_conflict"),
+            GuestRefused("orchestrator", 409, "state_conflict"),
+        ]
+        assert await poll(rig) == bridge.HOLD_S
+        assert await poll(rig) == bridge.HOLD_S
+        assert await rig.rows("SELECT unknown FROM runner.telegram_update WHERE update_id = 1") == [(True,)]
+        assert await poll(rig) == 0.0
+        assert (await updates(rig))[1][0] == store.UNCERTAIN
+        assert rig.bot.sent == [(CHAT, texts.MAY_NOT_HAVE_ARRIVED)]
+        # found `delivering` after a stop, then kept until the limit: "may not have arrived" as well
+        async with rig.env.pool.connection() as conn:
+            await store.mark(conn, ALICE, 2, store.DELIVERING)
+            await store.mark(conn, ALICE, 2, store.HELD)
+            await store.mark(conn, ALICE, 2, store.HELD)
+            await store.mark(conn, ALICE, 2, store.DELIVERING)
+        rig.bot.updates = [message(2, "cut")]
+        delivery.env.failures = [GuestRefused("orchestrator", 409, "state_conflict")]
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent[-1] == (CHAT, texts.MAY_NOT_HAVE_ARRIVED)
+        assert (await updates(rig))[2][0] == store.UNCERTAIN
+
+    run(store_dsn, monkeypatch, body)
+
+
 def test_a_hand_over_cut_by_a_stop_is_handed_over_again(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """An update found `delivering` was handed to the guest before the daemon stopped: handed over again with the same
     event ID (the hub refuses a repeat as `prompt_taken`, so it arrives once); an account removed meanwhile settles it
@@ -290,7 +327,7 @@ def test_a_hand_over_cut_by_a_stop_is_handed_over_again(store_dsn: str, monkeypa
         rig.bot.updates = [message(1, "cut"), message(2, "cut", user=9999, chat=9999)]
         assert await poll(rig) == 0.0
         assert delivery.env.handed == [(MAIN, "cut")]
-        assert delivery.env.prompt_ids == [inbound.prompt_id(rig.hub.bot_ids[ALICE], message(1, "cut"))]
+        assert delivery.env.prompt_ids == [inbound.prompt_id(bot_of(), message(1, "cut"))]
         assert rig.bot.sent == []
         found = await updates(rig)
         assert (found[1][0], found[2][0]) == (store.ACCEPTED, store.UNCERTAIN)

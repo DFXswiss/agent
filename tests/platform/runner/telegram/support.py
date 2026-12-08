@@ -166,6 +166,11 @@ def message(
     return {"update_id": update_id, kind: body}
 
 
+def bot_of(bot_id: int = BOT_ID, token: str = TOKEN) -> bot.Bot:
+    """The opened record's metadata of the bot of `token` as `bot.opened` yields it (with its prompt key)."""
+    return bot.Bot(version=1, bot_id=bot_id, accounts=(), prompt_key=bot.prompt_key(token))
+
+
 def bot_body(token: str = TOKEN, bot_id: int = BOT_ID, accounts: list[Json] | None = None) -> Json:
     return {
         "token": token,

@@ -38,8 +38,10 @@ from .support import (
     MAIN,
     NEWER,
     OTHER_BOT_ID,
+    OTHER_TOKEN,
     Guest,
     Rig,
+    bot_of,
     guest,
     message,
     run,
@@ -82,15 +84,18 @@ async def another_device(rig: Rig) -> None:
 def test_the_prompt_id_is_the_same_on_every_device() -> None:
     """A UUIDv7 whose millisecond part is the message's date and whose rest comes from the bot and the update ID."""
     update = message(41, "hello")
-    first = inbound.prompt_id(BOT_ID, update)
-    assert first == inbound.prompt_id(BOT_ID, message(41, "another text, the same update"))
+    first = inbound.prompt_id(bot_of(), update)
+    assert first == inbound.prompt_id(bot_of(), message(41, "another text, the same update"))
     assert is_uuid7(first)
     assert uuid7_ms(first) == update["message"]["date"] * 1000
-    assert first != inbound.prompt_id(BOT_ID, message(42, "hello"))
-    assert first != inbound.prompt_id(OTHER_BOT_ID, update)
+    assert first != inbound.prompt_id(bot_of(), message(42, "hello"))
+    assert first != inbound.prompt_id(bot_of(OTHER_BOT_ID, OTHER_TOKEN), update)
+    # the random part is keyed by the token: another token of the same bot ID gives another ID (nobody without the
+    # token can derive it)
+    assert first != inbound.prompt_id(bot_of(BOT_ID, OTHER_TOKEN), update)
     # an update without a message or without a date takes the millisecond 0
-    assert uuid7_ms(inbound.prompt_id(BOT_ID, {"update_id": 41, "callback_query": {"id": "1"}})) == 0
-    assert uuid7_ms(inbound.prompt_id(BOT_ID, message(41, extra={"date": None}))) == 0
+    assert uuid7_ms(inbound.prompt_id(bot_of(), {"update_id": 41, "callback_query": {"id": "1"}})) == 0
+    assert uuid7_ms(inbound.prompt_id(bot_of(), message(41, extra={"date": None}))) == 0
 
 
 def test_a_settled_update_reaches_no_second_device(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -150,7 +155,7 @@ def test_a_repeat_on_a_second_device_is_refused_by_the_hub(store_dsn: str, monke
         # device B gets it again and hands it over with the same ID: the hub refuses the repeat
         await another_device(rig)
         assert await poll(rig) == 0.0
-        expected = inbound.prompt_id(BOT_ID, update)
+        expected = inbound.prompt_id(bot_of(), update)
         assert delivery.env.prompt_ids == [expected, expected]
         assert delivery.env.handed == [(MAIN, "only once")]  # one prompt
         assert await rig.rows("SELECT update_id, state, event_id::text FROM runner.telegram_update") == [
@@ -290,6 +295,7 @@ def test_ok_names_only_a_bot_get_me_confirmed(store_dsn: str, monkeypatch: pytes
         assert await poll(rig) == bridge.IDLE_S
         assert rig.bot.calls.count("getUpdates") == polls
         assert "code=request_invalid" in rig.env.log()
+        assert not (await row(rig)).served  # a refused status stops the mirror until the hub takes one again (S3)
 
     run(store_dsn, monkeypatch, body)
 

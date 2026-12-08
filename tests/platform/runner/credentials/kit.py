@@ -243,7 +243,8 @@ class CredHub(PlatformHub):
             return 400, {"error": "header_invalid"}
         # the hub's rule of `bot_id` (`records.put_record`, `telegram.store.require_stored`): required for a
         # `telegram_bot` record and equal to the stored mirror, refused for every other kind
-        if (kind == "telegram_bot" and body.get("bot_id") != self.bot_ids.get(owner)) or (
+        stored = self.bot_ids.get(owner)
+        if (kind == "telegram_bot" and (stored is None or body.get("bot_id") != stored)) or (
             kind != "telegram_bot" and "bot_id" in body
         ):
             return 400, {"error": "request_invalid", "detail": {"pointers": ["/bot_id"]}}

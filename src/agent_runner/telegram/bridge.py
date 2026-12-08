@@ -290,8 +290,8 @@ async def poll_once(context: Any, owner: str, backoff: Backoff, checked: dict[st
 
 async def _send_status(context: Any, sync: Any, poll: store.Poll) -> str:
     """`PUT /v1/device/telegram/{owner}` with the status of `poll` and its session (with `ok` the `bot_id` that `getMe`
-    confirmed): `SENT` (the row is `served`), `REFUSED` (a `403` also retires the owner here with the next candidate
-    session) or `UNREACHABLE`."""
+    confirmed): `SENT` (the row is `served`), `REFUSED` (the row is no longer `served`; a `403` also retires the owner
+    here with the next candidate session) or `UNREACHABLE`."""
     owner = poll.owner_id
     state, refused, blocked = poll.status
     body: dict[str, object] = {"session_id": poll.session_id, "state": state, "refused": refused, "blocked": blocked}
@@ -301,10 +301,12 @@ async def _send_status(context: Any, sync: Any, poll: store.Poll) -> str:
         await sync.client.request("PUT", f"/v1/device/telegram/{owner}", body)
     except HubRefusal as refusal:
         _line(context, f"status_refused owner={owner} code={refusal.code}")
-        if refusal.status in RETIRING:
-            async with session(context.pool) as conn:
+        async with session(context.pool) as conn:
+            if refusal.status in RETIRING:
                 found = await candidates(context, conn, owner)
                 await store.retire(conn, owner, following(found, poll.session_id))
+            else:  # the hub did not take it: the mirror stops until it takes one again
+                await store.unserve(conn, owner)
         return REFUSED
     except HubTransportError as error:
         _line(context, f"status_unreachable owner={owner} reason={error.reason}")

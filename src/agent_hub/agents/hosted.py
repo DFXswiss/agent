@@ -75,6 +75,10 @@ A user created after ADR-763 has exactly one, so the order decides only for user
 section 4: nothing of theirs is closed or deleted automatically; the owner decides what happens to the others)."""
 
 
+VIEW_SESSION_ID, VIEW_SESSION_DEVICE = 8, 10
+"""The columns `s.id` and `s.device_id` of a row of `_view_sql` (the newest main session and its device)."""
+
+
 def _view_sql() -> str:
     """The row of `view`: the user's hosted orchestrator (`THE_ONE_ORDER`) with its task, the task's newest main session
     (with what `status` judges) and that session's newest orchestrator agent."""
@@ -131,7 +135,10 @@ def newest_main(connection: Connection, user: UUID) -> tuple[UUID, UUID | None] 
     None without a hosted orchestrator or without a main session. The Telegram channel runs in
     that session (its status, `agent_hub.telegram`)."""
     row = connection.execute(_view_sql(), (user,)).fetchone()
-    return None if row is None or row[8] is None else (cast(UUID, row[8]), cast(UUID | None, row[10]))
+    if row is None:
+        return None
+    session_id, device = row[VIEW_SESSION_ID], row[VIEW_SESSION_DEVICE]
+    return None if session_id is None else (cast(UUID, session_id), cast(UUID | None, device))
 
 
 def newest_main_device(connection: Connection, user: UUID) -> UUID | None:

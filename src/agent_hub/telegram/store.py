@@ -128,9 +128,10 @@ def report(
         connection.execute("UPDATE hub.telegram_bot_use SET claimed = false WHERE owner_id = %s", (owner,))
         return MISMATCH
     moved = state_at is None or state != found.state
-    if not moved and (refused, blocked, reporter) == (found.refused, found.blocked, device):
-        return False
     claim = found.state in CLAIMING or (bool(claimed) and found.state not in RELEASING)
+    # unchanged only with the same claim too: a correct `ok` after a released claim (a mismatch) claims again
+    if not moved and (refused, blocked, reporter, claim) == (found.refused, found.blocked, device, bool(claimed)):
+        return False
     try:
         with connection.transaction():
             connection.execute(

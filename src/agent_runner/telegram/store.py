@@ -164,6 +164,13 @@ async def reported(conn: AsyncConnection[Any], owner: str, status: tuple[str, in
     )
 
 
+async def unserve(conn: AsyncConnection[Any], owner: str) -> None:
+    """The hub refused this device's status (any refusal but a retiring one): not `served` until it takes one again."""
+    await conn.execute(
+        "UPDATE runner.telegram_poll SET served = false, updated_at = now() WHERE owner_id = %s", (owner,)
+    )
+
+
 async def retire(conn: AsyncConnection[Any], owner: str, session_id: str) -> None:
     """The hub refused this device's status: it means another session (of another device, or another candidate here),
     which `session_id` - the next candidate - is asked for next (`session_created_at` stays the newest one seen)."""
@@ -174,26 +181,34 @@ async def retire(conn: AsyncConnection[Any], owner: str, session_id: str) -> Non
     )
 
 
-async def update(conn: AsyncConnection[Any], owner: str, update_id: int) -> tuple[str, int] | None:
-    """`(state, attempts)` of an update."""
+async def update(conn: AsyncConnection[Any], owner: str, update_id: int) -> tuple[str, int, bool] | None:
+    """`(state, attempts, unknown)` of an update; `unknown`: a hand-over of it had an outcome nobody can tell."""
     cur = await conn.execute(
-        "SELECT state, attempts FROM runner.telegram_update WHERE owner_id = %s AND update_id = %s",
+        "SELECT state, attempts, unknown FROM runner.telegram_update WHERE owner_id = %s AND update_id = %s",
         (owner, update_id),
     )
     row = await cur.fetchone()
-    return None if row is None else (str(row[0]), int(row[1]))
+    return None if row is None else (str(row[0]), int(row[1]), bool(row[2]))
 
 
 async def mark(
-    conn: AsyncConnection[Any], owner: str, update_id: int, state: str, *, event_id: str | None = None
+    conn: AsyncConnection[Any],
+    owner: str,
+    update_id: int,
+    state: str,
+    *,
+    event_id: str | None = None,
+    unknown: bool = False,
 ) -> None:
-    """Set an update's state; `held` counts one more attempt."""
+    """Set an update's state; `held` counts one more attempt; `unknown` once set stays set (a later outcome never
+    makes a hand-over with an unknown outcome a known one)."""
     await conn.execute(
-        "INSERT INTO runner.telegram_update (owner_id, update_id, state, attempts, event_id)"
-        " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (owner_id, update_id) DO UPDATE SET state = EXCLUDED.state,"
+        "INSERT INTO runner.telegram_update (owner_id, update_id, state, attempts, event_id, unknown)"
+        " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (owner_id, update_id) DO UPDATE SET state = EXCLUDED.state,"
         " attempts = runner.telegram_update.attempts + EXCLUDED.attempts,"
-        " event_id = COALESCE(EXCLUDED.event_id, runner.telegram_update.event_id), updated_at = now()",
-        (owner, update_id, state, 1 if state == HELD else 0, event_id),
+        " event_id = COALESCE(EXCLUDED.event_id, runner.telegram_update.event_id),"
+        " unknown = runner.telegram_update.unknown OR EXCLUDED.unknown, updated_at = now()",
+        (owner, update_id, state, 1 if state == HELD else 0, event_id, unknown),
     )
 
 

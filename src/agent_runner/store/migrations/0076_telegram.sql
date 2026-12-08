@@ -9,9 +9,10 @@
 -- status of this device with `session_id`, `retired` once it refused one (it means another session; `session_id` is
 -- then the next local candidate it is asked for, `session_created_at` stays the newest one seen).
 -- `telegram_update`: one row per update of an owner that is not confirmed at Telegram yet (deleted once the offset
--- passed it): `held` (waits for the orchestrator, `attempts`), `delivering` (handed to the guest, outcome not known:
--- a crash here makes it `uncertain`, never a second prompt), `accepted` (with the prompt's `event_id`), `uncertain`,
--- `refused`, `answered`.
+-- passed it): `held` (waits for the orchestrator, `attempts`), `delivering` (handed to the guest, outcome not known
+-- yet: handed over again with the same event ID after a crash), `accepted` (with the prompt's `event_id`), `uncertain`,
+-- `refused`, `answered`; `unknown` once a hand-over of it had an outcome nobody can tell (its last fixed text is then
+-- "may not have arrived", never "not delivered").
 -- `telegram_out`: the mirror, one row per assistant message of a session and linked chat: `parts_sent` of its parts
 -- (a part that went out is never sent again), `attempts` and `next_at` of the retry.
 -- `telegram_notice`: the one-time end-to-end notice per linked Telegram account.
@@ -41,6 +42,7 @@ CREATE TABLE runner.telegram_update (
         CHECK (state IN ('held', 'delivering', 'accepted', 'uncertain', 'refused', 'answered')),
     attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
     event_id uuid,
+    unknown boolean NOT NULL DEFAULT false,
     updated_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (owner_id, update_id)
 );

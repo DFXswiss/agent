@@ -42,6 +42,7 @@ The text of an update is never stored or logged; the rows hold IDs and states on
 from __future__ import annotations
 
 import hashlib
+import hmac
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -102,6 +103,8 @@ class _Item:
     attempts: int
     verdict: Verdict
     prompt_id: str
+    unknown: bool = False
+    """A hand-over of the update had an outcome nobody can tell (its last fixed text is "may not have arrived")."""
 
     @property
     def owner(self) -> str:
@@ -112,13 +115,15 @@ def _id(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
-def prompt_id(bot_id: int, update: Mapping[str, Any]) -> str:
+def prompt_id(found_bot: Bot, update: Mapping[str, Any]) -> str:
     """The event ID of the prompt of an update: a UUIDv7 whose millisecond part is the message's `date` (0 without one)
-    and whose random part comes from the bot and the update ID - every device derives the same ID, so the hub refuses
-    a second hand-over of one update (module docstring)."""
+    and whose random part is an HMAC of the bot and the update ID under a key derived from the bot's token
+    (`Bot.prompt_key`) - every device that holds the token derives the same ID, so the hub refuses a second hand-over of
+    one update (module docstring), and nobody without the token can guess it."""
     found = _message(update)
     date = _id(found[0].get("date")) if found is not None else None
-    digest = hashlib.sha256(f"telegram-prompt:{bot_id}:{int(update['update_id'])}".encode()).digest()
+    message = f"{found_bot.bot_id}:{int(update['update_id'])}".encode()
+    digest = hmac.new(found_bot.prompt_key, message, hashlib.sha256).digest()
     return uuid7(max(date or 0, 0) * 1000, digest[:10])
 
 
@@ -305,12 +310,16 @@ async def _refused(item: _Item, refused: GuestRefused) -> bool:
 
 
 async def _hold(item: _Item, *, unknown: bool = False) -> bool:
-    """Keep the update for a later pass; after `MAX_HOLDS` passes a fixed text settles it: "not delivered", or for an
-    update whose last hand-over had an unknown outcome (`unknown`) "may not have arrived" (`uncertain`). A kept update
-    is handed over again with the same event ID: the hub refuses a repeat (`prompt_taken`), so nothing arrives twice."""
+    """Keep the update for a later pass; after `MAX_HOLDS` passes a fixed text settles it: "not delivered", or, once
+    any hand-over of the update had an unknown outcome (`unknown` now, or `item.unknown` kept on its row, also for an
+    update found `delivering`), "may not have arrived" (`uncertain`) - never "not delivered" for a text that may have
+    arrived. A kept update is handed over again with the same event ID: the hub refuses a repeat (`prompt_taken`), so
+    nothing arrives twice."""
+    unknown = unknown or item.unknown
     if item.attempts + 1 >= MAX_HOLDS:
         return await (_uncertain(item) if unknown else _answer(item, texts.NOT_DELIVERED))
-    await _mark(item.context, item.owner, item.update_id, store.HELD)
+    async with session(item.context.pool) as conn:
+        await store.mark(conn, item.owner, item.update_id, store.HELD, unknown=unknown)
     return False
 
 
@@ -332,7 +341,9 @@ async def handle(context: Any, poll: Poll, bot: Bot, client: TelegramClient, upd
     if found is not None and found[0] in store.SETTLED:
         return SETTLED  # a duplicate delivery of an update handled before
     attempts = 0 if found is None else found[1]
-    item = _Item(context, poll, client, update_id, attempts, classify(update, bot), prompt_id(bot.bot_id, update))
+    # an update found `delivering` was handed over when the daemon stopped: its outcome is unknown
+    unknown = found is not None and (found[2] or found[0] == store.DELIVERING)
+    item = _Item(context, poll, client, update_id, attempts, classify(update, bot), prompt_id(bot, update), unknown)
     if found is not None and found[0] == store.DELIVERING and item.verdict.action != PROMPT:
         # handed over before the daemon stopped, and its account is no longer linked: nothing is sent again
         await _settle(context, owner, update_id, store.UNCERTAIN)

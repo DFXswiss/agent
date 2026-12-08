@@ -34,7 +34,7 @@ from agent_platform import relay, tasks
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
-from agent_platform.session import _input, _uuid
+from agent_platform.session import checked_uuid, read_input
 from agent_platform.telegrambot import LINK_PHASES
 
 COMMAND = "telegram-prompt"
@@ -77,13 +77,13 @@ def cmd_telegram_prompt(args: argparse.Namespace, context: Context) -> dict[str,
     """Step 1, then the rest on the paired account (module docstring)."""
     if not args.session or relay.relay_path() is None:
         raise PlatformError("invalid_argument")
-    given = _input(context.read_stdin(), {"session_id", "task_id", "text", "prompt_id"})
-    _uuid(given["session_id"])
-    _uuid(given["task_id"])
-    _uuid(given["prompt_id"])
+    given = read_input(context.read_stdin(), {"session_id", "task_id", "text", "prompt_id"})
+    checked_uuid(given["session_id"])
+    checked_uuid(given["task_id"])
+    checked_uuid(given["prompt_id"])
     if not isinstance(given["text"], str):
         raise PlatformError("invalid_argument")
-    tasks._prompt(given["text"])
+    tasks.checked_prompt(given["text"])
     account = context.account(args)
     try:
         return telegram_prompt(account, given)

@@ -158,7 +158,7 @@ def derive_title(prompt: str) -> str:
     return ""
 
 
-def _prompt(text: str) -> str:
+def checked_prompt(text: str) -> str:
     if not 1 <= len(text) <= PROMPT_MAX or not text.strip():
         raise PlatformError("invalid_argument")
     return text
@@ -249,7 +249,7 @@ def task_create(
     a first prompt (`start`, KONZEPT E-56: the window, where the person types into Claude Code); `title` names such a
     task and it is no analysis (`invalid_argument` otherwise)."""
     org = find_org(account, _id(wg))
-    prompt = None if text is None else _prompt(text)
+    prompt = None if text is None else checked_prompt(text)
     if prompt is not None:
         fixed = derive_title(prompt) if title is None else title
     elif title is None or analysis is not None:
@@ -404,7 +404,7 @@ def send_prompt(
     row = _task_row(account, task)
     wg = str(row["wg_id"])
     org = find_org(account, wg)
-    prompt = _prompt(text)
+    prompt = checked_prompt(text)
     sealed = attachments.seal(account, org, wg, files) if files else []
     refs = [ref for ref, _object, _chunks in sealed]
     body: dict[str, object] = {"attachments": refs, "text": prompt}

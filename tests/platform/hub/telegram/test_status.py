@@ -138,6 +138,12 @@ def test_ok_names_the_bot_the_device_confirmed(world: World, fleet: Fleet, bot: 
         400,
         {"error": "request_invalid", "detail": {"pointers": ["/bot_id"]}},
     )
+    # `bot_id` belongs to `ok` only (S2)
+    other_state = bot.client().put(
+        f"/v1/device/telegram/{bot.user.id}",
+        json={"session_id": bot.scene.session, "state": "unreachable", "refused": 0, "blocked": 0, "bot_id": BOT_ID},
+    )
+    assert (other_state.status_code, other_state.json()["detail"]) == (400, {"pointers": ["/bot_id"]})
     assert bot.status("ok").status_code == 200
     assert bot.claimed()
     mismatch = bot.status("ok", 3, 0, bot_id=BOT_ID + 1)
@@ -145,7 +151,12 @@ def test_ok_names_the_bot_the_device_confirmed(world: World, fleet: Fleet, bot: 
     assert not bot.claimed()
     assert bot.stored() == [(record["header"]["id"], BOT_ID, "ok", 0, 0, bot.stored()[0][5], bot.device.id)]
     assert len(audits(bot)) == 1  # the refused report wrote no audit row of its own
-    # the owner of V stores and claims it now
+    # a correct `ok` after the mismatch claims again (state and counters unchanged: the claim alone is a change)
+    assert bot.status("ok").status_code == 200
+    assert bot.claimed()
+    # a further mismatch releases it once more; the owner of V stores and claims it now
+    assert bot.status("ok", bot_id=BOT_ID + 1).status_code == 400
+    assert not bot.claimed()
     owner_of_v = Bot.build(world, fleet)
     assert owner_of_v.put(owner_of_v.record(), 0).status_code == 200
     assert owner_of_v.status("ok").status_code == 200
@@ -178,10 +189,10 @@ def test_no_device_and_no_other_user_reads_the_status(world: World, fleet: Fleet
 
 
 def test_only_the_session_the_hub_names_reports(bot: Bot) -> None:
-    """Defects 4 and 5 of Review 1: the status names its session. Two hosted orchestrators of the owner on one device:
-    only the newest one's newest main session reports (the older one's session on the same device is refused, as an
-    older main session of the newest one is), and closing the newer orchestrator hands the channel back to the older
-    one's session."""
+    """Defects 4 and 5 of Review 1: the status names its session. Two hosted orchestrator rows of the owner on one
+    device (as rows from before ADR-763 can be): only the newest main session of the one the hub names (`THE_ONE_ORDER`)
+    reports (the other's session on the same device is refused, as an older main session of the named one is), and
+    when the named one's task closes, the open one is named and its session reports again."""
     bot.created()
     first = bot.scene.session
     assert bot.status(session=first).status_code == 200
@@ -197,7 +208,7 @@ def test_only_the_session_the_hub_names_reports(bot: Bot) -> None:
     _task, newer = insert_session(bot.hub, bot.scene.draft, bot.user, bot.device, task=task)
     refused(bot.status("ok", session=second), 403, "device_not_assigned")
     assert bot.status("ok", session=newer).status_code == 200
-    # closing the newer orchestrator hands the channel back: the older one's session reports again
+    # the named one's task closes: the hub names the open one, and its session reports again
     execute(bot.hub, "UPDATE hub.task SET state = 'closed', closed_at = state_at WHERE id = %s", task)
     assert bot.serving_session() == first
     refused(bot.status("conflict", session=newer), 403, "device_not_assigned")

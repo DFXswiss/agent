@@ -6,20 +6,20 @@
 | `GET /v1/me/telegram` | `user`: the status of the caller's bot |
 
 The bridge of the runner that runs the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`,
-also when closed) talks to Telegram and reports here what the page "Telegram" shows: the state of the bot
-(`unchecked`, `ok`, `token_revoked`, `conflict`, `unreachable`, `mismatch`) and the counters of refused and blocked
-updates (`agent_hub.telegram.store.report`). Only the newest main session of that orchestrator
+also when closed) talks to Telegram and reports here what the page "Telegram" shows: the state of the bot (`unchecked`,
+`ok`, `token_revoked`, `conflict`, `unreachable`, `mismatch`) and the counters of refused and blocked updates
+(`agent_hub.telegram.store.report`). Only the newest main session of that orchestrator
 (`agent_hub.agents.hosted.newest_main`), named as `session_id`, on its device reports; any other device or session, and
 every device for a user without such a session on a device (also an unknown or malformed ID), is `403
 device_not_assigned` alike (the code of the device request `telegram.link` for a device that does not serve the
-channel), so the route tells no device whether a user has a hosted orchestrator. The serving device of an owner
-without a `telegram_bot` record gets `404 not_found`. With `ok` the device names the `bot_id` its `getMe` confirmed
-(`400 request_invalid` `/bot_id` without it); one that is not the row's releases the record's claim on its bot and is
-`400 request_invalid` `/bot_id` (the owner's write named another bot than its sealed token's). The report also decides
-the claim (`store.report`: `409 id_conflict` with reason `bot_in_use` when another user's claim holds the bot). A change
-is audited as `telegram.status` (state and counters); an unchanged report writes nothing. `GET /v1/me/telegram`
-answers `{"telegram": null}` without a record, else `{"telegram": {bot_id, state, state_at, refused, blocked}}` (read
-audit `read.me.telegram`). The routes add no write of the hosted orchestrator's agent
+channel), so the route tells no device whether a user has a hosted orchestrator. The serving device of an owner without
+a `telegram_bot` record gets `404 not_found`. With `ok` the device names the `bot_id` its `getMe` confirmed (`400
+request_invalid` `/bot_id` without it, and with any other state); one that is not the row's releases the record's claim
+on its bot and is `400 request_invalid` `/bot_id` (the owner's write named another bot than its sealed token's). The
+report also decides the claim (`store.report`: `409 id_conflict` with reason `bot_in_use` when another user's claim
+holds the bot). A change is audited as `telegram.status` (state and counters); an unchanged report writes nothing. `GET
+/v1/me/telegram` answers `{"telegram": null}` without a record, else `{"telegram": {bot_id, state, state_at, refused,
+blocked}}` (read audit `read.me.telegram`). The routes add no write of the hosted orchestrator's agent
 (`agent_hub.agents.scope.ORCHESTRATION_WRITES`); its reads stay open as for every agent.
 """
 
@@ -63,7 +63,7 @@ class StatusBody(BaseModel):
 @router.put("/v1/device/telegram/{owner}", auth="device", right="device:session")
 async def put_status(context: Context, principal: ActiveDevice, owner: str, body: StatusBody) -> dict[str, Any]:
     device, owner_id, now = device_id(principal), parse_id(owner), context.clock()
-    if body.state == "ok" and body.bot_id is None:
+    if (body.state == "ok") != (body.bot_id is not None):  # `bot_id` with `ok` and only there
         raise HubError("request_invalid", detail=BOT_POINTER)
     found = store.Report(body.state, body.refused, body.blocked, body.bot_id)
 
