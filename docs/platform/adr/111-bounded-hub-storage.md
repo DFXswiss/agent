@@ -191,7 +191,10 @@ existing deletion points to the owner ([Offene Abweichungen](../KONZEPT.md#d-off
    `bundles/<owner>/<name>/git.bundle` of the workspace, outside every repository directory, so the reduction of
    section 1 kept it in every checkpoint; and a session without a base (one that only fetched a bundle, a review)
    was not reduced at all. `gitpart.reduce` now runs for every archive and leaves out `bundles/` (`gitpart.BUNDLES`);
-   `checkpoint_taken` names `bundle_files` and `bundle_bytes`. A restored session requests `github.bundle` again.
+   `checkpoint_taken` names `bundle_files` and `bundle_bytes`. Everything below `bundles/` is left out, also a file a
+   session put there itself: the directory belongs to `github.bundle`. The restored session is not told which bundles
+   are missing (its restore note names only the rebuildable directories); it finds a bundle missing when it uses it
+   and requests `github.bundle` again, which the platform does not deduplicate.
 4. **The data volume is watched.** `AGENT_HUB_DATA_VOLUME_DIR` names a directory on the database's file system (a
    read-only mount in the hub's container suffices); the job `storage.textfile` writes its size, free bytes and used
    ratio into `agent_hub.prom`. Rules `agent-hub-data-volume-warning` (above 80 % for 10 minutes) and
