@@ -13,6 +13,7 @@ from typing import Any
 import httpx
 import pytest
 
+from agent_runner.credentials import cache
 from agent_runner.telegram import bot, bridge, mirror, store, texts
 from agent_runner.telegram.bot import Revoked
 from agent_runner.telegram.client import split_text
@@ -363,6 +364,37 @@ def test_nothing_to_mirror_to(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -
         monkeypatch.setattr(mirror, "runtime", lambda _context: None)
         assert await once(rig) == 30.0
         assert rig.bot.sent == []
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_only_the_record_get_me_confirmed_sends(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The mirror sends only with the cached record whose version `getMe` confirmed (`confirmed_version`, `record_id`):
+    a newer version (a new token) or a record connected again (another ID at version 1) waits (`idle`) until the
+    poller checked it, then the message goes."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        await rig.output("first", "m1")
+        await rig.record(version=2)  # cached, not checked yet
+        assert await once(rig) == 30.0
+        assert rig.telegram.requests == []
+        await rig.served()  # the poller checked version 2
+        assert await once(rig) == 2.0
+        assert rig.bot.sent == [(CHAT, "first")]
+        # disconnected and connected again: another record at version 1; the row's confirmed version is 1 as well (set
+        # here), but of the former record, so only the record ID tells them apart
+        async with rig.env.pool.connection() as conn:
+            await store.confirm_bot(conn, ALICE, 1)
+        del rig.hub.records[(ALICE, bot.KIND)]
+        await cache.purge(rig.context, ALICE, bot.KIND)  # the device's purge after the hint of the deletion
+        await rig.record()
+        await rig.output("second", "m2", ts="2026-11-25T10:01:00.000Z")
+        assert await once(rig) == 30.0
+        assert rig.bot.sent == [(CHAT, "first")]
+        await rig.served()
+        assert await once(rig) == 2.0
+        assert rig.bot.sent == [(CHAT, "first"), (CHAT, "second")]
 
     run(store_dsn, monkeypatch, body)
 

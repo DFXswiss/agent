@@ -6,7 +6,9 @@ Telegram chat texts in plaintext; it is to move to the central executor of ADR-5
 amendment of ADR-538.
 
 Every assistant text message of the served main session (`telegram_poll.session_id`, only while the row is `served`:
-the hub took this device's status with that session, `bridge.serving`) - a `session.output` record of
+the hub took this device's status with that session, `bridge.serving`; and only with the cached record whose version
+`getMe` confirmed, `telegram_poll.confirmed_version` and `record_id`: a newer token, or the token of a record connected
+again, sends nothing before the poller checked it) - a `session.output` record of
 the guest: role assistant, text only; tool calls and tool results are other kinds and never mirrored - goes at least
 once to
 every linked chat of the owner's record, in order, also the answers to prompts of the web client and the texts the
@@ -213,6 +215,8 @@ async def mirror_once(context: Any, owner: str, idle: float, every: float) -> fl
     if sync is None or poll is None or current is None or not poll.served or poll.state in store.STOPPED:
         return idle
     async with bot.opened(context, owner) as (found, client):
+        if (found.version, found.record_id) != (poll.confirmed_version, poll.record_id):
+            return idle  # `getMe` has not confirmed this record's token (yet): nothing goes out with it
         if not found.accounts:
             return idle
         paused = bot.pause_of(context, owner, found.bot_id).remaining()
