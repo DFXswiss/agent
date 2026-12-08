@@ -37,11 +37,18 @@ def test_an_admin_switches_the_release_on_and_off(logs: Logs) -> None:
     # the same state again changes nothing and writes no second row
     assert logs.release().json() == body
     assert logs.release(False).json() == {"released": False, "set_by": None, "set_at": None}
+    assert logs.release(False).json() == {"released": False, "set_by": None, "set_at": None}
+    assert view(logs)[1]["released"] is False
+    # switching it off keeps the row (the hub deletes nothing it received, rule E-66) with who changed it last
+    assert logs.desk.rows("SELECT enabled, set_by::text FROM hub.logs_release") == [(False, admin.id)]
+    again = logs.release().json()
+    assert (again["released"], again["set_by"]) == (True, admin.id)
     assert [(row[0], row[2], row[4]) for row in logs.audits("logs.release")] == [
         ("ok", admin.id, {"enabled": True}),
         ("ok", admin.id, {"enabled": False}),
+        ("ok", admin.id, {"enabled": True}),
     ]
-    assert logs.desk.rows("SELECT count(*) FROM hub.logs_release") == [(0,)]
+    assert logs.desk.rows("SELECT count(*), bool_and(enabled) FROM hub.logs_release") == [(1, True)]
 
 
 def test_only_an_admin_of_the_organization_releases(logs: Logs) -> None:

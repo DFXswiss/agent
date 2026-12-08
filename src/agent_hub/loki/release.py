@@ -2,8 +2,10 @@
 4.5 `GET`/`PUT /v1/workgroups/{wg}/logs`).
 
 - **Release** (`set_release`, `org:admin` of the workgroup's organization, not on an archived workgroup): `enabled`
-  true stores the row of `hub.logs_release` (who, when), false deletes it; nothing is released by default. A change is
-  audited as `logs.release` (`{enabled}`); the same state again changes nothing (`unchanged`).
+  switches `enabled` of the workgroup's row of `hub.logs_release` and records who changed it and when; the row stays
+  when the release is switched off (the hub deletes nothing it received, rule E-66), and nothing is released by
+  default (no row). A change is audited as `logs.release` (`{enabled}`); the same state again changes nothing
+  (`unchanged`).
 - **View** (`view`, `wg:read`): whether the workgroup is released (by whom, since when), whether the hub holds a login
   at the log store at all (`configured`), and the record of its log queries, newest first and paged (ADR-086 section
   2, key `(started_at, operation_id/attempt)`): task, session, task owner, the person of the turn, the LogQL text, the
@@ -50,7 +52,9 @@ def window(before: str | None, limit: str | None) -> paging.Window:
 
 
 def _release(connection: Connection, wg: UUID) -> dict[str, Any]:
-    row = connection.execute("SELECT set_by, set_at FROM hub.logs_release WHERE wg_id = %s", (wg,)).fetchone()
+    row = connection.execute(
+        "SELECT set_by, set_at FROM hub.logs_release WHERE wg_id = %s AND enabled", (wg,)
+    ).fetchone()
     if row is None:
         return {"released": False, "set_by": None, "set_at": None}
     return {"released": True, "set_by": str(row[0]), "set_at": _time(row[1])}
@@ -112,16 +116,16 @@ def set_release(connection: Connection, user: UUID, wg: UUID, enabled: bool, now
     rights.require(connection, user, rights.ORG_ADMIN, org_id=org, write=True)
     if rights.wg_archived(connection, wg):
         raise HubError("forbidden")
-    current = connection.execute("SELECT 1 FROM hub.logs_release WHERE wg_id = %s FOR UPDATE", (wg,)).fetchone()
-    if (current is not None) == enabled:
+    current = connection.execute("SELECT enabled FROM hub.logs_release WHERE wg_id = %s FOR UPDATE", (wg,)).fetchone()
+    if (current is not None and current[0]) == enabled:
         unchanged()
         return _release(connection, wg)
-    if enabled:
-        connection.execute(
-            "INSERT INTO hub.logs_release (wg_id, org_id, set_by, set_at) VALUES (%s, %s, %s, %s)", (wg, org, user, now)
-        )
-    else:
-        connection.execute("DELETE FROM hub.logs_release WHERE wg_id = %s", (wg,))
+    connection.execute(
+        "INSERT INTO hub.logs_release (wg_id, org_id, enabled, set_by, set_at) VALUES (%s, %s, %s, %s, %s)"
+        " ON CONFLICT (wg_id) DO UPDATE SET enabled = EXCLUDED.enabled, set_by = EXCLUDED.set_by,"
+        " set_at = EXCLUDED.set_at",
+        (wg, org, enabled, user, now),
+    )
     append_audit(
         connection,
         AuditRow(

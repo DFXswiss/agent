@@ -331,7 +331,7 @@ class Estate:
             ),
             (
                 # the workgroup released for production logs and one log query a session ran (ADR-775)
-                "INSERT INTO hub.logs_release (wg_id, org_id, set_by, set_at) VALUES (%s, %s, %s, %s)",
+                "INSERT INTO hub.logs_release (wg_id, org_id, enabled, set_by, set_at) VALUES (%s, %s, true, %s, %s)",
                 (wg, org, writer.id, now),
             ),
             (

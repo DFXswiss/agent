@@ -15,7 +15,9 @@ hub with the operation, the session, the attempt and the parameters. **Admission
 7. this attempt of the operation has not run yet;
 8. the bounds (`MAX_OPEN`, `MAX_OPEN_OWNER`, `MAX_PER_MINUTE_OWNER`, `MAX_PER_MINUTE_TASK`), counted over
    `hub.log_query` under one transaction lock, so two admissions never both see room for one query; an attempt that
-   did not finish within `STALE` (a hub restart under it) no longer counts as open.
+   did not finish within `STALE` (a hub restart under it) no longer counts as open. Not the bounds of `dfx.debug`
+   (`agent_runner.dfxdebug.limits`): those are a pre-check of one runner device over its own operations, while the
+   hub's one login serves every device (ADR-775 section 5 names this deviation).
 
 A refused step 2 to 8 is `Refused` with the operation's error code and a sentence that names the remedy (E-05), and an
 audit row `loki.read` with result `denied` and the code. An admitted attempt is stored in `hub.log_query` (who, which
@@ -172,7 +174,10 @@ def _operation(connection: Connection, device: UUID, request: Request) -> Operat
 
 def released(connection: Connection, wg_id: UUID) -> bool:
     """The workgroup is released for production logs (`hub.logs_release`)."""
-    return connection.execute("SELECT 1 FROM hub.logs_release WHERE wg_id = %s", (wg_id,)).fetchone() is not None
+    return (
+        connection.execute("SELECT 1 FROM hub.logs_release WHERE wg_id = %s AND enabled", (wg_id,)).fetchone()
+        is not None
+    )
 
 
 def outside_anthropic(connection: Connection, task_id: UUID) -> bool:

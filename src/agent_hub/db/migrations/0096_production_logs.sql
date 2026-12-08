@@ -2,8 +2,9 @@
 -- section 2.7).
 --
 -- `logs_release` names the workgroups whose sessions may query the production logs with the hub's own read login
--- (the operation `loki.query`). A row exists only while an admin of the workgroup's organization switched the release
--- on: nothing is released by default, and switching it off deletes the row.
+-- (the operation `loki.query`). A workgroup is released only while its row has `enabled` true: nothing is released by
+-- default (no row). An admin of the workgroup's organization switches the release on and off; the row stays and names
+-- who made the last change and when (`set_by`, `set_at`), because the hub never deletes what it received (rule E-66).
 --
 -- `log_query` is the hub's record of every query it ran for a session (one row per attempt of an operation): who asked
 -- (task, session, task owner, the person of the turn, the device), the workgroup, the time range, the LogQL text, the
@@ -17,6 +18,7 @@
 CREATE TABLE hub.logs_release (
   wg_id   uuid        PRIMARY KEY,
   org_id  uuid        NOT NULL,
+  enabled boolean     NOT NULL,
   set_by  uuid        NOT NULL,
   set_at  timestamptz NOT NULL
 );
@@ -51,5 +53,5 @@ CREATE INDEX log_query_task ON hub.log_query (task_id, started_at DESC);
 CREATE INDEX log_query_open ON hub.log_query (started_at) WHERE finished_at IS NULL;
 
 REVOKE ALL ON hub.logs_release, hub.log_query FROM PUBLIC;
-GRANT SELECT, INSERT, UPDATE, DELETE ON hub.logs_release TO {writer};
+GRANT SELECT, INSERT, UPDATE ON hub.logs_release TO {writer};
 GRANT SELECT, INSERT, UPDATE ON hub.log_query TO {writer};

@@ -46,7 +46,8 @@ admits `agent-hub` to `GET /loki/api/v1/query_range` only (its own configuration
 - **Release per workgroup** (`hub.logs_release`, rule E-31): an admin of the workgroup's organization switches it on
   or off (`PUT /v1/workgroups/{wg}/logs {enabled}`, web: the workgroup's settings, section "Production logs"; agent
   tool: `agent-platform wg logs --wg <id> --on|--off`); nothing is released by default. A change is audited
-  `logs.release`.
+  `logs.release`. Switching it off keeps the workgroup's row with `enabled` false and who changed it last: the hub
+  deletes nothing it received (rule E-66).
 - The hub admits an attempt only for a registered `loki.query` of that session on the asking device that is
   `accepted` or `executing`, whose session has not ended and whose task is not closed.
 - **Anthropic only.** Production logs may carry personal data; the exception that admits them to a model covers
@@ -82,6 +83,11 @@ admits `agent-hub` to `GET /loki/api/v1/query_range` only (its own configuration
   store at once (retryable), 2 of one task owner at once, 20 of one task owner and 20 of one task per minute
   (`limit_exceeded`). An attempt that did not finish within 120 s no longer counts as open (a hub restart under it).
   These sit well inside the store's own limits (query timeout 1 min, 5000 entries, no length limit on the log store).
+  The bounds of `dfx.debug` (`agent_runner/dfxdebug/limits.py`, `MAX_RUNNING`, `MAX_PER_MINUTE`, `check`) are not
+  reused, as REVIEW.md "Deviation" asks to name: that element has a different job - the runner's pre-check of one
+  device, counting the `runner.operation` rows of the owner's sessions on that device for the DFX API sign-in. The
+  log store's login is the hub's own, used for the queries of every device, so the hub must count all of them in its
+  own store (`hub.log_query`), and the hub cannot import the runner (`tests/platform/test_import_boundaries.py`).
 - **Record** (`hub.log_query`, one row per attempt, migration `0096_production_logs`): task, session, task owner, the
   person of the turn, device, workgroup, the LogQL text, time range, limit, direction, outcome and the number of
   entries; never a line, a label value or any other part of the result. The workgroup's readers see it newest first

@@ -596,7 +596,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     "github_enablement": [("identity_id", U), ("wg_id", U), ("set_by", U), ("set_at", TS)],
     # production logs (ADR-775, migration 0096_production_logs): the released workgroups and the record of every query
     # the hub ran for a session (the LogQL text and metadata, never a log line)
-    "logs_release": [("wg_id", U), ("org_id", U), ("set_by", U), ("set_at", TS)],
+    "logs_release": [("wg_id", U), ("org_id", U), ("enabled", BOOL), ("set_by", U), ("set_at", TS)],
     "log_query": [
         ("operation_id", U),
         ("attempt", INT),
@@ -1566,9 +1566,10 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
         granted = _privileges(owner, migrated_db.writer_role, table)
         if table == "schema_version":
             assert granted == {"SELECT"}
-        elif table in ("event_audit_cover", "task_counter", "event_pruned", "log_query"):
+        elif table in ("event_audit_cover", "task_counter", "event_pruned", "log_query", "logs_release"):
             # a cursor the audit job moves (ADR-063), the task numbers, never reused (KOR-52), the counts of the
-            # pruned terminal output (HOT-37) and the record of the log queries (ADR-775): never removed
+            # pruned terminal output (HOT-37), the record of the log queries and the releases for production logs,
+            # switched off by `enabled` (ADR-775, rule E-66): never removed
             assert granted == {"SELECT", "INSERT", "UPDATE"}
         elif table in APPEND_ONLY or table == "market_price":
             # the market prices (ADR-477 section 7) are append-only for the writer by its grant alone: no refuse-change

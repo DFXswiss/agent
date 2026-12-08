@@ -69,7 +69,8 @@ fixture or commit names internal host names, IP addresses or secrets.
  └──────────────────────────────┘                     │    Landlock each) running Claude Code (TUI)      │
                                                       └──────────────────────────────────────────────────┘
  Outside services: model providers (OpenRouter, Anthropic), GitHub (App, REST), mailbox (IMAP) – reached
- only from the execution device. The hub never talks to them on behalf of content.
+ only from the execution device. The hub never talks to them on behalf of content - with one exception: the
+ log store of the production logs, which the hub queries itself with its own read login (loki.query, ADR-775).
 ```
 
 > Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) (rule [E-62](../KONZEPT.md#e-62)): the credential vault,
@@ -102,14 +103,17 @@ fixture or commit names internal host names, IP addresses or secrets.
 | B3 Hub ↔ Internet | hub | everybody | signed requests, passkey ceremonies, rate limits, input limits, strict CSP. |
 | B4 Runner host ↔ VM | runner host | VM (guest agent and sessions) | Only the host initiates connections (Lima-forwarded unix socket); the guest never holds device keys or scope keys; it receives exactly the plaintext of its own workgroup that it needs. Target of ADR-538 §4a (E-62, step P7): the runner no longer reads that plaintext; the guest holds in memory, for the current boot, the session keys of its own sessions that the central executor seals to its boot key, never a workgroup or organization key. |
 | B5 Guest agent ↔ session sandbox | guest agent (`platform` user) | Claude Code session | Two independent layers (`05-runner.md` §4): Claude Code managed settings + HTTP hooks, and OS sandbox (UID, systemd, Landlock, noexec, nftables). Sessions reach only `127.0.0.1:7700`. |
-| B6 Execution device ↔ outside services | execution device | model providers, GitHub, mailbox | TLS, per-credential scoping (GitHub App, OpenRouter guardrail), formal operation checks. Target of ADR-538 (E-62): the central executor, not the runner device of the platform, is this boundary's inner side (note in §1). |
+| B6 Execution device ↔ outside services | execution device | model providers, GitHub, mailbox | TLS, per-credential scoping (GitHub App, OpenRouter guardrail), formal operation checks. Target of ADR-538 (E-62): the central executor, not the runner device of the platform, is this boundary's inner side (note in §1). Exception ([ADR-775](../adr/775-production-logs-through-the-hub.md)): towards the log store of the production logs the hub is the inner side, with its own read login, Basic authentication over TLS and no other path than `query_range`. |
 | B7 Agent tool ↔ Hub (ADR-056, `11-agent-access.md`) | agent tool `agent-platform` on the user's computer: a trusted client of the user (holds the user's identity, decrypts, verifies like a browser) | hub | as B1: the tool verifies logs, wraps and the platform log itself and pins the hub key at pairing (`11-agent-access.md` §8.3); the identity reaches it only sealed with a secret the hub never sees. The user trusts the agent like an unlocked browser of their own: it can do everything the user can. |
 
 KONZEPT §5 trust statement made concrete: the user trusts the **execution device** that serves their
 workgroup with plaintext; the user does **not** trust the hub with any confidential content. Confidential
 = prompts, answers, tool inputs/outputs, terminal bytes, file changes, whiteboard content, task titles and
 descriptions, names of organizations/workgroups/members/devices, operation parameters and results,
-credentials. Hub-visible metadata is listed exhaustively in `04-crypto.md` §7.
+credentials. Hub-visible metadata is listed exhaustively in `04-crypto.md` §7. One exception
+([ADR-775](../adr/775-production-logs-through-the-hub.md)): the hub sees the parameters of a `loki.query` (the LogQL
+text, time range, limit, direction) and stores them in its record of log queries, and it holds the query's result in
+the memory of the request that relays it, never stored.
 
 ### 3.1 Where each check happens (binding)
 
@@ -121,7 +125,7 @@ credentials. Hub-visible metadata is listed exhaustively in `04-crypto.md` §7.
 | Event header schema, author signature, kind allowed for author kind, epoch current, size | ✔ | ✔ | – | ✔ |
 | Tool policy (PreToolUse), prompt origin (UserPromptSubmit) | – | – | ✔ | – |
 | MCP argument schema (syntactic) | – | ✔ (again) | ✔ | – |
-| Operation formal checks on plaintext parameters (repo allow-list, branch rules, paths, sizes, secret patterns) | – | ✔ | – | – |
+| Operation formal checks on plaintext parameters (repo allow-list, branch rules, paths, sizes, secret patterns) | ✔ only for `loki.query`, again (ADR-775, `agent_hub.loki.params`) | ✔ | – | – |
 | Operation rights (actor is writer, type allowed, limits such as subagent depth/count) | ✔ | ✔ (pre-check) | – | – |
 | Duplicate detection | ✔ on opaque dedupe tag (authoritative, cross-device) | computes tag | – | – |
 | Execution of GitHub operations with the user's token | – | ✔ (host, REST only) | – | – |

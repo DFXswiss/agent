@@ -73,12 +73,12 @@ export function ProductionLogsSection({ wg, admin }: { readonly wg: string; read
   const list = usePagedList(read, queryKey, wg);
   const rows = list.rows ?? NO_ROWS;
 
-  const toggle = async (enabled: boolean) => {
+  const toggle = async (shown: Release, enabled: boolean) => {
     setBusy(true);
     setFailed(null);
     try {
       const changed = await setLogsRelease(app.tasks, wg, enabled);
-      setRelease((shown) => (shown === null ? shown : { ...shown, ...changed }));
+      setRelease({ ...shown, ...changed });
     } catch (caught) {
       setFailed(requestErrorCode(caught));
     } finally {
@@ -111,7 +111,7 @@ export function ProductionLogsSection({ wg, admin }: { readonly wg: string; read
               type="button"
               className={BUTTON}
               disabled={busy}
-              onClick={() => void toggle(!release.released)}
+              onClick={() => void toggle(release, !release.released)}
               data-testid="wg-settings.logs.toggle"
             >
               {release.released ? t('wg-settings.logs.off') : t('wg-settings.logs.on')}
