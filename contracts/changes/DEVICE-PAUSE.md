@@ -17,7 +17,9 @@ Additive changes (ADR-027 section 3). ADR-075 addendum 11, 03-api.md sections 4.
 - No new error code: a new choice of a closed device as a task's or a workgroup's device (`POST /v1/tasks`,
   `PUT /v1/tasks/{task}/placement`, `PUT /v1/workgroups/{wg}/placement`) is `409 placement_invalid` with the pointer
   of `device_id` (before: only a VM that is no live VM, with the pointer of `vm_id`); the web's text of the code now
-  names both causes.
+  names both causes. The workgroup's stored default device is no new choice: sent again with
+  `PUT /v1/workgroups/{wg}/placement`, or as `placement` of `POST /v1/tasks` (the web composer preselects and sends
+  it), it is kept and the new task waits `placement_offline`.
 - Fixtures: `fixtures/api/platform-device-pause.{request,response}/{valid,invalid}/…`, `fixtures/audit/device.pause`,
   `fixtures/audit/device.resume`; the valid fleet fixture `basic.json` carries a `pause`.
 

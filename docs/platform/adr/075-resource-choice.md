@@ -337,7 +337,9 @@ counts as "no limit" (the behaviour before this ADR).
 >   `PUT /v1/workgroups/{wg}/placement`) is refused `409 placement_invalid` with the pointer of `device_id`, so nobody
 >   pins work to a device that is closed. The workgroup default's stored device sent again with the same `PUT` (the
 >   web dialog and `agent-platform wg placement --vm-per-task` do so when only `vm_per_task` changes) is no new choice
->   and is kept; a task's own choice sent again is refused. Opening the device re-runs the scheduler for its
+>   and is kept. So is the workgroup's stored default device named as `placement` of `POST /v1/tasks` (the web
+>   composer preselects the default and sends it): the task is created and waits `placement_offline` as one that took
+>   the default; another closed device stays a new choice. A task's own choice sent again is refused. Opening the device re-runs the scheduler for its
 >   workgroups (signal `device.pause`).
 > - **Untouched:** sessions that run there, prompts to them, resumes on their own VM, work VMs, test runs and browsers
 >   of running sessions. A new subagent starts on its parent's device as before (`agent_hub.operations.children`
@@ -466,7 +468,8 @@ belongs to exactly one workgroup for its life). Unassigning or archiving a workg
   (`agent-platform task create … --device … [--vm …]`).
 - The device must be a candidate of the workgroup (assigned directly or through the organization, active, member):
   otherwise `403 placement_forbidden` – nobody chooses a device not assigned to the workgroup. A device a platform
-  operator closed for new sessions cannot be chosen anew (`409 placement_invalid`, addendum 11). A VM must be a live VM
+  operator closed for new sessions cannot be chosen anew (`409 placement_invalid`, addendum 11; the workgroup's stored
+  default device is no new choice). A VM must be a live VM
   of that workgroup on that device (`409 placement_invalid`). A default whose device is no longer a candidate is
   ignored (automatic), never an error.
 - The choice is stored with the task (`hub.task.placement_device_id`, `placement_vm_id`) and holds for all of its main

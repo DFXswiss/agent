@@ -43,6 +43,18 @@ def open_again(user: Actor, device: str) -> dict[str, Any]:
     return dict(response.json())
 
 
+def new_task(desk: Any, device: str) -> Any:
+    """`POST /v1/tasks` of the workgroup's writer that names `device` as `placement`."""
+    task = new_id()
+    body = {
+        "task_id": task,
+        "wg_id": desk.wg,
+        "events": desk.task_events(desk.scene.writer, task),
+        "placement": {"device_id": device},
+    }
+    return desk.scene.writer.browser.post("/v1/tasks", json=body, extensions={"contract": False})
+
+
 def test_only_platform_operators_close_a_device(watch: Watch) -> None:
     device = watch.desk.scene.device.id
     body = {"paused": True, "reason": REASON}
@@ -242,22 +254,21 @@ def test_a_closed_device_cannot_be_chosen_and_a_stored_choice_waits(watch: Watch
         f"/v1/tasks/{task}/placement", json={"device_id": other, "vm_id": None}, extensions={"contract": False}
     )
     assert (again.status_code, again.json()["detail"]["pointers"]) == (409, ["/device_id"])
-    # a new task that names the closed device itself
-    fresh = new_id()
-    explicit = writer.post(
-        "/v1/tasks",
-        json={
-            "task_id": fresh,
-            "wg_id": desk.wg,
-            "events": desk.task_events(desk.scene.writer, fresh),
-            "placement": {"device_id": other},
-        },
-        extensions={"contract": False},
-    )
-    assert (explicit.status_code, explicit.json()["detail"]["pointers"]) == (409, ["/placement/device_id"])
+    # a new task that names the stored default itself (the composer preselects and sends it): created, it waits too
+    named = new_task(desk, other)
+    assert named.status_code == 200, named.text
+    assert named.json()["task"]["placement"] == {"device_id": other, "vm_id": None}
+    assert (named.json()["task"]["state"], named.json()["task"]["state_reason"]) == ("scheduling", "placement_offline")
     # "Automatic" releases the waiting task
     released = writer.put(f"/v1/tasks/{task}/placement", json={"device_id": None, "vm_id": None})
     assert released.json()["task"]["state"] == "starting"
+    # a new task that names another closed device: a new choice
+    close(operator, device)
+    explicit = new_task(desk, device)
+    assert (explicit.status_code, explicit.json()) == (
+        409,
+        {"error": "placement_invalid", "detail": {"pointers": ["/placement/device_id"]}},
+    )
 
 
 def test_opening_a_device_places_the_waiting_sessions(watch: Watch) -> None:
