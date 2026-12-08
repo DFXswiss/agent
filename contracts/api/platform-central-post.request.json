@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/platform-central-post.request.json",
+  "title": "POST /v1/platform/central request",
+  "description": "The root-signed central certificate of a platform device (03-api.md section 4.16a, ADR-538 section 1).",
+  "type": "object",
+  "properties": {
+    "certificate": {
+      "$ref": "objects.json#/$defs/central_certificate"
+    }
+  },
+  "required": [
+    "certificate"
+  ],
+  "additionalProperties": false
+}

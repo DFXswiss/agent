@@ -2,11 +2,13 @@
 
 The operation was registered through `POST /v1/device/operations` (HUB-12); the outbox reports how its execution went.
 `device:session`: the operation must belong to the pushing device (`404 not_found` for an unknown operation,
-`403 forbidden` for another device's). Allowed steps: `accepted` → `executing`; `accepted`/`executing` → `succeeded` or
-`failed`; `received`/`accepted`/`executing` → `expired`. The current state again changes nothing (a retry with another
-`origin_seq`); every other step - in particular from a final state - is `400 request_invalid`. A `result_event_id` must
-name the device's `operation.result` event of this operation (`ref` = operation), which the runner sends earlier in the
-outbox.
+`403 forbidden` for another device's). An operation the hub routed to a central executor (`executor_id`, rule E-62,
+ADR-538 section 4, step P1) is reported by that executor, whose `operation.result` event it then names; the session's
+device may only give it up (`expired`, `403 forbidden` for every other step). Allowed steps: `accepted` →
+`executing`; `accepted`/`executing` → `succeeded` or `failed`; `received`/`accepted`/`executing` → `expired`. The
+current state again changes nothing (a retry with another `origin_seq`); every other step - in particular from a
+final state - is `400 request_invalid`. A `result_event_id` must name the device's `operation.result` event of this
+operation (`ref` = operation), which the runner sends earlier in the outbox.
 
 Effects: the operation row (`state`, `error_code`, `retryable`, `result_event_id`; `started_at` = receive time of
 `executing`, `finished_at` = receive time of a final state), an `operation_transition` row (`at` = device clock,
@@ -94,20 +96,45 @@ def _check_result_event(item: ItemContext, event_id: str, operation_id: UUID) ->
         raise HubError("request_invalid")
 
 
+def _check_reporter(reporter: UUID, device: UUID, executor: UUID | None, state: str) -> None:
+    """The pushing device may report this step (module docstring): the session's device, or - for an operation routed
+    to a central executor - that executor, while the session's device may then only give it up (`expired`)."""
+    if executor is None or executor == device:
+        if reporter != device:
+            raise HubError("forbidden")
+        return
+    if reporter == executor or (reporter == device and state == "expired"):
+        return
+    raise HubError("forbidden")
+
+
 def handle(item: ItemContext, body: OperationTransitionBody) -> None:
     """Apply the reported operation step (module docstring)."""
     connection = item.connection
     found = connection.execute(
         "SELECT o.id, o.org_id, o.wg_id, o.task_id, o.session_id, o.device_id, o.type, o.state, o.duplicate_of,"
-        " o.github_identity, o.triggered_by, s.depth FROM hub.operation o JOIN hub.session s ON s.id = o.session_id"
-        " WHERE o.id = %s FOR UPDATE OF o",
+        " o.github_identity, o.triggered_by, s.depth, o.executor_id FROM hub.operation o"
+        " JOIN hub.session s ON s.id = o.session_id WHERE o.id = %s FOR UPDATE OF o",
         (body.operation_id,),
     ).fetchone()
     if found is None:
         raise HubError("not_found")
-    operation, org, wg, task, session, device, kind, state, duplicate_of, github_identity, triggered_by, depth = found
-    if device != item.device:
-        raise HubError("forbidden")
+    (
+        operation,
+        org,
+        wg,
+        task,
+        session,
+        device,
+        kind,
+        state,
+        duplicate_of,
+        github_identity,
+        triggered_by,
+        depth,
+        executor,
+    ) = found
+    _check_reporter(item.device, device, executor, body.state)
     if state == body.state:
         return
     if state not in ALLOWED_FROM[body.state]:

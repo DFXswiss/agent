@@ -1,0 +1,27 @@
+{
+  "description": "Endpoints added by ADR-538 step P1 (rule E-62): the central certificates of the central executors, written and read by the operator (03-api.md section 4.16a).",
+  "rights": [
+    "root"
+  ],
+  "auth": [
+    "root"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/platform/central",
+      "rights": [
+        "root"
+      ],
+      "section": "4.16a"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/platform/central",
+      "rights": [
+        "root"
+      ],
+      "section": "4.16a"
+    }
+  ]
+}

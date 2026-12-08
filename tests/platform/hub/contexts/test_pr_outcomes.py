@@ -9,7 +9,10 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.central import store as central
 from agent_hub.crypto import context
+from agent_hub.sessions.effects import Effects
+from agent_hub.tasks import completion
 from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints, error
 from tests.platform.hub.contexts.test_pr_links import OTHER, TAG, sealed
 from tests.platform.hub.contexts.test_pr_links import link as person_link
@@ -160,6 +163,46 @@ def test_malformed_reports_are_refused(checkpoints: Checkpoints, items: list[Any
     assert status == 400
     if pointer is not None:
         assert body == {"error": "request_invalid", "detail": {"pointers": [pointer]}}
+
+
+class _Serves:
+    """A device view that reads exactly the given workgroups (`DeviceView.reads_wg`)."""
+
+    def __init__(self, *wgs: str) -> None:
+        self.wgs = set(wgs)
+
+    def reads_wg(self, wg: object) -> bool:
+        return str(wg) in self.wgs
+
+
+def test_a_central_executor_reports_for_sessions_on_platform_devices(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-538 section 4, step P1: a device named in a valid central certificate may report for a session that ran on
+    a platform device in a workgroup it serves - never for one on a device of an organization (D-538-1)."""
+    desk = checkpoints.outbox.desk
+    task, session = checkpoints.outbox.session()
+    assert link(checkpoints, session)[0] == 200
+    wg, device = desk.rows("SELECT wg_id::text, device_id::text FROM hub.session WHERE id = %s", session)[0]
+    executor = UUID(new_id())
+    monkeypatch.setattr(central, "is_executor", lambda _connection, found, _root: found == executor)
+    hub = checkpoints.outbox.hub
+
+    def found(view: Any, reporter: UUID = executor, root: bytes | None = b"root") -> bool:
+        merged = completion.Item(session, 1, TAG, "merged", hub.clock())
+        with hub.pool.connection() as connection, connection.transaction():
+            answer = completion.report(
+                connection, view, reporter, [merged], now=hub.clock(), effects=Effects(), root_key=root
+            )
+        return bool(answer["items"][0]["found"])
+
+    assert not found(_Serves(wg))  # the session ran on a device of an organization
+    desk.execute("UPDATE hub.device SET kind = 'platform', owner_org = NULL WHERE id = %s", device)
+    assert not found(_Serves())  # a workgroup the executor does not serve
+    assert not found(_Serves(wg), reporter=UUID(new_id()))  # a device that is no central executor
+    assert not found(_Serves(wg), root=None)  # a caller that does not judge central certificates
+    assert found(_Serves(wg))
+    assert task_row(checkpoints, task)["state"] == "working"
 
 
 def test_an_open_outcome_on_an_open_link_changes_nothing(checkpoints: Checkpoints) -> None:

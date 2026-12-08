@@ -41,19 +41,25 @@ registration runs in one transaction:
      `task.complete` of a subagent (depth > 0) is `denied` (`rights_denied`, ADR-076 section 3, HOT-53);
    - H5/H6 with a dedupe slot: a held slot makes the operation a `duplicate` of its holder, otherwise the operation
      takes the slot for the type's window (`agent_hub.operations.dedupe`); without a slot it is accepted directly.
-5. The decision is written: the operation row (`state`, `error_code`, `duplicate_of`, `decided_at`), transition 2 (`at`
-   = hub time, `by_id` NULL = the hub) and the audit row `operation.<state>` (actor: the requesting session as
-   `main_agent`/`subagent` on behalf of the registration's `triggered_by` when it names an active member of the org,
-   else of nobody; `device_id` the device, ADR-095 section 4; detail with the local check, `github_identity` and
-   `triggered_by`). An accepted `person.request` captures the task for the person (`agent_hub.tasks.requests`, ADR-351;
-   refused `params_invalid` before by H4a when its `person_request` is missing or names nobody it may reach) and answers
-   its ID (`request_task_id`). An accepted `subagent.request` creates the child session
-   (`agent_hub.operations.children`; its `github_identity` is the registration's, else the parent session's, its
-   `triggered_by` the registration's, ADR-083 section 2, its `agent_profile` the snapshot of `child_profile`, ADR-094
-   section 1, named `analysis` on an analysis task, ADR-097 section 2) and answers its ID, and when the registration
-   named a
-   `child_profile` the child's effective profile (`child_profile`). A `subagent.request` naming
-   a `github_identity` passes the feature gate of the org first (`409 peer_outdated`, nothing stored).
+   - Routing (rule E-62, ADR-538 section 4, step P1; `agent_hub.central.store.route_operation`): an accepted operation
+     that needs a credential goes to a central executor only when the registering runner announced `central.handover`
+     and an online valid central executor that announced `central.operations` serves the workgroup. The answer names it
+     (`executor_id`, also on a repetition): that device executes the operation and reports it, the session's device
+     does not; it gets the hint `reconcile`. Registration, rights and dedupe do not change; without such a pair the
+     session's device executes it as before.
+5. The decision is written: the operation row (`state`, `error_code`, `duplicate_of`, `decided_at`, `executor_id`),
+   transition 2 (`at` = hub time, `by_id` NULL = the hub) and the audit row `operation.<state>` (actor: the
+   requesting session as `main_agent`/`subagent` on behalf of the registration's `triggered_by` when it names an
+   active member of the org, else of nobody; `device_id` the device, ADR-095 section 4; detail with the local check,
+   `github_identity` and `triggered_by`). An accepted `person.request` captures the task for the person
+   (`agent_hub.tasks.requests`, ADR-351; refused `params_invalid` before by H4a when its `person_request` is missing
+   or names nobody it may reach) and answers its ID (`request_task_id`). An accepted `subagent.request` creates the
+   child session (`agent_hub.operations.children`; its `github_identity` is the registration's, else the parent
+   session's, its `triggered_by` the registration's, ADR-083 section 2, its `agent_profile` the snapshot of
+   `child_profile`, ADR-094 section 1, named `analysis` on an analysis task, ADR-097 section 2) and answers its ID, and
+   when the registration named a `child_profile` the child's effective profile (`child_profile`). A
+   `subagent.request` naming a `github_identity` passes the feature gate of the org first (`409 peer_outdated`,
+   nothing stored).
 
 6. The task's attention record is refreshed (`agent_hub.attention.store`, ADR-076; the last lock of the transaction).
 
@@ -76,7 +82,8 @@ from agent_hub.audit.agents import agent_kind
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.audit.recorder import unchanged
 from agent_hub.auth.fields import B64u32, Strict, Uuid7
-from agent_hub.config import DEFAULT_SUBAGENT_LIMITS, SubagentLimits
+from agent_hub.central import store as central
+from agent_hub.config import DEFAULT_DEVICE_ONLINE_SECONDS, DEFAULT_SUBAGENT_LIMITS, SubagentLimits
 from agent_hub.errors import HubError
 from agent_hub.events.store import StoredEvent, append_events
 from agent_hub.github import identities
@@ -234,6 +241,13 @@ def _answer(
     return body
 
 
+def _executor(connection: Connection, operation: UUID) -> UUID | None:
+    """The central executor the hub routed the operation to (routing, step 4), None when the session's device executes
+    it."""
+    row = connection.execute("SELECT executor_id FROM hub.operation WHERE id = %s", (operation,)).fetchone()
+    return None if row is None else cast(UUID | None, row[0])
+
+
 def _one(connection: Connection, query: str, params: tuple[object, ...]) -> tuple[Any, ...]:
     """The one row of a query whose row exists (the registration that stored it committed as a whole)."""
     return cast(tuple[Any, ...], connection.execute(query, params).fetchone())
@@ -297,6 +311,9 @@ def _replay(connection: Connection, request: RegistrationRequest, params_event_i
     captured = requests.request_task(connection, operation)
     if captured is not None:
         body["request_task_id"] = str(captured)
+    executor = _executor(connection, operation)
+    if executor is not None:
+        body["executor_id"] = str(executor)
     unchanged()
     return Outcome({**body, "replayed": True})
 
@@ -444,6 +461,7 @@ def register(
     now: datetime,
     root_key: bytes,
     subagent_limits: SubagentLimits = DEFAULT_SUBAGENT_LIMITS,
+    online_seconds: int = DEFAULT_DEVICE_ONLINE_SECONDS,
 ) -> Outcome:
     """Register and decide one operation in the caller's transaction (module docstring)."""
     request.check_form()
@@ -500,9 +518,21 @@ def register(
         subagent_limits=subagent_limits,
     )
     duplicate_of = None if held is None else held.operation_id
+    executor = None
+    if state == "accepted":
+        executor = central.route_operation(
+            connection,
+            device=device,
+            wg_id=session.wg_id,
+            operation_type=request.type,
+            root_key=root_key,
+            now=now,
+            online_seconds=online_seconds,
+        )
     connection.execute(
-        "UPDATE hub.operation SET state = %s, error_code = %s, duplicate_of = %s, decided_at = %s WHERE id = %s",
-        (state, error_code, duplicate_of, now, operation),
+        "UPDATE hub.operation SET state = %s, error_code = %s, duplicate_of = %s, decided_at = %s, executor_id = %s"
+        " WHERE id = %s",
+        (state, error_code, duplicate_of, now, executor, operation),
     )
     add_transition(connection, operation, state, error_code, at=now, by_id=None)
     ref = OperationRef(
@@ -553,6 +583,9 @@ def register(
     outcome.body = _answer(
         connection, state, error_code, duplicate_of, child, with_profile=request.child_profile is not None
     )
+    if executor is not None:
+        outcome.body["executor_id"] = str(executor)
+        outcome.effects.hint(executor, "reconcile", {})
     if state == "accepted" and request.type == PERSON_REQUEST:
         captured = requests.create(
             connection,

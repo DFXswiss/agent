@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/platform-central-post.response.json",
+  "title": "POST /v1/platform/central response",
+  "description": "Whether the certificate was stored now (false: the hub holds the same certificate already; 03-api.md section 4.16a).",
+  "type": "object",
+  "properties": {
+    "stored": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "stored"
+  ],
+  "additionalProperties": false
+}

@@ -540,6 +540,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("finished_at", TS),
         ("github_identity", U),  # KOR-47, migration 0022
         ("triggered_by", U),
+        ("executor_id", U),  # ADR-538 step P1, migration 0097_central_executor
     ],
     "operation_transition": [
         ("operation_id", U),
@@ -1011,6 +1012,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     "community_wrap": [("epoch", INT), ("user_id", U), ("wrap", B), ("sig", B), ("created_at", TS)],
     # the platform key (ADR-470, migration 0071_platform_key)
     "platform_key": [("epoch", INT), ("kem", B), ("seq", BI), ("sig", B), ("created_at", TS)],
+    # the central certificates (ADR-538 section 1, migration 0097_central_executor)
+    "central_certificate": [("device_id", U), ("seq", BI), ("sig", B), ("created_at", TS)],
     "platform_key_wrap": [
         ("epoch", INT),
         ("device_id", U),
@@ -1329,6 +1332,13 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("event", "(task_id, scope_seq DESC) WHERE (kind = 'task.agent_name'::text)"),
         ("session", "(wg_id, created_at DESC, id DESC)"),  # KOR-53, migration 0039 (ADR-097)
         ("operation", "(wg_id, created_at DESC, id DESC)"),
+        # ADR-538 step P1, migration 0097_central_executor: the routed operations the desired state reads
+        ("operation", "(device_id, decided_at) WHERE (executor_id IS NOT NULL)"),
+        (
+            "operation",
+            "(executor_id, decided_at) WHERE ((executor_id IS NOT NULL)"
+            " AND (state = ANY (ARRAY['accepted'::text, 'executing'::text])))",
+        ),
         ("audit", "(wg_id, seq DESC) WHERE (wg_id IS NOT NULL)"),
         ("task", "(wg_id, status, last_activity_at DESC, id DESC)"),  # KOR-77, migration 0044 (ADR-107)
         ("task", "(wg_id, assignee_id, last_activity_at DESC, id DESC) WHERE (assignee_id IS NOT NULL)"),
@@ -1560,6 +1570,9 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             assert granted == {"SELECT", "INSERT"}, table
         elif table == "task_pin":
             # a pin is ended, never deleted (E-66; ADR-715, migration 0096_task_pins)
+            assert granted == {"SELECT", "INSERT", "UPDATE"}, table
+        elif table == "central_certificate":
+            # a newer certificate replaces the row, none is deleted (E-66; ADR-538, migration 0097_central_executor)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         elif table == "task_link":
             # a link is created or deleted, never changed (ADR-455 section 4, migration 0082_task_links)
