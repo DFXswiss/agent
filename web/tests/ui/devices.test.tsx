@@ -904,7 +904,7 @@ describe('the memory and CPU bars and the reason of the warning (DEVICE-CPU)', (
     // (the busy device reports nothing else: no details at all)
     expect(within(row).queryByTestId('devices.item.details')).toBeNull();
     expect(within(row).getByTestId('devices.item.memory.reserve')).toHaveTextContent(
-      '512 GiB installed, 24 GiB of it reserved for the system',
+      '512 GiB installed; the bar counts the memory above the reserve the system keeps for itself',
     );
     const badge = within(row).getByTestId('devices.item.capacity-low');
     expect(badge).toHaveTextContent('Capacity low: CPU');
@@ -1420,7 +1420,7 @@ describe('the whole organization (ADR-075)', () => {
     // the installed memory stands beside the memory bar (8 of its 16 GiB above the reserve), not in the details
     expect(details).not.toHaveTextContent('Memory');
     expect(within(row).getByTestId('devices.item.memory.reserve')).toHaveTextContent(
-      '16 GiB installed, 8 GiB of it reserved for the system',
+      '16 GiB installed; the bar counts the memory above the reserve the system keeps for itself',
     );
     // the VMs of the user's workgroups are the drill-down of the card (the overview's, none here)
     expect(within(row).getByTestId('devices.item.vms-toggle')).toHaveTextContent('VMs of your workgroups (0)');

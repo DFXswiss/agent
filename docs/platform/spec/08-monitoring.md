@@ -386,4 +386,5 @@ overview again every 15 s while it is visible (the sampling interval); ages coun
   a scrape of the runner device, Prometheus scrapes, `promtool check metrics` on the textfile and `promtool test
   rules` for the alert expressions, Grafana provisioning loads the three dashboards and the alert file without
   errors (Grafana HTTP API), queries return series for device, VM and session of a running E2E task; the web
-  monitoring screen shows the same values as the hub API.
+  shows the same values as the hub API (the device on its card on the page Devices with its VMs and sessions below it,
+  ADR-760).

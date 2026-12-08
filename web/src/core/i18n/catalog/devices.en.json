@@ -99,7 +99,7 @@
   "invites.truncated": "The hub sent only the newest device invitations of a longer list.",
   "truncated": "The hub sent the status of the newest devices only; for the others it is unknown.",
   "assign.truncated": "The hub sent only part of the available platform devices.",
-  "capacity.reserve": "{installed} GiB installed, {reserve} GiB of it reserved for the system",
+  "capacity.reserve": "{installed} GiB installed; the bar counts the memory above the reserve the system keeps for itself",
   "disk": "{used} of {total} disk space in use",
   "network.rate": "Network: ↓ {rx} ↑ {tx}",
   "network.total": "Network: ↓ {rx} ↑ {tx} in total",

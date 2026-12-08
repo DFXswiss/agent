@@ -36,7 +36,7 @@ load), and the details "Memory: 32 GiB" and "Free disk" repeated what the cells 
    (N)" and a link to "Devices". The subpage of the unassigned entries and the audit stay as they are.
 2. **What the card shows**, each figure once: name, kind, presence, a stopped synchronisation, "Unreachable", the
    capacity badge with its (i), decertified; last seen, version and the age of the measured values (greyed when stale);
-   the memory bar with "32 GiB installed, 4 GiB of it reserved for the system" beside it, the promise and the queue; the
+   the memory bar with "32 GiB installed; the bar counts the memory above the reserve the system keeps for itself" beside it (the runner's `memory_total_mib`; the client computes no reserve, E-58), the promise and the queue; the
    CPU bar; the disk bar ("10 GiB of 100 GiB disk space in use", the measured volume); network, uptime and the prepared
    VMs as sentences; the capacity details that no bar names (the cores only without a CPU bar, the installed memory only
    when the memory line cannot name it, the free disk only without a disk bar); whom a platform device serves; the
@@ -53,6 +53,12 @@ load), and the details "Memory: 32 GiB" and "Free disk" repeated what the cells 
    device shows its totals only.
 6. **Kept, with the reason.** The platform overview `/platform/fleet` (platform admins, every device of the platform)
    stays as ADR-642 §6 says: another scope and audience.
+
+7. **R-7.2 stays met.** "CPU, RAM, storage, network, runtime, reachability, state and free capacity are visible"
+   holds on the card: CPU and RAM by the hub's bars, storage by the disk bar (or the free disk while the hub gives no
+   share), network and runtime (uptime) as sentences, reachability as presence and "Unreachable", state as presence and
+   a stopped synchronisation (the runner reports no other device state than `active` and `sync_fatal`), free capacity as
+   the rest of the memory bar, the prepared VMs and the capacity badge with its (i); the history of each in the charts.
 
 ## Consequences
 

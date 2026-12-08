@@ -1758,11 +1758,15 @@ Without a switch by hand the VM stays on its version; a switch continues the ses
   `disk_share`, the client computes none, so without it there is no disk bar), network ("Network:
   ↓ … ↑ …", the hub's rates, else the totals), uptime ("Running for …") and the prepared VMs ("Prepared VMs: 1"), and the
   buttons "VMs of your workgroups (n)" – its VM, session and work VM rows follow the card in the same windowed list, as
-  §9.1 describes them – and "Charts". Beside the memory bar stands the installed RAM with the reserve that makes the
-  bar's total smaller ("32 GiB installed, 4 GiB of it reserved for the system"), so the bar's "18 of 28 GiB" is never
-  read as a second figure of the same memory; the sample's own CPU and memory figures are not shown (the bars carry the
-  hub's, the charts both series), and the details leave out what a bar names (the installed memory, and the free disk
-  while there is a disk bar).
+  §9.1 describes them – and "Charts". Beside the memory bar stands the installed RAM the runner reports (`memory_total_mib`)
+  with the words that the bar counts the memory above the reserve the system keeps ("32 GiB installed; the bar counts
+  the memory above the reserve the system keeps for itself"; the client computes no reserve, E-58), so the bar's "18 of
+  28 GiB" is never read as a second figure of the same memory; the sample's own CPU and memory figures are not shown
+  (the bars carry the hub's, the charts both series), and the details leave out what a bar names (the installed memory,
+  and the free disk while there is a disk bar). R-7.2 stays met on the card: CPU and RAM by their bars, storage by the
+  disk bar or the free disk, network, runtime as uptime, reachability as presence and "Unreachable", state as presence
+  and a stopped synchronisation, free capacity as the rest of the memory bar, the prepared VMs and the capacity badge;
+  the history of each in its charts.
 - List (windowed, §7.1; newest device first): label (decrypted `device.profile`), kind (platform/org), online state,
   last seen, agent version, assigned workgroups (chips bounded as in §7.1) or **"Whole organization"**, two capacity
   bars of one style, one under the other – memory ("229 of 488 GiB memory in use") and, when the runner reports its

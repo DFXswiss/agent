@@ -189,15 +189,13 @@ describe('labels, the command and capacity', () => {
   it('leaves out what a bar of the device card names: the installed memory and, with a disk bar, the free disk', () => {
     const capacity = { ...CAPACITY, memory_total_mib: 32_768, disk_free_mib: 10_240 } as Capacity;
     const memory = (budget: number) => ({ used_mib: 0, budget_mib: budget, share: 0, short: false, low_below_mib: 0 });
-    // 28 of 32 GiB above the reserve: the memory bar names the installed 32 GiB and the reserve beside it (ADR-760)
+    // the memory bar names the installed 32 GiB beside itself (ADR-760)
     expect(capacityDetails({ capacity, cpu_use: null, memory_use: memory(28_672) })).toEqual([
       ['disk_free_mib', 10_240],
     ]);
     expect(capacityDetails({ capacity, cpu_use: null, memory_use: memory(28_672) }, true)).toEqual([]);
-    // a report whose installed memory is below the RAM above the reserve cannot be named there: it stays a detail
-    expect(capacityDetails({ capacity, cpu_use: null, memory_use: memory(65_536) }, true)).toEqual([
-      ['memory_total_mib', 32_768],
-    ]);
+    // without the hub's memory figures there is no memory bar to name it: it stays a detail
+    expect(capacityDetails({ capacity, cpu_use: null }, true)).toEqual([['memory_total_mib', 32_768]]);
   });
 
   it('chooses the decimals of the hub’s load and bound in cores', () => {
