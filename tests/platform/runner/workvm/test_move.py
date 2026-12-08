@@ -370,6 +370,43 @@ def test_a_withdrawal_forgets_the_places_its_task_kept(world: World) -> None:
     assert world.run(body) == [[], [("session", SESSION), ("task", TASK_B)]]
 
 
+def test_a_request_withdrawn_while_its_time_out_reads_the_device_name_keeps_no_place(world: World) -> None:
+    """Review 1 of #671 after the merge of #740: the time-out of a waiting request reads the device's name
+    (`_device`, an `await`) before it keeps its place. A cut that withdraws the request during that read
+    (`withdraw`, `forget_places`) ends it `device_short` - not a retryable `timeout` - and no kept place of the task
+    comes back."""
+    world.settings = dataclasses.replace(world.settings, queue_seconds=0)
+    working(world, (OTHER, TASK_B), (SESSION, TASK))
+    reading, named = asyncio.Event(), asyncio.Event()
+
+    async def device_name(_org_id: str) -> str | None:
+        reading.set()
+        await named.wait()
+        return "Box"
+
+    async def body(vms: WorkVms) -> list[Any]:
+        await vms.request(session(OTHER, task_id=TASK_B), {})  # holds the one slot
+        vms.deps.device_name = device_name
+        waiting = asyncio.ensure_future(vms.request(session(SESSION, task_id=TASK), {}))
+        await asyncio.wait_for(reading.wait(), 5)
+        before = sorted(key for key in vms.places if TASK in key or SESSION in key)
+        withdrawn = await vms.withdraw(TASK, {SESSION})
+        named.set()
+        with pytest.raises(OperationFailed) as ended:
+            await asyncio.wait_for(waiting, 5)
+        await asyncio.wait_for(withdrawn[0].left.wait(), 5)
+        return [
+            before,
+            len(withdrawn),
+            ended.value.code,
+            ended.value.message,
+            sorted(key for key in vms.places if TASK in key or SESSION in key),
+            vms.queue,
+        ]
+
+    assert world.run(body) == [[("task", TASK)], 1, "device_short", manager.WITHDRAWN, [], []]
+
+
 async def all_rows(vms: WorkVms) -> list[Any]:
     """Every row of `runner.workvm`, also deleted ones."""
     async with vms.deps.db.connection() as conn:

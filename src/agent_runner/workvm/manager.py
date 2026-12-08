@@ -1461,6 +1461,9 @@ class WorkVms:
                         # the name first: no await between the keep and the raise, so no request of the key takes the
                         # kept place up before this one's `except` looks at it
                         where = await self._device(waiter.org_id)
+                        # a cut withdrew it during the name's await (`withdraw`, `forget_places`): `device_short`, and
+                        # no kept place comes back for the task that moves
+                        self._withdrawn_meanwhile(waiter)
                         waited_s = (self.deps.now() - began).total_seconds()
                         self._keep_place(waiter, place)
                         # retryable for the caller, never retried inside the operation: a retry after more than 60 s
