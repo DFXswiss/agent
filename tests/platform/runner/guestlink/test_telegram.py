@@ -22,12 +22,14 @@ from .test_client import SESSION, mock
 EVENT = "0193000a-0000-7000-8000-00000000000d"
 ANSWER = {"event_id": EVENT, "scope_seq": 3, "session_id": SESSION}
 TEXT = "Please look at the failing build."
+PROMPT_ID = "0193000a-0000-7000-8000-0000000000a1"
+"""The event ID the runner derived from the Telegram update."""
 
 
 def call(handler: Any) -> Any:
     async def body() -> Any:
         async with mock(handler) as client:
-            return await client.orchestrator_telegram(SESSION, TEXT)
+            return await client.orchestrator_telegram(SESSION, TEXT, PROMPT_ID)
 
     return asyncio.run(body())
 
@@ -42,7 +44,7 @@ def test_the_text_goes_in_the_body_and_the_answer_names_the_prompt() -> None:
     assert call(handler) == ANSWER
     request = seen[0]
     assert (request.method, request.url.path) == ("POST", f"/v1/sessions/{SESSION}/orchestrator/telegram")
-    assert json.loads(request.content) == {"text": TEXT}
+    assert json.loads(request.content) == {"text": TEXT, "prompt_id": PROMPT_ID}
     assert TEXT not in str(request.url)
     assert request.extensions["timeout"]["read"] == client_module.TELEGRAM_TIMEOUT_S
     # the guest runs the tool for up to its own limit; the runner waits a little longer
@@ -70,6 +72,7 @@ def test_an_answer_of_another_shape_is_a_protocol_error(answer: dict[str, Any]) 
         (404, "not_found", None),
         (409, "state_conflict", "not_orchestrator"),
         (400, "request_invalid", "invalid_argument"),
+        (409, "id_conflict", "prompt_taken"),
         (503, "unavailable", "hub_unreachable"),
     ],
 )
@@ -92,7 +95,7 @@ def test_a_timeout_is_an_unknown_outcome() -> None:
 def test_a_session_id_that_is_no_path_segment_is_refused_before_sending() -> None:
     async def body() -> None:
         async with mock(lambda request: httpx.Response(200, json=ANSWER)) as client:
-            await client.orchestrator_telegram("../x", TEXT)
+            await client.orchestrator_telegram("../x", TEXT, PROMPT_ID)
 
     with pytest.raises(GuestProtocolError):
         asyncio.run(body())
@@ -102,8 +105,9 @@ def test_the_real_guest_refuses_a_session_that_is_no_orchestrator(guest: Guest) 
     async def body() -> GuestRefused:
         async with GuestClient(guest.socket, guest.token) as client:
             with pytest.raises(GuestRefused) as refused:
-                await client.orchestrator_telegram(SESSION, TEXT)
+                await client.orchestrator_telegram(SESSION, TEXT, PROMPT_ID)
             return refused.value
 
     refused = asyncio.run(body())
+    # the body with the prompt's ID passes the guest's contract: the refusal is the session's, not the request's
     assert (refused.status, refused.error) == (404, "not_found")

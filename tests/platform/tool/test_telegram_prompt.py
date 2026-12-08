@@ -37,6 +37,8 @@ from .test_tasks import default_wg
 TEXT = "Please look at the failing build, the secret word is zebra-quartz."
 SECRET = "zebra-quartz"
 OTHER = "0193000a-0000-7000-8000-0000000000ff"
+PROMPT_ID = "0193000a-0000-7000-8000-0000000000a1"
+"""The event ID the runner derived from the Telegram update (`telegram.inbound.prompt_id`)."""
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
@@ -104,8 +106,24 @@ def answer(hub: HubFake, body: object) -> None:
     hub.add_route("GET", r"/v1/me/orchestrator", lambda request, _body: (200, body))
 
 
-def stdin(task: str, session: str = SESSION, text: str = TEXT, **change: Any) -> str:
-    return json.dumps({"session_id": session, "task_id": task, "text": text, **change})
+def stdin(task: str, session: str = SESSION, text: str = TEXT, prompt_id: str | None = PROMPT_ID, **change: Any) -> str:
+    given: dict[str, Any] = {"session_id": session, "task_id": task, "text": text, **change}
+    if prompt_id is not None:
+        given["prompt_id"] = prompt_id
+    return json.dumps(given)
+
+
+def conflicting(hub: HubFake, wg: str) -> Any:
+    """The hub's rule for a given event ID (`agent_hub` refuses a second, different event with a stored ID as
+    `409 event_conflict`): the hub double stores every other prompt as before."""
+
+    def hook(body: Any, _request: object) -> tuple[int, dict[str, str]] | None:
+        taken = {stored["event"]["header"]["id"] for stored in hub.events[wg]}
+        if body["event"]["header"]["id"] in taken:
+            return 409, {"error": "event_conflict"}
+        return None
+
+    return hook
 
 
 def writes(hub: HubFake, since: int) -> list[tuple[str, str]]:
@@ -130,6 +148,8 @@ def test_the_text_becomes_a_signed_prompt_of_the_orchestrators_task_with_the_cha
         "scope_seq": stored["scope_seq"],
         "session_id": task_row["created"]["session"]["session_id"],
     }
+    # the prompt event carries the ID the runner derived from the Telegram update
+    assert document["event_id"] == stored["event"]["header"]["id"] == PROMPT_ID
     # the one write: the prompt of the orchestrator's own task, after the check at the hub
     assert writes(hub, since) == [("POST", f"/v1/tasks/{placed['task']}/prompts")]
     paths = [(r.method, r.path) for r in hub.requests[since:]]
@@ -288,6 +308,46 @@ def test_the_text_stays_out_of_every_failure(
     assert [path for path in orch.root.rglob("*") if path.is_file() and SECRET.encode() in path.read_bytes()] == []
 
 
+def test_a_prompt_id_that_was_sent_before_is_prompt_taken_and_nothing_is_sent_twice(
+    orch: Tool, hub: HubFake, vm_relay: RelayFake, placed: dict[str, str]
+) -> None:
+    """A second device hands the same Telegram update over (after the bot moved to it): its tool seals another event
+    with the same ID, the hub refuses it as `409 event_conflict`, and the prompt is not sent again."""
+    prompts = ("POST", f"/v1/tasks/{placed['task']}/prompts")
+    hub.hooks[prompts] = conflicting(hub, placed["wg"])
+    code, first = orch.run("telegram-prompt", "--session", stdin=stdin(placed["task"]))
+    assert code == 0, first
+    assert first["event_id"] == PROMPT_ID
+    events = list(hub.events[placed["wg"]])
+    since = len(hub.requests)
+    code, document = orch.run("telegram-prompt", "--session", stdin=stdin(placed["task"]))
+    assert (code, document["error"]) == (1, "prompt_taken")
+    # one refused prompt, nothing else written, the first prompt stays the only one with that ID
+    assert writes(hub, since) == [prompts]
+    assert hub.events[placed["wg"]] == events
+    assert [s["event"]["header"]["id"] for s in hub.events[placed["wg"]]].count(PROMPT_ID) == 1
+    assert SECRET not in json.dumps(document)
+    # another prompt ID of the same task is a new prompt
+    other = "0193000a-0000-7000-8000-0000000000a2"
+    code, again = orch.run("telegram-prompt", "--session", stdin=stdin(placed["task"], prompt_id=other))
+    assert code == 0, again
+    assert again["event_id"] == hub.events[placed["wg"]][-1]["event"]["header"]["id"] == other
+
+
+@pytest.mark.parametrize(
+    ("status", "error"), [(409, "id_conflict"), (403, "forbidden"), (404, "not_found"), (400, "signature_invalid")]
+)
+def test_another_refusal_of_the_prompt_stays_as_it_was(
+    orch: Tool, hub: HubFake, placed: dict[str, str], status: int, error: str
+) -> None:
+    """Only the hub's `event_conflict` is `prompt_taken`; every other refusal keeps the tool's code and the hub's."""
+    hub.hooks[("POST", f"/v1/tasks/{placed['task']}/prompts")] = lambda _body, _request: (status, {"error": error})
+    code, document = orch.run("telegram-prompt", "--session", stdin=stdin(placed["task"]))
+    assert code == 1, document
+    assert document["error"] not in {"prompt_taken", "not_orchestrator"}
+    assert document.get("hub_error") == error, document
+
+
 def test_is_orchestrator_needs_an_object_answer() -> None:
     assert telegramprompt.is_orchestrator([], SESSION, OTHER) is False
     assert telegramprompt.is_orchestrator(view(OTHER, SESSION), SESSION, OTHER) is True
@@ -306,6 +366,10 @@ def test_is_orchestrator_needs_an_object_answer() -> None:
         "EMPTY",
         "TOO_LONG",
         "EXTRA",
+        "NO_PROMPT_ID",
+        "BAD_PROMPT_ID",
+        "PROMPT_ID_V4",
+        "PROMPT_ID_NOT_STRING",
     ],
 )
 def test_a_malformed_input_is_refused_before_the_hub_is_asked(
@@ -315,16 +379,22 @@ def test_a_malformed_input_is_refused_before_the_hub_is_asked(
     changes: dict[str, str] = {
         "BAD_SESSION": stdin(task, session="not-a-uuid"),
         "BAD_TASK": stdin("x"),
-        "TEXT_NOT_STRING": json.dumps({"session_id": SESSION, "task_id": task, "text": 5}),
+        "TEXT_NOT_STRING": json.dumps({"session_id": SESSION, "task_id": task, "text": 5, "prompt_id": PROMPT_ID}),
+        "NO_PROMPT_ID": stdin(task, prompt_id=None),
+        "BAD_PROMPT_ID": stdin(task, prompt_id="not-a-uuid"),
+        "PROMPT_ID_V4": stdin(task, prompt_id="0193000a-0000-4000-8000-0000000000a1"),
+        "PROMPT_ID_NOT_STRING": json.dumps({"session_id": SESSION, "task_id": task, "text": TEXT, "prompt_id": 7}),
         "BLANK": stdin(task, text=" \n "),
         "EMPTY": stdin(task, text=""),
         "TOO_LONG": stdin(task, text="x" * (tasks.PROMPT_MAX + 1)),
         "EXTRA": stdin(task, chat_id=7),
     }
     lines = len(vm_relay.lines)
+    since = len(hub.requests)
     code, document = orch.run("telegram-prompt", "--session", stdin=changes.get(text, text))
     assert (code, document["error"]) == (1, "invalid_argument")
     assert len(vm_relay.lines) == lines
+    assert len(hub.requests) == since
 
 
 def test_only_the_guests_exact_command_line_in_session_mode(orch: Tool, tool: Tool, placed: dict[str, str]) -> None:
