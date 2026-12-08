@@ -254,8 +254,9 @@ export function notificationTarget(row: NotificationRow, member = true): string 
     case 'settings':
       return '/settings';
     case 'org_skills':
-      // the skill source is set on the page "Organization skills" of that organization (ADR-433 section 6, ADR-642)
-      return `/o/${id('org')}/skills`;
+      // the skill source is set on the page "Organization skills" of that organization (ADR-433 section 6, ADR-642); no
+      // quote inside the template, so the one-place check reads the path (web/tests/ui/one-place.test.tsx)
+      return `/o/${encodeURIComponent(target.org!)}/skills`;
     case 'board':
       return boardPath({ level: target.level!, org: target.org!, wg: target.wg ?? null, task: target.task ?? null });
     case 'task':
