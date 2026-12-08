@@ -327,7 +327,7 @@ every session platform read reported by a runner). `detail` schemas per action l
 ### 2.10 Kept history (E-66)
 
 Rule [E-66](../KONZEPT.md#e-66): the hub does not delete data it received (principle 6). Migrations
-`0096_row_history` and `0097_removed_archives`; [ADR-111](../adr/111-bounded-hub-storage.md) §7. The live tables keep
+`0097_row_history` and `0098_removed_archives`; [ADR-111](../adr/111-bounded-hub-storage.md) §7. The live tables keep
 every column, index and grant. The keep tables are append-only like `event` (`hub.refuse_change()` BEFORE UPDATE OR
 DELETE and BEFORE TRUNCATE, `ENABLE ALWAYS`, so also for the owner and under `session_replication_role = replica`);
 PUBLIC is revoked and the writer holds **only `SELECT`** on them: only the triggers write, through `SECURITY DEFINER`
@@ -336,7 +336,7 @@ no reader reads them. `agent_hub.storage.history` lists them (`KEEP_TABLES`). Th
 `<table>_removed`) are ordinary triggers and do not fire under `session_replication_role = replica`; no hub code sets
 it (only the `ENABLE ALWAYS` refusal of a change to a keep table fires there too).
 
-**Pattern H – `row_history`** (migration `0096_row_history`):
+**Pattern H – `row_history`** (migration `0097_row_history`):
 
 | Column | Type | Notes |
 |---|---|---|
@@ -392,7 +392,7 @@ The tables of `HISTORY`, with excluded (–), watched (w) and digested (#) colum
 `community_member` (w `muted_at`, `muted_by`), `community_moderator`, `community_request` (– `wrap`, `wrap_sig`: the
 columns the hub sets to NULL).
 
-**Pattern A – `<table>_removed`** (migration `0097_removed_archives`) for `context_object`, `context_chunk`,
+**Pattern A – `<table>_removed`** (migration `0098_removed_archives`) for `context_object`, `context_chunk`,
 `attachment_object`, `attachment_chunk`, `outbox_receipt`, `metric_sample`, `metric_rollup` (`ARCHIVED`): the live
 columns with the same names and types, every one nullable, without foreign keys or checks (a row is kept as it was),
 plus `removed_seq` bigint `GENERATED ALWAYS AS IDENTITY` PRIMARY KEY (the order of removal) and `removed_at`

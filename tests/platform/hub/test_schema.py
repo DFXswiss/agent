@@ -125,7 +125,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("device_sig", B),
         ("handover_sig", B),
     ],
-    # the owner of the key, for the export (rule E-66, migration 0097_removed_archives)
+    # the owner of the key, for the export (rule E-66, migration 0098_removed_archives)
     "request_nonce": [("key_id", T), ("nonce", T), ("seen_at", TS), ("owner_kind", T), ("owner_id", U)],
     "device": [
         ("id", U),
@@ -1075,7 +1075,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     # the platform browser's watch leases and latest live frame (KOR-44, 13-work-vm.md section 13.6, migration 0029)
     "browser_watch": [("session_id", U), ("instance", T), ("until", TS), ("kbps", INT)],
     "browser_live": [("session_id", U), ("browser_id", T), ("seq", BI), ("frame", J), ("received_at", TS)],
-    # what the hub deletes or overwrites (rule E-66, migration 0096_row_history)
+    # what the hub deletes or overwrites (rule E-66, migration 0097_row_history)
     "row_history": [
         ("id", U),
         ("table_name", T),
@@ -1098,7 +1098,7 @@ ARCHIVED = (
     "metric_rollup",
     "request_nonce",
 )
-"""The bulk tables whose removed rows move to `<table>_removed` (rule E-66, migration 0097_removed_archives): the
+"""The bulk tables whose removed rows move to `<table>_removed` (rule E-66, migration 0098_removed_archives): the
 live columns with their names and types after the order of removal and its time."""
 for _table in ARCHIVED:
     EXPECTED[f"{_table}_removed"] = [("removed_seq", BI), ("removed_at", TS), *EXPECTED[_table]]
@@ -1247,7 +1247,7 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
     # the ticket fields (KOR-77, migration 0044), and the one way terminal output leaves the event table (HOT-37,
     # migration 0051), prepared the same for the browser's pictures (HOT-37, migration 0051), and the guard of the kept
     # presence rows, also against the previous hub code (migration 0095_device_presence_kept), and what keeps the rows
-    # the hub deletes or overwrites (rule E-66, migrations 0096_row_history and 0097_removed_archives)
+    # the hub deletes or overwrites (rule E-66, migrations 0097_row_history and 0098_removed_archives)
     assert functions == sorted(
         [
             ("device_presence_kept",),
@@ -1381,8 +1381,8 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("audit", "(org_id, at) WHERE (org_id IS NOT NULL)"),
         ("audit", "(actor_id, at) WHERE ((actor_id IS NOT NULL) AND (org_id IS NULL))"),
         ("audit", "(agent_id, at) WHERE (agent_id IS NOT NULL)"),
-        # the keep tables by table and time and by their export selection (rule E-66, migration 0096_row_history), the
-        # archives by their export key (migration 0097_removed_archives)
+        # the keep tables by table and time and by their export selection (rule E-66, migration 0097_row_history), the
+        # archives by their export key (migration 0098_removed_archives)
         ("row_history", "(table_name, changed_at)"),
         ("row_history", "(sel_kind, sel_id)"),
         ("context_object_removed", "(org_id)"),

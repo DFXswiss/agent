@@ -6,7 +6,7 @@ version other than the ones the hub serves (`SERVED`: the hub's own version, whi
 `config.version`) is counted as `OTHER_VERSION` - a tab of an older build or an invented version - so anonymous
 reports cannot grow the table beyond (days x 2 versions x views). The reports of one day are added under a
 transaction-scoped advisory lock of that day (`LOCK_ID`, `day`), so concurrent reports never race. The days are kept
-(rule E-66: the hub does not delete; the trigger `ui_health_daily_kept` of migration `0096_row_history` turns a delete
+(rule E-66: the hub does not delete; the trigger `ui_health_daily_kept` of migration `0097_row_history` turns a delete
 into nothing). `rows` reads the rows of the last `days` days (today included), newest day first, at most `ROWS_MAX`
 (`truncated` when cut). Nothing about the sender is stored.
 """
