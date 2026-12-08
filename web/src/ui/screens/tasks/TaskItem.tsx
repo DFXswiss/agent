@@ -13,14 +13,14 @@
 // when set (their names come in the item).
 //
 // The row is the content of a `WindowedList` row (ADR-086 section 1): everything it shows comes in its item (the list
-// reads titles, owners and the attention map once), it is memoized with `sameTaskItem`, and the time formats are
-// created once per locale (module level), never per row; only the agent label reads the task's name itself
-// (`AgentName`). The
-// situation view (KOR-39) extends the row: its entry (`TaskEntry`) reads the one task's title and owner and passes
-// `children` (the attention line, the actions, the agent tree); the row is then not one link but the same columns
+// reads titles, owners and the attention map once), it and the board card are memoized with `sameTaskItem`, and the
+// time formats are created once per locale (module level), never per row; only the agent label reads the task's name
+// itself (`AgentName`). The situation view (KOR-39) extends the row: its entry (`TaskEntry`) reads the one task's
+// title and owner and passes `children` (the attention line, the actions, the agent tree); the row is then not one link
+// but the same columns
 // followed by them, without the ticket status and the status mark (the card shows its one state in the attention
 // line, 06-web.md section 4.0).
-import type { ReactNode } from 'react';
+import { memo, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { rowFigures } from '../../../core/consumption/figures';
 import { parseTime } from '../../../core/encoding/time';
@@ -312,16 +312,14 @@ export function TaskItem({ item }: RowProps<TaskItemData>) {
   );
 }
 
-/** One board card: the same loaded row, reduced to the facts the board needs. */
-export function TaskBoardCard({
-  item,
-  position,
-  setsize,
-}: {
+interface BoardCardProps {
   readonly item: TaskItemData;
   readonly position: number;
   readonly setsize: number;
-}) {
+}
+
+/** One board card: the same loaded row, reduced to the facts the board needs. */
+function BoardCard({ item, position, setsize }: BoardCardProps) {
   const { t, locale } = useI18n();
   const activity = parseTime(item.row.last_activity_at);
   return (
@@ -352,6 +350,11 @@ export function TaskBoardCard({
     </div>
   );
 }
+
+export const TaskBoardCard = memo(
+  BoardCard,
+  (a, b) => a.position === b.position && a.setsize === b.setsize && sameTaskItem(a.item, b.item),
+);
 
 /**
  * One task outside a task list (the situation view's entry): reads its title and owner itself; the columns are

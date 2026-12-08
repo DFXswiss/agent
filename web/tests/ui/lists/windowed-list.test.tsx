@@ -205,6 +205,27 @@ describe('memoized rows', () => {
 });
 
 describe('server paging', () => {
+  it('focuses the first newly shown row in display order when a custom window reorders or hides rows', () => {
+    mount({
+      items: newestFirst(10),
+      renderWindow: (shown) =>
+        shown
+          .filter((_, index) => index % 2 === 1)
+          .reverse()
+          .map((item) => (
+            <span key={item.id} data-key={item.id} tabIndex={-1}>
+              {item.text}
+            </span>
+          )),
+    });
+    const displayed = () => [...screen.getByTestId('list').querySelectorAll<HTMLElement>('[data-key]')];
+    const before = new Set(displayed().map((row) => row.dataset.key!));
+    fireEvent.click(screen.getByTestId('list.older'));
+    const expected = displayed().find((row) => !before.has(row.dataset.key!));
+    expect(expected).toBeDefined();
+    expect(document.activeElement).toBe(expected);
+  });
+
   it('loads more at the loaded end and shows the new page', () => {
     const loadMore = vi.fn();
     const items = newestFirst(3, 10);

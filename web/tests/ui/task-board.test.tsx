@@ -4,6 +4,20 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+
+const cardRenders = vi.hoisted(() => [] as string[]);
+vi.mock('../../src/ui/screens/tasks/StatusMark', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/ui/screens/tasks/StatusMark')>();
+  const ActualStatusMark = actual.StatusMark;
+  return {
+    ...actual,
+    StatusMark: (props: Parameters<typeof actual.StatusMark>[0]) => {
+      const taskId = (props.row as { readonly task_id?: string }).task_id;
+      if (taskId !== undefined) cardRenders.push(taskId);
+      return <ActualStatusMark {...props} />;
+    },
+  };
+});
 import { createI18n } from '../../src/core/i18n';
 import type { TaskRow } from '../../src/core/store/slices/tasks';
 import { I18nProvider } from '../../src/ui/i18n';
@@ -24,7 +38,10 @@ const item = (id: string, overview: 'waiting' | 'working' | 'no_agent' | null): 
   attention: record(id, { overview, situation: overview === 'working' ? 'working' : 'todo' }),
 });
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  cardRenders.length = 0;
+  vi.unstubAllGlobals();
+});
 
 describe('task board presentation', () => {
   it('maps only the hub overview value and keeps a missing record out of the board', () => {
@@ -86,6 +103,36 @@ describe('task board presentation', () => {
     const target = screen.getAllByTestId('tasks.board.card')[0]!.closest('[data-key]');
     expect(target).toHaveAttribute('tabindex', '-1');
     expect(target).toHaveClass('focus-visible:outline', 'focus-visible:outline-2', 'focus-visible:outline-blue-700');
+  });
+
+  it('re-renders only the board card whose item changed', () => {
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })),
+    );
+    const a = item('a', 'waiting');
+    const b = item('b', 'working');
+    const i18n = createI18n('en');
+    const view = render(
+      <I18nProvider value={i18n}>
+        <MemoryRouter>
+          <TaskBoard items={[a, b]} from={0} setsize={2} />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    cardRenders.length = 0;
+    view.rerender(
+      <I18nProvider value={i18n}>
+        <MemoryRouter>
+          <TaskBoard
+            items={[{ ...a }, { ...b, attention: record('b', { overview: 'working', situation: 'stuck' }) }]}
+            from={0}
+            setsize={2}
+          />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    expect(cardRenders).toEqual(['b']);
   });
 
   it('shows every situation and the closed and loading states without hiding the accessible word', () => {
