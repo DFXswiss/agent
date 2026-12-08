@@ -121,9 +121,14 @@ describe('releaseGithub', () => {
     t.client.on('GET /v1/me/credentials/github', () => null);
     await expect(releaseGithub(t.context, [])).rejects.toMatchObject({ code: 'header_invalid' });
     t.client.on('GET /v1/me/credentials/github', () => ({ record: kept }));
-    // the record opens with the CK of its epoch, but no own CK is there to seal it again
-    t.client.on('GET /v1/wraps', (_body, target) => ({ wraps: target.includes('&epoch=') ? [t.credWrap] : [] }));
+    // no own CK at all: the record does not open
+    t.client.on('GET /v1/wraps', () => ({ wraps: [] }));
     await expect(releaseGithub(t.context, [])).rejects.toMatchObject({ code: 'epoch_stale' });
+    // the record opens with the CK of its epoch (the first read of the wraps), but no own CK is left to seal it again
+    let reads = 0;
+    t.client.on('GET /v1/wraps', () => ({ wraps: reads++ === 0 ? [t.credWrap] : [] }));
+    await expect(releaseGithub(t.context, [])).rejects.toMatchObject({ code: 'epoch_stale' });
+    expect(reads).toBe(2);
     t.store.update('me', (me) => ({ ...me, identity: null }));
     await expect(releaseGithub(t.context, [])).rejects.toMatchObject({ code: 'unauthorized' });
     expect(t.client.of('PUT /v1/me/credentials/github')).toHaveLength(0);
