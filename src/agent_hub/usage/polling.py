@@ -4,7 +4,8 @@ section 10.6).
 An owner is a user with a stored `claude_subscription` credential. The devices that may poll for the owner are the
 **eligible** devices of the owner (`agent_hub.credentials.eligibility`: active, member of the org, assigned to a
 workgroup in which the owner has access while the owner is an active member - exactly the devices that can decrypt the
-owner's `CK`) that are **online** (`agent_hub.stream.presence`: a heartbeat within `DEVICE_ONLINE_SECONDS`). Of these,
+owner's `CK`) that are **online** (`agent_hub.stream.presence`: a heartbeat within `DEVICE_ONLINE_SECONDS` of a
+connection that has not ended). Of these,
 the device with the smallest ID polls. The answer is computed on every read, so the duty moves to the next device as
 soon as the polling device's heartbeat is older than the online window, and back when it returns; a device that is not
 online itself polls for nobody. `poll_owners(connection, device, now, window)` gives the owners of one device, sorted.
@@ -36,7 +37,8 @@ _POLL_OWNERS = (
     " JOIN hub.device dv ON dv.id = d.device_id AND dv.state = 'active'"
     " JOIN hub.principal p ON p.id = dv.id AND p.disabled_at IS NULL"
     " JOIN hub.credential c ON c.owner_id = a.user_id AND c.kind = %(kind)s"
-    " JOIN hub.device_presence dp ON dp.device_id = d.device_id AND dp.last_heartbeat_at > %(since)s"
+    " JOIN hub.device_presence dp ON dp.device_id = d.device_id AND dp.disconnected_at IS NULL"
+    " AND dp.last_heartbeat_at > %(since)s"
     " WHERE d.unassigned_seq IS NULL AND (%(owner)s::uuid IS NULL OR a.user_id = %(owner)s::uuid)) e"
     " GROUP BY e.owner_id HAVING min(e.device_id::text) = %(device)s ORDER BY e.owner_id"
 )
