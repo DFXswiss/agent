@@ -5,7 +5,7 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
 
 - [KONZEPT](../KONZEPT.md): [Idee 39](../KONZEPT.md#k-idee-39), [Idee 40](../KONZEPT.md#k-idee-40), [Idee 43](../KONZEPT.md#k-idee-43), [Idee 44](../KONZEPT.md#k-idee-44), [§16](../KONZEPT.md#k-16)
 - Deviates from DESIGN.md: no
-- Summary: The original session continues: encrypted context checkpoints of transcript and workspace at the hub (zero-knowledge, chunked, quotas), restore with `claude --resume` of the same conversation on any VM or device, the fresh session only as a reported emergency path, PR → task as an opaque tag
+- Summary: The original session continues: encrypted context checkpoints of transcript and workspace at the hub (zero-knowledge, chunked, quotas), restore with `claude --resume` of the same conversation on any VM or device (on another device only for a checkpoint within `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB by default since the ADR-111 addendum of 2026-12-08; a larger one stays on its device), the fresh session only as a reported emergency path, PR → task as an opaque tag
 
 ## Context
 - [Idea 40](../KONZEPT.md#k-idee-40): on a later change request the platform finds the earlier task/session and restores
