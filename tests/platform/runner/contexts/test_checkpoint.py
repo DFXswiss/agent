@@ -135,6 +135,25 @@ def test_a_large_archive_is_split_into_many_chunks(rig: Rig) -> None:
     run(rig, body)
 
 
+def test_a_git_bundle_never_enters_a_checkpoint_also_without_a_base(rig: Rig) -> None:
+    """ADR-111 addendum 2026-12-07: a session that only fetched a bundle has no base; its archive is reduced anyway and
+    `bundles/` is left out, so the checkpoint is the session's own work."""
+
+    async def body(env: Any) -> None:
+        noise = random.Random(7).randbytes(5 * crypto.CHUNK_BYTES)
+        work = {"bundles/example-org/example-repo/git.bundle": noise, "notes.txt": b"mine"}
+        ck, sid = await prepared(env, data=archive(work=work, workspace_bytes=len(noise) + 4))
+        assert await taken(ck, sid) == "taken"
+        [obj] = await objects(ck)
+        assert obj.manifest["chunks"] == 1
+        assert obj.bytes < crypto.CHUNK_BYTES
+        line = next(line for line in ck.lines if "checkpoint_taken" in line)
+        assert f"repos=0 bundle_files=1 bundle_bytes={len(noise)}" in line
+        assert "stored_bytes=4 " in line
+
+    run(rig, body)
+
+
 async def due_now(ck: CKit, sid: str) -> store.DueSession:
     async with ck.pk.env.pool.connection() as conn:
         await store.mark_due(
@@ -383,6 +402,71 @@ def test_upload_refusals_and_transport_errors(rig: Rig) -> None:
         ck.contexts.cache.remove(obj.object_id)
         assert await worker.upload(obj) == "refused"
         assert any("code=chunk_missing" in line for line in ck.lines)
+
+    run(rig, body)
+
+
+def _object_limit(ck: CKit, limit: Any, scope: str = "object") -> list[str]:
+    """A hub that refuses every chunk with `413 quota_exceeded` of `scope` and `limit`; the paths of the PUTs."""
+    puts: list[str] = []
+
+    def route(method: str, path: str, body: Any) -> Any:
+        if method == "PUT":
+            puts.append(path)
+            quota = {"scope": scope, "limit": limit, "used": 0}
+            return 413, {"error": "quota_exceeded", "detail": {"quota": quota}}
+        return None
+
+    ck.store.route = route  # type: ignore[method-assign]
+    return puts
+
+
+def test_an_object_above_the_hubs_limit_is_named_and_the_next_one_stays_on_the_device(rig: Rig) -> None:
+    """ADR-111 addendum 2026-12-07: the refusal names limit and size; a later larger object sends no chunk."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env)
+        assert Checkpointer(ck.contexts).object_limit is None  # a new worker knows no limit
+        worker = Checkpointer(ck.contexts)
+        puts = _object_limit(ck, 1)
+        ck.hub.errors = [transport_error()]  # keep the object sealed while it is taken
+        assert await taken(ck, sid) == "taken"
+        [obj] = await objects(ck)
+        size = int(obj.manifest["size"])
+        assert await worker.upload(obj) == "refused"
+        assert worker.object_limit == 1
+        assert any(f"upload_refused code=quota_exceeded scope=object limit=1 size={size}" in line for line in ck.lines)
+        assert len(puts) == 1
+        # the next object above the limit is refused here, without a chunk
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.context_object SET state = 'sealed', uploaded = 0")
+        assert await worker.upload((await objects(ck))[0]) == "refused"
+        assert len(puts) == 1
+        assert any(f"limit=1 size={size} local=1" in line for line in ck.lines)
+        # an object within the known limit is sent as before
+        worker.object_limit = size
+        assert await worker.upload((await objects(ck))[0]) == "refused"
+        assert len(puts) == 2
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize(("scope", "limit"), [("org", 1), ("object", 0), (None, 1)])
+def test_only_an_object_refusal_with_a_limit_is_kept(rig: Rig, scope: str | None, limit: Any) -> None:
+    """An org quota, a refusal without a usable limit or without a quota leaves the runner without a limit."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env)
+        worker = Checkpointer(ck.contexts)
+        if scope is None:
+            ck.store.refuse["put"] = (413, "quota_exceeded")
+        else:
+            _object_limit(ck, limit, scope)
+        ck.hub.errors = [transport_error()]
+        assert await taken(ck, sid) == "taken"
+        assert await worker.upload((await objects(ck))[0]) == "refused"
+        assert worker.object_limit is None
+        assert any("upload_refused code=quota_exceeded object_id=" in line for line in ck.lines)
 
     run(rig, body)
 
