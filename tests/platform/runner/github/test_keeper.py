@@ -745,6 +745,35 @@ def test_a_fork_conflict_github_computed_against_an_older_base_tip_is_not_told(
 PULL_ROUTE = "GET /repos/{owner}/{repo}/pulls/{number}"
 
 
+def test_a_fork_pull_request_the_task_moved_into_the_repository_is_not_told_again(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """Review 2 of c92f3ca0: once the task moved the pull request into the repository as the notice says (a branch there
+    at the fork's head commit), the old pull request stays open until a person closes it; a new base tip that still
+    conflicts with it asks for nothing again."""
+    github = start_github(world=reader_world())
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer, watched = await fork_pull(r)
+        fork_advance(github, REPO, "main", {APP: "x = 3\n"})
+        assert await keeper.keep(deliverer, watched) == keeper.CONFLICT
+        held = repo(github)
+        sha = held.head_of(held.pulls[watched.number])
+        assert sha is not None
+        github.double.world.users["octo-user"].readonly.clear()  # the account may write the repository now
+        made = await r.run(sid, "github.create_branch", {"repo": REPO, "branch": "work-moved", "from": sha})
+        assert made.state == "succeeded", made.answer
+        assert made.result is not None
+        assert "fork" not in made.result
+        await state(r, sid, "idle")
+        fork_advance(github, REPO, "main", {"docs/later.md": "later\n"})  # a new tip that still conflicts
+        assert await keeper.keep(deliverer, watched) is None
+        assert len(files.prompts) == 1
+
+    run10(store_dsn, github, tmp_path, body, guest=files, token=READER)
+
+
 def test_a_fork_round_keeps_the_quota_and_a_closed_pull_request_or_a_paused_session_alone(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

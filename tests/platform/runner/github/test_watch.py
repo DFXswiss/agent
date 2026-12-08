@@ -433,6 +433,24 @@ async def opened_from(r: R10, sid: str, fork: str) -> None:
         )
 
 
+async def moved_to_repo(r: R10, sid: str, sha: str) -> None:
+    """A succeeded `github.create_branch` of the session's task in the repository itself at `sha` (what
+    `keeper.moved` looks for: the move of a pull request from a fork that the notice names)."""
+    async with r.ok.env.pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO runner.operation (id, session_id, task_id, wg_id, type, state, params, result)"
+            " VALUES (%s, %s, %s, %s, 'github.create_branch', 'succeeded', %s, %s)",
+            (
+                uuid7(),
+                sid,
+                TASK,
+                WG,
+                json.dumps({"repo": REPO, "branch": "moved", "from": sha}),
+                json.dumps({"branch": "moved", "sha": sha}),
+            ),
+        )
+
+
 @pytest.mark.parametrize("fork_case", [("someone/hello", None), (None, None), (None, "Someone/Hello")])
 def test_a_pull_request_from_a_fork_is_told_with_its_files_once_per_conflict(
     store_dsn: str,
@@ -491,6 +509,13 @@ def test_a_pull_request_from_a_fork_is_told_with_its_files_once_per_conflict(
         assert f"from the fork {fork}" in files.prompts[1][2]
         assert "Conflicting files (2): docs/a.md, src/app.py." in files.prompts[1][2]
         assert [row[:2] for row in await rows(r)][-1] == ("conflict", ["docs/a.md", APP])
+        # review 2 of c92f3ca0: the task moved it into the repository (a branch there at its head commit); the old pull
+        # request stays open, its conflict on a new tip is never told again (it would ask for the move once more)
+        await moved_to_repo(r, sid, repo(github).refs["refs/heads/feature"])
+        advance(github, "main", {"docs/d.md": "base\n"})  # a new tip that still conflicts
+        await watch.run_once(deliverer)
+        assert hub.reports[-1]["state"] == "checking"
+        assert len(files.prompts) == 2
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 

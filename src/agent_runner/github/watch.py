@@ -1019,10 +1019,16 @@ async def _link_round(
                 fork = kept.own_forks.get(link.candidate_key, fork)
             kept.forks[link.candidate_key] = fork
             found = Found(_mergeable(pull), fork=fork)
+            item = keeper.Candidate(link.session_id, link.repo, link.number, fork)
+            if (
+                found.state == CONFLICT
+                and fork
+                and await keeper.moved(env, item, pulls.ref_of(pull.get("head"))["sha"])
+            ):
+                found.state = CHECKING  # the task moved it into the repository (`keeper.moved`): nothing to tell
             if found.state == CLEAN:
                 kept.clean_at[link.candidate_key] = datetime.now(UTC)
             if found.state == CONFLICT:
-                item = keeper.Candidate(link.session_id, link.repo, link.number, fork)
                 await _deliver(
                     deliverer,
                     client=client,

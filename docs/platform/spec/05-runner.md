@@ -2790,7 +2790,8 @@ fork, whose head commit the repository holds (`refs/pull/<n>/head`); until then,
 `mergeable_state` `dirty` of an earlier computation, the link is `checking` and nothing is told (c92f3ca0). The keeper's
 watch of a pull request from a fork decides the same way, and the notice of a fork's conflict names the files and the
 steps the rules allow - the pull request moved into the repository under a new branch name, then a signed merge
-commit -, never a rebase. A new conflict - a base tip without a keeper
+commit -, never a rebase. Once the task moved it (a succeeded `github.create_branch` of the task in the repository at
+the fork's head commit, `keeper.moved`), the old pull request's conflict is `checking` and told no more. A new conflict - a base tip without a keeper
 row, a new head whose conflicting files differ or are not named (not computed here), or a conflict that
 comes back after the pull request was read `clean` - gets a `conflict` row with the files of the keeper's merge. An idle
 or suspended session is told by the keeper in the same tick (the assigned links are its candidates too); a session in a

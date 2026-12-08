@@ -94,8 +94,9 @@ then the round does nothing for the candidate (`skipped reason=prompt_waiting`) 
    GitHub's second report; and a base tip whose row is told already, or that the watch wrote a row for, costs no merge
    (review 1 of c92f3ca0). A confirmed conflict gets the row `conflict` for the base tip with its files and the notice
    (`FORKED`), which names the way the rules allow: the pull request moved into the repository with a new branch
-   name, then a signed merge commit - never a rebase or a forced push. The keeper's own round tells it once per base
-   tip, again
+   name, then a signed merge commit - never a rebase or a forced push. Once the task moved it so (`moved`: a branch
+   of the task in the repository at the head commit), the old pull request's conflict is told no more, by the keeper or
+   the watch. The keeper's own round tells it once per base tip, again
    for a new tip that conflicts again, and retries in the next round while it could not be handed over; a suspended
    session is resumed for it, and a session a credit or model pause holds is told in the first round after the pause.
    Since ADR-608 the central watch (`github.watch`) also tells a fork's conflict to a session in a turn and for a
@@ -273,7 +274,8 @@ TEXTS = {
     ),
     FORKED: (
         "Pull request #{number} ({repo}) from the fork {fork} no longer merges into the current head of {base} without"
-        " conflicts. Conflicting files ({count}): {paths}. If this task still works on the pull request, fix it now, as"
+        " conflicts. Conflicting files ({count}): {paths}. If this task moved it into {repo} already, nothing is to do"
+        " for #{number}. If this task still works on the pull request, fix it now, as"
         " part of your work, with a signed merge commit of {base} into the branch, never with a rebase or a forced"
         " push. The platform writes no merge commit into a fork, so first move the pull request into {repo}:"
         " github.create_branch in {repo} with a new branch name (not {branch}, which the fork's pull request holds)"
@@ -1206,10 +1208,12 @@ async def watch(deliverer: Any, session: LocalSession, item: Candidate, client: 
 
     # GitHub's answer may be of an older base tip (it keeps `mergeable` and `base.sha` until it recomputed): the
     # conflict is the merge of the current base tip into the head, as the central watch confirms it (c92f3ca0)
-    pull = await read(client, item.repo, item.number, forks=True)
-    if pull is None:
-        return None  # ended meanwhile, or the base cannot be read now (no base or common history)
     env: SessionEnv = deliverer.env
+    pull = await read(client, item.repo, item.number, forks=True)
+    if pull is None or await moved(env, item, pull.head_sha):
+        # ended meanwhile, the base cannot be read now (no base or common history), or the task moved the pull
+        # request into the repository: its conflict is the new pull request's
+        return None
     async with env.transaction() as conn:
         row = await stored(conn, item, pull.base_sha)
     if row is not None and row.notified:
@@ -1227,6 +1231,25 @@ async def watch(deliverer: Any, session: LocalSession, item: Candidate, client: 
         assert row is not None
     # a row of this tip the watch or an earlier round wrote is handed with its files
     return await _tell_conflict(deliverer, item, client, on_tip, row)
+
+
+MOVED = (
+    "SELECT EXISTS (SELECT 1 FROM runner.operation o JOIN runner.session s ON s.task_id = o.task_id WHERE s.id = %s"
+    " AND o.type = 'github.create_branch' AND o.state = 'succeeded' AND lower(o.params->>'repo') = %s"
+    " AND NOT o.result ? 'fork' AND o.result->>'sha' = %s)"
+)
+
+
+async def moved(env: SessionEnv, item: Candidate, head_sha: str) -> bool:
+    """Whether the session's task moved the pull request from a fork into the repository as `FORKED` says: a succeeded
+    `github.create_branch` of the task on this device in the repository itself (its result names no fork) at the pull
+    request's head commit. The old pull request stays open until a person closes it; its conflict is the new pull
+    request's then and is never told for it again, which would ask for the move once more on every new base tip
+    (review 2 of c92f3ca0). A head that moved on since is a pull request the task works on again."""
+    async with env.transaction() as conn:
+        cur = await conn.execute(MOVED, (item.session_id, item.repo.lower(), head_sha))
+        row = await cur.fetchone()
+    return bool(row and row[0])
 
 
 async def _tell_conflict(deliverer: Any, item: Candidate, client: GitHubClient, pull: Pull, row: Row) -> str | None:
