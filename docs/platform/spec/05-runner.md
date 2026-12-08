@@ -3547,14 +3547,13 @@ device does not carry the state (the user's next click on "Orchestrator" sets it
 
 The runner of the device that runs the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed) carries the orchestrator's
 conversation to and from its owner's own Telegram bot. It holds the owner's `telegram_bot` record
-(`04-crypto.md` §4.4, read like every credential record, §2.6) and opens the token only in memory. ADR-538 does not
-list the bridge yet, so its move needs an amendment of ADR-538 by the owner's decision (ADR-706, "Deviation from E-62 /
-ADR-538").
+(`04-crypto.md` §4.4, read like every credential record, §2.6) and opens the token only in memory.
 
 The deviation from E-62 / ADR-538 named in ADR-706 (open owner decision): the runner device that serves the hosted
 orchestrator holds the bot token in plaintext, writes new versions of the `telegram_bot` record and handles the
-Telegram chat texts in plaintext; it is to move to the central executor of ADR-538 once it exists, which needs an
-amendment of ADR-538.
+Telegram chat texts in plaintext; the bridge and its token are to move to the central executor of ADR-538 once it
+exists, which needs an amendment of ADR-538; the chat texts it handles are session content under ADR-538 §4a / P7
+(D-538-3).
 
 **Client** (`agent_runner.telegram.client`): only `getMe`, `getUpdates` (long polling; never a webhook – the runner has
 no inbound port; it asks only for the update kinds `message`, `edited_message` and `channel_post`) and `sendMessage`
@@ -3733,8 +3732,9 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    `409 version_conflict` (`record_outdated`: the hub holds a newer version or another record than the one `getMe`
    checked) ends `served` without retiring the owner, and the next pass checks the newer version the credential
    refresh brings with `getMe` before it reports `ok` again. When the bridge stops serving an owner (`Bridge.stop`) it
-   forgets the version `getMe` confirmed in memory and the mark of the report after a start, so a later start checks
-   the token with `getMe` again and reports once at its first pass. A mirror pass that runs through resets the
+   forgets the version `getMe` confirmed in memory, the mark of the report after a start and the time the hub last took
+   higher counters (`_counted`), so a later start checks the token with `getMe` again, reports once at its first pass
+   and holds no higher counters for a window of the former service. A mirror pass that runs through resets the
    mirror's backoff.
 
 The fixed texts (`telegram.texts`) are the only texts the platform itself sends to a chat, each in English, then

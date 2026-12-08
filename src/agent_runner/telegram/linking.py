@@ -8,8 +8,9 @@ learns the code itself.
 
 The deviation from E-62 / ADR-538 named in ADR-706 (open owner decision): the runner device that serves the hosted
 orchestrator holds the bot token in plaintext, writes new versions of the `telegram_bot` record and handles the
-Telegram chat texts in plaintext; it is to move to the central executor of ADR-538 once it exists, which needs an
-amendment of ADR-538.
+Telegram chat texts in plaintext; the bridge and its token are to move to the central executor of ADR-538 once it
+exists, which needs an amendment of ADR-538; the chat texts it handles are session content under ADR-538 §4a / P7
+(D-538-3).
 
 - `handle(flow)` (`telegram/requests.py:HANDLERS`) holds the request open for the owner (one per owner: a newer request
   replaces the running one, `requests.service`) until it is answered, ends or expires (10 minutes,

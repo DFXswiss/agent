@@ -4,8 +4,9 @@ daemon).
 
 The deviation from E-62 / ADR-538 named in ADR-706 (open owner decision): the runner device that serves the hosted
 orchestrator holds the bot token in plaintext, writes new versions of the `telegram_bot` record and handles the
-Telegram chat texts in plaintext; it is to move to the central executor of ADR-538 once it exists, which needs an
-amendment of ADR-538.
+Telegram chat texts in plaintext; the bridge and its token are to move to the central executor of ADR-538 once it
+exists, which needs an amendment of ADR-538; the chat texts it handles are session content under ADR-538 §4a / P7
+(D-538-3).
 
 **Which owners** (`targets`): an owner is served on the device that runs the main session the hub names - the newest
 main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed).
