@@ -367,12 +367,15 @@ class IMAPConnection(Connection):
     def untagged(self, text: str) -> None:
         self.write(f"* {text}\r\n".encode())
 
-    def complete(self, tag: str, result: str, text: str, command: str, body: Any) -> None:
-        """Record the command, then send the tagged reply (a client that read the reply finds the record)."""
+    def complete(self, tag: str, result: str, text: str, command: str, body: Any, *, first: str | None = None) -> None:
+        """Record the command, then send the untagged line ``first`` (if any) and the tagged reply: a client that read
+        any line of the reply finds the record."""
         note = None if result == "OK" else text
         self.recorder.record(self.protocol, command, body, result=result, note=note)
         if result == "BAD":
             self.recorder.fail(f"imap {command}: {text}")
+        if first is not None:
+            self.untagged(first)
         self.write(f"{tag} {result} {text}\r\n".encode())
 
     # -- loop ------------------------------------------------------------------------------------------------------
@@ -435,8 +438,8 @@ class IMAPConnection(Connection):
         return args
 
     def cmd_logout(self, tag: str, args: list[Token]) -> Any:
-        self.untagged("BYE mail double logging out")
-        self.complete(tag, "OK", "LOGOUT completed", "LOGOUT", args)
+        # imaplib's logout() returns on the untagged BYE, before it reads the tagged reply: the BYE follows the record
+        self.complete(tag, "OK", "LOGOUT completed", "LOGOUT", args, first="BYE mail double logging out")
         self.closing = True
         return args
 

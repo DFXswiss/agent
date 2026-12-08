@@ -14,6 +14,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+import pytest
+
 from agent_runner.crypto.log.entries import entry_hash
 from agent_runner.inbox.pull import ATTRIBUTE as INBOX_ATTRIBUTE
 from agent_runner.orgs.book import ATTRIBUTE as BOOK_ATTRIBUTE
@@ -258,7 +260,12 @@ def test_after_a_runner_restart_the_waiting_session_gets_its_prompt(rig: Rig) ->
     run(rig, body)
 
 
-def test_two_prompts_right_after_each_other_keep_their_order_and_are_delivered_once(rig: Rig) -> None:
+@pytest.mark.parametrize("guest", ["current", "older"])
+def test_two_prompts_right_after_each_other_keep_their_order_and_are_delivered_once(rig: Rig, guest: str) -> None:
+    """The second prompt waits for the first one's acceptance. A current guest gets it while the first turn still
+    works - it holds it until the turn ends (`guest_features.INSTRUCTION_WAITING`, `deliver.py` "Hand-over by session
+    state") -, a guest before that feature only when the turn ends; neither gets a prompt twice."""
+
     async def body(env: Any) -> None:
         sc = await scene(env)
         sc.assign_with_wrap()
@@ -269,11 +276,14 @@ def test_two_prompts_right_after_each_other_keep_their_order_and_are_delivered_o
         sc.offer_current_head()
         await sc.reconcile()
         request = await sc.start()
+        if guest == "older":
+            async with env.pool.connection() as conn:
+                await conn.execute("UPDATE runner.golden SET guest_version = '0.31.0'")
         await sc.rounds()
         assert sc.delivered(request) == [first]
         await sc.journal("prompt_accepted", prompt_id=first)
         await sc.rounds()
-        assert sc.delivered(request) == [first]
+        assert sc.delivered(request) == ([first, second] if guest == "current" else [first])
         await sc.journal("idle")
         await sc.rounds()
         assert sc.delivered(request) == [first, second]

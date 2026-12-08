@@ -47,7 +47,7 @@ from types import FrameType
 from typing import Any
 
 from agent_guest import __version__, memory, registry
-from agent_guest.apisock import ApiSockServer
+from agent_guest.apisock import ApiSockServer, PromptShutdown
 from agent_guest.authguard import AuthGuard
 from agent_guest.clock import Clock, SystemClock
 from agent_guest.config import ConfigError, GuestConfig, load_config
@@ -256,7 +256,7 @@ class ControlHandler(Handler):
     timeout = 60
 
 
-class ControlHttpServer(socketserver.ThreadingUnixStreamServer):
+class ControlHttpServer(PromptShutdown, socketserver.ThreadingUnixStreamServer):
     daemon_threads = True
     request_queue_size = 128
     handler_timeout = None
