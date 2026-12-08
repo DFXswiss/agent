@@ -10,7 +10,7 @@ and the running workflow runs (`GET /repos/{repo}/actions/runs?status=queued|in_
 
 - `agent_ci_github_actions_runs{repo,workflow,status}`: the runs per workflow file (`test.yml`) and state;
 - `agent_ci_github_actions_oldest_queued_seconds{repo,workflow}`: how long the oldest queued run of the workflow has
-  waited (0 when none waits);
+  waited in its current attempt (`run_started_at`, which a re-run resets; 0 when none waits);
 - `agent_ci_github_actions_read_ok{repo}`: 1 when both lists were read completely, else 0 (its other series are left
   out then, so an unreadable repository never looks empty);
 - `agent_ci_github_actions_textfile_timestamp_seconds`: when the file was written.
@@ -90,12 +90,18 @@ def workflow_of(run: Mapping[str, Any]) -> str:
     return name if re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", name) else "unknown"
 
 
-def _created(run: Mapping[str, Any]) -> float | None:
-    value = run.get("created_at")
+def _time(value: object) -> float | None:
     try:
         return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp() if isinstance(value, str) else None
     except ValueError:
         return None
+
+
+def _queued_since(run: Mapping[str, Any]) -> float | None:
+    """When the run's current attempt was queued: GitHub's `run_started_at`, which a re-run resets, else `created_at`,
+    which keeps the first attempt's time (a re-run of a run held for Review 1 is often hours younger, ADR-692)."""
+    started = _time(run.get("run_started_at"))
+    return started if started is not None else _time(run.get("created_at"))
 
 
 def measure(fetch: Fetch, repos: Sequence[str], now: float) -> list[str]:
@@ -115,9 +121,9 @@ def measure(fetch: Fetch, repos: Sequence[str], now: float) -> list[str]:
                 workflow = workflow_of(run)
                 counts[(repo, workflow, status)] += 1
                 oldest.setdefault((repo, workflow), 0.0)
-                created = _created(run)
-                if status == "queued" and created is not None:
-                    oldest[(repo, workflow)] = max(oldest[(repo, workflow)], now - created)
+                since = _queued_since(run)
+                if status == "queued" and since is not None:
+                    oldest[(repo, workflow)] = max(oldest[(repo, workflow)], now - since)
     lines = [
         "# HELP agent_ci_github_actions_runs Workflow runs of a repository by workflow file and state.",
         "# TYPE agent_ci_github_actions_runs gauge",

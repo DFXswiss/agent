@@ -93,6 +93,28 @@ def test_the_queue_of_each_repository_by_workflow_and_state() -> None:
     assert "a title" not in text
 
 
+def test_a_re_run_waits_from_its_own_attempt_not_from_the_first_push() -> None:
+    """A run held for Review 1 is re-run hours after its creation (ADR-692): GitHub keeps `created_at` and resets
+    `run_started_at`, so the wait counts from the latter; a run without it falls back to `created_at`."""
+    github = GitHub()
+    rerun = run(".github/workflows/test.yml", "2026-12-08T10:00:00Z") | {
+        "run_attempt": 2,
+        "run_started_at": "2026-12-08T18:10:00Z",
+    }
+    unreadable = run(".github/workflows/platform-web.yml", "2026-12-08T18:00:00Z") | {"run_started_at": "soon"}
+    github.pages[("o/agent", "queued", 1)] = page(2, [rerun, unreadable])
+    github.pages[("o/agent", "in_progress", 1)] = page(0, [])
+    found = lines_of(actions_queue.measure(github.fetch, ["o/agent"], NOW))
+    started = datetime(2026, 12, 8, 18, 10, tzinfo=UTC).timestamp()
+    assert found['agent_ci_github_actions_oldest_queued_seconds{repo="o/agent",workflow="test.yml"}'] == str(
+        round(NOW - started, 3)
+    )
+    created = datetime(2026, 12, 8, 18, 0, tzinfo=UTC).timestamp()
+    assert found['agent_ci_github_actions_oldest_queued_seconds{repo="o/agent",workflow="platform-web.yml"}'] == str(
+        round(NOW - created, 3)
+    )
+
+
 def test_at_most_pages_are_read_and_a_page_that_is_no_list_fails_the_repository() -> None:
     github = GitHub()
     for number in range(1, actions_queue.PAGES + 2):

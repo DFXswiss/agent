@@ -411,8 +411,9 @@ repository's own branches while the app's `agent/ci` of it is not `success` and 
 is not active). It is built switched off; switching it on narrows KONZEPT E-54 for the
 repository and is the owner's decision (ADR-817 section 6). After that decision, in this order:
 
-1. Install the app on the repository (section 5) and give the repository an entry with `statuses=aggregate` (or
-   `both`; `checks` alone posts no `agent/ci`, and nothing would be delegated) and the release rules of the repository:
+1. Install the app on the repository (section 5) and give the repository an entry with `statuses=aggregate` (`checks`
+   alone posts no `agent/ci`, and nothing would be delegated; `both` works too but starts more runs of the release
+   workflow, one per commit status, ADR-817 section 2) and the release rules of the repository:
    `--repository repo=DFXswiss/agent,org=…,wg=…,task=…,session=…,size=xlarge,statuses=aggregate,release=develop>staging,release=staging>main`.
 2. Verify on one pull request a session opened: `agent/ci` appears within a poll (`pending`, "waiting for the
    defect-free Review 1 comment of this head"), and after its Review 1 comment the four checks run and the page of the

@@ -111,9 +111,21 @@ same 20.
 Per head a delegated push takes about ten GitHub jobs of seconds each (`a38 pr event`; `scope`, `review 1`, `pytest`;
 `scope`, `plan`, `review 1`, `combine`; `static`; `web`) and the re-run after the platform passed it about eight more,
 instead of 11-12 and then up to 27 jobs of minutes. Ten pull requests are then about 180 short jobs, about 90 runner
-minutes, which 20 runners serve in under five minutes. The `status` trigger adds a run of the release workflow for
-every commit status of the repository; all but the platform's `agent/ci` success skip their job and take no runner,
-and each leaves a check run on the default branch's tip, which the guard ignores (ADR-692 section 6).
+minutes, which 20 runners serve in under five minutes.
+
+The `status` trigger of the release workflow is the one ADR-692 avoided for `workflow_run`: every run, also one whose
+job is skipped, leaves a check run on the default branch's tip, the head of the release pull request. Its volume is
+bounded here. A commit status posted with a workflow's `GITHUB_TOKEN` - the guard's - starts no workflow (GitHub's
+rule for that token), so only the statuses of the app "agent CI" count: none while the controller does not serve this
+repository, and once it does, about five per head with the setting `statuses=aggregate` (`agent/ci` held, queued,
+running, final, and `agent/migrations` when it changes); with `both` one more per check and state. At the 40 to 60
+heads a day of early December that is 200 to 300 runs a day, a quarter of what ADR-692 rejected; all but the
+platform's `agent/ci` success skip their job within seconds and take no runner. The consequences on the release pull
+request's head: the guard ignores the workflow (ADR-692 section 6); the platform's own check summary
+(`github.get_checks`, the brief `github.get_pull_request`, `github.merge`) has no ignore list and reads `pending`
+while such a run is going (seconds) and refuses a commit with more than 1,000 check runs - the tip moves with every
+merge into `develop`, many times a day, so no tip comes near that. The alternative, the sweep alone (twice an hour),
+would leave a head the platform passed red on GitHub for up to 30 minutes.
 
 ### 3. Priority where the platform schedules (built)
 
