@@ -138,6 +138,8 @@ function bilingualNotice() {
   expect(screen.getByTestId('telegram.notice.confirm.de')).toHaveTextContent(
     'Ich habe verstanden, dass mein Chat mit dem Bot nicht Ende-zu-Ende-verschlüsselt ist.',
   );
+  // the button that confirms the notice speaks both languages like the notice
+  expect(screen.getByTestId('telegram.notice.continue')).toHaveTextContent('Continue / Weiter');
 }
 
 const linked = (hub: TelegramHub, t: CredWorld) => hub.seed(botBody(), { author: t.device });
@@ -525,9 +527,8 @@ describe('TelegramView', () => {
     hub.failGet = null;
     fireEvent.click(screen.getByTestId('telegram.retry'));
     await screen.findByTestId('telegram.notice');
-    // a German interface shows the notice in English and German as well; the control stays in German
+    // a German interface shows the notice and its button in English and German as well
     bilingualNotice();
-    expect(screen.getByTestId('telegram.notice.continue')).toHaveTextContent('Weiter');
   });
 });
 

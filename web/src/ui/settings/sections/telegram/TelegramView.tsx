@@ -1,6 +1,6 @@
 // Settings section "Telegram": the user's own Telegram bot for the hosted orchestrator, the one place of it (rule E-61).
-// - Without a bot: the notice that Telegram bot chats are not end-to-end encrypted, in English and German whatever the
-//   language of the interface (`NOTICE_LOCALES`), which the user confirms first, then
+// - Without a bot: the notice that Telegram bot chats are not end-to-end encrypted, its confirmation and its button,
+//   in English and German whatever the language of the interface (`NOTICE_LOCALES`), confirmed first, then
 //   the token (a password field; its text lives only in this form until the sealing call and is cleared after it) and
 //   the optional username for the deep link. `bot_in_use` (another account's bot) has its own sentence.
 // - With a bot: its ID and username, the confirmed notice, the state the hub reports (`GET /v1/me/telegram`, shown as it
@@ -107,7 +107,7 @@ function ConnectForm({ onConnected }: { readonly onConnected: () => void }) {
           onClick={() => setConfirmedAt(app.tasks.now())}
           data-testid="telegram.notice.continue"
         >
-          {t('telegram-bot.notice.continue')}
+          {NOTICE_LOCALES.map((locale) => translate(catalogs, locale, 'telegram-bot.notice.continue')).join(' / ')}
         </button>
       </div>
     );
