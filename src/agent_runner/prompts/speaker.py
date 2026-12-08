@@ -285,7 +285,7 @@ async def for_prompt(
     channel: str | None = None,
 ) -> str | None:
     """The sender line of a stored prompt (`channel`: its verified body's); None when its verified author is not
-    recorded (a prompt stored before migration 0016 whose header named no user)."""
+    recorded (a prompt stored before migration `0016_acting_user` whose header named no user)."""
     cur = await conn.execute(
         "SELECT org_id::text, task_id::text, scope_seq, author_id::text FROM runner.prompt_event WHERE event_id = %s",
         (event_id,),

@@ -3,7 +3,8 @@ orchestrators made by hand, ADR-432; the Telegram channel of ADR-706 adds no lim
 
 - Two concurrent `POST /v1/tasks` with `orchestrator: true` of one user, on two connections and threads through the
   real path: serialised by the user's lock, one succeeds with the number 1 in `hub.hosted_orchestrator_task`, the
-  other is `409 orchestrator_unavailable` with reason `exists` (ADR-763), and the table of 0053 names the one.
+  other is `409 orchestrator_unavailable` with reason `exists` (ADR-763), and the table of `0053_hosted_orchestrator`
+  names the one.
 - A user with a hosted orchestrator still creates ordinary tasks and asks for an orchestrator pairing of another of its
   sessions by hand (ADR-082), but no second hosted orchestrator; beside its claimed hosted orchestrator it pairs,
   confirms and claims two more orchestrators of ordinary tasks by hand and holds three active ones.
@@ -149,7 +150,7 @@ def test_beside_the_hosted_one_a_user_holds_several_orchestrators_made_by_hand(w
 
 def test_the_hosted_rows_add_no_limit_to_agents(world: World) -> None:
     """No unique index on the user alone in `hub.agent` (ADR-432) or in `hub.hosted_orchestrator_task` (one row per
-    task); the table of 0053 keeps one row per user (the newest) and per task."""
+    task); the table of `0053_hosted_orchestrator` keeps one row per user (the newest) and per task."""
 
     def unique(table: str) -> list[tuple[Any, ...]]:
         return rows(

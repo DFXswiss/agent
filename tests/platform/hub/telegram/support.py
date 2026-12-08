@@ -109,7 +109,8 @@ class Bot:
 
     def hosted(self, task: str, number: int) -> None:
         """`task` as one more hosted orchestrator of the owner, now, with `number` (the rows `hosted.mark` writes: one
-        row of `hub.hosted_orchestrator_task`, and the table of 0053 names the newest one, ADR-432 section 7)."""
+        row of `hub.hosted_orchestrator_task`, and the table of `0053_hosted_orchestrator` names the newest one, ADR-432
+        section 7)."""
         now = self.hub.clock()
         execute(
             self.hub,
