@@ -194,6 +194,14 @@ class SseClient:
         return False
 
     def close(self) -> None:
+        """Hang up as a browser does: the connection ends at once. Closing the response alone left the socket open
+        while the reader thread blocked in its read (the descriptor is released only when that read returns), so the
+        join waited out its 5 s and the hub saw the end only after its next heartbeat."""
+        stream = self.response.extensions.get("network_stream")
+        connection = None if stream is None else stream.get_extra_info("socket")
+        if connection is not None:
+            with suppress(OSError):
+                connection.shutdown(socket.SHUT_RDWR)
         self.response.close()
         self._client.close()
         self._thread.join(5)
