@@ -7,16 +7,27 @@ from __future__ import annotations
 import copy
 import secrets
 import uuid
+from datetime import timedelta
 from typing import Any
 
 import pytest
 
+from agent_hub.attention.derive import RUNNING_OPERATION_STATES
+from agent_hub.attention.store import _INPUTS as ATTENTION_INPUTS
+from agent_hub.billing.outbox import PROMPT_OF_PERSON
 from agent_hub.crypto import event as event_format
 from agent_hub.crypto import signed
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time
+from agent_hub.device.tasks import _TASK_COLUMNS as DEVICE_TASK_COLUMNS
 from agent_hub.errors import HubError
-from agent_hub.events.store import SESSION_KINDS, append_events
+from agent_hub.events.store import SESSION_KINDS, TASK_KINDS, append_events
+from agent_hub.modes.choice import _created_by
+from agent_hub.notifications.rules import waiting_rule
+from agent_hub.sessions.prompts import task_prompts
+from agent_hub.sessions.rows import TASK_COLUMNS
 from agent_hub.stream.publish import Audience, MemoryPublisher
+from agent_hub.tasks import completion
+from agent_hub.tasks.completion import COMPLETE_TYPE, IDLE
 from tests.platform.hub.events.support import Scene
 from tests.platform.hub.orgs.support import new_id
 
@@ -37,7 +48,7 @@ def _rotate_wg(scene: Scene) -> None:
 
 
 def test_post_stores_every_event_with_its_columns(scene: Scene, published: MemoryPublisher, emitted: list[Any]) -> None:
-    task = new_id()
+    task = scene.new_task()
     profile = scene.org_event(scene.admin)
     prompt = scene.prompt(scene.writer, task)
     entry = new_id()
@@ -215,6 +226,98 @@ def test_e3_kind_matrix_and_header_rules(scene: Scene) -> None:
         scene.post(scene.writer, scene.org_event(scene.writer, "member.profile", ref=scene.writer.id)).status_code
         == 200
     )
+
+
+@pytest.mark.parametrize("kind", sorted(TASK_KINDS))
+def test_a_task_bound_event_names_a_task_of_its_workgroup(scene: Scene, kind: str) -> None:
+    """Check 7: a `prompt`, `task.meta`, `task.fields` or `task.agent_name` is stored only for a task of the event's
+    own workgroup; a task of another workgroup and an unknown task are `header_invalid`, on `POST /v1/events` and on
+    every other way into the store, and nothing is stored."""
+    assert {"prompt", "task.meta", "task.fields", "task.agent_name"} == TASK_KINDS
+    elsewhere = scene.new_task(wg=scene.draft.default_wg)
+    for task in (elsewhere, new_id()):
+        event = scene.wg_event(scene.writer, kind, task=task)
+        assert _error(scene.post(scene.writer, event)) == (400, {"error": "header_invalid"})
+        with pytest.raises(HubError) as refused:
+            scene.append(scene.writer, event)
+        assert refused.value.code == "header_invalid"
+    assert scene.rows("SELECT count(*) FROM hub.event WHERE kind = %s", kind) == [(0,)]
+    own = scene.wg_event(scene.writer, kind, task=scene.new_task())
+    assert scene.post(scene.writer, own).status_code == 200
+
+
+def test_task_reads_take_only_events_of_the_task_workgroup(scene: Scene) -> None:
+    """The reads of a task's `prompt`, `task.meta` and `task.agent_name` events take only the events stored in the
+    task's workgroup, so a row stored before check 7 in another workgroup's scope counts for no task."""
+    task = scene.new_task()
+    events = [scene.wg_event(scene.writer, kind, task=task) for kind in ("prompt", "task.meta", "task.agent_name")]
+    assert scene.post(scene.writer, *events).status_code == 200
+    writer = uuid.UUID(scene.writer.id)
+
+    def reads() -> tuple[object, ...]:
+        hub_row = scene.rows(f"SELECT {TASK_COLUMNS} FROM hub.task t WHERE t.id = %s", task)[0]
+        device_row = scene.rows(f"SELECT {DEVICE_TASK_COLUMNS} FROM hub.task t WHERE t.id = %s", task)[0]
+        with scene.world.hub.pool.connection() as connection:
+            prompts = [prompt.event_id for prompt in task_prompts(connection, [task])[task]]
+            created = _created_by(connection, uuid.UUID(task), writer)
+        return (
+            prompts,
+            str(hub_row[11]) if hub_row[11] else None,
+            str(hub_row[15]) if hub_row[15] else None,
+            str(device_row[11]) if device_row[11] else None,
+            str(device_row[13]) if device_row[13] else None,
+            scene.rows(PROMPT_OF_PERSON, task, scene.writer.id, scene.writer.id),
+            created,
+        )
+
+    prompt, meta, name = (event["header"]["id"] for event in events)
+    assert reads() == ([prompt], meta, name, meta, name, [(1,)], True)
+    # the same rows as a stored event of another workgroup's scope that names this task
+    with scene.world.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.task SET wg_id = %s WHERE id = %s", (scene.draft.default_wg, task))
+    assert reads() == ([], None, None, None, None, [], False)
+
+
+def test_task_prompt_times_take_only_prompts_of_the_task_workgroup(scene: Scene) -> None:
+    """The newest prompt that the attention inputs, the completion checks and the waiting notice read is a prompt of
+    the task's workgroup: a prompt row stored in another workgroup's scope sets no prompt time and waits for no
+    device."""
+    task, session = scene.start_session()
+    prompt = scene.prompt(scene.writer, task)
+    assert scene.post(scene.writer, prompt).status_code == 200
+    before = scene.world.hub.clock() - timedelta(minutes=1)
+    with scene.world.hub.pool.connection() as connection, connection.transaction():
+        for kind in (COMPLETE_TYPE, "human.question"):
+            connection.execute(
+                "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state,"
+                " created_at, decided_at) SELECT %s, org_id, wg_id, task_id, id, device_id, owner_id, %s, 'succeeded',"
+                " %s, %s FROM hub.session WHERE id = %s",
+                (new_id(), kind, before, before, session),
+            )
+        connection.execute("UPDATE hub.task SET state = %s WHERE id = %s", (IDLE, task))
+
+    def reads() -> tuple[object, ...]:
+        now = scene.world.hub.clock()
+        with scene.world.hub.pool.connection() as connection, connection.transaction():
+            inputs = connection.execute(
+                ATTENTION_INPUTS, {"task": task, "running": list(RUNNING_OPERATION_STATES), "now": now}
+            ).fetchone()
+            assert inputs is not None
+            return (
+                inputs[11] is not None,
+                completion._reported(connection, uuid.UUID(task)) is not None,
+                completion._asked(connection, uuid.UUID(task)),
+                uuid.UUID(task) in completion.pending_reports(connection),
+                len(waiting_rule(connection, [prompt["header"]["id"]], now)),
+            )
+
+    # the same rows as a stored prompt of another workgroup's scope that names this task
+    with scene.world.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.task SET wg_id = %s WHERE id = %s", (scene.draft.default_wg, task))
+    assert reads() == (False, True, True, True, 0)
+    with scene.world.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.task SET wg_id = %s WHERE id = %s", (scene.wg, task))
+    assert reads() == (True, False, False, False, 1)
 
 
 def test_e4_signature(scene: Scene) -> None:

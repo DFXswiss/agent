@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/model-catalog.json",
   "title": "model catalog",
-  "description": "Model catalog of the runner and the hub (05-runner.md section 10.5, 03-api.md section 2 MODEL_CATALOG): default and allowed models per access kind, OpenRouter provider allow-list and per-model limits and list prices. Rules a schema cannot state (every default and allowed model is listed under models; the platform default is allowed) are checked by the catalog tests.",
+  "description": "Model catalog of the runner and the hub (05-runner.md section 10.5, 03-api.md section 2 MODEL_CATALOG): default and allowed models per access kind, OpenRouter provider allow-list and per-model limits and list prices. Rules a schema cannot state (every default and allowed model is listed under models; the platform default is allowed) are checked by the catalog tests. Since ADR-641 each model may carry a label and a retirement day, and withheld names the models the provider does not offer at all.",
   "type": "object",
   "properties": {
     "version": {
@@ -152,12 +152,45 @@
               "cache_write"
             ],
             "additionalProperties": false
+          },
+          "label": {
+            "$ref": "common.json#/$defs/label_text",
+            "description": "the name people read (ADR-641 section 4); without it the model ID"
+          },
+          "retires": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+            "description": "the day the provider retires the model (ADR-641 section 4); optional"
           }
         },
         "required": [
           "context_window",
           "max_output",
           "price_per_mtok"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "withheld": {
+      "type": "object",
+      "description": "models the provider does not offer to this platform at all, keyed by model ID, with the reason (ADR-641 section 4): never allowed for an access, listed so that a person who asks for one learns why; optional",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "$ref": "common.json#/$defs/label_text"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "verified_organizations_only",
+              "retired"
+            ]
+          }
+        },
+        "required": [
+          "label",
+          "reason"
         ],
         "additionalProperties": false
       }

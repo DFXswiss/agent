@@ -1806,6 +1806,8 @@
    "/$defs/psi_percent/anyOf/0/maximum": "integer",
    "/$defs/fit_share/anyOf/0/maximum": "integer",
    "/$defs/task_row/properties/modes/maxItems": "answer",
+   "/$defs/task_row/properties/actions/maxItems": "answer",
+   "/$defs/session_row/properties/controls/maxItems": "answer",
    "/$defs/attestation_credential/properties/transports/maxItems": "answer",
    "/$defs/audit_agent/properties/number/maximum": "integer",
    "/$defs/community_message_row/properties/actions/maxItems": "answer",

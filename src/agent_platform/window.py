@@ -20,14 +20,16 @@ switched-off computer never stop, pause or change the session; opening it again 
   the small app `DFX Agent Link.app` in `~/Applications`, an AppleScript applet that macOS opens for links
   `dfx-agent://...` and that hands the link, as one quoted argument and nothing else, to `window url`. A repeated
   install changes nothing when the handler is current. Nothing else is installed: `ssh` is part of macOS.
-- `window new [--wg WG]`: creates the task at once - no question - and opens its window.
+- `window new [--wg WG] [--model MODEL]`: creates the task at once - no question - and opens its window; `--model`
+  chooses the task's model (ADR-641). The desktop program passes none and asks nothing (E-56): the person's default.
 - `window url LINK`: what the handler runs for a link of the button. It takes only the exact form
   `dfx-agent://open?task=<task_id>&session=<session_id>` (both UUIDv7, `parse_link`) and refuses anything else; it
   opens a new Terminal window running `window open <task_id> --session <session_id>` and nothing else. It asks the hub
   nothing itself: the window it opens does, and the hub decides the rights as for every window.
 - `window open TASK [--session SESSION]`: the window of any task the person may read, also one not created here and
   on another computer; with `--session`, the window of that session of the task - a subagent's as well as the main
-  session (E-56, change of 2026-12-04); it ends when that session ends instead of waiting for the next main session.
+  session (E-56, change of 2026-12-04); it ends when that session ends (the hub's `running` is false) instead of
+  waiting for the next main session; with an older hub that serves no `running` it keeps waiting and says so.
   In a terminal it says in one line that Claude Code is starting while the main session has no pane yet, then attaches
   (`terminal.attach`) and gives this terminal to `ssh`: full screen, colours, resize, scrolling, mouse, copy and paste
   and every key are tmux's own. A person who may only read the task watches (`tmux attach -r`); the hub refuses a person
@@ -536,15 +538,16 @@ def window_install(account: Account, local: Local, org: str | None, wg: str | No
     }
 
 
-def window_new(account: Account, local: Local, wg: str | None) -> dict[str, Any]:
-    """A new task whose main session starts without a first prompt, then its window (module docstring)."""
+def window_new(account: Account, local: Local, wg: str | None, model: str | None = None) -> dict[str, Any]:
+    """A new task whose main session starts without a first prompt, then its window (module docstring); `model` the
+    task's model (ADR-641), None for the person's default."""
     _org, chosen = choose_workgroup(account, local, None, wg)
     title = TITLE.format(when=time.strftime("%Y-%m-%d %H:%M", time.localtime(local.now())))
-    created = _create(account, local, chosen, title)
+    created = _create(account, local, chosen, title, model)
     return {**created, **window_open(account, local, str(created["task_id"]))}
 
 
-def _create(account: Account, local: Local, wg: str, title: str) -> dict[str, Any]:
+def _create(account: Account, local: Local, wg: str, title: str, model: str | None = None) -> dict[str, Any]:
     """`task_create` under one task ID chosen here: after a lost answer (`hub_unreachable`) the window looks the task
     up before it sends it again, and sends it again only when the hub answers that it does not have it (`not_found`);
     a send that was still in flight then and makes the hub answer `id_conflict` is looked up instead: a retry never
@@ -553,7 +556,7 @@ def _create(account: Account, local: Local, wg: str, title: str) -> dict[str, An
     told = False
     while True:
         try:
-            return tasks.task_create(account, wg, None, title=title, task=task)
+            return tasks.task_create(account, wg, None, title=title, task=task, model_id=model)
         except PlatformError as error:
             if told and error.fields.get("hub_error") == "id_conflict":
                 # an earlier send was still in flight when the lookup answered `not_found`: the task is there
@@ -606,18 +609,23 @@ def window_open(account: Account, local: Local, task: str, session: str | None =
 
 
 def named(account: Account, task: str, session: str) -> dict[str, Any]:
-    """Device, VM and state of the session `session`, read on its own (`GET /v1/sessions/{id}`, `sessions.session_row`:
-    a task's answer lists only its first sessions); `invalid_argument` `session_not_in_task` when it belongs to another
-    task."""
+    """Device, VM, state and the hub's `running` of the session `session`, read on its own (`GET /v1/sessions/{id}`,
+    `sessions.session_row`: a task's answer lists only its first sessions); `invalid_argument` `session_not_in_task`
+    when it belongs to another task."""
     row = sessions.session_row(account, session)["session"]
     if row.get("task_id") != task:
         raise PlatformError("invalid_argument", reason="session_not_in_task")
-    return {key: row.get(key) for key in ("session_id", "state", "device_id", "vm_id")}
+    return {key: row.get(key) for key in ("session_id", "state", "running", "device_id", "vm_id")}
 
 
 ENDED_SESSION = (
     "This session ended on agent.dfx.swiss; the window closes. `agent-platform window open {task}` opens the task's"
     " main session.\n"
+)
+UNKNOWN_SESSION = (
+    "agent.dfx.swiss does not say whether this session still runs (an older hub); this window attaches when its"
+    " Claude Code runs and waits until then. Ctrl-b d or closing the window ends it; `agent-platform window open"
+    " {task}` opens the task's main session.\n"
 )
 
 
@@ -651,8 +659,8 @@ class Window:
             try:
                 main = self.target(answer)
                 state = None if main is None else main.get("state")
-                if self.session is not None and state in tasks.ENDED:
-                    # the named session ended: its window has nothing to wait for
+                if self.session is not None and main is not None and main.get("running") is False:
+                    # the named session ended (the hub's `running`): its window has nothing to wait for
                     self.local.say(ENDED_SESSION.format(task=self.task))
                     return {"task_id": self.task, "opened": "ended", "connections": self.connections}
                 if main is not None and state in PANE_STATES and isinstance(main.get("device_id"), str):
@@ -661,8 +669,13 @@ class Window:
                         return {"task_id": self.task, "opened": "attached", "connections": self.connections}
                 else:
                     # no Claude Code yet: it starts (a new session), or the task waits for something the situation names
-                    starting = main is not None and state not in tasks.ENDED
-                    self.say(f"{STARTING if starting else situation(answer) + ' ' + AGAIN}\n")
+                    running = None if main is None else main.get("running")
+                    if self.session is not None and running is None:
+                        # an older hub serves no `running`: the window cannot tell an ended session from one that
+                        # starts, keeps waiting for the named session's pane and says so (no client state rule, E-58)
+                        self.say(UNKNOWN_SESSION.format(task=self.task))
+                    else:
+                        self.say(f"{STARTING if running is True else situation(answer) + ' ' + AGAIN}\n")
                     self.local.sleep(RETRY_S)
                 answer = tasks.task_answer(self.account, self.task)
             except PlatformError as error:
@@ -949,7 +962,7 @@ def _install(account: Account, args: argparse.Namespace, context: Context) -> di
 
 
 def _new(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
-    return window_new(account, local_for(context.environ), args.wg)
+    return window_new(account, local_for(context.environ), args.wg, args.model)
 
 
 def _open(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
@@ -993,6 +1006,7 @@ def register(tree: Tree) -> None:
         then="agent-platform window open <task_id>",
     )
     sub.add_argument("--wg", help="the workgroup (default: the default workgroup of the only organization)")
+    sub.add_argument("--model", help="the task's model, a model ID of `agent-platform models` (default: the settings')")
     sub = tree.command(
         group,
         "open",

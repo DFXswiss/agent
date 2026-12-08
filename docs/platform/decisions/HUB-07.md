@@ -85,7 +85,7 @@ ADR-013, ADR-016 and ADR-027 were silent or ambiguous.
 17. **Offline.** Online ⇔ the row's connection has not ended (`disconnected_at` NULL) and `last_heartbeat_at` is less
    than `AGENT_HUB_DEVICE_ONLINE_SECONDS` ago (`presence.is_online`, `presence.online_devices` for HUB-08/09/13). A
    socket without a heartbeat for the window is closed (1008) by its process; rows left by a dead process are ended by
-   the job `stream.presence_expire` (every 5 s, every process). Amended by migration 0094_device_presence_kept: a
+   the job `stream.presence_expire` (every 5 s, every process). Amended by migration 0095_device_presence_kept: a
    disconnect or the expiry job sets `disconnected_at` instead of deleting the row, so `last_heartbeat_at` stays the
    device's last contact time (the hub does not delete data it received, `CONTRIBUTING.md`).
 18. **Signals instead of `presence.subscribe`.** The package text mentions `presence.subscribe`; ADR-027 §4 and the

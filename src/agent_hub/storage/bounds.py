@@ -85,7 +85,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "device_stream": ("latest", "one row per device: its outbox position"),
         "device_presence": (
             "latest",
-            "one row per device with a stored contact (since 0094_device_presence_kept): its newest connection and"
+            "one row per device with a stored contact (since 0095_device_presence_kept): its newest connection and"
             " last contact time, never deleted",
         ),
         "device_vm_queue": ("latest", "one row per device: its newest VM start queue (at most 100 entries)"),
@@ -102,11 +102,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "subscription_need": ("latest", "one row per subscription record while it needs something (SUB-NEED)"),
         "hosted_orchestrator": (
             "latest",
-            "one row per user: the task of the user's newest hosted orchestrator, for the previous hub code (ADR-320)",
+            "one row per user: the task of the user's hosted orchestrator, for the previous hub code (ADR-320)",
         ),
         "hosted_orchestrator_task": (
             "entity",
-            "one row per task of a hosted orchestrator (ADR-432 section 7), removed with its task (cascade)",
+            "one row per task of a hosted orchestrator (ADR-432 section 7; one per user since ADR-763),"
+            " removed with its task (cascade)",
         ),
         "usage_counter": ("latest", "one row per session: its usage totals"),
         "usage_model_counter": ("latest", "one row per session and model: its usage totals (ADR-477)"),

@@ -70,7 +70,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | credential-delete | settings/credentials | `credentials delete --kind` | done |
 | credential-rotate | jobs (CK re-wrap) | `credentials rotate` | done |
 | quotas | screens/subscriptions (the own subscription is a row of the overview with its windows on the third level; the section of its own is gone, ADR-642) | `quotas` | done |
-| subscriptions-list | screens/subscriptions, the one place of the subscriptions (ADR-642: every own subscription with status - also `relogin` when the device could not renew it -, use, expiry, plan and the remaining quota per window, for the operator also the token-file subscriptions; apart, every subscription of another owner the user's sessions may use, grouped by the organization it is usable through and the pool last, one shared with an organization named by its owner's member name (ADR-754), its third level linking to "Who used how much" for the user's own use and tasks (rule E-61); the tool gives them with each one; ADR-091, ADR-092, ADR-703, rules E-30, E-31) | `subscriptions list` (`shared`; token files: `quotas --org`) | done |
+| subscriptions-list | screens/subscriptions, the one place of the subscriptions (ADR-642: every own subscription with status - also `relogin` when the device could not renew it -, use, expiry, plan and the remaining quota per window, for the operator also the token-file subscriptions; apart, every subscription of another owner the user's sessions may use, grouped by the organization it is usable through and the pool last, one shared with an organization named by its owner's member name (ADR-754), its third level linking to "Who used how much" for the user's own use and tasks (rule E-61); the tool gives them with each one; ADR-091, ADR-092, ADR-703, rules E-30, E-31) | `subscriptions list` (its list "shared"; token files: `quotas --org`) | done |
 | subscriptions-usage | screens/subscriptions, sub-page `/subscriptions/usage` "Who used how much" (tokens, sessions, share of the tokens and the estimated share of the quota per person and subscription for the 5-hour window, the week or a chosen span; the owner sees everybody, everybody else their own use; below each person the latest sessions with their task; the link to the usage through DFX access per person on the page "Credit and usage", ADR-642; ADR-103) | `subscriptions usage --period --since --until --session --task` (every session per person; DFX access: `billing --org`) | done |
 | subscriptions-summary | screens/subscriptions, the one place of the subscriptions (ADR-642): every figure of the page – per category and provider the number of subscriptions, "usable now: x of y", "net x% free", the next release, per subscription its figure and windows, the control "Sorted by" (alphabetical, least free, usable again) – computed by the hub (`GET /v1/me/subscriptions/summary`, SUB-SUMMARY, ADR-091 §3e) | `subscriptions summary --fable --sort` | done |
 | subscriptions-history | screens/subscriptions, the chart at the top (the course of "net x% free" per category – "DFX Workspace", "View only" – and provider over 1, 5 or 24 hours, 7, 30 or 90 days, following the switch "Fable"; gaps where nothing was measured; the hub's course, SUB-HISTORY, ADR-091 §3c and §3e) | `subscriptions history --range --fable` | done |
@@ -179,6 +179,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | tasks-dashboard | screens/tasks (the task dashboard over every organization and workgroup: counters of the start page's three groups of the open tasks, per status and urgency, filters by organization, workgroup, state, the three groups, status, urgency, person, topic, GitHub organisation, repository, "only mine" and title, order; ADR-108) | `task overview [--org\|--wg] --state --mine --search --overview --status --urgency --assignee --topic --github-org --repo --order`, `task list --org\|--wg` with the same filters | done |
 | task-create | screens/home, screens/tasks | `task create --device --vm --auto --github-identity` | done |
 | task-github-identity | screens/home, screens/tasks, screens/task (the task's GitHub identity at creation and changed later, ADR-078 section 3) | `task create --github-identity`, `task github-identity --task --identity --none` | done |
+| task-model | screens/home, screens/tasks, screens/task (the model picker of the form "New task" and of the tab "Details": the task's model at creation and changed later by the task's owner only, "Default (settings)" clears it; choosing one waits for devices that announced `task.model`; ADR-641) | `task create --model`, `task start --model`, `window new --model`, `task model --task --model` | done |
+| models-list | screens/home, screens/tasks, screens/task (the list of the model picker: per model and access whether it is offered now and why not, the models the provider does not offer, the default; ADR-641 section 4) | `models --org` | done |
 | task-view | screens/task (chat) | `task show` | done |
 | task-prompt | screens/task (composer) | `task prompt` | done |
 | prompt-attachments | screens/task (files and images of a prompt: attach in the composer, open or save in the chat; ADR-109) | `task prompt --task --text --file`, `task attachment --task --object --output` | done |
@@ -229,8 +231,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | credit-balance | shell (header item "Credit": the balance, "Credit used up") | `billing --org` | done |
 | diagnose | – (agent only) | `diagnose` | done |
 | session-orchestrator | screens/session (the task owner makes a running main session on DFX hardware the main orchestrator: request, check of the device signature, passkey confirmation, signed handover; ADR-082 §6) | (none: only the person makes a session the main orchestrator, the hub refuses an agent, ADR-082 §6.4) | n/a |
-| hosted-orchestrator-open | screens/orchestrator (the menu entry "Orchestrator": the list of the user's hosted orchestrators, each with its task, session, device, agent with its last use and its `status` computed by the hub - phase, step, since, reason, until, resumable (ADR-320 §1a); "Close" is task-close of that task; ADR-320, ADR-432 §7) | `api GET /v1/me/orchestrator` (the same `status`) | done |
-| hosted-orchestrator-start | screens/orchestrator ("New orchestrator" creates one more hosted orchestrator's task in the private organization, "Open" starts the chosen one; both approve its session in the background with the unlocked identity of the browser; ADR-320 §2, ADR-432 §7) | (none: the approval of a main orchestrator is the person's browser session, the hub refuses an agent, ADR-082 §6.4) | n/a |
+| hosted-orchestrator-open | screens/orchestrator (the menu entry "Orchestrator": the user's one hosted orchestrator with its task, session, agent and its `status` computed by the hub - phase, step, since, reason, until, resumable (ADR-320 §1a); closing it is task-close of its task; ADR-320, ADR-763) | `api GET /v1/me/orchestrator` (the same `status`) | done |
+| hosted-orchestrator-start | screens/orchestrator (opening it finds the user's one hosted orchestrator or creates its task in the private organization on first use - the hub refuses a second one - and approves its session in the background with the unlocked identity of the browser; ADR-320 §2, ADR-763) | (none: the approval of a main orchestrator is the person's browser session, the hub refuses an agent, ADR-082 §6.4) | n/a |
 | error-pages | screens/errors, screens/notfound | (no action: every failure of the tool is one JSON object with error and next) | n/a |
 | ui-health-report | shell (the browser's automatic, anonymous UI health report, ADR-086 section 5) | (no action: a browser measures its own main-thread blocks; nothing a person does or reads) | n/a |
 | agent-profiles | screens/wg-settings (rights profiles of the workgroup and the organization, ADR-094) | `profile list --wg`, `profile set --wg\|--org --name --operation --reads`, `profile delete --wg\|--org --name` | done |
@@ -349,6 +351,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | `GET /v1/orgs/{org}/billing` | settings-billing, credit-balance, consumption-per-person |
 | `GET /v1/orgs/{org}/market-prices` | market-prices |
 | `GET /v1/orgs/{org}/quotas` | model-quotas, subscriptions-list |
+| `GET /v1/orgs/{org}/models` | models-list |
 | `GET /v1/orgs/{org}` | key-rotation |
 | `GET /v1/orgs/{org}/catch-up` | key-catch-up |
 | `GET /v1/orgs/{org}/devices` | devices-list, task-runtime |
@@ -378,7 +381,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | `GET /v1/sessions/{session}/orchestrator` | session-orchestrator |
 | `POST /v1/sessions/{session}/orchestrator` | session-orchestrator |
 | `GET /v1/stream` | session-follow, platform-browser |
-| `POST /v1/tasks` | task-create, task-github-identity, process-analysis, task-capture, task-modes-choose |
+| `POST /v1/tasks` | task-create, task-github-identity, process-analysis, task-capture, task-modes-choose, task-model |
 | `PUT /v1/tasks/{task}/fields` | task-fields, tasks-table |
 | `POST /v1/tasks/{task}/links` | task-links |
 | `GET /v1/tasks/{task}/links` | task-links |
@@ -394,6 +397,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | `PUT /v1/tasks/{task}/placement` | task-view |
 | `POST /v1/tasks/{task}/prompts` | task-prompt, pr-fix-conflicts, task-start |
 | `PUT /v1/tasks/{task}/github-identity` | task-github-identity |
+| `PUT /v1/tasks/{task}/model` | task-model |
 | `POST /v1/tasks/{task}/prompts/{event}/withdraw` | task-prompt-withdraw |
 | `GET /v1/tasks/{task}/queue` | task-queue, task-prompt-withdraw |
 | `POST /v1/telemetry/ui` | ui-health-report |

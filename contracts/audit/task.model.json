@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/task.model.json",
+  "title": "audit detail task.model",
+  "description": "detail of audit rows with action task.model: the model of a task was chosen or cleared (target the task; null: the owner's default, ADR-641 section 1). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "model_id": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/model_id"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "model_id"
+  ],
+  "additionalProperties": false
+}

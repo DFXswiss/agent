@@ -95,7 +95,8 @@ def test_a_session_bound_to_a_measure_only_entry_is_moved_or_kept_waiting(monkey
     monkeypatch.setattr(provision, "owner_credential", owner_credential)
     context = SimpleNamespace(log=io.StringIO())
     env = SimpleNamespace(context=context, catalog=None, log=lambda text: context.log.write(text + "\n"))
-    session = SimpleNamespace(id="s1", org_id=ORG, owner_id=ALICE)
+    # no model of its own: no week of a required model counts (`gateways.required_week`)
+    session = SimpleNamespace(id="s1", org_id=ORG, owner_id=ALICE, model_id=None)
     # nothing the organization may use: revoked, no token
     target = asyncio.run(gateways.operator_target(cast(Any, env), cast(Any, session), NAME))
     assert target is None

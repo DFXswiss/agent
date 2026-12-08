@@ -1,4 +1,4 @@
-"""MIG-01 for migration 0094_device_presence_kept: a device that was offline when it ran gets the last contact the hub
+"""MIG-01 for migration 0095_device_presence_kept: a device that was offline when it ran gets the last contact the hub
 recorded in its audit as an ended presence row; a device without an audited contact keeps no row, and a row of a
 connection the hub still counts stays as it was."""
 
@@ -42,10 +42,10 @@ def _rows(writer: psycopg.Connection[Any]) -> dict[uuid.UUID, tuple[Any, ...]]:
     return {row[0]: tuple(row[1:]) for row in found}
 
 
-def test_0094_carries_the_audited_last_contact_of_offline_devices_over(hub_db: HubDatabase, tmp_path: Path) -> None:
+def test_0095_carries_the_audited_last_contact_of_offline_devices_over(hub_db: HubDatabase, tmp_path: Path) -> None:
     previous = tmp_path / "previous"
     previous.mkdir()
-    names = sorted(path.name for path in MIGRATIONS.glob("*.sql") if path.name < "0094")
+    names = sorted(path.name for path in MIGRATIONS.glob("*.sql") if path.name < "0095")
     for name in names:
         shutil.copy(MIGRATIONS / name, previous / name)
     assert run_migrate(hub_db.migrate_env(), directory=previous) == (f"applied {len(names)}", 0)
@@ -73,8 +73,8 @@ def test_0094_carries_the_audited_last_contact_of_offline_devices_over(hub_db: H
     with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
         rows = _rows(writer)
         assert rows == {
-            audited: ("migration-0094", AT + 2 * minute, AT + 3 * minute, None, AT + 3 * minute),
-            connect_only: ("migration-0094", AT + minute, AT + minute, None, AT + minute),
+            audited: ("migration-0095", AT + 2 * minute, AT + 3 * minute, None, AT + 3 * minute),
+            connect_only: ("migration-0095", AT + minute, AT + minute, None, AT + minute),
             live: ("hub-one", AT + 4 * minute, AT + 5 * minute, None, None),
         }
         now = AT + 3 * minute + timedelta(seconds=1)  # the audited time is within the online window: still offline

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/tasks-create.request.json",
   "title": "POST /v1/tasks request",
-  "description": "events = [task.meta, prompt] (03-api.md section 4.6), or [task.meta] alone for a captured task without an agent (ADR-107 section 5), or [task.meta] with start: true for a main session that starts without a first prompt (KONZEPT E-56, ADR-544); placement: the chosen device and VM, or automatic (ADR-075 section 6); urgency, assignee_id, topic_id: the ticket fields (ADR-107 section 1)",
+  "description": "events = [task.meta, prompt] (03-api.md section 4.6), or [task.meta] alone for a captured task without an agent (ADR-107 section 5), or [task.meta] with start: true for a main session that starts without a first prompt (KONZEPT E-56, ADR-544); placement: the chosen device and VM, or automatic (ADR-075 section 6); urgency, assignee_id, topic_id: the ticket fields (ADR-107 section 1); model_id: the task's model (ADR-641)",
   "type": "object",
   "properties": {
     "task_id": {
@@ -95,11 +95,15 @@
     },
     "orchestrator": {
       "type": "boolean",
-      "description": "one more hosted orchestrator of the user (ADR-320 section 1, ADR-432 section 7): only in the user's private organization, any number per user, with the built-in profile orchestrator; needs the prompt, never with analysis; default false"
+      "description": "the user's hosted orchestrator (ADR-320 section 1, ADR-763): only in the user's private organization, exactly one per user (409 orchestrator_unavailable with reason exists while the user has one, whatever the state of its task), with the built-in profile orchestrator; needs the prompt, never with analysis; default false"
     },
     "start": {
       "type": "boolean",
       "description": "start the main session without a first prompt: only with events = [task.meta], never with analysis or orchestrator (KONZEPT E-56, ADR-544: the window of the agent tool, where the person types into Claude Code); optional, default false"
+    },
+    "model_id": {
+      "$ref": "../common.json#/$defs/model_id",
+      "description": "the model of the task (ADR-641 section 1): a model of the model catalog the platform can run; its main session and every subagent that names no model of its own run on it; optional, without it the person's default (settings.model_id) applies"
     }
   },
   "required": [

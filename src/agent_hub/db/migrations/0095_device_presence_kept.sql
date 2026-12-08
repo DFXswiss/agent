@@ -1,4 +1,4 @@
--- 0094_device_presence_kept: the hub keeps a device's last contact time (02-data-model.md section 2.1
+-- 0095_device_presence_kept: the hub keeps a device's last contact time (02-data-model.md section 2.1
 -- `device_presence`, 03-api.md sections 6.2 and 12).
 --
 -- A `device_presence` row is no longer deleted when its connection ends: `disconnect` and the expiry job set
@@ -9,7 +9,7 @@
 -- Every row stored before this migration belongs to a connection the hub still counts (the hub deleted ended ones), so
 -- every row keeps NULL; the expiry job marks a row of a connection that has ended since. A device offline at this
 -- migration had its row deleted; for it the last contact the hub recorded in its audit is carried over: an ended row
--- (`hub_instance` 'migration-0094', which no code reads) whose `last_heartbeat_at` and `disconnected_at` are the time
+-- (`hub_instance` 'migration-0095', which no code reads) whose `last_heartbeat_at` and `disconnected_at` are the time
 -- of its newest `device.connect` or `device.disconnect` and whose `connected_at` is its newest `device.connect`. That is
 -- the time the hub saw the connection end, which for an expiry lies at most the online window plus the expiry interval
 -- after the last heartbeat. Only a device without an audited contact keeps no row (`last_seen_at` null).
@@ -37,7 +37,7 @@ ALTER TABLE hub.device_presence ADD COLUMN disconnected_at timestamptz NULL;
 
 INSERT INTO hub.device_presence
   (device_id, hub_instance, connected_at, last_heartbeat_at, inbox_drained, disconnected_at)
-  SELECT a.device_id, 'migration-0094',
+  SELECT a.device_id, 'migration-0095',
       coalesce(max(a.at) FILTER (WHERE a.action = 'device.connect'), max(a.at)), max(a.at), NULL, max(a.at)
     FROM hub.audit a JOIN hub.device d ON d.id = a.device_id
     WHERE a.action IN ('device.connect', 'device.disconnect')

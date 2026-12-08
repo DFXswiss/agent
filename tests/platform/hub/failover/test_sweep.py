@@ -194,7 +194,10 @@ def test_a_working_task_moves_with_its_interrupted_instruction_first(
     assert first == "device_failed"
     assert hints(published, other, "session.start") == [{"type": "session.start", "session_id": successor}]
     assert two.task(task)["state"] == "starting"
-    assert two.session(lost)["interrupted_at"] is not None
+    # the stored mark stays (failover and audit read it); the ended session's row no longer names it
+    # (contracts/changes/TASK-SESSION-FACTS.md)
+    assert two.rows("SELECT interrupted_at IS NOT NULL FROM hub.session WHERE id = %s", lost) == [(True,)]
+    assert two.session(lost)["interrupted_at"] is None
     assert [p.event_id for p in routed(two, task)[successor].pending] == prompt_ids(two, task)
     listed = state(fleet, other)
     assert [item["session_id"] for item in listed["sessions"]] == [successor]

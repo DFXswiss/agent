@@ -182,7 +182,7 @@ def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg
         expected.append((table, f"{table}_no_change", "A", 1 | 2 | 8 | 16, "refuse_change"))
         expected.append((table, f"{table}_no_truncate", "A", 2 | 32, "refuse_change"))
     # the other triggers: the guard of the kept presence rows before every update and delete, also against the
-    # previous hub code (migration 0094_device_presence_kept);
+    # previous hub code (migration 0095_device_presence_kept);
     expected.append(("device_presence", "device_presence_kept", "O", 1 | 2 | 8 | 16, "device_presence_kept"))
     # and after a delete, which writes the deleted row back as ended (0 = after)
     expected.append(("device_presence", "device_presence_kept_after", "O", 1 | 8, "device_presence_kept"))

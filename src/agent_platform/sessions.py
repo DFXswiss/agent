@@ -9,9 +9,9 @@
   gets `github_account`, its name as the user can tell it (`identities.names`: `{kind: login, login}` for an own
   account, `{kind: company, org_id}` for a company account, `{kind: other}` otherwise).
 - `session show`: `GET /v1/sessions/{id}` (row, transitions, usage, VM, children and `undelivered_control`, a stop or
-  interrupt that has not taken effect in time with its reason; null from an older hub), the runtime (from the first
-  `working` or the creation to the end, or to now while the session runs) and whether the hub reaches its device
-  (`online` of `GET /v1/orgs/{org}/devices`; null without a device, when the device is not listed or the read fails).
+  interrupt that has not taken effect in time with its reason; null from an older hub), the runtime the hub serves
+  (`runtime_s`: `runtime_ms`, or the clock from `runtime_since` while the session runs) and whether the hub reaches its
+  device (`device_reachable`, the hub's `device_online`; null without a device or from an older hub).
 - `session stop|interrupt`: `POST /v1/sessions/{id}/control {action}` ("End session" and "Stop" of the web).
 - There is no `session terminal` (E-46: text only, the terminal is never recorded): a session's work is read as its
   text protocol with `task show` and `task follow`.
@@ -28,7 +28,8 @@
   filters here on the opened `task.fields`; every row carries its `number`, and a saved view's dashboard
   (`Dashboard.details`) also the sealed GitHub fields, custom field values and labels of each row. Each workgroup's
   list is read for at most `OVERVIEW_PAGES` pages: `complete` false says that one was cut (the hub named a further
-  page), `read` how many rows the hub listed before the filters applied here.
+  page), `read` how many rows the hub listed before the filters applied here. Each row carries the
+  task's model (`model_id`, null: the person's default; ADR-641).
 """
 
 from __future__ import annotations
@@ -47,6 +48,7 @@ from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import open_all, pull, rows_of, uuid_argument
 from agent_platform.hub import segment
+from agent_platform.modelaccess import model_of
 from agent_platform.orgs import find_org
 from agent_runner.crypto.encoding import parse_time
 from agent_runner.crypto.errors import CryptoError
@@ -56,7 +58,6 @@ ACTIONS = ("stop", "interrupt")
 OPERATION_KINDS = "operation.params,operation.result"
 OPERATIONS_LIMIT = 50
 TASK_PAGE = 50
-ENDED_STATES = frozenset({"stopped", "failed", "suspended"})
 TASK_STATES = ("scheduling", "starting", "working", "idle", "failed", "closed")
 OVERVIEW_PAGES = 20
 OPEN = "open"
@@ -146,29 +147,18 @@ def session_row(account: Account, session: str) -> dict[str, Any]:
     return answer
 
 
-def runtime_seconds(start: object, end: object, running: bool, now: float) -> int | None:
-    """Whole seconds from `start` to `end`, or to `now` while the object runs and has no end; None when a time is
-    malformed or the end of an ended object is unknown (`sessions/runtime.ts`)."""
-    if end is None and not running:
-        return None
+def runtime_seconds(row: dict[str, Any], now: float) -> int | None:
+    """The runtime the hub serves on a task or session row in whole seconds (contracts/changes/TASK-SESSION-FACTS.md):
+    its `runtime_ms`, else the clock from `runtime_since` to `now` while it runs; None when the hub shows none, sends a
+    malformed value or is older than these fields."""
+    whole = row.get("runtime_ms")
+    if type(whole) is int and whole >= 0:
+        return whole // 1000
     try:
-        begun = parse_time(start).timestamp()
-        ended = now if end is None else parse_time(end).timestamp()
+        since = parse_time(row.get("runtime_since")).timestamp()
     except CryptoError:
         return None
-    return max(0, math.floor(ended - begun))
-
-
-def device_reachable(account: Account, org: object, device: object) -> bool | None:
-    """Whether the hub reaches `device` (`online` of the org's device list), None when it is not known."""
-    if not isinstance(org, str) or not isinstance(device, str):
-        return None
-    try:
-        rows = rows_of(account.call("GET", f"/v1/orgs/{segment(org)}/devices"), "devices")
-    except PlatformError:
-        return None
-    found = [row["online"] for row in rows if row.get("device_id") == device and isinstance(row.get("online"), bool)]
-    return found[0] if found else None
+    return max(0, math.floor(now - since))
 
 
 SHOWN = ("session", "transitions", "usage", "vm", "children", "undelivered_control")
@@ -183,14 +173,12 @@ def session_show(account: Account, session: str) -> dict[str, Any]:
     from agent_platform import subscriptions  # noqa: PLC0415 - subscriptions imports this module (`metas`)
 
     answer = session_row(account, session)
-    row = answer["session"]
-    started = row.get("first_working_at") if row.get("first_working_at") is not None else row.get("created_at")
-    running = row.get("state") not in ENDED_STATES
+    online = answer.get("device_online")
     return {
         **{key: answer.get(key) for key in SHOWN},
         "subscriptions": subscriptions.session_served(answer.get("subscriptions"), subscriptions.OwnNames(account)),
-        "runtime_s": runtime_seconds(started, row.get("ended_at"), running, time.time()),
-        "device_reachable": device_reachable(account, row.get("org_id"), row.get("device_id")),
+        "runtime_s": runtime_seconds(answer["session"], time.time()),
+        "device_reachable": online if isinstance(online, bool) else None,
     }
 
 
@@ -349,6 +337,7 @@ def _org_rows(
                 "state": row.get("state"),
                 "title": title,
                 "owner_id": owner,
+                "model_id": model_of(row.get("model_id")),
                 **tickets.row_fields(row, topics),
                 "created_at": row.get("created_at"),
                 "last_activity_at": row.get("last_activity_at"),

@@ -15,7 +15,7 @@ and 2.4.1, `06-web.md` section 4.4, ADR-002, ADR-009, ADR-013, ADR-021 and ADR-0
    workgroup without any active assigned device refuses `POST /v1/tasks` with `409 no_device`; when that happens later
    (a follow-up prompt or a re-scheduling after an unassignment) the session waits with `device_offline`.
 4. **Online** = `device_presence.disconnected_at` NULL and `device_presence.last_heartbeat_at` newer than
-   `AGENT_HUB_DEVICE_ONLINE_SECONDS` (HUB-07's rule, amended by migration 0094_device_presence_kept: the row of an
+   `AGENT_HUB_DEVICE_ONLINE_SECONDS` (HUB-07's rule, amended by migration 0095_device_presence_kept: the row of an
    ended connection stays), read directly from the table so the scheduler does not depend on HUB-07's module.
 5. **Capacity** counters that are missing, negative, non-integer or boolean count as 0; `capacity_low` uses the exact
    integer form `free × 10 < total`; a device with `vm_slots_total = 0` is low.
@@ -94,7 +94,7 @@ and 2.4.1, `06-web.md` section 4.4, ADR-002, ADR-009, ADR-013, ADR-021 and ADR-0
     subscriber of `log.appended`; it now asserts that its subscriber is among them (the scheduler subscribes too).
 21. **Lists.** Workgroup devices and org devices newest enrolment first (`enrolled_at DESC, id DESC`), workgroup
     members newest grant first; `last_seen_at` = last heartbeat of the presence row, also after its connection ended
-    (since migration 0094_device_presence_kept HUB-07 keeps the row on disconnect), for a device offline when
+    (since migration 0095_device_presence_kept HUB-07 keeps the row on disconnect), for a device offline when
     that migration ran its last contact the hub recorded in its audit (the time the hub saw the connection end), null
     only for a device without an audited contact.
 
