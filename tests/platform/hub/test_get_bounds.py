@@ -114,10 +114,10 @@ BOUNDS: dict[str, str] = {
     "/v1/me/subscriptions/usage/hours": (
         "structural: one row per hour of a span of at most 92 days (at most 2209, SUB-HOURS), numbers only"
     ),
-    "/v1/me/subscriptions/history": (
-        "structural: per own subscription (at most 200), per subscription of another owner the caller's sessions may"
-        " use (at most 100, ADR-703) and per granted token file one sample per step, at most 400 steps plus the newest"
-        " sample before the span (SUB-HISTORY); with `cursor` pages of at most 4 MiB (history.PAGE_BYTES)"
+    "/v1/me/subscriptions/summary": (
+        "structural: per own subscription (at most 200), per subscription of another owner the caller's sessions"
+        " may use (at most 100, ADR-703) and per granted token file its figure, the totals per category and provider,"
+        " the preview's points and at most 400 steps of the course, figures only (SUB-SUMMARY)"
     ),
     "/v1/me/mailboxes": "capped:200",  # agent_hub.credentials.records.MAX_MAILBOXES
     "/v1/me/personal-rules": "capped:200",  # agent_hub.credentials.records.MAX_PERSONAL_RULES (ADR-478)

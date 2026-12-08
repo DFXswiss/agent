@@ -143,6 +143,10 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("features", A),
         ("offline_since", TS),  # KOR-58, migration 0031 (ADR-087)
         ("name_hint", T),  # migration 0049: the hardware name the runner proposes
+        # migration 0091_device_placement_pause: a platform operator closed the device for new sessions
+        ("placement_paused_at", TS),
+        ("placement_paused_by", U),
+        ("placement_pause_reason", T),
     ],
     "device_presence": [
         ("device_id", U),
@@ -733,7 +737,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     # 0075_personal_rules_per_workgroup, ADR-478 section 3)
     "personal_rules_use": [("credential_id", U), ("owner_id", U), ("wg_id", U), ("set_at", TS)],
     # the bot of a telegram_bot record as its owner's client names it, and the bot's state as the device of the owner's
-    # hosted orchestrator reports it (migration 0091_telegram_bot, ADR-706)
+    # hosted orchestrator reports it (migration 0092_telegram_bot, ADR-706)
     "telegram_bot_use": [
         ("credential_id", U),
         ("owner_id", U),
@@ -1246,7 +1250,7 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         ("push_subscription", "endpoint"),  # migration 0067 (ADR-456)
         ("agent", "user_id, gen) WHERE (gen IS NOT NULL"),  # ADR-432, migration 0087_agents_alongside
         ("personal_rules_use", "owner_id, wg_id"),  # migration 0075_personal_rules_per_workgroup (ADR-478)
-        # one bot per user and one user per bot (migration 0091_telegram_bot, ADR-706)
+        # one bot per user and one user per bot (migration 0092_telegram_bot, ADR-706)
         ("telegram_bot_use", "owner_id"),
         ("telegram_bot_use", "bot_id"),
     ],
@@ -1419,13 +1423,13 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "mac.restore",
                 "process.profile",
                 "terminal.attach",
-                "telegram.link",  # migration 0091_telegram_bot (ADR-706)
+                "telegram.link",  # migration 0092_telegram_bot (ADR-706)
             ],
         ),
         ("device_request", "state", ["pending", "delivered", "answered", "failed", "expired"]),
         # the change notices know every credential kind, the personal rules (ADR-344, migration 0055), the KAS
         # login (migration 0061), the Cloudflare Pages token (ADR-524, migration
-        # `0090_cloudflare_pages_credential`) and the Telegram bot (migration 0091_telegram_bot, ADR-706) too
+        # `0090_cloudflare_pages_credential`) and the Telegram bot (migration 0092_telegram_bot, ADR-706) too
         (
             "credential_notice",
             "kind",
@@ -1494,7 +1498,7 @@ def test_session_states_equal_the_contract(owner: psycopg.Connection[Any], repo_
         ("session", "agent_kind", "'claude-code'::text"),
         ("task", "status", "'inProgress'::text"),  # KOR-77: the previous hub code inserts agent tasks
         ("task", "urgency", "'normal'::text"),
-        # a bot no device has reported yet (migration 0091_telegram_bot, ADR-706)
+        # a bot no device has reported yet (migration 0092_telegram_bot, ADR-706)
         ("telegram_bot_use", "state", "'unchecked'::text"),
         ("telegram_bot_use", "refused", "0"),
         ("telegram_bot_use", "blocked", "0"),
