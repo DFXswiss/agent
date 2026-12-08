@@ -45,11 +45,11 @@ A checkpoint is a tar archive produced by the guest (`POST /v1/sessions/{id}/con
    "workspace_bytes"}` (`cwd` = the session's work directory at export time).
 2. `transcript/<path>`: only the conversation's own files below the session's Claude configuration directory
    (`home/.claude/`): `projects/<cwd slug>/<claude_session_id>.jsonl` and the companion directory
-   `projects/<cwd slug>/<claude_session_id>/**` when present, `todos/<claude_session_id>-*.json`,
-   `file-history/<claude_session_id>/**` when present (spike: only the JSONL is required; the companion directory
-   holds large tool results whose stored paths must stay valid; anything else - `settings*.json`,
-   `.claude.json`, `commands/`, `agents/`, `skills/`, hooks, credentials - is **never** exported, so a session cannot
-   plant configuration into its successor).
+   `projects/<cwd slug>/<claude_session_id>/**` when present and `todos/<claude_session_id>-*.json` (spike: only the
+   JSONL is required; the companion directory holds large tool results whose stored paths must stay valid; anything
+   else - `settings*.json`, `.claude.json`, `commands/`, `agents/`, `skills/`, hooks, credentials - is **never**
+   exported, so a session cannot plant configuration into its successor). `file-history/<claude_session_id>/**` is
+   not exported since the addendum of 2026-12-08 below; a stage still accepts it from an older archive.
 3. `work/<path>`: the workspace (`/srv/sessions/<id>/work`): regular files with their execute bit (modes reduced to
    `0644`/`0755`), directories including empty ones, and symbolic links that stay inside the workspace (as links);
    devices, FIFOs, links leaving the workspace and protected names are left out, and every omission is counted in
@@ -233,6 +233,26 @@ reflected above:
 Lower-ranked findings (author assignment at the log state, fallback from a damaged cache to the hub copy, staging
 only the conversation's files, guarded number parsing, a headroom derived from the file count, the "new VM" sentence
 only after a change) are fixed as well.
+
+## Addendum 2026-12-08: the file history stays out of a checkpoint
+Owner rule of 2026-12-08: the hub stores what is relevant for the work on the hub, never what GitHub also holds or what
+can be built again. Claude Code's `file-history/<claude_session_id>/` holds a copy of every file its agent edited,
+taken before each edit, for Claude Code's own rewind of files. It is not the conversation, a `--resume` does not read
+it (spike KOR-33: only the JSONL is required), and what it copies is the workspace of earlier turns, whose current
+state the checkpoint carries anyway. Measured on 2026-12-08: the largest checkpoint (1585 MiB, uploaded every ten
+minutes) was 95 % file history (1.5 GB, 732 entries) against a conversation of 21 MB.
+
+1. The guest no longer exports it (`agent_guest.contexts`); `context.json` `transcript_files` no longer names it.
+2. The runner leaves `transcript/file-history/**` out of every archive before it seals it (`gitpart.HISTORY`), so the
+   archives of guests that still export it - every VM until its golden is replaced - lose it too. Every archive
+   therefore passes `gitpart.reduce`, also one without a git base (before, only archives with a base did); an archive
+   without a base gets no `git.json`, as before. The log line `checkpoint_taken` names `history_files` and
+   `history_bytes`.
+3. A stage still accepts the file history in an older archive, and a restore from such a checkpoint puts it back as
+   before. A session restored from a newer checkpoint has no file history of its earlier turns: Claude Code's rewind
+   of files reaches back only to the restore; the conversation, its tool results, todos and the workspace are complete.
+4. Nothing stored is changed or deleted: checkpoints already at the hub keep their file history until a newer
+   checkpoint of their task replaces them under the rules of §6 that apply today.
 
 ## Evidence
 Spike KOR-33 (two clones of the golden, Claude Code 2.1.330, model double journalling every request): a transcript
