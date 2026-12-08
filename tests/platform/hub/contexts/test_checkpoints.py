@@ -285,7 +285,8 @@ def test_a_declared_size_above_the_limit_stores_nothing(checkpoints: Checkpoints
     assert error(refused) == (413, {"error": "quota_exceeded", "detail": {"quota": quota}})
     assert stored(checkpoints) == []
     assert desk.rows("SELECT count(*) FROM hub.context_chunk") == [(0,)]
-    detail = {**quota, "reason": "quota_exceeded", "requested": len(first)}
+    # the audit row names the declared size, so the refusal is explained although `used` is below the limit
+    detail = {**quota, "reason": "quota_exceeded", "requested": len(first), "declared": total}
     assert refusals(checkpoints) == [("denied", session, "context", sealed.object_id, detail)]
     # a declared size within the limit, or none, is stored and committed as before
     limits(context_max_object_bytes=total)
