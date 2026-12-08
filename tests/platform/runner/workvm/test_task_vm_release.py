@@ -1774,6 +1774,152 @@ def test_a_resume_cancelled_during_the_look_leaves_the_vm_stopped(world: World) 
     assert states(world) == {"task": "running"}
 
 
+SLOW = 'level=fatal msg="hostagent (\\"/var/lima/wvm/ha.pid\\") did not start up in 5s"'
+"""Lima's answer of a start that failed for a transient reason (`START_REASON_TEXT`, HOT-42)."""
+
+
+def test_a_resume_cancelled_during_the_stop_of_a_transient_keep_leaves_the_vm_stopped(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #759: a start that failed for a transient reason put the row back to `stopped` unshielded, behind
+    a real `limactl stop` in a thread; a caller cancelled there left the row `starting`, and the next slot pass deleted
+    the VM with its disk (`start_interrupted`). Now the cancel waits for the row to be back."""
+    stop = FakeLima.stop
+    stopping, go = threading.Event(), threading.Event()
+
+    def blocking(self: FakeLima, name: str) -> None:
+        stopping.set()
+        go.wait(10)
+        stop(self, name)
+
+    live_session(world, SESSION)  # the VM is needed: only the row left `starting` could delete it
+
+    async def body(vms: WorkVms) -> tuple[Any, ...]:
+        vm_id = await stopped_task_vm(vms)
+        world.fail.add("start")
+        world.lima_stderr = SLOW
+        monkeypatch.setattr(FakeLima, "stop", blocking)
+        resuming = asyncio.ensure_future(vms.request(session(), {}))
+        try:
+            while not stopping.is_set():
+                await asyncio.sleep(0.01)
+            during = states(world)
+            resuming.cancel()
+            await asyncio.sleep(0.05)
+            waits = not resuming.done()  # the cancel waits for the row to be back
+        finally:
+            go.set()
+        with pytest.raises(asyncio.CancelledError):
+            await resuming
+        kept = states(world)
+        world.fail.clear()
+        monkeypatch.setattr(FakeLima, "stop", stop)
+        await vms.slot_pass()
+        return vm_id, during, waits, kept, await vms.request(session(), {})
+
+    vm_id, during, waits, kept, again = world.run(body)
+    assert during == {"task": "starting"}
+    assert waits
+    assert kept == {"task": "stopped"}
+    assert not any("start_interrupted" in line for line in world.logs)
+    assert not any(operation == "delete" for operation, _slot in world.calls)
+    assert again["workvm_id"] == vm_id
+    assert states(world) == {"task": "running"}
+
+
+@pytest.mark.parametrize("started", [True, False])
+def test_a_resume_cancelled_during_limactl_start_leaves_the_vm_stopped(
+    world: World, monkeypatch: pytest.MonkeyPatch, started: bool
+) -> None:
+    """Review 1 of #759: a caller cancelled during `limactl start` (or the ready check) left the row `starting`, and
+    the next slot pass deleted the VM with its disk (`start_interrupted`). Now the cancel waits for `limactl start` to
+    end - whether it started the instance or failed -, stops the instance and puts the row back to `stopped`."""
+    start = FakeLima.start
+    starting, go = threading.Event(), threading.Event()
+
+    def blocking(self: FakeLima, name: str, **kwargs: Any) -> None:
+        starting.set()
+        go.wait(10)
+        start(self, name, **kwargs)
+
+    live_session(world, SESSION)  # the VM is needed: only the row left `starting` could delete it
+
+    async def body(vms: WorkVms) -> tuple[Any, ...]:
+        vm_id = await stopped_task_vm(vms)
+        row = await records.get(vms.deps.db, vm_id)
+        assert row is not None
+        name = row.lima_name
+        monkeypatch.setattr(FakeLima, "start", blocking)
+        if not started:
+            world.fail.add("start")
+        resuming = asyncio.ensure_future(vms.request(session(), {}))
+        try:
+            while not starting.is_set():
+                await asyncio.sleep(0.01)
+            during = states(world)
+            resuming.cancel()
+            await asyncio.sleep(0.05)
+            waits = not resuming.done()  # the cancel waits for `limactl start` and the row
+        finally:
+            go.set()
+        with pytest.raises(asyncio.CancelledError):
+            await resuming
+        kept, instance = states(world), world.instances[name]
+        operations = [operation for operation, _slot in world.calls]
+        world.fail.clear()
+        monkeypatch.setattr(FakeLima, "start", start)
+        await vms.slot_pass()
+        return vm_id, during, waits, kept, instance, operations, await vms.request(session(), {})
+
+    vm_id, during, waits, kept, instance, operations, again = world.run(body)
+    assert during == {"task": "starting"}
+    assert waits
+    assert (kept, instance) == ({"task": "stopped"}, "Stopped")
+    assert operations[-2:] == ["start", "stop"]  # the stop only once `limactl start` ended
+    assert f"runner.workvm resume_cancelled workvm_id={vm_id}" in world.logs
+    assert not any("start_interrupted" in line for line in world.logs)
+    assert not any(operation == "delete" for operation, _slot in world.calls)
+    assert again["workvm_id"] == vm_id
+    assert states(world) == {"task": "running"}
+
+
+def test_a_new_start_deletes_no_stopped_vm_for_its_disk_while_the_volume_is_away(world: World) -> None:
+    """Review 1 of #759: the queue of a new start deleted the oldest stopped VM for its disk while the volume was
+    away, where the deletion counts as done and the disk stays out of sight. The volume goes while a request the disk
+    quota holds back waits in the queue: the stopped VM stays until the volume is back."""
+    world.settings = dataclasses.replace(world.settings, disk_quota_gib=50)  # one standard disk (50 GiB)
+    seen: list[tuple[str, bool]] = []
+
+    async def body(vms: WorkVms) -> tuple[str, dict[str, Any], Any]:
+        vm_id = await stopped_task_vm(vms)
+        fits = vms._fits
+
+        def back(world: World) -> None:  # the volume is back for the next look in the queue
+            world.volume = True
+
+        async def judged(*args: Any, **kwargs: Any) -> tuple[bool, int]:
+            if not seen:  # the first look in the queue: the volume went after the request found it in place
+                seen.append(("", False))
+                world.volume = False
+                world.on_sleep = back
+            elif len(seen) == 1:
+                stopped = await records.get(vms.deps.db, vm_id)
+                assert stopped is not None
+                seen.append((stopped.state, any(operation == "delete" for operation, _slot in world.calls)))
+            return await fits(*args, **kwargs)
+
+        vms._fits = judged  # type: ignore[method-assign]
+        started = await vms.request(session(OTHER, task_id=TASK_B), {})
+        return vm_id, started, await records.get(vms.deps.db, vm_id)
+
+    vm_id, started, old = world.run(body)
+    assert seen[1] == ("stopped", False)  # the stopped VM stayed with its disk while the volume was away
+    assert started["created"] is True
+    assert started["workvm_id"] != vm_id
+    assert old is not None
+    assert old.state == "deleted"  # once the volume was back, it gave its disk as before
+
+
 def unlistable(world: World) -> None:
     """The instances are out of sight and no slot can be listed, while every look finds the volume in place."""
     world.hidden.update(world.instances)

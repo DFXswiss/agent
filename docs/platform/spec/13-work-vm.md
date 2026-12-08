@@ -424,7 +424,8 @@ state file while it waits and asks systemd once, for its answer.
   guard (`guard_pass`, §6.4): a boundary that no longer holds tears every VM down at once, whatever the volume. Not
   passes, and not held: the teardowns of one VM that its own event decides (a release, a pause or the end of its
   session, the end of its task, test run, login or CI job, the failed start of a new VM, a resize, a start that makes
-  room); the failed start of a stopped VM is held (below). An
+  room - by deleting a pool entry or a stopped VM only while the volume is in place); the failed start of a stopped VM
+  is held (below). An
   instance a deletion leaves on the volume meanwhile is deleted by the sweep as an orphan once the volume is back.
   One look at a time mounts (a lock: waiting starts and the daemon round never mount twice); a failed mount is logged
   once per absence, and a start - also the resume of a stopped VM - waits up to 90 s for it before it answers
@@ -432,14 +433,16 @@ state file while it waits and asks systemd once, for its answer.
   call does not wait and gets that sentence at once (the resume of a stopped VM in a tool call: the tool error
   `unavailable`, "The stopped work VM could not start yet: " and that sentence). A stopped VM stays stopped with its
   disk meanwhile: its resume
-  gives no pool entry's slot back while the volume is away (nor does a new start that waits in the queue), and a
+  gives no pool entry's slot back while the volume is away (nor does a new start that waits in the queue, which
+  deletes no stopped VM for its disk then either), and a
   start of it that finds no instance deletes it only
   when a fresh look finds the volume in place and its slot listed again lacks the instance (`instance_gone`; else
   `deletion_held step=resume`, the VM stopped again). A start of it that fails otherwise, for no transient reason,
   deletes it only with the volume in place: while the cached answer or a fresh look says the volume is away, the VM
   is stopped again as well (`deletion_held step=resume`, `cause=volume_away` for the cached answer). The row goes back
-  from `starting` to `stopped` also when the caller is cancelled during these looks, so the slot pass finds no row
-  left `starting` to delete. A hold whose cause is not the volume - the second listing failed (`relist_failed`) or
+  from `starting` to `stopped` also when the caller is cancelled during these looks, during `limactl start` or the
+  ready check (once `limactl start` has ended, the instance is stopped; log `resume_cancelled`) or during the stop
+  of a start kept for a transient reason, so the slot pass finds no row left `starting` to delete. A hold whose cause is not the volume - the second listing failed (`relist_failed`) or
   still names the instance (`instance_present`) - is answered with a sentence of its own, that the stopped VM could
   not be started yet and is kept stopped with its disk, instead of the volume's.
   `doctor` fails `workvm_volume` `missing`/`not_mounted`/`unreadable` (warn `fstab_missing` while the entry for this
