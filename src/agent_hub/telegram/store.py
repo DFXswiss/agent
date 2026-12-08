@@ -25,7 +25,9 @@ so a `bot_id` named without its token never keeps the bot from its owner:
   while another owner's row claims the bot is `409 id_conflict` (`bot_in_use`) and writes nothing.
 - `status(connection, owner)`: `GET /v1/me/telegram` - `{bot_id, state, state_at, refused, blocked}` or None.
 - `claimed(connection, owner)`: whether the owner's row holds the claim (the `telegram.status` audit detail).
-- `remove(connection, record_id, now)`: the record was deleted - its row stays, marked `removed_at` and unclaimed.
+- `remove(connection, record_id, now)`: the record was deleted - its row stays, marked `removed_at` and unclaimed;
+  `remove_owner(connection, owner, now)` the same for the owner's row when all records of a released orphaned
+  registration go (`auth.jobs`).
 
 The hub never deletes a row and never overwrites a row's bot (E-66): every read and write here sees only the rows
 without `removed_at`, a row replaced by another bot or record keeps what it held, a later record of the user gets a
@@ -175,6 +177,12 @@ def remove(connection: Connection, record_id: UUID, now: datetime) -> None:
     """The record was deleted: its row stays (the hub never deletes, E-66) with `removed_at` and without its claim, so
     the bot is free for another user and the owner's next record gets a row of its own."""
     _remove_where(connection, "credential_id", record_id, now)
+
+
+def remove_owner(connection: Connection, owner: UUID, now: datetime) -> None:
+    """Every record of the owner is deleted at once (an orphaned registration is released, `auth.jobs`): the owner's
+    row stays as `remove` leaves it, `removed_at` and unclaimed."""
+    _remove_where(connection, "owner_id", owner, now)
 
 
 def _remove_where(
