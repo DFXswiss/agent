@@ -131,7 +131,7 @@ export const titleList = (org: string, wg: string): PagedList => ({ org, scope: 
 /**
  * Pulls the title events of tasks whose title is not in the store, once per list (ADR-086 section 1): per workgroup
  * the `task.meta` pages newest first, continuing where the previous call stopped, while a wanted title is missing –
- * at most `TITLE_PAGES` pages per call, never a pull per row. Where the next read goes on is the list's `before` in the
+ * at most `TITLE_PAGES` pages per call, never the same page twice in a row, never a pull per row. Where the next read goes on is the list's `before` in the
  * `pages` slice: the event store raises it above an evicted title (`slices/events.ts`), so an evicted title is read
  * again. Later titles arrive over the live channel. Failed pulls only leave titles missing (the deterministic title is
  * shown).
@@ -180,8 +180,13 @@ export async function pullMissing(
       };
       current.tail = current.tail
         .then(async () => {
+          let last: number | null = null;
           for (let page = 0; page < pages && next() !== null && missing(wg); page += 1) {
             const before = next()!;
+            // back at the page this call just read: the store evicted that page's own events again (it cannot hold
+            // them with what it holds), so a further read makes no progress; a later call reads them again
+            if (before === last) break;
+            last = before;
             const read = await eventsBefore(context.client, wg, list.query, before, PAGE_MAX);
             if (store.generation !== current.generation) return;
             // the cursor moves on before the events arrive (an eviction meanwhile raises it again)
