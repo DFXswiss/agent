@@ -639,10 +639,10 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   "Waiting for an answer" and "Needs a decision" the cards "Question for you" (with the reason beside it), "With a
   person" the cards "Waiting for …". A card belongs to a tile's list by the `situation` the hub names on its record, to
   "No agent" by its `overview`, and to "Waiting for me" by the person it `waits_for`; the client derives none of them.
-- **The same word everywhere**: the rows of the task lists (§5.1, §5.1a) show this word as their state badge ("Result
-  ready – waiting for you", never "Ready"): every row of `GET /v1/workgroups/{wg}/tasks` carries its record
-  (`attention`), which live `attention` frames keep current; the head of a task and its tab "Details" (§5.2b) show the
-  same line as the card. The ticket status of ADR-107 is a
+- **The same word everywhere**: the head of a task and its tab "Details" (§5.2b) show the same line as the card
+  ("Result ready – waiting for you", never "Ready"). The rows of the task lists (§5.1, §5.1a) show the hub's situation
+  word with its status mark instead (§5.1a "Status mark"): every row of `GET /v1/workgroups/{wg}/tasks` carries its
+  record (`attention`), which live `attention` frames keep current. The ticket status of ADR-107 is a
   person's bookkeeping and always carries its name: "Ticket: Begun" in a row, "Ticket status" in the fields of a task.
 - **Act without opening the task** (the next step, never only an explanation, E-05; which step a record offers is the
   hub's `next_action`, and a waiting task's step in the countdown panel §4.4 the row's `waiting_action`): `question` shows the agent's
@@ -806,16 +806,17 @@ workgroup uploads nothing again and re-sends the identical prompt.
 
 ### 5.1 Task list (`/o/:org/w/:wg`)
 
-Newest activity first (`GET /v1/workgroups/{wg}/tasks?order=activity`, KOR-32), with decrypted title, state badge
-(the one state of §4.0; the ticket status beside it reads "Ticket: …"), owner display name, last activity; filter by
+Newest activity first (`GET /v1/workgroups/{wg}/tasks?order=activity`, KOR-32), with decrypted title, status mark
+(the hub situation and mark of §5.1a; the ticket status beside it reads "Ticket: …"), owner display name, last activity; filter by
 state. Composer at the top (same as §4.1) for users with `wg:write`. Task creation is possible in any workgroup with
 write access.
 
 **Volume (ADR-086 §1).** The rows are a windowed list (`tasks.list`; the home screen's recent tasks use the same list
 with 5 rows and no paging): newest first, 100 rows at first, 50 more per "older" move, at most 200 rows rendered;
 "Load more" (`next_before`, 50 per page) appears only when the window reaches the loaded end and loads on request only
-– no automatic infinite scroll. Titles and owners of the rows come from one store selector per list; rows are memoized
-on their content; time formats are created once per locale.
+– no automatic infinite scroll. Titles and owners of the rows and the attention map each come from one store selector
+per list; every row receives its own attention record and is memoized on that content; time formats are created once
+per locale.
 
 **Being unlocked (ADR-058 §2).** When the user may read a workgroup but holds no key of its current epoch (typically an
 admin reading it by inheritance before a key holder has delivered the key by catch-up), the task list keeps its
@@ -832,18 +833,44 @@ line appears only once the org's job queue has run and is idle (`core/org/unlock
 
 Navigation entry "Tasks" directly below Home (sidebar, navigation row, phone bottom bar). All tasks of the workgroups
 the user can read (from the verified log; others are never requested), newest activity first: the lists of §5.1 per
-workgroup merged with per-workgroup cursors (a row is shown only when no unloaded row can precede it). Columns as
-§5.1 plus the workgroup; the same window and "Load more" as §5.1 (list `tasks.overview`). Filters: state, workgroup,
-"only mine" (signed owner), title search (in the browser). Empty state explains how to create a task. Details:
-`decisions/KOR-32.md`.
+workgroup merged with per-workgroup cursors (a row is shown only when no unloaded row can precede it). The page head
+has "Tasks", its introduction and "Capture task" (the form is collapsed initially). The one view switch of ADR-455
+offers List, Table and Board; `?view=<id>` names an applied saved view, never a presentation mode. The first white card
+has title search, organization where applicable, workgroup, "Only my tasks" and reset. The closed
+"More filters and figures" card contains the counters, situation, task state and order plus status, urgency, person,
+topic, GitHub organization and repository.
 
-**Situation filter.** The first filter, "Situation", offers four lists of the attention records ("Waiting for me",
-"Stuck", "Running", "Finished today"); it is kept in the address (`?situation=mine|blocked|working|done`; an unknown
-value is ignored). The start page has no counters for them: its one overview (§4.0) lists a tile's tasks itself
+**List.** From `md` it is one table-like white card with a gray 1 px border, shared header and row separators: Title,
+Workgroup, Status, Owner and Last activity. The title cell keeps every secondary fact of §5.1; Status is the mark
+below. Below `md`, the shared table frame, header and separators are absent; each row is its own white card link with
+a gray 1 px border, 12 px corners, a gap to the next card and those four facts as label/value lines. It is the same
+windowed `tasks.overview` list and has the same "Load more" as §5.1.
+
+**Board.** Except that Board suspends a chosen situation and reloads the hub list without it, the same loaded rows,
+through a bounded window with the same controls as the List (a switch between List and Board starts it at the newest
+rows) and without a second request or list state, appear in four columns: "Needs a decision"
+(`attention.overview = waiting`), "Running" (`working`), "No agent" (`no_agent`) and "Completed" (`overview =
+null`). A row without an attention record appears in no column until its record arrives. The client never derives a
+column from task or session state. Each card is one link with title, workgroup, owner, the status mark and activity;
+there is no preview. From `md` all columns are side by side; below `md`, a four-part chooser initially shows the first
+non-empty column in the order Needs a decision, Running, No agent, Completed (Needs a decision when all are empty),
+then keeps the column the person chooses. An empty column says "No tasks in this column"; with no tasks at all only
+the page's empty state appears. "Show older/newer",
+"Jump to the newest" and "Load more" move or extend the one bounded board window just as they do for the List.
+
+**Status mark.** The word is the existing hub situation text (closed uses "Closed"); its decorative 16 px SVG is
+amber half-ring and dot for answer/person/merge/decision, blue quarter-ring for working, dashed gray for paused/todo,
+green outlined check for result, red filled cross for stuck, and dark filled check for closed. A missing attention
+record says "Loading…" without a mark. Empty state explains how to create a task. Details: `decisions/KOR-32.md`.
+
+**Situation filter.** In the "More filters and figures" card, "Situation" offers four lists of the attention records
+("Waiting for me", "Stuck", "Running", "Finished today"); it is kept in the address
+(`?situation=mine|blocked|working|done`; an unknown value is ignored). The start page has no counters for them: its
+one overview (§4.0) lists a tile's tasks itself
 ("Finished today" there is the same list as here). Chosen, the list shows exactly the tasks of that situation: the
 hub's attention list of its category (`GET /v1/orgs/{org}/attention`, "Waiting for me" with `mine=1`, "Finished
 today" with `since` = local midnight) with the entries, actions and paging of §4.0, and the other filters give way to
-it. "All tasks" returns to the full list.
+it. "All tasks" returns to the full list. This situation view keeps its row entries and has no view switch.
 
 **Bounded search.** Titles are encrypted, so "only mine" and the title search filter the loaded rows. One search request
 (a new search text or filter) loads at most 10 further pages, one page of the binding list at a time, and stops earlier
@@ -868,10 +895,10 @@ task without a main session "Start agent" (its first prompt: title, blank line, 
 
 **Task dashboard (KOR-77, [ADR-108](../adr/108-task-dashboard.md)).** §5.1a is the dashboard of every task the
 user reads: every organization of `GET /v1/me` with a verified log and every readable workgroup there, captured tasks
-and agent tasks in one list; with several organizations each row names "organization · workgroup", and the filters
-offer the organization and the workgroups of all of them. On top the counters of the start page's tiles of the open
-tasks (HOT-53: the situations, the hub's `by_situation` and filter `situation`; a captured task that was never started
-has no agent and counts as "No agent started"), then per status and per urgency
+and agent tasks in one loaded set; with several organizations each row names "organization · workgroup", and the filters
+offer the organization and the workgroups of all of them. The closed "More filters and figures" card contains the
+counters of the hub's situations (HOT-53: `by_situation` and filter `situation`; a captured task that was never
+started has no agent and counts as "No agent started"), then per status and per urgency
 (`GET /v1/orgs/{org}/tasks/counts` of one organization shown, `GET /v1/me/tasks/counts` of several – counted by the
 hub over every organization of the user but the ones not listed – unverified, or not chosen by a saved view –,
 `exclude_org`, at most 100; while more are not listed, the listed workgroups by `wg` when at most 100, else the
@@ -882,7 +909,8 @@ a click on a
 counter sets that filter, a second click clears it (the tiles are also a filter of both task lists). They load
 again when a filter changes, when a row of the shown workgroups appears or changes its state, status or urgency, and
 after a reconnect; a list filtered by group loads again then too (a row frame does not carry the group); a failed request keeps
-the last numbers and says so. Sort: latest activity (default), newest, most urgent (`order=urgency`), and by consumption
+the last numbers and says so. The closed "More filters and figures" card contains those counters and the remaining
+filters. Sort: latest activity (default), newest, most urgent (`order=urgency`), and by consumption
 (ADR-477 §4, §7): most tokens, highest comparison value, most CPU core time, highest memory peak, longest runtime,
 highest USD equivalent (`order=tokens|value|core_time|memory_peak|runtime|equivalent`, the hub orders and the merge
 keeps it); in those orders every row shows the six figures (`tasks.row.consumption`; "not measured" for a CPU or
@@ -902,9 +930,9 @@ shared searchable picker – in a popup: every label not archived and every chos
 (archived)", so it can be cleared –, "Every label of the organization is archived" when none is left to offer, the
 button reads "All" or "N chosen", and a task matches when it carries every chosen label) filters the opened
 `task.fields` of the loaded rows with the bounded search above; "Manage labels" creates, renames, colors and archives
-them. A view switch "List | Table" (`tasks.mode`; the list is the default and unchanged; the same segmented control,
-`ToggleGroup`, as Home's "By situation | By person") shows the table (`TableView`, a component of its own that another mode of the
-switch – a board – can sit beside):
+them. A view switch "List | Table | Board" (`tasks.mode`; the list is the default, and its rows show each task's hub
+status mark (ADR-108); the same segmented control, `ToggleGroup`, as Home's "By situation | By person") shows the
+table (`TableView`) or the board as further modes of the same view:
 
 - Rows are the dashboard's rows with its hub filters and paging – every loaded row, never cut, counted once ("Tasks
   loaded: N", `table.count`; while a browser filter searches, the search status names it): a sliding window of 200 of
@@ -1021,6 +1049,11 @@ headers and are the view's `github_org` and `github_repo` (the inputs above the 
 are shown, so each filter has one control); the title column's header is the search, the view's `search`, and the search
 field above is hidden meanwhile. A view's grouping is saved again as it is stored, also while it does not
 apply (a field grouping before the topic's field definitions are read).
+
+The board uses the same loaded, filtered rows as the list except for the situation filter: its four columns are the
+hub's `attention.overview` values waiting, working and no agent, plus closed for null; a missing attention record is
+not classified by the browser. The stored situation choice and grouping remain unchanged while board mode suppresses
+them, and apply again after another mode is chosen. The board and list cards share the bounded `WindowedList`.
 
 ### 5.1b Resume notice (task page, KOR-33, ADR-072 §7)
 
@@ -2346,11 +2379,16 @@ Run while signed in and unlocked; serialized per org; status visible in a small 
   "Account", reached from the one account entry of the header (an icon named "Account and settings", on every width);
   the header holds no other navigation ([ADR-765](../adr/765-header-without-navigation.md)); the tree with every page
   is ADR-642 §2.
-- Mobile-first Tailwind; breakpoints `sm` 640, `md` 768, `lg` 1024 px. Below `md`: bottom navigation (Home, Orchestrator (the hosted
-  orchestrator, ADR-320), Tasks (the overview of §5.1a, the category "Tasks"), Notifications, More; the other items of
-  the top level – AI subscriptions, Community, Organization, Monitoring and audit, Platform – and the security page
-  under More), full-width screens, drawers as full-screen sheets; from `lg`: left sidebar (the top level, then the
-  workgroups of the active org) + content.
+- Mobile-first Tailwind; breakpoints `sm` 640, `md` 768, `lg` 1024 px. Below `md`: a white bottom navigation with a
+  24 px icon above each label (Home, Orchestrator (the hosted orchestrator, ADR-320), Tasks (the overview of §5.1a, the
+  category "Tasks"), Notifications, More); the other top-level items – AI subscriptions, Community, Organization,
+  Monitoring and audit, Platform – and the security page are full-width rows in the More sheet; settings stays in the
+  header account entry. From `md` to `lg` the main navigation is a white row with icons. From `lg` it is a 240 px
+  full-height white sidebar with a 64 px brand row, 20 px icons, the top level and then the active org's workgroups;
+  the content column has its own exactly 64 px white header with the discovered header items right-aligned and its
+  bottom border directly below the action bar. Notices never sit in that bar: they take a full-width row below it,
+  across the shell below `lg` and across the content column from `lg`. Below `sm`, every header action stays reachable
+  as a 44 px icon control; its full accessible name remains, while textual labels are hidden to keep the bar bounded.
 - Touch targets ≥ 44 × 44 px; no hover-only functions; composer stays above the on-screen keyboard
   (`visualViewport`).
 - Terminal on phones: horizontal scroll at fixed geometry, pinch-zoom allowed on the terminal container only,
