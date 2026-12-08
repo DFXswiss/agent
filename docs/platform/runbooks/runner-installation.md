@@ -35,8 +35,10 @@ them is left on a device.
   stripped or installed after it has no Claude Code on the host). "Connect Claude subscription"
   ([05 §11.2](../spec/05-runner.md#112-claudelogin--setup-token-relay-default)) runs `AGENT_RUNNER_LOGIN_ARGV`
   (default `claude setup-token`) **on the host**, not in a VM; the runner looks the program up in its own `PATH` (the
-  `PATH` written into the plist at `service install`). Without it every subscription login ends with
-  `login_cli_failed`, and a device without a platform OpenRouter key then has no model access at all. The pin is
+  `PATH` written into the plist at `service install`). Without it the device takes no subscription login (it
+  announces `login.cli_missing`, below), so the logins go to another device or are refused with `login_cli_missing`;
+  `login_cli_failed` remains only for a program that goes missing between the announcement and the login. A device
+  without a platform OpenRouter key then has no model access of its own at all. The pin is
   `claude_code` in `images/versions.json` of the release checkout, the same value `agent-runner image build` uses
   (`agent-runner image list` shows it per golden). Install it from an administrator account into a directory of the
   service `PATH` (Homebrew's Node: `/opt/homebrew/bin`), so the runner account can run but not change it. `node`
@@ -56,7 +58,14 @@ them is left on a device.
   [Claude Code upgrade gate](claude-code-upgrade-gate.md), install the new version on the host when the new golden is
   released ([golden-image-release.md](golden-image-release.md)); doctor warns `version_mismatch` while they differ.
   On a platform device the release command does it after the golden
-  ([platform-release.md §2](platform-release.md#2-a-runner-devices-side)), as the administrator it signs in as.
+  ([platform-release.md §2](platform-release.md#2-a-runner-devices-side)), as the administrator it signs in as, and
+  it also installs the pin where Claude Code is missing on a device of the legacy path (its login browser
+  `<runner home>/ms-playwright` exists; a stripped device gets none, §7): the release log names it
+  (`release.host … claude=installed_<V>`), so no device of the legacy path stays without it and no install by hand is
+  needed after the first release. Until it is there the runner announces `login.cli_missing` instead of
+  `subscriptions` to the hub, which then sends subscription logins to another device; with no other device the agent
+  tool answers `no_device` with `login_cli_missing`. Once the program is found the runner reconnects within one
+  heartbeat (15 s) and announces the logins again.
 
 ## 2. Configuration
 
@@ -191,7 +200,7 @@ One line per check, in fixed order, result `ok`, `warn` or `fail` with a closed 
 | `postgresql` | store answers and asks for the password at a login of the role `agent` without it (value `auth=scram-sha-256`) | warn `store_missing` before the first `run`/`enroll`; `store_unavailable` – see the daemon log; `store_auth` – asked right after `doctor`'s own start of the store, which already set the store's rule again: `auth=none` – the running server still lets the role in without a password, so its rule changed after that start: run `doctor` again, and if it stays, compare `pg/data/pg_hba.conf` under the runner home with the rule of 05-runner.md §1.4 and read `pg/pg.log`; `auth=unknown` – the server gave neither answer within 5 s (not reachable, still starting, no free connection): read `pg/pg.log` and run `doctor` again |
 | `golden` | a `ready` golden | `no_golden` – build one |
 | `landlock` | ABI ≥ 4 in the build record | warn `record_missing`; fail – rebuild the golden |
-| `login_cli` (legacy path, until the strip of ADR-538) | the login command (`LOGIN_ARGV`, default `claude setup-token`) is found in the daemon's `PATH` (from the installed plist; before the install the caller's) and runs; for the default command `claude --version` equals the golden's pin (value: the version) | `login_cli_missing` – not found, not executable or `--version` fails: install Claude Code (§1) or fix the service `PATH`; warn `version_mismatch` (value: the host's version) – install the pinned version; warn `version_unknown` – no answer within 10 s or no version in the output, check `claude --version` by hand; warn `pin_missing` – `images/versions.json` of the checkout is unreadable. A different `LOGIN_ARGV` (test double) is only checked for being executable: ok `executable`. The release of step P6 removes this check on platform devices; on a device of an organization it stays until D-538-1 (ADR-538 §6) |
+| `login_cli` (legacy path, until the strip of ADR-538) | the login command (`LOGIN_ARGV`, default `claude setup-token`) is found in the daemon's `PATH` (from the installed plist; before the install the caller's) and runs; for the default command `claude --version` equals the golden's pin (value: the version) | `login_cli_missing` – not found, not executable or `--version` fails: install Claude Code (§1) or fix the service `PATH`; while it is not found or not executable the device announces `login.cli_missing` and receives no subscription login and no mailbox check of a subscription (one that is there but fails `--version` is still announced); warn `version_mismatch` (value: the host's version) – install the pinned version; warn `version_unknown` – no answer within 10 s or no version in the output, check `claude --version` by hand; warn `pin_missing` – `images/versions.json` of the checkout is unreadable. A different `LOGIN_ARGV` (test double) is only checked for being executable: ok `executable`. The release of step P6 removes this check on platform devices; on a device of an organization it stays until D-538-1 (ADR-538 §6) |
 | `hardware_only` | `clean`: nothing of a credential function is on the device (rule E-62, ADR-538 §6) | warn `credential_functions`, the value names each item left, never its value: `setting:<NAME>` (a credential setting in the caller's environment or in the installed plist), `program:claude` (a login program in the daemon's `PATH`), `extra:login` (Playwright importable), `browser:chromium` (`<home>/ms-playwright`), `store:<table>` (a credential table of the store with a row; `store:scope_key` – a credential or platform key; `store:unknown` – the store exists but could not be read, so the tables were not looked at; a plist that cannot be read counts as no settings and is checked by hand). Expected on the legacy path; after the strip it must read `clean` (§7) |
 | `hub` | signed device state verifies with the pinned hub key | `hub_unreachable`, `response_unsigned`, `key_revoked`, `platform_root_mismatch`; warn `not_enrolled` |
 | `clock` | skew to the hub < 5 s | `skew_seconds` – fix NTP |

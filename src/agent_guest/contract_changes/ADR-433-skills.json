@@ -1,0 +1,11 @@
+{
+  "summary": "harness.skills of POST /v1/sessions: the organization's skill set, installed read-only and rendered into the harness (ADR-433).",
+  "parts": [
+    "contracts/common.json#/$defs/session_failure_reason",
+    "contracts/guest/sessions-create.request.json",
+    "contracts/mcp/objects.json",
+    "contracts/skills/manifest.json#/$defs/skill",
+    "contracts/skills/manifest.json#/$defs/skill_file_path",
+    "contracts/skills/manifest.json#/$defs/skill_name"
+  ]
+}

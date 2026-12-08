@@ -6,81 +6,42 @@
 // security page; the settings are the account entry of the header on every width (ADR-765). An item's badge shows there
 // and as a dot on More. Shown only with an active org (signed in).
 import { useState } from 'react';
-import { createPortal } from 'react-dom';
 import { Link, NavLink, useLocation } from 'react-router-dom';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { type NavEntry, navEntries } from '../nav';
 import { useAppEnv } from '../shell/context';
-import { NavBadge, useMenuLinks } from '../shell/Nav';
-import { Sheet } from './Sheet';
+import { ShellIcon } from '../shell/icons';
+import MoreNav from '../shell/MoreNav';
+import { useMenuLinks } from '../shell/Nav';
 
 /** Items of the bar itself (the category "Tasks" is the bar's Tasks); the rest of the main navigation goes to "More". */
 export const BAR_IDS = ['home', 'orchestrator', 'work'];
 
 const ITEM =
-  'flex min-h-14 min-w-11 flex-col items-center justify-center px-1 text-xs text-gray-600 ' +
+  'flex min-h-14 min-w-11 flex-col items-center justify-center gap-0.5 px-1 text-center text-xs leading-tight text-gray-600 ' +
   'aria-[current=page]:font-semibold aria-[current=page]:text-blue-700';
-
-function More({ entries, org, onClose }: { entries: readonly NavEntry[]; org: string; onClose: () => void }) {
-  const { t } = useI18n();
-  const { pathname } = useLocation();
-  // an item of the main navigation is current on every page of it, a category on each of its pages (`MenuLink.current`,
-  // ADR-642 section 2), as in the desktop navigation
-  const links = [
-    ...useMenuLinks(entries, org)
-      .filter((link) => !BAR_IDS.includes(link.id))
-      .map(({ id, to, label, count, current }) => ({ id, to, label, count, current })),
-    { id: 'security', to: '/security', label: t('security.nav'), count: 0, current: pathname === '/security' },
-  ];
-  return (
-    <Sheet title={t('shell.more.title')} testId="shell.more" onClose={onClose}>
-      <ul className="flex flex-col">
-        {links.map((link) => (
-          <li key={link.id}>
-            <Link
-              className="flex min-h-11 items-center border-b border-gray-100 px-2 aria-[current=page]:font-semibold"
-              to={link.to}
-              aria-current={link.current ? 'page' : undefined}
-              onClick={onClose}
-              data-testid={`shell.more.${link.id}`}
-            >
-              {link.label}
-              <NavBadge count={link.count} testId={`shell.more.${link.id}.badge`} />
-            </Link>
-          </li>
-        ))}
-      </ul>
-      <button
-        type="button"
-        className="min-h-11 rounded border border-gray-300 px-4"
-        onClick={onClose}
-        data-testid="shell.more.close"
-      >
-        {t('shell.more.close')}
-      </button>
-    </Sheet>
-  );
-}
 
 export function BottomNav({ entries = navEntries() }: { readonly entries?: readonly NavEntry[] }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
+  const { pathname } = useLocation();
   const org = useStore((state) => state.session.activeOrg, app.store);
   const [more, setMore] = useState(false);
   const links = useMenuLinks(entries, org);
   if (org === null) return null;
   const dot = links.some((link) => !BAR_IDS.includes(link.id) && link.count > 0);
+  const moreCurrent = links.some((link) => !BAR_IDS.includes(link.id) && link.current) || pathname === '/security';
   const base = `/o/${encodeURIComponent(org)}`;
   // the badge of a bar entry comes from its discovered entry (Home's count of decisions, KOR-39)
   const badge = (id: string) => entries.find((entry) => entry.id === id)?.Badge;
   // the bar's Tasks is the category "Tasks": current on each of its pages, as the category in the desktop navigation
   const work = links.some((link) => link.id === 'work' && link.current);
   const items = [
-    { id: 'home', to: base, label: t('home.nav'), Badge: badge('home') },
-    { id: 'orchestrator', to: '/orchestrator', label: t('orchestratornav.nav') },
-    { id: 'tasks', to: `${base}/tasks`, label: t('shell.tasks'), current: work },
-    { id: 'notifications', to: '/notifications', label: t('shell.notifications') },
+    { id: 'home', icon: 'home', to: base, label: t('home.nav'), Badge: badge('home') },
+    { id: 'orchestrator', icon: 'orchestrator', to: '/orchestrator', label: t('orchestratornav.nav') },
+    { id: 'tasks', icon: 'tasks', to: `${base}/tasks`, label: t('shell.tasks'), current: work },
+    { id: 'notifications', icon: 'notifications', to: '/notifications', label: t('shell.notifications') },
   ];
   return (
     <nav
@@ -90,17 +51,24 @@ export function BottomNav({ entries = navEntries() }: { readonly entries?: reado
     >
       <ul className="flex justify-around">
         {items.map((item) => {
-          const label = (
-            <span className="flex items-center">
-              {item.label}
-              {item.Badge !== undefined && <item.Badge org={org} />}
-            </span>
+          const content = (
+            <>
+              <span className="relative">
+                <ShellIcon id={item.icon} className="h-6 w-6" />
+                {item.Badge !== undefined && (
+                  <span className="absolute -right-3 -top-2 [&>span]:ml-0">
+                    <item.Badge org={org} />
+                  </span>
+                )}
+              </span>
+              <span>{item.label}</span>
+            </>
           );
           return (
             <li key={item.id} className="flex-1">
               {item.current === undefined ? (
                 <NavLink className={ITEM} to={item.to} end data-testid={`shell.bottom.${item.id}`}>
-                  {label}
+                  {content}
                 </NavLink>
               ) : (
                 <Link
@@ -109,7 +77,7 @@ export function BottomNav({ entries = navEntries() }: { readonly entries?: reado
                   aria-current={item.current ? 'page' : undefined}
                   data-testid={`shell.bottom.${item.id}`}
                 >
-                  {label}
+                  {content}
                 </Link>
               )}
             </li>
@@ -121,25 +89,27 @@ export function BottomNav({ entries = navEntries() }: { readonly entries?: reado
             className={`${ITEM} relative w-full`}
             aria-haspopup="dialog"
             aria-expanded={more}
+            aria-current={moreCurrent ? 'page' : undefined}
             onClick={() => setMore(true)}
             data-testid="shell.bottom.more"
           >
-            {t('shell.more')}
-            {dot && (
-              <>
+            <span className="relative">
+              <ShellIcon id="more" className="h-6 w-6" />
+              {dot && (
                 <span
                   aria-hidden="true"
-                  className="absolute right-1/4 top-2 h-2 w-2 rounded-full bg-red-700"
+                  className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-red-700"
                   data-testid="shell.bottom.more.dot"
                 />
-                <span className="sr-only">{t('shell.more.unread')}</span>
-              </>
-            )}
+              )}
+            </span>
+            <span>{t('shell.more')}</span>
+            {dot && <span className="sr-only">{t('shell.more.unread')}</span>}
           </button>
         </li>
       </ul>
       {/* outside the bar's stacking context, so the modal sheet covers toasts too */}
-      {more && createPortal(<More entries={entries} org={org} onClose={() => setMore(false)} />, document.body)}
+      {more && <MoreNav entries={entries} org={org} onClose={() => setMore(false)} />}
     </nav>
   );
 }

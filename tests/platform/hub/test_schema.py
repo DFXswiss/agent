@@ -311,7 +311,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("request_operation_id", U),  # ADR-351, migration 0054
         ("completed_by", T),  # HOT-53, migration 0058: who booked a closed task as completed
         ("model_id", T),  # ADR-641, migration 0094_task_model: the model chosen for the task
-        ("moved_at", TS),  # ADR-631, migration 0097_task_move_marks: the cooldown of capacity.rebalance
+        ("moved_at", TS),  # ADR-631, migration 0099_task_move_marks: the cooldown of capacity.rebalance
         ("move_after_turn", TS),
     ],
     # 2.4.4 the numbering of an org's tasks (KOR-52, migration 0037)
@@ -402,7 +402,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("draft_missing_since", TS),  # DRAFT-PR, migration 0066_pr_missing: the "no PR" mark of the session's task
         ("github_wait_until", TS),  # HOT-52, migration 0074 (ADR-370)
         ("github_wait_at", TS),
-        ("release_requested_at", TS),  # ADR-631, migration 0097_task_move_marks: the mark release_requested
+        ("release_requested_at", TS),  # ADR-631, migration 0099_task_move_marks: the mark release_requested
         ("release_closed_at", TS),
         ("release_target", U),
         ("release_cut", BOOL),
@@ -508,7 +508,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("received_at", TS),
         ("reported_by", U),
     ],
-    # ADR-631, migration 0097_task_move_marks: every release request and its answer, kept for good (E-66)
+    # ADR-631, migration 0099_task_move_marks: every release request and its answer, kept for good (E-66)
     "session_release": [
         ("session_id", U),
         ("seq", INT),
@@ -1108,7 +1108,7 @@ APPEND_ONLY = (
     "event",
     "task_transition",
     "session_transition",
-    "session_release",  # ADR-631, migration 0097_task_move_marks (E-66)
+    "session_release",  # ADR-631, migration 0099_task_move_marks (E-66)
     "operation_transition",
     "audit",
     "audit_checkpoint",
@@ -1304,7 +1304,8 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         ("agent", "user_id, gen) WHERE (gen IS NOT NULL"),  # ADR-432, migration 0087_agents_alongside
         ("personal_rules_use", "owner_id, wg_id"),  # migration 0075_personal_rules_per_workgroup (ADR-478)
         ("task_pin", "user_id, task_id) WHERE (unpinned_at IS NULL"),  # one open pin, ADR-715, 0096_task_pins
-        ("session", "moved_from) WHERE (moved_from IS NOT NULL"),  # 0097_task_move_marks: one next session (ADR-631)
+        ("session", "moved_from) WHERE (moved_from IS NOT NULL"),  # 0099_task_move_marks: one next session (ADR-631)
+        ("hosted_orchestrator_task", "user_id"),  # ADR-763, migration 0097_hosted_orchestrator_one_per_user
     ],
 )
 def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns: str) -> None:
@@ -1371,7 +1372,7 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("audit", "(org_id, at) WHERE (org_id IS NOT NULL)"),
         ("audit", "(actor_id, at) WHERE ((actor_id IS NOT NULL) AND (org_id IS NULL))"),
         ("audit", "(agent_id, at) WHERE (agent_id IS NOT NULL)"),
-        # 0097_task_move_marks (ADR-631): the open release marks per target, read for the bookings
+        # 0099_task_move_marks (ADR-631): the open release marks per target, read for the bookings
         ("session", "(release_target) WHERE ((release_requested_at IS NOT NULL) AND (release_closed_at IS NULL))"),
     ],
 )
@@ -1410,8 +1411,8 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
         ("task", "status", ["todo", "inProgress", "completed"]),  # KOR-77, migration 0044 (ADR-107)
         ("task", "urgency", ["low", "normal", "high", "urgent"]),
         ("session", "model_access", ["subscription", "api_key", "platform"]),
-        ("session", "release_outcome", ["releasing", "cutting", "busy"]),  # ADR-631, migration 0097_task_move_marks
-        ("session_release", "kind", ["requested", "answered", "cut", "closed"]),  # ADR-631, 0097_task_move_marks
+        ("session", "release_outcome", ["releasing", "cutting", "busy"]),  # ADR-631, migration 0099_task_move_marks
+        ("session_release", "kind", ["requested", "answered", "cut", "closed"]),  # ADR-631, 0099_task_move_marks
         ("session_release", "outcome", ["releasing", "cutting", "busy"]),
         # the rule that ties the two columns names the reasons as well (test_context_reasons_equal_the_contract)
         (
@@ -1469,6 +1470,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "support.people",
                 "subscription.attention",
                 "task.reply",  # ADR-351
+                "skills.failed",  # ADR-433, migration 0098_skill_sets
             ],
         ),
         (
