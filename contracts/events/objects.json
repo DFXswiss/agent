@@ -1082,7 +1082,8 @@
           "type": "string",
           "enum": [
             "list",
-            "table"
+            "table",
+            "board"
           ]
         },
         "filters": {

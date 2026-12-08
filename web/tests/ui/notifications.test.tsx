@@ -231,6 +231,7 @@ describe('bell', () => {
     const { router } = mount(w, [{ path: '/', element: <Bell /> }], '/');
     vi.useFakeTimers();
     act(() => receive(w.store, frame(w.org, 'n1', 1)));
+    expect(screen.getByTestId('bell.toasts')).toHaveClass('w-full', 'empty:hidden', 'flex-col', 'gap-2');
     expect(screen.getByTestId('bell.toast.open')).toHaveTextContent('New whiteboard entry in organization “…”');
     // hovering or focusing pauses the timer
     fireEvent.mouseEnter(screen.getByTestId('bell.toast'));

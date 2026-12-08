@@ -660,15 +660,18 @@ list and no way to create a second one. The page shows the orchestrator's state 
    `closed|ended|stopping|waiting|starting|paused|connecting|running`, the `step` of a start, `since`, `reason`,
    `until` of a quota pause, `resumable`, `prompt_waiting`; `agent_hub.agents.hosted.status`). `orchestrators` holds the
    same entry while its task is not closed, else nothing (the web client of ADR-432 §7 during a rollout); `number` is
-   1 for one created since ADR-763 (an older one keeps its number). A user who got several before ADR-763 keeps them; the hub names the newest whose task is not closed, else the
-   newest (ADR-763 §4).
+   1 for one created since ADR-763 (an older one keeps its number). `hub.hosted_orchestrator_task` holds at most one
+   per user (unique index, migration `0097_hosted_orchestrator_one_per_user`); a user with a second one that only
+   `hub.hosted_orchestrator` names (a row of a rollout) keeps both, and the hub names the newest whose task is not
+   closed, else the newest (ADR-763 §4).
 2. **Creation** (only without one): `POST /v1/tasks` in the default workgroup of the user's private organization (the
    verified log, `privateOf`) with a fixed first prompt, the sealed title "Orchestrator" and `orchestrator: true`. The
    hub stores the row of `hub.hosted_orchestrator_task` (and names it in `hub.hosted_orchestrator` for the previous hub
    code) and the task's snapshot of the built-in profile `orchestrator` in the creating transaction, audit
    `task.create` with `orchestrator: true`. Under the user's lock it refuses a second one: `409
    orchestrator_unavailable` (`exists`) while the user has a hosted orchestrator, whatever the state of its task, also
-   for concurrent requests; the page then reads the one again and goes on with it. `409 orchestrator_unavailable`
+   for concurrent requests; the unique index on `user_id` refuses a second row in the database as well, with the same
+   answer; the page then reads the one again and goes on with it. `409 orchestrator_unavailable`
    (`not_private`) outside the user's private organization, `400 request_invalid` (`/orchestrator`) for a captured task
    or an analysis.
 3. The page follows the orchestrator's status until it is `running` or `connecting`: a `resumable` one gets one prompt

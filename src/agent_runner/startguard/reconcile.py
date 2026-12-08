@@ -38,7 +38,7 @@ import asyncio
 from dataclasses import dataclass
 from typing import Any
 
-from agent_runner.prompts.resume import desired_of
+from agent_runner.prompts.resume import child_model, desired_of
 from agent_runner.reconcile.engine import Run
 from agent_runner.registry import ReconcileStep
 from agent_runner.sessions import records
@@ -156,7 +156,8 @@ async def _start_again(context: Any, service: SessionService, session: LocalSess
         await _end(context, env, session.id, REASON, None)
         return
     try:
-        restarted = await service.starter.restart(current, desired_of(env, current))
+        # a child that asked for a model of its own keeps it as at its start (ADR-641 section 2)
+        restarted = await service.starter.restart(current, await child_model(env, desired_of(env, current)))
     except StartFailed as final:  # a reason a new attempt cannot help (`FINAL_REASONS`)
         await _end(context, env, session.id, final.reason, None)
         return

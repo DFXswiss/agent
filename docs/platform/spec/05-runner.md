@@ -389,7 +389,10 @@ Triggers: every WebSocket hint, every 30 s, after reconnect. Steps (each idempot
   a new session on a device that is still catching up on the workgroup only when no other device with room has work
   starts that do not wait (03-api.md §4.6.2).
 - WebSocket: signed upgrade; heartbeat every 15 s with capacity, sessions, VMs; reconnect backoff 1 s doubling to
-  30 s, ±20 % jitter, reset after 30 s stable. Order on reconnect: reconcile → push outbox → pull.
+  30 s, ±20 % jitter, reset after 30 s stable. Order on reconnect: reconcile → push outbox → pull. The features of
+  the upgrade (`Agent-Features`) are computed again after every heartbeat, off the event loop; when they differ from
+  what the connection announced (the login program was installed or removed, `login.cli_missing`, §11.2) the runner
+  ends the connection (`runner.sync features_changed`) and the next one announces the new set.
 - Hardware name (`agent_runner.hardware`, determined once per daemon on the first connect): on macOS the runner runs
   `/usr/sbin/system_profiler SPHardwareDataType` (20 s at most) and takes `Model Name` and `Chip` without the maker's
   word "Apple" ("Mac Studio M5 Ultra"; an Intel Mac by its model alone); on Linux it reads the firmware tables
@@ -2554,7 +2557,13 @@ mailbox's). With `subscription_id` step 5 reads the current record (`GET /v1/dev
 `name`, `note` and `use` unless the request names them, and stores `{token, email, kind:"setup_token", …}` with `PUT
 /v1/device/subscriptions/{id}` (`credentials/subscriptions.py`); the primary record is never written this way
 (`upstream_error`). A malformed field ends `upstream_error` before the program starts. The runner announces the
-feature `subscriptions`, so clients send these fields only to such a device.
+feature `subscriptions`, so clients send these fields only to such a device - but only while its login program
+(`LOGIN_ARGV`, by default the same `claude` as `SUBSCRIPTION_LOGIN_ARGV`) resolves in its `PATH` as the login resolves
+it (`sync.ws.login_ready`, the program and lookup of the doctor check `login_cli`): while it is missing it announces `login.cli_missing` instead of
+`subscriptions` and `subscriptions.parallel`, the hub serves no subscription purpose from it (03-api.md §4.1; so it
+also takes no `mailbox.check {subscription_id}`, which clients send by `subscription_parallel`), and the
+agent tool answers `no_device` with `login_cli_missing` when no other device can take the login (2026-12-07: a device
+without Claude Code took every login and failed each with `login_cli_failed`).
 
 **Screen, not raw text (ADR-051, KOR-21).** `claude setup-token` draws a terminal UI: it places words with cursor
 positioning instead of spaces, erases lines and overwrites single cells. The runner therefore replays the PTY output
