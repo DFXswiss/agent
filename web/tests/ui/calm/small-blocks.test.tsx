@@ -286,6 +286,33 @@ describe('Disclosure', () => {
     expect(screen.getByTestId('subs.history.panel')).not.toBeVisible();
   });
 
+  it('lays out nothing itself when inline: the button is an item of the row, the detail a line below it', () => {
+    mount(
+      <div className="flex flex-wrap">
+        <span>Name</span>
+        <Disclosure summary="Details" inline>
+          <p>Detail text</p>
+        </Disclosure>
+        <button type="button">Action</button>
+      </div>,
+    );
+    const block = screen.getByTestId('calm.disclosure');
+    const toggle = screen.getByTestId('calm.disclosure.toggle');
+    const panel = screen.getByTestId('calm.disclosure.panel');
+    expect(block.className).toBe('contents');
+    // a button of the row with a full touch target, not a line of its own
+    expect(toggle.className).toContain('inline-flex min-h-11 min-w-11');
+    expect(toggle.className).not.toContain('w-full');
+    expect(toggle).toHaveAttribute('aria-controls', panel.id);
+    expect(panel.className).toContain('order-last');
+    expect(panel.className).toContain('basis-full');
+    expect(panel).not.toBeVisible();
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(panel).toBeVisible();
+    expect(panel).toHaveTextContent('Detail text');
+  });
+
   it('keeps its open state in the address and leaves the other keys and the fragment alone', () => {
     mount(
       <Disclosure summary="History" urlKey="history">

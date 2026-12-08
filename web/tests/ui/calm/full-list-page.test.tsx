@@ -77,6 +77,17 @@ describe('FullListPage', () => {
     // neither a search nor filters nor an order were asked for
     expect(screen.queryByTestId('calm.filter')).toBeNull();
     expect(screen.queryByTestId('calm.list.sort')).toBeNull();
+    // nor an introduction
+    expect(screen.queryByTestId('calm.list.intro')).toBeNull();
+  });
+
+  it('shows the introduction of the caller between the heading and the filters', () => {
+    mount(page({ text, intro: <p data-testid="page.intro">The running week.</p> }));
+    const intro = screen.getByTestId('calm.list.intro');
+    expect(intro).toContainElement(screen.getByTestId('page.intro'));
+    const main = screen.getByRole('main');
+    const order = [...main.children].map((node) => (node as HTMLElement).dataset.testid ?? node.tagName);
+    expect(order.slice(0, 3)).toEqual(['HEADER', 'calm.list.intro', 'calm.filter']);
   });
 
   it('searches through the fragment of the address and says when nothing matches', () => {
@@ -110,6 +121,24 @@ describe('FullListPage', () => {
     expect(address()).toBe('/all#q=ignored');
     view.update(page({ text, searchLabel: 'Search subscriptions' }));
     expect(screen.getByRole('searchbox', { name: 'Search subscriptions' })).toBeInTheDocument();
+  });
+
+  it('shows the state of the caller instead of a count and a list while the items are not read', () => {
+    const waiting = <p data-testid="page.loading">Loading…</p>;
+    const view = mount(page({ items: [], text, sorts: SORTS, ready: false, empty: waiting, intro: <p>Week</p> }));
+    expect(screen.getAllByTestId('page.loading')).toHaveLength(1);
+    expect(screen.queryByTestId('calm.list.count')).toBeNull();
+    expect(screen.queryByTestId('calm.list.sort')).toBeNull();
+    expect(screen.queryByTestId('calm.list.rows')).toBeNull();
+    // the heading, the introduction and the search stay, so nothing a person uses moves when the items arrive
+    expect(screen.getByTestId('calm.list.title')).toBeInTheDocument();
+    expect(screen.getByTestId('calm.list.intro')).toBeInTheDocument();
+    const search = screen.getByRole('searchbox');
+    view.update(page({ text, sorts: SORTS, ready: true, intro: <p>Week</p> }));
+    expect(screen.getByRole('searchbox')).toBe(search);
+    expect(screen.queryByTestId('page.loading')).toBeNull();
+    expect(screen.getByTestId('calm.list.count')).toHaveTextContent(/^3 entries$/);
+    expect(names()).toEqual(['Atelier Bern', 'Büro Zürich', 'Zentrale']);
   });
 
   it('orders by the choice in the address; the first order is the default', () => {
@@ -186,6 +215,8 @@ describe('FullListPage', () => {
     expect(rows).toHaveAttribute('data-shown', '4');
     expect(rows.firstElementChild).toHaveAttribute('data-sub', 'm0');
     expect(rows.firstElementChild!.className).toContain('row-extra');
+    // an opened action menu of a row is not cut at the row's edge
+    expect(rows.firstElementChild!.className).toContain('[&:has([role=menu])]:[content-visibility:visible]');
     fireEvent.click(screen.getByTestId('calm.list.rows.older'));
     expect(rows).toHaveAttribute('data-shown', '6');
     view.update(page({ ...props, items: many.map((item) => ({ ...item })) }));

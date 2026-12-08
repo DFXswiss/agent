@@ -1,5 +1,6 @@
 // The shell of a calm sub-page (ADR-796): the whole list a landing page shows only the first rows of. The link back
-// to the landing page, the heading, the filter bar (search and filters), the number of results, the order and the rows
+// to the landing page, the heading, an optional introduction of the caller (the scope of the list, the facts of the
+// thing it belongs to), the filter bar (search and filters), the number of results, the order and the rows
 // in the shared windowed list (a window, "Load more" only on request), or the empty state. Search, order and filters
 // live in the address (`?sort=`, a key per filter, the search text in the fragment `#q=`, which a browser never sends:
 // D-796-4), so a link leads to the same view. The shell searches, filters
@@ -46,6 +47,13 @@ export interface FullListPageProps<T> {
   readonly matches?: (item: T, values: Readonly<Record<string, string>>) => boolean;
   /** Shown instead of the list when there is no item at all. */
   readonly empty: ReactNode;
+  /** What the sub-page says about its list as a whole, between the heading and the filters: the scope the list is
+   *  read for (a period switch), the facts of the thing whose items it lists. Never a second list. */
+  readonly intro?: ReactNode;
+  /** False while the items are not read yet (default true): the page then shows `empty` – the caller's loading or
+   *  failure state – in place of the number of results, the order and the list, so it never says "0 entries" of a
+   *  list it does not know. Heading, introduction and filters stay. */
+  readonly ready?: boolean;
   /** Rows added by a move of the window (default 25) and the most rows rendered (default 200). */
   readonly page?: number;
   readonly maxRows?: number;
@@ -53,7 +61,7 @@ export interface FullListPageProps<T> {
   readonly hasMore?: boolean;
   readonly loading?: boolean;
   readonly onLoadMore?: () => void;
-  /** Prefix of the test ids: `<testId>.back`, `.title`, `.count`, `.sort`, `.rows`, `.none`. */
+  /** Prefix of the test ids: `<testId>.back`, `.title`, `.intro`, `.count`, `.sort`, `.rows`, `.none`. */
   readonly testId?: string;
 }
 
@@ -62,14 +70,13 @@ const NO_FILTERS: readonly FilterDef[] = [];
 export function FullListPage<T>(props: FullListPageProps<T>) {
   const { title, back, items, text, sorts, filters = NO_FILTERS, matches, testId = 'calm.list' } = props;
   const { t, locale } = useI18n();
-  const sortId = useId();
   const searched = text !== undefined;
   const keys = useMemo(
     () => [...(searched ? [SEARCH_KEY] : []), ...filters.map((filter) => filter.key)],
     [searched, filters],
   );
   const { values, active, set, reset } = useUrlFilters(keys);
-  const [sortValue, setSort] = useQueryParam(SORT_KEY);
+  const [sortValue] = useQueryParam(SORT_KEY);
   const sort = sorts?.find((found) => found.id === sortValue) ?? sorts?.[0];
   const query = text === undefined ? '' : values[SEARCH_KEY]!;
   const shown = useMemo(() => {
@@ -80,7 +87,6 @@ export function FullListPage<T>(props: FullListPageProps<T>) {
     );
     return sort === undefined ? found : [...found].sort(sort.compare);
   }, [items, text, query, locale, matches, values, sort]);
-  const count = (value: number) => formatNumber(value, locale);
   return (
     // the marker tells the calm-page guard that this is a full-list sub-page, which may be long (`e2e/volume/calm.ts`)
     <main
@@ -101,6 +107,11 @@ export function FullListPage<T>(props: FullListPageProps<T>) {
           {title}
         </h1>
       </header>
+      {props.intro !== undefined && (
+        <div className="flex min-w-0 flex-col gap-3" data-testid={`${testId}.intro`}>
+          {props.intro}
+        </div>
+      )}
       {(text !== undefined || filters.length > 0) && (
         <FilterBar
           {...(text !== undefined && { search: { label: props.searchLabel ?? t('calm.list.search') } })}
@@ -110,9 +121,24 @@ export function FullListPage<T>(props: FullListPageProps<T>) {
           onReset={reset}
         />
       )}
+      {props.ready === false ? props.empty : <Listed {...props} shown={shown} filtered={active.length > 0} />}
+    </main>
+  );
+}
+
+/** The number of results, the order and the rows of a page whose items are read. */
+function Listed<T>(props: FullListPageProps<T> & { readonly shown: readonly T[]; readonly filtered: boolean }) {
+  const { items, sorts, shown, testId = 'calm.list' } = props;
+  const { t, locale } = useI18n();
+  const sortId = useId();
+  const [sortValue, setSort] = useQueryParam(SORT_KEY);
+  const sort = sorts?.find((found) => found.id === sortValue) ?? sorts?.[0];
+  const count = (value: number) => formatNumber(value, locale);
+  return (
+    <>
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1">
         <p className="text-sm text-gray-600" role="status" data-testid={`${testId}.count`} data-count={shown.length}>
-          {active.length > 0
+          {props.filtered
             ? t('calm.list.count.filtered', { shown: count(shown.length), total: count(items.length) })
             : items.length === 1
               ? t('calm.list.count.one')
@@ -149,7 +175,9 @@ export function FullListPage<T>(props: FullListPageProps<T>) {
         maxRows={props.maxRows ?? 200}
         testId={`${testId}.rows`}
         className="flex flex-col divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white"
-        rowClassName="min-w-0 px-3 py-2"
+        // a row whose action menu is open (`ActionGroup`) must paint beyond its own box: the list's rows skip layout
+        // and paint off screen (`content-visibility: auto`), which would cut the menu at the row's edge
+        rowClassName="min-w-0 px-3 py-2 [&:has([role=menu])]:[content-visibility:visible]"
         {...(props.hasMore !== undefined && { hasMore: props.hasMore })}
         {...(props.loading !== undefined && { loading: props.loading })}
         {...(props.onLoadMore !== undefined && { onLoadMore: props.onLoadMore })}
@@ -163,6 +191,6 @@ export function FullListPage<T>(props: FullListPageProps<T>) {
           )
         }
       />
-    </main>
+    </>
   );
 }

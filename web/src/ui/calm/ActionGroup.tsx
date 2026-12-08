@@ -14,6 +14,9 @@ export interface Action {
   readonly label: string;
   readonly onSelect: () => void;
   readonly disabled?: boolean;
+  /** The test id of the action's button (default `<testId>.primary` or `<testId>.item`): a page that moved its
+   *  buttons into the group keeps the hooks they had. */
+  readonly testId?: string;
 }
 
 export interface ActionGroupProps {
@@ -81,7 +84,7 @@ export function ActionGroup(props: ActionGroupProps) {
         close();
         action.onSelect();
       }}
-      data-testid={`${testId}.item`}
+      data-testid={action.testId ?? `${testId}.item`}
       data-action={action.id}
       data-destructive={String(danger)}
     >
@@ -108,7 +111,7 @@ export function ActionGroup(props: ActionGroupProps) {
             setOpen(false);
             primary.onSelect();
           }}
-          data-testid={`${testId}.primary`}
+          data-testid={primary.testId ?? `${testId}.primary`}
           data-action={primary.id}
         >
           {primary.label}

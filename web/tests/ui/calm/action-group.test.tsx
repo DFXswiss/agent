@@ -34,6 +34,27 @@ describe('ActionGroup', () => {
     expect(screen.getByTestId('calm.actions.primary')).toBeDisabled();
   });
 
+  it('gives an action the test id its page names, the default one otherwise', () => {
+    const { calls, action } = actions();
+    mount(
+      <ActionGroup
+        primary={{ ...action('login', 'Log in'), testId: 'card.login' }}
+        more={[{ ...action('rename', 'Rename'), testId: 'card.rename' }, action('share', 'Share')]}
+        destructive={[{ ...action('remove', 'Remove'), testId: 'card.remove' }]}
+      />,
+    );
+    expect(screen.getByTestId('card.login')).toHaveAttribute('data-action', 'login');
+    expect(screen.queryByTestId('calm.actions.primary')).toBeNull();
+    fireEvent.click(screen.getByTestId('calm.actions.more'));
+    expect(screen.getByTestId('card.rename')).toHaveAttribute('data-destructive', 'false');
+    expect(screen.getByTestId('card.remove')).toHaveAttribute('data-destructive', 'true');
+    expect(screen.getAllByTestId('calm.actions.item').map((item) => item.getAttribute('data-action'))).toEqual([
+      'share',
+    ]);
+    fireEvent.click(screen.getByTestId('card.remove'));
+    expect(calls).toEqual(['remove']);
+  });
+
   it('keeps destructive actions out of the row: in the menu, as its last group, in red', async () => {
     const user = userEvent.setup();
     const { calls, action } = actions();
