@@ -5,7 +5,7 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
 
 - [KONZEPT](../KONZEPT.md): [Idee 39](../KONZEPT.md#k-idee-39), [Idee 40](../KONZEPT.md#k-idee-40), [Idee 43](../KONZEPT.md#k-idee-43), [Idee 44](../KONZEPT.md#k-idee-44), [§16](../KONZEPT.md#k-16)
 - Deviates from DESIGN.md: no
-- Summary: The original session continues: encrypted context checkpoints of transcript and workspace at the hub (zero-knowledge, chunked, quotas), restore with `claude --resume` of the same conversation on any VM or device (on another device only for a final checkpoint within the limit: a final checkpoint above `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB by default since the ADR-111 addendum of 2026-12-08, stays on the old device; the session then continues from the newest checkpoint the hub holds, an earlier one, so the work after it is lost, or, without one, by the reported emergency path), the fresh session only as a reported emergency path, PR → task as an opaque tag
+- Summary: The original session continues: encrypted context checkpoints of transcript and workspace at the hub (zero-knowledge, chunked, quotas), restore with `claude --resume` of the same conversation on any VM or device (on another device from the final checkpoint only when it is within the limit: a final checkpoint above `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB by default since the ADR-111 addendum of 2026-12-08, stays on the old device; the session then continues from the newest checkpoint the hub holds, an earlier one, so the work after it is lost, or, without one, by the reported emergency path), the fresh session only as a reported emergency path, PR → task as an opaque tag
 
 ## Context
 - [Idea 40](../KONZEPT.md#k-idee-40): on a later change request the platform finds the earlier task/session and restores
@@ -269,7 +269,7 @@ compacted transcripts resume across VMs. Damaged lines are never reported. Detai
 
 ## Consequences
 - Idea 40/43.4/39/§16 hold after stop, failure, VM deletion, more than seven days and on another VM or device (on
-  another device only for a final checkpoint within the limit: a final checkpoint above
+  another device from the final checkpoint only when it is within the limit: a final checkpoint above
   `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB by default since the ADR-111 addendum of 2026-12-08, stays on the old
   device; the session then continues from the newest checkpoint the hub holds, an earlier one, so the work after it is
   lost, or, without one, by the reported emergency path), and after close within `AGENT_HUB_CONTEXT_CLOSED_DAYS`

@@ -178,8 +178,8 @@ For every task whose newest main session is live on a failed device (interrupted
 - **Interruption time** (measured value: from the device's last heartbeat to the successor's first `working`) =
   online window (30 s) + expiry (≤ 5 s) + deadline (300 s) + sweep (≤ 15 s) + start and restore on the new device.
 - Work since the last checkpoint (at most 10 min of a working session while its checkpoints are within
-  `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`; more on another device after a larger one, previous point) is lost; the
-  interrupted instruction is repeated; the session is told.
+  `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`; more on another device after a larger one, see "With a second device" above) is
+  lost; the interrupted instruction is repeated; the session is told.
 - **Known limits:** liveness is the device WebSocket (03-api.md §6.2) - a device whose socket stays broken for the
   deadline while its HTTPS works is moved (its runner then stops the session). VMs of a failed device still count in
   `AGENT_HUB_VMS_PER_WG` until it is back. Runtime and tokens a cut-off device consumed are billed (they were used).
