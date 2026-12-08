@@ -297,11 +297,14 @@ def assignee_id(account: Account, org: str, value: str | None) -> str | None:
     return user
 
 
-def _topic_choice(account: Account, org: str, topic: str | None, new_topic: str | None) -> str | None:
+def _topic_choice(
+    account: Account, org: str, topic: str | None, new_topic: str | None, ref: str | None = None
+) -> str | None:
+    """The topic of `--topic`, or the one `--new-topic` creates (under `ref` when the caller drew its ID)."""
     if topic is not None and new_topic is not None:
         raise _invalid("topic_twice")
     if new_topic is not None:
-        return str(topic_create(account, org, new_topic)["topic_id"])
+        return str(topic_create(account, org, new_topic, ref)["topic_id"])
     return None if topic is None else uuid_argument(topic)
 
 
@@ -551,8 +554,9 @@ def capture_request(
 def task_capture(account: Account, wg: str, ticket: Ticket, task_id: str | None = None) -> dict[str, Any]:
     """`task capture`: a task without an agent (module docstring), with its custom field values and labels; `task_id`
     the ID to use (`--id`, checked before anything is written), else a new one. A failure after which the task may
-    exist all the same (`hub.may_have_taken_effect`) names its `task_id`, so the command is repeated with `--id`; a
-    failure after `--new-topic` wrote its topic names it (`topic_id`), so the repetition takes `--topic` instead."""
+    exist all the same (`hub.may_have_taken_effect`) names its `task_id`, so the command is repeated with `--id`, and
+    so does every failure after the task was captured (it exists); a failure after `--new-topic` wrote its topic, or may
+    have, names it (`topic_id`), so the repetition takes `--topic` instead."""
     task = uuid7() if task_id is None else uuid_argument(task_id)
     meta = captured_meta(ticket)
     plain: dict[str, Any] = {}
@@ -562,9 +566,16 @@ def task_capture(account: Account, wg: str, ticket: Ticket, task_id: str | None 
     person = assignee_id(account, org, ticket.assignee)
     if person is not None:
         plain["assignee_id"] = person
-    topic = _topic_choice(account, org, ticket.topic, ticket.new_topic)
+    new_topic = None if ticket.new_topic is None else uuid7()  # drawn here, so a lost write of it can be named
+    try:
+        topic = _topic_choice(account, org, ticket.topic, ticket.new_topic, new_topic)
+    except PlatformError as error:
+        if new_topic is not None and may_have_taken_effect(error):
+            error.fields.setdefault("topic_id", new_topic)
+        raise
     if topic is not None:
         plain["topic_id"] = topic
+    captured = False
     try:
         custom = custom_changes(account, org, topic, customfields.EMPTY, ticket)
         _check_unique(account, org, topic, task, custom)
@@ -574,27 +585,27 @@ def task_capture(account: Account, wg: str, ticket: Ticket, task_id: str | None 
             if may_have_taken_effect(error):
                 error.fields.setdefault("task_id", task)  # its answer may be lost: `--id` with it creates no second
             raise
+        captured = True
         if custom is not None:
-            try:
-                customfields.write(account, (org, wg, task), custom.values, custom.labels)
-            except PlatformError as error:
-                # the task exists without its values: the refusal names it, so they can be set with `task edit`
-                error.fields["task_id"] = task
-                raise
+            customfields.write(account, (org, wg, task), custom.values, custom.labels)
+        return {
+            "org_id": org,
+            "wg_id": wg,
+            "task_id": task,
+            "number": row.get("number"),
+            **{name: meta.get(name) for name in META_FIELDS},
+            **row_fields(row, topics(account, org) if topic is not None else {}),
+            **(custom_view(account, org, wg, task, topic) if custom is not None else {}),
+        }
     except PlatformError as error:
-        if ticket.new_topic is not None:
+        if captured:
+            # the task exists (maybe without its values, which `task edit` sets): the refusal names it, and a
+            # repetition with `--id` answers it instead of capturing a second one
+            error.fields["task_id"] = task
+        if new_topic is not None:
             # the topic of `--new-topic` is written: the failure names it, and a repetition takes `--topic` with it
-            error.fields.setdefault("topic_id", topic)
+            error.fields.setdefault("topic_id", new_topic)
         raise
-    return {
-        "org_id": org,
-        "wg_id": wg,
-        "task_id": task,
-        "number": row.get("number"),
-        **{name: meta.get(name) for name in META_FIELDS},
-        **row_fields(row, topics(account, org) if topic is not None else {}),
-        **(custom_view(account, org, wg, task, topic) if custom is not None else {}),
-    }
 
 
 def _task_row(account: Account, task: str) -> dict[str, Any]:

@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from agent_platform import devicereq
+from agent_platform import devicereq, tickets
 from agent_platform import hub as hub_client
 from agent_platform.errors import PlatformError
 from agent_runner.crypto.ids import uuid7
@@ -351,6 +351,50 @@ def test_a_capture_whose_send_may_have_taken_effect_names_its_task_and_capture_w
     malformed = tool.run("task", "capture", "--wg", wg, "--title", "Other", "--id", "x")[1]
     assert malformed["error"] == "invalid_argument"
     assert sorted(hub.tasks) == sorted([task, other_task])
+
+
+def test_a_capture_names_a_new_topic_whose_write_may_have_taken_effect_and_a_task_it_captured_before_a_failure(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The topic of `--new-topic`: its write takes effect, its answer is lost and every send again is refused for the
+    rate. The failure names the topic; `topic create --topic` with it and the repetition with `--topic` leave one topic.
+    A failure after the task was captured (here the read of its answer) names the task and the topic."""
+    wg = default_wg(hub, account)
+    handle = hub.handle
+    sends: list[str] = []
+
+    def lost(method: str, target: str, headers: dict[str, str], raw: bytes) -> tuple[Any, ...]:
+        if (method, target) != ("POST", "/v1/events"):
+            return handle(method, target, headers, raw)
+        if not sends:
+            handle(method, target, headers, raw)  # only the first send is processed, its answer is lost
+        sends.append(target)
+        signed = (headers["Agent-Key"], headers["Agent-Nonce"], headers["Agent-Time"])  # the hub signs its refusal
+        return (*LIMITED[:2], signed, LIMITED[2])
+
+    with monkeypatch.context() as patched:
+        patched.setattr(hub, "handle", lost)
+        failed = tool.run("task", "capture", "--wg", wg, "--title", "Pay", "--new-topic", "Payments")[1]
+    assert (failed["hub_error"], "task_id" in failed, hub.tasks) == ("rate_limited", False, {}), failed
+    topic = failed["topic_id"]
+    org = next(ref for ref, found in hub.orgs.items() if found.log.state.default_wg == wg)
+    written = tool.run("topic", "create", "--org", org, "--name", "Payments", "--topic", topic)[1]
+    assert written["topic_id"] == topic, written
+    captured = tool.run("task", "capture", "--wg", wg, "--title", "Pay", "--topic", topic)[1]
+    assert captured["task_id"] in hub.tasks, captured
+    topics = tool.run("topic", "list", "--org", org)[1]["topics"]
+    assert topics == [{"topic_id": topic, "name": "Payments"}]
+
+    def unreachable(*_args: object) -> dict[str, Any]:
+        raise PlatformError("hub_unreachable")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(tickets, "row_fields", unreachable)
+        after = tool.run("task", "capture", "--wg", wg, "--title", "Docs", "--new-topic", "Docs")[1]
+    assert after["error"] == "hub_unreachable"
+    assert after["task_id"] in hub.tasks
+    named = {row["topic_id"] for row in tool.run("topic", "list", "--org", org)[1]["topics"]}
+    assert after["topic_id"] in named
 
 
 def test_a_malformed_task_id_is_refused_before_anything_is_written(tool: Tool, hub: HubFake, account: User) -> None:
