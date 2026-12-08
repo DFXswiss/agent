@@ -12,7 +12,7 @@
 -- one bot serves one user only once that user's token is confirmed: `claimed` is set when the serving device reports
 -- `ok` (its `getMe` named the record's bot) and cleared when it reports `token_revoked` or `mismatch`, and `bot_id` is
 -- unique among the claimed rows not removed only - a `bot_id` named without the bot's token never blocks its owner.
--- The hub never deletes or overwrites a row's bot (E-66): when its record is deleted, names another bot or a removed
+-- The hub never deletes a row and never overwrites a row's bot (E-66): when its record is deleted, names another bot or a removed
 -- record's ID comes back, the row gets `removed_at` and loses its claim, and a new row takes its place
 -- (`telegram.store.mirror`, `remove`); so the table has no foreign key to the record (whose row the credential route
 -- still removes) and the writer holds no DELETE right on it. Every change is additive: the previous hub code starts on

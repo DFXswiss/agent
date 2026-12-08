@@ -71,10 +71,12 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   it is `409 id_conflict` with `detail.reason` `bot_in_use` (a reason of that error code, not an error code of its own;
   the agent tool names it `bot_in_use`) – for the write and for the device's report `ok`; `bot_id` is unique among the
   claimed rows. Whoever names another person's bot without its token never blocks the owner. A device's write of the
-  record (the link, §3) keeps the stored `bot_id`. The hub never deletes or overwrites a row (E-66): each row has its
-  own ID; deleting the record sets `removed_at` and clears `claimed`, and a record with another bot (or a removed
-  record's ID written again) marks the old row `removed_at` and unclaimed and gets a new row - the old row keeps the
-  state it had. The credential row itself is still deleted by the existing credential path.
+  record (the link, §3) keeps the stored `bot_id`. The hub never deletes a row and never overwrites a row's bot (E-66):
+  each row has its own ID; deleting the record sets `removed_at` and clears `claimed`, and a record with another bot
+  (or a removed record's ID written again) marks the old row `removed_at` and unclaimed and gets a new row - the old
+  row keeps the state it had. The state and counters of the row not removed follow each report of the serving device
+  (§6), every change audited as `telegram.status`. The credential row itself is still deleted by the existing
+  credential path.
 - The token is opened only on the executing device, in memory; it never enters a session, a VM, a log line, an error
   text or the hub. Telegram's API puts the token into the URL path, so the runner's client never lets an exception or a
   log line carry a URL.
