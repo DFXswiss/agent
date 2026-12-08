@@ -31,7 +31,6 @@ const WORK: Allowed = {
   reason: 'notifications, orchestrator, community, pull requests, whiteboards and support are not converted yet',
 };
 const PUBLIC: Allowed = { wp: 'WP-7', reason: 'the public and sign-in pages are not converted yet' };
-const HERE: Allowed = { wp: IN_THIS_PULL_REQUEST, reason: 'converted in this pull request; removed with its screen' };
 
 /**
  * By view id (`route:<pattern>`, the exact pattern of `src/ui/screens/<screen>/routes.tsx`). Not listed, because they
@@ -70,10 +69,6 @@ export const CALM_ALLOW: Readonly<Record<string, Allowed>> = {
   'route:/support/:org/:wg/:task': WORK,
   'route:/': PUBLIC,
   'route:/security': PUBLIC,
-  'route:/subscriptions': HERE,
-  'route:/subscriptions/usage': HERE,
-  'route:/subscriptions/manage': HERE,
-  'route:/platform/fleet': HERE,
 };
 
 /** The two sizes every landing page is checked at (ADR-796). */
