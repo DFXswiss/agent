@@ -16,6 +16,7 @@
 // the page is visible; values the hub marks stale (`stale_at`) are greyed with their age, counted every second in their
 // own cells. The groups and their counts, every share (CPU, memory, disk), the network rates and the summary are the
 // hub's (`core/platform/fleet.ts`).
+import '../../../core/i18n/lazy/platform-fleet';
 import '../../../core/i18n/lazy/vm-memory';
 import { useEffect, useMemo, useState } from 'react';
 import { meOrgs } from '../../../core/account/session';
