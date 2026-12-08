@@ -104,11 +104,12 @@ def test_closed_tasks_lose_their_checkpoints_after_the_retention(
 ) -> None:
     caplog.set_level(logging.INFO, logger="agent_hub.storage")
     context = store.hub.app.state.hub
-    assert context.config.context_closed_days == 30
-    long_closed = store.session(store.task(closed_days=31))
+    # two days of grace after the close (ADR-111 addendum): the device's cache still holds the newest checkpoint
+    assert context.config.context_closed_days == 2
+    long_closed = store.session(store.task(closed_days=2.01))
     store.checkpoint(long_closed, size=7)
     store.checkpoint(long_closed, state="uploading", size=0)
-    recently = store.checkpoint(store.session(store.task(closed_days=29)))
+    recently = store.checkpoint(store.session(store.task(closed_days=1.99)))
     kept = {
         recently,
         store.checkpoint(store.session(store.task(state="idle"))),
