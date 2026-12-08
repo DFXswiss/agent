@@ -33,8 +33,9 @@ default): it gets no row and no task until the credential refresh brings its rec
   handled in order (`telegram.inbound.handle`) and its offset confirmed (`telegram_poll.update_offset`, the next
   `getUpdates` confirms it at Telegram) only after it is settled; an update that must wait stops the batch, and a link
   ends it (the rest is judged at the next pass with the record that names the new account: while the cached record is
-  older than the version the link wrote, `telegram_poll.linked_version`, the pass fetches it first and waits without a
-  `getUpdates` when that fails, `_behind_link`). Right after a batch that
+  the record the link wrote at an older version, `telegram_poll.linked_version` and `linked_record`, the pass fetches it
+  first and waits without a `getUpdates` when that fails; another record or none ends the wait, `_behind_link`). Right
+  after a batch that
   settled an update, `getUpdates(offset, 0)` confirms the new offset at Telegram (`_acknowledge`), before the hub is
   asked again: a device that loses the owner then hands nothing it settled to the next one (and a prompt that still
   reaches a second device carries the same event ID, which the hub refuses: `inbound.prompt_id`). Telegram's
@@ -55,7 +56,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
 from psycopg import AsyncConnection
@@ -272,22 +273,38 @@ async def _pass(
     return await _settle_updates(context, owner, current, found, client, updates=updates)
 
 
+def _behind(record: Mapping[str, Any] | None, poll: store.Poll) -> bool:
+    """`record` is the record the link wrote (`linked_record`) at an older version than `linked_version`."""
+    if record is None or poll.linked_version is None:
+        return False
+    header = record["header"]
+    return str(header["id"]) == poll.linked_record and int(header["version"]) < poll.linked_version
+
+
 async def _behind_link(context: Any, owner: str, poll: store.Poll) -> bool:
-    """The cached record is older than the version this device wrote with a linked account (`store.linked`) and a fetch
-    cannot bring it in (the hub sends the writing device no change notice of its own write): the pass waits without a
-    `getUpdates`, so a text of the new account is never judged with the record that does not name it."""
+    """The cached record is the one this device wrote with a linked account (`store.linked`) at an older version, and a
+    fetch cannot bring the newer one in (the hub sends the writing device no change notice of its own write): the pass
+    waits without a `getUpdates`, so a text of the new account is never judged with the record that does not name it.
+    Once the cached record holds that version, or is another record (a disconnect and a new connection), or none, the
+    wait ends for good (`store.unlinked`)."""
     if poll.linked_version is None:
         return False
-    current = await bot.version(context, owner)
-    if current is not None and current >= poll.linked_version:
+    async with session(context.pool) as conn:
+        found = await cache.cached(conn, owner, bot.KIND)
+    if found is not None and not _behind(found[1], poll):  # it holds that version, or it is another record
+        async with session(context.pool) as conn:
+            await store.unlinked(conn, owner)
         return False
-    try:
+    try:  # nothing cached, or the linked record at an older version: ask the hub
         record = await cache.fetch(context, owner, bot.KIND)
     except (HubRefusal, HubTransportError, RecordRefused, CredentialUnavailable) as error:
         inbound.log_line(context, f"record_behind_link owner={owner} error={type(error).__name__}")
         return True
-    # a deleted record (None) is not waited for: the pass meets it as every missing record
-    return record is not None and int(record["header"]["version"]) < poll.linked_version
+    if _behind(record, poll):
+        return True
+    async with session(context.pool) as conn:
+        await store.unlinked(conn, owner)
+    return False
 
 
 async def poll_once(context: Any, owner: str, backoff: Backoff, checked: dict[str, int]) -> float:

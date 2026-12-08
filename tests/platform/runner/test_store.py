@@ -451,6 +451,7 @@ TABLES = {
         "served",
         "confirmed_version",
         "linked_version",
+        "linked_record",
         "updated_at",
     ],
     "telegram_update": ["owner_id", "update_id", "state", "attempts", "event_id", "unknown", "updated_at"],

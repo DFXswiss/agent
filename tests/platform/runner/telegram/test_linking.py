@@ -164,18 +164,59 @@ def test_a_failed_re_read_after_a_link_holds_the_poll_until_the_record_is_in(
 def test_a_newer_record_or_a_deleted_one_ends_the_wait_for_the_linked_version(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    async def linked_to(rig: Rig, record_id: str, version: int) -> store.Poll:
+        async with rig.env.pool.connection() as conn:
+            await store.linked(conn, ALICE, record_id, version)
+        return await row(rig)
+
     async def body(rig: Rig) -> None:
         await ready(rig)
-        async with rig.env.pool.connection() as conn:
-            await store.linked(conn, ALICE, 3)
-            await store.linked(conn, ALICE, 2)  # never moves back
-        assert (await row(rig)).linked_version == 3
-        found = await row(rig)
-        # the hub still names an older version: the pass waits
+        record_id = str(rig.hub.records[(ALICE, bot.KIND)]["header"]["id"])
+        await linked_to(rig, record_id, 3)
+        found = await linked_to(rig, record_id, 2)  # never moves back for the same record
+        assert (found.linked_version, found.linked_record) == (3, record_id)
+        # the hub still names an older version of that record: the pass waits
         assert await bridge._behind_link(rig.context, ALICE, found) is True
-        # the record was deleted meanwhile: nothing to wait for
+        assert (await row(rig)).linked_version == 3
+        # the record was deleted meanwhile (purged here too): nothing to wait for, and the wait ends for good
         del rig.hub.records[(ALICE, bot.KIND)]
+        await cache.purge(rig.context, ALICE, bot.KIND)
         assert await bridge._behind_link(rig.context, ALICE, found) is False
+        assert ((await row(rig)).linked_version, (await row(rig)).linked_record) == (None, None)
+        assert await bridge._behind_link(rig.context, ALICE, await row(rig)) is False
+        # another record of the owner replaces the linked one (a link to a new record after a reconnect)
+        found = await linked_to(rig, record_id, 5)
+        found = await linked_to(rig, "01930000-0000-7000-8000-0000000000aa", 2)
+        assert (found.linked_version, found.linked_record) == (2, "01930000-0000-7000-8000-0000000000aa")
+        # nothing cached and the hub unreachable: the pass waits
+        rig.hub.get_refusals = [(503, {"error": "unavailable"})]
+        assert await bridge._behind_link(rig.context, ALICE, found) is True
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_disconnect_and_a_new_connection_after_a_link_poll_again(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Defect 1 of the third Review 1: a link wrote version 2; the owner deletes the record and connects again (a new
+    record at version 1): the next pass polls - the wait for version 2 belongs to the deleted record only."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        guest(rig, monkeypatch)
+        await open_link(rig)
+        rig.bot.updates = [message(1, f"/start {CODE}", user=NEW_USER, chat=NEW_USER)]
+        assert await poll(rig) == 0.0
+        assert (await row(rig)).linked_version == 2
+        assert await bot.version(rig.context, ALICE) == 2
+        del rig.hub.records[(ALICE, bot.KIND)]
+        await cache.purge(rig.context, ALICE, bot.KIND)  # the device's purge after the hint of the deletion
+        await rig.record()  # a new record (another ID) at version 1
+        calls = len(rig.bot.calls)
+        rig.bot.updates = [message(2, "after the reconnect")]
+        assert await poll(rig) == 0.0
+        assert "getUpdates" in rig.bot.calls[calls:]
+        assert ((await row(rig)).linked_version, (await row(rig)).linked_record) == (None, None)
 
     run(store_dsn, monkeypatch, body)
 

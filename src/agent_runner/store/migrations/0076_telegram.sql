@@ -4,8 +4,9 @@
 -- `telegram_poll`: one row per owner whose hosted orchestrator's newest main session runs on this device
 -- (`session_id`, kept also after the session ended, so the fixed text can answer); `record_version` and `bot_id` of
 -- the `telegram_bot` record the state belongs to, `confirmed_version` (the record version whose `getMe` named that
--- bot; `ok` is reported only for it), `linked_version` (the record version this device wrote with a linked account:
--- the poller does not poll while the cached record is older), the confirmed `update_offset` of `getUpdates`, the bridge `state`
+-- bot; `ok` is reported only for it), `linked_version` and `linked_record` (the version and ID of the record this
+-- device wrote with a linked account: the poller does not poll while the cached record is that record at an older
+-- version; cleared once it is not), the confirmed `update_offset` of `getUpdates`, the bridge `state`
 -- with the counters `refused` and `blocked` and what the hub was told last (`reported_*`); `served` once the hub took a
 -- status of this device with `session_id`, `retired` once it refused one (it means another session; `session_id` is
 -- then the next local candidate it is asked for, `session_created_at` stays the newest one seen).
@@ -35,6 +36,7 @@ CREATE TABLE runner.telegram_poll (
     served boolean NOT NULL DEFAULT false,
     confirmed_version integer,
     linked_version integer,
+    linked_record uuid,
     updated_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE runner.telegram_update (

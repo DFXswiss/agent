@@ -46,7 +46,9 @@ class Poll:
     """The record version whose `getMe` named the record's bot (None until it did): `ok` is reported only for it."""
     linked_version: int | None = None
     """The newest record version this device wrote with a linked account (`linked`): no poll while the cached record is
-    older (`bridge.poll_once`)."""
+    that record at an older version (`bridge._behind_link`)."""
+    linked_record: str | None = None
+    """The ID of the record `linked_version` belongs to."""
 
     @property
     def status(self) -> tuple[str, int, int]:
@@ -56,7 +58,8 @@ class Poll:
 
 _POLL = (
     "owner_id::text, session_id::text, session_created_at, record_version, bot_id, update_offset, state, refused,"
-    " blocked, reported_state, reported_refused, reported_blocked, retired, served, confirmed_version, linked_version"
+    " blocked, reported_state, reported_refused, reported_blocked, retired, served, confirmed_version, linked_version,"
+    " linked_record::text"
 )
 
 
@@ -76,6 +79,7 @@ def _poll(row: tuple[Any, ...]) -> Poll:
         served=bool(row[13]),
         confirmed_version=row[14],
         linked_version=row[15],
+        linked_record=row[16],
     )
 
 
@@ -108,14 +112,16 @@ async def set_record(conn: AsyncConnection[Any], owner: str, version: int, bot_i
     or mismatched token is checked again once the record changed) and a retired owner is served again (the status tells
     the hub). Another bot
     starts its updates afresh: Telegram numbers the updates per bot, so the offset goes back to 0 and the rows of the
-    former bot's updates are deleted (an update of the new bot with the same ID is never taken for one of the old)."""
+    former bot's updates are deleted (an update of the new bot with the same ID is never taken for one of the old), and
+    its counters start at 0 (the hub's row of another bot starts there too)."""
     found = await poll(conn, owner)
     other_bot = found is not None and found.bot_id not in (None, bot_id)  # the first record follows no former bot
     await conn.execute(
         "UPDATE runner.telegram_poll SET record_version = %s, bot_id = %s, state = 'unchecked', retired = false,"
-        " confirmed_version = NULL, update_offset = CASE WHEN %s THEN 0 ELSE update_offset END, updated_at = now()"
-        " WHERE owner_id = %s",
-        (version, bot_id, other_bot, owner),
+        " confirmed_version = NULL, update_offset = CASE WHEN %s THEN 0 ELSE update_offset END,"
+        " refused = CASE WHEN %s THEN 0 ELSE refused END, blocked = CASE WHEN %s THEN 0 ELSE blocked END,"
+        " updated_at = now() WHERE owner_id = %s",
+        (version, bot_id, other_bot, other_bot, other_bot, owner),
     )
     if other_bot:
         await conn.execute("DELETE FROM runner.telegram_update WHERE owner_id = %s", (owner,))
@@ -129,14 +135,26 @@ async def confirm_bot(conn: AsyncConnection[Any], owner: str, version: int) -> N
     )
 
 
-async def linked(conn: AsyncConnection[Any], owner: str, version: int) -> None:
-    """This device wrote record version `version` with a linked account (`linking.add_account`); never moves back. The
-    hub sends the writing device no change notice of its own write, so the poller fetches the record before it polls
-    while its cached version is older (`bridge.poll_once`)."""
+async def linked(conn: AsyncConnection[Any], owner: str, record_id: str, version: int) -> None:
+    """This device wrote version `version` of the record `record_id` with a linked account (`linking.add_account`); for
+    the same record it never moves back, another record replaces it. The hub sends the writing device no change notice
+    of its own write, so the poller fetches the record before it polls while the cached one is that record at an older
+    version (`bridge._behind_link`, which clears it with `unlinked` once that no longer holds)."""
     await conn.execute(
-        "UPDATE runner.telegram_poll SET linked_version = GREATEST(COALESCE(linked_version, 0), %s), updated_at = now()"
+        "UPDATE runner.telegram_poll SET linked_version = CASE WHEN linked_record = %s"
+        " THEN GREATEST(COALESCE(linked_version, 0), %s) ELSE %s END, linked_record = %s, updated_at = now()"
         " WHERE owner_id = %s",
-        (version, owner),
+        (record_id, version, version, record_id, owner),
+    )
+
+
+async def unlinked(conn: AsyncConnection[Any], owner: str) -> None:
+    """The poller no longer waits for a linked version: the cached record holds it, or is another record (a disconnect
+    and a new connection) or none."""
+    await conn.execute(
+        "UPDATE runner.telegram_poll SET linked_version = NULL, linked_record = NULL, updated_at = now()"
+        " WHERE owner_id = %s",
+        (owner,),
     )
 
 

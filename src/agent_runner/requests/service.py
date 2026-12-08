@@ -86,9 +86,10 @@ from agent_runner.reconcile.hints import wake
 from agent_runner.sessions.records import time_text
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import SyncRuntime, runtime
+from agent_runner.telegram.forms import LINK_KIND
 
 EXPIRY_S = 15 * 60
-EXPIRY_BY_KIND = {"terminal.attach": 12 * 3600, "telegram.link": 10 * 60}
+EXPIRY_BY_KIND = {"terminal.attach": 12 * 3600, LINK_KIND: 10 * 60}
 """A kind whose request lives another time than `EXPIRY_S`, as the hub keeps it
 (`agent_hub.requests.store.TTL_BY_KIND`): the person's terminal of a window (KONZEPT E-56, ADR-544) stays open for
 hours, not 15 minutes; the code of a Telegram link (`telegram.linking`) is good for 10 minutes only."""

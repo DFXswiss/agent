@@ -108,7 +108,7 @@ from agent_runner.crypto.encoding import parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7, uuid7
 from agent_runner.crypto.log.state import WG
-from agent_runner.telegram.forms import CHANNEL
+from agent_runner.telegram.forms import CHANNELS
 
 PROMPT_MAX = 65536
 TITLE_MAX = 80
@@ -375,11 +375,6 @@ def record_field(row: dict[str, Any], record: object, name: str) -> str | None:
         if isinstance(value, str):
             return value
     return None
-
-
-CHANNELS = (CHANNEL,)
-"""The `channel` of a prompt body (`events/objects.json#/$defs/body_prompt`): where the text came from when it was
-not typed in the web or by the agent itself. Absent for those; only `telegram-prompt --session` sets one."""
 
 
 def task_prompt(account: Account, task: str, text: str, files: list[str] | None = None) -> dict[str, Any]:

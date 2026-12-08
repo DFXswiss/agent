@@ -1,10 +1,12 @@
 """The Telegram forms both sides share (ADR-706), each defined once: the hash of a link code (section 3: the agent
 tool sends it in the device request `telegram.link`, `agent_platform.telegrambot`; the runner compares a `/start` code
-with it, `agent_runner.telegram.linking`), the token pattern (`TOKEN_PATTERN`: the runner's client, the tool's body
-check), the prompt channel's name (`CHANNEL`: the tool that writes it, the runner that reads it), the bridge's states
-(`STATES`: the runner's store, the tool's status check) and the limit of linked accounts (`MAX_ACCOUNTS`: the runner's
-record check and link, the tool's body check). The hub keeps its own list (`agent_hub.telegram.store.State`: the hub
-imports no runner code); `tests/platform/runner/telegram/test_bot.py` compares them. Only the standard
+with it, `agent_runner.telegram.linking`), the kind of that request (`LINK_KIND`: the tool, the runner's handler and its
+expiry), the token pattern (`TOKEN_PATTERN`: the runner's client, the tool's body check), the prompt channel's name
+(`CHANNEL`: the tool that writes it, the runner that reads it), the bot's states (`STATES`: the tool's status check)
+and the limit of linked accounts (`MAX_ACCOUNTS`: the runner's record check and link, the tool's body check). Copies a
+module cannot import are compared with them by `tests/platform/runner/telegram/test_bot.py`: the hub's `State`
+(`agent_hub.telegram.store`; the hub imports no runner code), the state CHECKs of the migrations `0076_telegram`
+(runner) and `0096_telegram_bot` (hub), the contracts and the web client's copies. Only the standard
 library and `agent_runner.crypto.encoding`, so the tool imports it without the runner's database modules."""
 
 from __future__ import annotations
@@ -15,6 +17,12 @@ from agent_runner.crypto.encoding import b64u_encode
 
 CHANNEL = "telegram"
 """The `channel` of a prompt body that came over Telegram (`contracts/events/prompt.json`)."""
+CHANNELS = frozenset({CHANNEL})
+"""The values of a prompt body's optional `channel` (`events/objects.json#/$defs/body_prompt`): the tool that writes
+one (`agent_platform.tasks`), the runner that reads it (`prompts.verify`)."""
+LINK_KIND = "telegram.link"
+"""The device request that links a Telegram account (`contracts/requests/telegram.link.request.json`): the runner's
+handler and its expiry, the tool that sends it."""
 TOKEN_PATTERN = r"([0-9]{5,20}):[A-Za-z0-9_-]{30,64}"
 """A bot token (`contracts/credentials/telegram_bot.json`): the bot's numeric ID (group 1), a colon, the secret part;
 unanchored (the users add `^...$` or use `fullmatch`)."""

@@ -55,9 +55,9 @@ from agent_runner.sessions.records import time_text
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import runtime
 from agent_runner.telegram import bot, store
-from agent_runner.telegram.forms import MAX_ACCOUNTS, code_hash
+from agent_runner.telegram.forms import LINK_KIND, MAX_ACCOUNTS, code_hash
 
-KIND = "telegram.link"
+KIND = LINK_KIND
 COMMAND = "/start"
 CODE_LENGTH = 8
 MAX_MISSES = 5
@@ -300,7 +300,7 @@ async def add_account(context: Any, flow: Flow, user_id: int, chat_id: int, *, b
         if not isinstance(stored, int) or isinstance(stored, bool) or stored < 1:
             raise LinkFailed("response_invalid")
         async with session(context.pool) as conn:
-            await store.linked(conn, owner, stored)  # the poller waits for this version (`bridge.poll_once`)
+            await store.linked(conn, owner, record_id, stored)  # the poller waits for it (`bridge._behind_link`)
         with contextlib.suppress(Exception):
             await cache.fetch(context, owner, bot.KIND)  # the poller reads the new accounts at its next pass
         return stored

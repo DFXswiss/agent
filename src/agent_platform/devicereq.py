@@ -50,6 +50,7 @@ from agent_runner.crypto.ids import is_uuid7, uuid7
 from agent_runner.crypto.log.state import DEVICE
 from agent_runner.crypto.log.wraps import cred_readers
 from agent_runner.crypto.request import ENC_ALG, open_response, seal_request, verify_response
+from agent_runner.telegram.forms import LINK_KIND
 
 KINDS = ("github.connect", "claude.login", "credential.check", "mailbox.check", "vnc.open", "mac.restore")
 ENDED = frozenset({"answered", "failed", "expired"})
@@ -304,7 +305,7 @@ CHECKS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "mac.restore": _mac_restore,
     PROFILE_KIND: _profile,
     TERMINAL_KIND: _terminal,
-    "telegram.link": _telegram_link,
+    LINK_KIND: _telegram_link,
 }
 
 

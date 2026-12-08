@@ -39,10 +39,8 @@ from agent_runner.crypto.event import open_event
 from agent_runner.orgs.keys import load_scope_key
 from agent_runner.prompts.queue import StoredPrompt
 from agent_runner.sessions.records import LocalSession
-from agent_runner.telegram.forms import CHANNEL
+from agent_runner.telegram.forms import CHANNELS
 
-CHANNELS = frozenset({CHANNEL})
-"""The values of a prompt body's optional `channel` (`events/objects.json#/$defs/body_prompt`)."""
 MISROUTED = "prompt_misrouted"
 STALE = "prompt_stale"
 UNREADABLE = "prompt_unreadable"

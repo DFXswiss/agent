@@ -12,6 +12,7 @@ import pytest
 from agent_guest.schema import SchemaSet
 from agent_runner.prompts import first, queue, verify
 from agent_runner.prompts.speaker import MAX_LENGTH, NAME_MAX, PREFIX, VIA_AGENT, VIA_TELEGRAM, person_line
+from agent_runner.telegram import forms
 
 from ..reconcile.rig import Rig, pid, seal
 from ..sessions.kit import ORG, TASK, WG
@@ -108,7 +109,7 @@ def test_the_body_channel_is_opened_with_the_prompt(rig: Rig) -> None:
                 with pytest.raises(verify.PromptRefused) as refused:
                     await opened(event_id)
                 assert refused.value.code == verify.UNREADABLE
-        assert frozenset({"telegram"}) == verify.CHANNELS
+        assert frozenset({"telegram"}) == forms.CHANNELS
 
     run(rig, body)
 
