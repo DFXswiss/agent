@@ -29,9 +29,10 @@ def _load() -> ModuleType:
 
 
 PLAN = _load()
+SHARDS = PLAN.affected_tests.SHARDS
 FULL: dict[str, Any] = {
     "targets": ["tests/platform"],
-    "shards": 12,
+    "shards": SHARDS,
     "cover": [],
     "guest_linux": True,
 }
@@ -43,8 +44,8 @@ def test_everything_runs_outside_a_pull_request(tmp_path: Path) -> None:
     assert PLAN.changed_paths({"EVENT": "pull_request", "BASE_REF": "develop"}, tmp_path) is None  # no checkout
     assert PLAN.outputs(FULL, True, tmp_path) == {
         "targets": "tests/platform",
-        "shards": "12",
-        "shard_list": json.dumps(list(range(1, 13))),
+        "shards": str(SHARDS),
+        "shard_list": json.dumps(list(range(1, SHARDS + 1))),
         "cover": "",
         "guest_linux": "true",
     }
@@ -99,9 +100,11 @@ def test_the_command_reads_the_change_against_the_target_branch(
     push = {"EVENT": "push", "BASE_REF": ""}
     assert PLAN.main(["platform"], push, root) == 0
     assert capsys.readouterr().out == (
-        "targets=tests/platform\nshards=12\nshard_list=[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]\ncover=\n"
+        f"targets=tests/platform\nshards={SHARDS}\nshard_list={json.dumps(list(range(1, SHARDS + 1)))}\ncover=\n"
         "guest_linux=true\n"
     )
+    # the whole suite in as many shards as its measured seconds need (scripts/affected_tests.py, SHARD_SECONDS)
+    assert SHARDS == 19
     # a pull request the selection cannot narrow runs everything, with the whole coverage gate
     (root / "pyproject.toml").write_text("")
     _git(root, "add", ".")

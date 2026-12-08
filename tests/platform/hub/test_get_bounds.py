@@ -41,6 +41,8 @@ BOUNDS: dict[str, str] = {
     "/v1/device-requests/{id}": "structural: one request and its responses until it ends (15 min)",
     "/v1/device/contexts/{object}": "structural: one manifest",
     "/v1/device/pr-links/{wg}/{epoch}/{tag}": ONE,
+    # ADR-608: at most ASSIGNED_MAX (500) links and NOTICES_MAX (50) notices (agent_hub.contexts.watch)
+    "/v1/device/pr-watch": "capped:500",
     "/v1/device/contexts/{object}/chunks/{index}": "structural: one chunk (at most CHUNK_CT_BYTES)",
     # ATT-01, ADR-109 section 3
     "/v1/device/attachments/{object}/chunks/{index}": "structural: one chunk of an attachment (at most 1 MiB + 28 B)",
@@ -127,6 +129,8 @@ BOUNDS: dict[str, str] = {
     "/v1/monitoring/overview": "capped:2000",
     "/v1/tasks/{task}/logs/{object}": "structural: the metadata of one stored log object",
     "/v1/tasks/{task}/logs/{object}/chunks/{index}": "structural: one chunk of a log object (bounded size)",
+    # ADR-641: one entry per model and per withheld model of the platform's model catalog
+    "/v1/orgs/{org}/models": "structural: the models and withheld models of the configured model catalog (closed list)",
     "/v1/orgs/{org}/quotas": "structural: own and operator subscriptions (contract caps)",
     "/v1/orgs/{org}/support": "structural: one release per workgroup at most, the support roster (administrative)",
     "/v1/monitoring/series": "capped:20000",
