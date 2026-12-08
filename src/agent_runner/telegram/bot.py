@@ -114,17 +114,16 @@ async def version(context: Any, owner: str) -> int | None:
 
 @asynccontextmanager
 async def opened(context: Any, owner: str) -> AsyncIterator[tuple[Bot, telegram_client.TelegramClient]]:
-    """The owner's record and a client of its token for one block (module docstring)."""
-    async with cache.opened(context, owner, KIND) as body:
+    """The owner's record and a client of its token for one block (module docstring). The version is the one of the
+    record the body was opened from (`cache.opened_version`): a fetch that lands in between never pairs a newer
+    version with the older token."""
+    async with cache.opened_version(context, owner, KIND) as (current, body):
         token, bot_id, accounts = checked(body)
-        current = await version(context, owner)
         client = make_client(token)
         key = prompt_key(token)
         del token
         try:
-            found = Bot(
-                version=current or 0, bot_id=bot_id, accounts=accounts, username=username_of(body), prompt_key=key
-            )
+            found = Bot(version=current, bot_id=bot_id, accounts=accounts, username=username_of(body), prompt_key=key)
             yield found, client
         finally:
             await client.aclose()

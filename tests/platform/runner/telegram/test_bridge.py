@@ -16,10 +16,11 @@ import pytest
 
 from agent_hub.requests import store as hub_requests
 from agent_runner import registry
+from agent_runner.credentials import cache
 from agent_runner.requests import service
 from agent_runner.sync.backoff import Backoff
 from agent_runner.sync.http import HubTransportError
-from agent_runner.telegram import bridge, linking, mirror, reconcile, store, tasks, texts
+from agent_runner.telegram import bot, bridge, linking, mirror, reconcile, store, tasks, texts
 
 from ..credentials.kit import ALICE, BOB
 from .support import (
@@ -152,6 +153,46 @@ def test_every_answer_of_telegram(store_dsn: str, monkeypatch: pytest.MonkeyPatc
         for kind in ("conflict", "rate_limited", "server", "unreachable", "bad_request", "invalid", "unauthorized"):
             assert f"kind={kind}" in rig.env.log()
         assert TOKEN not in rig.env.log()
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_fetch_between_the_two_reads_never_revokes_the_new_token(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Defect 7 of Review 1: the owner replaces the token (same bot) and the fetch of the new version lands while the
+    poller opens the old one. The old token's `401` marks `token_revoked` for the version it was opened from, not for
+    the new one, so the next pass polls with the new token and the bot does not stay `token_revoked`."""
+    new_token = f"{BOT_ID}:FAKE-new-token-not-real-0000000000000"
+
+    async def body(rig: Rig) -> None:
+        await rig.record()
+        await rig.session()
+        await bridge.targets(rig.context)
+        assert await poll(rig) == 0.0
+        assert (await row(rig)).state == "ok"
+        # the new token is the same bot
+        rig.telegram.bots[new_token] = rig.bot
+        original, landed = cache._open, list[bool]()
+
+        async def racing(context: Any, owner: str, kind: str, record: object) -> dict[str, Any]:
+            opened = await original(context, owner, kind, record)
+            if not landed:  # the fetch of version 2 lands right after the old body was opened
+                landed.append(True)
+                await rig.record(bot_body(token=new_token), version=2)
+                del rig.telegram.bots[TOKEN]  # Telegram refuses the old token from now on (`401`)
+            return opened
+
+        monkeypatch.setattr(cache, "_open", racing)
+        await poll(rig)
+        revoked = await row(rig)
+        # `token_revoked` for the version the old token came from, though the cache holds version 2 now
+        assert (revoked.state, revoked.record_version) == ("token_revoked", 1)
+        assert await bot.version(rig.context, ALICE) == 2
+        assert await poll(rig) == 0.0  # the record changed: polled again, with the new token
+        assert (await row(rig)).state == "ok"
+        assert TOKEN not in rig.env.log()
+        assert new_token not in rig.env.log()
 
     run(store_dsn, monkeypatch, body)
 

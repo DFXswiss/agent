@@ -194,8 +194,9 @@ def world() -> World:
 class TelegramHub(CredHub):
     """The credential hub with `PUT /v1/device/telegram/{owner}` (I5): `statuses` the taken reports without their
     session and `bot_id`, `sessions` the session and `confirmed` the `bot_id` of every report (also a refused one);
-    `serving` (when set) the session the hub names - a report of another one is `403 device_not_assigned`, and an `ok`
-    whose `bot_id` is not the stored one `400 request_invalid`, as the hub's rules answer them."""
+    `serving` (when set) the session the hub names - a report of another one is `403 device_not_assigned`, a report for
+    an owner without a record (no `bot_ids` entry) `404 not_found`, and an `ok` whose `bot_id` is not the stored one
+    `400 request_invalid`, as the hub's rules answer them."""
 
     statuses: list[tuple[str, Json]]
     status_refusals: list[tuple[int, Json]]
@@ -219,6 +220,8 @@ class TelegramHub(CredHub):
                 return self.status_refusals.pop(0)
             if self.serving is not None and body["session_id"] != self.serving:
                 return 403, {"error": "device_not_assigned"}
+            if parts[3] not in self.bot_ids:  # the serving device of an owner without a `telegram_bot` record
+                return 404, {"error": "not_found"}
             if body["state"] == "ok" and body.get("bot_id") != self.bot_ids.get(parts[3]):  # the hub's claim rule
                 return 400, {"error": "request_invalid", "detail": {"pointers": ["/bot_id"]}}
             kept = {key: value for key, value in body.items() if key not in ("session_id", "bot_id")}
