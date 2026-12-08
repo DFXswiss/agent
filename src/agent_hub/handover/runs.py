@@ -15,7 +15,8 @@ after it uploaded the sealed copy of the workspace the run uses as an object of 
 
 The target device finds the run in `handed_runs` of its device state (`listing`) while the operation is `accepted`
 (booked on it until a heartbeat or connect of it came `target.SAMPLE`, 15 s, after the run started), and with `cancel`
-once its task closed, its session ended or the hub ended the operation without a final step of the target. It reads the
+once its task closed, its session ended or the hub or the session's device ended the operation without a final step
+of the target (`listing`: the target then ends that operation's run alone). It reads the
 copy (`readable`), reports the operation's steps, writes the run's events and stores its log for the session as the
 session's device would (`reporter`, `handed_session`). The copy is released when the operation ends (`ended`). A
 restart of either runner changes nothing here: the target fails a run it lost as the pipeline fails one found
@@ -186,10 +187,11 @@ def listing(connection: Connection, device: UUID, now: datetime) -> list[dict[st
     """`handed_runs` of the device (`common.json#/$defs/handed_run`): each run handed to it while it has not started,
     with `decided_at` (the device skips one near the expiry of an accepted operation), and each run - started or not -
     whose task closed or whose session ended with `cancel` (`task_closed`, `session_ended`): the device ends it. A run
-    another party ended - the hub (`failover.sweep.end_operations` with the session's end, `operations.jobs.expire`)
-    or the session's device - without a final step of the device is listed with `cancel` for `OUT_KEEP` after its
-    end too (`task_closed` while its task is closed, else `session_ended`): the run it may still execute is stopped.
-    A run the device ended itself is not listed."""
+    another party ended - the hub (`failover.sweep.end_operations`, `operations.jobs.expire`) or the session's device -
+    without a final step of the device is listed with `cancel` for `OUT_KEEP` after its end too: `task_closed` while
+    its task is closed, `session_ended` while its session ended, else `operation_ended` (session and task live on).
+    Each entry names one operation, and the device ends only that operation's run (`TestRuns.cancel` with
+    `operation_id`): another run of the same session keeps running. A run the device ended itself is not listed."""
     rows = connection.execute(
         "SELECT o.id, o.session_id, o.task_id, o.wg_id, o.handed_object, o.decided_at, o.state,"
         " t.state = 'closed', s.state IN ('stopped', 'failed') FROM hub.operation o JOIN hub.task t ON t.id = o.task_id"
@@ -201,8 +203,7 @@ def listing(connection: Connection, device: UUID, now: datetime) -> list[dict[st
     ).fetchall()
     found: list[dict[str, str]] = []
     for row in rows:
-        ended_by_another = row[6] not in OPEN
-        cancel = "task_closed" if row[7] else "session_ended" if row[8] or ended_by_another else None
+        cancel = _cancel(ended_by_another=row[6] not in OPEN, task_closed=row[7], session_ended=row[8])
         if row[6] != "accepted" and cancel is None:
             continue  # it runs: nothing to tell the device
         item = {
@@ -217,6 +218,15 @@ def listing(connection: Connection, device: UUID, now: datetime) -> list[dict[st
             item["cancel"] = cancel
         found.append(item)
     return found
+
+
+def _cancel(*, ended_by_another: bool, task_closed: bool, session_ended: bool) -> str | None:
+    """`cancel` of a listed run (`listing`): why it must end, None while it may run."""
+    if task_closed:
+        return "task_closed"
+    if session_ended:
+        return "session_ended"
+    return "operation_ended" if ended_by_another else None
 
 
 OUT_KEEP = timedelta(hours=1)

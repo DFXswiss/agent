@@ -71,10 +71,10 @@ def _hub_time(value: object) -> datetime:
 
 
 async def cancel(env: Any, runs: Callable[[], Any] | None, operation: str, reason: str) -> None:
-    """End a run the hub lists with `cancel`: one that waits is marked, so the executor never starts it; one that
-    runs is cancelled like a local run whose session ended or task closed (`TestRuns.cancel`; `runs` gives the
-    device's test runs). A run this device
-    never took, or that ended, is left alone."""
+    """End a run the hub lists with `cancel` (`task_closed`, `session_ended`, `operation_ended`): one that waits is
+    marked, so the executor never starts it; one that runs is cancelled with `reason` (`TestRuns.cancel` with this
+    operation alone: another run of the same session on this device keeps running; `runs` gives the device's test
+    runs). A run this device never took, or that ended, is left alone."""
     async with env.transaction() as conn:
         found = await records.get(conn, operation)
         if found is not None and found.state == "accepted" and handed_in(found) is not None:
@@ -83,7 +83,7 @@ async def cancel(env: Any, runs: Callable[[], Any] | None, operation: str, reaso
     if found is not None and found.state == "executing" and runs is not None:
         active = runs()
         if active is not None:
-            active.cancel(reason=reason, session_id=found.session_id)
+            active.cancel(reason=reason, operation_id=operation)
     if found is not None:
         env.log(f"runner.handover run_cancelled operation_id={operation} reason={reason}")
 

@@ -23,6 +23,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import CI_CHECKS
 from agent_hub.failover import sweep
 from agent_hub.handover import checks, jobs, runs, target
+from agent_hub.operations import jobs as operation_jobs
 from agent_hub.sessions.effects import Effects
 from tests.platform.hub.conftest import hub_environ
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, Sealed
@@ -694,8 +695,9 @@ def test_a_handed_run_is_listed_to_end_when_its_task_closes_or_its_session_ends(
 
 
 def test_a_handed_run_the_hub_ended_is_listed_to_end_on_the_target(scene: Scene) -> None:
-    """The failover sweep ends the operation with the session (`failed`, `device_failed`): the target still runs it
-    and finds it with `cancel` for `OUT_KEEP`; a run the target finished itself is never listed again."""
+    """The failover sweep ends the operation (`failed`, `device_failed`): the target still runs it and finds it with
+    `cancel` for `OUT_KEEP` - `operation_ended` while the session and its task live, `session_ended` once the session
+    ended, `task_closed` once its task closed; a run the target finished itself is never listed again."""
     task, session = scene.session()
     operation, _answer = scene.run(session, scene.copy(task, session))
     finished, _answer = scene.run(session, scene.copy(task, session), memory_mib=4096)
@@ -706,6 +708,9 @@ def test_a_handed_run_the_hub_ended_is_listed_to_end_on_the_target(scene: Scene)
         assert sweep.end_operations(connection, [UUID(session)], scene.now(), Effects()) == 1
     assert scene.ops.state(operation) == "failed"
     [listed] = scene.state(scene.room)["handed_runs"]
+    assert (listed["operation_id"], listed["cancel"]) == (operation, "operation_ended")  # the session lives on
+    scene.desk.execute("UPDATE hub.session SET state = 'failed' WHERE id = %s", session)
+    [listed] = scene.state(scene.room)["handed_runs"]
     assert (listed["operation_id"], listed["cancel"]) == (operation, "session_ended")
     scene.desk.execute(
         "UPDATE hub.task SET state = 'closed', closed_at = %s, status = 'completed' WHERE id = %s", scene.now(), task
@@ -714,6 +719,37 @@ def test_a_handed_run_the_hub_ended_is_listed_to_end_on_the_target(scene: Scene)
     assert (listed["operation_id"], listed["cancel"]) == (operation, "task_closed")
     with scene.desk.hub.pool.connection() as connection:
         assert runs.listing(connection, UUID(scene.room.id), scene.now() + runs.OUT_KEEP) == []  # listed an hour
+
+
+def test_only_the_run_another_party_ended_is_listed_to_end(scene: Scene) -> None:
+    """Three handed runs of one live session on the target: the hub expires one that has not started
+    (`operations.jobs.expire`), the session's device ends one that runs (its wait for the result ran out), the third
+    runs on. Each ended one is listed alone with `operation_ended`; the one that runs is not listed."""
+    task, session = scene.session()
+    going, _answer = scene.run(session, scene.copy(task, session))
+    expired, _answer = scene.run(session, scene.copy(task, session), memory_mib=4096)
+    lost, _answer = scene.run(session, scene.copy(task, session), memory_mib=2048)
+    for operation in (going, lost):
+        assert scene.step(operation, "executing", scene.room)[0][1] == "ok"
+    assert [item["operation_id"] for item in scene.state(scene.room)["handed_runs"]] == [expired]  # not started
+    old = scene.now() - operation_jobs.ACCEPTED_LIMIT - timedelta(minutes=1)
+    scene.desk.execute("UPDATE hub.operation SET decided_at = %s WHERE id = %s", old, expired)
+    assert operation_jobs.expire(scene.desk.hub.app.state.hub) == 1
+    assert scene.ops.state(expired) == "expired"
+    [listed] = scene.state(scene.room)["handed_runs"]
+    assert (listed["operation_id"], listed["cancel"]) == (expired, "operation_ended")
+    seq = scene.outbox.position(scene.short) + 1
+    event = scene.desk.scene.wg_event(scene.short, "operation.result", ref=lost, task=task, session=session)
+    ended = {"operation_id": lost, "state": "failed", "error_code": "timeout", "retryable": False}
+    given = {**ended, "result_event_id": event["header"]["id"], "at": scene.outbox.now(-0.01)}
+    statuses = scene.outbox.statuses(
+        scene.outbox.event(seq, event), item(seq + 1, "operation_transition", given), device=scene.short
+    )
+    assert [status for _seq, status, _error in statuses] == ["ok", "ok"]
+    assert scene.ops.state(lost) == "failed"
+    listed_now = {item["operation_id"]: item["cancel"] for item in scene.state(scene.room)["handed_runs"]}
+    assert listed_now == {expired: "operation_ended", lost: "operation_ended"}  # `going` runs on: not listed
+    assert scene.ops.state(going) == "executing"
 
 
 def test_the_source_learns_the_start_of_a_check_and_the_end_of_a_run(scene: Scene) -> None:

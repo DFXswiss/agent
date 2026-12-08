@@ -938,7 +938,9 @@ whose device would not start its VM now may run on another device:
   minutes after its acceptance while it has not started), and a started one while it must end, with `cancel`
   (`task_closed`, `session_ended`): the target then ends it. A run the hub ended itself (the session's end on a
   failed device, the expiry of an accepted run) or the session's device ended, without a final step of the target, is
-  listed with `cancel` for an hour after its end.
+  listed with `cancel` for an hour after its end: `task_closed` or `session_ended` while that is so, else
+  `operation_ended`. Each entry names one operation, and the target ends only the run of that operation: another
+  handed run of the same session on the target keeps running (a run two operations joined ends once both are ended).
 - **Back on the session's device**: `handed_runs_out` of its device state lists every run it handed away that ended in
   the last hour with the hub's final state, its error code and the `operation.result` event the target named; the
   device ends such a run from it instead of reading the hub's operation and takes only that attested result. While

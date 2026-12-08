@@ -397,8 +397,16 @@ class Active:
     def __init__(self) -> None:
         self.cancelled: list[tuple[str, str | None]] = []
 
-    def cancel(self, *, reason: str, session_id: str | None = None, task_id: str | None = None) -> list[str]:
-        self.cancelled.append((reason, session_id))
+    def cancel(
+        self,
+        *,
+        reason: str,
+        session_id: str | None = None,
+        task_id: str | None = None,
+        operation_id: str | None = None,
+    ) -> list[str]:
+        assert (session_id, task_id) == (None, None)  # never every run of the session: only this operation's
+        self.cancelled.append((reason, operation_id))
         return []
 
 
@@ -407,16 +415,23 @@ def test_the_target_ends_a_handed_run_whose_task_closed_or_session_ended(rig: Ri
         found, ran = await handed_kit(env, copy=None)
         env_ = found.kit.session_env
         active = Active()
-        waiting, started, source = uuid7(), uuid7(), uuid7()
-        for operation in (waiting, started):
+        waiting, started, ended, source = uuid7(), uuid7(), uuid7(), uuid7()
+        for operation in (waiting, started, ended):
             item = {"operation_id": operation, "session_id": source, "task_id": TASK, "wg_id": WG, "object_id": uuid7()}
             assert await runs.take(env_, item)
         async with env.pool.connection() as conn:
-            await conn.execute("UPDATE runner.operation SET state = 'executing' WHERE id = %s", (started,))
-        for operation, reason in ((waiting, "task_closed"), (started, "session_ended"), (uuid7(), "task_closed")):
+            for operation in (started, ended):
+                await conn.execute("UPDATE runner.operation SET state = 'executing' WHERE id = %s", (operation,))
+        for operation, reason in (
+            (waiting, "task_closed"),
+            (started, "session_ended"),
+            (ended, "operation_ended"),
+            (uuid7(), "task_closed"),
+        ):
             item = {"operation_id": operation, "session_id": source, "task_id": TASK, "wg_id": WG, "object_id": uuid7()}
             assert not await runs.take(env_, {**item, "cancel": reason}, runs=lambda: active)
-        assert active.cancelled == [("session_ended", source)]  # the running one ends like a local run
+        # each running one ends alone, by its operation (another run of the same session goes on)
+        assert active.cancelled == [("session_ended", started), ("operation_ended", ended)]
         await runs.cancel(env_, None, started, "task_closed")  # without test runs on this device: only noted
         await runs.cancel(env_, lambda: None, started, "task_closed")  # no test runs built yet: only noted
 
