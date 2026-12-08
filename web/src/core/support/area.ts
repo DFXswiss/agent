@@ -227,7 +227,24 @@ const lhOf = (item: StoredEvent): number => {
   return Number.isSafeInteger(header.lh) ? (header.lh as number) : -1;
 };
 
-/** Reads the newest page of the query into the `events` slice; returns the number of events read. */
+const sigOf = (event: unknown): string | null => (isRecord(event) && typeof event.sig === 'string' ? event.sig : null);
+
+/**
+ * Whether the store holds `item` verified already: the same signed event (its signature) at its `scope_seq`. The
+ * support view polls the newest page again and again; checking and opening the events it holds once more was the most
+ * of each poll's work and froze a phone for most of a second (ADR-086 section 1). Locked and unverifiable entries are
+ * read again (a key or a log may have arrived).
+ */
+function heldVerified(held: ReadonlyMap<number, EventEntry> | undefined, item: StoredEvent): boolean {
+  const known = held?.get(item.scope_seq);
+  const sig = sigOf(item.event);
+  return known !== undefined && known.status === 'verified' && sig !== null && sigOf(known.event) === sig;
+}
+
+/**
+ * Reads the newest page of the query into the `events` slice – only the events the store does not hold verified yet
+ * are checked and stored (`heldVerified`); returns the number of events of the page.
+ */
 export async function pullSupport(context: Context, org: string, wg: string, query: SupportQuery): Promise<number> {
   const { store } = context;
   const generation = store.generation;
@@ -236,9 +253,11 @@ export async function pullSupport(context: Context, org: string, wg: string, que
   const page = await eventsBefore(context.client, wg, filter, NEWEST, PAGE_MAX);
   let opened = store.getState().support.opened[org] ?? (await openOrg(context, org));
   if (page.events.some((item) => lhOf(item) > opened.log.head.seq)) opened = await openOrg(context, org);
-  const entries = await readEntries(opened, platform, org, wg, page.events);
+  const held = store.getState().events[wg]?.entries;
+  const fresh = page.events.filter((item) => !heldVerified(held, item));
+  const entries = await readEntries(opened, platform, org, wg, fresh);
   if (store.generation === generation) putEvents(store, wg, entries);
-  return entries.length;
+  return page.events.length;
 }
 
 /** The names of a released workgroup from its newest verified `support.info`. */
