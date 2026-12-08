@@ -11,9 +11,11 @@ import asyncio
 import os
 import stat
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from agent_runner import bulkio, spawner
 from agent_runner.vm.lima import EXIT_NOT_FOUND, EXIT_TIMEOUT, Lima, LimaError
 from agent_runner.workvm import shell
 from agent_runner.workvm.jobs import ShellResult
@@ -141,6 +143,37 @@ def test_vm_shell_writes_output_into_a_file(limactl: Path, tmp_path: Path) -> No
     small = call(vm(limactl), ["big", "300000"], out=target, limit=1000)
     assert (small.stdout, small.truncated) == (b"", True)
     assert len(target.read_bytes()) <= 1000
+
+
+def test_vm_shell_ends_with_the_kill_when_the_output_was_buffered_beyond_the_stream_limit(
+    limactl: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A busy loop lets the pipe transport buffer more than the stream's limit before the bound is checked: it stops
+    reading (paused) and resumes only when the buffer is read. A call that stopped reading at the bound never saw the
+    end of the output, and `wait` waited for it up to the time limit (seen on loaded CI runners as `(124, b"", False)`,
+    2026-12-08). Here the output file opens only once the transport has paused, so the first chunk read is over the
+    bound with more than the limit still buffered."""
+    started: list[asyncio.subprocess.Process] = []
+    start = spawner.start
+
+    async def recorded(*args: Any, **options: Any) -> asyncio.subprocess.Process:
+        started.append(await start(*args, **options))
+        return started[-1]
+
+    enter = bulkio.FileSink.__aenter__
+
+    async def after_the_pause(self: bulkio.FileSink) -> bulkio.FileSink:
+        reader = started[0].stdout
+        assert reader is not None
+        while not reader._paused:  # type: ignore[attr-defined]  # the stream's own flag: it stopped reading
+            await asyncio.sleep(0.01)
+        return await enter(self)
+
+    monkeypatch.setattr(spawner, "start", recorded)
+    monkeypatch.setattr(bulkio.FileSink, "__aenter__", after_the_pause)
+    result = call(vm(limactl), ["big", "300000"], out=tmp_path / "out.bin", limit=1000)
+    assert (result.stdout, result.truncated) == (b"", True)
+    assert result.returncode not in (0, EXIT_TIMEOUT)
 
 
 def test_vm_shell_times_out(limactl: Path) -> None:

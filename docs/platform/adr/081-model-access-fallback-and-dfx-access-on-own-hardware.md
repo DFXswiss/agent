@@ -313,7 +313,10 @@ still. The hub never sees a token, so whoever holds one names its account:
   address. `hub.subscription_account` keeps the newest naming per record (`upload` or `measured`; NULL when a write
   named none, so a late reading of a replaced token cannot name the old account again).
 - **Duplicate**: an own subscription (the primary record) whose account is named by a further subscription record whose
-  mirrored use lists an organization the owner is an active member of. The operator's pool (`pool`) does not count.
+  mirrored use lists an organization the owner is an active member of (amended by
+  [ADR-788](788-one-rule-for-the-subscription-list-and-placement.md): and the further record's owner as well - the one
+  rule of list and placement; a record that rule does not release never serves the owner's sessions, so it makes
+  nothing a duplicate). The operator's pool (`pool`) does not count.
 - **Refused at upload**: `PUT /v1/me/credentials/claude_subscription` takes the optional `account_ref`; for a duplicate
   the hub answers `409 subscription_duplicate_account` and stores nothing. The agent tool reads the profile before every
   write (`claude connect`, `sync`, `watch`, `setup-token`); a token the endpoint refuses (`401`/`403`, every setup token)

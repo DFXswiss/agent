@@ -534,7 +534,7 @@ agent-platform session mac --session <session_id>             # its dedicated Ma
 agent-platform mac restore --device <device_id> --box mini-01  # emergency path: DFU restore of a box (its operators)
 agent-platform device profile --device <device_id> --target control --vm arp-48c7da54 --seconds 30  # py-spy (operators)
 agent-platform device profile --device <device_id> --target control --vm <vm_id> --seconds 30  # py-spy (operators)
-agent-platform device pause --device <device_id> --reason "maintenance"  # no new sessions there; running ones go on (operators)
+agent-platform device pause --device <device_id> --reason "hardware maintenance"  # no new sessions there; running ones go on (operators)
 agent-platform device resume --device <device_id>             # the device takes new sessions again (operators)
 agent-platform window install                    # this Mac: "DFX Cloud Task" on the desktop, the web's tmux button
 agent-platform window new                        # a new task on the platform; its Claude Code opens in this terminal
@@ -981,7 +981,7 @@ endpoint allows is `limit_exceeded` until 00:00 UTC; a switched-off endpoint (pr
 **Cloudflare Pages**
 
 ```sh
-printf '%s' "$CLOUDFLARE_API_TOKEN" | agent-platform credentials set-cloudflare-pages --account <account id> --project <name> --release <wg_id>
+printf '%s' "$CLOUDFLARE_API_TOKEN" | agent-platform credentials set-cloudflare-pages --account <account id> --project <project> --release <wg_id>
 ```
 
 The API token of a Cloudflare account for Pages deployments (ADR-524): a token with only the permission "Cloudflare
@@ -1268,8 +1268,7 @@ session that started it, each with its short ID, model, start time and how many 
 sessions per model. No content of a session is part of it. A pin puts a task first, for you on every device.
 
 ```sh
-agent-platform session starts --org <org_id>                         # the tree of the organization
-agent-platform session starts --org <org_id> --task <task_id>        # the tree of one task
+agent-platform session starts --org <org_id> [--task <task_id>]      # the tree of the organization, or of one task
 agent-platform task pin --task <task_id>                             # first in your tree, in every browser too
 agent-platform task unpin --task <task_id>
 ```

@@ -135,7 +135,7 @@ def test_a_subscription_of_another_owner_is_named_by_its_label_and_counted(
 ) -> None:
     """ADR-703: the hub's summary counts the subscriptions of other owners the user's sessions may use (source
     `shared`); the tool names each by its label of `subscriptions list`, never by an owner, marks it `shared`, sorts it
-    by its key and passes on the list's `shared_truncated` (the hub listed and counts only the newest 100)."""
+    by its key; the hub counts every one (ADR-788 section 2 l), so nothing says a cut."""
     seed(hub, account)
     other = "0193002d-0000-7000-8000-00000000b0b0"
     answer = json.loads(json.dumps(ANSWER))
@@ -154,7 +154,7 @@ def test_a_subscription_of_another_owner_is_named_by_its_label_and_counted(
     assert (accounts[other]["name"], accounts[other]["shared"]) == ("shared-0000b0b0", True)
     assert (accounts[POOL]["name"], accounts[POOL]["shared"]) == ("Zeta", False)
     assert accounts[other]["net_free"] == accounts[POOL]["net_free"]
-    assert found["shared_truncated"] is False
+    assert "shared_truncated" not in found
     assert found["categories"][0]["subscriptions"] == len(ANSWER["general"]["sections"][0]["subscriptions"]) + 1
     # as the page lists them: the own ones in the chosen order, then apart the ones of other owners (the orders of
     # `web/tests/ui/subscriptions-parity.test.tsx`); a shared one has no name and sorts by its key among them
@@ -164,12 +164,12 @@ def test_a_subscription_of_another_owner_is_named_by_its_label_and_counted(
     assert _order(found) == ["operator:seat-b", POOL, NAMED, PRIMARY, SKIPPED, UNLOADED, other]
     code, found = tool.run("subscriptions", "summary", "--sort", "usable-again")
     assert _order(found) == [PRIMARY, NAMED, POOL, "operator:seat-b", SKIPPED, UNLOADED, other]
-    # the hub's bound left some out: `summary` and `history` say so, as `list`
+    # an older hub's `shared_truncated` is not passed on by `summary` and `history` either
     state_of(hub).raw_list = {"subscriptions": [], "shared": [], "shared_truncated": True}
     code, found = tool.run("subscriptions", "summary")
-    assert (code, found["shared_truncated"]) == (0, True)
+    assert (code, "shared_truncated" in found) == (0, False)
     code, found = tool.run("subscriptions", "history", "--range", "1h")
-    assert (code, found["shared_truncated"]) == (0, True)
+    assert (code, "shared_truncated" in found) == (0, False)
 
 
 def test_the_lines_of_the_page(tool: Tool, hub: HubFake, account: User) -> None:
