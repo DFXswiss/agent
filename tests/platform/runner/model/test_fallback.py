@@ -24,7 +24,7 @@ from agent_runner.guestlink.errors import GuestUnreachable
 from agent_runner.model import fallback, gateways, limits, operator, pauses, reconcile, retry, tasks
 from agent_runner.model.limits import EXHAUSTED, Limit
 from agent_runner.prompts.deliver import Deliverer, install
-from agent_runner.prompts.resume import RETRY
+from agent_runner.prompts.resume import ENDED, RETRY
 from agent_runner.reconcile.engine import Run
 from agent_runner.vm import records as vm_records
 
@@ -228,6 +228,31 @@ def test_a_rate_limited_idle_turn_on_a_used_up_access_is_continued_once_capacity
                 journal, conn, await found.stored(sid), {"state": "prompt_accepted", "prompt_id": continued}
             )
         assert await retry_due(found, sid) is None
+
+    run(store_dsn, None, body, desired_state=state(entry(1), api=False))
+
+
+def test_a_resume_that_ended_the_session_ends_the_pause_without_a_sentence(store_dsn: str, monkeypatch: Any) -> None:
+    """The resume at the release ended the session (`ENDED`): the pause ends, nothing is handed over, and the retry of
+    its rate-limited turn is not marked handed over (the session ended: the retry drops it)."""
+
+    async def body(found: FKit) -> None:
+        sid = await running(found, state_="idle")
+        journal = SimpleNamespace(env=found.kit.session_env)
+        async with found.env.pool.connection() as conn:
+            await retry.observe(journal, conn, await found.stored(sid), {"state": "idle", "stop_error": "rate_limit"})
+        await mark(found, OWN)
+        await fallback.run_once(found.deliverer)
+        assert (await found.stored(sid)).state == "suspended"
+        resume = AsyncMock(return_value=ENDED)
+        monkeypatch.setattr(found.deliverer.resumer, "resume", resume)
+        found.wall.now = AT + HOUR
+        await fallback.run_once(found.deliverer)
+        assert resume.await_count == 1
+        assert await found.pause_row(sid) is None
+        assert found.guest.texts() == []
+        async with found.env.pool.connection() as conn:
+            assert await retry.waiting(conn, sid)
 
     run(store_dsn, None, body, desired_state=state(entry(1), api=False))
 
