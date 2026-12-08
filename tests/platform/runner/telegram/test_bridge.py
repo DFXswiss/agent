@@ -66,7 +66,7 @@ async def row(rig: Rig, owner: str = ALICE) -> store.Poll:
 def test_a_disconnect_and_a_new_connection_count_as_a_new_record(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, before: str
 ) -> None:
-    """Defect 1 of the fourth Review 1: a deleted record connected again starts at version 1 under another ID. The
+    """05-runner.md section 17.8 item 2: a deleted record connected again starts at version 1 under another ID. The
     bridge takes it as a new record - `unchecked`, nothing confirmed, not `served`, `getMe` again - so a revoked or
     mismatched token recovers, and `ok` is never reported for the new record before its `getMe`."""
 
@@ -277,9 +277,9 @@ def test_a_wait_of_telegram_pauses_the_whole_bot(store_dsn: str, monkeypatch: py
 def test_a_fetch_between_the_two_reads_never_revokes_the_new_token(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Defect 7 of Review 1: the owner replaces the token (same bot) and the fetch of the new version lands while the
-    poller opens the old one. The old token's `401` marks `token_revoked` for the version it was opened from, not for
-    the new one, so the next pass polls with the new token and the bot does not stay `token_revoked`."""
+    """05-runner.md section 17.8 item 2: the owner replaces the token (same bot) and the fetch of the new version lands
+    while the poller opens the old one. The old token's `401` marks `token_revoked` for the version it was opened from,
+    not for the new one, so the next pass polls with the new token and the bot does not stay `token_revoked`."""
     new_token = f"{BOT_ID}:FAKE-new-token-not-real-0000000000000"
 
     async def body(rig: Rig) -> None:

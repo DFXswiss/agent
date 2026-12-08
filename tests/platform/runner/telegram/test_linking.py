@@ -121,7 +121,7 @@ def test_the_right_code_links_once(store_dsn: str, monkeypatch: pytest.MonkeyPat
 def test_a_failed_re_read_after_a_link_holds_the_poll_until_the_record_is_in(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Defect 2 of Review 1: the re-read of the record after the link fails and the hub sends the writing device no
+    """ADR-706 section 3: the re-read of the record after the link fails and the hub sends the writing device no
     change notice; the next pass fetches the version the link wrote first, waits without a `getUpdates` while that fails
     too, and the new account's first text is delivered once the record is in - never refused with the older record."""
 
@@ -199,7 +199,7 @@ def test_a_newer_record_or_a_deleted_one_ends_the_wait_for_the_linked_version(
 def test_a_disconnect_and_a_new_connection_after_a_link_poll_again(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Defect 1 of the third Review 1: a link wrote version 2; the owner deletes the record and connects again (a new
+    """05-runner.md section 17.8 item 3: a link wrote version 2; the owner deletes the record and connects again (a new
     record at version 1): the next pass polls - the wait for version 2 belongs to the deleted record only."""
 
     async def body(rig: Rig) -> None:
@@ -501,7 +501,7 @@ def test_the_record_write_and_its_failures(store_dsn: str, monkeypatch: pytest.M
 
 
 def test_the_write_names_the_stored_bot(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Defect 2 of Review 1: the device's write carries the opened body's `bot_id`, which the hub requires equal to its
+    """ADR-706 section 2: the device's write carries the opened body's `bot_id`, which the hub requires equal to its
     stored mirror (`require_stored`; the hub double refuses as the hub does); a mirror of another bot refuses the write
     (`request_invalid`) and links nothing."""
 
@@ -549,7 +549,7 @@ def test_an_unexpected_error_of_the_write_answers_the_request(store_dsn: str, mo
 def test_a_reconnect_between_the_fetch_and_the_opening_writes_the_opened_record(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Defect 6 of Review 1 at d6264b36: the owner disconnects and connects again (a new record, another ID, version
+    """ADR-706 section 3: the owner disconnects and connects again (a new record, another ID, version
     1) after the link's fetch of the old record (version 3) and before the opening. ID, version and body of the write
     come from the one record that opened, never the fetched record's ID with the new record's version."""
 

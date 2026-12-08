@@ -121,10 +121,9 @@ DEVIATION_PLACES = (
 
 
 def test_every_place_of_the_deviation_names_it_with_one_sentence() -> None:
-    """Defect 7 of Review 1 at d6264b36: the spec, the runner's Telegram modules and the hub code that lets a runner
-    device write the record name the deviation from E-62 / ADR-538 named in ADR-706 with one identical sentence
-    (whitespace and `--` comment marks aside): the token, the record writes and the plaintext chat texts. No place
-    labels it "D1", which resolves nowhere and is a decision label of ADR-098 section 7."""
+    """ADR-706 "Deviation from E-62 / ADR-538": the spec, the runner's Telegram modules and the hub code that lets a
+    runner device write the record name the deviation with one identical sentence (whitespace and `--` comment marks
+    aside): the token, the record writes and the plaintext chat texts."""
     root = Path(__file__).resolve().parents[4]
     for place in DEVIATION_PLACES:
         text = re.sub(r"\n-- ?", "\n", (root / place).read_text())

@@ -282,7 +282,7 @@ def test_an_unknown_outcome_is_handed_over_again_with_the_same_id(
 
 
 def test_an_unknown_outcome_never_ends_not_delivered(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Defect 4 of Review 1: once a hand-over had an unknown outcome, the update keeps it on its row (`unknown`), and
+    """ADR-706 section 4: once a hand-over had an unknown outcome, the update keeps it on its row (`unknown`), and
     holds for any other reason afterwards (`state_conflict` until `MAX_HOLDS`) end `uncertain` with "may not have
     arrived" - never "not delivered" for a text that may have arrived. The same for an update found `delivering`."""
     monkeypatch.setattr(inbound, "MAX_HOLDS", 3)
@@ -474,7 +474,7 @@ async def kept_unknown(rig: Rig, update_id: int) -> None:
 def test_a_text_that_may_have_arrived_is_never_answered_otherwise(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, path: str
 ) -> None:
-    """Defect 3 of Review 1: once a hand-over of an update had an unknown outcome, every path that would answer "not
+    """ADR-706 section 4: once a hand-over of an update had an unknown outcome, every path that would answer "not
     running" or "not delivered" - an ended session, a session not relaying, `not_orchestrator`, `request_invalid` -
     settles it `uncertain` with "may not have arrived" and nothing else; nothing is counted `refused`."""
 
@@ -500,7 +500,7 @@ def test_a_text_that_may_have_arrived_is_never_answered_otherwise(
 
 
 def test_an_account_unlinked_while_its_text_may_have_arrived(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Defect 3 of Review 1: an update kept after an unknown outcome whose account is unlinked meanwhile settles
+    """ADR-706 section 4: an update kept after an unknown outcome whose account is unlinked meanwhile settles
     `uncertain`, not counted `refused`, with no text to the chat that is no longer linked (as one found
     `delivering`)."""
 

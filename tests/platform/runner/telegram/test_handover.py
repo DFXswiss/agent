@@ -1,4 +1,4 @@
-"""ADR-706 sections 4 and 10, defects 3 to 5 of Review 1: the channel moving between devices and sessions.
+"""ADR-706 sections 4 and 10: the channel moving between devices and sessions.
 
 - One Telegram message never becomes two prompts after the bot moved to another device: the settled offset reaches
   Telegram right after the batch (`getUpdates(offset, 0)`), so the second device never gets what the first handled;
@@ -259,7 +259,7 @@ def test_the_channel_comes_back(store_dsn: str, monkeypatch: pytest.MonkeyPatch)
 
 
 def test_ok_names_only_a_bot_get_me_confirmed(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Defect 4 of Review 1: `ok` carries the `bot_id` that `getMe` confirmed, and only for the confirmed record version
+    """ADR-706 section 6: `ok` carries the `bot_id` that `getMe` confirmed, and only for the confirmed record version
     that is also the cached one (the hub claims the bot on it). Neither the forced report after a start nor a retired
     owner's question sends `ok` for a newer record this device has not checked: the retired owner opens the new record,
     checks it with `getMe` and only then asks the hub with it. An `ok` the hub refuses (the stored `bot_id` is not the
