@@ -221,7 +221,10 @@ class Org:
             "sig": signature,
         }
 
-    def seal(self, author: Actor, kind: str, body: object, *, scope: str = "wg", **header: str) -> Json:
+    def seal(
+        self, author: Actor, kind: str, body: object, *, scope: str = "wg", at: datetime | None = None, **header: str
+    ) -> Json:
+        """A sealed, signed event of `author`; `at`: its time (default: now)."""
         scope_id = self.wg if scope == "wg" else self.id
         fields = event_format.new_header(
             id=str(uuid7()),
@@ -231,7 +234,7 @@ class Org:
             epoch=1,
             author=author.id,
             kind=kind,
-            ts=format_time(now()),
+            ts=format_time(at or now()),
             lh=len(self.entries) - 1,
             **({"wg": self.wg} if scope == "wg" else {}),
             **header,
@@ -807,9 +810,7 @@ class Seeder:
                     operation,
                 )
             )
-            for kind, body, on, ref in kinds:
-                header = {"task": task, "session": on, **({"ref": ref} if ref else {})}
-                device_events.append(org.seal(device, kind, body, **header))
+            device_events.extend(self.round_events(org, device, task, kinds))
             marks.append(len(device_events))
         largest = ""
         if big_items:
@@ -872,6 +873,20 @@ class Seeder:
         # a later main session (a restart of the task): its countdown item comes last in the timeline
         self.session(org, task)
         return {"session": session, "child": child, "operation": largest or operations[-1][0]}
+
+    @staticmethod
+    def round_events(org: Org, device: Actor, task: str, kinds: Sequence[tuple[str, object, str, str]]) -> list[Json]:
+        """The sealed device events `(kind, body, session, ref)` of one chat round, in order. The file changes of a run
+        carry one time: the chat orders by time, then by storage order, and the round's prompt - sealed before the
+        round, stored after it - shares its millisecond with the round's first events; with the millisecond ticking
+        between two files it sorted between them and split the file group (one seed in about ten)."""
+        found = []
+        run: datetime | None = None
+        for kind, body, on, ref in kinds:
+            header = {"task": task, "session": on, **({"ref": ref} if ref else {})}
+            run = (run or now()) if kind == "session.file" else None
+            found.append(org.seal(device, kind, body, at=run, **header))
+        return found
 
     def accepts_workvm(self, org: Org, task: str, session: str) -> bool:
         """Whether the hub stores `workvm.*` events of the session's device (it refused them while its E7 check did not
@@ -989,7 +1004,7 @@ class Seeder:
                     org_events.append(org.seal(founder, "whiteboard.entry", body, scope="org", ref=ref))
                 else:
                     extra = {"task": task} if level == "task" else {}
-                    events.append(org.seal(founder, "whiteboard.entry", body, ref=ref, **extra))
+                    events.append(org.seal(founder, "whiteboard.entry", body, at=None, ref=ref, **extra))
         history = str(uuid7())
         base = org.seal(founder, "whiteboard.entry", {"level": "workgroup", "text": self.version_text(0)}, ref=history)
         self.store(founder, org_events)
