@@ -20,19 +20,13 @@
       ]
     },
     "refused": {
-      "type": "integer",
-      "minimum": 0,
-      "maximum": 2147483647
+      "$ref": "../common.json#/$defs/telegram_counter"
     },
     "blocked": {
-      "type": "integer",
-      "minimum": 0,
-      "maximum": 2147483647
+      "$ref": "../common.json#/$defs/telegram_counter"
     },
     "bot_id": {
-      "type": "integer",
-      "minimum": 1,
-      "maximum": 9007199254740991,
+      "$ref": "../common.json#/$defs/positive",
       "description": "the numeric ID of the bot the device's getMe named for the current record version with the record's token; sent with ok and only there (the hub requires it with ok, refuses it with every other state, and claims the bot only when it equals the stored bot_id)"
     }
   },

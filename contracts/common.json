@@ -79,6 +79,12 @@
       "minimum": 1,
       "maximum": 9007199254740991
     },
+    "telegram_counter": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2147483647,
+      "description": "ADR-706: a counter of refused updates or blocked messages of a Telegram bot; the device stops it at the maximum (the bound of hub.telegram_bot_use and runner.telegram_poll)"
+    },
     "epoch": {
       "type": "integer",
       "minimum": 1,

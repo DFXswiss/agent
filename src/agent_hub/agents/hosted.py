@@ -98,7 +98,7 @@ def _view_sql() -> str:
 
     return (
         "SELECT t.id, t.org_id, t.wg_id, t.state, h.created_at, h.number, t.state_reason, t.state_at,"
-        " s.id AS session_id, s.state, s.device_id AS session_device, s.state_reason, s.wait_until, s.since,"
+        " s.id, s.state, s.device_id, s.state_reason, s.wait_until, s.since,"
         " s.interrupted,"
         " a.id, a.state, a.expires_at, a.last_used_at"
         f"{_HOSTED}"

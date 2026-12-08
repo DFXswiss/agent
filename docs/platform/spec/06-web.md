@@ -2159,7 +2159,7 @@ and loaded lazily inside the page's `ChunkBoundary`:
 
 - **Notice first.** Before a bot is connected the section shows, in English and German whatever the language of the
   interface, that Telegram bot chats are not end-to-end encrypted (Telegram sees every text of the conversation with
-  the orchestrator), with the confirmation in both languages; the token form appears only after the user confirms it,
+  the orchestrator), with the confirmation and its button ("Continue / Weiter") in both languages; the token form appears only after the user confirms it,
   and the time is kept in the record (`notice_confirmed_at`).
 - **Token.** A password-type field for the token BotFather gave and an optional bot username for the deep link; the
   browser takes `bot_id` from the token's numeric prefix, seals the record `telegram_bot` under the user's `CK` and

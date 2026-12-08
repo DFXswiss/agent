@@ -3559,8 +3559,8 @@ units, preferably after a blank line, a line break or a space, never inside a ch
 closed list of kinds (`unreachable`, `bad_request` 400, `unauthorized` 401, `forbidden` 403, `conflict` 409,
 `rate_limited` 429 with `retry_after` - the body's, else the header's, else 30 s, at most 3600 s -, `server` 5xx,
 `invalid`); the token is part of Telegram's URL, so no exception and no log line the client raises or writes carries a
-URL or the token (the records of the `httpx` loggers that name the Bot API host or a token are filtered out; no
-logger's level changes). Hermetic tests use a double of the Bot API with every
+URL or the token (the records of the `httpx` logger that name the Bot API host or a token are filtered out; `httpcore`
+logs no URL path; no logger's level changes). Hermetic tests use a double of the Bot API with every
 answer form.
 
 **Bridge** (`agent_runner.telegram`, runner migration `0076_telegram`, tables `runner.telegram_poll`,
@@ -3593,7 +3593,10 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
 3. Updates are handled in order, each recorded in `telegram_update`, and its offset is confirmed (`update_offset`; the
    next `getUpdates` confirms it at Telegram) only after it is settled (`accepted`, `uncertain`, `refused` or
    `answered`); an update that must wait (`held`) stops the batch, which is offered again after 5 s. A link (below)
-   ends the batch as well: the rest is judged at the next pass with the record that names the new account. Right
+   ends the batch as well: the rest is judged at the next pass with the record that names the new account. The
+   version the link wrote is kept (`telegram_poll.linked_version`); while the cached record is older (its re-read after
+   the write failed, and the hub sends the writing device no change notice), the pass fetches the record first and,
+   when that fails too, waits without a `getUpdates`, so no text of the new account is judged with the older record. Right
    after a batch that settled an update, `getUpdates(offset, 0)` confirms the new offset at Telegram before the hub is
    asked again (a failure is logged; the next `getUpdates` confirms it), so a device that loses the owner hands nothing
    it settled to the next one.

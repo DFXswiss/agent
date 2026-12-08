@@ -75,8 +75,11 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   each row has its own ID; deleting the record sets `removed_at` and clears `claimed`, and a record with another bot
   (or a removed record's ID written again) marks the old row `removed_at` and unclaimed and gets a new row - the old
   row keeps the state it had. The state and counters of the row not removed follow each report of the serving device
-  (§6), every change audited as `telegram.status`. The credential row itself is still deleted by the existing
-  credential path.
+  (§6; a report that names another bot stores the state `mismatch` and keeps the counters), every change audited as
+  `telegram.status`. The credential row itself is still deleted by the existing credential path.
+- Connecting a new token (in the web while no record opens or the status is `token_revoked` or `mismatch`, or with
+  `agent-platform telegram connect`) replaces the record: a token of the same bot (`bot_id`) keeps the linked accounts
+  of the stored record when it opens; another bot, or a record that does not open, starts without accounts.
 - The token is opened only on the executing device, in memory; it never enters a session, a VM, a log line, an error
   text or the hub. Telegram's API puts the token into the URL path, so the runner's client never lets an exception or a
   log line carry a URL.
@@ -101,7 +104,9 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   stranger who writes to the bot cannot end the user's link; the request ends by a match or its expiry. One request
   counts the wrong codes of at most 1000 senders; any further sender is barred at once (bounded memory). An answered
   request never links again. A code sent by a group, a channel or a bot never links. After a link the runner ends the
-  batch of updates it is handling: the rest is judged at the next pass with the record that names the new account.
+  batch of updates it is handling: the rest is judged at the next pass with the record that names the new account; the
+  runner keeps the version it wrote and polls again only once it holds that version (it fetches the record first and
+  waits while the fetch fails). The account is added only to a record of the bot that received the `/start`.
 - Removing an account is a new record version written in the browser; the next reconcile of the device stops
   answering that account.
 
@@ -133,9 +138,10 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   delivered without a second prompt or a fixed text.
 - Residual risk, stated: the key depends on the token, because no other key is sure to be the same on every device
   that may serve the owner (the owner's `CK` changes its epoch, and a device need not hold the older epochs; a device
-  key or a random key is per device). So one case can still bring a text twice: a hand-over of an update had an
-  unknown outcome on one device, the user then stored a new token of the same bot, and the bot moved to another device
-  before the first one confirmed the offset at Telegram. The second device derives another event ID under the new token,
+  key or a random key is per device). So one case can still bring a text twice: a hand-over of the update on one
+  device (whatever its outcome, also an accepted one) whose offset Telegram had not yet confirmed (`_acknowledge`
+  failed, or the device stopped before it), then a new token of the same bot and a move of the bot to another device.
+  The second device derives another event ID under the new token,
   and the hub takes its prompt as a new one. The text then appears twice in the conversation; nothing else is
   repeated, and the hub's refusal holds for every other case.
 - Telegram numbers updates per bot: a record with another bot starts the offset at 0 and drops the update rows of the
@@ -266,9 +272,9 @@ status (§4). This ADR adds no limit of orchestrators made by hand and changes n
 - **Residual risks, stated.** Whoever controls a linked Telegram account can instruct the orchestrator as the user;
   the user removes the account in the web. Telegram sees the texts in clear; the user is told and confirms. A leaked
   token lets its holder read the bot's updates and write into the linked chats until the user revokes it at BotFather;
-  the device reports `conflict` when another consumer polls and `token_revoked` after the revocation. A text whose
-  hand-over had an unknown outcome may reach the conversation twice when a new token of the bot and a move of the bot
-  to another device both come before the offset was confirmed (§4).
+  the device reports `conflict` when another consumer polls and `token_revoked` after the revocation. A text may
+  reach the conversation twice after a hand-over of the update (whatever its outcome) whose offset Telegram had not
+  yet confirmed, then a new token of the same bot and a move to another device (§4).
 - **Claims on a bot.** The hub cannot check who owns a bot, so a bot's claim waits for the serving device's `getMe`
   with the claimant's token (§2): a user who names another person's bot ID without its token never blocks the owner,
   and a failed check (`401`, another bot) releases the claim. The remaining window: until the claimant's device
