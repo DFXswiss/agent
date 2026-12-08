@@ -2,7 +2,8 @@
 
 Status: working basis, 2026-12-08, read at `develop` c8fe593; the change of the device code up to `develop` d20d3fd
 (#797: a checkpoint leaves out the agent program's file history) was read as well and added (CT-08, GU-35). Line
-numbers in the items refer to c8fe593. Owner's decision [E-68](KONZEPT.md#e-68) (2026-12-08):
+numbers in the items refer to c8fe593, except `HISTORY` (67) and `REBUILDABLE` (69) in CT-08 and `_transcript`
+(423) in GU-35, which refer to d20d3fd. Owner's decision [E-68](KONZEPT.md#e-68) (2026-12-08):
 a device of the platform contains no logic beyond carrying out what the hub gives it. Every choice, ranking, estimate,
 fallback, retry policy, admission by a rule of its own, schedule, election and policy threshold is made centrally and
 sent as a result; the device measures and reports, executes and reports back
