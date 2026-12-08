@@ -192,7 +192,7 @@ extends the building block, it does not copy it (REVIEW.md "Use what already exi
 | Disclosure | closed by default, keyboard-operable, opened by the address that names it | C6 |
 | Time label | relative time with the exact time on demand (focus and tap), and the log form `HH:MM:SS` | C7 |
 | State label | the word of the catalog for a state code, with its tone | C8 |
-| Name with ID on demand | the name, or what the thing is in words, and the copy control of the ID – the one copy control of the app (`CopyButton`: a labelled button for a code, a command, a link or the user ID, a compact icon beside a name) | C9 |
+| Name with ID on demand | the name, or what the thing is in words, and the copy control of the ID – the shared copy control (`CopyButton`: a labelled button for a code, a command, a link or the user ID, a compact icon beside a name). Four screens this change does not convert still copy with code of their own; the package of each moves it to `CopyButton`: `web/src/ui/screens/members/InviteSection.tsx` (WP-3), `web/src/ui/settings/sections/passkeys/AccountCode.tsx` and `web/src/ui/settings/sections/github/ConnectFlow.tsx` (WP-5), `web/src/ui/screens/invite/RecoveryCodeStep.tsx` (WP-7) | C9 |
 | Responsive table | column priorities, stacked rows below `md`, no sideways scrolling | C12 |
 | Action group | harmless actions together, destructive ones in a separated group at the end, in the danger tone | C13 |
 

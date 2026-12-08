@@ -1,5 +1,9 @@
-// The one control that copies a text to the clipboard (rule "use what already exists": until ADR-796 a button of the
-// device screens, a second one in the account settings and a third one in `NameWithId`). Two looks of the same job:
+// The shared control that copies a text to the clipboard (rule "use what already exists": until ADR-796 a button of
+// the device screens, a second one in the account settings and a third one in `NameWithId`). Four screens ADR-796
+// does not convert still copy with code of their own, and the work package of each moves it here
+// (docs/platform/calm-pages-work-packages.md): `screens/members/InviteSection.tsx` (WP-3),
+// `settings/sections/passkeys/AccountCode.tsx` and `settings/sections/github/ConnectFlow.tsx` (WP-5),
+// `screens/invite/RecoveryCodeStep.tsx` (WP-7). Two looks of the same job:
 //
 // - a button with its label, which may turn into `copiedLabel` once the clipboard took the text (an enrolment code, a
 //   command, an invitation link, the user ID);

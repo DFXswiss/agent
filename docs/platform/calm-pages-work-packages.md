@@ -266,6 +266,9 @@ Routes: `/o/:org/members`, `/o/:org/workgroups`, `/o/:org/devices`, `/o/:org/git
   counterparts in `web/e2e/volume/` and `github-accounts.spec.ts` there, and the unit tests of these screens.
 - **Acceptance:** section 2 point 5; in addition no command is the only way on `/o/:org/github` and
   `/o/:org/devices`, and no workgroup ID is visible on `/o/:org/billing`.
+- **Copy control:** `web/src/ui/screens/members/InviteSection.tsx` still copies the invitation link with code of its
+  own (`clipboardWrite`); the package moves it to the shared `CopyButton` of `web/src/ui/calm/`, and no file of the
+  package writes to the clipboard itself afterwards.
 - **Depends on:** #796 merged. The support section of the workgroup settings uses `lazy/support` (WP-6) without
   changing it.
 
@@ -380,6 +383,10 @@ Routes: `/settings`, `/settings/preferences`, `/settings/connections`, `/subscri
   `platform-invites.spec.ts` there, and the unit tests of these screens.
 - **Acceptance:** section 2 point 5; in addition "Sign out" is visible without scrolling on `/settings` at the
   desktop size.
+- **Copy control:** two files still copy with code of their own, and the package moves each to the shared
+  `CopyButton` of `web/src/ui/calm/`, so that no file of the package writes to the clipboard itself afterwards:
+  - `web/src/ui/settings/sections/passkeys/AccountCode.tsx` (the account code);
+  - `web/src/ui/settings/sections/github/ConnectFlow.tsx` (the code of the GitHub connection).
 - **Depends on:** #796 merged. `/subscriptions/access` shares its category bar with the pages converted in #796 and
   changes none of their files.
 
@@ -485,6 +492,9 @@ catalogs. None of them holds a list of data, so C3, C4 and C5 rarely apply; C2, 
   tests of these screens.
 - **Acceptance:** section 2 point 5 (for `/` with the limit the owner confirms); one form of address across the
   whole flow invitation → pairing.
+- **Copy control:** `web/src/ui/screens/invite/RecoveryCodeStep.tsx` still copies the recovery code with code of its
+  own (`clipboardWrite`); the package moves it to the shared `CopyButton` of `web/src/ui/calm/`, and no file of the
+  package writes to the clipboard itself afterwards.
 - **Depends on:** #796 merged; D-796-1 (the form of address) before any text of these pages is changed. The control
   that declines a pairing is a small addition of function; the package names it for the owner before building it.
 
