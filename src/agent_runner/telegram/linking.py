@@ -233,7 +233,9 @@ async def _prepared(
     """`(version, record ID, plaintext of the next body, bot_id)` of the owner's current record; the `bot_id` of the
     opened body, which the hub requires unchanged with the write (`require_stored`). A record of another bot than
     `expected` (the bot that received the `/start`; the owner stored a new bot meanwhile) is
-    `LinkFailed("bot_changed")`: that bot never saw the account."""
+    `LinkFailed("bot_changed")`: that bot never saw the account. ID, version and body come from the one record that
+    opened (`cache.opened_header`): a record connected again between the fetch and the opening (another ID) is never
+    paired with the fetched one's ID."""
     try:
         record = await cache.fetch(context, owner, bot.KIND)
     except HubRefusal as refusal:
@@ -244,8 +246,9 @@ async def _prepared(
         raise LinkFailed(refused.code) from None
     if record is None:
         raise LinkFailed("not_found")
-    try:  # the version of the very record the body was opened from (a fetch in between never pairs another one)
-        async with cache.opened_version(context, owner, bot.KIND) as (version, body):
+    try:
+        async with cache.opened_header(context, owner, bot.KIND) as (header, body):
+            version, record_id = int(header["version"]), str(header["id"])
             _token, bot_id, accounts = bot.checked(body)
             if expected is not None and bot_id != expected:
                 raise LinkFailed("bot_changed")
@@ -254,7 +257,7 @@ async def _prepared(
             changed.clear()
     except CredentialUnavailable as unavailable:
         raise LinkFailed(unavailable.reason) from None
-    return version, str(record["header"]["id"]), plaintext, bot_id
+    return version, record_id, plaintext, bot_id
 
 
 async def add_account(context: Any, flow: Flow, user_id: int, chat_id: int, *, bot_id: int | None = None) -> int:

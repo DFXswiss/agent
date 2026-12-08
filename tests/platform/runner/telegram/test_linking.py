@@ -521,6 +521,51 @@ def test_an_unexpected_error_of_the_write_answers_the_request(store_dsn: str, mo
     run(store_dsn, monkeypatch, body)
 
 
+def test_a_reconnect_between_the_fetch_and_the_opening_writes_the_opened_record(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Defect 6 of Review 1 at d6264b36: the owner disconnects and connects again (a new record, another ID, version
+    1) after the link's fetch of the old record (version 3) and before the opening. ID, version and body of the write
+    come from the one record that opened, never the fetched record's ID with the new record's version."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        hub = rig.hub
+        old = make_record(bot_body(), kind=bot.KIND, version=3)
+        hub.records[(ALICE, bot.KIND)] = old
+        await cache.fetch(rig.context, ALICE, bot.KIND)
+        new = make_record(bot_body(), kind=bot.KIND, version=1)
+        assert new["header"]["id"] != old["header"]["id"]
+        real_fetch = cache.fetch
+        reconnected = False
+
+        async def fetch(context: Any, owner: str, kind: str) -> dict[str, Any] | None:
+            nonlocal reconnected
+            found = await real_fetch(context, owner, kind)
+            if not reconnected and kind == bot.KIND:
+                reconnected = True  # the reconnect lands right after the link's fetch: the cache holds the new record
+                hub.records[(ALICE, bot.KIND)] = new
+                await real_fetch(context, owner, kind)
+            return found
+
+        written: list[dict[str, Any]] = []
+        original = hub.put
+
+        def put(owner: str, kind: str, sent: Any) -> tuple[int, dict[str, Any]]:
+            written.append(dict(sent["record"]["header"]) | {"expected_version": sent["expected_version"]})
+            return original(owner, kind, sent)
+
+        monkeypatch.setattr(hub, "put", put)
+        request_id = await open_link(rig)
+        monkeypatch.setattr(cache, "fetch", fetch)
+        outcome = await linking.on_start(rig.context, ALICE, f"/start {CODE}", NEW_USER, NEW_USER)
+        assert (outcome, hub.bodies(request_id)) == (linking.LINKED, [{"step": "done"}])
+        assert [(w["id"], w["version"], w["expected_version"]) for w in written] == [(new["header"]["id"], 2, 1)]
+        assert [a["user_id"] for a in accounts(rig)] == [USER, NEW_USER]
+
+    run(store_dsn, monkeypatch, body)
+
+
 def test_the_record_read_and_its_failures(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     async def body(rig: Rig) -> None:
         await ready(rig)

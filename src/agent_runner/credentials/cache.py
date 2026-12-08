@@ -311,16 +311,8 @@ async def _key(context: Any, owner: str, epoch: int) -> bytes:
 @asynccontextmanager
 async def opened(context: Any, owner: str, kind: str) -> AsyncIterator[dict[str, Any]]:
     """The decrypted body of the owner's credential for the duration of the block (fetched first when not cached)."""
-    async with opened_version(context, owner, kind) as (_version, body):
+    async with opened_header(context, owner, kind) as (_header, body):
         yield body
-
-
-@asynccontextmanager
-async def opened_version(context: Any, owner: str, kind: str) -> AsyncIterator[tuple[int, dict[str, Any]]]:
-    """`(version, body)` of the owner's credential for the duration of the block: the version of the very record the
-    body was opened from (its verified header), never a second read of the cache that a fetch may have moved."""
-    async with opened_header(context, owner, kind) as (header, body):
-        yield int(header["version"]), body
 
 
 @asynccontextmanager
