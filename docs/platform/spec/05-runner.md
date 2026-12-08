@@ -2120,7 +2120,8 @@ alone; metrics, `doctor` and `operator_quota` show the token files only. Other
 organizations see no difference; an empty pool changes nothing (`model_access_unavailable` or the next kind). An explicit preference that is unavailable → session `failed`
 reason `model_access_unavailable` (no silent fallback); the task's chat offers its owner the connection, and the
 hub continues the task by itself once the owner stored a model credential (ADR-079 §4). Model: the `model_id_pref`
-of the session's entry (the task's model, else the owner's `model_id`) if allowed for the access kind in the catalog,
+of the session's entry (the task's model, else for a child whose parent runs on another device its parent's model
+(§13, ADR-631 §7), else the owner's `model_id`) if allowed for the access kind in the catalog,
 else the catalog default (`platform`: `deepseek/deepseek-v4.1-flash-1017`; API key/subscription: Claude Code default,
 no `--model`). A required model (the task's, `model_required`, or a subagent's own, §10.7) is never replaced by the
 default: only the kinds whose catalog allows it are tried. Chosen kind and model are reported in `session_transition`. Exhausted

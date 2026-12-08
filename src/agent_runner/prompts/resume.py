@@ -278,8 +278,10 @@ class Resumer:
 
     async def _child_model(self, desired: Desired) -> Desired:
         """A child that asked for a model at its start keeps it as a required model (the hub's entry names the task's
-        model or the owner's default, never the child's own; HOT-31). One that asked for none keeps what `desired_of`
-        found: the task's model as a required model (ADR-641 section 2) or the owner's default."""
+        model, for a child whose parent runs on another device its parent's model, or the owner's default, never the
+        child's own; HOT-31). One that asked for none keeps what `desired_of` found: the task's model as a required
+        model (ADR-641 section 2), else its parent's model for a child whose parent runs on another device (ADR-631
+        section 7), or the owner's default."""
         if desired.depth == 0:
             return desired
         async with self.env.transaction() as conn:
