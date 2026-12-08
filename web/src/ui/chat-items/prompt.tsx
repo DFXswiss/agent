@@ -2,8 +2,9 @@
 // event, named from the org's verified `member.profile`; a person of DFX support as "Support <Name>", ADR-096), plain
 // text with its bare URLs as links (`LinkedText`, never Markdown), `CLIP_CHARS` characters at a time (HOT-05). A prompt the queue of the task names as withdrawn is marked
 // "Withdrawn", "Being withdrawn" or "Could not be withdrawn" (it had already reached the AI; ADR-083 section 3). The
-// files and images of the prompt follow the bubble (ADR-109, `attachments/PromptAttachments.tsx`). A prompt whose body
-// names the channel `telegram` (a Telegram text of the hosted orchestrator) is marked "via Telegram" next to its author.
+// files and images of the prompt follow the bubble (ADR-109, `attachments/PromptAttachments.tsx`). A prompt an agent
+// signed whose body names the channel `telegram` (a Telegram text of the hosted orchestrator; `core/chat/channel.ts`)
+// is marked "via Telegram" next to its author.
 import '../../core/i18n/lazy/queue';
 import { promptChannel } from '../../core/chat/channel';
 import { isRecord } from '../../core/registry';
@@ -37,12 +38,12 @@ export function useAuthorName(author: string | null): string {
 }
 
 export function Prompt({ item }: ChatItemProps) {
-  const { at, author, body, eventId, seq } = item as TimelineItem;
+  const { at, author, authorKind, body, eventId, seq } = item as TimelineItem;
   const { app } = useAppEnv();
   const { t } = useI18n();
   const withdrawal = useStore(selectWithdrawal(eventId!), app.store);
   const name = useAuthorName(author);
-  const channel = promptChannel(body);
+  const channel = promptChannel(body, authorKind);
   const { shown, more } = useClipped(isRecord(body) && typeof body.text === 'string' ? body.text : '', {
     controls: 'chat',
   });

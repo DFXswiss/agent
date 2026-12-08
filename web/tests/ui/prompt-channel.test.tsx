@@ -1,6 +1,7 @@
-// The mark "via Telegram" of a prompt whose verified body names the channel `telegram` (a Telegram text the hosted
-// orchestrator's agent signed as a prompt): next to the author in the tab Chat and in the meta line of the detailed
-// Claude Code look; a prompt without the field or with any other value has no mark. English and German.
+// The mark "via Telegram" of a prompt an agent signed whose verified body names the channel `telegram` (a Telegram text
+// the hosted orchestrator's agent signed as a prompt): next to the author in the tab Chat and in the meta line of the
+// detailed Claude Code look; a prompt without the field, with any other value or signed by a person (author kind
+// `user`, also with the field in its body) has no mark. English and German.
 import { screen, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { describe, expect, it } from 'vitest';
@@ -12,7 +13,7 @@ import { DetailedContext } from '../../src/ui/task-tabs/terminal/look';
 import { sessionRow, taskRow, taskWorld } from '../core/tasks/world';
 import { MAIN, mount, TASK } from './chat-world';
 
-const item = (author: string, body: unknown, eventId: string): TimelineItem => ({
+const item = (author: string, body: unknown, eventId: string, authorKind = 'agent'): TimelineItem => ({
   key: `k-${eventId}`,
   kind: 'prompt',
   source: 'event',
@@ -20,6 +21,7 @@ const item = (author: string, body: unknown, eventId: string): TimelineItem => (
   seq: 1,
   sessionId: MAIN,
   author,
+  authorKind,
   eventId,
   body,
   code: null,
@@ -50,12 +52,13 @@ const BODIES = {
 };
 
 describe('the mark "via Telegram"', () => {
-  it('marks only a prompt of the channel telegram in the tab Chat', async () => {
+  it('marks only an agent-signed prompt of the channel telegram in the tab Chat', async () => {
     await show((me) => (
       <>
         <Prompt item={item(me, BODIES.telegram, 'e1')} />
         <Prompt item={item(me, BODIES.web, 'e2')} />
         <Prompt item={item(me, BODIES.other, 'e3')} />
+        <Prompt item={item(me, BODIES.telegram, 'e4', 'user')} />
       </>
     ));
     const prompts = screen.getAllByTestId('chat.prompt');
@@ -65,14 +68,18 @@ describe('the mark "via Telegram"', () => {
     expect(within(prompts[0]!).getByTestId('chat.prompt.author')).toHaveTextContent('You');
     expect(within(prompts[1]!).queryByTestId('chat.prompt.channel')).toBeNull();
     expect(within(prompts[2]!).queryByTestId('chat.prompt.channel')).toBeNull();
+    // a person who writes the field into a prompt of their own: no mark
+    expect(within(prompts[3]!).queryByTestId('chat.prompt.channel')).toBeNull();
+    expect(within(prompts[3]!).getByTestId('chat.prompt.text')).toHaveTextContent('from the phone');
   });
 
-  it('marks only a prompt of the channel telegram in the Claude Code look, in German', async () => {
+  it('marks only an agent-signed prompt of the channel telegram in the Claude Code look, in German', async () => {
     await show(
       (me) => (
         <>
           <ClaudePrompt item={item(me, BODIES.telegram, 'e1')} />
           <ClaudePrompt item={item(me, BODIES.web, 'e2')} />
+          <ClaudePrompt item={item(me, BODIES.telegram, 'e3', 'user')} />
         </>
       ),
       'de',
@@ -82,5 +89,8 @@ describe('the mark "via Telegram"', () => {
     expect(within(prompts[0]!).getByTestId('claude.meta')).toHaveTextContent('Du · über Telegram');
     expect(prompts[1]).not.toHaveAttribute('data-channel');
     expect(within(prompts[1]!).getByTestId('claude.meta')).not.toHaveTextContent('Telegram');
+    // a person who writes the field into a prompt of their own: no mark
+    expect(prompts[2]).not.toHaveAttribute('data-channel');
+    expect(within(prompts[2]!).getByTestId('claude.meta')).not.toHaveTextContent('Telegram');
   });
 });

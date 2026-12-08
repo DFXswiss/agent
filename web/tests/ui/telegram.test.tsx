@@ -368,8 +368,15 @@ describe('TelegramView', () => {
   it('disconnects after one confirmation and reports a failure', async () => {
     const { hub } = await page({ seed: (h) => h.seed(botBody()) });
     fireEvent.click(await screen.findByTestId('telegram.disconnect'));
-    expect(screen.getByTestId('telegram.disconnect.confirm')).toHaveTextContent('Disconnect the bot?');
+    // the modal dialog of the web (`Dialog`), as "Delete" of the stored credentials
+    const dialog = screen.getByRole('dialog', { name: 'Disconnect the bot' });
+    expect(dialog).toHaveAttribute('data-testid', 'telegram.disconnect.confirm');
+    expect(dialog).toHaveTextContent('Disconnect the bot?');
     fireEvent.click(screen.getByTestId('telegram.disconnect.no'));
+    expect(screen.queryByTestId('telegram.disconnect.confirm')).toBeNull();
+    fireEvent.click(screen.getByTestId('telegram.disconnect'));
+    fireEvent.keyDown(screen.getByTestId('telegram.disconnect.confirm'), { key: 'Escape' });
+    expect(screen.queryByTestId('telegram.disconnect.confirm')).toBeNull();
     fireEvent.click(screen.getByTestId('telegram.disconnect'));
     hub.failDelete = new HubError('forbidden', 403);
     fireEvent.click(screen.getByTestId('telegram.disconnect.yes'));

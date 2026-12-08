@@ -27,6 +27,7 @@ import { catalogs, formatEventTime, type Locale, translate } from '../../../../c
 import { requestErrorCode } from '../../../../core/requests/client';
 import { useNow } from '../../../countdown/useNow';
 import { useI18n } from '../../../i18n';
+import { Dialog } from '../../../screens/members/Dialog';
 import { useAppEnv } from '../../../shell/context';
 import { BUTTON, PRIMARY } from '../credentials/DevicePicker';
 import { useReason } from '../github/reason';
@@ -282,39 +283,63 @@ function Disconnect({ onDone }: { readonly onDone: () => void }) {
   const { t } = useI18n();
   const reason = useReason();
   const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const confirm = async () => {
+    setBusy(true);
     setFailure(null);
     try {
       await deleteCredential(app.tasks, KIND);
       onDone();
     } catch (error) {
       setFailure(requestErrorCode(error));
+    } finally {
+      setBusy(false);
     }
   };
-  if (!asking)
-    return (
+  // the confirmation deletes the bot's credential record, as "Delete" of the stored credentials does
+  // (`CredentialList`): the same modal `Dialog`
+  return (
+    <>
       <button type="button" className={BUTTON} onClick={() => setAsking(true)} data-testid="telegram.disconnect">
         {t('telegram-bot.disconnect')}
       </button>
-    );
-  return (
-    <div className="flex flex-col gap-2" role="alertdialog" data-testid="telegram.disconnect.confirm">
-      <p>{t('telegram-bot.disconnect.confirm')}</p>
-      {failure !== null && (
-        <p role="alert" data-testid="telegram.disconnect.failed" data-code={failure}>
-          {t('telegram-bot.disconnect.failed', { reason: reason(failure) })}
-        </p>
+      {asking && (
+        <Dialog
+          title={t('telegram-bot.disconnect')}
+          testId="telegram.disconnect.confirm"
+          busy={busy}
+          onClose={() => setAsking(false)}
+        >
+          <p>{t('telegram-bot.disconnect.confirm')}</p>
+          {failure !== null && (
+            <p role="alert" data-testid="telegram.disconnect.failed" data-code={failure}>
+              {t('telegram-bot.disconnect.failed', { reason: reason(failure) })}
+            </p>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              className={PRIMARY}
+              onClick={() => void confirm()}
+              disabled={busy}
+              data-testid="telegram.disconnect.yes"
+            >
+              {t('telegram-bot.disconnect.yes')}
+            </button>
+            <button
+              type="button"
+              className={BUTTON}
+              onClick={() => setAsking(false)}
+              disabled={busy}
+              data-testid="telegram.disconnect.no"
+            >
+              {t('telegram-bot.disconnect.no')}
+            </button>
+          </div>
+        </Dialog>
       )}
-      <div className="flex flex-wrap gap-2">
-        <button type="button" className={PRIMARY} onClick={() => void confirm()} data-testid="telegram.disconnect.yes">
-          {t('telegram-bot.disconnect.yes')}
-        </button>
-        <button type="button" className={BUTTON} onClick={() => setAsking(false)} data-testid="telegram.disconnect.no">
-          {t('telegram-bot.disconnect.no')}
-        </button>
-      </div>
-    </div>
+    </>
   );
 }
 
