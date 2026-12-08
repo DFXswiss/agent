@@ -288,6 +288,9 @@ def set_task_profile(
         detail={"profile": name, "reads": None if profile is None else profile.reads},
     )
     effects.org_frame(task.org_id, "task", cast(dict[str, Any], rows.task_json(connection, task.id)))
+    # the effective profile of every session of the task follows (`session_row.effective_profile`)
+    for frame in rows.task_session_frames(connection, task.id):
+        effects.org_frame(task.org_id, "session", frame)
     for (device,) in connection.execute(
         "SELECT DISTINCT device_id FROM hub.session WHERE task_id = %s AND device_id IS NOT NULL"
         " AND state NOT IN ('stopped', 'failed') ORDER BY device_id",

@@ -1,9 +1,10 @@
 # ADR-320: The hosted orchestrator – one menu entry, set up in the background, kept across a pause and a VM switch; it only captures tasks and manages other sessions
 
 Status: Accepted (2026-11-30; §3 by the owner's decision of 2026-12-01; §1 model access and §1a by the owner's
-decision of 2026-12-04, see "Change of 2026-12-04"; its chat is also mirrored to the user's linked Telegram chats
-since ADR-706, see §3). §1 ("exactly one" and the replacement of another orchestrator) superseded by
-[ADR-432](432-any-number-of-orchestrators.md) (2026-12-02).
+decision of 2026-12-04, see "Change of 2026-12-04"; its chat is also mirrored to the user's linked Telegram
+chats since ADR-706, see §3). §1 ("exactly one" and the replacement of another orchestrator)
+superseded by [ADR-432](432-any-number-of-orchestrators.md) (2026-12-02); "exactly one per user" of the hosted
+orchestrator itself restored by [ADR-763](763-one-hosted-orchestrator-per-user.md) (2026-12-07, decision of the owner).
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §4 - from P4 the orchestrator's state is sealed between the guest and the central executor and the runner carries only ciphertext; a runner device of the platform no longer seals or opens it under `CK` (§2); devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [Idee 34](../KONZEPT.md#k-idee-34), [E-04](../KONZEPT.md#e-04), [E-11](../KONZEPT.md#e-11)
@@ -63,7 +64,10 @@ developing itself.
   `0088_hosted_orchestrator_tasks`), a second and every
   further one is created next to the others (no `409 id_conflict`), `GET /v1/me/orchestrator` adds the list
   `orchestrators`, and the page lists them with "New orchestrator", "Open" and "Close" instead of finding or creating
-  exactly one; the start described above runs for the one the person chose.
+  exactly one; the start described above runs for the one the person chose. **Restored by
+  [ADR-763](763-one-hosted-orchestrator-per-user.md) (2026-12-07):** exactly one hosted orchestrator per user, always
+  the same one: a second one is `409 orchestrator_unavailable` (reason `exists`, whatever the state of the first
+  one's task), the page finds or creates the one and opens it, and a closed one is reopened by the next opening.
 - Billing is that of every session of the task (KOR-31): the task is an ordinary task of the user. **Model access**
   (change of 2026-12-04): the orchestrator runs on the subscriptions of the user's other sessions, never on the
   user's own (private) subscription - its main session takes the platform's pool of an organization of the user
@@ -75,15 +79,16 @@ developing itself.
 `paused`, `connecting`, `running`), the `step` of a start (the session state), `since` when (the watchdog's
 `SINCE_SQL`), the `reason` (the failure reason, the pause reason or the task's waiting reason), `until` (when a
 model-quota pause ends by itself), `prompt_waiting` (a prompt already waits undelivered for the session) and
-`resumable` (a prompt of the user continues it now: an ended one, or a paused one unless only new credit ends the pause
+`resumable` (a prompt of the user continues it now: an ended one, a closed one - the prompt reopens its task, ADR-763
+§5 -, or a paused one unless only new credit ends the pause
 or its quota is still used up - and never while a prompt already waits, so no page, tab or click sends a second one).
 A quota pause whose `until` has passed, or that the runner reported ended, is resumable: an idle session paused for
 quota stays suspended until its next prompt (`agent_runner.model.fallback`), and the runner delivers that prompt once
 the pause ends. The page and the agent tool (its `api GET /v1/me/orchestrator`) show the status as it is and derive
 nothing (task 01a24219: no business computation in the client); every reason the platform reports has words in both
-languages. "Orchestrator wird gestartet" stands only for the phase `starting`. Opening an orchestrator ("Open", ADR-432 §7) continues
-it when it is resumable (one follow-up prompt: the resume prompt for a paused one, "kept across a pause", §4; the first prompt
-again for an ended one); a pause that cannot go on now, one still paused a minute after that prompt and any state that
+languages. "Orchestrator wird gestartet" stands only for the phase `starting`. Opening the orchestrator (the page,
+ADR-763) continues it when it is resumable (one follow-up prompt: the resume prompt for a paused one, "kept across a
+pause", §4; the first prompt again for an ended one and for a closed one, whose task the prompt reopens, ADR-763 §5); a pause that cannot go on now, one still paused a minute after that prompt and any state that
 lasts longer than a start (a long start, a stop, a failover) are shown with their reason, since when and when they
 continue; the page follows them live, goes on by itself once the phase changes or a resume becomes possible, and
 "Jetzt fortsetzen" stands where a resume is possible.
