@@ -2,7 +2,9 @@
 
 Every database test gets its own database `t_hub_<hex>` on the server of AGENT_HUB_TEST_POSTGRES (a superuser
 connection string of a throwaway PostgreSQL >= 16), owned by a fresh owner role, with a fresh writer role; both are
-dropped at the end. A missing variable fails the test, it never skips (pattern of the legacy tests/conftest.py).
+dropped at the end. A missing variable fails the test, it never skips (pattern of the legacy tests/conftest.py). A
+migrated database (`migrated_db`) is a copy of a template that `run_migrate` migrated once per test process, handed to
+the test's roles (`copy_template`).
 The app, key and client fixtures (HUB-02) follow the database fixtures.
 """
 
@@ -213,34 +215,58 @@ class MigratedTemplate:
     name: str
     owner_role: str
     writer_role: str
+    grants: sql.SQL
+    """The writer's privileges on the template's objects as one script of GRANT statements whose grantee is the
+    placeholder `{writer}` (`writer_grants`)."""
 
 
-# The privileges of the template's writer on the objects of a copy, as GRANT statements for the test's own writer:
-# relations, sequences, columns, schemas, functions and procedures, types (the forms the migrations grant).
-_WRITER_GRANTS = """
-SELECT 'GRANT ' || a.privilege_type || ' ON '
-       || CASE WHEN c.relkind = 'S' THEN 'SEQUENCE ' ELSE 'TABLE ' END || c.oid::regclass::text, a.is_grantable
+# The privileges of a writer on the objects of the database, one row per privilege: the privilege (a column privilege
+# with its column), the object and whether it may be granted on; relations, sequences, columns, schemas, functions and
+# procedures, types (the forms the migrations grant).
+_WRITER_PRIVILEGES = """
+SELECT a.privilege_type, CASE WHEN c.relkind = 'S' THEN 'SEQUENCE ' ELSE 'TABLE ' END || c.oid::regclass::text,
+       a.is_grantable
 FROM pg_catalog.pg_class c, pg_catalog.aclexplode(c.relacl) a
 WHERE a.grantee = %(role)s::regrole
 UNION ALL
-SELECT 'GRANT ' || a.privilege_type || ' (' || pg_catalog.quote_ident(t.attname) || ') ON TABLE '
-       || t.attrelid::regclass::text, a.is_grantable
+SELECT a.privilege_type || ' (' || pg_catalog.quote_ident(t.attname) || ')', 'TABLE ' || t.attrelid::regclass::text,
+       a.is_grantable
 FROM pg_catalog.pg_attribute t, pg_catalog.aclexplode(t.attacl) a
 WHERE a.grantee = %(role)s::regrole
 UNION ALL
-SELECT 'GRANT ' || a.privilege_type || ' ON SCHEMA ' || pg_catalog.quote_ident(n.nspname), a.is_grantable
+SELECT a.privilege_type, 'SCHEMA ' || pg_catalog.quote_ident(n.nspname), a.is_grantable
 FROM pg_catalog.pg_namespace n, pg_catalog.aclexplode(n.nspacl) a
 WHERE a.grantee = %(role)s::regrole
 UNION ALL
-SELECT 'GRANT ' || a.privilege_type || CASE WHEN p.prokind = 'p' THEN ' ON PROCEDURE ' ELSE ' ON FUNCTION ' END
-       || p.oid::regprocedure::text, a.is_grantable
+SELECT a.privilege_type, CASE WHEN p.prokind = 'p' THEN 'PROCEDURE ' ELSE 'FUNCTION ' END || p.oid::regprocedure::text,
+       a.is_grantable
 FROM pg_catalog.pg_proc p, pg_catalog.aclexplode(p.proacl) a
 WHERE a.grantee = %(role)s::regrole
 UNION ALL
-SELECT 'GRANT ' || a.privilege_type || ' ON TYPE ' || y.oid::regtype::text, a.is_grantable
+SELECT a.privilege_type, 'TYPE ' || y.oid::regtype::text, a.is_grantable
 FROM pg_catalog.pg_type y, pg_catalog.aclexplode(y.typacl) a
 WHERE a.grantee = %(role)s::regrole
 """
+
+
+def writer_grants(admin: psycopg.Connection[Any], role: str) -> sql.SQL:
+    """The privileges of `role` in the database of `admin` as one script of GRANT statements, one per object and grant
+    option, whose grantee is the placeholder `{writer}` (one round trip for a copy instead of one per privilege). The
+    privilege and object texts come from the catalog (`privilege_type`, `regclass`, `regprocedure`, `regtype`, quoted
+    identifiers); braces in them are escaped for `format`."""
+    objects: dict[tuple[str, bool], list[str]] = {}
+    for privilege, target, grantable in admin.execute(_WRITER_PRIVILEGES, {"role": role}).fetchall():
+        objects.setdefault((target, grantable), []).append(privilege)
+
+    def literal(text: str) -> str:
+        return text.replace("{", "{{").replace("}", "}}")
+
+    script = "".join(
+        f"GRANT {literal(', '.join(sorted(privileges)))} ON {literal(target)} TO {{writer}}"
+        f"{' WITH GRANT OPTION' if grantable else ''};\n"
+        for (target, grantable), privileges in sorted(objects.items())
+    )
+    return sql.SQL(script)
 
 
 def make_template(params: dict[str, Any]) -> tuple[HubDatabase, MigratedTemplate]:
@@ -270,6 +296,8 @@ def make_template(params: dict[str, Any]) -> tuple[HubDatabase, MigratedTemplate
     try:
         line, code = run_migrate(database.migrate_env())
         assert code == 0, line
+        with database.admin() as admin:
+            grants = writer_grants(admin, database.writer_role)
         with psycopg.connect(**params, autocommit=True) as admin:
             admin.execute(sql.SQL("ALTER DATABASE {} OWNER TO CURRENT_USER").format(sql.Identifier(database.name)))
             admin.execute(sql.SQL("ALTER DATABASE {} ALLOW_CONNECTIONS false").format(sql.Identifier(database.name)))
@@ -277,7 +305,7 @@ def make_template(params: dict[str, Any]) -> tuple[HubDatabase, MigratedTemplate
         with psycopg.connect(**params, autocommit=True) as admin:
             drop_database(admin, database.name, (database.writer_role, database.owner_role))
         raise
-    return database, MigratedTemplate(database.name, database.owner_role, database.writer_role)
+    return database, MigratedTemplate(database.name, database.owner_role, database.writer_role, grants)
 
 
 _TEMPLATES: dict[str, MigratedTemplate] = {}
@@ -314,20 +342,25 @@ def copy_template(database: HubDatabase, template: MigratedTemplate) -> None:
                 name, sql.Identifier(template.name), sql.Identifier(database.owner_role)
             )
         )
-    writer = sql.Identifier(database.writer_role)
-    with database.admin(autocommit=False) as admin:
-        admin.execute(
-            sql.SQL("REASSIGN OWNED BY {} TO {}").format(
-                sql.Identifier(template.owner_role), sql.Identifier(database.owner_role)
-            )
-        )
-        for grant, grantable in admin.execute(_WRITER_GRANTS, {"role": template.writer_role}).fetchall():
-            option = sql.SQL(" WITH GRANT OPTION" if grantable else "")
-            admin.execute(sql.SQL("{} TO {}{}").format(sql.SQL(grant), writer, option))
-        admin.execute(sql.SQL("DROP OWNED BY {}").format(sql.Identifier(template.writer_role)))
-        admin.execute(sql.SQL("REVOKE ALL ON DATABASE {} FROM PUBLIC").format(name))
-        admin.execute(sql.SQL("GRANT CONNECT ON DATABASE {} TO {}").format(name, writer))
-        admin.commit()
+    names = {
+        "template_owner": sql.Identifier(template.owner_role),
+        "owner": sql.Identifier(database.owner_role),
+        "template_writer": sql.Identifier(template.writer_role),
+        "database": name,
+        "writer": sql.Identifier(database.writer_role),
+    }
+    script = (
+        sql.SQL("BEGIN;\nREASSIGN OWNED BY {template_owner} TO {owner};\n").format(**names)
+        + template.grants.format(**names)
+        + sql.SQL(
+            "DROP OWNED BY {template_writer};\n"
+            "REVOKE ALL ON DATABASE {database} FROM PUBLIC;\n"
+            "GRANT CONNECT ON DATABASE {database} TO {writer};\n"
+            "COMMIT;"
+        ).format(**names)
+    )
+    with database.admin() as admin:
+        admin.execute(script)  # one round trip, one transaction
 
 
 @pytest.fixture
