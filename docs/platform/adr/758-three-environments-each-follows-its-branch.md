@@ -131,8 +131,14 @@ In this order, for the head commit of the environment's branch; the running hub 
    file is applied in one transaction. Red (`failed <step>`): the transaction is rolled back, the schema is the old
    one; start the previous image and mark the commit. No restore is needed. The one exception is a connection that
    breaks during the commit of that transaction: `failed migrate` is printed although the migration may be applied,
-   so after a red step 5 the timer reads the plan again (`migrate --plan` of the new image) and, when nothing is
-   pending any more, takes the way back of step 6 for an applied migration.
+   so after a red step 5 of a release whose plan (step 2) had a pending migration the timer reads the plan again
+   (`migrate --plan` of the new image) before any image starts: still the same pending versions - rolled back,
+   start the previous image as above; nothing pending any more - the migration is applied, take the way back of
+   step 6 for an applied migration (restore point, then the previous image). When that second plan is red as well
+   (the database is still unreachable), whether the migration is applied is unknown: no image starts, the hub stays
+   stopped, the timer raises an alert and reads the plan again until it answers, and only its answer decides the way
+   back. A release whose step 2 had nothing pending needs no second read: its schema did not change (apart from the
+   one-time widening of `hub.schema_version.version`, which the previous image accepts).
 6. **Start** the hub of the new image and **check** it: `GET /v1/health`, and the checks of the stack. Red without a
    migration in step 5: start the previous image on the same database. Red after a migration was applied: the way
    back restores the restore point of step 3 and then starts the previous image; writes since step 3 are lost
