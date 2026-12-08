@@ -338,6 +338,9 @@ async def _continue(deliverer: Any, session_id: str, pause: pauses.Pause) -> boo
             audit = acting.continued(
                 task_id=current.task_id, session_id=session_id, prompt_id=continued, actor_id=actor, cause=CAUSE
             )
+            async with env.transaction() as conn:
+                # the sentence continues a turn the rate limit ended as well: its retry is not handed over again
+                await retry.handed_over(conn, session_id, datetime.fromtimestamp(env.wall(), UTC))
             await _end(env, session_id, audit)
             return False
         await _end(env, session_id)
@@ -499,6 +502,9 @@ async def _renewed(deliverer: Any, session_id: str, refused: revocation.Refusal,
         except (GuestError, RunnerError) as exc:
             _line(env, f"model_continue_failed session_id={session_id} code={exc.code}")
             return True
+        async with env.transaction() as conn:
+            # a turn the rate limit ended as well is continued by this sentence: its retry is not handed over again
+            await retry.handed_over(conn, session_id, datetime.fromtimestamp(env.wall(), UTC))
     revocation.settle(env.context, session_id, continued=True)
     _line(
         env,

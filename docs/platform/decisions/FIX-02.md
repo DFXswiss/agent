@@ -108,12 +108,15 @@ after "API Error: Request rejected (429)" until a person wrote, reviewer subagen
 did not hold. The model pause recorded a session that was already `idle` after the refused turn as not interrupted
 (`model.fallback.check`: `interrupted` only for `working`) and ended at the release without a continuation, while
 `model.retry` dropped its row because the pause held the session; and three continuations cover about 14 minutes, far
-less than a subscription's limit. Changed: an `idle` session whose continuation is due counts as interrupted, so the
-pause continues it; `model.retry` keeps its row due while a model pause holds the session (only a credit pause drops
-it); a `rate_limit` is tried again every 30 minutes after the three continuations, for up to 8 days; the wait of a
-main session is reported to the hub (`session_wait`), so the task list shows it waiting for model capacity with the
-expected time; subagents are continued the same way instead of being stopped (`model_quota_exhausted`) or failed
-(`agent_exited`) - their turn stays their instruction's turn, and the continued turn's answer is its result.
+less than a subscription's limit. A credit pause did the same to such a session. Changed: an `idle` session whose
+continuation is due counts as interrupted, so the model pause continues it (and marks the retry handed over, so the
+turn is not continued twice); `model.retry` keeps its row due while a credit or model pause holds the session and
+continues it after a credit pause itself; a `rate_limit` is tried again every 30 minutes after the three
+continuations, for up to 8 days; the task list shows the wait through the model pause's `session_wait` with its release
+time (the retry reports no wait of its own: at the hub a `wait_until` means the session holds its prompts, which a
+retry does not); subagents are continued the same way instead of being stopped (`model_quota_exhausted`) or failed
+(`agent_exited`) - their turn stays their instruction's turn, the continued turn's answer is its result, and the
+parent's next instruction waits for that turn as behind any running turn (`subagent.stop` ends the wait).
 
 ## 6. Measurement
 

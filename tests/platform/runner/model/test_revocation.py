@@ -27,7 +27,7 @@ import pytest
 from agent_runner.billing import pause as credit
 from agent_runner.credentials import cache, subscriptions
 from agent_runner.guestlink.errors import GuestUnreachable
-from agent_runner.model import access, fallback, gateways, operator, pauses, policy, revocation
+from agent_runner.model import access, fallback, gateways, operator, pauses, policy, retry, revocation
 from agent_runner.model.operator import Entry, Use
 from agent_runner.quota import renewal
 from agent_runner.vm import records as vm_records
@@ -161,7 +161,14 @@ def test_a_new_token_that_arrived_before_the_refusal_continues_at_once(store_dsn
         assert held_token(found, sid) == NEW
         found.emit(401, sid)  # the late record of the request that carried the former token
         await found.consume()
+        # the turn had ended on a rate limit as well: the renewal sentence continues it, the retry does not again
+        journal = SimpleNamespace(env=found.kit.session_env)
+        async with found.env.pool.connection() as conn:
+            await retry.observe(journal, conn, await found.stored(sid), {"state": "idle", "stop_error": "rate_limit"})
         await fallback.run_once(found.deliverer)
+        assert found.guest.texts() == [fallback.RENEWED]
+        found.wall.now += retry.BACKOFF_S[0]
+        await retry.run_once(found.deliverer)
         assert found.guest.texts() == [fallback.RENEWED]
         assert await audits(found) == []  # an older hub: no audit row
 

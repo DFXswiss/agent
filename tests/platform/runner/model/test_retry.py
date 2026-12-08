@@ -1,9 +1,9 @@
 """U-RUN-model retry (FIX-02): a turn Claude Code ended with a retryable `StopFailure` (`rate_limit`, `overloaded`,
 `server_error`) is continued by the platform after a backoff - three times, a rate limit for as long as a
 subscription's limit lasts -, with the platform's sender line and the person of the interrupted turn, for main
-sessions and subagents; the wait is shown at the hub; a person's prompt, a normal turn end, another error, a credit
-pause or an ended session leave it alone, a model pause keeps it due. Real session starts against the fake guest over
-a real store; the deliverer of the prompt area holds the session locks."""
+sessions and subagents; a person's prompt, a normal turn end, another error or an ended session leave it alone, a
+credit or model pause keeps it due, and a turn another continuation took on is not continued again. Real session
+starts against the fake guest over a real store; the deliverer of the prompt area holds the session locks."""
 
 from __future__ import annotations
 
@@ -18,14 +18,13 @@ import pytest
 from agent_runner.billing import pause as credit
 from agent_runner.credentials import acting
 from agent_runner.guestlink.errors import GuestUnreachable
-from agent_runner.model import pauses, retry
+from agent_runner.model import retry
 from agent_runner.model import session_state as model_state
 from agent_runner.prompts import speaker
 from agent_runner.prompts.resume import RESUMED, RETRY
 from agent_runner.registry import ROOT_PACKAGE
 from agent_runner.sessions import records
 from agent_runner.sessions.extensions import state_observers
-from agent_runner.sessions.records import time_text
 from agent_runner.subagents import instructions
 
 from ..sessions.kit import session_id
@@ -213,58 +212,58 @@ def test_the_backoff_of_each_error() -> None:
     assert retry.LIMIT_WAIT_S <= total < retry.LIMIT_WAIT_S + retry.LIMIT_BACKOFF_S
 
 
-def test_the_wait_is_shown_at_the_hub_until_the_turn_is_continued_or_dropped(store_dsn: str) -> None:
-    """The task list shows a main session whose turn waits for model capacity with the expected time (`session_wait`),
-    and the wait is cleared once it is continued or a person wrote; a normal turn end without a wait sends nothing."""
+def test_a_credit_or_model_pause_keeps_the_retry_due_and_it_continues_the_session_afterwards(
+    store_dsn: str, monkeypatch: Any
+) -> None:
+    """Before the fix a pause dropped the row ("that pause continues the turn itself"), but a credit or model pause of
+    an idle session leaves it suspended: the turn was never continued. The row stays due while the pause holds and
+    continues the session once it no longer does; the retry reports no wait to the hub (a wait there means the
+    session holds its prompts, which a retry does not)."""
 
     async def body(found: FKit) -> None:
         sid = await started(found)
-        await observe(found, sid, {"state": "idle", "at": "x"})  # a normal end: no wait to clear
-        assert await waits(found) == []
         await failed(found, sid)
-        assert await waits(found) == [(sid, time_text(T0 + 60))]
         found.wall.now = T0 + 60
+        held = [True]
+        monkeypatch.setattr(credit, "deferred", lambda _env, _session: held[0])
         await retry.run_once(found.deliverer)
-        assert await waits(found) == [(sid, time_text(T0 + 60)), (sid, None)]
-        await failed(found, sid)
-        await observe(found, sid, {"state": "prompt_accepted", "prompt_id": "01a21df5-0000-7000-8000-000000000001"})
-        assert await waits(found) == [(sid, time_text(T0 + 60)), (sid, None), (sid, time_text(T0 + 240)), (sid, None)]
+        assert found.guest.texts() == []
+        assert (await row(found, sid) or ())[3] is None  # still due
+        held[0] = False
+        await retry.run_once(found.deliverer)
+        assert found.guest.texts() == [retry.CONTINUATION]
+        assert await waits(found) == []
 
     run(store_dsn, body)
 
 
-def test_a_wait_under_a_model_pause_is_reported_by_the_pause(store_dsn: str) -> None:
+def test_a_turn_another_continuation_took_on_is_not_continued_again(store_dsn: str) -> None:
     async def body(found: FKit) -> None:
         sid = await started(found)
-        async with found.env.pool.connection() as conn:
-            await pauses.record(
-                conn,
-                sid,
-                kind=pauses.WAIT,
-                interrupted=False,
-                at=T0,
-                until=T0 + 3600,
-                choice=False,
-                from_access="subscription",
-                from_model=None,
-            )
         await failed(found, sid)
-        await observe(found, sid, {"state": "idle", "at": "x"})
-        assert await waits(found) == []
+        found.wall.now = T0 + 60
+        async with found.env.pool.connection() as conn:
+            await retry.handed_over(conn, sid, at(T0 + 30))
+            await retry.handed_over(conn, sid, at(T0 + 50))  # handed over once: the time stays
+            assert not await retry.waiting(conn, sid)
+        await retry.run_once(found.deliverer)
+        assert found.guest.texts() == []
+        assert await row(found, sid) == ("rate_limit", 0, at(T0 + 60), at(T0 + 30))
+        await failed(found, sid)  # that turn was refused as well: due again
+        assert (await row(found, sid) or ())[3] is None
 
     run(store_dsn, body)
 
 
 def test_a_subagents_turn_is_continued_too_and_ends_when_the_retry_is_given_up(store_dsn: str) -> None:
     """Reviewer subagents failed on the rate limit and had to be started again: a child's turn is continued like a
-    main session's, its wait is not reported (the task list shows its main session), and when the platform gives up
-    the child's instruction turn ends, so the child fails as before (`subagents.turns`)."""
+    main session's, and when the platform gives up the child's instruction turn ends, so the child fails as before
+    (`subagents.turns`)."""
 
     async def body(found: FKit) -> None:
         child = await child_of(found)
         await failed(found, child)
         assert await row(found, child) == ("rate_limit", 0, at(T0 + 60), None)
-        assert await waits(found) == []
         found.wall.now = T0 + 60
         await retry.run_once(found.deliverer)
         assert found.guest.texts() == [retry.CONTINUATION]
@@ -335,22 +334,20 @@ def test_the_continuation_defer_and_waiting_helpers(store_dsn: str) -> None:
     run(store_dsn, body)
 
 
-@pytest.mark.parametrize("case", ["working", "stopped", "person", "paused"])
-def test_a_due_retry_is_dropped_when_the_session_moved_on(store_dsn: str, case: str, monkeypatch: Any) -> None:
+@pytest.mark.parametrize("case", ["working", "stopped", "person"])
+def test_a_due_retry_is_dropped_when_the_session_moved_on(store_dsn: str, case: str) -> None:
     async def body(found: FKit) -> None:
         sid = await started(found)
         await failed(found, sid)
         found.wall.now = T0 + 60
         if case in ("working", "stopped"):
             await found.state(sid, case)
-        elif case == "person":
+        else:
             async with found.env.pool.connection() as conn:
                 await conn.execute(
                     "INSERT INTO runner.prompt_delivery (event_id, session_id, state) VALUES (%s, %s, 'pending')",
                     ("01a21df5-0000-7000-8000-0000000000aa", sid),
                 )
-        else:
-            monkeypatch.setattr(credit, "deferred", lambda _env, _session: True)
         await retry.run_once(found.deliverer)
         assert found.guest.texts() == []
         assert await row(found, sid) is None

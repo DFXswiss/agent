@@ -10,28 +10,32 @@ idle until a person wrote again, although the instruction was not done.
     continuations since its last normal turn end is left to the person (row removed, logged `retry_exhausted`) - except
     for `rate_limit`: a subscription's five-hour or weekly limit lasts hours or days, far longer than the backoff, so
     such a turn keeps waiting and is tried again every `LIMIT_BACKOFF_S` until `LIMIT_ATTEMPTS` (about `LIMIT_WAIT_S`,
-    the longest limit of a subscription) - the task waits for capacity instead of stopping for good;
+    the longest limit of a subscription) - the task waits for capacity instead of stopping for good. No clock of the
+    model area fits that wait: a confirmed used-up access is waited for by the model pause until its release
+    (`model.fallback`), this one is for the refusals that are not (or not yet) confirmed;
   * `idle` without `stop_error` or with another one (a normal end, an error a retry cannot help) removes the row;
-  * `prompt_accepted` of any other prompt than this row's continuation removes the row: a person (or, for a subagent,
-    its parent) wrote, so the platform does not continue on its own.
-  Towards a hub with `model_fallback.api` the wait of a main session is told with the outbox item `session_wait`
-  (`model.pauses.report`, `wait_until` = the row's `due_at`), so the task list shows it as waiting for model capacity
-  with the expected time; the wait is cleared once the row is continued or removed, unless a model pause
-  (`model.pauses`) holds the session and reports its own wait.
+  * `prompt_accepted` of any other prompt than this row's continuation removes the row: a person wrote (or a
+    platform continuation of its own took the turn on), so this one does not continue it.
+  The task list shows the wait through the model pause: once the access is confirmed used up, the pause reports
+  `session_wait` with its release time (`model.pauses.report`). This row reports nothing to the hub: at the hub a
+  `wait_until` means the session holds its prompts, and this one does not - a person's prompt is delivered at once.
   A subagent's turn that ended this way stays its instruction's turn (`subagents.session_state` does not end it, and
-  the continuation does not bound it, `is_continuation`), so its result is the continued turn's answer; when the retry
-  is given up here, the turn is ended (`subagents.instructions.turn_ended`) and the child fails as before
-  (`subagents.turns`).
+  the continuation does not bound it, `is_continuation`), so its result is the continued turn's answer. Until that turn
+  ended, the parent's next instruction waits like behind any running turn (`subagents.instructions.ahead`) and
+  `get_subagent_result` answers `working`; the parent ends the wait with `subagent.stop`. When the retry is given up
+  here, the turn is ended (`subagents.instructions.turn_ended`) and the child fails as before (`subagents.turns`).
 - `run_once(deliverer)` (from the daemon task `model_fallback`, every `fallback.TICK_S`): every due row whose session
-  is still idle (or suspended by the idle timer: a main session is resumed first) gets the continuation `CONTINUATION`
-  with the platform's sender line `speaker.PLATFORM_RETRY` and a stable prompt ID per failure (`prompt_id`), recorded
-  first with the person of the interrupted turn (`credentials.acting.turn_actor`, `credentials.acting.continuation`
-  with the cause `retry`), so the continued turn keeps that person's GitHub connection. Under the deliverer's lock of
-  the session, like every other prompt. A row is dropped when the session ended, when a person's prompt waits for it
-  (it starts the next turn anyway) or while the organization's credit is used up (`billing.pause.deferred`: that pause
-  continues the turn itself). While a model pause holds the session (`model.pauses.held`) the row stays due: the pause
-  continues the turn once capacity is back (`waiting`: the pause counts it as interrupted, `model.fallback`), and
-  should the pause end without that, this row does. A guest that cannot be reached leaves the row due for the next run.
+  is still idle (or suspended by the idle timer or a pause: a main session is resumed first) gets the continuation
+  `CONTINUATION` with the platform's sender line `speaker.PLATFORM_RETRY` and a stable prompt ID per failure
+  (`prompt_id`), recorded first with the person of the interrupted turn (`credentials.acting.turn_actor`,
+  `credentials.acting.continuation` with the cause `retry`), so the continued turn keeps that person's GitHub
+  connection. Under the deliverer's lock of the session, like every other prompt. A row is dropped when the session
+  ended or when a person's prompt waits for it (it starts the next turn anyway). While a credit or model pause holds
+  the session (`billing.pause.deferred`) the row stays due: a model pause continues the turn once capacity is back
+  (`waiting`: the pause counts it as interrupted, `model.fallback`, and marks the row handed over with its sentence,
+  `handed_over`, so the turn is not continued twice); a credit pause records an idle session as not interrupted and
+  leaves it suspended, so this row continues it once the credit allows it. A guest that cannot be reached leaves the
+  row due for the next run.
 - `defer(conn, session_id, until)`: a row that is due before `until` (the release time of the session's used-up
   access, `model.fallback`) waits until then.
 """
@@ -51,7 +55,6 @@ from agent_runner.credentials import acting
 from agent_runner.crypto.ids import uuid7
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError
-from agent_runner.model import pauses as model_pauses
 from agent_runner.prompts import queue, speaker
 from agent_runner.prompts.resume import RESUMED, vm_running
 from agent_runner.sessions import records
@@ -122,6 +125,15 @@ async def is_continuation(conn: AsyncConnection[Any], session_id: str, prompt: o
     return found is not None and prompt == prompt_id(session_id, found[0])
 
 
+async def handed_over(conn: AsyncConnection[Any], session_id: str, at: datetime) -> None:
+    """Another continuation of the platform took the turn on (`model.fallback`): the row is no longer due, so the turn
+    is never continued twice; that prompt's acceptance removes it (`observe`), a new refusal makes it due again."""
+    await conn.execute(
+        "UPDATE runner.turn_retry SET continued_at = %s WHERE session_id = %s AND continued_at IS NULL",
+        (at, session_id),
+    )
+
+
 async def defer(conn: AsyncConnection[Any], session_id: str, until: datetime) -> None:
     """A due continuation waits until `until` (module docstring)."""
     await conn.execute(
@@ -130,25 +142,8 @@ async def defer(conn: AsyncConnection[Any], session_id: str, until: datetime) ->
     )
 
 
-async def _report(conn: AsyncConnection[Any], env: Any, session: LocalSession, until: datetime | None) -> None:
-    """The wait of a main session towards the hub (module docstring); a model pause reports its own."""
-    if session.depth > 0 or await model_pauses.get(conn, session.id) is not None:
-        return
-    await model_pauses.report(conn, env, session.id, None if until is None else until.timestamp(), False)
-
-
-async def _drop(conn: AsyncConnection[Any], env: Any, session: LocalSession | None, session_id: str) -> None:
-    """Remove the row; its wait is cleared at the hub when there was one."""
-    cursor = await conn.execute("DELETE FROM runner.turn_retry WHERE session_id = %s RETURNING 1", (session_id,))
-    if await cursor.fetchone() is not None and session is not None:
-        await _report(conn, env, session, None)
-
-
-async def _give_up(conn: AsyncConnection[Any], env: Any, session: LocalSession) -> None:
-    """Remove the row; a subagent's turn ends with it (module docstring)."""
-    await _drop(conn, env, session, session.id)
-    if session.depth > 0:
-        await instructions.turn_ended(conn, session.id, datetime.fromtimestamp(env.wall(), UTC))
+async def _drop(conn: AsyncConnection[Any], session_id: str) -> None:
+    await conn.execute("DELETE FROM runner.turn_retry WHERE session_id = %s", (session_id,))
 
 
 async def observe(journal: Any, conn: AsyncConnection[Any], session: LocalSession, body: Mapping[str, Any]) -> None:
@@ -158,30 +153,30 @@ async def observe(journal: Any, conn: AsyncConnection[Any], session: LocalSessio
     if state == "prompt_accepted":
         found = await _row(conn, session.id)
         if found is not None and body.get("prompt_id") != prompt_id(session.id, found[1]):
-            await _drop(conn, env, session, session.id)
+            await _drop(conn, session.id)
         return
     if state != "idle":
         return
     error = body.get("stop_error")
     if not isinstance(error, str) or error not in RETRYABLE:
-        await _drop(conn, env, session, session.id)
+        await _drop(conn, session.id)
         return
     found = await _row(conn, session.id)
     attempts = 0 if found is None else found[0]
     delay = backoff(error, attempts)
     if delay is None:
-        await _give_up(conn, env, session)
+        await _drop(conn, session.id)
+        if session.depth > 0:
+            await instructions.turn_ended(conn, session.id, datetime.fromtimestamp(env.wall(), UTC))
         _line(env, f"retry_exhausted session_id={session.id} stop_error={error} attempts={attempts}")
         return
     now = datetime.fromtimestamp(env.wall(), UTC)
-    due = now + timedelta(seconds=delay)
     await conn.execute(
         "INSERT INTO runner.turn_retry (session_id, stop_error, failed_at, attempts, due_at)"
         " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (session_id) DO UPDATE SET stop_error = EXCLUDED.stop_error,"
         " failed_at = EXCLUDED.failed_at, due_at = EXCLUDED.due_at, continued_at = NULL",
-        (session.id, error, now, attempts, due),
+        (session.id, error, now, attempts, now + timedelta(seconds=delay)),
     )
-    await _report(conn, env, session, due)
     _line(env, f"retry_scheduled session_id={session.id} stop_error={error} attempt={attempts + 1}")
 
 
@@ -219,14 +214,10 @@ async def _ready(deliverer: Any, session_id: str) -> tuple[int, datetime] | None
         if found is None:
             return None
         if session is None or session.state not in WAITING or await _person_waits(conn, session_id):
-            await _drop(conn, env, session, session_id)
+            await _drop(conn, session_id)
             return None
-    if model_pauses.held(env.context, session_id):
-        return None  # the model pause continues the turn once capacity is back (module docstring)
     if credit.deferred(env, session):
-        async with env.transaction() as conn:
-            await _give_up(conn, env, session)
-        return None
+        return None  # a credit or model pause holds the session: the row stays due (module docstring)
     # a subagent is resumed by its own area only (`subagents.turns`)
     if session.state == "suspended" and (session.depth > 0 or await deliverer.resumer.resume(session) != RESUMED):
         return None
@@ -261,6 +252,4 @@ async def _continue(deliverer: Any, session_id: str) -> None:
             "UPDATE runner.turn_retry SET attempts = %s, continued_at = %s WHERE session_id = %s",
             (attempts + 1, datetime.fromtimestamp(env.wall(), UTC), session_id),
         )
-        assert current is not None  # its VM runs: it was found above
-        await _report(conn, env, current, None)
     _line(env, f"retry_continued session_id={session_id} attempt={attempts + 1} actor={'yes' if actor else 'none'}")

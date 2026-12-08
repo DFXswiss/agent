@@ -216,15 +216,18 @@ def test_a_rate_limited_idle_turn_on_a_used_up_access_is_continued_once_capacity
         await fallback.run_once(found.deliverer)
         assert found.guest.texts() == [fallback.AVAILABLE]
         assert await found.pause_row(sid) is None
-        # the continuation's acceptance ends the retry: nothing is handed over twice
+        # the daemon task runs the retries right after, the resumed session idle before it accepted the sentence: the
+        # turn was handed over, it is not continued twice
+        await found.state(sid, "idle")
+        await retry.run_once(found.deliverer)
+        assert found.guest.texts() == [fallback.AVAILABLE]
+        # the continuation's acceptance ends the retry
         continued = fallback.prompt_id(sid, pause.paused_at)
         async with found.env.pool.connection() as conn:
             await retry.observe(
                 journal, conn, await found.stored(sid), {"state": "prompt_accepted", "prompt_id": continued}
             )
         assert await retry_due(found, sid) is None
-        await retry.run_once(found.deliverer)
-        assert found.guest.texts() == [fallback.AVAILABLE]
 
     run(store_dsn, None, body, desired_state=state(entry(1), api=False))
 

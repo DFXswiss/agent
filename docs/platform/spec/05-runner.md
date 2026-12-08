@@ -2363,10 +2363,12 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
   ends normally; a `rate_limit` then every 30 minutes for up to 8 days, the longest limit of a subscription -
   with the sentence "The model provider refused the last request for a while (rate limit or overload), so your last
   turn ended early. Continue the interrupted work where you stopped." and the platform's sender line
-  (`runner.turn_retry`). A person's waiting prompt, an ended session or a credit pause drops it; while a model pause
-  holds the session it stays due, and the pause counts the idle session as interrupted, so it continues the turn with
-  its own sentence at the release. The wait of a main session is sent as `session_wait` with `wait_until` = the next
-  continuation (cleared when it is handed over or dropped). A subagent's turn ended this way stays its instruction's
+  (`runner.turn_retry`). A person's waiting prompt or an ended session drops it; while a credit or model pause holds
+  the session it stays due. A model pause counts the idle session as interrupted, so it continues the turn with its
+  own sentence at the release (and marks the retry handed over, so the turn is not continued twice; the same after a
+  renewal sentence); after a credit pause the retry continues the session itself. The wait shows in the task list
+  through the model pause's `session_wait` (its release time); the retry itself reports nothing to the hub, because
+  there a `wait_until` means the session holds its prompts. A subagent's turn ended this way stays its instruction's
   turn (no `agent_exited`, no ping; the continuation bounds nothing), its continuation waits for the release of its
   used-up access instead of the subagent being stopped, and when the platform gives up the turn ends and the subagent
   fails as before. The
@@ -3239,7 +3241,10 @@ A new need of sessions is checked against this rule before a VM tool is offered 
 - **Turns.** A child keeps running after a turn: when a turn ends (`idle`), the last assistant message (≤ 64 KiB)
   is the result of that instruction and the parent gets the ping `subagent.finished` (per turn, ping ID stable per
   child and instruction, `ref` = the child; only for a parent that has not ended). A turn that ends with
-  `StopFailure` fails the child `agent_exited`. An idle child is suspended after `AGENT_RUNNER_SESSION_IDLE_SECONDS`
+  `StopFailure` fails the child `agent_exited` - except a retryable model error (`rate_limit`, `overloaded`,
+  `server_error`): that turn stays the instruction's turn and the platform continues it (§ "Model rate limit"), and
+  only when it gives up does the child fail. Until then the parent's next instruction waits as behind any running
+  turn and the result answers `working`; `subagent.stop` ends the wait. An idle child is suspended after `AGENT_RUNNER_SESSION_IDLE_SECONDS`
   like a main session (never while an instruction waits, never while a person's terminal is on its pane, its idle time
   counting from when the last one left) and resumed with its conversation by the next instruction or by a person's
   window (section 11.3b; a child woken so is `idle` once its agent is ready and is suspended again the same way). A
