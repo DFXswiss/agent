@@ -297,7 +297,7 @@ def test_a_repository_the_app_is_not_installed_on_is_unread_as_not_found(
         async def __aenter__(self) -> Any:
             raise NotInstalled("octo-org/hello", "octo-agent")
 
-        async def __aexit__(self, *_exc: object) -> None:  # pragma: no cover - never entered
+        async def __aexit__(self, *_exc: object) -> None:  # never entered
             return None
 
     async def body(r: R10) -> None:
@@ -440,7 +440,7 @@ def test_an_identity_the_hub_or_the_device_cannot_open_is_unread(
         async def __aenter__(self) -> Any:
             raise failure
 
-        async def __aexit__(self, *_exc: object) -> None:  # pragma: no cover - never entered
+        async def __aexit__(self, *_exc: object) -> None:  # never entered
             return None
 
     async def body(r: R10) -> None:
