@@ -79,6 +79,32 @@ def test_only_the_device_of_the_hosted_orchestrator_serves_the_link(bot: Bot) ->
     assert bot.rows("SELECT count(*) FROM hub.device_request WHERE user_id = %s", bot.user.id) == [(1,)]
 
 
+def test_a_link_after_a_move_ends_the_former_devices_link_and_its_write(bot: Bot) -> None:
+    """One open link per owner on any device (ADR-706 section 3): after the orchestrator moved to another device the
+    former device's open link no longer writes the record, and a link to the new device ends it."""
+    record_id = bot.created()["header"]["id"]
+    first = bot.linked()
+    moved = bot.other_device()
+    bot.hub.clock.advance(1)
+    insert_session(bot.hub, bot.scene.draft, bot.user, moved, task=bot.scene.task)
+    # still pending, but the former device does not serve the owner any more: its write is refused
+    assert bot.rows("SELECT state FROM hub.device_request WHERE id = %s", first) == [("pending",)]
+    written = bot.record(version=2, record_id=record_id, author=bot.device)
+    refused(bot.device_put(written, 1, first), 403, "forbidden")
+    second = bot.link(moved)
+    response = bot.send(second)
+    assert response.status_code == 200, response.text
+    assert bot.rows("SELECT state FROM hub.device_request WHERE id = %s", first) == [("failed",)]
+    open_links = bot.rows(
+        "SELECT device_id::text FROM hub.device_request WHERE user_id = %s AND state = 'pending'", bot.user.id
+    )
+    assert open_links == [(moved.id,)]
+    # the device that serves now writes with its own link
+    moved_write = bot.record(version=2, record_id=record_id, author=moved)
+    accepted = bot.device_put(moved_write, 1, second["header"]["id"], device=moved)
+    assert (accepted.status_code, accepted.json()) == (200, {"version": 2})
+
+
 def test_the_newest_open_hosted_orchestrator_serves_the_link(bot: Bot) -> None:
     # a second hosted orchestrator of the owner (any number, ADR-432 section 7) on another device: the newest serves
     newer = bot.other_device()

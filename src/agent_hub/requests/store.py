@@ -354,12 +354,14 @@ def create_request(
     if header["follows"]:
         slot = None
     else:
+        # one open root per device, kind and slot; a `telegram.link` is one per user on any device (its slot is the
+        # user), so a link to the device the orchestrator moved to ends the one still open on the former device
         for record in connection.execute(
-            f"SELECT {_COLUMNS} FROM hub.device_request WHERE user_id = %s AND device_id = %s AND kind = %s"
-            " AND slot IS NOT DISTINCT FROM %s"
+            f"SELECT {_COLUMNS} FROM hub.device_request WHERE user_id = %s AND (device_id = %s OR kind = %s)"
+            " AND kind = %s AND slot IS NOT DISTINCT FROM %s"
             " AND state IN ('pending', 'delivered') AND envelope::jsonb #>> '{header,follows}' = ''"
             " ORDER BY created_at, id",
-            (user_id, device_id, header["kind"], slot),
+            (user_id, device_id, TELEGRAM_LINK, header["kind"], slot),
         ).fetchall():
             end_chain(connection, _row(record).id, FAILED, now=now, actor=Actor("user", user_id))
             replaced = True
@@ -509,7 +511,9 @@ def authorizes_write(
     connection: Connection, device_id: UUID, owner_id: UUID, *, request_id: UUID, kind: str, now: datetime
 ) -> bool:
     """A device may write the owner's credential of `kind` only while answering an active request of the owner
-    addressed to it whose kind produces that credential (`CREDENTIAL_KINDS`)."""
+    addressed to it whose kind produces that credential (`CREDENTIAL_KINDS`); for a `telegram.link` only while the
+    device still serves the owner's Telegram channel (`_telegram_slot`, the rule of `PUT /v1/device/telegram/{owner}`),
+    so a device the orchestrator moved away from writes nothing more."""
     row = load(connection, request_id)
     return (
         row is not None
@@ -517,4 +521,5 @@ def authorizes_write(
         and row.device_id == device_id
         and row.active(now)
         and kind in CREDENTIAL_KINDS.get(row.kind, frozenset())
+        and (row.kind != TELEGRAM_LINK or hosted.newest_main_device(connection, owner_id) == device_id)
     )
