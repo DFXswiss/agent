@@ -1996,7 +1996,9 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   and `prompt_event_id` (also when the guest reports the end first), so the hub repeats the turn after a late answer
   or a device failure right after the cut.
 - **The next session** is the hub's (03-api.md §4.6.3): on another device it restores the final checkpoint like every
-  follow-up (`resume_from`); after a cut its `failovers` entry carries `cut: true` and the restore waits for that
+  follow-up (`resume_from`) (a final checkpoint above `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB by default since the
+  ADR-111 addendum of 2026-12-08, stays on the old device; then the session restores the newest checkpoint the hub
+  holds, an earlier one); after a cut its `failovers` entry carries `cut: true` and the restore waits for that
   checkpoint and repeats the cut prompt (§6.6).
 - **A child on another device** (ADR-631 §7): §13. The parent's device cannot see its turn, so the hub keeps the
   parent's task - no release, no cut - while such a child is listed in a state other than `idle`, `suspended` or
