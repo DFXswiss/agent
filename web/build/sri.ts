@@ -191,6 +191,17 @@ export function closingParen(code: string, open: number): number {
   return -1;
 }
 
+/** The index after the calls chained to the expression that ends at `end` (`.then(…)…`), or -1 when one is not closed. */
+function chainEnd(code: string, end: number): number {
+  let chained = CHAINED_CALL_RE.exec(code.slice(end));
+  while (chained !== null) {
+    end = closingParen(code, end + chained[0].length - 1);
+    if (end < 0) return -1;
+    chained = CHAINED_CALL_RE.exec(code.slice(end));
+  }
+  return end;
+}
+
 /**
  * The chunk path and the dependency indexes of a checked import at the start of `code`:
  * `import("./X.js")[.then(…)…], <deps>` where `<deps>` is `__vite__mapDeps([…])`, `[]` or `void 0`; null otherwise.
@@ -198,16 +209,28 @@ export function closingParen(code: string, open: number): number {
 export function checkedImport(code: string): { path: string; deps: number[] } | null {
   const literal = LITERAL_IMPORT_RE.exec(code);
   if (literal === null) return null;
-  let end = literal[0].length;
-  let chained = CHAINED_CALL_RE.exec(code.slice(end));
-  while (chained !== null) {
-    end = closingParen(code, end + chained[0].length - 1);
-    if (end < 0) return null;
-    chained = CHAINED_CALL_RE.exec(code.slice(end));
-  }
+  const end = chainEnd(code, literal[0].length);
+  if (end < 0) return null;
   const deps = DEPS_RE.exec(code.slice(end));
   if (deps === null) return null;
   return { path: literal[2]!, deps: (deps[1] ?? '').split(',').filter(Boolean).map(Number) };
+}
+
+/** The import function the bundler writes for a dynamic `import()` of a module in the importing chunk itself. */
+const INLINED_IMPORT_RE = /\(\s*\)\s*=>\s*Promise\.resolve\(\s*\)/g;
+
+/**
+ * Whether `code` passes the preload helper an import function of a module in its own chunk:
+ * `() => Promise.resolve()[.then(…)…], <deps>`. It names no chunk, so the helper refuses it at run time ("cannot tell
+ * which chunk the import loads") – such an import must be static.
+ */
+export function inlinedImports(code: string): number {
+  let found = 0;
+  for (const match of code.matchAll(INLINED_IMPORT_RE)) {
+    const end = chainEnd(code, match.index + match[0].length);
+    if (end >= 0 && DEPS_RE.test(code.slice(end))) found += 1;
+  }
+  return found;
 }
 
 /** The files the build writes under `/assets/` that run or style the page (`/assets/…`, sorted). */
@@ -271,7 +294,8 @@ function initialGraph(html: string, read: ReadAsset): Set<string> {
  * Every dynamic `import()` must be checked (`src/core/assets/integrity.ts`): a literal chunk path passed to the
  * in-repo preload helper together with a dependency list that names every static import of the chunk that neither the
  * first load nor the importing chunk (with its own static imports) already checked (the helper checks the chunk
- * itself). The bundler's own helper must be gone. Anything else –
+ * itself). An `import()` of a module that the bundler put into the importing chunk itself names no chunk and is
+ * refused by the helper at run time (`inlinedImports`). The bundler's own helper must be gone. Anything else –
  * a non-literal `import()`, an unknown list format, a missing file – fails the build.
  */
 export function dynamicImportProblems(html: string, assets: readonly string[], read: ReadAsset): string[] {
@@ -287,6 +311,12 @@ export function dynamicImportProblems(html: string, assets: readonly string[], r
   const initial = initialGraph(html, read);
   scripts.forEach((url, index) => {
     const code = all[index]!;
+    const inlined = inlinedImports(code);
+    if (inlined > 0) {
+      problems.push(
+        `${url}: ${inlined} import() of a module of its own chunk, which the integrity check refuses (import it statically)`,
+      );
+    }
     const fileDeps = FILE_DEPS_RE.exec(code);
     const files = fileDeps === null ? [] : (JSON.parse(fileDeps[1]!) as string[]).map((file) => `/${file}`);
     for (const call of code.matchAll(IMPORT_CALL_RE)) {

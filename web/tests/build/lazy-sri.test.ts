@@ -10,6 +10,7 @@ import {
   checkedImport,
   closingParen,
   dynamicImportProblems,
+  inlinedImports,
   INTEGRITY_HELPER,
   lazyIntegrity,
   listAssets,
@@ -124,6 +125,28 @@ describe('dynamic imports', () => {
       'the integrity-checking preload helper is missing (dynamic imports would load unchecked code)',
       "the bundler's own preload helper is in the bundle (it loads chunks without integrity)",
     ]);
+  });
+
+  it('fail for an import() of a module that the bundler put into the importing chunk itself', () => {
+    // the form the bundler writes for it, minified and not: no chunk path, so the helper refuses it at run time
+    const own = [
+      'f(()=>Promise.resolve().then(()=>records_exports).then(e=>e.listOwnKeys(c)),void 0)',
+      '__vitePreload(() => Promise.resolve().then(() => author_exports), [])',
+    ].join(';');
+    expect(problems(`${HELPER};${own}`)).toEqual([
+      '/assets/index-a.js: 2 import() of a module of its own chunk, which the integrity check refuses (import it statically)',
+    ]);
+  });
+});
+
+describe('the scanner of imports of the own chunk', () => {
+  it('counts an import function of the helper, not other code that resolves a promise', () => {
+    expect(inlinedImports('f(()=>Promise.resolve().then(()=>x),__vite__mapDeps([1]))')).toBe(1);
+    expect(inlinedImports('f(() => Promise.resolve( ) , void 0)')).toBe(1);
+    // not an argument of the helper (no dependency list follows), or a chain that is not closed
+    expect(inlinedImports('const wait=()=>Promise.resolve().then(()=>x);wait()')).toBe(0);
+    expect(inlinedImports('f(()=>Promise.resolve().then(()=>x')).toBe(0);
+    expect(inlinedImports(`${HELPER};f(()=>import("./lib-c.js"),[])`)).toBe(0);
   });
 });
 
