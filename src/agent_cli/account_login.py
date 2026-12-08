@@ -19,7 +19,6 @@ import re
 import shlex
 import shutil
 import ssl
-import stat
 import subprocess
 import sys
 import tempfile
@@ -37,6 +36,7 @@ from typing import Any
 
 from .ai_accounts import AIAccount
 from .drivers import DRIVERS_DOC, DRIVERS_FILE, DriverSpec, LoginSpec, expand_template
+from .keys import check_private_file
 from .store import StoreError
 from .token_keepalive import driver_env, hold_profile_lock
 
@@ -95,9 +95,10 @@ def mailbox_path(agent_home: Path, email: str) -> Path:
 def load_mailbox(agent_home: Path, email: str) -> Mailbox | None:
     """The IMAP mailbox for ``email``; ``None`` when no file exists.
 
-    The file must grant no group or other permission and must be a JSON object
-    with exactly ``imap_host``, ``imap_user``, ``imap_password`` and an optional
-    ``imap_port`` (1..65535). Errors never contain the password.
+    The file must be a regular file of the current user without any group or
+    other permission bit and a JSON object with exactly ``imap_host``,
+    ``imap_user``, ``imap_password`` and an optional ``imap_port`` (1..65535).
+    Errors never contain the password.
     """
     path = mailbox_path(agent_home, email)
     try:
@@ -106,12 +107,7 @@ def load_mailbox(agent_home: Path, email: str) -> Mailbox | None:
         return None
     except OSError as exc:
         raise StoreError(f"cannot read {path}: {exc.strerror}") from None
-    if not stat.S_ISREG(info.st_mode):
-        raise StoreError(f"{path} is not a regular file")
-    if info.st_mode & 0o077:
-        raise StoreError(
-            f"{path} grants group or other permissions; run chmod 600 {shlex.quote(str(path))}"
-        )
+    check_private_file(path, info)
     data: Any = None
     failure: str | None = None
     try:

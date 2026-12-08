@@ -2,7 +2,8 @@
 // on every response, so the Playwright suite runs the build under the production CSP.
 export const CONTENT_SECURITY_POLICY = [
   "default-src 'none'",
-  "script-src 'self'",
+  // same-origin scripts may compile WebAssembly: the OPAQUE module (ADR-019 as amended by ADR-563 section 11.2)
+  "script-src 'self' 'wasm-unsafe-eval'",
   "style-src 'self'",
   "img-src 'self' data:",
   "connect-src 'self'",

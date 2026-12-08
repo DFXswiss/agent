@@ -1,0 +1,12 @@
+{
+  "summary": "The new operation types cloudflare.pages_deploy and cloudflare.pages_rollback with their parameters and results (ADR-524).",
+  "parts": [
+    "contracts/ops/objects.json#/$defs/cloudflare_deployment_id",
+    "contracts/ops/objects.json#/$defs/cloudflare_pages_project",
+    "contracts/ops/objects.json#/$defs/cloudflare_smoke",
+    "contracts/ops/objects.json#/$defs/cloudflare_url",
+    "contracts/ops/objects.json#/$defs/result",
+    "contracts/ops/objects.json#/$defs/result_cloudflare_pages_deploy",
+    "contracts/ops/objects.json#/$defs/result_cloudflare_pages_rollback"
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "description": "Endpoint of the package SUB-SUMMARY: the figures of \"My subscriptions\" (net free, usable now, next release, preview and course per category and provider, the figure of every subscription), computed by the hub once and shown as they are by the page and the agent tool (ADR-091 sections 3b-3d).",
+  "rights": [
+    "user"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/me/subscriptions/summary",
+      "rights": [
+        "user"
+      ],
+      "section": "4.8"
+    }
+  ]
+}

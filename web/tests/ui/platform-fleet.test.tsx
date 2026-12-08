@@ -1,5 +1,5 @@
-// U-WEB-ui-platform-fleet (screen): the route only for verified platform admins (loading, not available), the header
-// link only for them, every device with its values and its VMs in groups, names only where the admin decrypts them
+// U-WEB-ui-platform-fleet (screen): the route only for verified platform admins (loading, not available), the category
+// "Platform" of the main navigation only for them (ADR-765), every device with its values and its VMs in groups, names only where the admin decrypts them
 // ("Private – <name>" for a known member's private org, else the ID with "private" or "Team"), shares only between
 // values that fit together, the live reads every 15 s and a failed read – in jsdom against the org world.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
@@ -13,7 +13,7 @@ import { orgEntry, setPlatform } from '../../src/core/store/slices/orgs';
 import { setProfile } from '../../src/core/store/slices/me';
 import { setActiveOrg } from '../../src/core/store/slices/session';
 import { POLL_MS, PlatformFleetScreen } from '../../src/ui/screens/platform-fleet/PlatformFleetScreen';
-import { PlatformFleetLink } from '../../src/ui/shell/header/platform-fleet';
+import { Nav } from '../../src/ui/shell/Nav';
 import { orgWorld, type OrgWorld } from '../core/org/world';
 import { deviceJson, sample, vmJson } from '../core/platform/fleet-fixtures';
 import { mount, names } from './org-world';
@@ -23,7 +23,7 @@ const at = [
     path: '/platform/fleet',
     element: (
       <>
-        <PlatformFleetLink />
+        <Nav />
         <PlatformFleetScreen />
       </>
     ),
@@ -158,11 +158,13 @@ describe('platform overview of devices and VMs', () => {
     expect(none.context.refreshLog).not.toHaveBeenCalled();
     act(() => setActiveOrg(none.store, none.org));
     await waitFor(() => expect(none.context.refreshLog).toHaveBeenCalledWith(none.org));
-    expect(screen.queryByTestId('shell.platform-fleet')).toBeNull();
+    expect(screen.queryByTestId('shell.nav.platform')).toBeNull();
     const w = await orgWorld();
     role(w, 'support');
     mount(w, at, '/platform/fleet');
     expect(screen.getByTestId('platform-fleet.forbidden')).toBeVisible();
+    // neither an admin nor an inviter: no category "Platform" in the main navigation
+    expect(screen.queryByTestId('shell.nav.platform')).toBeNull();
     expect(w.client.of('GET /v1/platform/fleet')).toHaveLength(0);
   });
 
@@ -174,7 +176,11 @@ describe('platform overview of devices and VMs', () => {
     orgProfile(w, 'DFX');
     w.client.on('GET /v1/platform/fleet', () => fleetBody(w));
     mount(w, at, '/platform/fleet');
-    expect(screen.getByTestId('shell.platform-fleet')).toHaveAttribute('href', '/platform/fleet');
+    // the category "Platform" of the main navigation leads an admin to its first page and is current on it (ADR-765)
+    const platform = screen.getByTestId('shell.nav.platform');
+    expect(platform).toHaveAttribute('href', '/platform/fleet');
+    expect(platform).toHaveAttribute('aria-current', 'page');
+    expect(platform).toHaveTextContent('Platform');
     const devices = await screen.findAllByTestId('platform-fleet.device');
     expect(devices).toHaveLength(2);
     expect(screen.getByTestId('platform-fleet.summary')).toHaveTextContent('2 devices, 1 online, 5 VMs');
