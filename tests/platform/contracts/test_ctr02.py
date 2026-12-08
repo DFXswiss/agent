@@ -1166,6 +1166,8 @@ def test_model_catalog_example(contracts: Contracts) -> None:
 ALLOWED_OPEN = {
     **{f"mcp/hooks/{event}.request.json": ["/"] for event in SPEC_HOOK_EVENTS.split()},
     "mcp/initialize.params.json": ["/properties/clientInfo"],
+    # ADR-798 addendum 1: GitHub's webhook payload, verified by its signature; the hub reads only routed fields
+    "api/github-webhooks.request.json": ["/"],
 }
 
 
