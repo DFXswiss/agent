@@ -1374,7 +1374,7 @@ describe('whom a platform device serves (ADR-471)', () => {
 
 describe('the whole organization (ADR-075)', () => {
   it('shows the capacity details, each once, and "Whole organization"', async () => {
-    const { w, one, devices } = await deviceWorld({ as: 'bob' });
+    const { w, devices } = await deviceWorld({ as: 'bob' });
     const dev1 = w.others.dev1;
     devices[0] = hubRow(dev1.id, {
       capacity: {
@@ -1389,14 +1389,9 @@ describe('the whole organization (ADR-075)', () => {
       },
       // the hub's session limit per VM of that capacity
       session_limit: 16,
-      vms: [
-        { vm_id: 'vm-1a2b3c4d', wg_id: one, state: 'running', sessions: 3 },
-        { vm_id: 'vm-5e6f7a8b', wg_id: 'unknown-wg', state: 'stopped', sessions: 0 },
-      ],
     });
     devices[1] = hubRow(w.others.dev2.id, {
       capacity: { ...CAPACITY, sessions_per_vm: 0, vms_max: 4 },
-      vms: [{ vm_id: 'vm-9c9c9c9c', wg_id: one, state: 'running', sessions: 5 }],
     });
     await w.world.batch(w.others.ada, [{ type: 'device_assign_org', device: dev1.id }]);
     await w.sync();

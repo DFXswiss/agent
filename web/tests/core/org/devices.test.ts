@@ -296,13 +296,19 @@ describe('the hub list', () => {
   it('reads valid lists and refuses malformed ones', async () => {
     const { w } = await setup();
     const rows = [
-      hubRow('d1', { assigned_org: true, vms: [{ vm_id: 'vm-1a2b3c4d', wg_id: 'w', state: 'running', sessions: 2 }] }),
+      hubRow('d1', { assigned_org: true }),
       hubRow('d2', { kind: 'platform', last_seen_at: null }),
       // ADR-471: whom a platform device serves and how much runs on it
       hubRow('d3', { kind: 'platform', serves: { orgs: 3, joined_by_itself: true, sessions: 2, vms: 1 } }),
     ];
     w.client.on(`GET /v1/orgs/${w.org}/devices`, () => ({ devices: rows }));
     expect(await loadOrgDevices(w.context, w.org)).toEqual({ rows, nextBefore: null, truncated: false });
+    // the row's `vms` is not read (the VMs of a card come from the monitoring overview, ADR-760): any value is accepted
+    for (const vms of ['x', [{ vm_id: 1 }], [{ vm_id: 'vm-1a2b3c4d', wg_id: 'w', state: 'running', sessions: 2 }]]) {
+      const listed = [{ ...hubRow('d4'), vms }];
+      w.client.on(`GET /v1/orgs/${w.org}/devices`, () => ({ devices: listed }));
+      expect((await loadOrgDevices(w.context, w.org)).rows.map((row) => row.device_id)).toEqual(['d4']);
+    }
     const bad: unknown[] = [
       null,
       { devices: 'x' },
@@ -321,11 +327,6 @@ describe('the hub list', () => {
       { devices: [{ ...hubRow('d'), capacity_reasons: [1] }] },
       { devices: [{ ...hubRow('d'), memory_use: undefined }] },
       { devices: [{ ...hubRow('d'), assigned_org: 'yes' }] },
-      { devices: [{ ...hubRow('d'), vms: 'x' }] },
-      { devices: [{ ...hubRow('d'), vms: [{ vm_id: 'vm-1', wg_id: 'w', state: 'running', sessions: -1 }] }] },
-      { devices: [{ ...hubRow('d'), vms: [{ vm_id: 1, wg_id: 'w', state: 'running', sessions: 1 }] }] },
-      { devices: [{ ...hubRow('d'), vms: [{ vm_id: 'vm-1', wg_id: 1, state: 'running', sessions: 1 }] }] },
-      { devices: [{ ...hubRow('d'), vms: [{ vm_id: 'vm-1', wg_id: 'w', state: 1, sessions: 1 }] }] },
       { devices: [null] },
       { devices: [{ ...hubRow('d'), serves: null }] },
       { devices: [{ ...hubRow('d'), serves: { orgs: -1, joined_by_itself: true, sessions: 0, vms: 0 } }] },
