@@ -4,8 +4,9 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { signCert } from '../../src/core/crypto/agent';
 import { HubError } from '../../src/core/net/signedFetch';
-import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
-import { HISTORY_PAGES } from '../../src/core/tasks/history';
+import { shownKeys } from '../../src/core/store/focus';
+import { type EventEntry, MAX_EVENTS, putEvents } from '../../src/core/store/slices/events';
+import { historyKey, HISTORY_KINDS, HISTORY_PAGES } from '../../src/core/tasks/history';
 import { setLog } from '../../src/core/store/slices/orgs';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { tab } from '../../src/ui/task-tabs/history';
@@ -372,6 +373,57 @@ describe('the history tab', () => {
     expect(screen.getAllByTestId('task.history.entry')).toHaveLength(read);
     expect(what()[0]).toBe('Urgency: not recorded → Low');
     expect(what().at(-1)).toBe('Urgency: Low → High');
+  });
+
+  it('keeps the shown history when the store is full of other titles, and lets it go when the tab is closed', async () => {
+    const t = await world();
+    t.client.on(`GET /v1/orgs/${t.org}/audit`, () => ({ rows: [], next_before: null }));
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null, head: 10 }));
+    // the event as received carries its signed header (what the store's lists match a task by)
+    const title = sealed(t, 10, 10, 'task.meta', { title: 'Alpha' });
+    putEvents(t.store, t.wg, [{ ...title, event: { header: { kind: 'task.meta', task: TASK } } }]);
+    const shown = mount(t, <HistoryTab orgId={t.org} taskId={TASK} />);
+    await waitFor(() => expect(what()).toEqual(['Title: – → Alpha']));
+    const keys = HISTORY_KINDS.map((kind) => historyKey(t.wg, TASK, kind));
+    expect([...shownKeys(t.store)]).toEqual(expect.arrayContaining(keys));
+    // the reading recorded how far it read each kind (to the start)
+    await waitFor(() => expect(keys.map((key) => t.store.getState().pages[key]?.before)).toEqual([null, null]));
+    // titles of other tasks beyond the store's bound (as title pages pulled for other views): the oldest events go,
+    // but not those of the shown history
+    act(() =>
+      putEvents(
+        t.store,
+        t.wg,
+        Array.from({ length: MAX_EVENTS + 10 }, (_, index) =>
+          entry(t, t.wg, 100 + index, { kind: 'task.meta', task: `other-${index}` }, { title: `Other ${index}` }),
+        ),
+      ),
+    );
+    expect(t.store.getState().events[t.wg]!.entries.has(10)).toBe(true);
+    expect(what()).toEqual(['Title: – → Alpha']);
+    shown.view.unmount();
+    for (const key of keys) {
+      expect(shownKeys(t.store).has(key)).toBe(false);
+      expect(t.store.getState().pages[key]).toBeUndefined();
+    }
+  });
+
+  it('drops a reading that answers after the task moved to another workgroup', async () => {
+    const t = await world();
+    let answer: (value: unknown) => void = () => undefined;
+    t.client.on(`GET /v1/orgs/${t.org}/audit`, () => new Promise((resolve) => (answer = resolve)));
+    mount(t, <HistoryTab orgId={t.org} taskId={TASK} />);
+    await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/audit`)).toHaveLength(1));
+    const first = answer;
+    // the task moves while the first reading runs: a new reading starts, the first one's answer changes nothing
+    act(() => putTasks(t.store, [taskRow(t, { number: 7, wg_id: 'moved' }) as TaskRow]));
+    await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/audit`)).toHaveLength(2));
+    await act(async () => first({ rows: [row(t, 1, 'task.close', {})], next_before: null }));
+    expect(screen.getByTestId('task.history.loading')).toBeInTheDocument();
+    t.client.on('GET /v1/scopes/moved/events', () => ({ events: [], next_before: null, head: 0 }));
+    await act(async () => answer({ rows: [], next_before: null }));
+    // the second reading's answer: nothing recorded, not the first reading's close
+    expect(await screen.findByTestId('task.history.empty')).toBeInTheDocument();
   });
 
   it('says when nothing was recorded, reads without the organization log and waits for the task row', async () => {

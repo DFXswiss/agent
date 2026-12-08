@@ -26,10 +26,12 @@ import { isRecord } from '../registry';
 import type { EventEntry } from '../store/slices/events';
 import { memoize } from '../store/selectors';
 import type { ScopeEvents } from '../store/slices/events';
+import { setPage } from '../store/slices/pages';
 import type { StoreState } from '../store/store';
 import { TITLE_KIND } from './directory';
 import { type FieldValue, parseSet, setComplete, TASK_FIELDS_KIND, type TaskFieldSet } from './fields';
 import { type LinkChoice, linkSide, LINK_KINDS, type LinkKind } from './links';
+import { pagesKey } from './paged-list';
 import { readEvents } from './org-events';
 import type { TasksContext } from './pull';
 import { loadTask, sendErrorCode } from './send';
@@ -39,6 +41,18 @@ export const HISTORY_PAGES = 20;
 export const HISTORY_LIMIT = 200;
 /** Event pages of the task read at most. */
 export const EVENT_PAGES = 20;
+
+/** The event kinds of the history, each read on its own (module comment). */
+export const HISTORY_KINDS = [TITLE_KIND, TASK_FIELDS_KIND] as const;
+
+/**
+ * The key of the paged list of one kind of the task's history events in the `pages` slice (`slices/pages.ts`):
+ * `loadHistory` records how far it read, and the tab registers the keys while it is shown (`core/store/focus.ts`), so
+ * the bounded event store keeps those events before everything else – else title pages pulled for other views evict
+ * them and the shown history empties (ADR-086 section 1).
+ */
+export const historyKey = (wg: string, task: string, kind: string): string =>
+  pagesKey({ org: '', scope: wg, query: { kinds: [kind], task } });
 
 export type HistoryValue =
   | { readonly type: 'none' }
@@ -430,6 +444,13 @@ export async function loadHistory(
       count += read.events.length;
       before = read.nextBefore;
     }
+    // the read as a paged list: its boundary is where it stopped (null: to the start)
+    setPage(context.store, historyKey(wg, task, kind), {
+      status: 'ready',
+      code: null,
+      before,
+      list: { scope: wg, query: { kinds: [kind], task } },
+    });
     return { count, complete: before === null };
   };
   const meta = await readKind(TITLE_KIND);

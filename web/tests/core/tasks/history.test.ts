@@ -11,6 +11,8 @@ import {
   HISTORY_PAGES,
   historyEntries,
   type HistoryEntry,
+  historyKey,
+  HISTORY_KINDS,
   type HistoryPeople,
   historyTarget,
   LINKED_MAX,
@@ -607,6 +609,29 @@ describe('loadHistory', () => {
       { org: t.org, scope: t.wg, items: [] },
       { org: t.org, scope: t.wg, items: [] },
     ]);
+    // each kind is a paged list read to its start: a shown tab keeps its events in the bounded store
+    for (const kind of HISTORY_KINDS) {
+      expect(t.store.getState().pages[historyKey(t.wg, TASK, kind)]).toMatchObject({
+        status: 'ready',
+        before: null,
+        list: { scope: t.wg, query: { kinds: [kind], task: TASK } },
+      });
+    }
+  });
+
+  it('records where the read of a kind stopped when its pages ran out', async () => {
+    const t = await taskWorld();
+    let seq = 1000;
+    t.client
+      .on(`GET /v1/orgs/${t.org}/audit`, () => ({ rows: [], next_before: null }))
+      .on(`GET /v1/scopes/${t.wg}/events`, () => {
+        seq -= 10;
+        return { events: [], next_before: seq, head: 1000 };
+      });
+    expect(await loadHistory(t.context, t.org, t.wg, TASK)).toMatchObject({ eventsComplete: false });
+    // the title's read stopped after EVENT_PAGES pages: its boundary is the next page's
+    expect(t.store.getState().pages[historyKey(t.wg, TASK, 'task.meta')]!.before).toBe(1000 - 10 * EVENT_PAGES);
+    expect(t.store.getState().pages[historyKey(t.wg, TASK, 'task.fields')]!.before).toBe(1000 - 20 * EVENT_PAGES);
   });
 
   it('counts the events that failed verification, and the next readable one of that kind starts from locked', async () => {

@@ -10,9 +10,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { formatEventTime, formatNumber, localTimeZone } from '../../../core/i18n';
 import { AGENT, DEVICE } from '../../../core/log/state';
 import type { FieldDef } from '../../../core/tasks/fields';
+import { show } from '../../../core/store/focus';
 import {
   type HistoryEntry,
   historyEntries,
+  historyKey,
+  HISTORY_KINDS,
   type HistorySource,
   type HistoryValue,
   loadHistory,
@@ -76,6 +79,21 @@ export function HistoryTab({ orgId, taskId }: TaskTabProps) {
   const labels = useLabels(orgId);
   const now = useNow(false);
   const [round, setRound] = useState(0);
+  // while the tab is shown it shows the task's history events as paged lists (core/store/focus.ts): the bounded event
+  // store keeps them before everything else, so title pages other views pull do not empty the shown history
+  useEffect(() => {
+    if (wg === '') return undefined;
+    const keys = HISTORY_KINDS.map((kind) => historyKey(wg, taskId, kind));
+    const releases = keys.map((key) => show(app.store, { scope: wg, task: taskId, key }));
+    return () => {
+      for (const release of releases) release();
+      app.store.update('pages', (pages) => {
+        const rest = { ...pages };
+        for (const key of keys) delete rest[key];
+        return rest;
+      });
+    };
+  }, [app, wg, taskId]);
   // what was read, for the task it belongs to (another task, or "Try again", shows "loading" until it answers); a live
   // change of the task (its activity, state, status) reads the audit rows again and keeps the last reading meanwhile
   const row = tasks[taskId];
