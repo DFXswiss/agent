@@ -119,8 +119,8 @@ In this order, so a failure leaves the IDs the next attempt needs (`taskwipe/wip
   task learned `gone` it carries no `task_id`: the hub refuses an audit item naming a task the device may not read
   (`agent_hub.outbox.handlers_audit._scope`: `not_found`, `forbidden`), so the item names the task only as its target
   and the hub stores it as a row of the device. `runner.task_wipe.learned` keeps how the task was learned.
-- An attempt that fails - any exception, a file that cannot be removed or is still there, a guest that cannot be
-  reached - records `failed` with a closed code (the runner error code, the error number's name, `files_left`,
+- An attempt that fails - any exception, a file that cannot be removed or is still there, a guest that refuses the
+  purge (a guest that does not answer in time is `guest_left`, §2) - records `failed` with a closed code (the runner error code, the error number's name, `files_left`,
   `error`), and is retried after `30 s * 2^(attempts-1)`, at most hourly, until it succeeds. A precondition that still
   holds a day after the close counts as a failure `held_<precondition>` and is retried the same way.
 - Each failed attempt is loud: the log line `runner.alert task_wipe_failed task_id=… attempts=… reason=…`, the device
