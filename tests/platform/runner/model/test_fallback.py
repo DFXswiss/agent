@@ -161,31 +161,72 @@ def test_a_wait_ends_by_itself_at_its_release_time(store_dsn: str) -> None:
     run(store_dsn, None, body, desired_state=state(entry(1), api=False))
 
 
-def test_a_subagent_on_a_used_up_access_ends(store_dsn: str) -> None:
+async def retry_due(found: FKit, sid: str) -> datetime | None:
+    rows = await found.env.rows("SELECT due_at FROM runner.turn_retry WHERE session_id = %s", sid)
+    return rows[0][0] if rows else None
+
+
+@pytest.mark.parametrize("api", [True, False])
+def test_a_subagent_on_a_used_up_access_is_not_stopped_and_continued_at_the_release(store_dsn: str, api: bool) -> None:
+    """A subagent's turn the provider's rate limit ended is no longer stopped (`model_quota_exhausted` made reviewers
+    fail and be started again): its continuation waits for the release of its access."""
+
     async def body(found: FKit) -> None:
         parent = await running(found)
-        child = await running(found, 2, depth=1, parent_session_id=parent)
+        child = await running(found, 2, state_="idle", depth=1, parent_session_id=parent)
+        journal = SimpleNamespace(env=found.kit.session_env)
+        async with found.env.pool.connection() as conn:
+            await retry.observe(journal, conn, await found.stored(child), {"state": "idle", "stop_error": "rate_limit"})
+        assert await retry_due(found, child) == datetime.fromtimestamp(T0 + retry.BACKOFF_S[0], UTC)
         await mark(found, OWN)
-        found.set_desired(state(entry(1), api=True))
+        found.set_desired(state(entry(1), api=api))
         await fallback.run_once(found.deliverer)
-        assert ("stopping", "model_quota_exhausted") in [
-            (t["state"], t["reason"]) for t in await transitions(found, child)
-        ]
-        assert f"runner.model model_subagent_stopped session_id={child}" in found.log()
+        assert [t for t in await transitions(found, child) if t["state"] in ("stopping", "stopped", "failed")] == []
+        assert "model_subagent_stopped" not in found.log()
+        assert await retry_due(found, child) == datetime.fromtimestamp(AT + HOUR, UTC)
+        await fallback.run_once(found.deliverer)  # carried on: the same release
+        assert await retry_due(found, child) == datetime.fromtimestamp(AT + HOUR, UTC)
+        assert controls(found, child) == []
 
     run(store_dsn, None, body)
 
 
-def test_a_subagent_towards_an_older_hub_ends_with_the_known_reason(store_dsn: str) -> None:
+def test_a_rate_limited_idle_turn_on_a_used_up_access_is_continued_once_capacity_is_back(store_dsn: str) -> None:
+    """The production failure of 2026-12-07/08: the turn ended on the provider's `429` (idle, its continuation due),
+    the access was confirmed used up and the session paused for the wait. Before the fix the pause counted the idle
+    session as not interrupted and ended silently at the release, while the continuation was dropped because the pause
+    held the session - the task stayed idle until a person wrote. Now the pause continues it."""
+
     async def body(found: FKit) -> None:
-        child = await running(found, 2, depth=1, parent_session_id=session_id(1))
+        sid = await running(found, state_="idle")
+        journal = SimpleNamespace(env=found.kit.session_env)
+        async with found.env.pool.connection() as conn:
+            await retry.observe(journal, conn, await found.stored(sid), {"state": "idle", "stop_error": "rate_limit"})
         await mark(found, OWN)
         await fallback.run_once(found.deliverer)
-        assert ("stopping", "model_access_unavailable") in [
-            (t["state"], t["reason"]) for t in await transitions(found, child)
-        ]
+        pause = await found.pause_row(sid)
+        assert pause is not None
+        assert (pause.kind, pause.interrupted) == (pauses.WAIT, True)
+        assert controls(found, sid) == ["suspend"]
+        found.wall.now = T0 + retry.BACKOFF_S[0]
+        await retry.run_once(found.deliverer)  # the pause holds the session: the continuation stays due
+        assert found.guest.texts() == []
+        assert await retry_due(found, sid) is not None
+        found.wall.now = AT + HOUR
+        await fallback.run_once(found.deliverer)
+        assert found.guest.texts() == [fallback.AVAILABLE]
+        assert await found.pause_row(sid) is None
+        # the continuation's acceptance ends the retry: nothing is handed over twice
+        continued = fallback.prompt_id(sid, pause.paused_at)
+        async with found.env.pool.connection() as conn:
+            await retry.observe(
+                journal, conn, await found.stored(sid), {"state": "prompt_accepted", "prompt_id": continued}
+            )
+        assert await retry_due(found, sid) is None
+        await retry.run_once(found.deliverer)
+        assert found.guest.texts() == [fallback.AVAILABLE]
 
-    run(store_dsn, None, body, desired_state=state(api=False))
+    run(store_dsn, None, body, desired_state=state(entry(1), api=False))
 
 
 def test_without_any_release_time_a_session_is_left_alone(store_dsn: str) -> None:

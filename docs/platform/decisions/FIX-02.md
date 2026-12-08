@@ -103,6 +103,18 @@ Later change (#613, ADR-070 addendum): the person of the interrupted turn that s
 again when the continuation is stored (`credentials.acting.still_acting`); a person whom the verified log no longer
 gives `wg:write` on the session's workgroup is not taken over, and the continuation acts for nobody.
 
+Later change (2026-12-08, production 2026-12-07/08: most subscriptions at their five-hour or weekly limit, tasks idle
+after "API Error: Request rejected (429)" until a person wrote, reviewer subagents failed): "that pause continues it"
+did not hold. The model pause recorded a session that was already `idle` after the refused turn as not interrupted
+(`model.fallback.check`: `interrupted` only for `working`) and ended at the release without a continuation, while
+`model.retry` dropped its row because the pause held the session; and three continuations cover about 14 minutes, far
+less than a subscription's limit. Changed: an `idle` session whose continuation is due counts as interrupted, so the
+pause continues it; `model.retry` keeps its row due while a model pause holds the session (only a credit pause drops
+it); a `rate_limit` is tried again every 30 minutes after the three continuations, for up to 8 days; the wait of a
+main session is reported to the hub (`session_wait`), so the task list shows it waiting for model capacity with the
+expected time; subagents are continued the same way instead of being stopped (`model_quota_exhausted`) or failed
+(`agent_exited`) - their turn stays their instruction's turn, and the continued turn's answer is its result.
+
 ## 6. Measurement
 
 The result's `a38.timings_ms` and the log line `runner.github a38_review` record every step from the operation

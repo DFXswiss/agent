@@ -2351,17 +2351,25 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
   own credential the owner is no longer `own`), moved the same way instead of failing (a `switch` pause without
   `until`; "The platform switched this session's model access from <from> to <to> because <from> was removed. Continue
   the interrupted work."; audit cause `unusable`; ADR-081 §4 point 9). A subagent session is moved in
-  place but never paused (`model_quota_exhausted`). A running session is never moved back; a credit pause comes
+  place but never paused; without another file its turn ends on the provider's refusal and is continued at the
+  release (model rate limit, below). A running session is never moved back; a credit pause comes
   first. Every switch writes the outbox audit `session.model_switched` `{from_access, to_access, from_model, to_model,
   cause: exhausted|unusable|released|renewed, until}`; the access values are `subscription`, `operator` (an operator
   subscription), `api_key` and `platform`. The hub tells the task's owner with the notification `model.switched`
   (`ref` = `<from>:<to>:<until or empty>`), except for the cause `renewed`.
-- **Model rate limit** (FIX-02, `model.retry`, in the same daemon task): a main session whose turn Claude Code ended
-  with `StopFailure` `rate_limit`, `overloaded` or `server_error` (guest `session.state idle` `stop_error`) is
-  continued by the platform after 60 s, 180 s and 600 s - at most three continuations until a turn ends normally -
+- **Model rate limit** (FIX-02, `model.retry`, in the same daemon task): a session (main session or subagent) whose
+  turn Claude Code ended with `StopFailure` `rate_limit`, `overloaded` or `server_error` (guest `session.state idle`
+  `stop_error`) is continued by the platform after 60 s, 180 s and 600 s - at most three continuations until a turn
+  ends normally; a `rate_limit` then every 30 minutes for up to 8 days, the longest limit of a subscription -
   with the sentence "The model provider refused the last request for a while (rate limit or overload), so your last
   turn ended early. Continue the interrupted work where you stopped." and the platform's sender line
-  (`runner.turn_retry`). A person's waiting prompt, an ended session or a credit or model pause drops it. The
+  (`runner.turn_retry`). A person's waiting prompt, an ended session or a credit pause drops it; while a model pause
+  holds the session it stays due, and the pause counts the idle session as interrupted, so it continues the turn with
+  its own sentence at the release. The wait of a main session is sent as `session_wait` with `wait_until` = the next
+  continuation (cleared when it is handed over or dropped). A subagent's turn ended this way stays its instruction's
+  turn (no `agent_exited`, no ping; the continuation bounds nothing), its continuation waits for the release of its
+  used-up access instead of the subagent being stopped, and when the platform gives up the turn ends and the subagent
+  fails as before. The
   continuation acts for the person of the turn it continues like the other continuations below: it takes the
   session's `turn_actor` when it is handed over (`credentials.acting.turn_actor`) and is stored with that person
   (`runner.platform_prompt`, cause `retry`), so that turn keeps its person; its GitHub steps still act only with
