@@ -32,7 +32,11 @@ Since rule [E-66](../KONZEPT.md#e-66) (the hub does not delete, `02-data-model.m
   tasks and sessions; the history of a VM start queue under the same rule as the queue), and every row of kind `hub`
   (the community, the platform's invitations) in every export;
 - the archives `*_removed` (checkpoints and logs, attachments by the org; their chunks by the archived object;
-  receipts, samples and rollups by device).
+  receipts, samples and rollups by device; the request nonces of `request_nonce_removed` complete in every export,
+  like the live nonces, because a key ID can name a browser session, a device or an agent);
+- the passkey ceremonies of the org's users (`ceremony`) without their secrets: the challenge replaced by 32 zero
+  bytes, `hub_value` NULL and `used_at` at most the export time, so a restored ceremony can never complete; a
+  ceremony without a user is not exported.
 
 The restore inserts a table with an identity column (`removed_seq` of the archives) with `OVERRIDING SYSTEM VALUE`, so
 the exported numbers stay, and then moves the column's sequence past the highest number (`setval`).

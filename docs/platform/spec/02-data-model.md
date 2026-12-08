@@ -48,10 +48,10 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
 | `hosted_orchestrator` | `user_id` PK, `task_id` UNIQUE FK task (cascade), `created_at` | the user's hosted orchestrator, kept for the hub code of the previous release (ADR-320, ADR-432 §7, ADR-763; migration `0053_hosted_orchestrator`) |
 | `hosted_orchestrator_task` | `task_id` PK FK task (cascade), `user_id` (index with `created_at`), `created_at`, `number` (≥ 1; 1 since ADR-763) | one row per hosted orchestrator of a user (ADR-432 §7; migration `0088_hosted_orchestrator_tasks`); since ADR-763 the hub writes at most one per user (`409 orchestrator_unavailable`, `exists`, under the user's lock) - users who got several before keep them until the owner decides (ADR-763 §4), so there is no unique index on `user_id` yet; the hub reads it together with `hosted_orchestrator` |
 | `passkey` | `credential_id` bytea PK, `user_id`, `public_key` bytea(65) (uncompressed P-256 point; only ES256 is offered and accepted), `sign_count` bigint, `transports` text[], `prf_seen` bool, `created_at`, `last_used_at`, `removed_at` NULL | verification via `agent_core.passkey` |
-| `ceremony` | `id` PK, `kind` CHECK in (`register`,`login`,`add_passkey`,`recovery`,`recovery_rotate`), `challenge` bytea(32), `user_id` NULL, `invite_id` NULL, `hub_value` bytea NULL, `created_at`, `expires_at` (= +300 s), `used_at` NULL, `pairing_id` NULL (a login that confirms an agent pairing, KOR-24) | leaves the table after 1 day (job `auth.ceremony_purge`); the row is kept in `row_history` without `challenge` and `hub_value` (§2.10); `recovery_rotate`: passkey proof before a recovery code is replaced or a further passkey is added (`03-api.md` §4.1, KOR-01, `04-crypto.md` §5.6) |
+| `ceremony` | `id` PK, `kind` CHECK in (`register`,`login`,`add_passkey`,`recovery`,`recovery_rotate`), `challenge` bytea(32), `user_id` NULL, `invite_id` NULL, `hub_value` bytea NULL, `created_at`, `expires_at` (= +300 s), `used_at` NULL, `pairing_id` NULL (a login that confirms an agent pairing, KOR-24) | leaves the table after 1 day (job `auth.ceremony_purge`); the row is kept in `row_history` without `challenge` and `hub_value` (§2.10); exported for the org's users with `challenge` replaced by 32 zero bytes, `hub_value` NULL and `used_at` at most the export time, so a restored ceremony never completes (a ceremony without a user is not exported); `recovery_rotate`: passkey proof before a recovery code is replaced or a further passkey is added (`03-api.md` §4.1, KOR-01, `04-crypto.md` §5.6) |
 | `browser_session` | `key_id` text PK (`session.<32 hex>`), `user_id`, `credential_id`, `public_key` bytea (P-256 point), `statement` text, `created_at`, `expires_at`, `ended_at` NULL, `pairing_id` NULL (KOR-24) | with [ADR-563](../adr/563-one-account-model.md) (AUTH-03) the session names its sign-in method (`method_id`, a new table of the methods) instead of requiring `credential_id`; the recovery session has none (`04-crypto.md` §5.14.6) |
 | `agent` | delegated agent access of a user (`11-agent-access.md` §2, migration 0010): `id` PK, `user_id` NULL, `kem_pub`, `sig_pub`, `state`, `bundle_ct`, `label_ct`, `claim_hash`, `claim_misses`, `source`, `created_at`, `expires_at`, `confirmed_at`, `claimed_at`, `last_used_at`, `revoked_at`; hub migration 0026 (ADR-082): `own_identity` bool, `held_identity` bool (default true), `gen` int NULL, `cert` bytea(64) NULL, `user_ct` bytea NULL (sealed user anchor, in `bundle_ct`'s place), `session_id` uuid NULL, `revoked_reason` NULL CHECK in (`revoked`,`replaced`,`unclaimed`,`session_ended`); KOR-57 stage b (migration 0031, ADR-082 §6): `device_id` uuid NULL and `device_sig` bytea(64) NULL (exactly with `session_id`: the orchestrator session's device and its signature over the keys' fingerprint), `handover_sig` bytea(64) NULL (the task owner's signature over `handover_ct` of a session row) | a confirmed or active row holds `bundle_ct` or `user_ct`; an own-identity row has `cert` and `gen` and no `bundle_ct`; `gen` counts per user (`max+1`), so an own-identity row is revoked (`unclaimed`), never deleted |
-| `request_nonce` | (`key_id`,`nonce`) PK, `seen_at` | rows older than 600 s deleted on insert (legacy rule); exempt from E-66 as secret replay protection, who and when is in the audit (§2.10) |
+| `request_nonce` | (`key_id`,`nonce`) PK, `seen_at` | rows older than 600 s leave the table on insert (legacy rule) and by the job `request_nonce.purge`; since E-66 they move to `request_nonce_removed` (§2.10); the replay check reads only this live table; exported hub-wide (a key ID can name a browser session, a device or an agent) |
 | `device` | `id` PK→principal, `kind` CHECK in (`platform`,`org`), `kem_pub`, `sig_pub`, `owner_org` NULL, `state` CHECK in (`pending_certification`,`active`,`decertified`,`removed`), `enrolled_at`, `certified_seq` NULL, `agent_version`, `os`, `arch`, `capacity` jsonb (`{"vm_memory_budget_mib","vm_memory_used_mib","vm_slots_total","vm_slots_free","pool_ready"}` plus the optional counters and settings of ADR-075 §2), `updated_at`, `offline_since` NULL (KOR-58), `features` text[] (capabilities announced on the last live-channel connection, e.g. `log.admit`; ADR-060), `name_hint` text NULL (the hardware name the runner proposed with its newest live-channel connection, header `Agent-Device-Name`, e.g. "Mac Studio M5 Ultra"; migration 0049), `placement_paused_at` timestamptz NULL, `placement_paused_by` uuid NULL, `placement_pause_reason` text NULL (a platform operator closed the device for new sessions: since when, which user with the platform role `operator`, and the operator's reason of 1-200 characters; all three set together or all three NULL; migration `0091_device_placement_pause`, ADR-075 addendum 11) | the scheduler reads the pause on every placement and counts a closed device as offline (03-api.md §4.6.2) |
 | `device_presence` | `device_id` PK, `hub_instance` text, `connected_at`, `last_heartbeat_at`, `inbox_drained` uuid[] NULL (the scopes the device's last pull with cursors and without `kinds` drained; NULL after a connect until the next pull; migration 0063_device_pull_epochs), `disconnected_at` timestamptz NULL (when the connection of the row ended by disconnect or expiry; NULL while it lasts; the trigger `device_presence_kept` clears it on every write that changes `connected_at`, skips a heartbeat of an ended connection and never lets the row of an ended connection be deleted and writes a deleted row back as ended, also against the previous hub code, whose reads count an ended row as online during a rollout until its heartbeat leaves the online window; migration 0095_device_presence_kept) | online ⇔ `disconnected_at` NULL and heartbeat < 30 s ago; the row is never deleted: `last_heartbeat_at` is the device's last contact time (`last_seen_at` of the device lists, also while offline; for a device offline when migration 0095_device_presence_kept ran, the migration carries over the last contact the hub recorded in its audit as an ended row: the time the hub saw the connection end, which for an expiry lies at most the online window plus the expiry interval after the last heartbeat; only a device without an audited contact has no row); a connect rewrites it for the new connection; the scheduler prefers a device that drained the workgroup's scope (03-api.md §4.6.2) |
 | `device_enrollment` | `invite_id` PK, `device_id`, `request` jsonb (enrollment body incl. signatures), `created_at`, `certified_at` NULL | platform devices; org devices since `enroll_org` writes it (certified at once, hub migration 0064 for the org devices enrolled before, E-47) |
@@ -349,15 +349,22 @@ it (only the `ENABLE ALWAYS` refusal of a change to a keep table fires there too
 | `changed_at` | timestamptz NOT NULL, default `clock_timestamp()` | |
 | `xact` | bigint NOT NULL, default `txid_current()` | the transaction that changed the row |
 
-Indexes `row_history_table` (`table_name`,`changed_at`) and `row_history_sel` (`sel_kind`,`sel_id`). Each table of
-`HISTORY` has an AFTER trigger `<table>_history` (`UPDATE OR DELETE`; `device_presence` only `UPDATE`, as
-`0095_device_presence_kept` keeps the row itself) that runs `hub.keep_row()` with six comma-separated arguments:
-0 the selection kinds (a kind, `=<column>` for the kind in that column with `cred` → `user` and `platform` → `hub`, or
-`owner` for `org` when the ID is an organization's, else `user`), 1 their columns (the first with a value wins, the new
-row before the old), 2 the key columns, 3 the excluded columns (secrets, never written), 4 the watched columns (an
-update writes a row only when one of them changed; empty: every column), 5 the digested columns. Tables with two
-triggers: `credential` (`credential_history_rules` for `personal_rules`, kept whole and sealed; `credential_history`
-for every other kind, without `ct`) and `device` (`device_history`; `device_history_platform` for a platform device,
+Indexes `row_history_table` (`table_name`,`changed_at`), `row_history_sel` (`sel_kind`,`sel_id`) and
+`row_history_credential` (`(row_key->>'id')`) WHERE `table_name = 'credential' AND op = 'delete'` (the kept delete
+row of a credential record, through which a cascade child finds the record's owner). Each table of `HISTORY` has an
+AFTER trigger `<table>_history` (`UPDATE OR DELETE`; `device_presence` only `UPDATE`, as `0095_device_presence_kept`
+keeps the row itself; `credential` BEFORE `UPDATE OR DELETE`, so its history row exists before the cascade removes
+its children) that runs `hub.keep_row()` with six comma-separated arguments: 0 the selection kinds (a kind,
+`=<column>` for the kind in that column with `cred` → the owner (`org` or `user`) and `platform` → `hub`, `owner` for
+`org` when the ID is an organization's, else `user`, or `credential` for the owner of the credential record the ID
+names - from the live record, or from the record's kept delete row when a cascade of that delete removes the row),
+1 their columns (the first with a value wins; read from the **old** row, so an update is selected by the scope the
+row had), 2 the key columns, 3 the excluded columns (secrets, never written), 4 the watched columns (an update writes a
+row only when one of them changed; empty: every column), 5 the digested columns. Selections of note: `notification`
+by its `org_id`, else (an account notification) by its recipient; `github_app` by the owner of its credential record;
+`key_wrap` and `scope_epoch` of scope `cred` by their owner. Tables with two triggers: `credential`
+(`credential_history_rules` for `personal_rules`, kept whole and sealed; `credential_history` for every other kind,
+without `ct`) and `device` (`device_history`; `device_history_platform` for a platform device,
 whose `kem_pub`, `sig_pub`, `state` and `certified_seq` are not watched because the platform log keeps them).
 `scope_epoch` is kept for `scope = 'cred'` only.
 
@@ -395,6 +402,13 @@ timestamptz NOT NULL default `now()`. The AFTER DELETE trigger `<table>_removed`
 `<table>_removed_export` is the export key (`org_id` of the objects, `object_id` of the chunks, `device_id` of
 receipts, samples and rollups). The bounds of the live tables bound what readers load, not what is stored.
 
+`request_nonce_removed` (same migration): `removed_seq` bigint `GENERATED ALWAYS AS IDENTITY` PRIMARY KEY,
+`removed_at` timestamptz NOT NULL default `now()`, `key_id` text NULL, `nonce` text NULL, `seen_at` timestamptz NULL;
+index `request_nonce_removed_export` (`key_id`); AFTER DELETE trigger `request_nonce_removed`, append-only, writer
+`SELECT` only. The cleanup on every insert and the job `request_nonce.purge` move the nonces older than 600 s here; the
+replay check reads only the live `request_nonce`. Exported hub-wide (every export), because a key ID can name a
+browser session, a device or an agent.
+
 **`ui_health_daily`**: the purge job is gone; the trigger `ui_health_daily_kept` (BEFORE DELETE, `hub.keep_in_place()`)
 turns a delete of the previous hub code into nothing.
 
@@ -403,7 +417,7 @@ turns a delete of the previous hub code into nothing.
 
 | Class | Meaning | Tables |
 |---|---|---|
-| `3a` | a secret | `request_nonce` (replay protection; the audit keeps who acted when), `push_key` |
+| `3a` | a secret | `push_key` |
 | `3b` | a privacy promise | `community_message` (ADR-069: a deletion erases the content; the row with author, times and who deleted it stays; the owner decides) |
 | `E-46` | screen content | `browser_live`, `event_pruned` (the counts of removed terminal and browser events; only grows) |
 | `3c` | derived at runtime, the information is elsewhere | `browser_watch` (audit `read.stream.browser`), `schema_version`, `dedupe_slot` (the operation keeps `dedupe_epoch`, `dedupe_tag` and `operation_transition`), `task_attention` |
@@ -416,13 +430,16 @@ turns a delete of the previous hub code into nothing.
 Every other table is append-only ([AO]). The catalog test `tests/platform/hub/storage/test_history.py` compares
 `HISTORY`, `ARCHIVED`, `EXEMPT` and the append-only tables with the migrated schema and its triggers, and its static
 guard fails for a `DELETE FROM hub.<t>`, an `ON CONFLICT … DO UPDATE` or a `SET <col> = NULL` in `src/agent_hub`
-whose table none of them covers. Outside the tables: the content of deleted community messages and the stored
+whose table none of them covers, and refuses a `DELETE` or `SET <col> = NULL` on a table of the classes `kept` and
+`additive`. Outside the tables: the content of deleted community messages and the stored
 recordings of rule [E-46](../KONZEPT.md#e-46) (`hub.prune_terminal`, `hub.prune_browser`; the owner decides between
 E-46 and E-66), refused `session.terminal` events and the intermediate frames of the live browser in memory, the reset
 of an expired agent handover (a secret), the restore (it writes only into an empty database; its one `DELETE` removes
 seeded rows) and the one-time data changes of the past migrations 0022, 0054, 0065, 0076, 0089 and 0092.
 
-**Export** (`agent_hub.backup.tables`): every keep table is in the backup. `row_history` rows go to the export of the
+**Export** (`agent_hub.backup.tables`): every keep table is in the backup; `request_nonce` and
+`request_nonce_removed` in every export (hub-wide); `ceremony` for the org's users without its secrets (zero
+challenge, no `hub_value`, spent). `row_history` rows go to the export of the
 scope they name (org, its workgroups, users, devices, tasks and sessions); rows of kind `hub` (the hub-wide tables:
 the community, the platform's invitations) go into every export. The history of a VM start queue follows its live
 rule: only the queues of devices the organization owns, with only the entries that name the organization's own tasks.
