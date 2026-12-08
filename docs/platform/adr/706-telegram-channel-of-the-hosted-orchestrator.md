@@ -308,7 +308,8 @@ status (§4). This ADR adds no limit of orchestrators made by hand and changes n
   decision)".
 - [E-57](../KONZEPT.md#e-57): E-57 not amended; it calls the business agent's daily mail the only written exception
   to content-free messages to persons outside the platform, while the Telegram channel carries content of the user's
-  own conversation; open for the owner.
+  own conversation; open for the owner, recorded in KONZEPT part D
+  ([Offene Abweichungen](../KONZEPT.md#d-offen), row E-57).
 
 ## Consequences
 
