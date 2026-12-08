@@ -178,11 +178,12 @@ def test_every_spa_route_serves_the_page(web: HubHarness, path: str) -> None:
 def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # 27 + the support area (ADR-096) + the hosted orchestrator, unassigned monitoring, "Who used how much" and the
     # platform overview of devices and VMs, and the way into the app next to the landing page (06-web.md section 2.4a),
-    # and the pages of the categories (ADR-642): two of the account, two of "AI subscriptions", the organization credit,
-    # and the sub-pages of the calm pages (ADR-796): the full list and one subscription of "Who used how much", the
-    # full list of "Manage subscriptions", the full list of "My subscriptions", every device and one device of the
-    # platform overview
-    assert len(SPA_ROUTES) == 46
+    # and the pages of the categories (ADR-642): two of the account, two of "AI subscriptions", the organization credit;
+    # "Who started whom" (ADR-715); and the sub-pages of the calm pages (ADR-796): the full list and one subscription
+    # of "Who used how much", the full list of "Manage subscriptions", the full list of "My subscriptions", every
+    # device and one device of the platform overview
+    assert len(SPA_ROUTES) == 47
+    assert "/o/{org}/starts" in SPA_ROUTES
     assert "/app" in SPA_ROUTES
     assert "/orchestrator" in SPA_ROUTES
     assert "/platform/fleet" in SPA_ROUTES

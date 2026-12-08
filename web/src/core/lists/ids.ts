@@ -47,6 +47,8 @@ export const LIST_IDS = [
   'subscriptions.usage.sessions',
   // the full list of "Manage subscriptions" (KOR-69, ADR-796)
   'subscriptions.manage',
+  // who started whom (ADR-715): the start tree of the sessions of an organization
+  'starts.tree',
 ] as const;
 
 export type ListId = (typeof LIST_IDS)[number];

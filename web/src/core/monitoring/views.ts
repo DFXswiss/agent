@@ -32,6 +32,7 @@ export const VIEW_PATTERNS = {
   github: ['/o/:org/github'],
   workgroups: ['/o/:org/workgroups'],
   pulls: ['/o/:org/pulls', '/o/:org/w/:wg/pulls'],
+  starts: ['/o/:org/starts'],
   'wg-settings': ['/o/:org/w/:wg/settings'],
   monitoring: ['/o/:org/monitoring'],
   'monitoring.unassigned': ['/o/:org/monitoring/unassigned'],

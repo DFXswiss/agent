@@ -54,6 +54,7 @@ Tasks                                   (category `work`)
   │    └─ the tasks of one workgroup     /o/:org/w/:wg
   │         └─ a task with its tabs      /o/:org/t/:task  ─ a session  /o/:org/s/:session
   ├─ Pull requests                      /o/:org/pulls, /o/:org/w/:wg/pulls
+  ├─ Who started whom                   /o/:org/starts              the start tree of the sessions (ADR-715)
   └─ Whiteboards                        /o/:org/whiteboard, /o/:org/w/:wg/whiteboard
 Orchestrator                            /orchestrator
 AI subscriptions ("KI-Abos")            (category `ai`)
@@ -132,7 +133,7 @@ much", the panel's run lists with the selectors `selectWorkvmRuns` and `selectTe
 | Account, Passkeys and recovery, Connected agents, Sign out | `/settings` | `/settings` (Account and security) |
 | Members, Workgroups, Devices, GitHub accounts | each its own item of the main navigation | pages of "Organization" |
 | Monitoring, Audit | each its own item | pages of "Monitoring and audit" |
-| All tasks, Pull requests, Whiteboards | each its own item | pages of "Tasks" |
+| All tasks, Pull requests, Whiteboards | each its own item | pages of "Tasks" (and "Who started whom", added by ADR-715) |
 | My subscriptions, Who used how much | the item "Subscriptions" | pages of "AI subscriptions" |
 
 Each settings section names its page (`SettingsSection.page`, `ui/settings/pages.ts`); `SettingsScreen` shows the

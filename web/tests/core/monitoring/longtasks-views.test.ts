@@ -72,6 +72,7 @@ describe('viewOf', () => {
     ['/o/org-1/audit', '', 'audit'],
     ['/o/org-1/monitoring', '', 'monitoring'],
     ['/o/org-1/monitoring/unassigned', '', 'monitoring.unassigned'],
+    ['/o/org-1/starts', '', 'starts'],
     ['/o/org-1/monitoring/elsewhere', '', 'other'],
     // the plain link of a task opens the task, its tab "Details" (the owner's decision of 2026-12-02, ADR-105 addendum)
     ['/o/org-1/t/task-1', '', 'task.details'],
