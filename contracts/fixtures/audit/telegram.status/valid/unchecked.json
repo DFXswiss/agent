@@ -1,6 +1,6 @@
 {
   "state": "unchecked",
-  "refused": 0,
+  "refused": 3,
   "blocked": 0,
-  "claimed": false
+  "claimed": true
 }
