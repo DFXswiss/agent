@@ -19,6 +19,7 @@ import {
   BOT_ID,
   botBody,
   orchestrator,
+  T0,
   type TelegramHub,
   telegramWorld,
   TOKEN,
@@ -419,7 +420,7 @@ describe('TelegramView', () => {
   });
 
   it.each([
-    ['unchecked', 'Not checked yet.'],
+    ['unchecked', 'Waiting for the check: the device of the orchestrator checks the token with Telegram.'],
     ['ok', 'Connected: the bot receives the messages of linked accounts.'],
     ['token_revoked', 'Telegram no longer accepts the token.'],
     ['conflict', 'Another program reads the messages of this bot.'],
@@ -463,13 +464,15 @@ describe('TelegramView', () => {
       expect(await screen.findByTestId('telegram.account.42')).toBeVisible();
       await confirmNotice();
       fireEvent.change(screen.getByTestId('telegram.token'), { target: { value: renewed } });
-      // the hub checks the new token afterwards; until then the stored state stays
-      hub.status = { telegram: { bot_id: BOT_ID, state: 'unchecked', state_at: null, refused: 0, blocked: 0 } };
       fireEvent.click(screen.getByTestId('telegram.connect'));
-      // the record is read again with the state `unchecked`: neither the token form nor the notice is offered any more
+      // the hub sets a new version of the same bot `unchecked` (the hub's rule, `telegram.store.mirror`, kept by the
+      // test hub): neither the token form nor the notice is offered any more, the view waits for the check
       await waitFor(() => expect(screen.queryByTestId('telegram.form')).toBeNull());
       expect(screen.queryByTestId('telegram.notice')).toBeNull();
-      expect(screen.getByTestId('telegram.status')).toHaveAttribute('data-state', 'unchecked');
+      expect(hub.status).toMatchObject({ telegram: { state: 'unchecked', state_at: T0 } });
+      const status = screen.getByTestId('telegram.status');
+      expect(status).toHaveAttribute('data-state', 'unchecked');
+      expect(within(status).getByTestId('telegram.status.state')).toHaveTextContent('Waiting for the check');
       expect(hub.puts[0]).toMatchObject({ expected_version: 2, bot_id: BOT_ID });
       expect(await hub.opened()).toMatchObject({ token: renewed, accounts: [account(42), account(43)] });
       expect(screen.getByTestId('telegram.account.42')).toBeVisible();

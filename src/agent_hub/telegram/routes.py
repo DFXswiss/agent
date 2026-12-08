@@ -84,14 +84,7 @@ async def put_status(context: Context, principal: ActiveDevice, owner: str, body
         if not outcome.audited:  # the counters alone: stored, the pipeline's windowed `request.write` is their trace
             return True
         # a mismatch is stored (state `mismatch`, the claim released) and audited; the report is refused afterwards
-        stored = store.status(connection, owner_id)
-        assert stored is not None  # the row `report` just changed
-        detail = {
-            "state": stored["state"],
-            "refused": stored["refused"],
-            "blocked": stored["blocked"],
-            "claimed": store.claimed(connection, owner_id),
-        }
+        detail = store.audit_detail(connection, owner_id)
         append_audit(
             connection,
             AuditRow(

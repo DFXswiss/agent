@@ -132,7 +132,21 @@ export class TelegramHub {
     if (!Number.isSafeInteger(body.bot_id)) throw new HubError('params_invalid', 400);
     if (this.taken.has(body.bot_id as number)) throw new HubError('id_conflict', 409, { reason: 'bot_in_use' });
     this.stored = { record, version: header.version as number };
+    this.recheck(body.bot_id as number);
     return { version: header.version };
+  }
+
+  /** The hub's rule for the status row of a stored bot (`telegram.store.mirror`): a new version of the same bot sets
+   *  `unchecked` at the time of the write (here `T0`), another bot starts a new row without a time. */
+  private recheck(botId: number) {
+    if (this.status instanceof HubError || typeof this.status !== 'object' || this.status === null) return;
+    const row = (this.status as { telegram?: Record<string, unknown> | null }).telegram;
+    if (row === undefined || row === null) return;
+    if (row.bot_id !== botId) {
+      this.status = { telegram: { bot_id: botId, state: 'unchecked', state_at: null, refused: 0, blocked: 0 } };
+    } else if (row.state !== 'unchecked') {
+      this.status = { telegram: { ...row, state: 'unchecked', state_at: T0 } };
+    }
   }
 
   /** Stores a record straight away (as the runner or another browser would write it). */

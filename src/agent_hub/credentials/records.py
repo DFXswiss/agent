@@ -42,7 +42,8 @@ with the version that names it (removed by a version without it, gone with the r
 sealed token) in plaintext; it is required for this kind and refused for every other kind (`request_invalid`, pointer
 `/bot_id`). `put_record` keeps it in the mirror `hub.telegram_bot_use` in the record's transaction
 (`agent_hub.telegram.store.mirror`: one bot per user and one user per claimed bot, `409 id_conflict` with reason
-`bot_in_use`; another bot marks the old mirror row `removed_at` and inserts a new one); a repeat of the stored bytes
+`bot_in_use`; another bot marks the old mirror row `removed_at` and inserts a new one; a new version of the same bot
+sets its state `unchecked` again, audited as `telegram.status` by the writer); a repeat of the stored bytes
 under another `bot_id` is `request_invalid` (pointer `/bot_id`).
 
 `delete_record` removes the credential row by the existing path (a hard delete: the audit keeps kind and version); the
@@ -443,8 +444,9 @@ def put_record(
     else:
         record_id = stored.id
         _update(connection, record_id, header, content, now)
-    if bot_id is not None:
-        telegram.mirror(connection, record_id, owner, bot_id, now)
+    if bot_id is not None and telegram.mirror(connection, record_id, owner, bot_id, now):
+        detail = telegram.audit_detail(connection, owner)  # the state went back to `unchecked`
+        _audit(connection, "telegram.status", author, now, target_kind="user", target_id=str(owner), detail=detail)
     version = cast(int, header["version"])
     _put_audit(connection, author, user, record_id=record_id, version=version, now=now, kind=kind)
     devices = notices.note_change(connection, owner, [kind], now, root_key=root_key, except_device=author.device_id)

@@ -11,7 +11,8 @@ the claim). An unconfirmed row blocks nobody, and a report `token_revoked` (`401
 so a `bot_id` named without its token never keeps the bot from its owner:
 
 - `mirror(connection, record_id, owner, bot_id, now)`: in the transaction of the record's write - a new record inserts
-  its row, an update with the same record and `bot_id` leaves it unchanged, another `bot_id` (or another record of the
+  its row, a new version with the same record and `bot_id` sets its state `unchecked` with `state_at` (a new token or
+  a link: the device checks it again; the claim stays with the bot), another `bot_id` (or another record of the
   owner) marks the old row `removed_at` and unclaimed and inserts a new row (`unchecked`, counters 0, no time, no
   device, not claimed): the status of the old bot stays with its row. A `bot_id` that another owner's row claims is
   `409 id_conflict` with `detail.reason` `bot_in_use` at once; the partial unique index `telegram_bot_use_bot_id_key`
@@ -71,8 +72,9 @@ def _in_use() -> HubError:
     return HubError("id_conflict", detail={"reason": "bot_in_use"})
 
 
-def mirror(connection: Connection, record_id: UUID, owner: UUID, bot_id: int, now: datetime) -> None:
-    """Write the mirror of a stored `telegram_bot` record (module docstring)."""
+def mirror(connection: Connection, record_id: UUID, owner: UUID, bot_id: int, now: datetime) -> bool:
+    """Write the mirror of a stored `telegram_bot` record (module docstring); True when a new version of the same bot
+    set the row's state back to `unchecked` (a state change, audited by the caller as `telegram.status`)."""
     taken = connection.execute(
         "SELECT 1 FROM hub.telegram_bot_use WHERE bot_id = %s AND claimed AND removed_at IS NULL AND owner_id <> %s",
         (bot_id, owner),
@@ -80,17 +82,39 @@ def mirror(connection: Connection, record_id: UUID, owner: UUID, bot_id: int, no
     if taken is not None:
         raise _in_use()
     current = connection.execute(
-        "SELECT credential_id, bot_id FROM hub.telegram_bot_use WHERE owner_id = %s AND removed_at IS NULL FOR UPDATE",
+        "SELECT credential_id, bot_id, state FROM hub.telegram_bot_use"
+        " WHERE owner_id = %s AND removed_at IS NULL FOR UPDATE",
         (owner,),
     ).fetchone()
     if current is not None and (current[0], int(current[1])) == (record_id, bot_id):
-        return
+        if current[2] == "unchecked":
+            return False
+        # a new version of the same bot (a new token, a link): its state is unknown until the device checks it again
+        connection.execute(
+            "UPDATE hub.telegram_bot_use SET state = 'unchecked', state_at = %s"
+            " WHERE owner_id = %s AND removed_at IS NULL",
+            (now, owner),
+        )
+        return True
     if current is not None:  # another bot or another record: the old row stays as it was, removed (E-66)
         _remove_where(connection, "owner_id", owner, now)
     connection.execute(
         "INSERT INTO hub.telegram_bot_use (id, credential_id, owner_id, bot_id) VALUES (%s, %s, %s, %s)",
         (uuid7(), record_id, owner, bot_id),
     )
+    return False
+
+
+def audit_detail(connection: Connection, owner: UUID) -> dict[str, Any]:
+    """The detail of a `telegram.status` audit row: the state and counters of the owner's row and its claim."""
+    stored = status(connection, owner)
+    assert stored is not None  # only after a write of the owner's row
+    return {
+        "state": stored["state"],
+        "refused": stored["refused"],
+        "blocked": stored["blocked"],
+        "claimed": claimed(connection, owner),
+    }
 
 
 def stored_bot(connection: Connection, record_id: UUID) -> int | None:

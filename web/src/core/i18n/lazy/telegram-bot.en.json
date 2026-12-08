@@ -20,7 +20,7 @@
   "unverifiable": "Not verifiable – the stored bot cannot be opened and is never used ({code}). Connect the bot again or disconnect it.",
   "status.title": "State",
   "status.none": "The platform has not reported a state of this bot yet.",
-  "status.unchecked": "Not checked yet.",
+  "status.unchecked": "Waiting for the check: the device of the orchestrator checks the token with Telegram.",
   "status.ok": "Connected: the bot receives the messages of linked accounts.",
   "status.token_revoked": "Telegram no longer accepts the token. Create a new token with @BotFather and connect the bot again.",
   "status.conflict": "Another program reads the messages of this bot. Stop it, or create a bot only for the orchestrator.",

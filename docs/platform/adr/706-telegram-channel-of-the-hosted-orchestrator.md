@@ -74,7 +74,9 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   record (the link, §3) keeps the stored `bot_id`. The hub never deletes a row and never overwrites a row's bot (E-66):
   each row has its own ID; deleting the record sets `removed_at` and clears `claimed`, and a record with another bot
   (or a removed record's ID written again) marks the old row `removed_at` and unclaimed and gets a new row - the old
-  row keeps the state it had. The state and counters of the row not removed follow each report of the serving device
+  row keeps the state it had; a new version with the same bot sets the row's state `unchecked` again (a new token
+  or a link: the device checks it once more; the claim stays). The state and counters of the row not removed follow
+  each report of the serving device
   (§6; a report that names another bot stores the state `mismatch` and keeps the counters), every change of the state,
   the claim or the reporting device audited as `telegram.status`; a change of the counters alone is stored without a
   row of its own (a stranger who writes to the bot raises `refused` on every pass), the pipeline's windowed
@@ -231,7 +233,8 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   current record version) – only for the newest main session of the
   user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed), from its device (§10; else `403 device_not_assigned`, the code the link request
   of §3 gets from a device that does not serve); states `ok`, `token_revoked`, `conflict`, `unreachable`,
-  `mismatch` (the hub shows `unchecked` until a device reports); `ok` claims the bot when its `bot_id` is the stored one (another
+  `mismatch` (the hub shows `unchecked` until a device reports, and again after each new version of the record with
+  the same bot, with `state_at` and audited, so a reconnect never shows the old `token_revoked`); `ok` claims the bot when its `bot_id` is the stored one (another
   one is stored as the state `mismatch`, releases the claim and is refused: the owner's write named another bot than
   its token's; the same mismatch again changes and audits nothing), `token_revoked` and
   `mismatch` release the claim (§2). The web reads `GET /v1/me/telegram` → `{telegram: null | {bot_id, state, state_at,

@@ -1,6 +1,7 @@
 """U-HUB-telegram (I2): the user's `telegram_bot` record carries the plaintext `bot_id`, mirrored in
 `hub.telegram_bot_use` in the record's transaction - required for this kind and refused for every other kind (`400
-request_invalid`, pointer `/bot_id`), inserted on create, unchanged on an update with the same `bot_id`; another one
+request_invalid`, pointer `/bot_id`), inserted on create, set `unchecked` again (with `state_at`, audited) by a new
+version with the same `bot_id`; another one
 marks the old row `removed_at` with the status it had and inserts a new one (E-66: nothing is overwritten); a bot
 another user claims (its device reported `ok`) is `409 id_conflict` with reason `bot_in_use`, for a write and for a
 device's claim, decided by the partial unique index (also for two concurrent claims); a bot ID named without its
@@ -20,6 +21,7 @@ import psycopg.errors
 import pytest
 
 from agent_hub.credentials import records
+from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.telegram import store
@@ -42,19 +44,45 @@ def test_the_bot_id_is_mirrored_with_the_record(bot: Bot) -> None:
     assert (response.status_code, response.json()) == (200, {"version": 1})
     record_id = record["header"]["id"]
     assert bot.stored() == [(record_id, BOT_ID, "unchecked", 0, 0, None, None)]
-    # an update with the same bot keeps the row and its status
-    execute(bot.hub, "UPDATE hub.telegram_bot_use SET state = 'ok', refused = 3 WHERE owner_id = %s", bot.user.id)
+    # an update with the same bot keeps the row and its counters; its state is `unchecked` again (a new token or a link:
+    # the device checks it once more), `state_at` moved and the change audited as `telegram.status`
+    assert bot.status("ok", 3, 0).status_code == 200
+    bot.hub.clock.advance(5)
     second = bot.record(version=2, record_id=record_id)
     assert bot.put(second, 1).json() == {"version": 2}
-    assert bot.stored() == [(record_id, BOT_ID, "ok", 3, 0, None, None)]
+    assert bot.stored() == [(record_id, BOT_ID, "unchecked", 3, 0, bot.hub.clock(), bot.device.id)]
+    assert bot.me()["telegram"] == {
+        "bot_id": BOT_ID,
+        "state": "unchecked",
+        "state_at": format_time(bot.hub.clock()),
+        "refused": 3,
+        "blocked": 0,
+    }
+    assert bot.claimed()  # the claim stays with the bot until the device's check says otherwise
+    assert bot.rows(
+        "SELECT actor_kind, actor_id::text, detail FROM hub.audit WHERE action = 'telegram.status' ORDER BY seq DESC"
+        " LIMIT 1"
+    ) == [("user", bot.user.id, {"state": "unchecked", "refused": 3, "blocked": 0, "claimed": True})]
+    # the device's next check moves it on, the next version back; a further version of the unchecked row changes no
+    # state and writes no `telegram.status` row
+    assert bot.status("ok", 3, 0).status_code == 200
+    assert bot.stored()[0][2] == "ok"
+    third_same = bot.record(version=3, record_id=record_id)
+    assert bot.put(third_same, 2).json() == {"version": 3}
+    assert bot.stored()[0][2] == "unchecked"
+    statuses = bot.rows("SELECT count(*) FROM hub.audit WHERE action = 'telegram.status'")
+    fourth_same = bot.record(version=4, record_id=record_id)
+    assert bot.put(fourth_same, 3).json() == {"version": 4}
+    assert bot.rows("SELECT count(*) FROM hub.audit WHERE action = 'telegram.status'") == statuses
+    second = fourth_same
     # the same bytes again are a repeat; under another bot they are refused and change nothing
-    assert bot.put(second, 1).json() == {"version": 2}
-    invalid(bot.put(second, 1, bot_id=BOT_ID + 1, extensions=NO_CONTRACT))
+    assert bot.put(second, 3).json() == {"version": 4}
+    invalid(bot.put(second, 3, bot_id=BOT_ID + 1, extensions=NO_CONTRACT))
     # another bot gets a new row (the status of the old bot does not apply to it); the old row stays with its status,
     # removed and unclaimed (E-66)
-    execute(bot.hub, "UPDATE hub.telegram_bot_use SET claimed = true WHERE owner_id = %s", bot.user.id)
-    third = bot.record(version=3, record_id=record_id, sealed=body(987654321, token="987654321:" + "F" * 35))
-    assert bot.put(third, 2, bot_id=987654321).json() == {"version": 3}
+    assert bot.status("ok", 3, 0).status_code == 200
+    third = bot.record(version=5, record_id=record_id, sealed=body(987654321, token="987654321:" + "F" * 35))
+    assert bot.put(third, 4, bot_id=987654321).json() == {"version": 5}
     assert bot.stored() == [(record_id, 987654321, "unchecked", 0, 0, None, None)]
     [(old_id, old_bot, old_claimed, old_removed)] = bot.removed()
     assert (old_id, old_bot, old_claimed) == (record_id, BOT_ID, False)
@@ -66,7 +94,7 @@ def test_the_bot_id_is_mirrored_with_the_record(bot: Bot) -> None:
         "SELECT detail FROM hub.audit WHERE action = 'credential.put' AND target_id = %s ORDER BY seq DESC LIMIT 1",
         record_id,
     )
-    assert detail == ({"kind": KIND, "version": 3, "owner_kind": "user"},)
+    assert detail == ({"kind": KIND, "version": 5, "owner_kind": "user"},)
 
 
 def test_the_bot_id_only_and_always_for_the_telegram_bot(bot: Bot) -> None:

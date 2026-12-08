@@ -2214,7 +2214,9 @@ and loaded lazily inside the page's `ChunkBoundary`:
   the record's next version without it. At most 10 accounts; then "Link a Telegram account" is not offered.
 - **Status.** `GET /v1/me/telegram`: the state the device reports (`unchecked`, `ok`, `token_revoked`, `conflict`,
   `unreachable`, `mismatch`) with its time and the counters of refused messages and of answers refused because an
-  account blocked the bot, each state in the words of the catalogs (English and German); the client derives nothing.
+  account blocked the bot, each state in the words of the catalogs (English and German; `unchecked` reads "waiting for
+  the check", also right after a new token of the same bot, which the hub sets `unchecked`); the client derives
+  nothing.
 
 The chat marks prompts that came over Telegram (§5.2). The stored credentials (§8.2) name the bot only, with a link to
 this section instead of "Delete". Nothing else of the app shows the bot. The user's agent does the same with
