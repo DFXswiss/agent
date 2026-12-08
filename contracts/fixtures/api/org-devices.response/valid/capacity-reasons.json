@@ -19,9 +19,7 @@
         "memory_promised_mib": 16800,
         "memory_promise_max_mib": 57344,
         "memory_queued_mib": 16384,
-        "vms_queued": 2,
-        "cpu_load_pct": 17,
-        "cpu_load_max_pct": 92
+        "vms_queued": 2
       },
       "capacity_low": true,
       "capacity_reasons": [
@@ -34,14 +32,12 @@
         "short": false,
         "low_below_mib": 2867.2
       },
-      "cpu_use": {
-        "load_pct": 17,
-        "bound_pct": 92,
-        "short": false,
-        "share": 0.17,
-        "cores": 12,
-        "load_cores": 2.04,
-        "bound_cores": 11.04
+      "load": {
+        "score_pct": 59,
+        "cpu_pct": 17,
+        "memory_pct": 59,
+        "measured_at": "2026-12-04T17:58:00.000Z",
+        "fresh": true
       },
       "session_limit": null,
       "assigned_wgs": [

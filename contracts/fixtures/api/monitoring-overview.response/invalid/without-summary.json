@@ -10,12 +10,10 @@
         "vm_slots_free": 0,
         "pool_ready": 0,
         "cpus": 36,
-        "memory_free_mib": 265216,
-        "cpu_load_pct": 167,
-        "cpu_load_max_pct": 94
+        "memory_free_mib": 265216
       },
-      "capacity_low": true,
-      "capacity_reasons": ["cpu"],
+      "capacity_low": false,
+      "capacity_reasons": [],
       "memory_use": {
         "used_mib": 234496,
         "budget_mib": 499712,
@@ -23,14 +21,12 @@
         "short": false,
         "low_below_mib": 49971.2
       },
-      "cpu_use": {
-        "load_pct": 167,
-        "bound_pct": 94,
-        "short": true,
-        "share": 1,
-        "cores": 36,
-        "load_cores": 60.12,
-        "bound_cores": 33.84
+      "load": {
+        "score_pct": 100,
+        "cpu_pct": 100,
+        "memory_pct": 47,
+        "measured_at": "2026-12-08T12:00:00.000Z",
+        "fresh": true
       },
       "session_limit": null,
       "latest": {
@@ -65,9 +61,7 @@
         "vm_slots_total": 8,
         "vm_slots_free": 6,
         "pool_ready": 1,
-        "memory_free_mib": 30000,
-        "cpu_load_pct": 50,
-        "cpu_load_max_pct": 94
+        "memory_free_mib": 30000
       },
       "capacity_low": false,
       "capacity_reasons": [],
@@ -78,14 +72,12 @@
         "short": false,
         "low_below_mib": 6553.6
       },
-      "cpu_use": {
-        "load_pct": 50,
-        "bound_pct": 94,
-        "short": false,
-        "share": 0.5,
-        "cores": null,
-        "load_cores": null,
-        "bound_cores": null
+      "load": {
+        "score_pct": 50,
+        "cpu_pct": 50,
+        "memory_pct": 13,
+        "measured_at": "2026-12-08T12:00:00.000Z",
+        "fresh": true
       },
       "session_limit": null,
       "latest": {
@@ -142,7 +134,10 @@
         "mem_psi_full_avg60": null,
         "oom_kills": 1,
         "mem_state": "full",
-        "mem_alarms": ["reserve", "pressure"],
+        "mem_alarms": [
+          "reserve",
+          "pressure"
+        ],
         "net_rx_rate": null,
         "net_tx_rate": null,
         "mem_share": 0.25,
@@ -217,7 +212,10 @@
         "mem_psi_full_avg60": null,
         "oom_kills": 1,
         "mem_state": "full",
-        "mem_alarms": ["reserve", "pressure"],
+        "mem_alarms": [
+          "reserve",
+          "pressure"
+        ],
         "net_rx_rate": null,
         "net_tx_rate": null,
         "mem_share": 0.25,

@@ -4,9 +4,10 @@
     "vm_memory_budget_mib": 499712,
     "vm_memory_used_mib": 234496,
     "vm_slots_total": 59,
-    "vm_slots_free": 0,
-    "pool_ready": 0,
+    "vm_slots_free": 30,
+    "pool_ready": 1,
     "cpus": 36,
+    "memory_total_mib": 524288,
     "memory_free_mib": 265216,
     "cpu_load_pct": 167,
     "cpu_load_max_pct": 94

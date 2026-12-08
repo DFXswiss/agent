@@ -25,7 +25,7 @@
         "short": false,
         "low_below_mib": 2867.2
       },
-      "cpu_use": null,
+      "load": null,
       "session_limit": null,
       "assigned_wgs": []
     }

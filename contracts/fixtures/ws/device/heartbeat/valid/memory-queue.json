@@ -15,9 +15,7 @@
     "memory_promised_mib": 16800,
     "memory_promise_max_mib": 57344,
     "memory_queued_mib": 16384,
-    "vms_queued": 2,
-    "cpu_load_pct": 17,
-    "cpu_load_max_pct": 92
+    "vms_queued": 2
   },
   "sessions": [],
   "vms": []

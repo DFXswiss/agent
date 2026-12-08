@@ -31,7 +31,7 @@
         "short": false,
         "low_below_mib": 6553.6
       },
-      "cpu_use": null,
+      "load": null,
       "session_limit": 16,
       "assigned_wgs": [
         "01930002-0000-7000-8000-000000000002"
