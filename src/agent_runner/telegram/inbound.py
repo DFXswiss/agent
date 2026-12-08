@@ -19,7 +19,8 @@ offers it again):
 - **prompt**: the orchestrator's session (`telegram_poll.session_id`) ended - stopped, failed, stopping, no longer
   known on this device, or running without a claimed orchestrator (`runner.orchestrator` not relaying) - : the fixed
   "not running" text, nothing is started. Paused (`suspended`): resumed by the existing path (`prompts.resume` under the
-  delivery's lock, as `modes.drivers` wakes a session) and kept. Starting or resuming: kept. Running: the update is
+  delivery's lock, as `modes.drivers` wakes a session) and kept. Starting or resuming: kept. Running on a guest
+  without the change `ADR-706` (`GUEST`: an older golden has no Telegram route): kept. Running: the update is
   stored `delivering`, then the guest's agent tool signs the text as a prompt of its own task with the event ID
   `prompt_id(bot, update)` (`guestlink.orchestrator_telegram`, I7): an answer stores `accepted` with the prompt's
   `event_id`; `id_conflict` (`prompt_taken`: the hub holds that prompt, another device handed this update over before
@@ -53,6 +54,7 @@ from agent_runner.prompts.deliver import Deliverer, deliverer_for
 from agent_runner.prompts.resume import vm_running
 from agent_runner.sessions import records
 from agent_runner.sessions.env import SessionEnv
+from agent_runner.subagents import guest_features
 from agent_runner.telegram import linking, store, texts
 from agent_runner.telegram.bot import Bot, Revoked
 from agent_runner.telegram.client import TelegramClient, TelegramError
@@ -72,6 +74,9 @@ NOT_ORCHESTRATOR = "not_orchestrator"
 hosted orchestrator: answered with the fixed "not running" text at once, never held."""
 PROMPT_TAKEN = "prompt_taken"
 """`detail.cause` of the guest's `409 id_conflict`: the hub holds the prompt of this update (module docstring)."""
+GUEST = guest_features.Change("ADR-706")
+"""The guest change that brings the route `.../orchestrator/telegram` with `prompt_id`
+(`contract_changes/ADR-706.json`): an older golden gets no Telegram text."""
 RUNNING = frozenset({"working", "idle"})
 ENDED = frozenset({*records.FINAL, "stopping"})
 
@@ -245,7 +250,7 @@ async def _prompt(item: _Item) -> bool:
     if waiting is not None:
         return waiting
     row = await vm_running(deliverer.env, current)
-    if row is None:
+    if row is None or not await guest_features.current_guest(item.context.pool, current.vm_id, GUEST):
         return await _hold(item)
     return await _hand_over(item, deliverer.env, row)
 

@@ -3576,7 +3576,8 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    - A text of a linked account, by the state of the served session: ended, stopping, no longer known on this device
      or running without a claimed orchestrator → the fixed "not running" text (the bridge never restarts the
      orchestrator and never pairs an agent); paused (`suspended`) → resumed by the existing path (`prompts.resume`
-     under the delivery's lock) and the update `held`; starting or resuming, or no running VM → `held`; running → the
+     under the delivery's lock) and the update `held`; starting or resuming, no running VM, or a guest without the change `ADR-706` (an older golden, no Telegram route;
+     `guest_features.Change("ADR-706")`) → `held`; running → the
      update is stored `delivering` and handed to the guest (`POST /v1/sessions/{id}/orchestrator/telegram`, §17.3)
      with `prompt_id`, a UUIDv7 derived from the bot and the update (millisecond part the message's `date`, random part
      from SHA-256 of the bot and update IDs: every device derives the same), whose agent tool signs it as a `prompt` of

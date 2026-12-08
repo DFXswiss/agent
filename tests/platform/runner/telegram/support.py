@@ -29,6 +29,7 @@ from agent_runner.crypto.ids import uuid7
 from agent_runner.orchestrator import store as orchestrator_store
 from agent_runner.profiles import state as profiles
 from agent_runner.sessions import records
+from agent_runner.subagents import guest_features
 from agent_runner.sync import outbox
 from agent_runner.sync.runtime import runtime
 from agent_runner.telegram import bot, inbound
@@ -381,8 +382,12 @@ class Deliverer:
         return self.outcome
 
 
-def guest(rig: Rig, monkeypatch: pytest.MonkeyPatch, *, vm: bool = True, **options: Any) -> Deliverer:
-    """Install the delivery's doubles for the inbound path; `vm=False`: the session's VM does not run."""
+def guest(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, *, vm: bool = True, current: bool | None = True, **options: Any
+) -> Deliverer:
+    """Install the delivery's doubles for the inbound path; `vm=False`: the session's VM does not run; `current`: the
+    VM's golden has the guest change `ADR-706` (None: the real check, which takes the unknown VM of these tests for an
+    older guest)."""
     env = GuestEnv(rig.env.pool)
     found = Deliverer(env, rig, **options)
     monkeypatch.setattr(inbound, "deliverer_for", lambda _context: found)
@@ -391,4 +396,11 @@ def guest(rig: Rig, monkeypatch: pytest.MonkeyPatch, *, vm: bool = True, **optio
         return object() if vm else None
 
     monkeypatch.setattr(inbound, "vm_running", vm_running)
+    if current is not None:
+
+        async def current_guest(_db: Any, _vm_id: str | None, version: Any) -> bool:
+            assert version == inbound.GUEST
+            return current
+
+        monkeypatch.setattr(guest_features, "current_guest", current_guest)
     return found

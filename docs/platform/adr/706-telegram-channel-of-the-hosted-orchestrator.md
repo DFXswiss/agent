@@ -12,9 +12,9 @@ The owner's concept (German, summarized faithfully; the quotes are verbatim):
 
 - One central hosted orchestrator per user on agent.dfx.swiss, a product rule of the hosted offer only: „Die Anzahl der
   Orchestratoren darf technisch nicht begrenzt werden" – users may run any number of their own orchestrators locally
-  or on their own servers – while the platform offers „pro Nutzer genau einen zentralen Hosted Orchestrator". Since
-  [ADR-432](432-any-number-of-orchestrators.md) §7 a user may hold any number of hosted orchestrators as well; the bot
-  serves the newest one (§10).
+  or on their own servers – while the platform offers „pro Nutzer genau einen zentralen Hosted Orchestrator"
+  ([ADR-763](763-one-hosted-orchestrator-per-user.md) restored exactly one hosted orchestrator per user); the bot
+  serves it (§10).
 - „Jeder Nutzer soll seinen persönlichen Telegram-Bot mit seinem zentralen Hosted Orchestrator verbinden können", over
   the official Telegram Bot API. Incoming messages belong to the user's existing hosted orchestrator session;
   „Telegram und die Agent-Weboberfläche verwenden denselben Gesprächskontext. Es wird keine separate
@@ -210,14 +210,14 @@ the user's steps in the web (or with the user's own agent, §7); the orchestrato
 Telegram messages become ordinary task events with the task's retention; the runner tables hold IDs, offsets and
 counters only. Telegram keeps its own copy of the chat under its own terms (§5).
 
-### 10. The bot serves the user's newest hosted orchestrator
-A user may hold any number of hosted orchestrators ([ADR-432](432-any-number-of-orchestrators.md) §7). The bot is one
-per user and serves the user's newest hosted orchestrator whose task is not closed: the one `GET /v1/me/orchestrator`
-names as `orchestrator` (the first entry of `orchestrators`), whose newest main session runs the bot on its device
-(`agents.hosted.newest_main`, which reads the same rows as that list). A newer hosted orchestrator takes the
-channel over; closing it hands the channel back to the newest one still open: the device of that one asks the hub
-every 30 seconds while it is refused and serves again once the hub takes its status (§4). This ADR adds no limit of
-hosted orchestrators or of orchestrators in general, and changes no rule of agents.
+### 10. The bot serves the user's hosted orchestrator
+A user holds exactly one hosted orchestrator ([ADR-763](763-one-hosted-orchestrator-per-user.md)). The bot is one per
+user and serves the hosted orchestrator `GET /v1/me/orchestrator` names as `orchestrator` (`THE_ONE_ORDER`: also when
+its task is closed - a Telegram text then gets the fixed "not running" text; of rows from before ADR-763 an open one
+before a closed one, the newest first), whose newest main session runs the bot on its device (`agents.hosted.newest_main`,
+which reads the same row). When the hub names another session or device (the session moved, or another row became the
+one named), the former device asks the hub every 30 seconds while it is refused and serves again once the hub takes its
+status (§4). This ADR adds no limit of orchestrators made by hand and changes no rule of agents.
 
 ## Security
 
@@ -261,7 +261,9 @@ hosted orchestrators or of orchestrators in general, and changes no rule of agen
 - Guest and agent tool: the route `.../orchestrator/telegram` and the command `telegram-prompt --session`.
 - Runner prompts: the sender line `VIA_TELEGRAM`.
 - Web: the settings section "Telegram" and the mark "via Telegram".
-- Rollout: hub first. An older runner ignores the record and the request kind (no bridge; the web shows the status
+- Rollout: hub first. The guest's new route is the guest change `ADR-706` (`src/agent_guest/contract_changes`): the
+  runner hands a Telegram text only to a guest with it and keeps the update for a session on an older golden. An
+  older runner ignores the record and the request kind (no bridge; the web shows the status
   `unchecked`). The `prompt` body is a closed object in the contracts, but readers judge it differently: an older web
   client checks no prompt body against its schema (`core/store/reader.ts`: "the body schema is the kind's business")
   and shows such a prompt as an ordinary prompt with its text, only without the mark "via Telegram"; an older runner

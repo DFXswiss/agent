@@ -112,6 +112,22 @@ def test_every_update_kind(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> N
     run(store_dsn, monkeypatch, body)
 
 
+def test_a_guest_without_the_telegram_route_gets_no_text(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A running orchestrator on a golden from before the guest change `ADR-706` (the real check: a VM the store does
+    not know counts as an older guest) gets no Telegram text: the update is kept, nothing is handed over."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch, current=None)
+        rig.bot.updates = [message(1, "for an older guest")]
+        assert await poll(rig) == bridge.HOLD_S
+        assert delivery.env.handed == []
+        assert (await updates(rig))[1][:2] == (store.HELD, 1)
+        assert rig.bot.sent == []
+
+    run(store_dsn, monkeypatch, body)
+
+
 def test_a_removed_account_gets_nothing(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """A record version without the account: its texts are refused like a stranger's and nothing is answered."""
 
