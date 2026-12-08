@@ -41,10 +41,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/settings/SettingsScreen.tsx': { count: 1, reason: 'settings sections of the registry (a handful)' },
   'src/ui/settings/sections/org-skills/index.tsx': {
-    count: 4,
+    count: 3,
     reason:
-      'the workgroups of the organization with their skill source and as choices of the form (a handful), the three fields of a' +
-      ' source and the newest 20 starts (ADR-433)',
+      'the workgroups of the organization with their skill source and as choices of the form (a handful) and the three' +
+      ' fields of a source (ADR-433)',
   },
   'src/ui/screens/task/Tabs.tsx': { count: 1, reason: 'task tabs of the registry (a handful)' },
   'src/ui/task-tabs/ci/CiTab.tsx': {

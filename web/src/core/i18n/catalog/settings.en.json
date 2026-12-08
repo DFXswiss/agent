@@ -47,6 +47,6 @@
   "skills.removed": "Removed.",
   "skills.save-failed": "Saving failed: {reason}",
   "skills.admins-only": "Only admins of the organization change the source.",
-  "skills.audit": "Every start with the commit of its skill set, or why it could not be used:",
+  "skills.audit": "The starts of the sessions with the commit of their skill set, or why it could not be used, are in",
   "skills.audit.link": "the audit of the organization"
 }

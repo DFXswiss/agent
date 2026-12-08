@@ -47,6 +47,6 @@
   "skills.removed": "Entfernt.",
   "skills.save-failed": "Speichern fehlgeschlagen: {reason}",
   "skills.admins-only": "Nur Admins der Organisation ändern die Quelle.",
-  "skills.audit": "Jeder Start mit dem Commit seines Skill-Sets oder dem Grund, warum es nicht verwendet werden konnte:",
+  "skills.audit": "Die Starts der Sessions mit dem Commit ihres Skill-Sets oder dem Grund, warum es nicht verwendet werden konnte, stehen in",
   "skills.audit.link": "das Audit der Organisation"
 }
