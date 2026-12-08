@@ -1814,7 +1814,10 @@
    "/$defs/platform_epoch/maximum": "integer",
    "/$defs/customer_prices/properties/tokens/maxItems": "answer",
    "/$defs/customer_prices/properties/hourly/maxItems": "answer",
-   "/$defs/task_usage/properties/value_bases/maxItems": "answer"
+   "/$defs/task_usage/properties/value_bases/maxItems": "answer",
+   "/$defs/vm_upgrade_view/properties/holds/maxItems": "answer",
+   "/$defs/vm_upgrade_view/properties/sessions/maxItems": "answer",
+   "/$defs/vm_upgrade_view/properties/without_state/maxItems": "answer"
   },
   "contracts/api/operation-get.response.json": {
    "/properties/transitions/maxItems": "answer"
