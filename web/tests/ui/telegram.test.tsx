@@ -185,8 +185,15 @@ describe('TelegramView', () => {
       accounts: [],
       notice_confirmed_at: new Date(t.context.now()).toISOString(),
     });
-    expect(screen.getByTestId('telegram.status.none')).toBeVisible();
-    // without a state of the hub no new token is asked for
+    // the hub's first write inserts the bot's row `unchecked` without a time (`telegram.store.mirror`)
+    expect(hub.status).toEqual({
+      telegram: { bot_id: BOT_ID, state: 'unchecked', state_at: null, refused: 0, blocked: 0 },
+    });
+    const status = screen.getByTestId('telegram.status');
+    expect(status).toHaveAttribute('data-state', 'unchecked');
+    expect(within(status).getByTestId('telegram.status.state')).toHaveTextContent('Waiting for the check');
+    expect(screen.queryByTestId('telegram.status.since')).toBeNull();
+    // a bot waiting for its check asks for no new token
     expect(screen.queryByTestId('telegram.notice')).toBeNull();
     expect(screen.getByTestId('telegram.accounts.empty')).toBeVisible();
     noToken();
@@ -417,6 +424,8 @@ describe('TelegramView', () => {
     fireEvent.click(screen.getByTestId('telegram.disconnect.yes'));
     expect(await screen.findByTestId('telegram.notice')).toBeVisible();
     expect(hub.stored).toBeNull();
+    // the hub marks the row removed: its status reads `null` again, as without a record
+    expect(hub.status).toEqual({ telegram: null });
   });
 
   it.each([
@@ -492,6 +501,20 @@ describe('TelegramView', () => {
     });
     await screen.findByTestId('telegram.status');
     expect(screen.queryByTestId('telegram.status.since')).toBeNull();
+  });
+
+  it('shows no state while the hub has none for the record', async () => {
+    // the record was read, and the hub's status answers `null` (the record went between the two reads): set explicitly
+    await page({
+      seed: async (h) => {
+        await h.seed(botBody({ accounts: [account(9)] }));
+        h.status = { telegram: null };
+      },
+    });
+    expect(await screen.findByTestId('telegram.status.none')).toBeVisible();
+    expect(screen.queryByTestId('telegram.status')).toBeNull();
+    expect(screen.getByTestId('telegram.account.9')).toBeVisible();
+    expect(screen.queryByTestId('telegram.notice')).toBeNull();
   });
 
   it('shows the bot when the state cannot be read', async () => {

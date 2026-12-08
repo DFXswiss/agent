@@ -107,6 +107,8 @@ export class TelegramHub {
       if (this.stored === null) throw new HubError('not_found', 404);
       this.stored = null;
       this.deleted += 1;
+      // the hub marks the row `removed_at` and `GET /v1/me/telegram` reads only rows not removed (`telegram.store`)
+      if (!(this.status instanceof HubError)) this.status = { telegram: null };
       return {};
     });
     t.client.on('GET /v1/me/telegram', () => {
@@ -136,20 +138,23 @@ export class TelegramHub {
     return { version: header.version };
   }
 
-  /** The hub's rule for the status row of a stored bot (`telegram.store.mirror`): a new version of the same bot sets
-   *  `unchecked` at the time of the write (here `T0`), another bot starts a new row without a time. */
+  /** The hub's rule for the status row of a stored bot (`telegram.store.mirror`): the first write and a write of
+   *  another bot insert a new row (`unchecked`, no time, counters 0), a new version of the same bot sets `unchecked`
+   *  at the time of the write (here `T0`). A status a test set to an error or to an answer of the wrong form stays (it
+   *  tests the read, not the write). */
   private recheck(botId: number) {
     if (this.status instanceof HubError || typeof this.status !== 'object' || this.status === null) return;
     const row = (this.status as { telegram?: Record<string, unknown> | null }).telegram;
-    if (row === undefined || row === null) return;
-    if (row.bot_id !== botId) {
+    if (row === undefined) return;
+    if (row === null || row.bot_id !== botId) {
       this.status = { telegram: { bot_id: botId, state: 'unchecked', state_at: null, refused: 0, blocked: 0 } };
     } else if (row.state !== 'unchecked') {
       this.status = { telegram: { ...row, state: 'unchecked', state_at: T0 } };
     }
   }
 
-  /** Stores a record straight away (as the runner or another browser would write it). */
+  /** Stores a record straight away (as the runner or another browser would write it); like the hub's write it inserts
+   *  the status row of its bot (`unchecked`) when there is none, and keeps a row a test set before. */
   async seed(
     content: unknown,
     extra: { author?: Actor; key?: Secret; epoch?: number; version?: number; owner?: string } = {},
@@ -162,6 +167,9 @@ export class TelegramHub {
     if (extra.owner !== undefined) options.owner = extra.owner;
     const record = await sealed(this.t, options);
     this.stored = { record, version: extra.version ?? 1 };
+    const botId = (content as { bot_id?: unknown } | null)?.bot_id;
+    const row = (this.status as { telegram?: unknown } | null)?.telegram;
+    if (typeof botId === 'number' && Number.isSafeInteger(botId) && row === null) this.recheck(botId);
     return record;
   }
 
