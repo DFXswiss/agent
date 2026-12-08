@@ -43,6 +43,14 @@ one worker) and about the same in the merge gate. Two things made it serial:
    inside the worker fixture; a repeat answers the finished seed). Its ids go to
    `test-results/.volume/seed-<project>.json`; the global teardown's completeness check reads every seed file. The
    `volume-seed` setup project is gone.
+   Amendment 2026-12-08 (#710): one exception, a second phase of about a minute at the end. The time to interactive
+   of 06-web.md section 12.2 (`e2e/performance.spec.ts`: CPU ×4 and Fast 3G, median of three loads, no tolerance) is
+   the profile of a phone, not of a machine that also seeds and measures the lanes: measured with every lane at once
+   the same build took 3240/3040/2894 ms (desktop/phone/iPhone, 4 CPUs; the nightly of 2026-12-06 4000/4880/3374 ms),
+   without the other lanes 2730/2746/2766 ms against the budget of 3000 ms. Its three projects (`performance`,
+   `performance-mobile`, `performance-mobile-iphone`) depend on every other project and run after them; the budget
+   and the profile are unchanged. They do not run when a project before them failed; alone:
+   `--project='performance*' --no-deps`.
 6. **No quiet machine needed**: the volume gate no longer waits for the rest of the suite. Its time budgets were
    already scaled by the slowdown calibrated in the measured tab (KOR-35 §7, `volume/speed.ts`); structural bounds
    (DOM elements, heap, rows) were never scaled. The measured runs (`board` report) show the slowdown the lanes cause.

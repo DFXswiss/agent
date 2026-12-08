@@ -1,8 +1,9 @@
 // Playwright (07-testing.md sections 1, 3 and 8): Chromium only, the production build served by the hub test
 // server under the hub CSP, browser coverage merged with Vitest in the global teardown (gate 100 %), and the volume
-// gate (section 3; ADR-086 §4) with its run-time completeness check in the same teardown. No project depends on
-// another: Playwright runs dependent projects in phases one after the other; the projects that must not share a hub
-// run at the same time in lanes of their own instead (`e2e/fixtures/env.ts`, decisions/HOT-21.md).
+// gate (section 3; ADR-086 §4) with its run-time completeness check in the same teardown. Playwright runs dependent
+// projects in phases one after the other: the projects that must not share a hub run at the same time in lanes of
+// their own instead (`e2e/fixtures/env.ts`, decisions/HOT-21.md), and only the time to interactive depends on them –
+// a second phase of about a minute at the end, on a quiet machine (`PERFORMANCE`, the amendment of HOT-21 point 1).
 import { cpus } from 'node:os';
 import { defineConfig, devices, type Project } from '@playwright/test';
 import { laneOf, laneOrigin, lanesOf, ORIGIN } from './e2e/fixtures/env.ts';
@@ -53,8 +54,9 @@ const MOBILE_DEVICE_SPECS = [
 /**
  * The time to interactive of 06-web.md section 12.2 (`performance.spec.ts`): measured on a quiet machine, so its
  * projects – the desktop and both phones – run last, in a phase of their own after every other project (about a
- * minute), never while the volume lanes seed and measure: then the same build measured 3.0-4.9 s instead of 2.7 s
- * (decisions/HOT-21.md). They do not run when a project before them failed (Playwright's dependencies); alone:
+ * minute), never while the volume lanes seed and measure: then the same build measured 2.9-4.9 s instead of 2.7 s
+ * (decisions/HOT-21.md, amendment of point 1). They do not run when a project before them failed (Playwright's
+ * dependencies); alone:
  * `--project='performance*' --no-deps`.
  */
 const PERFORMANCE = '**/e2e/performance.spec.ts';

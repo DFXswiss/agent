@@ -27,7 +27,7 @@ export const FAST_3G = {
   uploadThroughput: ((750 * 1000) / 8) * 0.9,
   latency: 150 * 3.75,
 };
-/** The projects of this spec (`PERFORMANCE` of playwright.config.ts: last, on a quiet machine), each on a port of its own. */
+/** The projects of this spec (`PERFORMANCE` of playwright.config.ts: last, on a quiet machine), a port each. */
 const PROJECTS = ['performance', 'performance-mobile', 'performance-mobile-iphone'];
 
 test.describe.configure({ mode: 'serial' });
