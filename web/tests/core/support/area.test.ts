@@ -173,7 +173,9 @@ describe('polling a released workgroup', () => {
     expect(hello!.status).toBe('verified');
     // the platform log now decertifies bob's device (a new platform state, every other answer the same)
     const platform = s.store.getState().orgs.platform!;
-    const decertified = Object.create(platform.state, { excluded: { value: () => [s.a.bob.id] } }) as typeof platform.state;
+    const decertified = Object.create(platform.state, {
+      excluded: { value: () => [s.a.bob.id] },
+    }) as typeof platform.state;
     s.store.update('orgs', (orgs) => ({ ...orgs, platform: { ...platform, state: decertified } }));
     await pullSupport(s.context, s.w.org, s.one, query);
     expect(s.store.getState().events[s.one]!.entries.get(hello!.scopeSeq)!.status).toBe('unverifiable');
