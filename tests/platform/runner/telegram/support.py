@@ -1,6 +1,6 @@
-"""Test support of the Telegram bridge suites (ADR-706, I11): a double of the Bot API behind `httpx.MockTransport`, a
-credential hub with the status route, the owner's records sealed under the owner's `CK`, local sessions of the hosted
-orchestrator and the guest's doubles.
+"""Test support of the Telegram bridge suites (ADR-706 sections 4 to 6): a double of the Bot API behind
+`httpx.MockTransport`, a credential hub with the status route, the owner's records sealed under the owner's `CK`, local
+sessions of the hosted orchestrator and the guest's doubles.
 
 The Bot API double answers as Telegram does: `POST /bot<token>/<method>` with a JSON body, `{"ok": true, "result": ...}`
 or `{"ok": false, "error_code": ..., "description": ...}` with the HTTP status, `parameters.retry_after` on `429`,
@@ -194,13 +194,12 @@ def world() -> World:
 
 
 class TelegramHub(CredHub):
-    """The credential hub with `PUT /v1/device/telegram/{owner}` (I5): `statuses` the taken reports without their
-    session, `bot_id` and record, `sessions` the session, `confirmed` the `bot_id` and `checked_records` the record and
-    version of every report (also a refused one);
-    `serving` (when set) the session the hub names - a report of another one is `403 device_not_assigned`, a report for
-    an owner without a record (no `bot_ids` entry) `404 not_found`, an `ok` of another record or an older version than
-    the stored one `409 version_conflict`, and an `ok` whose `bot_id` is not the stored one `400 request_invalid`, as
-    the hub's rules answer them."""
+    """The credential hub with `PUT /v1/device/telegram/{owner}` (ADR-706 section 6): `statuses` the taken reports
+    without their session, `bot_id` and record, `sessions` the session, `confirmed` the `bot_id` and `checked_records`
+    the record and version of every report (also a refused one); `serving` (when set) the session the hub names - a
+    report of another one is `403 device_not_assigned`, a report for an owner without a record (no `bot_ids` entry)
+    `404 not_found`, an `ok` of another record or an older version than the stored one `409 version_conflict`, and an
+    `ok` whose `bot_id` is not the stored one `400 request_invalid`, as the hub's rules answer them."""
 
     routed: list[tuple[str, str]]
     """Every request the hub double answered, `(method, path)`."""

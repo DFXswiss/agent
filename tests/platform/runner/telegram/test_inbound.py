@@ -1,4 +1,4 @@
-"""ADR-706 I11, inbound: every update kind, who may write, the hand-over to the orchestrator and its outcomes.
+"""ADR-706 section 4, inbound: every update kind, who may write, the hand-over to the orchestrator and its outcomes.
 
 The poller runs for real (`bridge.poll_once`) against the Bot API double through the runner's own Telegram client, the
 owner's record is sealed under the owner's `CK` and read from the credential hub, the store is a real PostgreSQL; the
@@ -520,8 +520,8 @@ def test_an_account_unlinked_while_its_text_may_have_arrived(store_dsn: str, mon
 
 
 def test_fixed_texts_to_a_blocked_chat_and_a_revoked_token(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A fixed text is best effort: a `403` counts a blocked chat, a `429` is logged; a `401` stops the bridge
-    (`token_revoked`) until the record changes."""
+    """A fixed text is best effort: a `403` counts a blocked chat, a `429` is logged (and pauses the bot); a `401`
+    stops the bridge (`token_revoked`) until the record changes."""
 
     async def body(rig: Rig) -> None:
         await ready(rig)
@@ -532,6 +532,7 @@ def test_fixed_texts_to_a_blocked_chat_and_a_revoked_token(store_dsn: str, monke
         assert (await row(rig)).blocked == 1
         assert "fixed_text_failed owner=" in rig.env.log()
         assert "kind=rate_limited" in rig.env.log()
+        rig.env.clock.now += 3  # the bot's pause after the `429` is over
         rig.bot.scripted["sendMessage"] = [refusal(401, "Unauthorized")]
         rig.bot.updates = [media(3, "voice")]
         assert await poll(rig) == bridge.IDLE_S

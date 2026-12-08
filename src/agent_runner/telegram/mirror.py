@@ -1,4 +1,4 @@
-"""The mirror of the hosted orchestrator's conversation to the linked Telegram chats (I11, outbound).
+"""The mirror of the hosted orchestrator's conversation to the linked Telegram chats (ADR-706 section 5, outbound).
 
 The deviation from E-62 / ADR-538 named in ADR-706 (open owner decision): the runner device that serves the hosted
 orchestrator holds the bot token in plaintext, writes new versions of the `telegram_bot` record and handles the
@@ -26,13 +26,14 @@ and that chat gets the fixed gap text (`texts.GAP`) once per gap: the rows are s
 best effort, like every fixed text (`inbound.send_fixed`). Where no row exists, nothing is sent (05-runner.md
 section 17.8 item 4).
 
-Answers of Telegram: `429` keeps the message pending and pauses the bot for `retry_after` seconds (`mirror_once`
-returns the wait); `403` marks the message `blocked` for that chat and counts it; `401` sets the state `token_revoked`
-(the bridge stops polling and sending until the record changes); `400` fails the message for that chat (it would fail
-every time); a server error, a timeout or an unreachable Telegram keeps the message pending and waits
-`sync.backoff.Backoff` for that chat until its draft is gone (then a gap); an answer of the wrong form or a conflict
-waits the same way and fails the message after `MAX_ATTEMPTS`. The later messages of a waiting chat wait behind it, so
-the order holds.
+Answers of Telegram: `429` keeps the message pending and pauses the whole bot for `retry_after` seconds (`mirror_once`
+returns the wait; `bot.pause_of`: the poller and the fixed texts wait as well, and a pause the poller or a fixed text
+got makes the next pass return its remaining wait before it reads or sends anything); `403` marks the message
+`blocked` for that chat and counts it; `401` sets the state `token_revoked` (the bridge stops polling and sending until
+the record changes); `400` fails the message for that chat (it would fail every time); a server error, a timeout or an
+unreachable Telegram keeps the message pending and waits `sync.backoff.Backoff` for that chat until its draft is gone
+(then a gap); an answer of the wrong form or a conflict waits the same way and fails the message after `MAX_ATTEMPTS`.
+The later messages of a waiting chat wait behind it, so the order holds.
 """
 
 from __future__ import annotations
@@ -213,6 +214,9 @@ async def mirror_once(context: Any, owner: str, idle: float, every: float) -> fl
     async with bot.opened(context, owner) as (found, client):
         if not found.accounts:
             return idle
+        paused = bot.pause_of(context, owner, found.bot_id).remaining()
+        if paused > 0:  # the bot waits after a `429` (also one of the poller): nothing is read, no gap text is lost
+            return paused
         due = await pending(context, sync.storage_key, current, found.accounts)
         if due.gone:
             await _gaps(context, owner, client, current.id, due.gone)

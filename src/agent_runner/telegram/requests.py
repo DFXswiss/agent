@@ -1,5 +1,5 @@
 """Device-request handlers of the Telegram area (`<area>/requests.py:HANDLERS`, ADR-027 section 4): `telegram.link`
-(`telegram.linking`, I4)."""
+(`telegram.linking`, ADR-706 section 3)."""
 
 from __future__ import annotations
 

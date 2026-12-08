@@ -1,4 +1,10 @@
-"""The runner's Telegram Bot API client (I10): the only code that talks to `<API_URL>/bot<token>/<method>`.
+"""The runner's Telegram Bot API client (05-runner.md section 17.8, "Client"): the only code that talks to
+`<API_URL>/bot<token>/<method>`.
+
+The deviation from E-62 / ADR-538 named in ADR-706 (open owner decision): the runner device that serves the hosted
+orchestrator holds the bot token in plaintext, writes new versions of the `telegram_bot` record and handles the
+Telegram chat texts in plaintext; it is to move to the central executor of ADR-538 once it exists, which needs an
+amendment of ADR-538.
 
 Three methods and no other: `getMe` (`get_me`), `getUpdates` (`get_updates`, long polling) and `sendMessage`
 (`send_message`, plain text: no parse mode, no link preview). Every request is a `POST` with a JSON body through one
@@ -33,6 +39,11 @@ is the body's `parameters.retry_after`, else the `Retry-After` header (`quota.re
 date), else `DEFAULT_RETRY_AFTER_S`, and at most `MAX_RETRY_AFTER_S`. A body larger than `MAX_BODY_BYTES` is
 `invalid`. `description` is Telegram's description with everything that looks like a bot token
 replaced, printable characters only, at most `MAX_DESCRIPTION_CHARS`.
+
+**Pause** (ADR-706 section 6: a `429` pauses the whole bot): the clients of one bot share one `Pause`
+(`TelegramOptions.pause`). A `rate_limited` answer to any of them holds it for its `retry_after`; while it holds, every
+call of every client that shares it raises `rate_limited` with the remaining seconds as `retry_after` before any
+request, so the poller, the mirror and the fixed texts all wait, whichever of them Telegram answered with `429`.
 
 `split_text` cuts a long text into parts Telegram accepts (`TEXT_MAX_UNITS` UTF-16 code units each).
 """
@@ -126,15 +137,32 @@ class Bot:
     is_bot: bool
 
 
+@dataclass
+class Pause:
+    """One bot's pause after a `429` (module docstring): no request until `until` on the monotonic `clock`."""
+
+    clock: Callable[[], float] = time.monotonic
+    until: float = 0.0
+
+    def remaining(self) -> float:
+        """Seconds until the bot may call Telegram again (0: now)."""
+        return max(0.0, self.until - self.clock())
+
+    def hold(self, seconds: float) -> None:
+        """Pause the bot for `seconds` from now; an end further away stays."""
+        self.until = max(self.until, self.clock() + seconds)
+
+
 @dataclass(frozen=True)
 class TelegramOptions:
-    """Test injection: the HTTP transport (None: the network), the timeouts and the wall clock that reads an HTTP date
-    of `Retry-After`."""
+    """The HTTP transport (None: the network), the timeouts, the wall clock that reads an HTTP date of `Retry-After`
+    (test injection) and the bot's shared `Pause` (None: none)."""
 
     transport: httpx.AsyncBaseTransport | None = None
     timeout: float = TIMEOUT_S
     poll_margin: float = POLL_MARGIN_S
     wall: Callable[[], float] = time.time
+    pause: Pause | None = None
 
 
 def units(text: str) -> int:
@@ -273,6 +301,11 @@ class TelegramClient:
         if self._token is None:
             raise RuntimeError("the Telegram client is closed")
         token = self._token
+        pause = self._options.pause
+        left = 0.0 if pause is None else pause.remaining()
+        if left > 0:  # the bot is paused after a `429` (module docstring): no request
+            logger.info("telegram %s: paused", method)
+            raise TelegramError("rate_limited", retry_after=left)
         answer = await self._exchange(method, params, timeout)
         if answer is None:
             logger.info("telegram %s: unreachable", method)
@@ -284,6 +317,8 @@ class TelegramClient:
             return body["result"]
         error = self._refusal(status, headers, body, token)
         logger.info("telegram %s: status %s, %s", method, status, error.kind)
+        if pause is not None and error.retry_after is not None:  # `rate_limited`, the only kind with a `retry_after`
+            pause.hold(error.retry_after)
         raise error
 
     async def _exchange(

@@ -1,4 +1,5 @@
-"""The device request `telegram.link` (I4): a Telegram account is linked to the owner's bot by `/start <code>`.
+"""The device request `telegram.link` (ADR-706 section 3): a Telegram account is linked to the owner's bot by
+`/start <code>`.
 
 The browser addresses the request to the device of the owner's hosted orchestrator's newest main session; its sealed
 body is `{code_hash}` with `code_hash = b64u(SHA-256("telegram-link\\0" || code))` and `code` 8 characters of the

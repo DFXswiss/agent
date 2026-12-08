@@ -1,5 +1,5 @@
-"""ADR-706 I1 as the bridge reads it: a `telegram_bot` body of another form than the contract's is `invalid`, and the
-token goes into the client only."""
+"""ADR-706 section 2 as the bridge reads it: a `telegram_bot` body of another form than the contract's is `invalid`,
+and the token goes into the client only."""
 
 from __future__ import annotations
 
@@ -106,6 +106,7 @@ DEVIATION_PLACES = (
     "docs/platform/spec/05-runner.md",
     "src/agent_runner/telegram/bot.py",
     "src/agent_runner/telegram/bridge.py",
+    "src/agent_runner/telegram/client.py",
     "src/agent_runner/telegram/linking.py",
     "src/agent_runner/telegram/inbound.py",
     "src/agent_runner/telegram/mirror.py",

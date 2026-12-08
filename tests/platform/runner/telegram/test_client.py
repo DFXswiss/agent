@@ -1,6 +1,6 @@
-"""U-RUN-telegram: the runner's Telegram Bot API client (I10) against `httpx.MockTransport` - every answer form of the
-three methods, the closed error kinds, `Retry-After`, the token canary in exceptions and logs, the method set and
-`split_text`."""
+"""U-RUN-telegram: the runner's Telegram Bot API client (05-runner.md section 17.8) against `httpx.MockTransport` -
+every answer form of the three methods, the closed error kinds, `Retry-After`, the token canary in exceptions and logs,
+the method set and `split_text`."""
 
 from __future__ import annotations
 
@@ -28,6 +28,7 @@ from agent_runner.telegram.client import (
     REDACTED,
     TEXT_MAX_UNITS,
     Bot,
+    Pause,
     TelegramClient,
     TelegramError,
     TelegramOptions,
@@ -292,6 +293,40 @@ def test_rate_limited_without_a_json_body_reads_the_header() -> None:
     answer = httpx.Response(429, text="Too Many Requests", headers={"Retry-After": "3"})
     error = failure(Telegram(answer), poll)
     assert (error.kind, error.retry_after, error.description) == ("rate_limited", 3.0, None)
+
+
+def test_a_429_pauses_every_client_of_the_bot_until_retry_after(caplog: pytest.LogCaptureFixture) -> None:
+    """ADR-706 section 6: the clients of one bot share its `Pause`. A `429` to one of them holds it for `retry_after`;
+    meanwhile every client raises `rate_limited` with the remaining wait before any request; then they call again. A
+    shorter wait never cuts a longer pause, and a client without a pause is held by nothing."""
+    now = [100.0]
+    pause = Pause(clock=lambda: now[0])
+    telegram = Telegram(refused(429, parameters={"retry_after": 5}), ok(BOT), ok(BOT))
+
+    async def body() -> None:
+        options = TelegramOptions(transport=httpx.MockTransport(telegram), pause=pause)
+        async with TelegramClient(TOKEN, options) as first, TelegramClient(TOKEN, options) as second:
+            with pytest.raises(TelegramError) as limited:
+                await first.send_message(42, "hello")
+            assert (limited.value.kind, limited.value.retry_after) == ("rate_limited", 5.0)
+            assert pause.remaining() == 5.0
+            pause.hold(1.0)  # a shorter wait keeps the longer pause
+            now[0] += 2
+            with pytest.raises(TelegramError) as paused:
+                await second.get_me()
+            assert (paused.value.kind, paused.value.retry_after) == ("rate_limited", 3.0)
+            assert_clean(paused.value)
+            assert len(telegram.requests) == 1
+            async with TelegramClient(TOKEN, TelegramOptions(transport=httpx.MockTransport(telegram))) as free:
+                assert (await free.get_me()).id == BOT["id"]  # no pause shared: not held
+            now[0] += 3
+            assert (await second.get_me()).id == BOT["id"]
+            assert pause.remaining() == 0.0
+
+    asyncio.run(body())
+    messages = [record.getMessage() for record in caplog.records if record.name == client_module.__name__]
+    assert "telegram getMe: paused" in messages
+    assert SECRET not in caplog.text
 
 
 def test_retry_after_is_bounded() -> None:

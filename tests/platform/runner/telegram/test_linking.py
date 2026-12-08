@@ -1,4 +1,5 @@
-"""ADR-706 I4: a Telegram account is linked by `/start <code>` while the owner's `telegram.link` request is open.
+"""ADR-706 section 3: a Telegram account is linked by `/start <code>` while the owner's `telegram.link` request is
+open.
 
 The request is sealed by the user and processed by the runner's real request service; the record's next version is
 written to the credential hub (author signature, `expected_version`, the current `CK` epoch, an active request of the

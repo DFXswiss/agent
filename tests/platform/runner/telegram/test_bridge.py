@@ -1,4 +1,4 @@
-"""ADR-706 I11 and I5: which owners this device serves, the poller's states against every answer of Telegram, the
+"""ADR-706 sections 4 to 6: which owners this device serves, the poller's states against every answer of Telegram, the
 status the hub is told, the owners' tasks and the wiring (daemon task, reconcile step, device request handler).
 
 Real PostgreSQL, the credential hub of the RUN-09 kit with the status route, the Bot API double behind
@@ -20,7 +20,7 @@ from agent_runner.credentials import cache
 from agent_runner.requests import service
 from agent_runner.sync.backoff import Backoff
 from agent_runner.sync.http import HubTransportError
-from agent_runner.telegram import bot, bridge, linking, mirror, reconcile, store, tasks, texts
+from agent_runner.telegram import bot, bridge, inbound, linking, mirror, reconcile, store, tasks, texts
 
 from ..credentials.kit import ALICE, BOB, make_record
 from .support import (
@@ -169,8 +169,9 @@ def test_get_me_must_name_the_records_bot(store_dsn: str, monkeypatch: pytest.Mo
 
 @pytest.mark.parametrize("method", ["getMe", "getUpdates"])
 def test_every_answer_of_telegram(store_dsn: str, monkeypatch: pytest.MonkeyPatch, method: str) -> None:
-    """`401` -> `token_revoked`; `409` -> `conflict` with the backoff; `429` -> `retry_after`; `5xx`, an unreachable
-    Telegram, a `400` or an answer of the wrong form -> `unreachable` with the backoff; a success resets both."""
+    """`401` -> `token_revoked`; `409` -> `conflict` with the backoff; `429` -> `retry_after`, during which the bot
+    calls Telegram no more; `5xx`, an unreachable Telegram, a `400` or an answer of the wrong form -> `unreachable` with
+    the backoff; a success resets both."""
 
     async def body(rig: Rig) -> None:
         await rig.record()
@@ -188,6 +189,10 @@ def test_every_answer_of_telegram(store_dsn: str, monkeypatch: pytest.MonkeyPatc
         assert await poll(rig, wait=wait) == 1.0
         assert (await row(rig)).state == "conflict"
         assert await poll(rig, wait=wait) == 7.0
+        calls = len(rig.bot.calls)
+        assert await poll(rig, wait=wait) == 7.0  # the bot is paused: nothing goes to Telegram until `retry_after`
+        assert len(rig.bot.calls) == calls
+        rig.env.clock.now += 7
         assert await poll(rig, wait=wait) == 2.0
         assert (await row(rig)).state == "unreachable"
         assert await poll(rig, wait=wait) == 4.0
@@ -201,6 +206,69 @@ def test_every_answer_of_telegram(store_dsn: str, monkeypatch: pytest.MonkeyPatc
         assert (await row(rig)).state == "token_revoked"
         for kind in ("conflict", "rate_limited", "server", "unreachable", "bad_request", "invalid", "unauthorized"):
             assert f"kind={kind}" in rig.env.log()
+        assert TOKEN not in rig.env.log()
+
+    run(store_dsn, monkeypatch, body)
+
+
+def voice(update_id: int) -> dict[str, Any]:
+    """A voice message of the linked account: answered with the fixed text-only text."""
+    return message(update_id, None, extra={"voice": {"file_id": "fake-file", "file_unique_id": "fake"}})
+
+
+def test_a_wait_of_telegram_pauses_the_whole_bot(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-706 section 6: a `429` pauses the whole bot, not only the task that got it. A `429` of the mirror holds the
+    poller and the fixed texts, a `429` of the poller holds the mirror, and a `429` of a fixed text ends the poller's
+    batch before its next update and holds the mirror: none of them calls Telegram until `retry_after` passed, then
+    each goes on."""
+
+    async def body(rig: Rig) -> None:
+        await rig.record()
+        await rig.session()
+        await bridge.targets(rig.context)
+        guest(rig, monkeypatch)
+        checked: dict[str, int] = {}
+        assert await poll(rig, checked=checked) == 0.0  # served, the token checked
+        # a `429` of the mirror: the poller and the fixed texts wait as well
+        await rig.output("first", "m1")
+        rig.bot.scripted["sendMessage"] = [refusal(429, retry_after=9)]
+        assert await mirror.mirror_once(rig.context, ALICE, 30.0, 2.0) == 9.0
+        calls = len(rig.bot.calls)
+        rig.bot.updates = [voice(1)]
+        assert await poll(rig, checked=checked) == 9.0  # no `getUpdates`
+        async with bot.opened(rig.context, ALICE) as (_found, client):
+            await inbound.send_fixed(rig.context, ALICE, client, CHAT, texts.TEXT_ONLY)  # not sent: logged
+        assert rig.bot.calls[calls:] == []
+        assert "fixed_text_failed owner=" in rig.env.log()
+        rig.env.clock.now += 4
+        assert await mirror.mirror_once(rig.context, ALICE, 30.0, 2.0) == 5.0  # the rest of the wait
+        assert rig.bot.calls[calls:] == []
+        rig.env.clock.now += 5  # `retry_after` passed: everybody goes on
+        assert await poll(rig, checked=checked) == 0.0
+        await rig.rows("UPDATE runner.telegram_out SET next_at = now() - interval '1 second' RETURNING 1")
+        assert await mirror.mirror_once(rig.context, ALICE, 30.0, 2.0) == 2.0
+        assert rig.bot.sent == [(CHAT, texts.TEXT_ONLY), (CHAT, "first")]
+        # a `429` of the poller: the mirror waits
+        rig.bot.scripted["getUpdates"] = [refusal(429, retry_after=4)]
+        assert await poll(rig, checked=checked) == 4.0
+        await rig.output("second", "m2", ts="2026-11-25T10:01:00.000Z")
+        sent = len(rig.bot.sent)
+        assert await mirror.mirror_once(rig.context, ALICE, 30.0, 2.0) == 4.0
+        assert len(rig.bot.sent) == sent
+        rig.env.clock.now += 4
+        # a `429` of a fixed text: the batch ends before its next update, and the mirror waits
+        rig.bot.scripted["sendMessage"] = [refusal(429, retry_after=6)]
+        rig.bot.updates = [voice(2), voice(3)]
+        assert await poll(rig, checked=checked) == 6.0
+        assert await rig.rows("SELECT update_id, state FROM runner.telegram_update") == [(2, store.ANSWERED)]
+        assert (await row(rig)).update_offset == 3
+        assert "acknowledge_failed owner=" in rig.env.log()  # the confirmation waits for the pause as well
+        assert await mirror.mirror_once(rig.context, ALICE, 30.0, 2.0) == 6.0
+        assert len(rig.bot.sent) == sent
+        rig.env.clock.now += 6
+        assert await poll(rig, checked=checked) == 0.0
+        assert await mirror.mirror_once(rig.context, ALICE, 30.0, 2.0) == 2.0
+        assert rig.bot.sent[sent:] == [(CHAT, texts.TEXT_ONLY), (CHAT, "second")]
         assert TOKEN not in rig.env.log()
 
     run(store_dsn, monkeypatch, body)

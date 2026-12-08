@@ -1,4 +1,5 @@
-"""One Telegram update of an owner's bot (I11, inbound): who may write, what reaches the orchestrator, what is answered.
+"""One Telegram update of an owner's bot (ADR-706 section 4, inbound): who may write, what reaches the orchestrator,
+what is answered.
 
 The deviation from E-62 / ADR-538 named in ADR-706 (open owner decision): the runner device that serves the hosted
 orchestrator holds the bot token in plaintext, writes new versions of the `telegram_bot` record and handles the
@@ -28,9 +29,10 @@ offers it again):
   not registered yet (no `runner.orchestrator` row; the orchestrator is starting): kept. Running on a guest without the
   change `ADR-706` (`GUEST`: an older golden has no Telegram route): kept. Running: the update is stored `delivering`
   with its event ID, then the guest's agent tool signs the text as a prompt of its own task with that event ID
-  (`guestlink.orchestrator_telegram`, I7) - `prompt_id(bot, update)` at the first hand-over, the stored one at every
-  later hand-over on this device, also after a new token of the same bot (another device, or this one after a record of
-  another bot dropped the rows, derives it afresh: the residual risk of ADR-706 section 4): an answer stores `accepted`
+  (`guestlink.orchestrator_telegram`, ADR-706 section 4) - `prompt_id(bot, update)` at the first hand-over, the stored
+  one at every later hand-over on this device, also after a new token of the same bot (another device, or this one
+  after a record of another bot dropped the rows, derives it afresh: the residual risk of ADR-706 section 4): an answer
+  stores `accepted`
   with the prompt's `event_id`; `id_conflict` (`prompt_taken`: the hub holds that prompt, another device handed this
   update over before the bot moved here) stores `accepted` too and sends nothing; `state_conflict` with the cause
   `not_orchestrator` (the hub names no running hosted orchestrator for this session) gets the fixed "not running" text
@@ -46,7 +48,8 @@ offers it again):
   nothing else; an account no longer linked settles it `uncertain` with no text (the chat is no longer linked), never
   counted `refused`.
 - the fixed texts are sent once, best effort; a `403` counts a blocked chat, a `401` raises `Revoked` (the poller stops
-  until the record changes).
+  until the record changes), and a `429` - or the bot's pause after one (`bot.pause_of`) - is logged and pauses the
+  whole bot (the poller ends its batch before the next update, `bridge._settle_updates`).
 
 The text of an update is never stored or logged; the rows hold IDs and states only.
 """

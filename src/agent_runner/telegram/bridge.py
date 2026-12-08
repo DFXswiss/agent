@@ -1,5 +1,6 @@
-"""The Telegram bridge of the hosted orchestrator on this device (I11; 05-runner.md section 17.8; aligned by the
-reconcile step `telegram` and every `TICK_S` by the daemon task `telegram`, which stops it with the daemon).
+"""The Telegram bridge of the hosted orchestrator on this device (ADR-706 sections 4 to 6; 05-runner.md section 17.8;
+aligned by the reconcile step `telegram` and every `TICK_S` by the daemon task `telegram`, which stops it with the
+daemon).
 
 The deviation from E-62 / ADR-538 named in ADR-706 (open owner decision): the runner device that serves the hosted
 orchestrator holds the bot token in plaintext, writes new versions of the `telegram_bot` record and handles the
@@ -16,14 +17,14 @@ answer) until a newer one replaces it. The hub decides whether this device serve
 before every `getUpdates`, and again before a batch of updates is handled, the poller sends its status with the session
 (`serving`; an unchanged status writes nothing at the hub) and goes on only when the hub took it, which also marks the
 row `served` (the mirror sends only then). A `403` (the hub means another session - one of another device, or another
-candidate here, such as an older main session of the orchestrator - or none, I5) retires the owner and puts the next
-candidate into the row (`store.retire`); a retired owner is asked again every `IDLE_S` with that candidate, without
-opening the record (unless the cached record is newer than the row's: then it is opened and checked first), and
-serves again once the hub takes it - so the channel comes back when the hub names this device's session again (ADR-706
-section 10). A `404` (no `telegram_bot` record at the hub) and an unreachable hub skip the poll. So a device whose
-session moved, also with its state still `ok`, never takes or confirms an update: Telegram keeps it for the device
-that serves. An owner without a cached `telegram_bot` record is not polled and causes no hub request (the unconfigured
-default): it gets no row and no task until the credential refresh brings its record in.
+candidate here, such as an older main session of the orchestrator - or none, ADR-706 section 6) retires the owner and
+puts the next candidate into the row (`store.retire`); a retired owner is asked again every `IDLE_S` with that
+candidate, without opening the record (unless the cached record is newer than the row's: then it is opened and checked
+first), and serves again once the hub takes it - so the channel comes back when the hub names this device's session
+again (ADR-706 section 10). A `404` (no `telegram_bot` record at the hub) and an unreachable hub skip the poll. So a
+device whose session moved, also with its state still `ok`, never takes or confirms an update: Telegram keeps it for
+the device that serves. An owner without a cached `telegram_bot` record is not polled and causes no hub request (the
+unconfigured default): it gets no row and no task until the credential refresh brings its record in.
 
 **Per owner** two asyncio tasks run, never a blocking call on the event loop:
 
@@ -43,18 +44,20 @@ default): it gets no row and no task until the credential refresh brings its rec
   reaches a second device carries the same event ID, which the hub refuses: `inbound.prompt_id`). Telegram's
   answers: `401` -> `token_revoked` (no polling, no sending until the record changes), `409` -> `conflict` (another
   poller of the same bot) with `sync.backoff.Backoff`, `429` -> wait `retry_after`, anything else -> `unreachable` with
-  the backoff.
+  the backoff. A `429` pauses the whole bot (`bot.pause_of`, ADR-706 section 6): whichever of the poller, the mirror
+  and the fixed texts got it, none of them calls Telegram until `retry_after` passed (the client raises `rate_limited`
+  with the remaining wait before any request), and the poller ends a batch at the pause, before its next update.
 - the **mirror** (`telegram.mirror.mirror_once`).
 
-**Status** (I5, `report`): `{session_id, state, refused, blocked}` (with `ok` also the `bot_id` that `getMe` confirmed,
-on which the hub claims the bot, and the record it checked, `record_id` and `record_version`: the hub refuses an `ok` of
-another record or an older version than its own with `409 version_conflict`, and the row stops being `served` until
-the hub takes a status again) goes to the hub (`PUT /v1/device/telegram/{owner}`) when it changed since the last report,
-once after every start of the daemon and before every poll (`serving`) - never while `unchecked`, the hub's own state
-until a device reports and again after a new record version of the same bot, never while the row belongs to another
-record or version than the cached one (`store.Poll.record_id`), `ok` only for the record version `getMe` confirmed
-(`store.Poll.confirmed_version`), and from `report` never for a retired owner (`serving` asks for it); metadata only,
-never a token or a text.
+**Status** (ADR-706 section 6, 05-runner.md section 17.8 item 6, `report`): `{session_id, state, refused, blocked}`
+(with `ok` also the `bot_id` that `getMe` confirmed, on which the hub claims the bot, and the record it checked,
+`record_id` and `record_version`: the hub refuses an `ok` of another record or an older version than its own with
+`409 version_conflict`, and the row stops being `served` until the hub takes a status again) goes to the hub
+(`PUT /v1/device/telegram/{owner}`) when it changed since the last report, once after every start of the daemon and
+before every poll (`serving`) - never while `unchecked`, the hub's own state until a device reports and again after a
+new record version of the same bot, never while the row belongs to another record or version than the cached one
+(`store.Poll.record_id`), `ok` only for the record version `getMe` confirmed (`store.Poll.confirmed_version`), and
+from `report` never for a retired owner (`serving` asks for it); metadata only, never a token or a text.
 """
 
 from __future__ import annotations
@@ -209,10 +212,15 @@ async def _settle_updates(
     context: Any, owner: str, poll: store.Poll, found: Bot, client: TelegramClient, *, updates: list[dict[str, Any]]
 ) -> float:
     """Handle the updates in order and confirm each settled one; an update that must wait stops the batch, and so does a
-    link: the rest of the batch is judged at the next pass with the record that names the new account. The new offset
-    goes to Telegram at once (`_acknowledge`)."""
+    link: the rest of the batch is judged at the next pass with the record that names the new account. So does a pause
+    of the bot (a `429` of a fixed text, or of the mirror meanwhile): the rest waits for its end, so no fixed text is
+    lost to it. The new offset goes to Telegram at once (`_acknowledge`)."""
     wait, offset = 0.0, poll.update_offset
+    pause = bot.pause_of(context, owner, found.bot_id)
     for update in updates:
+        if pause.remaining() > 0:
+            wait = pause.remaining()
+            break
         outcome = await inbound.handle(context, poll, found, client, update)
         if outcome == inbound.WAIT:
             wait = HOLD_S

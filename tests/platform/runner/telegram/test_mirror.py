@@ -1,6 +1,6 @@
-"""ADR-706 I11, outbound: every assistant text of the served session goes at least once to every linked chat, in order,
-split at 4096 UTF-16 units, read from the session's sealed drafts at send time; tool output never; every answer of
-Telegram.
+"""ADR-706 section 5, outbound: every assistant text of the served session goes at least once to every linked chat, in
+order, split at 4096 UTF-16 units, read from the session's sealed drafts at send time; tool output never; every answer
+of Telegram.
 
 Real PostgreSQL and real sealed outbox drafts (the session area's records), the Bot API double through the runner's own
 Telegram client.
@@ -100,8 +100,9 @@ def test_every_assistant_text_once_in_order_without_tool_output(
 
 
 def test_a_wait_of_telegram_pauses_the_bot_and_keeps_the_order(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """`429`: the bot waits `retry_after`; until then the chat's later messages wait behind; then the message goes, and
-    a part that went out is never sent again."""
+    """`429`: the whole bot waits `retry_after` (a pass returns the rest of the wait and reads nothing); after it the
+    chat's later messages wait behind the message until it is due; then the message goes, and a part that went out is
+    never sent again."""
 
     async def body(rig: Rig) -> None:
         await ready(rig)
@@ -110,7 +111,10 @@ def test_a_wait_of_telegram_pauses_the_bot_and_keeps_the_order(store_dsn: str, m
         rig.bot.scripted["sendMessage"] = [refusal(429, retry_after=3)]
         assert await once(rig) == 3.0
         assert await out(rig) == {("m1", CHAT): (store.PENDING, 0, 0)}
-        assert await once(rig) == 2.0  # still waiting: m2 waits behind m1
+        rig.env.clock.now += 1
+        assert await once(rig) == 2.0  # the bot's pause: the rest of the wait
+        rig.env.clock.now += 2
+        assert await once(rig) == 2.0  # the pause is over, the row not due yet: m2 waits behind m1
         assert rig.bot.sent == []
         await due_now(rig)
         assert await once(rig) == 2.0
@@ -233,10 +237,12 @@ def test_a_send_that_cannot_go_stays_pending_until_its_draft_is_gone(
         )
         rig.bot.scripted["sendMessage"] = [header_only]
         await due_now(rig)
+        rig.env.clock.now += 3  # the bot's pause is over
         assert await once(rig) == 7.0
         assert await out(rig) == {("m1", CHAT): (store.PENDING, 0, rounds)}
         assert rig.bot.sent == []
         await due_now(rig)
+        rig.env.clock.now += 7
         assert await once(rig) == 2.0
         assert rig.bot.sent == [(CHAT, "first"), (CHAT, "second")]
         assert await out(rig) == {("m1", CHAT): (store.SENT, 1, rounds), ("m2", CHAT): (store.SENT, 1, 0)}

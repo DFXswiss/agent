@@ -1,11 +1,12 @@
-"""The owner's `telegram_bot` record for one use (`contracts/credentials/telegram_bot.json`) and the Telegram client
-of its token.
+"""The owner's `telegram_bot` record for one use (`contracts/credentials/telegram_bot.json`, ADR-706 section 2) and the
+Telegram client of its token.
 
 `opened(context, owner)` yields the record's metadata (`Bot`: version, `bot_id`, linked accounts, username) and a client
-(`telegram.client`, I10) for the duration of one block: the body exists only inside `credentials.cache.opened` and is
-cleared after it; the token goes into the client and nowhere else - never into a row, a log line, an exception or the
-status. A record whose body does not have the form of the contract is `CredentialUnavailable("invalid")`, as a record
-that does not open.
+(`telegram.client`, 05-runner.md section 17.8) for the duration of one block: the body exists only inside
+`credentials.cache.opened` and is cleared after it; the token goes into the client and nowhere else - never into a row,
+a log line, an exception or the status. Every client of one owner's bot shares the bot's pause after a `429`
+(`pause_of`). A record whose body does not have the form of the contract is `CredentialUnavailable("invalid")`, as a
+record that does not open.
 
 The deviation from E-62 / ADR-538 named in ADR-706 (open owner decision): the runner device that serves the hosted
 orchestrator holds the bot token in plaintext, writes new versions of the `telegram_bot` record and handles the
@@ -36,6 +37,8 @@ TIME_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[
 """The contracts' `time` (`2026-11-21T12:00:00.000Z`): the form the mirror compares with the drafts' times."""
 TRANSPORT: httpx.AsyncBaseTransport | None = None
 """The transport of every Telegram client of the bridge (None: the network; tests put an `httpx.MockTransport`)."""
+PAUSES = "telegram_pauses"
+"""The attribute of the daemon's context that holds the bots' pauses (`pause_of`)."""
 
 
 class Revoked(Exception):
@@ -108,8 +111,22 @@ def prompt_key(token: str) -> bytes:
     return hmac.new(token.encode(), b"telegram-prompt-id", hashlib.sha256).digest()
 
 
-def make_client(token: str) -> telegram_client.TelegramClient:
-    return telegram_client.TelegramClient(token, telegram_client.TelegramOptions(transport=TRANSPORT))
+def pause_of(context: Any, owner: str, bot_id: int) -> telegram_client.Pause:
+    """The pause of the owner's bot (`telegram.client.Pause`, ADR-706 section 6): one per owner and bot in this daemon's
+    memory, shared by the clients of the poller, the mirror and the fixed texts, on the host's monotonic clock. Another
+    bot of the owner has a pause of its own; a restart forgets it (Telegram answers `429` again while it lasts)."""
+    found = getattr(context, PAUSES, None)
+    if not isinstance(found, dict):
+        found = {}
+        setattr(context, PAUSES, found)
+    pauses = cast(dict[tuple[str, int], telegram_client.Pause], found)
+    if (owner, bot_id) not in pauses:
+        pauses[(owner, bot_id)] = telegram_client.Pause(clock=context.host.clock)
+    return pauses[(owner, bot_id)]
+
+
+def make_client(token: str, pause: telegram_client.Pause | None = None) -> telegram_client.TelegramClient:
+    return telegram_client.TelegramClient(token, telegram_client.TelegramOptions(transport=TRANSPORT, pause=pause))
 
 
 async def version(context: Any, owner: str) -> int | None:
@@ -132,7 +149,7 @@ async def opened(context: Any, owner: str) -> AsyncIterator[tuple[Bot, telegram_
     version with the older token."""
     async with cache.opened_header(context, owner, KIND) as (header, body):
         token, bot_id, accounts = checked(body)
-        client = make_client(token)
+        client = make_client(token, pause_of(context, owner, bot_id))
         key = prompt_key(token)
         del token
         try:
