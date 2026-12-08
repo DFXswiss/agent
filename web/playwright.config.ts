@@ -56,8 +56,8 @@ const MOBILE_DEVICE_SPECS = [
  * projects – the desktop and both phones – run last, in a phase of their own after every other project (about a
  * minute), never while the volume lanes seed and measure: then the same build measured 2.9-4.9 s instead of 2.7 s
  * (decisions/HOT-21.md, amendment of point 1). They do not run when a project before them failed (Playwright's
- * dependencies); alone:
- * `--project='performance*' --no-deps`.
+ * dependencies). Named with `--project` they bring the whole suite and every lane (`isAfterSuite` of
+ * e2e/fixtures/env.ts); alone, in the main lane only: `--project=performance --no-deps`.
  */
 const PERFORMANCE = '**/e2e/performance.spec.ts';
 /** The volume gate (ADR-086 §4, KOR-35): its own projects, each in a lane of its own (own hub and data set). */
