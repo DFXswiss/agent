@@ -30,7 +30,8 @@ sessions is not written to the outbox, and while a pull-request link or involvem
 registered at the hub. Ending those is the work of the existing paths (the reconcile step `workvm` deletes the task's
 VMs at once, the sessions stop, the checkpoint and its upload run, the registrations retry); the wipe only waits for
 them. It also waits (`guest`, step 2) while a guest still holds a session of the task: its workgroup VM is stopped, its
-guest does not know the purge yet, or the guest asks to be asked again. A precondition that still holds `HOLD_MAX_S`
+guest does not know the purge yet, the guest asks to be asked again, or it did not answer within the control timeout.
+A precondition that still holds `HOLD_MAX_S`
 after the device first saw the task closed counts as a failed attempt (`held_<gate>`), retried like any other.
 
 **What goes**, in this order, so a failure leaves the IDs the next attempt needs:
@@ -187,7 +188,7 @@ GATES: tuple[tuple[str, str], ...] = (
 """The preconditions of a wipe: each query finds a row while its precondition holds (module docstring)."""
 GUEST_GATE = "guest"
 """The precondition the guests answer: a session of the task is still on a workgroup VM that runs or may run again
-(stopped, an older guest, or the guest asks to be asked again; `taskwipe.guest`)."""
+(stopped, an older guest, the guest asks to be asked again or did not answer in time; `taskwipe.guest`)."""
 BLOB_GATE = "blobs"
 """A checkpoint or restore holds the blob store's shared lock: the blobs only the task used go in a later attempt."""
 

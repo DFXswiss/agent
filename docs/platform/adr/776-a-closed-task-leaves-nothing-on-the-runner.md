@@ -71,7 +71,8 @@ In this order, so a failure leaves the IDs the next attempt needs (`taskwipe/wip
    removes nothing and answers `503 unavailable` (`detail.cause` `journal_unacked`; `user_left` when the user could
    not be removed). A purged session is unknown to the guest (`404`, counted purged). A deleted VM took its sessions
    with its disk. A session on a stopped VM, on a guest before this change (`taskwipe.guest.PURGE`, change file
-   `contract_changes/ADR-776.json`) or whose guest answered `503` is `guest_left`: the attempt stops here and the
+   `contract_changes/ADR-776.json`), whose guest answered `503` or whose guest did not answer within the control
+   timeout is `guest_left`: the attempt stops here and the
    wipe stays open, waiting (`guest`), until each such session is purged or its VM deleted; held beyond the hold
    (§3) it is a loud failure `held_guest`, retried like any other.
 3. Files below the runner home: every entry directly below `<home>/tmp/` (the per-operation scratch `op-<operation>`)
