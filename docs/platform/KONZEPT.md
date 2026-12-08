@@ -1903,7 +1903,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Bezug:** löst „genau einer“ in [Idee 34](#k-idee-34) und [A3](#a-3) ab (die jüngere ausdrückliche Aussage gilt,
   [E-01](#e-01)); Passkey-Freigabe, eigene Identität, Audit und Widerruf aus Idee 34 bleiben. Die Ausnahme der
   Passkey-Zustimmung in [E-49](#e-49) gilt weiter für jeden neuen Orchestrator eines Kontos mit Passkey.
-- **Umsetzung:** [ADR-432](adr/432-any-number-of-orchestrators.md).
+  Präzisiert am 2026-12-07 durch den Auftraggeber: der von der Plattform gehostete Orchestrator unter `/orchestrator`
+  ist genau einer je Nutzer und immer derselbe („es gibt pro nutzer nur einen einzigen hostet
+  https://agent.dfx.swiss/orchestrator orchestrator“); daneben bleiben beliebig viele weitere Orchestratoren erlaubt
+  ([ADR-763](adr/763-one-hosted-orchestrator-per-user.md)).
+- **Umsetzung:** [ADR-432](adr/432-any-number-of-orchestrators.md), für den gehosteten Orchestrator
+  [ADR-763](adr/763-one-hosted-orchestrator-per-user.md).
 
 <a id="e-64"></a>
 

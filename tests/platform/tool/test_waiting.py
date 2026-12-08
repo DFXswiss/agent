@@ -218,27 +218,48 @@ def test_runtime_of_tasks_and_sessions(tool: Tool, hub: HubFake, account: User) 
     assert tool.run("session", "show", "--session", session)[1]["runtime_s"] == 40
     stored["ended_at"] = None
     assert tool.run("session", "show", "--session", session)[1]["runtime_s"] is None
-    # without a device, or when the hub's device list does not name it or cannot be read, reachability is unknown
+    # a device the hub has never seen is offline; without a device reachability is unknown
     stored["device_id"] = uuid7()
-    assert tool.run("session", "show", "--session", session)[1]["device_reachable"] is None
-    stored["device_id"] = device
-    hub.hooks[("GET", f"/v1/orgs/{row['org_id']}/devices")] = lambda body, request: (500, {"error": "unavailable"})
-    assert tool.run("session", "show", "--session", session)[1]["device_reachable"] is None
+    assert tool.run("session", "show", "--session", session)[1]["device_reachable"] is False
     stored["device_id"] = None
     assert tool.run("session", "show", "--session", session)[1]["device_reachable"] is None
+    # an older hub sends none of the facts, a broken one malformed values: the tool shows nothing, computes nothing
+    for runtime, online in (({}, {}), ({"runtime_ms": -1, "runtime_since": "yesterday"}, {"device_online": "yes"})):
+        older: dict[str, Any] = {
+            "session": {**stored, "device_id": device, **runtime},
+            "transitions": [],
+            "usage": None,
+            "vm": None,
+            **online,
+        }
+
+        def older_hub(body: Any, request: Any, answer: dict[str, Any] = older) -> tuple[int, dict[str, Any]]:
+            return 200, answer
+
+        hub.hooks[("GET", f"/v1/sessions/{session}")] = older_hub
+        shown = tool.run("session", "show", "--session", session)[1]
+        assert (shown["runtime_s"], shown["device_reachable"]) == (None, None)
 
 
 @pytest.mark.parametrize(
-    ("start", "end", "running", "expected"),
+    ("row", "expected"),
     [
-        ("2026-11-24T08:00:00.000Z", "2026-11-24T08:01:01.500Z", False, 61),
-        ("2026-11-24T08:00:00.000Z", None, False, None),
-        ("soon", None, True, None),
-        ("2026-11-24T08:01:00.000Z", "2026-11-24T08:00:00.000Z", False, 0),
+        # the whole runtime the hub serves, in whole seconds
+        ({"runtime_ms": 61_500, "runtime_since": None}, 61),
+        # the clock from the hub's start while it runs (now: 08:01:01.5); a start after now is no negative runtime
+        ({"runtime_ms": None, "runtime_since": "2026-11-24T08:00:00.000Z"}, 61),
+        ({"runtime_ms": None, "runtime_since": "2026-11-24T08:02:00.000Z"}, 0),
+        # no runtime shown, an older hub, malformed values
+        ({"runtime_ms": None, "runtime_since": None}, None),
+        ({}, None),
+        ({"runtime_ms": -1, "runtime_since": "soon"}, None),
+        ({"runtime_ms": 1.5}, None),
+        ({"runtime_ms": True}, None),
     ],
 )
-def test_runtime_seconds(start: str, end: str | None, running: bool, expected: int | None) -> None:
-    assert sessions.runtime_seconds(start, end, running, 0.0) == expected
+def test_runtime_seconds(row: dict[str, Any], expected: int | None) -> None:
+    now = datetime(2026, 11, 24, 8, 1, 1, 500_000, tzinfo=UTC).timestamp()
+    assert sessions.runtime_seconds(row, now) == expected
 
 
 def access(operation: str, step: dict[str, str], *, for_user: str | None = None) -> dict[str, Any]:

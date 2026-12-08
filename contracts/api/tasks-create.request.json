@@ -95,7 +95,7 @@
     },
     "orchestrator": {
       "type": "boolean",
-      "description": "one more hosted orchestrator of the user (ADR-320 section 1, ADR-432 section 7): only in the user's private organization, any number per user, with the built-in profile orchestrator; needs the prompt, never with analysis; default false"
+      "description": "the user's hosted orchestrator (ADR-320 section 1, ADR-763): only in the user's private organization, exactly one per user (409 orchestrator_unavailable with reason exists while the user has one, whatever the state of its task), with the built-in profile orchestrator; needs the prompt, never with analysis; default false"
     },
     "start": {
       "type": "boolean",

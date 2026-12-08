@@ -538,14 +538,17 @@ describe('the tab Details', () => {
   });
 
   it('shows the dashes and neutral labels of what is not known', async () => {
-    // a hub before task numbers, no names yet and no signed task.meta: the neutral labels
+    // a hub before task numbers and before `last_change_at`, no names yet and no signed task.meta: the neutral labels
     const t = await taskWorld();
-    putTasks(t.store, [taskRow(t) as TaskRow]);
+    putTasks(t.store, [taskRow(t, { last_change_at: undefined }) as TaskRow]);
     t.client.on(`GET /v1/tasks/${TASK}/charges`, () => ({ sessions: [], total_micro_usd: 0, next_before: null }));
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [], next_cursor: null }));
     t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_after: null, head: 0 }));
     mount(t, [{ path: '/', element: <DetailsTab orgId={t.org} taskId={TASK} /> }], '/');
     expect(field('number')).toHaveTextContent('–');
+    // the hub computes the last change; without it the tab shows none and picks no time of its own
+    expect(field('changed')).toHaveTextContent('–');
+    expect(field('changed').querySelector('time')).toBeNull();
     expect(field('title')).toHaveAttribute('data-state', 'missing');
     expect(field('title')).toHaveTextContent('Loading title …');
     expect(field('workgroup')).toHaveTextContent('Workgroup without a name');
