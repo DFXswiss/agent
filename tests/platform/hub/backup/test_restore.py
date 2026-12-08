@@ -560,6 +560,43 @@ def test_a_hub_wide_row_deleted_without_audit_between_two_exports_refuses_the_re
     assert run(target, [second, estate.export()]).startswith("restored ")
 
 
+def test_a_platform_devices_drained_workgroups_stay_behind(estate: Estate, target: HubDatabase) -> None:
+    """V1: a platform device serves two orgs and its last pulls drained workgroups of both; its presence is in both
+    exports, so neither carries a workgroup the pull drained (live or kept), and both files restore together."""
+    device = estate.platform_device
+    [(other_wg,)] = estate.rows("SELECT id FROM hub.wg WHERE org_id = %s LIMIT 1", estate.other_org)
+    both, now = [UUID(estate.scene.wg), other_wg], estate.hub.clock()
+    with estate.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "INSERT INTO hub.device_presence (device_id, hub_instance, connected_at, last_heartbeat_at, inbox_drained)"
+            " VALUES (%s, 'hub-one', %s, %s, %s) ON CONFLICT (device_id) DO UPDATE SET hub_instance = 'hub-one',"
+            " connected_at = EXCLUDED.connected_at, last_heartbeat_at = EXCLUDED.last_heartbeat_at,"
+            " inbox_drained = EXCLUDED.inbox_drained, disconnected_at = NULL",
+            (device, now, now, both),
+        )
+        connection.execute("UPDATE hub.device_presence SET inbox_drained = %s WHERE device_id = %s", (both[1:], device))
+    kept = estate.rows(
+        "SELECT old_values -> 'inbox_drained' FROM hub.row_history WHERE table_name = 'device_presence'"
+        " AND row_key ->> 'device_id' = %s ORDER BY id DESC LIMIT 1",
+        device,
+    )
+    assert kept == [([str(wg) for wg in both],)]  # the hub keeps them
+    files = [estate.export(), estate.export(estate.other_org)]
+    for data in files:
+        presence = [row for row in rows_of(data, "device_presence") if row["device_id"] == device]
+        history = [
+            row
+            for row in rows_of(data, "row_history")
+            if row["table_name"] == "device_presence" and row["row_key"]["device_id"] == device
+        ]
+        assert presence
+        assert history
+        assert all(row["inbox_drained"] is None for row in presence)
+        assert all("inbox_drained" not in row["old_values"] for row in history)
+        assert not any(str(wg) in json.dumps(presence + history) for wg in both)
+    assert run(target, files).startswith("restored ")
+
+
 def _holds_nonce(data: bytes) -> bool:
     return any(row["key_id"] == NONCE_KEY and row["nonce"].startswith("n-") for row in rows_of(data, "request_nonce"))
 

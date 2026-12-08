@@ -394,6 +394,25 @@ def test_the_fallback_settings_are_stored_and_kept(browser: FakeBrowser, client:
     assert browser.hub.browser().put("/v1/me/settings", json=fresh).json() == fresh
 
 
+def test_overwritten_settings_are_kept(browser: FakeBrowser, client: SignedClient) -> None:
+    """Rule E-66: the upsert of `PUT /v1/me/settings` keeps the values it overwrites in `hub.row_history` (scope: the
+    user); the reader answers with the new values."""
+    first = {"model_access": "auto", "model_id": None, "locale": "de"}
+    second = {"model_access": "subscription", "model_id": None, "locale": "en"}
+    assert client.put("/v1/me/settings", json=first).status_code == 200
+    assert client.put("/v1/me/settings", json=second).status_code == 200
+    assert client.get("/v1/me").json()["settings"] == {**second, "fallback": DEFAULT_FALLBACK}
+    [(user,)] = rows(browser.hub, "SELECT user_id FROM hub.user_settings")
+    kept = rows(
+        browser.hub,
+        "SELECT op, row_key, old_values ->> 'model_access', old_values ->> 'locale', sel_kind, sel_id"
+        " FROM hub.row_history WHERE table_name = 'user_settings' ORDER BY id",
+    )
+    # the second put overwrote the first one's values (the first put already overwrote the row of the sign-up)
+    assert ("update", {"user_id": str(user)}, "auto", "de", "user", user) in kept
+    assert len(kept) == 2
+
+
 @pytest.mark.parametrize(
     ("access", "model"),
     [("platform", "claude-opus-5-5"), ("api_key", "deepseek/deepseek-v4-pro"), ("auto", "unknown-model")],

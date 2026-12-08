@@ -86,6 +86,24 @@ def test_a_later_item_replaces_the_queue_and_an_older_one_does_not(outbox: Outbo
     assert read(outbox, device)[UUID(device)]["entries"] == []  # reported empty: "keine Wartenden"
 
 
+def test_a_replaced_queue_is_kept(outbox: Outbox) -> None:
+    """Rule E-66: a newer sample replaces the queue (`QUEUE`, ON CONFLICT DO UPDATE); the replaced queue stays in
+    `hub.row_history` (scope: the device) and the reader serves the newer one."""
+    device = outbox.device.id
+    first = sample("device", device, outbox.now(), vm_queue=queue(entry(outbox.now(-30))))
+    assert outbox.statuses(item(1, "metrics", {"samples": [first]})) == [(1, "ok", None)]
+    newer = sample("device", device, outbox.now(15), vm_queue=queue())
+    assert outbox.statuses(item(2, "metrics", {"samples": [newer]})) == [(2, "ok", None)]
+    assert read(outbox, device)[UUID(device)]["entries"] == []
+    kept = outbox.desk.rows(
+        "SELECT op, row_key, old_values -> 'entries', old_values -> 'counts', sel_kind, sel_id::text"
+        " FROM hub.row_history WHERE table_name = 'device_vm_queue' ORDER BY id"
+    )
+    assert kept == [
+        ("update", {"device_id": device}, first["vm_queue"]["entries"], first["vm_queue"]["counts"], "device", device)
+    ]
+
+
 def test_only_a_device_sample_carries_a_queue_and_its_shape_is_closed(outbox: Outbox) -> None:
     _task, session = outbox.session()
     ts = outbox.now()

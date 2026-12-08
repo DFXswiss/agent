@@ -108,10 +108,12 @@ _KEPT_ENTRIES = queue_entries("old_values -> 'entries'")
 HISTORY_EXPORT: Mapping[str, str] = {
     "old_values": (
         "CASE WHEN table_name = 'device_vm_queue' AND old_values ? 'entries'"
-        f" THEN jsonb_set(old_values, '{{entries}}', {_KEPT_ENTRIES}) ELSE old_values END"
+        f" THEN jsonb_set(old_values, '{{entries}}', {_KEPT_ENTRIES})"
+        " WHEN table_name = 'device_presence' THEN old_values - 'inbox_drained' ELSE old_values END"
     ),
 }
-"""The kept old values as they leave the hub: a VM start queue only with the entries of the org's own tasks."""
+"""The kept old values as they leave the hub: a VM start queue only with the entries of the org's own tasks; a
+device's presence without the workgroups a pull drained (other orgs' workgroups, `PRESENCE_EXPORT`)."""
 NONCE_ROWS = (
     "(owner_kind = 'device' AND owner_id = ANY(%(devices)s)) OR (owner_kind = 'user' AND owner_id = ANY(%(users)s))"
     " OR (owner_kind = 'session' AND owner_id IN (SELECT id FROM hub.session WHERE org_id = %(org)s))"
@@ -139,9 +141,15 @@ CEREMONY_EXPORT: Mapping[str, str] = {
     "expires_at": "GREATEST(LEAST(expires_at, %(now)s), created_at + interval '1 microsecond')",
 }
 """A ceremony leaves the hub without its challenge and hub value, and spent (`TableRule("ceremony")`)."""
-PRESENCE_EXPORT: Mapping[str, str] = {"disconnected_at": "COALESCE(disconnected_at, %(now)s)"}
+PRESENCE_EXPORT: Mapping[str, str] = {
+    "inbox_drained": "NULL::uuid[]",
+    "disconnected_at": "COALESCE(disconnected_at, %(now)s)",
+}
 """A device's last contact leaves the hub as ended at the latest at the export: a restored hub counts the device as
-offline until it connects to the restored hub (as without the row)."""
+offline until it connects to the restored hub (as without the row). The workgroups its last pull drained
+(`inbox_drained`) stay behind: a platform device drains the workgroups of every org it serves, and the row is in the
+export of every such org, which the restore compares; the column is read only while the connection lasts
+(`agent_hub.scheduler.load`) and a connect clears it, so the ended restored row needs none."""
 
 
 @dataclass(frozen=True)
