@@ -198,6 +198,22 @@ def test_a_binding_its_family_does_not_serve_is_refused(store_dsn: str) -> None:
     run(store_dsn, None, body)
 
 
+def test_a_mis_bound_session_that_fails_at_its_resume_is_marked(store_dsn: str) -> None:
+    """A paused session bound to a model of the other family (served across families before the binding) gets a
+    prompt before the renewal checked it: its resume fails `model_not_allowed`, and the failure marks it like every
+    such failure (`runner.session.model_crossed`), so no cached checkpoint of it is restored again."""
+
+    async def body(found: FKit) -> None:
+        sid = await running(found, state_="suspended")
+        async with found.env.pool.connection() as conn:
+            await conn.execute(BIND, (access.CLAUDE, PLATFORM_MODEL, sid))
+        assert await found.deliverer.resumer.resume(await found.stored(sid)) == "model_not_allowed"
+        assert await failed_with(found, sid) == ["model_not_allowed"]
+        assert (await found.env.rows("SELECT model_crossed FROM runner.session WHERE id = %s", sid))[0][0] is True
+
+    run(store_dsn, None, body)
+
+
 def test_a_bound_session_without_an_access_of_its_family_fails_with_its_reason(store_dsn: str) -> None:
     async def body(found: FKit) -> None:
         senv = found.kit.session_env

@@ -93,9 +93,6 @@ RENEWED = LIVE - {"resuming"}
 CHECKED = RENEWED | {"suspended"}
 """States whose binding the renewal checks (ADR-791 section 5): the renewed ones, and a paused session that would only
 show its wrong binding at its next resume."""
-CROSSED = {"model_crossed": True}
-"""The column set with the failure of a session served across families (runner migration `0076_session_model_binding`):
-`contexts.restore` restores no cached checkpoint of it."""
 MOVABLE = frozenset({"working", "idle"})
 """States in which a session whose own record was deleted is moved instead of failed (`model.fallback` pauses only
 these)."""
@@ -300,8 +297,8 @@ async def _ended_misbound(env: SessionEnv, session: LocalSession) -> bool:
         return False
     provisions(env.context).withdrawn.add(session.id)
     async with env.transaction() as conn:
-        # marked so that no cached checkpoint of it is restored again (`contexts.restore`)
-        moved = await fail(conn, env.outbox, session.id, access.NOT_ALLOWED, at=env.at(), fields=CROSSED)
+        # `fail` marks it, so that no cached checkpoint of it is restored again (`contexts.restore`)
+        moved = await fail(conn, env.outbox, session.id, access.NOT_ALLOWED, at=env.at())
     _line(env, f"model_not_allowed session_id={session.id} access={session.model_access}")
     if moved is not None:
         await stop_guest(env, session.id)

@@ -64,8 +64,9 @@ every prompt. The chain in the code (develop at 861a62dd):
    crossed`): the entry names `context_refused {object_id, reason: "model_family"}`, and the runner starts a new
    conversation at once, without any cached checkpoint of the session or its source either, and reports the fallback
    reason `model_family_changed` (its own sentence in the web, not that of a failed restore); the new session reads the
-   task's messages, since the old conversation carries the other family's model. The device that ended the session
-   marks it (`runner.session.model_crossed`, runner migration `0076_session_model_binding`) and never restores a cached
+   task's messages, since the old conversation carries the other family's model. The device that ended the session -
+   at a renewal, a start or a resume: every failure with `model_not_allowed` (`sessions.events.fail`) - marks it
+   (`runner.session.model_crossed`, runner migration `0076_session_model_binding`) and never restores a cached
    checkpoint of it either, also when the hub held none of its checkpoints yet and so refused nothing. A later
    checkpoint of a later session is offered as usual.
    The runner checks this before every renewal of a running session and for every `suspended` one
