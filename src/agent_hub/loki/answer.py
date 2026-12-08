@@ -5,8 +5,9 @@ result_loki_query`).
 stream merged and ordered by time in the requested direction, each `{ts, labels, line}` with the line cut to
 `MAX_LINE` characters, at most `limit` of them; a metric query (`matrix`, `vector`) answers `series` `{labels,
 values}` (a vector's single value as the one pair of `values`). `rows_total` is the number of entries or series the
-store answered; the last ones are left out (`truncated`) until the answer is at most `MAX_ANSWER_BYTES`. Any other shape
-is `Broken`.
+store answered; the last ones are left out (`truncated`) until the answer is at most `MAX_ANSWER_BYTES`. More than
+`MAX_SERIES` series or `MAX_VALUES` points of one series is `client.TooLarge`, as a body beyond the bytes the hub
+reads; any other shape is `Broken`.
 
 The result exists only in the memory of the request that relays it: nothing here stores, caches or logs it.
 """
@@ -16,7 +17,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from agent_hub.loki.client import Answer
+from agent_hub.loki.client import Answer, TooLarge
 from agent_hub.loki.params import Query
 
 MAX_ANSWER_BYTES = 200 * 1024
@@ -69,14 +70,16 @@ def _pair(value: Any) -> list[Any]:
 
 def _series(result_type: str, result: list[Any]) -> list[dict[str, Any]]:
     if len(result) > MAX_SERIES:
-        raise Broken
+        raise TooLarge
     found: list[dict[str, Any]] = []
     for item in result:
         if not isinstance(item, dict):
             raise Broken
         values = item.get("values") if result_type == "matrix" else [item.get("value")]
-        if not isinstance(values, list) or len(values) > MAX_VALUES:
+        if not isinstance(values, list):
             raise Broken
+        if len(values) > MAX_VALUES:
+            raise TooLarge
         found.append({"labels": _labels(item.get("metric")), "values": [_pair(value) for value in values]})
     return found
 

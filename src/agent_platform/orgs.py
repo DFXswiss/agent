@@ -15,6 +15,7 @@ import sys
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
+from urllib.parse import urlencode
 
 from agent_platform.account import Account, Names, check_package_head, needs_platform, unverified
 from agent_platform.batch import Built, build_batch, make_wrap
@@ -897,16 +898,28 @@ def wg_placement(
     }
 
 
-def wg_logs(account: Account, wg: str, enabled: bool | None) -> dict[str, Any]:
-    """The workgroup's release for production logs (ADR-775 section 3): shown without options with the newest log
-    queries of its sessions (`GET /v1/workgroups/{wg}/logs`, the first page), switched on or off with `--on`/`--off`
-    (`PUT`, an admin of the organization)."""
+LOGS_PAGE = 50
+"""The log queries of one page of `wg logs` (the web's page as well)."""
+
+
+def wg_logs(
+    account: Account, wg: str, enabled: bool | None, before: str | None = None, limit: int | None = None
+) -> dict[str, Any]:
+    """The workgroup's release for production logs (ADR-775 section 3): shown without `--on`/`--off` with a page of
+    the log queries of its sessions, newest first (`GET /v1/workgroups/{wg}/logs`: `limit` rows, default
+    `LOGS_PAGE`, and `--before <next_before>` of the previous page for the older ones, as the web's "Load more"),
+    switched on or off with `--on`/`--off` (`PUT`, an admin of the organization; no page options)."""
     if not is_uuid7(wg):
         raise PlatformError("invalid_argument")
     target = f"/v1/workgroups/{segment(wg)}/logs"
     if enabled is not None:
+        if before is not None or limit is not None:
+            raise PlatformError("invalid_argument")
         return {"wg_id": wg, **account.call("PUT", target, {"enabled": enabled})}
-    return {"wg_id": wg, **account.call("GET", f"{target}?limit=50")}
+    page: dict[str, str | int] = {"limit": LOGS_PAGE if limit is None else limit}
+    if before is not None:
+        page["before"] = before
+    return {"wg_id": wg, **account.call("GET", f"{target}?{urlencode(page)}")}
 
 
 def _cred_wrap(account: Account, device: str, kem: str) -> bool:

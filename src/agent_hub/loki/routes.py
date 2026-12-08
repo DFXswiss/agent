@@ -22,7 +22,9 @@ scrubbing, `MAX_MESSAGE` after), with the hub's user and password replaced by `[
 from __future__ import annotations
 
 import asyncio
+import base64
 from typing import Any, cast
+from urllib.parse import urlsplit
 from uuid import UUID
 
 import httpx
@@ -69,11 +71,21 @@ class ReleaseRequest(BaseModel):
     enabled: bool
 
 
+def _hidden(login: LokiLogin) -> list[str]:
+    """What a message must not show (ADR-775 section 1): the store's address (base URL and host), the Basic token of
+    the login and its password and user, longest first."""
+    token = base64.b64encode(f"{login.user}:{login.password}".encode()).decode()
+    host = urlsplit(login.url).hostname or ""
+    found = {login.url.rstrip("/"), host, token, login.password, login.user} - {""}
+    return sorted(found, key=len, reverse=True)
+
+
 def plain(text: str | None, login: LokiLogin) -> str:
-    """A message of the store for the session: no secret of the login, printable ASCII, bounded. A secret the
-    4096-byte bound of `client._message` cut in two lies far beyond the `MAX_MESSAGE` characters kept here."""
+    """A message of the store for the session: no address or secret of the login (`_hidden`), printable ASCII,
+    bounded. A secret the 4096-byte bound of `client._message` cut in two lies far beyond the `MAX_MESSAGE`
+    characters kept here."""
     found = text or ""
-    for secret in (login.password, login.user):
+    for secret in _hidden(login):
         found = found.replace(secret, HIDDEN)
     found = "".join(char if " " <= char <= "~" else " " for char in found).strip()
     return found[:MAX_MESSAGE]

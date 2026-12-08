@@ -24,9 +24,23 @@ def test_release_and_show(tool: Tool, hub: HubFake, account: User) -> None:
     assert hub.logs_released == {}
 
 
+def test_the_record_page_by_page(tool: Tool, hub: HubFake, account: User) -> None:
+    # the agent reads every page of the record, as the web's "Load more" does
+    wg = default_wg(hub, account)
+    hub.log_queries[wg] = [{**QUERY, "operation_id": str(number)} for number in range(5)]
+    first = tool.run("wg", "logs", "--wg", wg, "--limit", "2")[1]
+    assert ([row["operation_id"] for row in first["queries"]], first["next_before"]) == (["0", "1"], "2")
+    last = tool.run("wg", "logs", "--wg", wg, "--limit", "2", "--before", "4")[1]
+    assert ([row["operation_id"] for row in last["queries"]], last["next_before"]) == (["4"], None)
+    tool.run("wg", "logs", "--wg", wg)
+    assert hub.logs_pages == [{"limit": "2"}, {"limit": "2", "before": "4"}, {"limit": "50"}]
+
+
 def test_wrong_input_and_refusals(tool: Tool, hub: HubFake, account: User) -> None:
     wg = default_wg(hub, account)
     assert tool.run("wg", "logs", "--wg", "x")[1]["error"] == "invalid_argument"
     assert tool.run("wg", "logs", "--wg", wg, "--on", "--off")[0] != 0
+    assert tool.run("wg", "logs", "--wg", wg, "--on", "--before", "1")[1]["error"] == "invalid_argument"
+    assert tool.run("wg", "logs", "--wg", wg, "--off", "--limit", "5")[1]["error"] == "invalid_argument"
     hub.logs_refusal = (403, {"error": "forbidden"})
     assert tool.run("wg", "logs", "--wg", wg, "--on")[1]["error"] == "hub_refused"

@@ -1,5 +1,6 @@
 // Volume gate (ADR-086 §4): the settings of the big workgroup (its scope holds over 100 000 events), with the record
-// of its production log queries (ADR-775 section 3).
+// of its production log queries (ADR-775 section 3; the data set holds 500 of them, `log_queries` of
+// scripts/hub_test_volume.py).
 import { orgPath, test } from './fixtures.ts';
 import { openView } from './views.ts';
 

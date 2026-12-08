@@ -2543,7 +2543,7 @@ of them (`14-community.md` §4.2).
   first - the query text, time range, limit, direction, outcome and number of entries, never a log line
   (`GET /v1/workgroups/{wg}/logs`, paged with `before`; `PUT /v1/workgroups/{wg}/logs {enabled}`;
   `web/src/core/wg-settings/productionLogs.ts`). The agent tool does the same with
-  `agent-platform wg logs --wg <id> [--on|--off]`.
+  `agent-platform wg logs --wg <id> [--on|--off|--before <next_before>] [--limit <n>]`.
 
 ### 12.9 UI health (early warning, ADR-086 §5)
 

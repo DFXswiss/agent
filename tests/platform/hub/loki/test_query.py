@@ -16,7 +16,7 @@ import pytest
 
 from agent_hub.loki import answer as shaping
 from agent_hub.loki import client, routes, service
-from tests.platform.hub.loki.support import PASSWORD, PATH, QUERY, USER, Logs, LogStore, streams_body
+from tests.platform.hub.loki.support import PASSWORD, PATH, QUERY, URL, USER, Logs, LogStore, streams_body
 from tests.platform.hub.operations.support import NOT_CONTRACT, Ops
 from tests.platform.hub.orgs.support import new_id
 
@@ -361,6 +361,9 @@ def test_a_message_without_secrets(logs: Logs) -> None:
     assert routes.plain(None, login) == ""
     assert routes.plain(f"{USER}:{PASSWORD}\n" + "x" * 700, login) == "[hidden]:[hidden] " + "x" * 582
     assert routes.plain("refused " + PASSWORD, login) == "refused [hidden]"
+    token = base64.b64encode(f"{USER}:{PASSWORD}".encode()).decode()
+    said = f"proxy {URL}/loki/api/v1/query_range at logs.example.com refused Basic {token}"
+    assert routes.plain(said, login) == "proxy [hidden]/loki/api/v1/query_range at [hidden] refused Basic [hidden]"
     # a short message ending in the first letter of the user stays as the store sent it
     assert routes.plain("syntax error near a", login) == "syntax error near a"
 

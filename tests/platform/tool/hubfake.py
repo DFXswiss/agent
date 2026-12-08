@@ -190,6 +190,7 @@ class HubFake:
         self.vm_per_task: set[str] = set()
         """The test workgroups (ADR-112)."""
         self.logs_released: dict[str, tuple[str, str]] = {}
+        self.logs_pages: list[dict[str, str]] = []  # the query of every GET /v1/workgroups/{wg}/logs
         """The workgroups released for production logs (ADR-775): `(set_by, set_at)`."""
         self.log_queries: dict[str, list[Json]] = {}
         """The log queries the hub recorded per workgroup (ADR-775)."""
@@ -1053,7 +1054,17 @@ class HubFake:
         """`GET /v1/workgroups/{wg}/logs` (ADR-775): the release and the record of the log queries (`log_queries`)."""
         if set(request.query) - {"limit", "before"}:
             return 400, {"error": "request_invalid"}
-        return 200, {**self._logs_release(wg), "configured": True, "queries": self.log_queries.get(wg, [])}
+        self.logs_pages.append(dict(request.query))
+        rows = self.log_queries.get(wg, [])
+        start = 0 if "before" not in request.query else int(request.query["before"])
+        limit = int(request.query["limit"])
+        more = start + limit < len(rows)
+        return 200, {
+            **self._logs_release(wg),
+            "configured": True,
+            "queries": rows[start : start + limit],
+            "next_before": str(start + limit) if more else None,
+        }
 
     def r_logs_put(self, request: Request, body: Json, wg: str) -> tuple[int, Any]:
         if set(body) != {"enabled"} or not isinstance(body["enabled"], bool):

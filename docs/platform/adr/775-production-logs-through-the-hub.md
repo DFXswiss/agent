@@ -2,7 +2,7 @@
 
 Status: Proposed (2026-12-07)
 
-- [KONZEPT](../KONZEPT.md): [§5 Punkt 2](../KONZEPT.md#k-5-b2) and [§5 Punkt 4](../KONZEPT.md#k-5-b4) (the one exception: the hub sees the query and relays its result), [§10 Punkt 3](../KONZEPT.md#k-10-b3), [E-05](../KONZEPT.md#e-05), [E-31](../KONZEPT.md#e-31), [E-62](../KONZEPT.md#e-62)
+- [KONZEPT](../KONZEPT.md): [§5 Punkt 2](../KONZEPT.md#k-5-b2) and [§5 Punkt 4](../KONZEPT.md#k-5-b4) (the one exception, [A24](../KONZEPT.md#a-24): the hub sees the query and relays its result), [§10 Punkt 3](../KONZEPT.md#k-10-b3), [E-05](../KONZEPT.md#e-05), [E-31](../KONZEPT.md#e-31), [E-62](../KONZEPT.md#e-62)
 - Deviates from DESIGN.md: no
 - Summary: A session queries the production logs (Loki) with the read-only operation `loki.query`; the runner checks the time range and the Anthropic rule and relays the attempt to the hub (`POST /v1/device/loki/query`), and the hub runs the one `GET` of `query_range` with the platform's only log login `agent-hub`, held by the hub alone. The result passes through the hub's memory to the session, whose history keeps it sealed under the workgroup key; the hub keeps the query's text and metadata (`hub.log_query`) and the audit `loki.read`, never a line. A workgroup's sessions query only after an admin of its organization released it (`PUT /v1/workgroups/{wg}/logs`, off by default). Bounds per query and per person, task and hub.
 
@@ -88,7 +88,7 @@ admits `agent-hub` to `GET /loki/api/v1/query_range` only (its own configuration
   device, counting the `runner.operation` rows of the owner's sessions on that device for the DFX API sign-in. The
   log store's login is the hub's own, used for the queries of every device, so the hub must count all of them in its
   own store (`hub.log_query`), and the hub cannot import the runner (`tests/platform/test_import_boundaries.py`).
-- **Record** (`hub.log_query`, one row per attempt, migration `0096_production_logs`): task, session, task owner, the
+- **Record** (`hub.log_query`, one row per attempt, migration `0097_production_logs`): task, session, task owner, the
   person of the turn, device, workgroup, the LogQL text, time range, limit, direction, outcome and the number of
   entries; never a line, a label value or any other part of the result. The workgroup's readers see it newest first
   (`GET /v1/workgroups/{wg}/logs`, the web's "Production logs" section) - the same audience that reads the task

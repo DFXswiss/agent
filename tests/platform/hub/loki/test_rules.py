@@ -10,7 +10,7 @@ import pytest
 
 from agent_hub.config import ConfigError, LokiLogin, load_config
 from agent_hub.loki import answer, params
-from agent_hub.loki.client import Answer
+from agent_hub.loki.client import Answer, TooLarge
 from tests.platform.hub.conftest import hub_environ
 
 NOW = datetime(2026, 12, 7, 12, 0, tzinfo=UTC)
@@ -153,10 +153,8 @@ def test_metric_series() -> None:
         ("streams", [{"stream": {}, "values": [["1" * 21, "line"]]}]),
         ("streams", [{"stream": {}, "values": [["1", 2]]}]),
         ("streams", [{"stream": {}, "values": ["1"]}]),
-        ("matrix", [{}] * (answer.MAX_SERIES + 1)),
         ("matrix", ["no series"]),
         ("matrix", [{"metric": {}, "values": "no list"}]),
-        ("matrix", [{"metric": {}, "values": [[1, "1"]] * (answer.MAX_VALUES + 1)}]),
         ("matrix", [{"metric": {}, "values": [[True, "1"]]}]),
         ("matrix", [{"metric": {}, "values": [["1", "1"]]}]),
         ("matrix", [{"metric": {}, "values": [[1, 1]]}]),
@@ -167,6 +165,19 @@ def test_metric_series() -> None:
 def test_shapes_that_are_no_result(result_type: str, result: list[Any]) -> None:
     with pytest.raises(answer.Broken):
         shaped(result_type, result)
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        [{"metric": {}, "values": []}] * (answer.MAX_SERIES + 1),
+        [{"metric": {}, "values": [[1, "1"]] * (answer.MAX_VALUES + 1)}],
+    ],
+)
+def test_a_metric_answer_beyond_the_bounds_is_too_large(result: list[Any]) -> None:
+    # a valid answer the hub does not relay whole: the session is told to narrow the query, not that it is broken
+    with pytest.raises(TooLarge):
+        shaped("matrix", result)
 
 
 def test_the_login_settings() -> None:

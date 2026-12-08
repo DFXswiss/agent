@@ -1023,6 +1023,7 @@ before you request it again.
 
 ```sh
 agent-platform wg logs --wg <wg_id>                # the release and the newest log queries of the workgroup's sessions
+agent-platform wg logs --wg <wg_id> --before <next_before>  # the next older page (--limit: rows per page, at most 200)
 agent-platform wg logs --wg <wg_id> --on           # release the workgroup (admins of its organization); --off withdraws it
 ```
 

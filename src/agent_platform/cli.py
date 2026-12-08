@@ -398,7 +398,8 @@ def cmd_wg_placement(account: Account, args: argparse.Namespace, context: Contex
 
 
 def cmd_wg_logs(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
-    return orgs.wg_logs(account, args.wg, True if args.on else False if args.off else None)
+    enabled = True if args.on else False if args.off else None
+    return orgs.wg_logs(account, args.wg, enabled, args.before, args.limit)
 
 
 def cmd_device_assign(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
@@ -1163,11 +1164,14 @@ def _org_commands(tree: Tree) -> None:
         "production logs: release the workgroup (--on/--off, admins) and its sessions' log queries",
         example="agent-platform wg logs --wg <wg_id> --on",
         words="loki logs produktionslogs protokolle freigabe freigeben production logs release audit queries abfragen",
+        then="agent-platform wg logs --wg <wg_id> --before <next_before>",
     )
     sub.add_argument("--wg", required=True)
     switch = sub.add_mutually_exclusive_group()
     switch.add_argument("--on", action="store_true", help="release the workgroup's sessions to query production logs")
     switch.add_argument("--off", action="store_true", help="withdraw the release")
+    sub.add_argument("--before", help="next_before of the previous call: older log queries")
+    sub.add_argument("--limit", type=int, help=f"log queries per page (default {orgs.LOGS_PAGE}, at most 200)")
     _placement_commands(tree, group)
 
 
