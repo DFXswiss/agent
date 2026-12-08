@@ -622,7 +622,7 @@ def test_usage_shows_who_used_how_much(tool: Tool, hub: HubFake, account: User) 
 
 def test_usage_names_a_shared_subscription_by_its_label(tool: Tool, hub: HubFake, account: User) -> None:
     """ADR-703: another owner's further subscription is named by its label as `list` names the shared ones, never by
-    its owner - also one `list` does not hold (cut by its bound, or no longer shared), with and without own
+    its owner - also one `list` does not hold (no longer shared), with and without own
     subscriptions in the answer; nothing is listed when nothing was used."""
     span = {"since": "2026-11-26T10:00:00.000Z", "until": "2026-11-26T13:00:00.000Z"}
     pooled = uuid7()

@@ -102,9 +102,9 @@ The user decided (2026-12-03):
    `shared`, so wherever such a record appears - `subscriptions usage`, `session show` and `task usage` (ADR-103 §5),
    the page's sub-page "Who used how much", the web's list of the subscriptions that served a session (tab
    "Consumption", session detail) - it is named by its ID (the tool's label without `owner_id`; on the web "Shared
-   subscription" with its ID), never by its owner, also when the list does not hold it (cut by its bound, or no longer
-   shared). The clients decide this from the record's `primary` flag alone, without reading the list. Another person's
-   own (primary) subscription there (a task of theirs the user wrote in) stays named by its owner, as ADR-103 §3
+   subscription" with its ID), never by its owner, also when the list does not hold it (no longer shared; amended by
+   ADR-788 §2 l: the list is no longer cut). The clients decide this from the record's `primary` flag alone, without
+   reading the list. Another person's own (primary) subscription there (a task of theirs the user wrote in) stays named by its owner, as ADR-103 §3
    decided.
 
 ## Consequences

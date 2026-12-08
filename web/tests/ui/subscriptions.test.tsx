@@ -1206,7 +1206,11 @@ describe('the page', () => {
         NOW,
         variant(NOW, counted, {
           sections: [
-            section('workspace', parts, { headline: headline(50, keys.length, FRESH), counted: keys.length, usable: 150 }),
+            section('workspace', parts, {
+              headline: headline(50, keys.length, FRESH),
+              counted: keys.length,
+              usable: 150,
+            }),
           ],
         }),
       ),
@@ -1226,7 +1230,11 @@ describe('the page', () => {
     expect(more).toHaveTextContent('50');
     fireEvent.click(more);
     expect(list).toHaveAttribute('data-shown', '150');
-    expect(within(list).getAllByTestId('subscriptions.account').map((found) => found.dataset.key)).toEqual(keys);
+    expect(
+      within(list)
+        .getAllByTestId('subscriptions.account')
+        .map((found) => found.dataset.key),
+    ).toEqual(keys);
     expect(screen.queryByTestId('subscriptions.shared.list.older')).toBeNull();
   });
 

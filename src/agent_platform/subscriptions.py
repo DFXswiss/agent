@@ -1121,7 +1121,7 @@ def _list(account: Account, _args: Any, _context: Context) -> dict[str, Any]:
 
 def foreign_label(shown: dict[str, Any]) -> dict[str, Any]:
     """`shown` of another owner's record (`subscription_id`, `owner_id`, `primary`): a further one - the user's sessions
-    may use it only as one of `shared`, also when `list` does not hold it (cut by its bound, or no longer shared) - is
+    may use it only as one of `shared`, also when `list` does not hold it (no longer shared) - is
     named by its `label` as `list` names those, never by its owner (no `owner_id`, ADR-703); another person's primary
     record keeps its `owner_id` (ADR-103 section 3)."""
     if shown["primary"]:
