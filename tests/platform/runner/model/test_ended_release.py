@@ -144,6 +144,38 @@ def test_without_another_entry_the_access_is_withdrawn_and_the_session_waits(
     )
 
 
+def test_a_release_back_before_the_step_still_suspends_the_withdrawn_session(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The release ends and returns before the step ran: the idle session's gateway holds no credential any more (it was
+    withdrawn), so the step suspends it instead of ending its wait in place - its next prompt resumes it, and the
+    resume resolves the access anew."""
+
+    async def body(found: FKit) -> None:
+        sid = await running(found, state_="idle", model_access_pref=SUB)
+        await on_shared(found, monkeypatch, sid)
+        await files_used_up(found)
+        end_release(found)
+        await renew(found, sid)
+        assert sid in access.provisions(found.context).withdrawn
+        pause = await found.pause_row(sid)
+        assert pause is not None
+        assert pause.kind == "wait"
+        found.pool.released = {SHARED: frozenset({ORG})}  # released again
+        await fallback.run_once(found.deliverer)
+        assert controls(found, sid) == ["suspend"]
+        assert (await found.stored(sid)).state == "suspended"
+        assert await found.pause_row(sid) is None
+
+    case(
+        store_dsn,
+        tmp_path,
+        body,
+        own=False,
+        desired_state=state(entry(1, to_platform=False, model_access_pref=SUB)),
+    )
+
+
 def test_with_another_access_kind_the_session_is_switched(
     store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

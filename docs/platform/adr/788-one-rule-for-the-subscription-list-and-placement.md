@@ -69,8 +69,9 @@ nothing is widened; where the placement took a subscription the list left out, t
      secret, so the running turn ends at its next request - it never keeps the token of a subscription the list no
      longer shows (before, the gateway kept what it held while the pool had no other usable entry). A running main
      session then gets a `switch` pause when another access kind is allowed now, or a `wait` pause while the accesses
-     it may use are used up, as on an exhausted pool; `model.fallback` suspends it and continues it with the sentence of
-     its pause when an access is free. A subagent, a session still starting and a session without any access fail with
+     it may use are used up, as on an exhausted pool; `model.fallback` suspends it - also when the access is free again
+     before its run, since the gateway holds no credential any more - and continues it with the sentence of its pause
+     when an access is free (the resume resolves the access anew). A subagent, a session still starting and a session without any access fail with
      `model_access_unavailable`, as for a withdrawn own access.
    - Only a known end counts: a pool that has not read a list yet, an entry still released that cannot be opened
      right now (a failed fetch, an expired token) and an entry the list names in a row without valid `orgs` (a hub
