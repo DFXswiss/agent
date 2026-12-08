@@ -449,17 +449,26 @@ def _task_list(account: Account, args: argparse.Namespace, query: tasks.ListQuer
 
 
 def cmd_task_create(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
-    return tasks.task_create(
-        account,
-        args.wg,
-        text_argument(args, context),
-        args.device,
-        args.vm,
-        auto=args.auto,
-        github_identity=args.github_identity,
-        modes=args.mode,
-        model_id=args.model,
-    )
+    """`task create`; with `--id` (the `task_id` a failed attempt names) a repetition never creates a second task: the
+    hub refuses the new sealing under a known ID (`id_conflict`), and the task an earlier attempt created is the
+    answer (`tasks.existing_task`)."""
+    try:
+        return tasks.task_create(
+            account,
+            args.wg,
+            text_argument(args, context),
+            args.device,
+            args.vm,
+            auto=args.auto,
+            github_identity=args.github_identity,
+            modes=args.mode,
+            task=args.id,
+            model_id=args.model,
+        )
+    except PlatformError as error:
+        if args.id is None or error.fields.get("hub_error") != "id_conflict":
+            raise
+        return tasks.existing_task(account, args.wg, args.id)
 
 
 def _ticket(args: argparse.Namespace, context: Context) -> tickets.Ticket:
@@ -751,6 +760,10 @@ def _task_commands(tree: Tree) -> None:
         help="a working mode to switch on with the task (`modes list`), repeatable; none by default (no settings yet)",
     )
     sub.add_argument("--model", help=MODEL_HELP)
+    sub.add_argument(
+        "--id",
+        help="the task ID to use (a UUIDv7): the `task_id` a failed attempt names; again with it, no second task",
+    )
     sub = tree.add(
         group,
         "prompt",

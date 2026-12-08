@@ -47,7 +47,12 @@ measure only). The token is created on the device and never printed here.
   do not confirm the chosen one; the answer is the
   authorization link to open in the user's browser; the result names it as `next` with the command that sends the
   code (`claude login --request <id> --code`). With `--automatic` the device signs in through the user's mailbox
-  credential and needs no browser.
+  credential and needs no browser. A failure after the command wrote something says what it did, so the caller goes
+  on with it instead of adding another subscription: after the login was sent the failure names `subscription_id`,
+  `request_id` and as `resume` the command that follows it (`subscriptions check --request <id>`); a failed login of a
+  record that exists names `subscription_id` and `resume` `subscriptions login --id <id>`, which is also the step
+  after the record of a login side by side was written (below) but its login could not be sent. A failed login of a
+  record the device was to write left nothing behind.
 - `subscriptions login --id`: the same for an existing subscription (log in again; name, note and use stay).
 - `subscriptions rename --id --name`, `note --id (--note | --clear)`, `logout --id`: the record is opened in memory,
   changed (`logout` drops the access and the refresh token, so the device renews nothing) and sealed again under
@@ -722,7 +727,30 @@ def _start(account: Account, target: Target, record_id: str, entry: dict[str, An
         body.update({name: entry[name] for name in ("name", "note") if name in entry})
     if "email" in entry:
         body["email"] = entry["email"]
-    return submit(account, (device, keys), "claude.login", body, slot=record_id if side else None)
+    try:
+        return submit(account, (device, keys), "claude.login", body, slot=record_id if side else None)
+    except PlatformError as error:
+        if entry["extended"]:
+            # the record is written, its login is not sent: the failure names the record and the command that sends
+            # its login, so the caller goes on with it instead of adding another one
+            resume = f"agent-platform subscriptions login --id {record_id}"
+            error.fields.update(subscription_id=record_id, resume=resume)
+        raise
+
+
+def _resumable(error: PlatformError, record_id: str, prepared: dict[str, Any], written: bool) -> PlatformError:
+    """A failure after the login was sent (`written`: the record exists already), naming the record, the request and
+    the command that goes on with it: a login still running is followed (`subscriptions check --request`), a failed
+    one of an existing record starts again for that record (`subscriptions login --id`); a second `add` would start
+    another login and another record. A failed login of a record the device was to write left nothing behind."""
+    if error.code == "device_request_failed":
+        if written:
+            again = f"agent-platform subscriptions login --id {record_id}"
+            error.fields.update(subscription_id=record_id, resume=again)
+        return error
+    error.fields.update(subscription_id=record_id, request_id=prepared["id"])
+    error.fields["resume"] = f"agent-platform subscriptions check --request {prepared['id']}"
+    return error
 
 
 def _wait_option(args: Any) -> None:
@@ -739,22 +767,34 @@ def needs_screen(account: Account, prepared: dict[str, Any]) -> bool:
 
 
 def _run_login(
-    account: Account, args: Any, context: Context, record_id: str, entry: dict[str, Any], *, parallel: bool = False
+    account: Account,
+    args: Any,
+    context: Context,
+    record_id: str,
+    entry: dict[str, Any],
+    *,
+    parallel: bool = False,
+    known: bool = False,
 ) -> dict[str, Any]:
+    """Send the login of `record_id` (`known`: an existing record, `login --id`) and follow it up to `--wait`; a failure
+    after it was sent says what is running (`_resumable`)."""
     screen = getattr(args, "vnc", False) is True
     if screen:
         vnc.human_only(account)
     target = _device(account, args.device, parallel=parallel or entry["extended"] or screen, screen=screen)
     prepared = _start(account, target, record_id, {**entry, "vnc": screen})
-    found = wait(account, prepared, args.wait, STEPS | {"needs_human"})
-    taken = None
-    if screen and found["step"] in ("needs_human", "verify") and needs_screen(account, prepared):
-        # the person takes the check over by VNC; then the login goes on by itself (ADR-106)
-        taken = vnc.take_over(account, "login", prepared["id"], prepared["device"], prepared["keys"])
-        found = wait(account, prepared, args.wait, STEPS - {"verify"})
-    if found["step"] == "authorize":
-        show_in_browser(context.environ, found["url"], "authorize the Claude login at")
-    result = _result(record_id, prepared, found)
+    try:
+        found = wait(account, prepared, args.wait, STEPS | {"needs_human"})
+        taken = None
+        if screen and found["step"] in ("needs_human", "verify") and needs_screen(account, prepared):
+            # the person takes the check over by VNC; then the login goes on by itself (ADR-106)
+            taken = vnc.take_over(account, "login", prepared["id"], prepared["device"], prepared["keys"])
+            found = wait(account, prepared, args.wait, STEPS - {"verify"})
+        if found["step"] == "authorize":
+            show_in_browser(context.environ, found["url"], "authorize the Claude login at")
+        result = _result(record_id, prepared, found)
+    except PlatformError as error:
+        raise _resumable(error, record_id, prepared, known or entry["extended"]) from None
     if taken is not None:
         result["vnc"] = taken
     return result
@@ -802,7 +842,8 @@ def login(account: Account, args: Any, context: Context) -> dict[str, Any]:
         if meta["id"] == record_id:
             if meta["primary"]:
                 raise PlatformError("invalid_argument", reason="primary")
-            return _run_login(account, args, context, record_id, entry, parallel=_own_mailbox(account, record_id))
+            parallel = _own_mailbox(account, record_id)
+            return _run_login(account, args, context, record_id, entry, parallel=parallel, known=True)
     raise PlatformError("not_found")
 
 
@@ -879,7 +920,8 @@ def add_many(account: Account, args: Any, context: Context) -> dict[str, Any]:
                 continue
             reads += 1
             try:
-                found = progress(read(account, prepared))
+                with account.rate_refusals():  # the rounds pace their reads themselves (docstring)
+                    found = progress(read(account, prepared))
             except PlatformError as error:
                 if error.fields.get("hub_error") != "rate_limited":
                     raise

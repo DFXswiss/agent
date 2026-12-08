@@ -1,0 +1,188 @@
+"""A request the hub refuses for the rate (`429 rate_limited`) against the hub double: the tool waits it out and sends
+the same request again (`agent_platform.hub`), and a command that fails after it already wrote something says what it
+did instead of leaving a second record to the caller's retry (production 2026-12-07: `subscriptions add` answered 429
+after its record was written, and the retry created a second subscription of the same name)."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from agent_platform import devicereq
+from agent_platform import hub as hub_client
+from agent_platform.errors import PlatformError
+from agent_runner.crypto.ids import uuid7
+
+from .conftest import Tool
+from .fakes.relay import relay
+from .fakes.subscriptions import state_of
+from .hubfake import HubFake, Json, Request, User
+from .test_subscriptions_parallel import AUTHORIZE, ORG, parallel_device
+from .test_tasks import default_wg
+
+LIMITED = (429, {"error": "rate_limited"}, {"Retry-After": "1"})
+REQUESTS = ("POST", "/v1/device-requests")
+
+
+@pytest.fixture(autouse=True)
+def quick(monkeypatch: pytest.MonkeyPatch, hub: HubFake) -> list[float]:
+    """Polls without a pause, and the waits for the rate recorded instead of slept."""
+    monkeypatch.setattr(devicereq, "POLL_S", 0.01)
+    state_of(hub).announce = True
+    slept: list[float] = []
+    monkeypatch.setattr(hub_client, "time", SimpleNamespace(sleep=slept.append))
+    return slept
+
+
+def refused(times: int, answer: tuple[Any, ...] = LIMITED) -> Any:
+    """A hook that answers `answer` to the first `times` requests of its route, then lets the route run."""
+    left = [times]
+
+    def hook(_body: Json | None, _request: Request) -> tuple[Any, ...] | None:
+        if left[0] == 0:
+            return None
+        left[0] -= 1
+        return answer
+
+    return hook
+
+
+def test_add_waits_out_the_rate_and_writes_one_record(
+    tool: Tool, hub: HubFake, account: User, quick: list[float]
+) -> None:
+    """The incident: the record is written, the login request is refused for the rate. The refusal had no effect, so
+    the tool sends the login again after `Retry-After` and the command succeeds with the one record it wrote."""
+    parallel_device(tool, hub, account)
+    relay(hub).script["claude.login"] = [[(AUTHORIZE, False)]]
+    hub.hooks[REQUESTS] = refused(2)
+    code, added = tool.run("subscriptions", "add", "--name", "Sven", "--org", ORG, "--wait", "0")
+    assert code == 0, added
+    assert added["step"] == "authorize"
+    assert list(state_of(hub).records) == [added["subscription_id"]]
+    assert len(relay(hub).requests) == 1
+    assert quick == [1.0, 1.0]
+
+
+def test_add_names_the_written_record_when_its_login_cannot_be_sent(
+    tool: Tool, hub: HubFake, account: User, quick: list[float]
+) -> None:
+    """Still refused after the waits of one request (`RATE_WAIT_MAX_S`): the failure names the record it wrote and the
+    command that sends its login; that command logs it in without a second record."""
+    parallel_device(tool, hub, account)
+    hub.hooks[REQUESTS] = refused(1000)
+    code, failed = tool.run("subscriptions", "add", "--name", "Sven", "--org", ORG, "--wait", "0")
+    assert (code, failed["error"], failed["hub_error"], failed["retry_after"]) == (1, "hub_refused", "rate_limited", 1)
+    record = failed["subscription_id"]
+    assert list(state_of(hub).records) == [record]
+    assert failed["resume"] == f"agent-platform subscriptions login --id {record}"
+    assert sum(quick) == hub_client.RATE_WAIT_MAX_S
+    del hub.hooks[REQUESTS]
+    relay(hub).script["claude.login"] = [[(AUTHORIZE, False)]]
+    code, resumed = tool.run(*failed["resume"].split()[1:], "--wait", "0")
+    assert code == 0, resumed
+    assert resumed["subscription_id"] == record
+    assert list(state_of(hub).records) == [record]
+
+
+def test_add_without_a_record_of_its_own_fails_as_before(tool: Tool, hub: HubFake, account: User) -> None:
+    """A login that writes no record before it is sent (the device stores it) names nothing when it cannot be sent."""
+    parallel_device(tool, hub, account)
+    hub.hooks[REQUESTS] = refused(1, (403, {"error": "forbidden"}))
+    failed = tool.run("subscriptions", "add", "--name", "Plain", "--wait", "0")[1]
+    assert (failed["error"], failed["hub_error"]) == ("hub_refused", "forbidden")
+    assert not {"subscription_id", "resume"} & set(failed)
+    assert state_of(hub).records == {}
+
+
+def test_a_failure_after_the_login_was_sent_names_the_request(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The login runs at the device: the failure names it and the command that follows it. A failed login of a record
+    that exists names the command that starts it again for that record; one of a record the device was to write left
+    nothing behind and names nothing."""
+    parallel_device(tool, hub, account)
+    relay(hub).script["claude.login"] = [[(AUTHORIZE, False)]]
+    handle = hub.handle
+
+    def broken(method: str, target: str, headers: dict[str, str], raw: bytes) -> tuple[Any, ...]:
+        found = handle(method, target, headers, raw)
+        if method == "GET" and target.startswith("/v1/device-requests/"):
+            return (403, {"error": "forbidden"}, found[2])
+        return found
+
+    with monkeypatch.context() as patched:
+        patched.setattr(hub, "handle", broken)
+        failed = tool.run("subscriptions", "add", "--name", "Sven", "--org", ORG, "--wait", "0")[1]
+    assert (failed["error"], failed["hub_error"]) == ("hub_refused", "forbidden")
+    [request] = relay(hub).requests
+    [record] = state_of(hub).records
+    assert (failed["request_id"], failed["subscription_id"]) == (request, record)
+    assert failed["resume"] == f"agent-platform subscriptions check --request {request}"
+    relay(hub).script["claude.login"] = [[({"step": "failed", "code": "timeout"}, True)]] * 2
+    lost = tool.run("subscriptions", "add", "--name", "Ida", "--org", ORG, "--wait", "5")[1]
+    assert (lost["error"], lost["failure"]) == ("device_request_failed", "timeout")
+    assert lost["subscription_id"] in state_of(hub).records
+    assert lost["resume"] == f"agent-platform subscriptions login --id {lost['subscription_id']}"
+    plain = tool.run("subscriptions", "add", "--name", "Ida", "--wait", "5")[1]
+    assert (plain["error"], plain["failure"]) == ("device_request_failed", "timeout")
+    assert not {"subscription_id", "resume"} & set(plain)
+
+
+def test_the_waits_of_one_request_are_bounded(tool: Tool, hub: HubFake, account: User, quick: list[float]) -> None:
+    """A `Retry-After` the rest of the bound cannot hold ends the waits at once; without a usable one the tool waits
+    `RATE_FALLBACK_S`; another refusal is never waited out."""
+    wg = default_wg(hub, account)
+    route = ("POST", "/v1/tasks")
+    hub.hooks[route] = refused(1000, (429, {"error": "rate_limited"}, {"Retry-After": "20"}))
+    failed = tool.run("task", "create", "--wg", wg, "--text", "Hello")[1]
+    assert (failed["hub_error"], failed["retry_after"]) == ("rate_limited", 20)
+    assert quick == [20.0]
+    assert hub.tasks == {}
+    quick.clear()
+    hub.hooks[route] = refused(1, (429, {"error": "rate_limited"}))
+    created = tool.run("task", "create", "--wg", wg, "--text", "Hello")[1]
+    assert created["ok"] is True, created
+    assert quick == [hub_client.RATE_FALLBACK_S]
+    quick.clear()
+    hub.hooks[route] = refused(1, (403, {"error": "forbidden"}))
+    assert tool.run("task", "create", "--wg", wg, "--text", "Hello")[1]["hub_error"] == "forbidden"
+    assert quick == []
+
+
+def test_rate_pause_reads_only_a_refusal_for_the_rate() -> None:
+    limited = PlatformError("hub_refused", hub_error="rate_limited", status=429, retry_after=3)
+    assert hub_client.rate_pause(limited) == 3.0
+    assert hub_client.rate_pause(PlatformError("hub_refused", hub_error="rate_limited")) == hub_client.RATE_FALLBACK_S
+    assert hub_client.rate_pause(PlatformError("hub_refused", hub_error="forbidden")) is None
+    assert hub_client.rate_pause(PlatformError("hub_unreachable", hub_error="rate_limited")) is None
+
+
+def test_a_failed_create_names_its_task_and_create_with_id_creates_no_second(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    """A failed create names the ID it used; the same command with `--id` creates the task once, and an `id_conflict`
+    of a task of that workgroup (an earlier attempt sealed it) is that task, of another workgroup the refusal."""
+    wg = default_wg(hub, account)
+    route = ("POST", "/v1/tasks")
+    hub.hooks[route] = refused(1, (503, {"error": "unavailable"}))
+    failed = tool.run("task", "create", "--wg", wg, "--text", "Hello")[1]
+    assert (failed["hub_error"], hub.tasks) == ("unavailable", {})
+    task = failed["task_id"]
+    created = tool.run("task", "create", "--wg", wg, "--text", "Hello", "--id", task)[1]
+    assert (created["ok"], created["task_id"], list(hub.tasks)) == (True, task, [task])
+    hub.hooks[route] = lambda _body, _request: (409, {"error": "id_conflict"})
+    again = tool.run("task", "create", "--wg", wg, "--text", "Hello", "--id", task)[1]
+    assert (again["task_id"], again["existing"], again["wg_id"]) == (task, True, wg)
+    assert again["session_id"] == hub.tasks[task]["task"].get("main_session_id")
+    assert list(hub.tasks) == [task]
+    hub.tasks[task]["task"]["wg_id"] = other = uuid7()
+    foreign = tool.run("task", "create", "--wg", wg, "--text", "Hello", "--id", task)[1]
+    assert (foreign["error"], foreign["hub_error"], foreign["task_id"]) == ("hub_refused", "id_conflict", task)
+    hub.tasks[task]["task"]["wg_id"] = wg
+    assert other != wg
+    # without `--id` an `id_conflict` stays the refusal, and a malformed ID is refused before anything is sent
+    unasked = tool.run("task", "create", "--wg", wg, "--text", "Hello")[1]
+    assert unasked["hub_error"] == "id_conflict"
+    assert tool.run("task", "create", "--wg", wg, "--text", "Hello", "--id", "x")[1]["error"] == "invalid_argument"

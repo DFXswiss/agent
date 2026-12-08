@@ -275,7 +275,11 @@ def task_create(
     except PlatformError as error:
         if error.fields.get("hub_error") == "no_device":
             raise PlatformError("no_device") from None
-        raise model_refusal(refusal(error)) from None
+        failed = model_refusal(refusal(error))
+        # the ID the send used: when its answer was lost the task may exist, and `task create --id` with it never
+        # creates a second one (`existing_task`)
+        failed.fields.setdefault("task_id", task)
+        raise failed from None
     session = answer.get("session")
     return {
         "org_id": org,
@@ -287,6 +291,22 @@ def task_create(
         "model_id": model,
         **chosen,
         "assigned_device": assigned,
+    }
+
+
+def existing_task(account: Account, wg: str, task: str) -> dict[str, Any]:
+    """`task create --id` whose new sealing the hub refused with `id_conflict` (an earlier attempt created the task,
+    its answer was lost): the task when it is in `wg` (`existing` true, nothing was sent again), else the refusal."""
+    row = _task_row(account, task)
+    if row["wg_id"] != wg:
+        raise PlatformError("hub_refused", hub_error="id_conflict", status=409, task_id=task)
+    return {
+        "org_id": find_org(account, wg),
+        "wg_id": wg,
+        "task_id": task,
+        "state": row.get("state"),
+        "session_id": row.get("main_session_id"),
+        "existing": True,
     }
 
 
