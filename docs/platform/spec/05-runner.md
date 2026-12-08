@@ -3599,7 +3599,8 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    long poll `getUpdates(offset, 25 s)`.
 3. Updates are handled in order, each recorded in `telegram_update`, and its offset is confirmed (`update_offset`; the
    next `getUpdates` confirms it at Telegram) only after it is settled (`accepted`, `uncertain`, `refused` or
-   `answered`); an update that must wait (`held`) stops the batch, which is offered again after 5 s, and a pause of
+   `answered`); an update that must wait (`held`) stops the batch, which is offered again after 5 s (after the bot's
+   pause when that is longer), and a pause of
    the bot (item 5) ends the batch before its next update. A link (below)
    ends the batch as well: the rest is judged at the next pass with the record that names the new account. The
    version and ID of the record the link wrote are kept (`telegram_poll.linked_version`, `linked_record`); while the
@@ -3636,8 +3637,9 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      without an answer, never a wrong code and never `refused` (a stranger's bare `/start` still counts as a wrong
      code of an open request); any other `/start` of a linked account that links nothing is settled without an
      answer and never counted `refused` (a wrong code still counts as that sender's miss). A `/start` is not compared
-     while the bot's pause holds; a link-failed text or a notice refused for the pause keeps the update, and the next
-     pass sends that text without comparing again. The notice is recorded (`telegram_notice`) only after Telegram took
+     while the bot's pause holds; a link-failed text or a notice refused for the pause keeps the update with the text
+     it is owed (`telegram_update.owed`, decided then), and the next pass sends that text without comparing again,
+     whatever the record says by then. The notice is recorded (`telegram_notice`) only after Telegram took
      it.
    - A text of a linked account, by the state of the served session: ended, stopping, no longer known on this device
      or running with its orchestrator revoked (`runner.orchestrator` `ended`) → the fixed "not running" text (the

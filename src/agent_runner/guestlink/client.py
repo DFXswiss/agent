@@ -433,7 +433,9 @@ class GuestClient:
         prompt. `GuestRefused` with `state_conflict` or `not_found` (or `request_invalid`): nothing was sent;
         `id_conflict`: a prompt with that ID was sent before; `unavailable` or `GuestUnreachable` (a timeout among
         them): the outcome is unknown. The text is the user's content: only in the body, never in a log line or an
-        error."""
+        error. That the runner device holds this text in plaintext is part of the deviation from E-62 / ADR-538 named
+        in ADR-706 (open owner decision; `telegram.inbound`): the bridge is to move to the central executor of ADR-538
+        once it exists."""
         path = f"/v1/sessions/{_segment(session_id, 'orchestrator')}/orchestrator/telegram"
         body = {"text": text, "prompt_id": prompt_id}
         answer = await self._json("orchestrator", "POST", path, json=body, timeout=TELEGRAM_TIMEOUT_S)

@@ -23,6 +23,8 @@ HELD, DELIVERING, ACCEPTED, UNCERTAIN, REFUSED, ANSWERED = (
 )
 SETTLED = frozenset({ACCEPTED, UNCERTAIN, REFUSED, ANSWERED})
 """Update states after which the update is never handled again (only its offset is confirmed)."""
+OWED_NOTICE, OWED_LINK_FAILED = "notice", "link_failed"
+"""The text a `/start` kept for the bot's pause is owed (`Update.owed`)."""
 PENDING, SENT, BLOCKED, FAILED = "pending", "sent", "blocked", "failed"
 OUT_FINAL = frozenset({SENT, BLOCKED, FAILED})
 
@@ -236,23 +238,25 @@ async def retire(conn: AsyncConnection[Any], owner: str, session_id: str) -> Non
 @dataclass(frozen=True)
 class Update:
     """The stored state of an update: `unknown` - a hand-over of it had an outcome nobody can tell; `event_id` - the
-    event ID of its prompt, stored at its first hand-over and used by every later one."""
+    event ID of its prompt, stored at its first hand-over and used by every later one; `owed` - the text a `/start`
+    kept for the bot's pause is owed (`OWED_NOTICE`, `OWED_LINK_FAILED`), decided when it was kept, None otherwise."""
 
     state: str
     attempts: int
     unknown: bool
     event_id: str | None
+    owed: str | None = None
 
 
 async def update(conn: AsyncConnection[Any], owner: str, update_id: int) -> Update | None:
     """The stored state of an update, None when it was not seen before."""
     cur = await conn.execute(
-        "SELECT state, attempts, unknown, event_id::text FROM runner.telegram_update"
+        "SELECT state, attempts, unknown, event_id::text, owed FROM runner.telegram_update"
         " WHERE owner_id = %s AND update_id = %s",
         (owner, update_id),
     )
     row = await cur.fetchone()
-    return None if row is None else Update(str(row[0]), int(row[1]), bool(row[2]), row[3])
+    return None if row is None else Update(str(row[0]), int(row[1]), bool(row[2]), row[3], row[4])
 
 
 async def mark(
@@ -263,16 +267,19 @@ async def mark(
     *,
     event_id: str | None = None,
     unknown: bool = False,
+    owed: str | None = None,
 ) -> None:
     """Set an update's state; `held` counts one more attempt; `unknown` once set stays set (a later outcome never
-    makes a hand-over with an unknown outcome a known one)."""
+    makes a hand-over with an unknown outcome a known one); `owed` once set stays set (the owed text of a `/start` is
+    what happened when it was kept, never what the record says later)."""
     await conn.execute(
-        "INSERT INTO runner.telegram_update (owner_id, update_id, state, attempts, event_id, unknown)"
-        " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (owner_id, update_id) DO UPDATE SET state = EXCLUDED.state,"
+        "INSERT INTO runner.telegram_update (owner_id, update_id, state, attempts, event_id, unknown, owed)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (owner_id, update_id) DO UPDATE SET state = EXCLUDED.state,"
         " attempts = runner.telegram_update.attempts + EXCLUDED.attempts,"
         " event_id = COALESCE(EXCLUDED.event_id, runner.telegram_update.event_id),"
-        " unknown = runner.telegram_update.unknown OR EXCLUDED.unknown, updated_at = now()",
-        (owner, update_id, state, 1 if state == HELD else 0, event_id, unknown),
+        " unknown = runner.telegram_update.unknown OR EXCLUDED.unknown,"
+        " owed = COALESCE(runner.telegram_update.owed, EXCLUDED.owed), updated_at = now()",
+        (owner, update_id, state, 1 if state == HELD else 0, event_id, unknown, owed),
     )
 
 

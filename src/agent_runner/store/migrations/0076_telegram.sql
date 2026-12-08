@@ -11,10 +11,12 @@
 -- status of this device with `session_id`, `retired` once it refused one (it means another session; `session_id` is
 -- then the next local candidate it is asked for, `session_created_at` stays the newest one seen).
 -- `telegram_update`: one row per update of an owner that is not confirmed at Telegram yet (deleted once the offset
--- passed it): `held` (waits for the orchestrator, `attempts`), `delivering` (handed to the guest, outcome not known
--- yet: handed over again with the same event ID after a crash), `accepted`, `uncertain`, `refused`, `answered`;
--- `event_id` the prompt's event ID, stored with the first hand-over and used by every later one; `unknown` once any
--- hand-over of it had an outcome nobody can tell (its only fixed text is then "may not have arrived").
+-- passed it): `held` (waits for the orchestrator, `attempts`, or for the end of the bot's pause after a `429`: its fixed
+-- text could not go yet), `delivering` (handed to the guest, outcome not known yet: handed over again with the same
+-- event ID after a crash), `accepted`, `uncertain`, `refused`, `answered`; `event_id` the prompt's event ID, stored with
+-- the first hand-over and used by every later one; `unknown` once any hand-over of it had an outcome nobody can tell
+-- (its only fixed text is then "may not have arrived"); `owed` the text a `/start` kept for the pause is owed, decided
+-- when it was kept (`notice`: it linked its account; `link_failed`: the right code, but the record was not written).
 -- `telegram_out`: the mirror, one row per assistant message of a session and linked chat: `parts_sent` of its parts
 -- (stored after each part, so each part goes at least once), `attempts` and `next_at` of the retry.
 -- `telegram_notice`: the one-time end-to-end notice per linked Telegram account.
@@ -48,6 +50,7 @@ CREATE TABLE runner.telegram_update (
     attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
     event_id uuid,
     unknown boolean NOT NULL DEFAULT false,
+    owed text CHECK (owed IN ('notice', 'link_failed')),
     updated_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (owner_id, update_id)
 );

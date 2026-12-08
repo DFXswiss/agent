@@ -132,6 +132,8 @@ class _Item:
     unknown: bool = False
     """Once any hand-over of the update had an outcome nobody can tell: its only fixed text is "may not have
     arrived"."""
+    owed: str | None = None
+    """The text a `/start` kept for the bot's pause is owed (`store.Update.owed`), stored when it was kept."""
 
     @property
     def owner(self) -> str:
@@ -235,23 +237,24 @@ async def _settle(context: Any, owner: str, update_id: int, state: str, refused:
     return True
 
 
-async def _fixed(item: _Item, state: str, text: str, *, unknown: bool) -> bool:
+async def _fixed(item: _Item, state: str, text: str, *, unknown: bool, owed: str | None = None) -> bool:
     """Settle the update `state` with a fixed text: stored first, then sent, so a crash in between sends nothing twice.
     While the bot's pause holds, nothing is stored and the update is kept (`_keep`); a text Telegram did not take for a
     pause (`LATER`: a `429`, or a pause the mirror set after the check - nothing was delivered) keeps it as well. A kept
     update is offered again after the pause and its text sent then: at most once, and none lost to a pause. `unknown`
-    stays on the kept row (the "may not have arrived" text)."""
+    stays on the kept row (the "may not have arrived" text), and so does `owed` (the text a kept `/start` is owed)."""
     if item.client.paused() > 0:
-        return await _keep(item, unknown=unknown)
+        return await _keep(item, unknown=unknown, owed=owed)
     await _mark(item.context, item.owner, item.update_id, state)
     if await send_fixed(item.context, item.owner, item.client, item.verdict.chat_id, text) == LATER:
-        return await _keep(item, unknown=unknown)
+        return await _keep(item, unknown=unknown, owed=owed)
     return True
 
 
-async def _answer(item: _Item, text: str) -> bool:
-    """Settle the update `answered` with a fixed text (`_fixed`); False when it is kept for the bot's pause."""
-    return await _fixed(item, store.ANSWERED, text, unknown=False)
+async def _answer(item: _Item, text: str, *, owed: str | None = None) -> bool:
+    """Settle the update `answered` with a fixed text (`_fixed`); False when it is kept for the bot's pause (with
+    `owed` on its row)."""
+    return await _fixed(item, store.ANSWERED, text, unknown=False, owed=owed)
 
 
 async def _final(item: _Item, text: str) -> bool:
@@ -286,24 +289,26 @@ async def _start(item: _Item, bot: Bot) -> str:
     is settled without an answer, counted neither as a wrong code of the open request nor `refused`. Any other `/start`
     of a linked account that links nothing (a wrong code - still a miss of that sender -, a barred sender, no open
     request) is settled without an answer and not counted `refused`; a stranger's is. A `/start` whose text Telegram
-    did not take for a pause set meanwhile is kept (`held`, `_fixed`; no other path keeps a `/start`): at the next pass
-    it is not compared again (its request is answered) but gets that text (`_owed`)."""
+    did not take for a pause set meanwhile is kept (`held`, `_fixed`; no other path keeps a `/start`) with the text it
+    is owed (`owed`: the notice of its link, or "link failed"), decided then: at the next pass it is not compared again
+    (its request is answered) but gets that text (`_owed`) - whatever the record says by then (a link that failed for an
+    account linked before, an account unlinked after its link)."""
     context, owner, verdict = item.context, item.owner, item.verdict
     if item.client.paused() > 0:
         return WAIT
+    if item.owed is not None:
+        return await _owed(item, item.owed)
     linked = bot.account(verdict.user_id) is not None
     if linked and not linking.start_argument(verdict.text, bot.username):
         await _settle(context, owner, item.update_id, store.ANSWERED)
         return SETTLED
-    if item.attempts:
-        return await _owed(item, linked)
     outcome = await linking.on_start(
         context, owner, verdict.text, verdict.user_id, verdict.chat_id, username=bot.username, bot_id=bot.bot_id
     )
     if outcome == linking.LINKED:
         return LINKED if await _linked(item) else WAIT
     if outcome == linking.FAILED:  # the right code, but the record could not be written: the sender is told once
-        return SETTLED if await _answer(item, texts.LINK_FAILED) else WAIT
+        return await _owed(item, store.OWED_LINK_FAILED)
     if linked:
         await _settle(context, owner, item.update_id, store.ANSWERED)
     else:
@@ -311,19 +316,20 @@ async def _start(item: _Item, bot: Bot) -> str:
     return SETTLED
 
 
-async def _owed(item: _Item, linked: bool) -> str:
-    """The text of a `/start` kept for the bot's pause (`_start`): the notice when its account is linked now (its link
-    was written), else the "link failed" text."""
-    if linked:
+async def _owed(item: _Item, owed: str) -> str:
+    """Send the text a `/start` is owed (`_start`): the notice of its link (`store.OWED_NOTICE`, `_linked`), or the
+    "link failed" text (`store.OWED_LINK_FAILED`); `WAIT` when it is kept for the bot's pause again, with `owed` on its
+    row."""
+    if owed == store.OWED_NOTICE:
         return SETTLED if await _linked(item) else WAIT
-    return SETTLED if await _answer(item, texts.LINK_FAILED) else WAIT
+    return SETTLED if await _answer(item, texts.LINK_FAILED, owed=store.OWED_LINK_FAILED) else WAIT
 
 
 async def _linked(item: _Item) -> bool:
     """Settle the `/start` that linked its account `answered` and send the account's end-to-end notice once: it is
     recorded only after Telegram took it (`store.noticed`). A notice Telegram did not take for a pause keeps the update
-    (`_keep`, False: `_owed` sends it at the next pass); one that failed otherwise (`DROPPED`) stays unrecorded and goes
-    at the account's next link."""
+    with the notice owed (`_keep`, False: `_owed` sends it at the next pass, also when the account was unlinked
+    meanwhile); one that failed otherwise (`DROPPED`) stays unrecorded and goes at the account's next link."""
     context, owner, verdict = item.context, item.owner, item.verdict
     await _mark(context, owner, item.update_id, store.ANSWERED)
     async with session(context.pool) as conn:
@@ -332,7 +338,7 @@ async def _linked(item: _Item) -> bool:
         return True
     outcome = await send_fixed(context, owner, item.client, verdict.chat_id, texts.NOTICE)
     if outcome == LATER:
-        return await _keep(item)
+        return await _keep(item, owed=store.OWED_NOTICE)
     if outcome == SENT:
         async with session(context.pool) as conn:
             await store.noticed(conn, owner, verdict.user_id)
@@ -419,11 +425,11 @@ async def _hold(item: _Item, *, unknown: bool = False) -> bool:
     return await _keep(item, unknown=unknown)
 
 
-async def _keep(item: _Item, *, unknown: bool = False) -> bool:
-    """Keep the update `held` for a later pass: one more attempt, and `unknown` once set stays set (`store.mark`);
-    False (the poller offers it again)."""
+async def _keep(item: _Item, *, unknown: bool = False, owed: str | None = None) -> bool:
+    """Keep the update `held` for a later pass: one more attempt, and `unknown` and `owed` once set stay set
+    (`store.mark`); False (the poller offers it again)."""
     async with session(item.context.pool) as conn:
-        await store.mark(conn, item.owner, item.update_id, store.HELD, unknown=unknown)
+        await store.mark(conn, item.owner, item.update_id, store.HELD, unknown=unknown, owed=owed)
     return False
 
 
@@ -449,7 +455,8 @@ async def handle(context: Any, poll: Poll, bot: Bot, client: TelegramClient, upd
     unknown = found is not None and (found.unknown or found.state == store.DELIVERING)
     # the event ID of an update handed over before is the stored one, also after a new token of the same bot
     event_id = found.event_id if found is not None and found.event_id is not None else prompt_id(bot, update)
-    item = _Item(context, poll, client, update_id, attempts, classify(update, bot), event_id, unknown)
+    owed = found.owed if found is not None else None
+    item = _Item(context, poll, client, update_id, attempts, classify(update, bot), event_id, unknown, owed)
     if item.unknown and item.verdict.action != PROMPT:
         # it may have arrived (handed over before the daemon stopped, or a hand-over with an unknown outcome while it
         # was kept), and its account is no longer linked: `uncertain`, not counted `refused`, and no text to a chat

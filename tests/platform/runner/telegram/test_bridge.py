@@ -956,8 +956,9 @@ def test_the_mirrors_backoff_starts_again_after_a_pass(store_dsn: str, monkeypat
 
 
 def test_a_stopped_owner_is_checked_and_reported_afresh(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """`stop` forgets the version `getMe` confirmed and the report after the start: when the owner is served here again,
-    the first pass checks the token with `getMe` and the status is sent at once (`force`)."""
+    """`stop` forgets the version `getMe` confirmed, the report after the start and the time the hub last took higher
+    counters: when the owner is served here again, the first pass checks the token with `getMe`, the status is sent at
+    once (`force`) and higher counters are not held by a window of the former service."""
 
     async def body(rig: Rig) -> None:
         found = bridge.bridge_for(rig.context)
@@ -967,9 +968,11 @@ def test_a_stopped_owner_is_checked_and_reported_afresh(store_dsn: str, monkeypa
         guest(rig, monkeypatch)
         assert await found.poll_pass(ALICE, backoff()) == 0.0
         found.reported.add(ALICE)
+        bridge._counted(rig.context)[ALICE] = rig.env.clock.now
         assert found.checked == {ALICE: 1}
         await found.stop(ALICE)
         assert (found.checked, found.reported) == ({}, set())
+        assert ALICE not in bridge._counted(rig.context)
         calls = len(rig.bot.calls)
         assert await found.poll_pass(ALICE, backoff()) == 0.0
         assert rig.bot.calls[calls] == "getMe"

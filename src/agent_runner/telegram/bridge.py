@@ -223,7 +223,8 @@ async def _settle_updates(
     """Handle the updates in order and confirm each settled one; an update that must wait stops the batch, and so does a
     link: the rest of the batch is judged at the next pass with the record that names the new account. So does a pause
     of the bot (a `429` of a fixed text, or of the mirror meanwhile): the rest waits for its end, so no fixed text is
-    lost to it. The new offset goes to Telegram at once (`_acknowledge`)."""
+    lost to it. An update that must wait is offered again after `HOLD_S`, or after the pause when it waits for a longer
+    one (a `429` of its own fixed text). The new offset goes to Telegram at once (`_acknowledge`)."""
     wait, offset = 0.0, poll.update_offset
     pause = bot.pause_of(context, owner, found.bot_id)
     for update in updates:
@@ -232,7 +233,7 @@ async def _settle_updates(
             break
         outcome = await inbound.handle(context, poll, found, client, update)
         if outcome == inbound.WAIT:
-            wait = HOLD_S
+            wait = max(HOLD_S, pause.remaining())
             break
         offset = int(update["update_id"]) + 1
         async with session(context.pool) as conn:
@@ -506,13 +507,15 @@ class Bridge:
 
     async def stop(self, owner: str) -> None:
         """End the owner's tasks and forget what this daemon learned for the owner: a later start checks the token with
-        `getMe` again and sends the status once at its first pass (`report` with `force`)."""
+        `getMe` again, sends the status once at its first pass (`report` with `force`) and holds no higher counters for
+        a window of the former service (`_counted`, as after a start of the daemon)."""
         found = self.tasks.pop(owner, [])
         for task in found:
             task.cancel()
         await asyncio.gather(*found, return_exceptions=True)
         self.checked.pop(owner, None)
         self.reported.discard(owner)
+        _counted(self.context).pop(owner, None)
 
     async def poll_pass(self, owner: str, backoff: Backoff) -> float:
         return await poll_once(self.context, owner, backoff, self.checked)

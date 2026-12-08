@@ -333,6 +333,68 @@ def test_a_notice_refused_for_a_pause_goes_after_it(store_dsn: str, monkeypatch:
     run(store_dsn, monkeypatch, body)
 
 
+def test_a_failed_re_link_of_a_linked_account_owes_the_link_failed_text(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The owed text of a `/start` kept for a pause is what happened when it was kept, not what the record says at the
+    next pass: an account that is linked (its notice recorded long ago) sends the right code again, the record cannot
+    be written and Telegram refuses the "link failed" text with `429`. After the pause it gets that text - the notice
+    recorded earlier does not swallow it, and no notice is sent instead. The pause is longer than `bridge.HOLD_S`: the
+    pass waits for its end, not for `HOLD_S`."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        guest(rig, monkeypatch)
+        async with rig.env.pool.connection() as conn:
+            await store.noticed(conn, ALICE, USER)
+
+        async def broken(*_args: object, **_kwargs: object) -> int:
+            raise linking.LinkFailed("hub_unreachable")
+
+        monkeypatch.setattr(linking, "add_account", broken)
+        request_id = await open_link(rig)
+        rig.bot.scripted["sendMessage"] = [refusal(429, retry_after=30)]
+        rig.bot.updates = [message(1, f"/start {CODE}")]  # the linked account `USER` in its chat
+        assert await poll(rig) == 30.0
+        assert rig.hub.bodies(request_id) == FAILED
+        assert await rig.rows("SELECT state, owed FROM runner.telegram_update") == [(store.HELD, "link_failed")]
+        assert rig.bot.sent == []
+        rig.env.clock.now += 30
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent == [(CHAT, texts.LINK_FAILED)]
+        assert await states(rig) == {1: store.ANSWERED}
+        assert (await row(rig)).refused == 0
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_link_unlinked_before_its_owed_notice_still_gets_the_notice(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The link was written and Telegram refused its notice with `429`; before the next pass the owner removed the
+    account again (a new record without it). The `/start` still gets the notice of the link that happened - never a
+    "link failed" text for a link that was written."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        guest(rig, monkeypatch)
+        request_id = await open_link(rig)
+        rig.bot.scripted["sendMessage"] = [refusal(429, retry_after=3)]
+        rig.bot.updates = [message(1, f"/start {CODE}", user=NEW_USER, chat=NEW_USER)]
+        assert await poll(rig) == bridge.HOLD_S
+        assert rig.hub.bodies(request_id) == [{"step": "done"}]
+        assert await rig.rows("SELECT state, owed FROM runner.telegram_update") == [(store.HELD, "notice")]
+        await rig.record(bot_body(), version=3)  # the owner's record without the new account
+        rig.env.clock.now += 3
+        for _ in range(3):
+            await poll(rig)
+        assert rig.bot.sent == [(NEW_USER, texts.NOTICE)]
+        assert await states(rig) == {1: store.ANSWERED}
+        assert await notices(rig) == [(NEW_USER,)]
+
+    run(store_dsn, monkeypatch, body)
+
+
 def test_a_notice_that_failed_is_not_recorded_and_goes_at_the_next_link(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
