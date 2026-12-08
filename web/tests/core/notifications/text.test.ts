@@ -317,6 +317,7 @@ describe('a skill source that could not be used (ADR-433 section 5)', () => {
     // the page's section shows the active organization: the click makes the hub's target organization active first
     expect(notificationOrg(row)).toBe(ORG);
     expect(notificationOrg(row, false)).toBeNull(); // no member: nothing to switch to
+    expect(notificationOrg({ ...row, target: { kind: 'org_skills' } })).toBeNull(); // a target without its organization
     const failedTask = notification('n1', { kind: 'task.failed', detail: {}, target: { kind: 'org', org: ORG } });
     expect(notificationOrg(failedTask)).toBeNull(); // its route names its organization
   });
