@@ -1,5 +1,5 @@
-// Platform overview of devices and VMs (06-web.md section 7.6) against the real hub: the route and the header link exist
-// only for platform admins (the verified platform log grants `operator` or `inviter`); the hub refuses everybody else.
+// Platform overview of devices and VMs (06-web.md section 7.6) against the real hub: the route and the category
+// "Platform" of the main navigation (ADR-765) exist only for platform admins (the verified platform log grants `operator` or `inviter`); the hub refuses everybody else.
 // An admin sees every device of the platform – also those of orgs the admin is not a member of, which other specs of
 // the suite enroll in parallel – and per device its VMs in groups; names of foreign orgs never appear, only IDs with
 // "private" or "Team".
@@ -17,13 +17,17 @@ async function visit(page: Page, path: string): Promise<void> {
   await expect(page).toHaveURL(new RegExp(`${path}$`));
 }
 
+/** The category "Platform" of the main navigation (ADR-765). The navigation is rendered on every width (hidden below
+ *  `md`, where "More" lists the same item), so its count holds on the phone projects too. */
+const platformEntry = (page: Page) => page.getByTestId('shell.nav.platform');
+
 test('a platform admin sees every device and its VMs, nobody else does', async ({ page, baseURL }) => {
   await addAuthenticator(page);
   const ada = await onboard(page, { origin: baseURL!, name: 'Ada Lovelace' });
   const user = await PageUser.open(page, ada.recoveryCode);
-  // without a platform role: no link, the route is not available, the hub refuses
+  // without a platform role: no category "Platform" (ADR-765), the route is not available, the hub refuses
   await expect(page.getByTestId('shell.settings')).toBeVisible();
-  await expect(page.getByTestId('shell.platform-fleet')).toHaveCount(0);
+  await expect(platformEntry(page)).toHaveCount(0);
   await visit(page, '/platform/fleet');
   await expect(page.getByTestId('platform-fleet.forbidden')).toBeVisible();
   await expect(user.request('GET', '/v1/platform/fleet')).rejects.toThrow(/403/);
@@ -31,8 +35,9 @@ test('a platform admin sees every device and its VMs, nobody else does', async (
   // the operator grants `operator`; the next sign-in verifies it from the platform log
   await appendPlatform(baseURL!, [{ type: 'role_grant', subject: user.userId, role: 'operator' }]);
   await visit(page, '/platform/fleet');
-  await expect(page.getByTestId('shell.platform-fleet')).toBeVisible();
   await expect(page.getByTestId('platform-fleet.screen')).toBeVisible();
+  await expect(platformEntry(page)).toHaveCount(1);
+  await expect(platformEntry(page)).toHaveAttribute('href', '/platform/fleet');
   await expect(page.getByTestId('platform-fleet.live')).toBeVisible();
   await expect(page.getByTestId('platform-fleet.summary').or(page.getByTestId('platform-fleet.error'))).toBeVisible();
   await expect(page.getByTestId('platform-fleet.error')).toHaveCount(0);

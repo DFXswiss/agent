@@ -56,6 +56,7 @@ from agent_runner.operations.extensions import CheckFailed
 from agent_runner.operations.settings import WorkgroupSettings
 from agent_runner.profiles.model import NAME_RE as PROFILE_NAME_RE
 from agent_runner.sessions.records import LocalSession
+from agent_runner.workvm import sync
 
 MAX_POINTERS = 32
 NOT_CONNECTED = "The task owner has not connected GitHub."
@@ -210,6 +211,20 @@ _MAIL_ID_RE = re.compile(r"(inbox|spam):[1-9][0-9]{0,9}")
 
 def _matches(pattern: re.Pattern[str]) -> Rule:
     return lambda value: isinstance(value, str) and pattern.fullmatch(value) is not None
+
+
+_PAGES_PROJECT_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,57}")
+_PAGES_BRANCH_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,127}")
+_COMMIT_HASH_RE = re.compile(r"[0-9a-f]{40}")
+_SHA256_RE = re.compile(r"[0-9a-f]{64}")
+_DEPLOYMENT_ID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+def _vm_dir(value: object) -> bool:
+    """A relative path (ADR-524: `dir` and `functions` below `/workspace` of the work VM, `smoke_path` a file of `dir`,
+    relative to it): no empty, `.` or `..` segment, no control character or backslash, no `.git` segment, at most
+    1024 characters."""
+    return isinstance(value, str) and len(value) <= 1024 and sync.valid_path(value) and not sync.is_git(value)
 
 
 @dataclass(frozen=True)
@@ -517,6 +532,24 @@ TYPES: Mapping[str, TypeRules] = {
             "offset": _range(0, 1000000),
         },
         ("table", "select", "limit"),
+    ),
+    # ADR-524 section 4 (whether the token is released and the project listed is the area's pre-check)
+    "cloudflare.pages_deploy": TypeRules(
+        {
+            "project": _matches(_PAGES_PROJECT_RE),
+            "branch": _matches(_PAGES_BRANCH_RE),
+            "commit_hash": _matches(_COMMIT_HASH_RE),
+            "commit_message": lambda value: isinstance(value, str) and 1 <= len(value) <= 2000 and "\x00" not in value,
+            "dir": _vm_dir,
+            "functions": _vm_dir,
+            "digest": _matches(_SHA256_RE),
+            "smoke_path": _vm_dir,
+        },
+        ("project", "branch", "commit_hash", "commit_message", "dir"),
+    ),
+    "cloudflare.pages_rollback": TypeRules(
+        {"project": _matches(_PAGES_PROJECT_RE), "deployment_id": _matches(_DEPLOYMENT_ID_RE)},
+        ("project", "deployment_id"),
     ),
 }
 """Parameter rules per type (`contracts/ops/<type>.params.json`; a test compares the key sets with the contracts)."""
