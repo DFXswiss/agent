@@ -16,8 +16,12 @@ sections 4.8 and 6.1), and the subscriptions of other owners that the caller's s
   still checks the sealed use on top (ADR-090 section 3): the hub can only narrow it.
 - `usable_by(connection, user, platform)`: the rule over the organizations the caller is an active member of
   (`agent_hub.orgs.logs.member_orgs`), without the caller's own records (they are listed as such), newest change
-  first, then ID descending - every one, with no bound (ADR-788 section 2 l: what a session may be placed on is
-  shown; the page windows the list, ADR-086 section 2 as amended). `via()`: whether the pool counts for the caller
+  first, then ID descending - every one, never cut (ADR-788 section 2 l: what a session may be placed on is shown;
+  the page windows the list, ADR-086 section 2 as amended). The set is complete by design like the membership of an
+  organization: it grows only with releases, each an explicit act of an owner who is an active member, and no count
+  bounds it. `SHARED_ANSWER` is the most one answer of the list and of the summary holds within the 8 MiB the signed
+  clients accept (the contracts' bound); a caller above it is logged (`subscriptions_shared_over_answer`), never cut -
+  the list must then be paged (ADR-788 consequences). `via()`: whether the pool counts for the caller
   and the organizations the use names that the caller and the owner share, sorted - never another organization of the
   owner.
   `owner_shown()` (ADR-754): the owner's ID while one of those organizations makes it usable - the caller reads the
@@ -30,6 +34,7 @@ This module imports nothing of the subscriptions area: `summary`, `usage`, `stor
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -40,8 +45,13 @@ import psycopg
 from agent_hub.log.platform import PlatformState
 from agent_hub.orgs.logs import member_orgs
 
+LOG = logging.getLogger("agent_hub.subscriptions")
 Connection = psycopg.Connection[Any]
 OPERATOR = "operator"
+SHARED_ANSWER = 5000
+"""The most subscriptions of other owners one answer of `GET /v1/me/subscriptions` and of its summary holds within the
+8 MiB the signed clients accept (about 0.6 KB a row of the list and 1.1 KB of the summary; the summary also holds 200
+own records and 1000 token files). Reported when exceeded, never a cut (module docstring)."""
 OWNER_IN_ORG = (
     "EXISTS (SELECT 1 FROM hub.org_member m WHERE m.principal_id = {owner} AND m.org_id::text = {org}"
     " AND m.removed_seq IS NULL)"
@@ -116,11 +126,14 @@ class Shared:
 def usable_by(connection: Connection, user: UUID, platform: PlatformState | None) -> list[Shared]:
     """The subscriptions of other owners the caller's sessions may use, every one (module docstring)."""
     orgs = [str(org.id) for org in member_orgs(connection, user)]
-    return [
+    found = [
         Shared(release.id, release.owner, bool(release.pooled), release.named)
         for release in released_in(connection, orgs, platform)
         if release.owner != user
     ]
+    if len(found) > SHARED_ANSWER:
+        LOG.warning("subscriptions_shared_over_answer user=%s count=%d bound=%d", user, len(found), SHARED_ANSWER)
+    return found
 
 
 def without_device(reading: Mapping[str, Any] | None) -> dict[str, Any] | None:

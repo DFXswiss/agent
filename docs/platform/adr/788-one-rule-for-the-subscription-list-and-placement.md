@@ -54,7 +54,7 @@ nothing is widened; where the placement took a subscription the list left out, t
    | i | The caller's own records: the list leaves them out of `shared`; the placement uses them for the owner's own sessions. | Kept: they are listed as the caller's own records. |
    | j | Sealed use and mirror: the runner checks the sealed use, the hub only the mirror (the owner's client writes both). | Kept (§3): the runner's check stays on top; a sealed use wider than the mirror is now bounded by the rows' `orgs`, a narrower one lists a subscription the runner refuses (ADR-703 §1). |
    | k | Usage attribution (`subscriptions.outbox`): a `usage` item is kept on a further record whose mirror names the session's organization or the pool. | Kept: it records what already ran - a turn that ended while a release ended must still be counted (E-66); it places nothing. |
-   | l | The list's bound: the list named at most 100 subscriptions of other owners, the newest changes first (`MAX_SHARED`, ADR-086 §2), and said `shared_truncated` when it cut more; the release has no bound. | The owner's decision (2026-12-08): "A documented exception (A) would break that rule, so it is not acceptable as the end state" - the list is no longer cut. `shared` names every subscription the caller's sessions may use, `MAX_SHARED` and `shared_truncated` are gone (contract change SUB-SHARED-ALL), the page shows each group as a windowed list (`WindowedList`, list `subscriptions.shared`, ADR-086 §1) and the agent tool lists all of them. These are subscriptions the owners validly release (the rule of §1), so showing them is what the rule asks. Cutting the placement instead could not follow the list: its cut was per person over all of their organizations, the placement's per organization of a session. |
+   | l | The list's bound: the list named at most 100 subscriptions of other owners, the newest changes first (`MAX_SHARED`, ADR-086 §2), and said `shared_truncated` when it cut more; the release has no bound. | The owner's decision (2026-12-08): "A documented exception (A) would break that rule, so it is not acceptable as the end state" - the list is no longer cut. `shared` names every subscription the caller's sessions may use, `MAX_SHARED` and `shared_truncated` are gone (contract change SUB-SHARED-ALL), the page shows each group as a windowed list (`WindowedList`, list `subscriptions.shared`, ADR-086 §1) and the agent tool lists all of them; the contracts bound one answer to what fits the signed clients' 8 MiB, and the hub logs a caller above it instead of cutting (Consequences). These are subscriptions the owners validly release (the rule of §1), so showing them is what the rule asks. Cutting the placement instead could not follow the list: its cut was per person over all of their organizations, the placement's per organization of a session. |
 
 3. **The runner's own check of the sealed use stays** (ADR-090 §3: the runner trusts only the sealed body). It changes
    in one point: it is applied in addition to the hub's `orgs` (`Pool._listed` and `Pool._sealed`), so the hub can only
@@ -95,9 +95,15 @@ nothing is widened; where the placement took a subscription the list left out, t
 - The device state grows by the organization IDs per shared row; the hub already knew them (ADR-090 consequences).
 - Contract changes SUB-RELEASE-ORGS (`contracts/changes/SUB-RELEASE-ORGS.md`) and SUB-SHARED-ALL
   (`contracts/changes/SUB-SHARED-ALL.md`).
-- `GET /v1/me/subscriptions` and the summary grow with the number of shared subscriptions (a few dozen today): bounded
-  by structure - each owner holds at most 200 records -, not by a cut. The page renders at most 200 rows of a group at
-  once (`WindowedList`); the volume gate measures it with 400 (`scripts/hub_test_volume.py`).
+- `GET /v1/me/subscriptions` and the summary grow with the number of shared subscriptions (a few dozen today). No
+  count bounds that set: like the membership of an organization (ADR-086 §2) it is complete by design and grows only
+  with releases, each an explicit act of an owner who is an active member - each owner holds at most 200 records, but
+  the number of owners is not bounded. Its contracts' bound is what one answer can carry: 5000 subscriptions of other
+  owners (`shared.SHARED_ANSWER`; measured about 0.6 KB a row of the list and 1.1 KB an item of the summary, which also
+  holds 200 own records and 1000 token files, so both stay below the 8 MiB the signed clients accept). The hub logs a
+  caller above it (`subscriptions_shared_over_answer`) and still never cuts; before a caller comes near it, the list
+  and the summary must be paged. The page renders at most 200 rows of a group at once (`WindowedList`); the volume
+  gate measures it with 400 (`scripts/hub_test_volume.py`).
 
 ## Alternatives considered
 

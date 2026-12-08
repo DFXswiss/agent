@@ -15,12 +15,12 @@
     },
     "shared": {
       "type": "array",
-      "description": "ADR-703, ADR-788: every subscription of another owner the caller's sessions may use - all of them, never cut (what a session may be placed on is shown; the schema's bound is that of subscriptions.shared of the device state) -, newest change first; absent from an older hub, which also sent shared_truncated (no longer a field: SUB-SHARED-ALL)",
+      "description": "ADR-703, ADR-788: every subscription of another owner the caller's sessions may use - all of them, never cut (what a session may be placed on is shown; complete by design like the membership of an organization, the schema's bound is the most one answer holds within the 8 MiB the signed clients accept, agent_hub.subscriptions.shared.SHARED_ANSWER, logged by the hub when exceeded) -, newest change first; absent from an older hub, which also sent shared_truncated (no longer a field: SUB-SHARED-ALL)",
       "items": {
         "$ref": "objects.json#/$defs/shared_subscription_row"
       },
       "minItems": 0,
-      "maxItems": 10000
+      "maxItems": 5000
     }
   },
   "required": [

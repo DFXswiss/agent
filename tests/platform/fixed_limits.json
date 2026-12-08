@@ -555,6 +555,9 @@
   "src/agent_hub/subscriptions/sessions.py": {
    "SERVED_MAX": "answer"
   },
+  "src/agent_hub/subscriptions/shared.py": {
+   "SHARED_ANSWER": "answer"
+  },
   "src/agent_hub/subscriptions/summary.py": {
    "MAX_AHEAD_S": "time"
   },
@@ -1952,7 +1955,7 @@
    "/properties/use/properties/orgs/maxItems": "open"
   },
   "contracts/api/subscriptions-list.response.json": {
-   "/properties/shared/maxItems": "open",
+   "/properties/shared/maxItems": "answer",
    "/properties/subscriptions/maxItems": "open"
   },
   "contracts/api/subscriptions-summary.response.json": {

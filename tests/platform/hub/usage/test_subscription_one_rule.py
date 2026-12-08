@@ -9,11 +9,13 @@ see listed through it."""
 
 from __future__ import annotations
 
+import logging
 import secrets
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
+import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.encoding import b64u_encode
@@ -181,6 +183,26 @@ def test_more_than_a_hundred_are_all_listed_and_all_placeable(meter: Meter) -> N
     summary = writer.browser.get("/v1/me/subscriptions/summary").json()
     counted = {item["key"] for item in summary["general"]["subscriptions"] if item["source"] == "shared"}
     assert counted == set(records)
+
+
+def test_above_one_answer_the_hub_logs_and_still_lists_every_one(
+    meter: Meter, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """ADR-788 consequences: more subscriptions of other owners than one answer carries within 8 MiB
+    (`shared.SHARED_ANSWER`, here lowered to 2) are still all listed and counted; the hub logs the caller."""
+    writer, reader, org = meter.scene.writer, meter.scene.reader, meter.desk.org
+    records = {_record(meter, reader, primary=False) for _ in range(3)}
+    for record in records:
+        _use(meter, record, reader, orgs=[org])
+    monkeypatch.setattr(shared, "SHARED_ANSWER", 2)
+    with caplog.at_level(logging.WARNING, logger="agent_hub.subscriptions"):
+        assert _listed(writer) == records
+    assert f"subscriptions_shared_over_answer user={writer.id} count=3 bound=2" in caplog.text
+    caplog.clear()
+    monkeypatch.setattr(shared, "SHARED_ANSWER", 3)
+    with caplog.at_level(logging.WARNING, logger="agent_hub.subscriptions"):
+        assert _listed(writer) == records
+    assert "subscriptions_shared_over_answer" not in caplog.text
 
 
 def test_a_device_that_loses_the_owners_key_gets_no_row(meter: Meter) -> None:

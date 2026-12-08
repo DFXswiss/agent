@@ -100,7 +100,10 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
   A device that cannot open the owner's `CK` cannot use the subscription (it is skipped).
 - **Selection** (05-runner §10.1): the shared subscriptions join the operator pool of ADR-052 as a second source
   beside the token files. `auto`: own subscription (primary) → own API key → **pool** (token files for approved
-  organizations, shared subscriptions whose `use` allows the session's organization) → `platform`. Within the pool the
+  organizations, shared subscriptions whose `use` allows the session's organization - amended by
+  [ADR-788](788-one-rule-for-the-subscription-list-and-placement.md): whose row's `orgs` names it and whose sealed
+  `use` allows it; the pool's shared subscriptions only for an organization the platform log grants, never by a
+  device's environment list alone) → `platform`. Within the pool the
   rules of ADR-052 and ADR-081 apply unchanged (most room, fewest bound sessions, binding to the source not the value,
   blocks on `401`/`403` until the source changes – a new login is a new record version –, exhaustion, cost class
   `dfx`, reported as `claude_subscription`). Pool entries of records are named `sub-<record ID>` in bindings, limits
