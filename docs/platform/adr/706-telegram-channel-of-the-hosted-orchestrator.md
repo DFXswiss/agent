@@ -306,6 +306,9 @@ status (§4). This ADR adds no limit of orchestrators made by hand and changes n
   mirrored to the user's linked Telegram chats. Its profile, operations, tools and routes are unchanged.
 - [ADR-538](538-a-runner-is-only-hardware.md): not amended; see "Deviation from E-62 / ADR-538 (open owner
   decision)".
+- [E-57](../KONZEPT.md#e-57): E-57 not amended; it calls the business agent's daily mail the only written exception
+  to content-free messages to persons outside the platform, while the Telegram channel carries content of the user's
+  own conversation; open for the owner.
 
 ## Consequences
 
