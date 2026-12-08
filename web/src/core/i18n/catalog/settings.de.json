@@ -47,10 +47,6 @@
   "skills.removed": "Entfernt.",
   "skills.save-failed": "Speichern fehlgeschlagen: {reason}",
   "skills.admins-only": "Nur Admins der Organisation ändern die Quelle.",
-  "skills.recent": "Neueste Starts",
-  "skills.recent.loading": "Neueste Starts werden geladen…",
-  "skills.recent.empty": "Noch keine Session ist mit Skills gestartet.",
-  "skills.recent.failed": "Die neuesten Starts ließen sich nicht laden: {reason}",
-  "skills.recent.loaded": "{at}: {count} Skills von Commit {sha}",
-  "skills.recent.failed-start": "{at}: fehlgeschlagen ({error})"
+  "skills.audit": "Jeder Start mit dem Commit seines Skill-Sets oder dem Grund, warum es nicht verwendet werden konnte:",
+  "skills.audit.link": "das Audit der Organisation"
 }

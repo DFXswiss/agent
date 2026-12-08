@@ -1,15 +1,15 @@
 // Settings section "Organization skills" (06-web.md section 8.2b, ADR-433 sections 1 and 6) of the active
 // organization: the source of the team's Claude Code skills (a GitHub repository, a branch or commit and the path of
-// its manifest), the workgroup overrides, the source each workgroup's sessions use, and the newest starts with the
-// commit they were pinned to or their error. Admins set and remove a source for the organization or one workgroup
-// (`core/org-skills/skills.ts`, a sealed `settings.skills` event); members read it. There is no default.
-import { type FormEvent, useCallback, useEffect, useState } from 'react';
-import { formatEventTime, localTimeZone } from '../../../../core/i18n';
+// its manifest), the workgroup overrides and the source each workgroup's sessions use. Admins set and remove a source
+// for the organization or one workgroup (`core/org-skills/skills.ts`, a sealed `settings.skills` event); members read
+// it. There is no default. The starts with the commit they were pinned to or their error are the org audit's
+// `session.skills` rows: their one place is the audit of the organization, linked here (E-61, ADR-642).
+import { type FormEvent, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
-  loadRecent,
+  AUDIT_ACTION,
   loadSources,
   parseSource,
-  type RecentStart,
   saveSource,
   selectSources,
   SkillsError,
@@ -49,46 +49,6 @@ function SourceText({ setting, testId }: { readonly setting: SourceSetting | und
     <span className="font-mono text-sm" data-testid={testId} data-status="set">
       {t('settings.skills.source', { repo, ref, manifest })}
     </span>
-  );
-}
-
-function RecentStarts({ org, wg }: { readonly org: string; readonly wg: string | null }) {
-  const { app } = useAppEnv();
-  const { t, locale } = useI18n();
-  // the audit time in the user's locale and zone (06-web.md section 2.5), like the other audit lists
-  const when = (at: string) =>
-    formatEventTime(Date.parse(at), { locale, timeZone: localTimeZone(), now: app.tasks.now() });
-  const reason = useReason();
-  const [rows, setRows] = useState<readonly RecentStart[] | { readonly code: string } | null>(null);
-  const load = useCallback(
-    () => loadRecent(app.tasks, org, wg).then(setRows, (error: unknown) => setRows({ code: requestErrorCode(error) })),
-    [app, org, wg],
-  );
-  useEffect(() => {
-    void load();
-  }, [load]);
-  if (rows === null) return <p data-testid="skills.recent.loading">{t('settings.skills.recent.loading')}</p>;
-  if (!Array.isArray(rows))
-    return (
-      <p role="alert" data-testid="skills.recent.failed">
-        {t('settings.skills.recent.failed', { reason: reason((rows as { code: string }).code) })}
-      </p>
-    );
-  if (rows.length === 0) return <p data-testid="skills.recent.empty">{t('settings.skills.recent.empty')}</p>;
-  return (
-    <ul className="flex flex-col gap-1 text-sm" data-testid="skills.recent">
-      {rows.map((row, index) => (
-        <li key={index} data-testid="skills.recent.row" data-outcome={row.outcome ?? ''}>
-          {row.outcome === 'loaded'
-            ? t('settings.skills.recent.loaded', {
-                at: when(row.at),
-                sha: (row.sha ?? '').slice(0, 12),
-                count: row.skills ?? 0,
-              })
-            : t('settings.skills.recent.failed-start', { at: when(row.at), error: row.error ?? '' })}
-        </li>
-      ))}
-    </ul>
   );
 }
 
@@ -224,8 +184,16 @@ export function OrgSkills({ org }: { readonly org: string }) {
           {t('settings.skills.save-failed', { reason: reason(status.code) })}
         </p>
       )}
-      <h3 className="font-semibold">{t('settings.skills.recent')}</h3>
-      <RecentStarts org={org} wg={null} />
+      <p className="text-sm" data-testid="skills.audit">
+        {t('settings.skills.audit')}{' '}
+        <Link
+          className="underline"
+          to={`/o/${encodeURIComponent(org)}/audit?action=${AUDIT_ACTION}`}
+          data-testid="skills.audit-link"
+        >
+          {t('settings.skills.audit.link')}
+        </Link>
+      </p>
     </div>
   );
 }

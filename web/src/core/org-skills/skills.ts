@@ -12,13 +12,13 @@
 //   target.
 // - `usedSource`: the source a session of a workgroup uses (its override, else the organization's, else none).
 // - `saveSource`: seals and sends a setting (admins only; `null` removes it).
-// - `loadRecent`: the newest starts that recorded a skill set (`GET /v1/orgs/{org}/audit?action=session.skills`).
+// - `AUDIT_ACTION`: the audit action of a start's skill set; its rows are shown by the audit of the organization
+//   (`/o/:org/audit?action=session.skills`, E-61), which the settings section links to.
 import { bodyJson } from '../encoding/json';
 import { uuid7 } from '../encoding/ids';
 import { formatTime } from '../encoding/time';
 import { newHeader, sealEvent } from '../crypto/event';
 import { epochKey, ORG } from '../log/state';
-import { isAuditRow } from '../monitoring/audit';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { memoize } from '../store/selectors';
@@ -29,7 +29,6 @@ import { pullOnce, type TasksContext } from '../tasks/pull';
 
 export const KIND = 'settings.skills';
 export const AUDIT_ACTION = 'session.skills';
-export const RECENT = 20;
 /** `owner/name` of 03-api.md section 9. */
 export const REPO_RE = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
 /** A branch name or a full commit SHA (`contracts/events/objects.json` `skill_ref`). */
@@ -190,38 +189,4 @@ export async function saveSource(
   }
   await context.ingest(input.org, input.org, [{ scope_seq: result.scope_seq as number, received_at: null, event }]);
   return result.scope_seq as number;
-}
-
-export interface RecentStart {
-  readonly at: string;
-  readonly taskId: string | null;
-  readonly sessionId: string | null;
-  readonly outcome: string | null;
-  readonly origin: string | null;
-  readonly sha: string | null;
-  readonly skills: number | null;
-  readonly error: string | null;
-}
-
-const text = (value: unknown): string | null => (typeof value === 'string' ? value : null);
-
-/** The newest starts that recorded a skill set (of `wg` when given), newest first. */
-export async function loadRecent(context: TasksContext, org: string, wg: string | null): Promise<RecentStart[]> {
-  const query = new URLSearchParams({ action: AUDIT_ACTION, limit: String(RECENT) });
-  if (wg !== null) query.set('wg', wg);
-  const answer = await context.client.request('GET', `/v1/orgs/${encodeURIComponent(org)}/audit?${query.toString()}`);
-  const rows = isRecord(answer) && Array.isArray(answer.rows) ? answer.rows : [];
-  return rows
-    .filter(isAuditRow)
-    .filter((row) => row.action === AUDIT_ACTION)
-    .map((row) => ({
-      at: row.at,
-      taskId: row.task_id,
-      sessionId: row.session_id,
-      outcome: text(row.detail.outcome),
-      origin: text(row.detail.origin),
-      sha: text(row.detail.sha),
-      skills: typeof row.detail.skills === 'number' ? row.detail.skills : null,
-      error: text(row.detail.error),
-    }));
 }

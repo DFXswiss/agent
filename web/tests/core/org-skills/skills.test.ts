@@ -1,5 +1,5 @@
 // Organization skill sets (06-web.md section 8.2b, ADR-433): the body and form rules, the newest verified setting per
-// target, the source a workgroup's sessions use, sealing and sending (admins only) and the newest starts.
+// target, the source a workgroup's sessions use, and sealing and sending (admins only).
 import { describe, expect, it } from 'vitest';
 import { openEvent } from '../../../src/core/crypto/event';
 import { fromUtf8 } from '../../../src/core/encoding/bytes';
@@ -8,7 +8,6 @@ import { HubError } from '../../../src/core/net/signedFetch';
 import {
   checkSource,
   KIND,
-  loadRecent,
   loadSources,
   manifestOk,
   parseSource,
@@ -199,80 +198,11 @@ describe('saveSource', () => {
   });
 });
 
-describe('loadSources and loadRecent', () => {
+describe('loadSources', () => {
   it('pulls the settings of the organization scope', async () => {
     const t = await taskWorld();
     t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null, head: 0 }));
     await loadSources(t.context, t.org);
     expect(t.client.of(`GET /v1/scopes/${t.org}/events`)[0]!.target).toContain('kinds=settings.skills');
-  });
-
-  it('lists the starts of the audit, newest first, and leaves out malformed rows', async () => {
-    const t = await taskWorld();
-    const row = (detail: Record<string, unknown>, action = 'session.skills') => ({
-      seq: 1,
-      at: '2026-12-02T12:00:00.000Z',
-      actor_id: null,
-      actor_kind: 'device',
-      action,
-      result: 'ok',
-      org_id: t.org,
-      wg_id: t.wg,
-      task_id: 't1',
-      session_id: 's1',
-      device_id: null,
-      target_kind: 'session',
-      target_id: 's1',
-      detail,
-      event_id: null,
-    });
-    t.client.on(`GET /v1/orgs/${t.org}/audit`, () => ({
-      rows: [
-        row({ outcome: 'loaded', origin: 'org', sha: 'b'.repeat(40), skills: 3, error: null }),
-        row({ outcome: 'failed', origin: 'wg', sha: null, skills: 0, error: 'source_not_found' }),
-        row({ outcome: 'loaded', skills: 'x' }),
-        row({}, 'session.failed'),
-        { seq: 'bad' },
-      ],
-    }));
-    const found = await loadRecent(t.context, t.org, t.wg);
-    expect(found).toEqual([
-      {
-        at: '2026-12-02T12:00:00.000Z',
-        taskId: 't1',
-        sessionId: 's1',
-        outcome: 'loaded',
-        origin: 'org',
-        sha: 'b'.repeat(40),
-        skills: 3,
-        error: null,
-      },
-      {
-        at: '2026-12-02T12:00:00.000Z',
-        taskId: 't1',
-        sessionId: 's1',
-        outcome: 'failed',
-        origin: 'wg',
-        sha: null,
-        skills: 0,
-        error: 'source_not_found',
-      },
-      {
-        at: '2026-12-02T12:00:00.000Z',
-        taskId: 't1',
-        sessionId: 's1',
-        outcome: 'loaded',
-        origin: null,
-        sha: null,
-        skills: null,
-        error: null,
-      },
-    ]);
-    const target = t.client.of(`GET /v1/orgs/${t.org}/audit`)[0]!.target;
-    expect(target).toContain('action=session.skills');
-    expect(target).toContain(`wg=${t.wg}`);
-    t.client.on(`GET /v1/orgs/${t.org}/audit`, () => null);
-    expect(await loadRecent(t.context, t.org, null)).toEqual([]);
-    expect(t.client.of(`GET /v1/orgs/${t.org}/audit`)[1]!.target).not.toContain('wg=');
   });
 });

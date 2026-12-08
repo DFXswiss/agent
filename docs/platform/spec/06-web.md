@@ -2088,7 +2088,8 @@ The page "Organization skills" of the category "Organization" (`/o/:org/skills`,
 active organization
 (`ActiveOrg`): the organization's source of the team's Claude Code skills (repository, branch or commit, manifest
 path, or "No source"), for each workgroup the source its sessions use (its own override, the organization's, or none)
-and the newest starts of the org audit (`session.skills`: the commit and the number of skills, or the error). Admins
+and a link to the starts in the audit of the organization (`/o/:org/audit?action=session.skills`: the commit and the
+number of skills, or the error; the audit is their one place, E-61). Admins
 choose the organization or a workgroup, enter repository, branch or commit and manifest path and "Save source" (a
 `settings.skills` event of the org scope, sealed in the browser, `core/org-skills/skills.ts`) or "Remove source"; a
 field outside the rules is named before anything is sent. Members read the section; there is no default source. A

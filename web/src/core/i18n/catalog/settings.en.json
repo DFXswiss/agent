@@ -47,10 +47,6 @@
   "skills.removed": "Removed.",
   "skills.save-failed": "Saving failed: {reason}",
   "skills.admins-only": "Only admins of the organization change the source.",
-  "skills.recent": "Newest starts",
-  "skills.recent.loading": "Loading the newest starts…",
-  "skills.recent.empty": "No session has started with skills yet.",
-  "skills.recent.failed": "The newest starts could not be loaded: {reason}",
-  "skills.recent.loaded": "{at}: {count} skills of commit {sha}",
-  "skills.recent.failed-start": "{at}: failed ({error})"
+  "skills.audit": "Every start with the commit of its skill set, or why it could not be used:",
+  "skills.audit.link": "the audit of the organization"
 }

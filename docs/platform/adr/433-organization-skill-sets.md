@@ -160,8 +160,10 @@ organization the team's skills, the same for everybody, pinned and visible.
    without the skills, and an older kept set is never used instead of the pinned commit.
 6. **Settings and tool.** The web page "Organization skills" of the category "Organization" (`/o/:org/skills`,
    ADR-642: its one place; the former `/settings#org-skills` leads there; admins write, members read) shows the
-   organization's source, the workgroup overrides, the source each workgroup uses and the newest starts with their
-   commit or error (`web/src/ui/settings/sections/org-skills/`); `agent-platform org skills show|set|clear --org
+   organization's source, the workgroup overrides and the source each workgroup uses
+   (`web/src/ui/settings/sections/org-skills/`); the starts with their commit or error are the org audit's
+   `session.skills` rows, whose one place is the audit of the organization (E-61), so the page links there
+   (`/o/:org/audit?action=session.skills`) instead of listing them again; `agent-platform org skills show|set|clear --org
    [--wg]` does the same for an agent (11-agent-access.md section 8). Every change is an event and audited by the hub
    (`event.append`).
 7. **Harness rules.** `images/harness/RULES.md` gets the section "Organization skills": the skills are under the

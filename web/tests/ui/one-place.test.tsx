@@ -212,6 +212,8 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   '/o/:org/billing': ['src/ui/shell/header/billing.tsx', 'src/ui/subscriptions/UsageOverview.tsx'],
   // the notification skills.failed leads to the organization's skill source (ADR-433 section 6)
   '/o/:org/skills': ['src/ui/screens/notifications/useOpen.ts'],
+  // the starts of the organization skills are the audit's session.skills rows (ADR-433 section 6)
+  '/o/:org/audit': ['src/ui/settings/sections/org-skills/index.tsx'],
   '?tab=pulls': ['src/ui/screens/home/PullLine.tsx', 'src/ui/task-tabs/details/DetailsTab.tsx'],
   '?tab=charges': ['src/ui/task-tabs/details/DetailsTab.tsx'],
   '?tab=consumption': ['src/ui/task-tabs/details/DetailsTab.tsx'],

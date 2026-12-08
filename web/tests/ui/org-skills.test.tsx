@@ -1,9 +1,8 @@
 // Settings section "Organization skills" (06-web.md section 8.2b, ADR-433 section 6): the organization's source, the
-// workgroup overrides, the source each workgroup uses and the newest starts; admins set and remove a source, members
-// read it; form errors, refused saves and failed reads are named.
+// workgroup overrides, the source each workgroup uses and the link to the starts in the org audit; admins set and
+// remove a source, members read it; form errors, refused saves and failed reads are named.
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { formatEventTime, localTimeZone } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
 import { putEvents, type EventEntry } from '../../src/core/store/slices/events';
 import { ensureOrg, orgEntry } from '../../src/core/store/slices/orgs';
@@ -30,11 +29,11 @@ function entry(t: TaskWorld, seq: number, ref: string, body: unknown): EventEntr
   };
 }
 
-async function world(options: { member?: boolean; audit?: () => unknown } = {}): Promise<TaskWorld> {
+async function world(options: { member?: boolean } = {}): Promise<TaskWorld> {
   const t = await taskWorld({ member: options.member === true });
   setActiveOrg(t.store, t.org);
   t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null, head: 0 }));
-  t.client.on(`GET /v1/orgs/${t.org}/audit`, options.audit ?? (() => ({ rows: [] })));
+  t.client.on(`GET /v1/orgs/${t.org}/audit`, () => ({ rows: [] }));
   t.client.on('POST /v1/events', (body) => {
     const event = (body as { events: { event: { header: { id: string } } }[] }).events[0]!.event;
     return { results: [{ id: event.header.id, scope_id: t.org, scope_seq: 30 }] };
@@ -114,48 +113,14 @@ describe('the section', () => {
     await waitFor(() => expect(own).toHaveAttribute('data-origin', 'none'));
   });
 
-  it('lists the newest starts, or says why it cannot', async () => {
-    const at = '2026-12-02T12:00:00.000Z';
-    const row = (detail: Record<string, unknown>) => ({
-      seq: 1,
-      at,
-      actor_id: null,
-      actor_kind: 'device',
-      action: 'session.skills',
-      result: 'ok',
-      org_id: null,
-      wg_id: null,
-      task_id: null,
-      session_id: null,
-      device_id: null,
-      target_kind: null,
-      target_id: null,
-      detail,
-      event_id: null,
-    });
-    const t = await world({
-      audit: () => ({
-        rows: [
-          row({ outcome: 'loaded', sha: 'c'.repeat(40), skills: 2 }),
-          row({ outcome: 'failed', error: 'symlink' }),
-          row({ outcome: 'loaded' }),
-          row({}),
-        ],
-      }),
-    });
+  it('links the starts to the audit of the organization instead of showing them twice (E-61)', async () => {
+    const t = await world();
     page(t);
-    const shown = await screen.findAllByTestId('skills.recent.row');
-    expect(shown.map((item) => item.getAttribute('data-outcome'))).toEqual(['loaded', 'failed', 'loaded', '']);
-    expect(shown[0]).toHaveTextContent(`2 skills of commit ${'c'.repeat(12)}`);
-    expect(shown[1]).toHaveTextContent('failed (symlink)');
-    // the time in the user's locale and zone, never the hub's ISO text (06-web.md section 2.5, review 1 of #433)
-    const time = formatEventTime(Date.parse(at), { locale: 'en', timeZone: localTimeZone(), now: t.context.now() });
-    expect(shown[0]!.textContent!.startsWith(`${time}: `)).toBe(true);
-    expect(shown[1]!.textContent!.startsWith(`${time}: `)).toBe(true);
-    expect(shown.some((item) => item.textContent!.includes(at))).toBe(false);
-    // a row without commit, count, outcome or error still says what it can
-    expect(shown[2]).toHaveTextContent('0 skills of commit');
-    expect(shown[3]).toHaveTextContent('failed ()');
+    const link = await screen.findByTestId('skills.audit-link');
+    expect(link).toHaveAttribute('href', `/o/${t.org}/audit?action=session.skills`);
+    expect(screen.getByTestId('skills.audit')).toHaveTextContent('the audit of the organization');
+    // the section reads no audit rows itself
+    expect(t.client.of(`GET /v1/orgs/${t.org}/audit`)).toHaveLength(0);
   });
 
   it('still shows the section when the sources cannot be read', async () => {
@@ -166,22 +131,6 @@ describe('the section', () => {
     page(t);
     expect(await screen.findByTestId('skills.org-source')).toHaveTextContent('No source');
     await waitFor(() => expect(t.client.of(`GET /v1/scopes/${t.org}/events`).length).toBeGreaterThan(0));
-  });
-
-  it('names a failed read of the starts and an empty list', async () => {
-    const failing = await world({
-      audit: () => {
-        throw new HubError('forbidden', 403);
-      },
-    });
-    page(failing);
-    expect(await screen.findByTestId('skills.recent.failed')).toBeInTheDocument();
-  });
-
-  it('says when no session started with skills yet', async () => {
-    const t = await world();
-    page(t);
-    expect(await screen.findByTestId('skills.recent.empty')).toBeInTheDocument();
   });
 
   it('waits for the verified log and shows nothing without an active organization', async () => {
