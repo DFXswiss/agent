@@ -639,10 +639,10 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   "Waiting for an answer" and "Needs a decision" the cards "Question for you" (with the reason beside it), "With a
   person" the cards "Waiting for …". A card belongs to a tile's list by the `situation` the hub names on its record, to
   "No agent" by its `overview`, and to "Waiting for me" by the person it `waits_for`; the client derives none of them.
-- **The same word everywhere**: the rows of the task lists (§5.1, §5.1a) show this word as their state badge ("Result
-  ready – waiting for you", never "Ready"): every row of `GET /v1/workgroups/{wg}/tasks` carries its record
-  (`attention`), which live `attention` frames keep current; the head of a task and its tab "Details" (§5.2b) show the
-  same line as the card. The ticket status of ADR-107 is a
+- **The same word everywhere**: the head of a task and its tab "Details" (§5.2b) show the same line as the card
+  ("Result ready – waiting for you", never "Ready"). The rows of the task lists (§5.1, §5.1a) show the hub's situation
+  word with its status mark instead (§5.1a "Status mark"): every row of `GET /v1/workgroups/{wg}/tasks` carries its
+  record (`attention`), which live `attention` frames keep current. The ticket status of ADR-107 is a
   person's bookkeeping and always carries its name: "Ticket: Begun" in a row, "Ticket status" in the fields of a task.
 - **Act without opening the task** (the next step, never only an explanation, E-05; which step a record offers is the
   hub's `next_action`, and a waiting task's step in the countdown panel §4.4 the row's `waiting_action`): `question` shows the agent's

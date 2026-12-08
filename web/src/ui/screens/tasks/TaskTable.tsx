@@ -27,6 +27,7 @@ import { useI18n } from '../../i18n';
 import { useWide } from '../../charts/useWide';
 import { WindowedList } from '../../lists/WindowedList';
 import { knownPersonName, personName } from '../../names/names';
+import { ToggleGroup } from '../../responsive/ToggleGroup';
 import { topicLabel, useTopicsOf } from './tickets';
 import { useAppEnv } from '../../shell/context';
 import { useNow } from '../../countdown/useNow';
@@ -396,22 +397,16 @@ export function TaskBoard({
   const shown = wide ? BOARD_COLUMNS : [selected];
   return (
     <section className="flex flex-col gap-3" data-testid="tasks.board">
-      <div
-        className="grid grid-cols-4 rounded border border-gray-200 bg-white md:hidden"
-        role="group"
-        aria-label={t('tasks.board.columns.label')}
-      >
-        {BOARD_COLUMNS.map((column) => (
-          <button
-            key={column}
-            type="button"
-            className="min-h-11 min-w-0 px-1 text-xs aria-pressed:bg-blue-700 aria-pressed:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700"
-            aria-pressed={selected === column}
-            onClick={() => setChosen(column)}
-          >
-            {t(`tasks.board.short.${column}`)} ({columns.get(column)!.length})
-          </button>
-        ))}
+      <div className="md:hidden">
+        <ToggleGroup
+          value={selected}
+          values={BOARD_COLUMNS}
+          label={t('tasks.board.columns.label')}
+          text={(column) => `${t(`tasks.board.short.${column}`)} (${columns.get(column)!.length})`}
+          onChange={setChosen}
+          testId="tasks.board.columns"
+          fill
+        />
       </div>
       <div className="grid min-w-0 grid-cols-1 gap-3 md:grid-cols-4">
         {shown.map((column) => (

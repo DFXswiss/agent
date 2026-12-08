@@ -20,7 +20,9 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/responsive/Workgroups.tsx': { count: 1, reason: 'workgroups of the org in the phone menu (navigation)' },
   'src/ui/responsive/ToggleGroup.tsx': {
     count: 1,
-    reason: 'the choices of one segmented switch (a handful, closed lists of its callers: groupings, view modes)',
+    reason:
+      'the choices of one segmented switch (a handful, closed lists of its callers: groupings, view modes, board ' +
+      'columns)',
   },
   'src/ui/shell/Nav.tsx': { count: 1, reason: 'navigation entries of the registry (a handful)' },
   'src/ui/shell/MoreNav.tsx': { count: 1, reason: 'remaining navigation entries of the registry (a handful)' },
@@ -409,12 +411,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the counter buttons: the nine situations, three statuses and four urgencies (fixed sets)',
   },
   'src/ui/screens/tasks/TaskTable.tsx': {
-    count: 6,
+    count: 5,
     reason:
       'the task states (closed list), and the grouped list of the dashboard (ADR-455 section 5a): the groups and ' +
       'their rows: every loaded row counted, a sliding window of MAX_ROWS (200) of them rendered at a time ' +
       '(RowWindow.tsx: "Previous 200" and "Next 200", a collapsed group none); "Load more" pages as the windowed list ' +
-      'does; the four fixed board columns, the board column chooser (four fixed entries) and the board cards from ' +
+      'does; the four fixed board columns and the board cards from ' +
       'the shared WindowedList window (at most MAX_ROWS)',
   },
   'src/ui/screens/audit/AuditView.tsx': {

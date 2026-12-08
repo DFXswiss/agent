@@ -262,12 +262,14 @@ describe('task overview', () => {
     mount(t);
     fireEvent.click(screen.getByTestId('tasks.mode.board'));
     await screen.findByTestId('tasks.board.column.waiting');
-    expect(screen.getByRole('group', { name: 'Board column' })).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Board column' })).toHaveClass('auto-cols-fr', 'grid-flow-col');
     expect(screen.queryByTestId('tasks.board.column.working')).toBeNull();
     const noAgent = screen.getByRole('button', { name: 'No agent (1)' });
     expect(noAgent).toHaveAttribute('aria-pressed', 'false');
-    expect(noAgent).toHaveClass('aria-pressed:bg-blue-700', 'aria-pressed:text-white');
+    expect(noAgent).toHaveClass('bg-white', 'px-1', 'text-xs');
     fireEvent.click(noAgent);
+    expect(noAgent).toHaveAttribute('aria-pressed', 'true');
+    expect(noAgent).toHaveClass('bg-blue-700');
     expect(screen.getByTestId('tasks.board.column.no_agent')).toBeInTheDocument();
     expect(screen.queryByTestId('tasks.board.column.waiting')).toBeNull();
   });
