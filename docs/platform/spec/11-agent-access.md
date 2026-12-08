@@ -364,8 +364,8 @@ is waited out (`agent_platform.hub`): a request the hub refuses for the rate was
 same body again, signed anew, after `Retry-After` (1 s without one), while its waits stay within 30 s per request; only
 then is the refusal the command's failure. The same body again is answered as a repeat when an earlier send took
 effect with its answer lost (the signed client's one repeat on a reused connection, `agent_runner.sync.http`), so no
-second record arises. The community's post limit and the paced reads of `subscriptions add-many` keep their own
-handling. A command that fails after it already wrote names what it wrote and how to go on (`task_id` - again with
+second record arises. The community's post limit, the paced reads of `subscriptions add-many` and the writes of
+`task import` (their own `RETRIES` with `retry_wait`) keep their own handling, without the tool's wait. A command that fails after it already wrote names what it wrote and how to go on (`task_id` - again with
 `task create --id`, which answers an existing task as `existing` -, `subscription_id`, `request_id`, `resume`).
 
 ### 8.4 Commands
