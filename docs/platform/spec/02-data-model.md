@@ -268,7 +268,7 @@ children numbered by `created_at`, `id`); the partial index `task_open_owner` (`
 
 | Table | Columns | Notes |
 |---|---|---|
-| `credential` | `id` PK, `owner_id` (a user, or an organization for a company GitHub account), `owner_kind` CHECK in (`user`,`org`), `kind`, `version` int, `epoch` int, `header_text`, `ct`, `sig`, `created_at`, `updated_at`, `is_primary` bool (KOR-47) | at most one primary record per owner and kind (`UNIQUE (owner_id, kind) WHERE is_primary`), every record of a kind other than `github`, `claude_subscription`, `mailbox` and `personal_rules` primary; several `github` records per owner (GitHub identities, ADR-078), up to 200 `claude_subscription` records per user (KOR-69, hub migration 0033, ADR-090: further ones never primary; 40 until 2026-12-04), up to 200 `mailbox` records per user (100 until 2026-12-04) (KOR-74, hub migration 0040, ADR-099: the first one primary, further ones never) and up to 200 `personal_rules` records per user (hub migration `0075_personal_rules_per_workgroup`, ADR-478 §3: the general record primary, a record of one workgroup never), one `dfx_debug` record per user (DBG-01, hub migration 0046, ADR-110), one `kas` record per user (the KAS login of `subscriptions mailbox --from-kas`, hub migration 0061), one `cloudflare_pages` record per user (the Cloudflare Pages token, CFP-01, hub migration `0090_cloudflare_pages_credential`, ADR-524), company records only of kind `github` and never primary; **hard-deleted** on disconnect (only mutable content table); since E-66 the removed or replaced row is kept in `row_history` without its contents (except a `personal_rules` record) and stays unusable (§2.10) |
+| `credential` | `id` PK, `owner_id` (a user, or an organization for a company GitHub account), `owner_kind` CHECK in (`user`,`org`), `kind`, `version` int, `epoch` int, `header_text`, `ct`, `sig`, `created_at`, `updated_at`, `is_primary` bool (KOR-47) | at most one primary record per owner and kind (`UNIQUE (owner_id, kind) WHERE is_primary`), every record of a kind other than `github`, `claude_subscription`, `mailbox` and `personal_rules` primary; several `github` records per owner (GitHub identities, ADR-078), up to 200 `claude_subscription` records per user (KOR-69, hub migration 0033, ADR-090: further ones never primary; 40 until 2026-12-04), up to 200 `mailbox` records per user (100 until 2026-12-04) (KOR-74, hub migration 0040, ADR-099: the first one primary, further ones never) and up to 200 `personal_rules` records per user (hub migration `0075_personal_rules_per_workgroup`, ADR-478 §3: the general record primary, a record of one workgroup never), one `dfx_debug` record per user (DBG-01, hub migration 0046, ADR-110), one `kas` record per user (the KAS login of `subscriptions mailbox --from-kas`, hub migration 0061), one `cloudflare_pages` record per user (the Cloudflare Pages token, CFP-01, hub migration `0090_cloudflare_pages_credential`, ADR-524), company records only of kind `github` and never primary; on disconnect the live row is deleted (only mutable content table); its metadata stays in `row_history` (E-66, §2.10) and `ct` is never kept, except for a `personal_rules` record (the user's own text, kept sealed); nothing reads the kept row, so the record stays unusable |
 | `github_default` | (`scope` CHECK in (`org`,`wg`), `scope_id`) PK, `identity_id` → `credential.id` ON DELETE CASCADE, `set_by`, `set_at` | default GitHub identity of an organization or workgroup (KOR-47); only company records of that organization, for a workgroup one enabled for it, never in a private organization (ADR-113) |
 | `github_enablement` | (`identity_id` → `credential.id` ON DELETE CASCADE, `wg_id`) PK, `set_by`, `set_at`; index (`wg_id`) | the workgroups of its organization a company GitHub record is enabled for (ADR-113, hub migration 0060): only there may a task choose it, a workgroup make it its default and the organization's default act; set by an admin of the owning organization, never in a private organization; the migration enables every record a default or a task choice named |
 | `github_app` | `identity_id` PK → `credential.id` ON DELETE CASCADE, `app_id` bigint (> 0), `slug` text (`^[a-z0-9][a-z0-9-]{0,33}$`), `set_by`, `set_at` | the public part of a company GitHub record that holds a GitHub App (ADR-681, hub migration `0080_github_app`): written with the record's `PUT` by an admin of the owning organization, removed by a version without `app` and with the record; never for a personal record or in a private organization; the private key, a JWT or a token never reach the hub |
@@ -284,7 +284,7 @@ children numbered by `created_at`, `id`); the partial index `task_open_owner` (`
 | `metric_rollup_cursor` | `id` smallint PK (= 1), `received_through` timestamptz, `folded_through` timestamptz NULL | how far the rollup pass looked and how far it folded the totals (`folded_through` NULL before the first fold; migration `0070_task_consumption`) |
 | `prompt_steps_by_time` | `only_row` boolean PK (always true), `since` timestamptz | one row, seeded by migration `0083_prompt_steps_by_time` with the time it ran: steps of a main session received from then on deliver only a prompt the hub received before them, earlier steps are counted by number (`agent_hub.sessions.prompts`, 03-api.md section 4.6.4 "Delivered") |
 | `metric_total` | (`entity_kind`,`entity_id`) PK, `entity_kind` CHECK in (`session`,`workvm`); `session_id` uuid, `task_id` uuid (indexed); `samples` bigint (≥ 1), `measured_seconds` bigint, `cpu_seconds` bigint, `cpu_core_seconds` double precision NULL, `cpu_peak` real NULL, `mem_seconds` bigint, `mem_byte_seconds` double precision NULL, `mem_peak_bytes` bigint NULL, `first_at`, `last_at` timestamptz, `net_tx_last` bigint NULL (≥ 0) | the CPU and memory of a session or work VM folded from its final rollups by the rollup pass (ADR-477 §2): covered seconds 15 s per sample, at most 300 s per bucket; the integrals are the bucket averages times the seconds they cover; NULL = never measured. A work VM belongs to the session of its newest raw sample. `net_tx_last`: the newest egress counter folded, where the next fold's egress continues (ADR-477 §7). Kept after the rollups (migration `0070_task_consumption`) |
-| `device_vm_queue` | `device_id` PK → `device` ON DELETE CASCADE, `ts`, `counts` jsonb (object), `entries` jsonb (array) | the newest VM start queue of each device (VM-QUEUE, hub migration `0068_device_vm_queue`, `08-monitoring.md` §4.2): what its newest device sample with `vm_queue` reported – the waiting VM starts per kind and the oldest 100 with kind, task, requested size, since and reason; an older sample never replaces it; a replaced queue is kept in `row_history` (§2.10); exported (E-66) |
+| `device_vm_queue` | `device_id` PK → `device` ON DELETE CASCADE, `ts`, `counts` jsonb (object), `entries` jsonb (array) | the newest VM start queue of each device (VM-QUEUE, hub migration `0068_device_vm_queue`, `08-monitoring.md` §4.2): what its newest device sample with `vm_queue` reported – the waiting VM starts per kind and the oldest 100 with kind, task, requested size, since and reason; an older sample never replaces it; a replaced queue is kept in `row_history` (§2.10); exported since E-66, only for the devices the organization owns and only with the entries that name its own tasks |
 | `usage_counter` | `session_id` PK, `requests`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `thinking_tokens`, `cost_micro_usd` bigint, `cost_basis` CHECK in (`provider`,`list_price`,`subscription_equivalent`), `context_used_tokens`, `context_window_tokens`, `last_provider` text NULL, `updated_at` | |
 | `usage_model_counter` | (`session_id`,`model_id`) PK, `model_id` text (1–200 characters), `requests`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `thinking_tokens`, `cost_micro_usd` bigint (≥ 0, default 0) | the `usage_counter` counters per session and model (ADR-477 §1): the `usage` item adds its delta to the item's `model`, else the session's `model_id`, no row without either; migration `0070_task_consumption` took the existing counters over with the session's model |
 | `market_price` | `id` bigint PK (≥ 1); `resource` CHECK in (`vcpu`,`memory`,`disk`,`egress`,`mac`), `unit` CHECK in (`vcpu_hour`,`gib_hour`,`gib_month`,`gib`,`hour`; one per resource), `price_pico_usd` bigint (the USD price × 10¹², exact; 0–10¹⁵), `provider` (1–200), `product` (1–500), `region` (1–200), `price_page` (the provider's price list, `https://`, ≤ 2000), `read_on` date, `valid_from`, `created_at` timestamptz; UNIQUE (`resource`,`valid_from`) | the market prices of the USD equivalent (ADR-477 §7), each with its source; append-only (the writer may only insert); a price applies from `valid_from` on. Migration `0070_task_consumption` brings the vCPU, memory, disk and egress prices of Google Cloud and the dedicated Mac price of AWS, read on 2026-12-02; the operator adds further ones (`agent-hub consumption price add`) |
@@ -304,7 +304,7 @@ children numbered by `created_at`, `id`); the partial index `task_open_owner` (`
 | `dfx_issuer` | `device_id` PK, `announced_at` | platform devices that announced a management key (`dfx_key_state`, ADR-081 §7); target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) (rule [E-62](../KONZEPT.md#e-62), P3): only central executors announce it, never a runner device |
 | `dfx_key` | `request_id` PK, `org_id`, `device_id`, `requested_at`, `issuer_device_id` NULL, `key_ref` NULL UNIQUE, `envelope` NULL (ciphertext to the org device), `issued_at` NULL, `booked_micro_usd` bigint ≥ 0, `booked_at` NULL, `revoked_at` NULL, `closed_at` NULL | one live key per org device and organization; the highest cumulative provider spend booked (`12-billing.md` §3) |
 | `dfx_key_cost` | (`device_id`,`session_id`) PK, `org_id`, `cost_micro_usd` | provider cost the sessions of an org device reported on its key since the last booking (weights of the split) |
-| `ui_health_daily` | (`day` date,`version`,`view`) PK; `reports`, `blocks`, `blocked_ms` bigint; `max_bucket` smallint | anonymous UI health counters of the web clients (`POST /v1/telemetry/ui`, ADR-086 §5, KOR-35): per UTC day, client version and view type (closed list `contracts/enums/ui-views.json`); no user, org, device, address or object ID; only the version the hub serves by name, others count as `other`; kept (E-66; the former 90-day job `telemetry.ui_health_purge` is removed); not exported with an org (hub-wide, `08-monitoring.md` §6.1), in the backup export |
+| `ui_health_daily` | (`day` date,`version`,`view`) PK; `reports`, `blocks`, `blocked_ms` bigint; `max_bucket` smallint | anonymous UI health counters of the web clients (`POST /v1/telemetry/ui`, ADR-086 §5, KOR-35): per UTC day, client version and view type (closed list `contracts/enums/ui-views.json`); no user, org, device, address or object ID; only the version the hub serves by name, others count as `other`; kept (E-66; the former 90-day purge job is removed, and the trigger `ui_health_daily_kept` turns a delete into nothing); hub-wide (`08-monitoring.md` §6.1), so every org export carries all rows |
 
 ### 2.9 Audit and read log
 
@@ -326,27 +326,108 @@ every session platform read reported by a runner). `detail` schemas per action l
 ### 2.10 Kept history (E-66)
 
 Rule [E-66](../KONZEPT.md#e-66): the hub does not delete data it received (principle 6). Migrations
-`0096_row_history` and `0097_removed_archives`; [ADR-111](../adr/111-bounded-hub-storage.md) §7. Both kinds of table
-are append-only, no API reads them, and the backup export carries them.
+`0096_row_history` and `0097_removed_archives`; [ADR-111](../adr/111-bounded-hub-storage.md) §7. The live tables keep
+every column, index and grant. The keep tables are append-only like `event` (`hub.refuse_change()` BEFORE UPDATE OR
+DELETE and BEFORE TRUNCATE, `ENABLE ALWAYS`, so also for the owner and under `session_replication_role = replica`);
+PUBLIC is revoked and the writer holds **only `SELECT`** on them: only the triggers write, through `SECURITY DEFINER`
+functions with `search_path = pg_catalog, pg_temp`, so the hub code can neither write nor forge a kept row. No API and
+no reader reads them. `agent_hub.storage.history` lists them (`KEEP_TABLES`).
 
-| Table | Columns | Notes |
+**Pattern H – `row_history`** (migration `0096_row_history`):
+
+| Column | Type | Notes |
 |---|---|---|
-| `row_history` [AO] | `table_name` text, `op` text CHECK in (`update`,`delete`), `row_key` jsonb (the primary key of the old row), `old_values` jsonb (the old row without its secret columns), `sel_kind` text NULL and `sel_id` uuid NULL (the selector of the scope the row belongs to), `changed_at` timestamptz, `xact` bigint (the transaction that changed the row) | written only by the trigger `hub.keep_row()` before a delete or an update loses the old row, also for the hub code of the previous release during a rollout and for children removed by `ON DELETE CASCADE`. Kept tables: `quota_snapshot`, `quota_unreadable`, `quota_limit`, `operator_quota`, `subscription_quota`, `subscription_use`, `subscription_account`, `subscription_need`, `subscription_usage`, `subscription_sample`, `operator_sample`, `device_vm_queue`, `device_presence` (a connect replacing `hub_instance`, `connected_at`, `inbox_drained`), `charge_pending`, `dfx_key_cost`, the latest columns of `usage_counter`, `identity_bundle`, `agent`, `credential`, `mailbox_use`, `github_app`, `github_default`, `github_enablement`, `agent_profile`, `push_subscription`, `task_link`, `pr_link`, `pr_link_watch`, `pr_link_notice`, `community_moderator`, `community_request`, `dfx_issuer`, `wg_placement`, `wg_vm_policy`, `key_wrap`, `personal_rules_use`, the children of `task` removed by cascade, `ceremony`, `credential_notice`, the tables of an orphan registration, `invite`, `device` (`name_hint`, `capacity`, `features`, `offline_since`), `vm` (the VM row and its switch wish), the placement of a session, `user_settings`, `task_mode` (`reason`, `driver_state`), the mutes of the community and the row of a DFX key. Never copied: sealed key material, the contents of credentials other than personal rules, push endpoints and keys, ceremony challenges |
-| `<table>_removed` [AO] for `context_object`, `context_chunk`, `attachment_object`, `attachment_chunk`, `outbox_receipt`, `metric_sample`, `metric_rollup` | the columns and types of the live table, plus the time the row was moved | the typed archive twin: the retention jobs (`storage.context_retention`, the checkpoint and log bounds of `AGENT_HUB_CONTEXT_KEEP` / `AGENT_HUB_LOG_KEEP`, `contexts.expire`, `attachments.expire`, `outbox.prune_receipts`, the monitoring's rollup pass) move the rows here instead of deleting them; the bounds of the live tables are bounds on what readers load, not on what is stored |
+| `id` | uuid PK, default `gen_random_uuid()` | |
+| `table_name` | text NOT NULL | the live table (`TG_TABLE_NAME`) |
+| `op` | text NOT NULL CHECK in (`update`,`delete`) | |
+| `row_key` | jsonb NOT NULL | the key columns of the old row |
+| `old_values` | jsonb NOT NULL | a delete: the whole old row; an update: only the watched columns that changed; never an excluded column; a digested column as `<column>_sha256` |
+| `sel_kind` | text NOT NULL CHECK in (`org`,`wg`,`user`,`device`,`task`,`session`,`hub`) | the export scope of the row (`agent_hub.backup.tables`) |
+| `sel_id` | uuid NULL | the ID of that scope; NULL for `hub` |
+| `changed_at` | timestamptz NOT NULL, default `clock_timestamp()` | |
+| `xact` | bigint NOT NULL, default `txid_current()` | the transaction that changed the row |
 
-`agent_hub.storage.history` names every table of the hub as kept (`HISTORY` or archive) or exempt with its reason, and a
-guard test fails for a table without an entry. Exempt, with the reasons recorded under
-[KONZEPT, Offene Abweichungen](../KONZEPT.md#d-offen): secret material (`request_nonce`; `ceremony.challenge` and
-`hub_value`; the private key of `push_key`; sealed key material in kept rows; the reset of expired agent handovers);
-the content of deleted community messages (privacy promise of [ADR-069](../adr/069-community-chat.md), the owner
-decides); the recordings of rule [E-46](../KONZEPT.md#e-46) (`browser_live` and the intermediate frames of the live browser in memory, refused
-`session.terminal` events, `hub.prune_terminal` / `hub.prune_browser`; the owner decides between E-46 and E-66); data
-derived at run time or held elsewhere (the projections [P], the restore into an empty database, `browser_watch`
-leases, `schema_version`, cursors such as `metric_rollup_cursor`, `event_audit_cover`, `scope_head`, `device_stream`,
-`task_counter`, `prompt_steps_by_time`, additive counters such as `usage_model_counter`, `usage_daily`,
-`reservation_counter`, `charge_daily`, `charge_person_daily`, `metric_total`, and `credit_account`, `platform_policy`,
-`dedupe_slot`, `task_attention`); and the one-time data changes of the past migrations 0022, 0054, 0065, 0076, 0089
-and 0092.
+Indexes `row_history_table` (`table_name`,`changed_at`) and `row_history_sel` (`sel_kind`,`sel_id`). Each table of
+`HISTORY` has an AFTER trigger `<table>_history` (`UPDATE OR DELETE`; `device_presence` only `UPDATE`, as
+`0095_device_presence_kept` keeps the row itself) that runs `hub.keep_row()` with six comma-separated arguments:
+0 the selection kinds (a kind, `=<column>` for the kind in that column with `cred` → `user` and `platform` → `hub`, or
+`owner` for `org` when the ID is an organization's, else `user`), 1 their columns (the first with a value wins, the new
+row before the old), 2 the key columns, 3 the excluded columns (secrets, never written), 4 the watched columns (an
+update writes a row only when one of them changed; empty: every column), 5 the digested columns. Tables with two
+triggers: `credential` (`credential_history_rules` for `personal_rules`, kept whole and sealed; `credential_history`
+for every other kind, without `ct`) and `device` (`device_history`; `device_history_platform` for a platform device,
+whose `kem_pub`, `sig_pub`, `state` and `certified_seq` are not watched because the platform log keeps them).
+`scope_epoch` is kept for `scope = 'cred'` only.
+
+The tables of `HISTORY`, with excluded (–), watched (w) and digested (#) columns where there are any: `quota_snapshot`
+(w `used_percent`, `resets_at`, `severity`), `quota_unreadable`, `quota_limit` (w `until`, `readable`),
+`operator_quota` (w `snapshot`), `subscription_quota` (w `windows`, `unreadable`), `subscription_use`,
+`subscription_account` (w `account_ref`, `source`), `subscription_need` (w `cause`, `blocker`, `device_id`),
+`subscription_usage` (w `owner_id`, `org_id`: an update only adds to the counters), `subscription_sample`,
+`operator_sample`, `device_vm_queue` (w `counts`, `entries`), `device_presence` (w `hub_instance`, `connected_at`,
+`inbox_drained`, `disconnected_at`), `charge_pending`, `dfx_key_cost` (w `cost_micro_usd`), `usage_counter`
+(w `cost_basis`, `last_provider`, `context_window_tokens`, `context_used_tokens`), `principal`, `user_identity`,
+`user_settings`, `identity_bundle` (– `ct`), `passkey` (w `public_key`, `transports`, `prf_seen`, `removed_at`),
+`browser_session`, `ceremony` (– `challenge`, `hub_value`), `agent` (– `bundle_ct`, `user_ct`, `handover_ct`,
+`handover_sig`, `claim_hash`, `nonce`; w every other column but `last_used_at`), `scope_epoch`, `key_wrap` (– `wrap`),
+`platform_cred_wrap` (– `wrap`), `credential`, `credential_notice`, `notification`, `push_subscription` (– `p256dh`,
+`auth`; w `user_id`, `endpoint`, `service`, `lang`; # `endpoint`, kept as `endpoint_sha256`), `invite`
+(– `package_ct`), `mailbox_use`, `personal_rules_use`, `github_app`, `github_default`, `github_enablement`,
+`agent_profile`, `dfx_issuer`, `dfx_key` (– `envelope`), `device` (w every column but its key, `updated_at` and
+`enrolled_at`), `vm` (every column, also a `SET NULL` by a foreign key), `session` (w the placement: `device_id`,
+`vm_id`, `estimate_ms`, `placed_at`, `wait_until`, `wait_at`, `github_wait_until`, `github_wait_at`, `not_before`),
+`wg_placement`, `wg_vm_policy`, `task_mode` (w `reason`, `driver_state`), `task_link`, `hosted_orchestrator`,
+`hosted_orchestrator_task`, `prompt_withdrawal`, `pr_link` (also its `linked_by`), `pr_link_watch` (w `state`,
+`conflict_key`, `conflict_since`, `told_key`, `told_at`, `told_session_id`), `pr_link_notice`, `pr_involvement`,
+`community_member` (w `muted_at`, `muted_by`), `community_moderator`, `community_request` (– `wrap`, `wrap_sig`: the
+columns the hub sets to NULL).
+
+**Pattern A – `<table>_removed`** (migration `0097_removed_archives`) for `context_object`, `context_chunk`,
+`attachment_object`, `attachment_chunk`, `outbox_receipt`, `metric_sample`, `metric_rollup` (`ARCHIVED`): the live
+columns with the same names and types, every one nullable, without foreign keys or checks (a row is kept as it was),
+plus `removed_seq` bigint `GENERATED ALWAYS AS IDENTITY` PRIMARY KEY (the order of removal) and `removed_at`
+timestamptz NOT NULL default `now()`. The AFTER DELETE trigger `<table>_removed` on the live table runs the function
+`hub.<table>_removed()` and copies every deleted row - by a retention job (`storage.context_retention`, the bounds of
+`AGENT_HUB_CONTEXT_KEEP` / `AGENT_HUB_LOG_KEEP` at a commit, `contexts.expire`, `attachments.expire`,
+`outbox.prune_receipts`, the rollup pass), by the previous hub code or by `ON DELETE CASCADE`. The index
+`<table>_removed_export` is the export key (`org_id` of the objects, `object_id` of the chunks, `device_id` of
+receipts, samples and rollups). The bounds of the live tables bound what readers load, not what is stored.
+
+**`ui_health_daily`**: the purge job is gone; the trigger `ui_health_daily_kept` (BEFORE DELETE, `hub.keep_in_place()`)
+turns a delete of the previous hub code into nothing.
+
+**`EXEMPT`** – tables without a copy, each with its class and reason in `agent_hub.storage.history` (the classes
+`CLASSES`; the reasons for the owner are recorded under [KONZEPT, Offene Abweichungen](../KONZEPT.md#d-offen)):
+
+| Class | Meaning | Tables |
+|---|---|---|
+| `3a` | a secret | `request_nonce` (replay protection; the audit keeps who acted when), `push_key` |
+| `3b` | a privacy promise | `community_message` (ADR-069: a deletion erases the content; the row with author, times and who deleted it stays; the owner decides) |
+| `E-46` | screen content | `browser_live`, `event_pruned` (the counts of removed terminal and browser events; only grows) |
+| `3c` | derived at runtime, the information is elsewhere | `browser_watch` (audit `read.stream.browser`), `schema_version`, `dedupe_slot` (the operation keeps `dedupe_epoch`, `dedupe_tag` and `operation_transition`), `task_attention` |
+| `projection` | rebuilt from an append-only log | `org` (also `platform_access_grant`), `org_member`, `org_device`, `wg`, `wg_access`, `wg_device`, `support_release` (from `membership_entry`); `support_person`, `platform_role`, `platform_policy` (from `platform_entry`); `whiteboard_entry` (from the events) |
+| `seeded` | a migration seeds it; the restore replaces the seeded row | `metric_rollup_cursor`, `prompt_steps_by_time`, `market_price` |
+| `cursor` | a position | `event_audit_cover`, `scope_head`, `device_stream`, `task_counter` |
+| `additive` | an update only adds | `usage_daily`, `usage_model_counter`, `reservation_counter`, `metric_total`, `charge_daily`, `charge_person_daily` (every charge is in `charge`), `credit_account` (every booking is in `credit_entry`), `ui_health_daily` |
+| `kept` | the hub never deletes or overwrites the row | `task`, `operation`, `session_ping`, `device_request`, `device_response`, `device_enrollment`, `context_start_failure`, `community_epoch`, `community_wrap`, `community_reject`, `platform_key`, `platform_key_wrap`, `support_access` |
+
+Every other table is append-only ([AO]). The catalog test `tests/platform/hub/storage/test_history.py` compares
+`HISTORY`, `ARCHIVED`, `EXEMPT` and the append-only tables with the migrated schema and its triggers, and its static
+guard fails for a `DELETE FROM hub.<t>`, an `ON CONFLICT … DO UPDATE` or a `SET <col> = NULL` in `src/agent_hub`
+whose table none of them covers. Outside the tables: the content of deleted community messages and the stored
+recordings of rule [E-46](../KONZEPT.md#e-46) (`hub.prune_terminal`, `hub.prune_browser`; the owner decides between
+E-46 and E-66), refused `session.terminal` events and the intermediate frames of the live browser in memory, the reset
+of an expired agent handover (a secret), the restore (it writes only into an empty database; its one `DELETE` removes
+seeded rows) and the one-time data changes of the past migrations 0022, 0054, 0065, 0076, 0089 and 0092.
+
+**Export** (`agent_hub.backup.tables`): every keep table is in the backup. `row_history` rows go to the export of the
+scope they name (org, its workgroups, users, devices, tasks and sessions); rows of kind `hub` (the hub-wide tables:
+the community, the platform's invitations) go into every export. The history of a VM start queue follows its live
+rule: only the queues of devices the organization owns, with only the entries that name the organization's own tasks.
+The archives follow their live tables (objects by `org_id`, chunks by their archived object, receipts, samples and
+rollups by device). The restore
+inserts tables with an identity column (`removed_seq`) with `OVERRIDING SYSTEM VALUE`, keeping the exported numbers,
+and moves the column's sequence past the highest (`setval`).
 
 ## 3. Event log format
 

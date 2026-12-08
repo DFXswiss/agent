@@ -150,7 +150,8 @@ inside the registration (§6).
   sealed label, created, last used) with "Disconnect", and the history of earlier ones (state, which one each
   replaced) with "Disconnect all agents". `DELETE /v1/me/agents/{id}` and `DELETE /v1/me/agents` (user: browser
   session or agent) revoke at once: the key resolver refuses the key with
-  `key_revoked` from the next request on; the sealed identity is deleted from the row; the agent tool deletes its own
+  `key_revoked` from the next request on; the sealed identity is deleted from the row (a secret, never kept; the row's other changes stay in
+  `hub.row_history`, rule [E-66](../KONZEPT.md#e-66)); the agent tool deletes its own
   state when it sees `key_revoked`.
 - Audit: every row written while an agent request is processed carries `agent_id` (new nullable audit column; the
   hashed row contains the key only when it is set, so the hashes of all existing rows stay valid). The audit view

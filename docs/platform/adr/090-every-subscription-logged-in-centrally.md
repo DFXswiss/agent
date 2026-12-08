@@ -75,7 +75,8 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
   new version of the record (author the owner or the owner's own-identity agent): it opens the record in memory,
   keeps the token (or drops it for "log out") and seals it again; nothing of it is stored or shown on the user's
   computer, as for every credential today. The provider offers no revocation of a setup token that the platform could
-  call; the result names where the owner revokes it at the provider. **Remove** deletes the record (hard delete).
+  call; the result names where the owner revokes it at the provider. **Remove** deletes the record's live row (since rule [E-66](../KONZEPT.md#e-66) its metadata stays in
+  `hub.row_history`, never the sealed token).
 
 ### 3. Use per subscription, default "measure only" (stage b)
 - `use {pool: bool, orgs: [org_id]}` in the sealed body says which sessions besides the own ones (primary mark) may

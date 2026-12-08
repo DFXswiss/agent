@@ -72,12 +72,12 @@ the database.**
   before (ADR-072 §1); after it the new main session takes the documented path `context_missing` - it reads the task's
   messages, and its repositories are where the task left them on GitHub (branch, pull request). Idle and failed tasks
   keep their checkpoints: they are not ended ("Retry" and the next prompt continue them).
-- **One-time cleanup.** `agent-hub storage-cleanup` applied the rules once to the stored backlog, beside the running hub,
-  as its writer role: the checkpoints beyond `KEEP` and those of tasks closed `AGENT_HUB_CONTEXT_CLOSED_DAYS` ago (or
-  `--closed-days` ago, for an operator who must free space sooner), one object per transaction with a pause between
-  batches; it prints the size of the database and of every table before and after. Since E-66 (section 7) the phases
-  `contexts`, `receipts` and `samples` are gone: the jobs move such rows into the archive, which frees no disk, so a
-  one-time run would gain nothing. The phases `terminal` and `browser` (section 2) stay.
+- **One-time cleanup (until E-66).** `agent-hub storage-cleanup` applied the rules once to the stored backlog, beside
+  the running hub, as its writer role, one object per transaction with a pause between batches, and printed the size of
+  the database and of every table before and after. Since E-66 (section 7) its phases for checkpoints, receipts and
+  samples, its option for the closed days and the keep and closed-days fields of its settings are gone: the jobs move
+  such rows into the archives, which frees no disk, so a one-time run would gain nothing. Only the phases `terminal`
+  and `browser` (section 2) remain; its settings are the batch and the pause.
 - **Giving the space back.** `agent-hub storage-reclaim` runs `VACUUM (FULL, ANALYZE)` table by table as the owner,
   each statement with a `lock_timeout` (default 5 s; a busy table is skipped and reported). Chosen over `pg_repack`:
   after the cleanup the checkpoint tables hold little, so the exclusive lock lasts about a minute per GB that remains,
@@ -160,8 +160,10 @@ chain is never shortened (ADR-063). The audit table (224 MB, 300 000 rows) is th
 changed. Its growth is one row per distinct read in five minutes, not per request.
 
 ### 6. Measured (part 2)
+Measured before E-66: since section 7 `test_measured_sizes` runs only the phase `terminal` and asserts that the
+checkpoints, receipts and samples stay as they are; the figures below are those of part 2.
 `test_measured_sizes` at 1/100 of the production hub of 1 December, sizes after `VACUUM FULL` before and after the
-cleanup (`--closed-days 1`): `context_chunk` 102.6 → 13.8 MB, `event` 74.4 → 18.2 MB, `outbox_receipt` 6.3 → 0.08 MB,
+cleanup of that time (closed days 1): `context_chunk` 102.6 → 13.8 MB, `event` 74.4 → 18.2 MB, `outbox_receipt` 6.3 → 0.08 MB,
 `metric_sample` 4.3 → 0.6 MB; together 187.6 → 32.8 MB. What remains: one checkpoint per open task, still the full
 archive of before part 1 until the task takes its next (reduced) checkpoint; the sealed tool, file and run events
 already stored (no terminal event remains, rule E-46). At full size that is about 3.3 GB right after the cleanup, plus
@@ -178,7 +180,9 @@ The owner's general rule of 7 December ([E-66](../KONZEPT.md#e-66)), implemented
 - **Every other delete or overwrite is kept by a trigger.** `hub.keep_row()` copies the old row into the append-only
   table `hub.row_history` before a delete or update of a kept table loses it (migration `0096_row_history`), also for
   older hub code during a rollout and for `ON DELETE CASCADE` children. A removed passkey, credential, agent or link
-  stays unusable; only its data stays. Secret columns are never copied.
+  stays unusable; only its data stays. Secret columns are never copied. The triggers are named `<table>_history` and
+  `<table>_removed`; their functions run `SECURITY DEFINER`, and the writer holds only `SELECT` on the keep tables, so
+  the hub code cannot write or forge a kept row (`02-data-model.md` §2.10).
 - **The list.** `agent_hub.storage.history` names every hub table as kept (`HISTORY` or archive) or exempt with its
   reason; a guard test enforces it. The exempt places (secret material, the content of deleted community messages,
   the recordings of section 2, data derived at run time or held elsewhere, and past migrations) are listed with their

@@ -42,7 +42,7 @@ agent-hub storage-cleanup --phase terminal         # one phase (repeatable): ter
 agent-hub storage-cleanup --phase browser          # prepared, never in a default run: the browser's pictures
 ```
 
-- Since E-66 the phases `contexts`, `receipts` and `samples` (and with them the use of `--closed-days`) are gone: the jobs move
+- Since E-66 the phases for checkpoints, receipts and samples and the option for the closed days are gone: the jobs move
   such rows into their archives, and a move frees no disk. Only `terminal` and `browser` remain, the recorded exception
   of rule E-46 (ADR-111 §2).
 

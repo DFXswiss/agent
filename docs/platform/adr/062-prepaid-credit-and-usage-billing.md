@@ -94,7 +94,7 @@ device can therefore neither cause nor avoid a charge.
 ### 5. Credit
 - `hub.credit_account(org_id, balance_micro_usd, booked_micro_usd, updated_at)`. A push never locks it: each charge
   also inserts a row of `hub.charge_pending(charge_id, org_id, amount)`, and the job `billing.settle` (every 5 s, one
-  short transaction per org) deletes the org's pending rows and subtracts their sum from both columns in one `UPDATE …
+  short transaction per org) deletes the org's pending rows (kept in `hub.row_history` since rule [E-66](../KONZEPT.md#e-66)) and subtracts their sum from both columns in one `UPDATE …
   SET x = x - sum` (no hot row, no lock-order deadlock between devices, no lost update). The **balance** of an org is
   `balance_micro_usd − Σ pending`. The history is the append-only `hub.credit_entry` (kind `start`, `grant`, `set`,
   `manual`); consumption is read from `hub.charge`.

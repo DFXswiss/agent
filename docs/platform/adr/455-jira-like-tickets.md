@@ -191,7 +191,8 @@ created_at)` with `kind` one of `relates`, `blocks`, `duplicates`, one unique in
 - `GET /v1/tasks/{task}/links` (`task:read`) answers `{links: [{link_id, from_task_id, to_task_id, kind, created_by,
   created_at, direction}]}` – `direction` `out` or `in` seen from `task` – only links whose other task the caller reads, newest first like every list.
 - Audit `task.link` and `task.unlink`, one row on **each** of the two tasks (detail `{link_id, kind, other_task_id,
-  direction}`), so both histories show it. A deleted task row deletes its links (`ON DELETE CASCADE`). The row on a
+  direction}`), so both histories show it. A deleted task row deletes its links (`ON DELETE CASCADE`; since rule [E-66](../KONZEPT.md#e-66) the trigger
+  `task_link_history` keeps each in `hub.row_history`, and the hub never deletes a task). The row on a
   task names the other task's ID also to a reader of this task who cannot read the other one: a task ID is an opaque
   UUID that names no content (ADR-046), the audit rows are the hub's record and stay whole, and the clients show such
   an entry as "a task you cannot read" without the ID.
