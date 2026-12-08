@@ -32,9 +32,10 @@
 # secret: nothing in this workflow reads one. A run GitHub holds for approval is approved by the guard only after its
 # review gate.
 #
-# A head the platform CI checks (ADR-817: the `agent/ci` status of the app "agent CI" is on it) is held like a head
-# without Review 1 until that status is `success`; then the job `review 1` answers `delegated`, the shards, the guest
-# tests and the docs job are skipped and `combine` passes without them, since the platform ran the same suite. Only a
+# A head the platform CI checks (ADR-817: the `agent/ci` status of the app "agent CI" is on it; never a release pull
+# request, which runs here as before) is held like a head without Review 1 until that status is `success`; then the
+# job `review 1` answers `delegated`, the shards, the guest tests and the docs job are skipped and `combine` passes
+# without them, since the platform ran the same suite. Only a
 # head of this repository's own branches is delegated; a fork's head is tested here, and the platform CI never runs
 # a pull request a person opened (spec 16 D-12).
 name: platform-runner

@@ -406,7 +406,9 @@ Then switch a repository to `aggregate` in this order:
 
 `DFXswiss/agent` can hand the suites of its pull requests to the platform CI instead of GitHub's runners: its
 `.agent/ci.json` runs `scripts/agent_ci_check.py`, and the gate step `review 1` of its workflows holds a head of the
-repository's own branches while the app's `agent/ci` of it is not `success` and passes it as `delegated` once it is. It is built switched off; switching it on narrows KONZEPT E-54 for the
+repository's own branches while the app's `agent/ci` of it is not `success` and passes it as `delegated` once it is
+(never a release pull request, which runs its suites on GitHub as before, nor anything while `platform-review-hold.yml`
+is not active). It is built switched off; switching it on narrows KONZEPT E-54 for the
 repository and is the owner's decision (ADR-817 section 6). After that decision, in this order:
 
 1. Install the app on the repository (section 5) and give the repository an entry with `statuses=aggregate` (or
@@ -417,7 +419,7 @@ repository and is the owner's decision (ADR-817 section 6). After that decision,
    head shows their logs.
 3. Then name the app's bot account in `CONFIG.platform_ci` of `scripts/review_hold.py` in a reviewed change
    (`("<slug>[bot]",)`, the slug from `GET /app` or the configuration's `app.slug`). From its merge on, the GitHub
-   workflows of a head with that `agent/ci` are held until it is `success` and then run only their gate and deciding
+   workflows of a head with that `agent/ci` (not of a release pull request) are held until it is `success` and then run only their gate and deciding
    jobs; `platform-review-hold.yml` re-runs them on that status.
 
 To switch off, empty `CONFIG.platform_ci` (GitHub tests every new run again), or remove the repository's entry (no new

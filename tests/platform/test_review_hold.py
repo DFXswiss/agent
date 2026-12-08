@@ -366,10 +366,21 @@ def test_a_head_the_platform_ci_passed_is_delegated_and_one_it_checks_is_held() 
         github = GitHub()
         github.set(STATUSES, 200, [status(context="agent/migrations", login="x"), status(state=state)])
         assert hold.gate(github.api, DELEGATING, event()) == decision
-        assert github.calls == [f"GET {STATUSES}"]
+        assert github.calls == [f"GET /repos/{REPO}/actions/workflows/platform-review-hold.yml", f"GET {STATUSES}"]
     github = GitHub()
     github.set(STATUSES, 200, [{"context": "agent/ci", "state": None, "creator": {"login": APP, "type": "Bot"}}])
     assert hold.gate(github.api, DELEGATING, event()) == (False, hold.PLATFORM.format(state="unknown"))
+
+
+@pytest.mark.parametrize("state", ["pending", "failure", "success"])
+def test_without_an_active_release_workflow_a_delegated_head_runs_its_suites_here(state: str) -> None:
+    """ADR-692's escape holds for a delegated head too: nothing would release a held run, so the run starts as before
+    and the platform's status is not even read."""
+    github = GitHub()
+    github.set(STATUSES, 200, [status(state=state)])
+    github.set(f"/repos/{REPO}/actions/workflows/platform-review-hold.yml", 200, {"state": "disabled_manually"})
+    assert hold.gate(github.api, DELEGATING, event()) == (True, hold.NO_RELEASE)
+    assert f"GET {STATUSES}" not in github.calls
 
 
 def test_a_forks_head_is_never_delegated() -> None:

@@ -8,8 +8,9 @@
 # platform-runner.yml, the web client in platform-web.yml. The execution of every run stays under ten minutes. On a
 # pull request the job starts with the step `review 1` (ADR-692): it fails, and with it the job, until the defect-free
 # Review 1 comment of the head exists; platform-review-hold re-runs a held run then.
-# A head the platform CI checks (ADR-817: the `agent/ci` status of the app "agent CI" is on it) is held until that
-# status is `success` and then runs nothing after that step: the platform ran its lint and type checks.
+# A head the platform CI checks (ADR-817: the `agent/ci` status of the app "agent CI" is on it; never a fork's head or
+# a release pull request) is held until that status is `success` and then runs nothing after that step: the platform
+# ran its lint and type checks.
 name: platform-static
 
 # A pull request runs it only when it touches what ruff, mypy and the migration series check read (the platform paths

@@ -31,10 +31,11 @@ request cannot change it for itself. A new head is a new event: its runs wait fo
 concurrency group of each workflow cancels the runs of the older head as before.
 
 **Delegated to the platform CI** (ADR-817): for a pull request from this repository's own branches that is not a
-release pull request (those are neither held nor delegated, and run their suites here as before) the gate first
-reads the commit statuses of the head (`platform_state`). When the newest `agent/ci` status of the head was created by
-an app `CONFIG.platform_ci` names (the bot account of the app "agent CI", spec 16 section 18), the platform's CI
-controller checks this head in its own VMs, after the same Review 1 hold:
+release pull request (those are neither held nor delegated, and run their suites here as before), and while the
+release workflow is active (else nothing would release a held run, and every run starts as before), the gate reads
+the commit statuses of the head (`platform_state`) before it looks for the Review 1 comment. When the newest
+`agent/ci` status of the head was created by an app `CONFIG.platform_ci` names (the bot account of the app "agent
+CI", spec 16 section 18), the platform's CI controller checks this head in its own VMs, after the same Review 1 hold:
 
 - `success`: the platform's suites passed. The gate passes with `DELEGATED` and writes `delegated=true` to
   `$GITHUB_OUTPUT`; the workflows skip their suites and their deciding jobs pass without running them.
@@ -210,13 +211,12 @@ def gate(api: Callable[[], Any], config: HoldConfig, event: PullEvent) -> tuple[
         return True, OFF
     if event.head_repo == event.repo and (event.base_ref, event.head_ref) in config.release_pairs:
         return True, RELEASE_PULL  # never held and never delegated: its suites run here (ADR-817)
-    client: Any = api() if config.platform_ci and event.head_repo == event.repo else None
-    decided = None if client is None else _delegation(client, config, event)
+    client = api()
+    if not release_active(client, event.repo, config):
+        return True, NO_RELEASE  # nothing would release a held run: also a delegated head runs its suites here
+    decided = _delegation(client, config, event) if config.platform_ci and event.head_repo == event.repo else None
     if decided is not None:
         return decided
-    client = client if client is not None else api()
-    if not release_active(client, event.repo, config):
-        return True, NO_RELEASE
     if review_1_at(client, repo=event.repo, number=event.number, head=event.head):
         return True, RELEASED
     return False, HELD

@@ -5,9 +5,10 @@
 # On a pull request the tests wait for the job `review 1` (ADR-692): it passes only once the defect-free Review 1
 # comment of the head exists, and platform-review-hold re-runs a held run then; the required job `pytest` fails while
 # the run is held, it is never skipped.
-# A head the platform CI checks (ADR-817: the `agent/ci` status of the app "agent CI" is on it) is held like a head
-# without Review 1 until that status is `success`; then the job `review 1` answers `delegated`, the shards and `timing`
-# are skipped and `pytest` passes without them, since the platform ran the same suite.
+# A head the platform CI checks (ADR-817: the `agent/ci` status of the app "agent CI" is on it; never a fork's head or
+# a release pull request, which run here as before) is held like a head without Review 1 until that status is
+# `success`; then the job `review 1` answers `delegated`, the shards and `timing` are skipped and `pytest` passes
+# without them, since the platform ran the same suite.
 name: test
 
 on:

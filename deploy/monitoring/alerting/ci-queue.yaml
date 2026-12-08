@@ -18,8 +18,9 @@
 # ci-platform-checks-wait (warning, 5m). A check of the platform CI has waited more than 15 minutes for room on its
 # device (the admission of kind ci, spec 16 section 6.6): the pool is short of CPU or memory for the checks waiting.
 #
-# ci-github-actions-exporter-stale (warning, 5m). The exporter's file is older than 15 minutes, or there is none: the
-# timer stopped, so the first rule would stay silent.
+# ci-github-actions-exporter-stale (warning, 5m). The exporter's file is older than 15 minutes: the timer stopped
+# (node_exporter keeps serving the last file, whose own time then ages), so the first rule would stay silent. Before
+# the exporter is installed there is no file and the rule stays silent too: it watches an installed exporter.
 #
 # ci-github-actions-read-failed (warning, 15m). The exporter could not read the runs of a repository for 15 minutes
 # (GitHub's limit of 60 reads an hour per address without a token, an outage, a renamed repository).
@@ -156,8 +157,8 @@ groups:
         annotations:
           summary: The GitHub Actions queue exporter wrote no file for 15 minutes
           description: >-
-            agent_ci_github_actions_textfile_timestamp_seconds is older than 900 seconds, or missing. Check the timer of
-            python -m agent_monitoring.actions_queue on the monitoring host.
+            agent_ci_github_actions_textfile_timestamp_seconds is older than 900 seconds. Check the timer of python -m
+            agent_monitoring.actions_queue on the monitoring host.
         data:
           - refId: A
             relativeTimeRange: { from: 600, to: 0 }
@@ -166,7 +167,7 @@ groups:
               refId: A
               datasource: { type: prometheus, uid: prometheus }
               expr: >-
-                (time() - max(agent_ci_github_actions_textfile_timestamp_seconds)) or vector(86400)
+                time() - max(agent_ci_github_actions_textfile_timestamp_seconds)
               instant: true
               range: false
               intervalMs: 1000

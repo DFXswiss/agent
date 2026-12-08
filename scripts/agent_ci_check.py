@@ -172,7 +172,8 @@ class Steps:
 
 
 def as_user(argv: Sequence[str], env: Mapping[str, str]) -> list[str]:
-    """`argv` as the account `ci` with `env` (runuser keeps no environment of root's)."""
+    """`argv` as the account `ci` with `env`. `runuser -u` keeps root's environment except `HOME`, `SHELL`, `USER` and
+    `LOGNAME`, so `env` sets `PATH` and `HOME` for the account; root's environment holds no credential in the CI VM."""
     pairs = [f"{name}={value}" for name, value in env.items()]
     return ["runuser", "-u", USER, "--", "env", f"PATH={tool_path()}", f"HOME=/home/{USER}", *pairs, *argv]
 

@@ -144,7 +144,7 @@ repositories or a shorter interval need a read-only token, `--token-file`) and w
 (a check held for Review 1 waits for the review, not for the platform). `alerting/ci-queue.yaml` has six rules:
 `ci-github-actions-queue-wait` when a run of a watched repository has waited more than 15 minutes for 5 minutes,
 `ci-platform-checks-wait` when a check of the platform CI has waited more than 15 minutes for room,
-`ci-github-actions-exporter-stale` when the exporter's file is older than 15 minutes or missing,
+`ci-github-actions-exporter-stale` when the installed exporter's file is older than 15 minutes,
 `ci-github-actions-read-failed` when the exporter could not read a repository's runs for 15 minutes,
 `ci-controller-stale` (critical) when the controller has not rewritten `agent_ci.prom` for 15 minutes
 (node_exporter's `node_textfile_mtime_seconds`: a stopped controller freezes its own series), and

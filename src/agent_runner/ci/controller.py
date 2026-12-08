@@ -348,6 +348,9 @@ class Metrics:
     pickup: list[float] = field(default_factory=lambda: [0.0, 0.0])
     duration: list[float] = field(default_factory=lambda: [0.0, 0.0])
     polled_at: float | None = None
+    started_at: float | None = None
+    """When the controller started (its clock): before its first complete poll the poll age counts from here, so a
+    controller that never completes one shows a growing age, not 0 (ADR-817, `ci-controller-polls-failing`)."""
 
     @staticmethod
     def observe(pair: list[float], seconds: float) -> None:
@@ -384,7 +387,8 @@ class Metrics:
             ),
             default=0.0,
         )
-        age = 0.0 if self.polled_at is None else now - self.polled_at
+        since = self.polled_at if self.polled_at is not None else self.started_at
+        age = 0.0 if since is None else now - since
         metrics = [
             counter("agent_ci_heads_accepted_total", "Pull request heads whose checks run.", None, self.accepted),
             counter("agent_ci_heads_refused_total", "Heads not checked, by reason.", "reason", self.refused),
@@ -513,6 +517,10 @@ class Controller:
     """The runner takes reports (`_report`); False once it answered `unknown_op` (an older runner)."""
     ending: list[tuple[Head, float]] = field(default_factory=list)
     """Heads that ended with reports the runner has not taken yet, and since when (`advance` asks again)."""
+
+    def __post_init__(self) -> None:
+        if self.metrics.started_at is None:
+            self.metrics.started_at = self.clock()
 
     @property
     def pulls(self) -> Pulls:

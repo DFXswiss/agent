@@ -1201,6 +1201,14 @@ def test_metrics_carry_codes_only(tmp_path: Path) -> None:
     assert "example" not in text
     metrics.polled_at = 50.0
     assert "agent_ci_poll_age_seconds 20" in metrics.render([], 70.0)
+    # ADR-817: before its first complete poll the age counts from the start, so a controller that never completes one
+    # is seen (ci-controller-polls-failing)
+    assert "agent_ci_poll_age_seconds 60" in Metrics(started_at=10.0).render([], 70.0)
+    assert "agent_ci_poll_age_seconds 5" in Metrics(started_at=10.0, polled_at=65.0).render([], 70.0)
+    control, _link, _github, clock, _logs = _controller(tmp_path)
+    assert control.metrics.started_at == clock[0]
+    kept = Metrics(started_at=1.0)
+    assert Controller(control.config, control.link, control.github, print, metrics=kept).metrics.started_at == 1.0
     assert not Head(repository, 7, SHA, None).runs
     assert Head(repository, 7, SHA, None).done
 
