@@ -175,14 +175,14 @@ largest checkpoint (1585 MiB) was 95 % Claude Code's `file-history/<id>/` (1.5 G
 each edit). The checkpoints of closed tasks were 30 GB, kept 30 days by section 1; the object limit was 8 GiB, so
 nothing stopped such a checkpoint. The owner's rule ([E-67](../KONZEPT.md#e-67)): the hub is an orchestrator
 of cloud sessions and holds what is relevant for that work; what GitHub holds or is stored already is not stored
-again, and gigabytes on the hub are a defect. Three changes:
+again, and gigabytes on the hub are a defect. Four changes:
 
 - **A. The guest no longer exports `file-history`.** `agent_guest.contexts.export_context` leaves out
   `file-history/<claude_session_id>/` (it changes ADR-072 §2). The copies Claude Code keeps before each edit are no
   part of the conversation; the files themselves are in the workspace (whose checkpoint part holds only what git does
   not, section 1) or on GitHub. The resume needs only the conversation file (the spike of ADR-072 §2); what a restored
-  session lacks is Claude Code's rewind of file edits made before the restore. The guest's `stage` still accepts `transcript/file-history/<id>/`, so
-  an older checkpoint restores as before.
+  session lacks is Claude Code's rewind of file edits made before the restore. The guest's `stage` still accepts
+  `transcript/file-history/<id>/`, so an older checkpoint restores as before.
 - **B. The checkpoints of a closed task go at once; the logs keep their 30 days.** `AGENT_HUB_CONTEXT_CLOSED_DAYS`
   applies to checkpoints only and defaults to **0** (0 to 3650): the next hourly pass of `storage.context_retention`
   after the close deletes them (the owner decided this for closed tasks on 2026-12-08). A prompt to a closed task then
@@ -205,10 +205,11 @@ again, and gigabytes on the hub are a defect. Three changes:
   only the checkpoints of closed tasks), so `agent_hub.contexts.store.record_refusal` writes the audit row
   `session.context_refused` and deletes nothing; the 32 MiB limit of C bounds what one refusal leaves.
 
-No migration, no change of the hub API, the runner or the contracts. Stored backlog: the next passes of the job delete
-the checkpoints of every task closed before (in batches of 500 per hour), or the operator runs
-`agent-hub storage-cleanup --phase contexts` and then `agent-hub storage-reclaim` (runbook
-[hub-storage](../runbooks/hub-storage.md)).
+No migration, no change of the hub API or the contracts. The runner changes with A: it leaves
+`transcript/file-history/**` out of every archive before it seals it, also an older guest's (`gitpart.HISTORY`,
+ADR-072 addendum 2026-12-08). Stored backlog: the next passes of the job delete the checkpoints of every task closed
+before (in batches of 500 per hour), or the operator runs `agent-hub storage-cleanup --phase contexts` and then
+`agent-hub storage-reclaim` (runbook [hub-storage](../runbooks/hub-storage.md)).
 
 ## Deviation from DESIGN.md
 None beyond ADR-001.
