@@ -2,8 +2,8 @@
 0088_hosted_orchestrator_tasks), without imports, for
 `agents.hosted`.
 
-`hub.hosted_orchestrator_task` holds one row per hosted orchestrator with its number (one per user since ADR-763;
-users who got several before keep them). The table of 0053
+`hub.hosted_orchestrator_task` holds one row per hosted orchestrator with its number, at most one per user (ADR-763;
+unique index of 0097_hosted_orchestrator_one_per_user). The table of 0053
 (`hub.hosted_orchestrator`, one row per user) names the user's hosted orchestrator for the hub code of the previous
 release; a row there that is missing in the new table was written by that code during the rollout and counts as well:
 it is a hosted orchestrator of the user (so `hosted.check_new` refuses another one), without a number (`hosted.view`

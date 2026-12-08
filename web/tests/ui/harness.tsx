@@ -42,7 +42,9 @@ export async function makeApp(options: { hub?: SimHub; auth?: FakeAuthenticator;
   const auth = options.auth ?? new FakeAuthenticator();
   const persist = options.persist ?? (await Persist.open(new IDBFactory()));
   const storage = new MemoryStorage();
-  const live = vi.fn(async () => ({ channel: {} as never, stop: () => undefined }));
+  // the pages that show measured values (monitoring, the device cards of "Devices", ADR-760) switch the stream's
+  // `metrics` frames on and off: the stub takes that switch and does nothing
+  const live = vi.fn(async () => ({ channel: { setMonitoring: () => undefined } as never, stop: () => undefined }));
   const app = new AppSession({
     store: createStore(),
     fetch: hub.fetch,

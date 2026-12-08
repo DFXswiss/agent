@@ -540,7 +540,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("finished_at", TS),
         ("github_identity", U),  # KOR-47, migration 0022
         ("triggered_by", U),
-        ("executor_id", U),  # ADR-538 step P1, migration 0097_central_executor
+        ("executor_id", U),  # ADR-538 step P1, migration 0099_central_executor
     ],
     "operation_transition": [
         ("operation_id", U),
@@ -1012,7 +1012,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     "community_wrap": [("epoch", INT), ("user_id", U), ("wrap", B), ("sig", B), ("created_at", TS)],
     # the platform key (ADR-470, migration 0071_platform_key)
     "platform_key": [("epoch", INT), ("kem", B), ("seq", BI), ("sig", B), ("created_at", TS)],
-    # the central certificates (ADR-538 section 1, migration 0097_central_executor)
+    # the central certificates (ADR-538 section 1, migration 0099_central_executor)
     "central_certificate": [("device_id", U), ("seq", BI), ("sig", B), ("created_at", TS)],
     "platform_key_wrap": [
         ("epoch", INT),
@@ -1147,7 +1147,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "community_wrap": ("epoch", "user_id"),
     "community_reject": ("wrapper_id", "user_id"),
     "platform_key_wrap": ("epoch", "device_id"),
-    "central_certificate": ("device_id", "seq"),  # every certificate kept (E-66; ADR-538, migration 0097)
+    "central_certificate": ("device_id", "seq"),  # every certificate kept (E-66; 0099_central_executor)
     "platform_cred_wrap": ("user_id", "cred_epoch", "platform_epoch"),
     "browser_watch": ("session_id", "instance"),
 }
@@ -1282,6 +1282,7 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         ("agent", "user_id, gen) WHERE (gen IS NOT NULL"),  # ADR-432, migration 0087_agents_alongside
         ("personal_rules_use", "owner_id, wg_id"),  # migration 0075_personal_rules_per_workgroup (ADR-478)
         ("task_pin", "user_id, task_id) WHERE (unpinned_at IS NULL"),  # one open pin, ADR-715, 0096_task_pins
+        ("hosted_orchestrator_task", "user_id"),  # ADR-763, migration 0097_hosted_orchestrator_one_per_user
     ],
 )
 def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns: str) -> None:
@@ -1333,7 +1334,7 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("event", "(task_id, scope_seq DESC) WHERE (kind = 'task.agent_name'::text)"),
         ("session", "(wg_id, created_at DESC, id DESC)"),  # KOR-53, migration 0039 (ADR-097)
         ("operation", "(wg_id, created_at DESC, id DESC)"),
-        # ADR-538 step P1, migration 0097_central_executor: the routed operations the desired state reads
+        # ADR-538 step P1, migration 0099_central_executor: the routed operations the desired state reads
         ("operation", "(device_id, decided_at) WHERE (executor_id IS NOT NULL)"),
         (
             "operation",
@@ -1448,6 +1449,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "support.people",
                 "subscription.attention",
                 "task.reply",  # ADR-351
+                "skills.failed",  # ADR-433, migration 0098_skill_sets
             ],
         ),
         (
@@ -1574,7 +1576,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         elif table == "central_certificate":
             # every certificate is kept, a newer one is a new row: none is changed or deleted (E-66; ADR-538,
-            # migration 0097_central_executor)
+            # migration 0099_central_executor)
             assert granted == {"SELECT", "INSERT"}, table
         elif table == "task_link":
             # a link is created or deleted, never changed (ADR-455 section 4, migration 0082_task_links)
