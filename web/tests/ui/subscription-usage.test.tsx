@@ -4,7 +4,8 @@
 // 5-hour window, the week and a chosen span (an invalid span is refused before any request), loading, failure and
 // reload, the empty state, and the usage through DFX access per person with the link to "Credit and usage". The
 // sub-page itself (2026-12-02): reached through its lazy route also directly, linked from "My subscriptions" and back,
-// read only while it is open (`/subscriptions` reads no usage), the same guard and the subscriptions' own loading and
+// read only while it is open (`/subscriptions` reads no usage overview, only the hourly sums of its bar chart), the
+// same guard and the subscriptions' own loading and
 // failure. The data come from the fake hub routes.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -16,7 +17,6 @@ import { routes } from '../../src/ui/screens/subscriptions/routes';
 import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
 import { SubscriptionUsageScreen } from '../../src/ui/screens/subscriptions/SubscriptionUsageScreen';
 import { REFRESH_MS } from '../../src/ui/subscriptions/useSubscriptions';
-import { BILLING } from '../core/billing/world';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
 import { T0 } from '../core/log/world';
 import { mount } from './chat-world';
@@ -137,6 +137,20 @@ describe('who used how much', () => {
     expect(within(theirs!).getByTestId('subusage.estimated')).toHaveTextContent('—');
   });
 
+  it('names another owner’s further subscription by its ID, never by its owner, also one the list does not hold (ADR-703)', async () => {
+    const t = await world();
+    // the list holds no `shared` (no longer shared): the heading still names no owner
+    t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [] }));
+    const foreign = entry(t, { subscription_id: OTHER, owner_id: OWNER, own: false, total: null });
+    t.client.on(USAGE, () => ({ period: 'five_hour', subscriptions: [foreign] }));
+    open(t);
+    await waitFor(() => expect(blocks()).toHaveLength(1));
+    expect(within(blocks()[0]!).getByRole('heading', { level: 2 })).toHaveTextContent(
+      `Shared subscriptionID: ${OTHER}`,
+    );
+    expect(blocks()[0]).not.toHaveTextContent('Subscription of');
+  });
+
   it('switches to the week and to a chosen span, and refuses an invalid span', async () => {
     const t = await world();
     t.client.on(USAGE, (_body, target) => {
@@ -198,29 +212,18 @@ describe('who used how much', () => {
     expect(screen.queryByTestId('subusage.total')).toBeNull();
   });
 
-  it('lists the usage through DFX access per person and links to credit and usage', async () => {
+  it('links the usage through DFX access to the page "Credit and usage", its one place (ADR-642)', async () => {
     const t = await world();
     t.client.on(USAGE, () => ({ period: 'five_hour', subscriptions: [] }));
-    const people = [{ user_id: t.me.id, tokens_micro_usd: 1_500_000, runtime_micro_usd: 0, tokens: 10, runtime_ms: 0 }];
-    const route = `GET /v1/orgs/${t.org}/billing`;
-    // a refused billing read leaves the link only
-    let billing: () => unknown = () => {
-      throw new HubError('forbidden', 403);
-    };
-    t.client.on(route, () => billing());
     const { router } = open(t);
     expect(await screen.findByTestId('subusage.dfx')).toHaveTextContent('No organization chosen.');
+    expect(screen.queryByTestId('subusage.dfx.link')).toBeNull();
     act(() => setActiveOrg(t.store, t.org));
-    await waitFor(() => expect(t.client.of(route)).toHaveLength(1));
-    await act(async () => undefined);
+    // the table per person is on the page of the organization only: not read, not shown here
     expect(screen.queryByTestId('subusage.dfx.people')).toBeNull();
-    billing = () => ({ ...BILLING, people });
-    act(() => setActiveOrg(t.store, null));
-    act(() => setActiveOrg(t.store, t.org));
-    expect(await screen.findByTestId('subusage.dfx.people')).toHaveTextContent('$1.50');
+    expect(t.client.of(`GET /v1/orgs/${t.org}/billing`)).toHaveLength(0);
     fireEvent.click(screen.getByTestId('subusage.dfx.link'));
-    expect(router.state.location.pathname).toBe('/settings');
-    expect(router.state.location.hash).toBe('#billing');
+    expect(router.state.location.pathname).toBe(`/o/${t.org}/billing`);
   });
 
   it('drops answers that arrive after the page was left', async () => {
@@ -228,9 +231,7 @@ describe('who used how much', () => {
     setActiveOrg(t.store, t.org);
     let usage: (value: unknown) => void = () => undefined;
     let refuse: (error: unknown) => void = () => undefined;
-    let billing: (value: unknown) => void = () => undefined;
     t.client.on(USAGE, () => new Promise((resolve) => (usage = resolve)));
-    t.client.on(`GET /v1/orgs/${t.org}/billing`, () => new Promise((resolve) => (billing = resolve)));
     open(t);
     expect(await screen.findByTestId('subusage.loading')).toBeVisible();
     fireEvent.click(screen.getByTestId('subusage.period.week'));
@@ -243,7 +244,6 @@ describe('who used how much', () => {
     await act(async () => {
       first({ period: 'week', subscriptions: [] });
       refuse(new HubError('not_found', 404));
-      billing({ ...BILLING, people: [] });
     });
     expect(screen.queryByTestId('subusage.section')).toBeNull();
   });
@@ -275,11 +275,11 @@ describe('the sub-page of "My subscriptions"', () => {
     expect(t.client.of(USAGE)).toHaveLength(1);
   });
 
-  it('is linked from "My subscriptions", which reads no usage, and links back', async () => {
+  it('is linked from "My subscriptions", which reads no usage overview, and links back', async () => {
     const t = await world();
     t.client.on(USAGE, () => ({ period: 'five_hour', subscriptions: [entry(t)] }));
     const { router } = mount(t, PAGES, '/subscriptions');
-    // the subscriptions are read and shown: the page has everything it shows, and still no usage request
+    // the subscriptions are read and shown: the page has everything it shows, and still no request of the overview
     expect(await screen.findByTestId('subscriptions.add')).toBeVisible();
     expect(screen.queryByTestId('subusage.section')).toBeNull();
     expect(t.client.of(USAGE)).toHaveLength(0);

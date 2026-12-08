@@ -1,27 +1,34 @@
 """Workgroup and device lists (03-api.md section 4.5).
 
-- `workgroup(wg)`: `{wg_id, org_id, is_default, epoch, devices, members, placement}`; `epoch` is the current epoch of
+- `workgroup(wg)`: `{wg_id, org_id, is_default, epoch, devices, members, vm_per_task}` (the route adds the default
+  placement, `agent_hub.placement.service.view`); `epoch` is the current epoch of
   the workgroup key (`scope_epoch`), `devices` the active devices assigned to the workgroup (as the scheduler sees
   them: active org members with `device.state = active`), newest enrolment first, with presence, capacity,
   `capacity_low`, `assigned_via` (`org` for a device assigned to the whole organization, else `workgroup`; display
   data, clients decide key recipients from the verified log, ADR-075 section 5) and `vms` (the workgroup's live VMs
-  on the device with their occupying sessions, their golden and the switch status `upgrade` the device reported,
-  ADR-093 section 3) and `name_hint` (the hardware name its runner proposed, `agent_hub.device.name_hint`; absent
-  while none is known); `members` the users with access (active members, not revoked),
-  newest grant first; `placement` the workgroup's default device and VM (as stored).
+  on the device with their occupying sessions, their golden and the switch status `upgrade` the device reported with
+  the hub's `status` and `without_state`, `agent_hub.vmswitch.service.shown`, ADR-093 section 3) and `name_hint` (the
+  hardware name its runner proposed, `agent_hub.device.name_hint`; absent while none is known); `members` the users
+  with access (active members, not revoked), newest grant first.
 - `candidates(wg)`: the platform devices the browser may assign to the workgroup (03-api.md section 4.6.1 step 1):
   certified (`certified_seq` = `platform_seq` of the `device_certify` entry the browser verifies), `active`, not yet
   assigned to it, and only when the org has platform access (ADR-026; otherwise none). Order: online devices first,
   then the highest free VM slots, the highest free VM memory, the smallest ID - the browser picks the first one, and
   an offline device would leave the first task waiting.
 - `org_devices(org, user)`: every active device member of the org (org devices and assigned platform devices) with
-  state, presence (`last_seen_at` = the last heartbeat while connected), agent version, capacity, `capacity_low`, the
-  workgroups it is assigned to, `assigned_org` (assigned to the whole organization) and `vms` (live VMs of the
+  state, presence (`last_seen_at` = the last heartbeat, kept after the device went offline; NULL for a device
+  without a stored contact, `agent_hub.stream.presence`), agent version, capacity, `capacity_low`
+  with `capacity_reasons` (`scheduler.core.Capacity.warning`, also in `workgroup` and `candidates`), the workgroups it
+  is assigned to, `assigned_org` (assigned to the whole organization) and `vms` (live VMs of the
   workgroups the user can read, with workgroup and occupying sessions, ordered by VM ID) and `name_hint` (as above);
   newest enrolment first. A platform device also carries `serves` (ADR-471, rule E-50): the number of organizations
   it serves (it joins every organization with platform access by itself; one that excludes it for lack of platform
   access does not count), whether it joined this one by itself (`agent_hub.platformjoin.sql.self_joined`), and
   its occupying sessions and live VMs over every organization - counts only, nothing about other organizations.
+
+Every device row of these lists carries the capacity fields of `agent_hub.scheduler.core.Capacity.fields` (the reported
+`capacity`, `capacity_low` with `capacity_reasons`, `memory_use`, `cpu_use` and `session_limit`): the scheduler's
+own rule, served once, which the clients show without judging the inputs again.
 
 Both lists are bounded (ADR-086 section 2, `agent_hub.events.paging`): without `before`/`limit` at most `DEVICES_MAX`
 devices (the newest enrolments; `truncated: true` when cut, the candidates are ranked within them), or one page in
@@ -42,6 +49,7 @@ from agent_hub.events import paging
 from agent_hub.platformjoin.sql import self_joined
 from agent_hub.scheduler.core import Capacity
 from agent_hub.scheduler.load import OCCUPYING, online_after
+from agent_hub.vmswitch.service import shown
 
 Connection = psycopg.Connection[Any]
 DEVICES_MAX = paging.CAP_LARGE
@@ -64,11 +72,6 @@ def _name_hint(stored: str | None) -> dict[str, str]:
     """`name_hint` of a device row: the hardware name its runner proposed (`agent_hub.device.name_hint`), left out
     while none is known."""
     return {} if stored is None else {"name_hint": stored}
-
-
-def _capacity(stored: Any) -> tuple[dict[str, Any], bool]:
-    capacity = Capacity.of(stored)
-    return capacity.json(), capacity.low
 
 
 def _vm_rows(connection: Connection, where: str, params: tuple[Any, ...]) -> list[tuple[Any, ...]]:
@@ -94,11 +97,18 @@ def workgroup(connection: Connection, wg_id: UUID, now: datetime, online_seconds
     vms: dict[str, list[dict[str, Any]]] = {}
     for device, vm_id, _wg, state, sessions, golden, upgrade in _vm_rows(connection, "v.wg_id = %s", (wg_id,)):
         vms.setdefault(str(device), []).append(
-            {"vm_id": vm_id, "state": state, "sessions": int(sessions), "golden_version": golden, "upgrade": upgrade}
+            {
+                "vm_id": vm_id,
+                "state": state,
+                "sessions": int(sessions),
+                "golden_version": golden,
+                "upgrade": shown(upgrade),
+            }
         )
     devices = []
     for found in connection.execute(
-        "SELECT d.id, d.kind, p.last_heartbeat_at > %s, d.capacity, EXISTS (SELECT 1 FROM hub.org_device o"
+        "SELECT d.id, d.kind, p.disconnected_at IS NULL AND p.last_heartbeat_at > %s, d.capacity,"
+        " EXISTS (SELECT 1 FROM hub.org_device o"
         " WHERE o.org_id = m.org_id AND o.device_id = d.id AND o.unassigned_seq IS NULL), d.name_hint"
         " FROM hub.wg_device a"
         " JOIN hub.org_member m ON m.org_id = %s AND m.principal_id = a.device_id AND m.removed_seq IS NULL"
@@ -107,14 +117,12 @@ def workgroup(connection: Connection, wg_id: UUID, now: datetime, online_seconds
         " WHERE a.wg_id = %s AND a.unassigned_seq IS NULL ORDER BY d.enrolled_at DESC, d.id DESC",
         (online_after(now, online_seconds), row[0], wg_id),
     ):
-        capacity, low = _capacity(found[3])
         devices.append(
             {
                 "device_id": str(found[0]),
                 "kind": found[1],
                 "online": bool(found[2]),
-                "capacity": capacity,
-                "capacity_low": low,
+                **Capacity.of(found[3]).fields(),
                 "assigned_via": "org" if found[4] else "workgroup",
                 "vms": vms.get(str(found[0]), []),
                 **_name_hint(found[5]),
@@ -136,7 +144,6 @@ def workgroup(connection: Connection, wg_id: UUID, now: datetime, online_seconds
         "epoch": int(row[2] or 1),
         "devices": devices,
         "members": members,
-        "placement": placement(connection, wg_id),
         "vm_per_task": vm_per_task(connection, wg_id),
     }
 
@@ -147,12 +154,6 @@ def vm_per_task(connection: Connection, wg_id: UUID) -> bool:
     return row is not None and bool(row[0])
 
 
-def placement(connection: Connection, wg_id: UUID) -> dict[str, Any] | None:
-    """The stored default device and VM of the workgroup."""
-    row = connection.execute("SELECT device_id, vm_id FROM hub.wg_placement WHERE wg_id = %s", (wg_id,)).fetchone()
-    return None if row is None else {"device_id": str(row[0]), "vm_id": row[1]}
-
-
 def candidates(
     connection: Connection, wg_id: UUID, now: datetime, online_seconds: int, window: paging.Window
 ) -> dict[str, Any]:
@@ -160,7 +161,8 @@ def candidates(
     params: dict[str, Any] = {"online": online_after(now, online_seconds), "wg": wg_id, "limit": window.limit + 1}
     found, more = paging.cut(
         connection.execute(
-            "SELECT d.id, d.certified_seq, d.kem_pub, d.sig_pub, COALESCE(p.last_heartbeat_at > %(online)s, false),"
+            "SELECT d.id, d.certified_seq, d.kem_pub, d.sig_pub, COALESCE(p.disconnected_at IS NULL"
+            " AND p.last_heartbeat_at > %(online)s, false),"
             " d.capacity, d.enrolled_at FROM hub.device d LEFT JOIN hub.device_presence p ON p.device_id = d.id"
             " WHERE d.kind = 'platform' AND d.state = 'active' AND d.certified_seq IS NOT NULL"
             " AND EXISTS (SELECT 1 FROM hub.wg w JOIN hub.org o ON o.id = w.org_id WHERE w.id = %(wg)s"
@@ -182,8 +184,7 @@ def candidates(
                     "platform_seq": int(row[1]),
                     "pub": {"kem": b64u_encode(bytes(row[2])), "sig": b64u_encode(bytes(row[3]))},
                     "online": bool(row[4]),
-                    "capacity": capacity.json(),
-                    "capacity_low": capacity.low,
+                    **capacity.fields(),
                 },
             )
         )
@@ -221,7 +222,9 @@ def org_devices(
             " EXISTS (SELECT 1 FROM hub.org_device o WHERE o.org_id = m.org_id AND o.device_id = d.id"
             f" AND o.unassigned_seq IS NULL) AND {self_joined('m.org_id', 'd.id')},"
             " (SELECT count(*) FROM hub.session s WHERE s.device_id = d.id AND s.state = ANY(%(occupying)s)),"
-            " (SELECT count(*) FROM hub.vm v WHERE v.device_id = d.id AND v.state <> 'deleted')"
+            " (SELECT count(*) FROM hub.vm v WHERE v.device_id = d.id AND v.state <> 'deleted'),"
+            # a row whose connection ended keeps the last contact time but is offline (agent_hub.stream.presence)
+            " p.disconnected_at IS NULL"
             " FROM hub.org_member m JOIN hub.device d ON d.id = m.principal_id"
             " LEFT JOIN hub.device_presence p ON p.device_id = d.id"
             f" WHERE m.org_id = %(org)s AND m.kind = 'device' AND m.removed_seq IS NULL{_keyset(window, params)}"
@@ -232,18 +235,16 @@ def org_devices(
     )
     devices = []
     for row in rows:
-        capacity, low = _capacity(row[5])
         seen = row[3]
         devices.append(
             {
                 "device_id": str(row[0]),
                 "kind": row[1],
                 "state": row[2],
-                "online": seen is not None and seen > online_after(now, online_seconds),
+                "online": seen is not None and bool(row[14]) and seen > online_after(now, online_seconds),
                 "last_seen_at": None if seen is None else format_time(seen),
                 "agent_version": row[4],
-                "capacity": capacity,
-                "capacity_low": low,
+                **Capacity.of(row[5]).fields(),
                 "assigned_wgs": [str(wg) for wg in row[6]],
                 "assigned_org": bool(row[7]),
                 "vms": vms.get(str(row[0]), []),

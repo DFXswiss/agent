@@ -1,7 +1,9 @@
-// U-WEB-ui-subscriptions-nav (KOR-68): the navigation entry "Subscriptions" ("Abos") of the page "My subscriptions" –
-// discovered right below Orchestrator, in the desktop navigation and on a phone under "More" (the bottom bar keeps its
-// fixed slots), marked as the current page on `/subscriptions` and its sub-page `/subscriptions/usage` (not on a path
-// that only starts with the same letters, nor elsewhere), labelled in every locale and hidden while signed out.
+// U-WEB-ui-subscriptions-nav (KOR-68, ADR-642): the category "AI subscriptions" ("KI-Abos") of the navigation tree –
+// its pages (overview, who used how much, manage, model access) discovered right below Orchestrator; the main
+// navigation shows the category once and leads to its first page, on a phone under "More" (the bottom bar keeps its
+// fixed slots); the category is the current item on every page of it (not on a path that only starts with the same
+// letters, nor elsewhere); the sub-navigation of its pages marks the current page; labelled in every locale and hidden
+// while signed out.
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
@@ -15,15 +17,17 @@ import { type NavEntry, navEntries } from '../../src/ui/nav';
 import { BAR_IDS, BottomNav } from '../../src/ui/responsive/BottomNav';
 import { nav as orchestratorNav } from '../../src/ui/screens/orchestrator/nav';
 import { nav } from '../../src/ui/screens/subscriptions/nav';
+import { CategoryNav } from '../../src/ui/shell/CategoryNav';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { Nav } from '../../src/ui/shell/Nav';
 
 const ME = '0190f000-0000-7000-8000-0000000000e1';
+const PAGES = ['subscriptions', 'subscriptions-usage', 'subscriptions-manage', 'subscriptions-access'];
 
-/** The discovered entries of the bar plus the new one, without their own badge components (not under test here). */
+/** The discovered entries of the bar and of the category, without their own badge components (not under test here). */
 function entries(): NavEntry[] {
   return navEntries()
-    .filter((entry) => ['home', 'orchestrator', 'tasks', 'subscriptions'].includes(entry.id))
+    .filter((entry) => ['home', 'orchestrator', 'tasks', ...PAGES].includes(entry.id))
     .map(({ Badge: _badge, ...entry }) => entry);
 }
 
@@ -36,6 +40,7 @@ function shell(path: string, options: { signedIn?: boolean; locale?: Locale } = 
   const element = (
     <>
       <Nav entries={list} />
+      <CategoryNav entries={list} />
       <BottomNav entries={list} />
     </>
   );
@@ -43,6 +48,8 @@ function shell(path: string, options: { signedIn?: boolean; locale?: Locale } = 
     [
       { path: '/subscriptions', element },
       { path: '/subscriptions/usage', element },
+      { path: '/subscriptions/manage', element },
+      { path: '/subscriptions/access', element },
       { path: '/subscriptionsx', element },
       { path: '/orchestrator', element },
       { path: '/o/:org', element },
@@ -60,89 +67,209 @@ function shell(path: string, options: { signedIn?: boolean; locale?: Locale } = 
   return { router };
 }
 
-describe('subscriptions navigation entry', () => {
-  it('is discovered right below Orchestrator and links to /subscriptions', () => {
-    expect(nav).toEqual([
+describe('the category "AI subscriptions"', () => {
+  it('has its four pages, discovered right below Orchestrator', () => {
+    expect(nav.map(({ id, to, labelKey, category, hidden }) => ({ id, to, labelKey, category, hidden }))).toEqual([
       {
         id: 'subscriptions',
-        order: 17,
         to: '/subscriptions',
-        labelKey: 'subscriptionsnav.nav',
+        labelKey: 'shell.page.subscriptions',
+        category: 'ai',
         hidden: signedOut,
-        nested: true,
+      },
+      {
+        id: 'subscriptions-usage',
+        to: '/subscriptions/usage',
+        labelKey: 'shell.page.usage',
+        category: 'ai',
+        hidden: signedOut,
+      },
+      {
+        id: 'subscriptions-manage',
+        to: '/subscriptions/manage',
+        labelKey: 'shell.page.manage',
+        category: 'ai',
+        hidden: signedOut,
+      },
+      {
+        id: 'subscriptions-access',
+        to: '/subscriptions/access',
+        labelKey: 'shell.page.access',
+        category: 'ai',
+        hidden: signedOut,
       },
     ]);
-    // one signed-in check for both entries of signed-in users
+    // one signed-in check for the entries of signed-in users
     expect(orchestratorNav[0]!.hidden).toBe(signedOut);
     const ids = navEntries().map((entry) => entry.id);
     expect(ids.indexOf('subscriptions')).toBe(ids.indexOf('orchestrator') + 1);
-    expect(BAR_IDS).not.toContain('subscriptions');
+    expect(BAR_IDS).not.toContain('ai');
   });
 
   it('has a label in every locale', () => {
-    const labels = Object.fromEntries(LOCALES.map((locale) => [locale, createI18n(locale).t('subscriptionsnav.nav')]));
-    expect(labels).toEqual({ de: 'Abos', en: 'Subscriptions' });
+    const labels = Object.fromEntries(
+      LOCALES.map((locale) => [locale, createI18n(locale).t('shell.category.ai')] as const),
+    );
+    expect(labels).toEqual({ de: 'KI-Abos', en: 'AI subscriptions' });
   });
 
-  it('is current in the desktop navigation on /subscriptions and its sub-page, the others stay exact', async () => {
+  it('is one item of the main navigation, current on every page of it, the others stay exact', async () => {
     const { router } = shell('/subscriptions');
     const desktop = screen.getByTestId('shell.nav');
-    const link = within(desktop).getByTestId('shell.nav.subscriptions');
+    const link = within(desktop).getByTestId('shell.nav.ai');
     expect(link).toHaveAttribute('href', '/subscriptions');
-    expect(link).toHaveTextContent('Subscriptions');
+    expect(link).toHaveTextContent('AI subscriptions');
     expect(link).toHaveAttribute('aria-current', 'page');
     expect(within(desktop).getByTestId('shell.nav.home')).not.toHaveAttribute('aria-current');
     expect(within(desktop).getByTestId('shell.nav.orchestrator')).not.toHaveAttribute('aria-current');
-    // the entries keep their order: Home, Tasks, Orchestrator, Subscriptions
+    // the top level keeps its order: Home, Tasks, Orchestrator, AI subscriptions – no page of a category on its own
     expect(
       within(desktop)
         .getAllByRole('link')
         .map((item) => item.dataset.testid),
-    ).toEqual(['shell.nav.home', 'shell.nav.tasks', 'shell.nav.orchestrator', 'shell.nav.subscriptions']);
-    // the sub-page "Who used how much" keeps the entry current
-    await act(async () => router.navigate('/subscriptions/usage'));
-    expect(screen.getByTestId('shell.nav.subscriptions')).toHaveAttribute('aria-current', 'page');
-    expect(screen.getByTestId('shell.nav.home')).not.toHaveAttribute('aria-current');
-    // a path that only starts with the same letters is no sub-page
+    ).toEqual(['shell.nav.home', 'shell.nav.work', 'shell.nav.orchestrator', 'shell.nav.ai']);
+    for (const page of ['/subscriptions/usage', '/subscriptions/manage', '/subscriptions/access']) {
+      await act(async () => router.navigate(page));
+      expect(screen.getByTestId('shell.nav.ai')).toHaveAttribute('aria-current', 'page');
+      expect(screen.getByTestId('shell.nav.home')).not.toHaveAttribute('aria-current');
+    }
+    // a path that only starts with the same letters is no page of it
     await act(async () => router.navigate('/subscriptionsx'));
-    expect(screen.getByTestId('shell.nav.subscriptions')).not.toHaveAttribute('aria-current');
+    expect(screen.getByTestId('shell.nav.ai')).not.toHaveAttribute('aria-current');
+    expect(screen.queryByTestId('shell.subnav')).toBeNull();
     await act(async () => router.navigate('/orchestrator'));
-    expect(screen.getByTestId('shell.nav.subscriptions')).not.toHaveAttribute('aria-current');
+    expect(screen.getByTestId('shell.nav.ai')).not.toHaveAttribute('aria-current');
     expect(screen.getByTestId('shell.nav.orchestrator')).toHaveAttribute('aria-current', 'page');
     // an entry without `nested` stays current only on its own path: Home is not current on an org page below it
     await act(async () => router.navigate('/o/o1/tasks'));
     expect(screen.getByTestId('shell.nav.home')).not.toHaveAttribute('aria-current');
-    expect(screen.getByTestId('shell.nav.tasks')).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByTestId('shell.nav.work')).toHaveAttribute('aria-current', 'page');
+    // a category with one visible page has no sub-navigation
+    expect(screen.queryByTestId('shell.subnav')).toBeNull();
   });
 
-  it('is current in "More" on a phone on the sub-page too', () => {
-    shell('/subscriptions/usage');
-    fireEvent.click(screen.getByTestId('shell.bottom.more'));
-    expect(screen.getByTestId('shell.more.subscriptions')).toHaveAttribute('aria-current', 'page');
+  it('shows its pages as the sub-navigation and marks the current one', async () => {
+    const { router } = shell('/subscriptions/usage');
+    const sub = screen.getByTestId('shell.subnav');
+    expect(sub).toHaveAttribute('data-category', 'ai');
+    expect(sub).toHaveAccessibleName('AI subscriptions');
+    expect(
+      within(sub)
+        .getAllByRole('link')
+        .map((link) => [link.textContent, link.getAttribute('href')]),
+    ).toEqual([
+      ['Overview', '/subscriptions'],
+      ['Who used how much', '/subscriptions/usage'],
+      ['Manage subscriptions', '/subscriptions/manage'],
+      ['Model access', '/subscriptions/access'],
+    ]);
+    expect(within(sub).getByTestId('shell.subnav.subscriptions-usage')).toHaveAttribute('aria-current', 'page');
+    expect(within(sub).getByTestId('shell.subnav.subscriptions')).not.toHaveAttribute('aria-current');
+    fireEvent.click(within(sub).getByTestId('shell.subnav.subscriptions-access'));
+    expect(router.state.location.pathname).toBe('/subscriptions/access');
+    expect(screen.getByTestId('shell.subnav.subscriptions-access')).toHaveAttribute('aria-current', 'page');
   });
 
-  it('is under "More" on a phone, current on /subscriptions, and opens the page', async () => {
+  it('leaves out a page that needs an organization while none is active', () => {
+    const store = createStore();
+    setSession(store, ME, { keyId: 'k', expiresAt: Date.now() + 3_600_000 });
+    setPhase(store, 'unlocked');
+    const list: NavEntry[] = [
+      { id: 'a', order: 1, to: '/x', labelKey: 'a', category: 'org' },
+      { id: 'b', order: 2, to: '/o/:org/b', labelKey: 'b', category: 'org' },
+      { id: 'c', order: 3, to: '/y', labelKey: 'c', category: 'org' },
+    ];
+    const router = createMemoryRouter([{ path: '/x', element: <CategoryNav entries={list} /> }], {
+      initialEntries: ['/x'],
+    });
+    render(
+      <AppEnvProvider value={{ app: { store } as never, credentials: {} as never, origin: 'https://hub.example' }}>
+        <I18nProvider value={createI18n('en')}>
+          <RouterProvider router={router} />
+        </I18nProvider>
+      </AppEnvProvider>,
+    );
+    expect(
+      within(screen.getByTestId('shell.subnav'))
+        .getAllByRole('link')
+        .map((link) => link.getAttribute('href')),
+    ).toEqual(['/x', '/y']);
+  });
+
+  it('leaves out a category whose pages all need an organization while none is active', () => {
+    const store = createStore();
+    setSession(store, ME, { keyId: 'k', expiresAt: Date.now() + 3_600_000 });
+    setPhase(store, 'unlocked');
+    const list: NavEntry[] = [
+      { id: 'a', order: 1, to: '/x', labelKey: 'a' },
+      { id: 'b', order: 2, to: '/o/:org/b', labelKey: 'b', category: 'org' },
+      { id: 'c', order: 3, to: '/o/:org/c', labelKey: 'c', category: 'org' },
+      { id: 'd', order: 4, to: '/o/:org/d', labelKey: 'd' },
+      { id: 'e', order: 5, to: '/settings', labelKey: 'e', category: 'account' },
+    ];
+    const router = createMemoryRouter([{ path: '/x', element: <Nav entries={list} /> }], { initialEntries: ['/x'] });
+    render(
+      <AppEnvProvider value={{ app: { store } as never, credentials: {} as never, origin: 'https://hub.example' }}>
+        <I18nProvider value={createI18n('en')}>
+          <RouterProvider router={router} />
+        </I18nProvider>
+      </AppEnvProvider>,
+    );
+    // the entry `a` only: the category's pages and `d` need an org, the category "Account" is not in the menu
+    expect(
+      within(screen.getByTestId('shell.nav'))
+        .getAllByRole('link')
+        .map((link) => link.dataset.testid),
+    ).toEqual(['shell.nav.a']);
+    expect(screen.getByTestId('shell.nav.a')).toHaveAttribute('aria-current', 'page');
+  });
+
+  it("shows the sum of its pages' badges on a category", () => {
+    const store = createStore();
+    setSession(store, ME, { keyId: 'k', expiresAt: Date.now() + 3_600_000 });
+    setPhase(store, 'unlocked');
+    setActiveOrg(store, 'o1');
+    const list: NavEntry[] = [
+      { id: 'b', order: 2, to: '/o/:org/b', labelKey: 'b', category: 'watch', badge: () => 2 },
+      { id: 'c', order: 3, to: '/o/:org/c', labelKey: 'c', category: 'watch', badge: () => 3 },
+    ];
+    const router = createMemoryRouter([{ path: '/x', element: <Nav entries={list} /> }], { initialEntries: ['/x'] });
+    render(
+      <AppEnvProvider value={{ app: { store } as never, credentials: {} as never, origin: 'https://hub.example' }}>
+        <I18nProvider value={createI18n('en')}>
+          <RouterProvider router={router} />
+        </I18nProvider>
+      </AppEnvProvider>,
+    );
+    expect(screen.getByTestId('shell.nav.watch')).toHaveAttribute('href', '/o/o1/b');
+    expect(screen.getByTestId('shell.nav.watch.badge')).toHaveTextContent('5');
+  });
+
+  it('is under "More" on a phone, current on its pages, and opens the overview', async () => {
     const { router } = shell('/o/o1');
     const bar = screen.getByTestId('shell.bottom');
-    expect(within(bar).queryByTestId('shell.bottom.subscriptions')).toBeNull();
+    expect(within(bar).queryByTestId('shell.bottom.ai')).toBeNull();
     fireEvent.click(within(bar).getByTestId('shell.bottom.more'));
     const sheet = screen.getByTestId('shell.more');
-    const entry = within(sheet).getByTestId('shell.more.subscriptions');
+    const entry = within(sheet).getByTestId('shell.more.ai');
     expect(entry).toHaveAttribute('href', '/subscriptions');
-    expect(entry).toHaveTextContent('Subscriptions');
+    expect(entry).toHaveTextContent('AI subscriptions');
     expect(entry).not.toHaveAttribute('aria-current');
+    // the category "Tasks" is the bar's Tasks, not an item of "More"
+    expect(within(sheet).queryByTestId('shell.more.work')).toBeNull();
     fireEvent.click(entry);
     expect(router.state.location.pathname).toBe('/subscriptions');
     expect(screen.queryByTestId('shell.more')).toBeNull();
     fireEvent.click(screen.getByTestId('shell.bottom.more'));
-    expect(screen.getByTestId('shell.more.subscriptions')).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByTestId('shell.more.ai')).toHaveAttribute('aria-current', 'page');
   });
 
-  it('shows the German label "Abos"', () => {
+  it('shows the German label "KI-Abos"', () => {
     shell('/subscriptions', { locale: 'de' });
-    expect(screen.getByTestId('shell.nav.subscriptions')).toHaveTextContent('Abos');
+    expect(screen.getByTestId('shell.nav.ai')).toHaveTextContent('KI-Abos');
+    expect(screen.getByTestId('shell.subnav.subscriptions')).toHaveTextContent('Übersicht');
     fireEvent.click(screen.getByTestId('shell.bottom.more'));
-    expect(screen.getByTestId('shell.more.subscriptions')).toHaveTextContent('Abos');
+    expect(screen.getByTestId('shell.more.ai')).toHaveTextContent('KI-Abos');
   });
 
   it('is hidden while signed out', () => {
@@ -151,12 +278,12 @@ describe('subscriptions navigation entry', () => {
     // the navigation itself is there (Home, Tasks), only the entries of signed-in users are not
     const desktop = screen.getByTestId('shell.nav');
     expect(within(desktop).getByTestId('shell.nav.home')).toBeInTheDocument();
-    expect(within(desktop).getByTestId('shell.nav.tasks')).toBeInTheDocument();
+    expect(within(desktop).getByTestId('shell.nav.work')).toBeInTheDocument();
     expect(within(desktop).queryByTestId('shell.nav.orchestrator')).toBeNull();
-    expect(within(desktop).queryByTestId('shell.nav.subscriptions')).toBeNull();
+    expect(within(desktop).queryByTestId('shell.nav.ai')).toBeNull();
     fireEvent.click(screen.getByTestId('shell.bottom.more'));
     const sheet = screen.getByTestId('shell.more');
-    expect(within(sheet).getByTestId('shell.more.settings')).toBeInTheDocument();
-    expect(within(sheet).queryByTestId('shell.more.subscriptions')).toBeNull();
+    expect(within(sheet).getByTestId('shell.more.security')).toBeInTheDocument();
+    expect(within(sheet).queryByTestId('shell.more.ai')).toBeNull();
   });
 });

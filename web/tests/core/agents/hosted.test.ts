@@ -1,12 +1,14 @@
-// U-WEB-core (ADR-320): the hosted orchestrator started in the background – found or created in the user's private
-// organization with `orchestrator: true`, its main session waited for (an ended one prompted again), the approval of
-// ADR-082 section 6 run without a dialog with the unlocked identity, the claim waited for; every refusal ends the start
-// with its code, a locked identity with `unauthorized`.
+// U-WEB-core (ADR-320, ADR-763): the user's one hosted orchestrator and its start in the background – found, or created
+// once in the user's private organization with `orchestrator: true` (a refusal because it exists already reads it
+// again: get or create, never two), its main session waited for (an ended or closed one prompted again), the approval of
+// ADR-082 section 6 run without a dialog with the unlocked identity, the claim waited for; every other refusal ends the
+// start with its code, a locked identity with `unauthorized`.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   CLAIM_MS,
   type HostedEnv,
   type HostedStatus,
+  isExists,
   loadHosted,
   parseHosted,
   privateOrg,
@@ -64,16 +66,18 @@ vi.mock('../../../src/core/agents/list', async (original) => ({
 }));
 
 const TASK = '01a22cd6-b129-723e-b1b6-1149bfc846bc';
+const OTHER = '01a22cd6-b129-7aaa-b1b6-1149bfc846bc';
 const SESSION = '01a22cdd-9c7d-774b-b550-7da7c7bb9bee';
 const PAIRING = '01a22cdd-9c7d-7aaa-b550-7da7c7bb9bee';
 const T = '2026-11-30T12:00:00.000Z';
+const USED = '2026-11-30T12:05:00.000Z';
 
 type Answer = Record<string, unknown>;
 
 /** The status the hub computes (`agent_hub.agents.hosted.status`) for the answer's session and agent. */
 function statusOf(session: Answer | null, agent: Answer | null, taskState: string): Answer {
   const base = { step: null, since: T, reason: null, until: null, resumable: false, prompt_waiting: false };
-  if (taskState === 'closed') return { ...base, phase: 'closed' };
+  if (taskState === 'closed') return { ...base, phase: 'closed', resumable: true };
   const state = session?.state as string | undefined;
   if (state === undefined || state === 'stopped' || state === 'failed')
     return { ...base, phase: 'ended', resumable: true };
@@ -83,6 +87,33 @@ function statusOf(session: Answer | null, agent: Answer | null, taskState: strin
   return { ...base, phase: 'starting', step: state };
 }
 
+function entry(
+  t: TaskWorld,
+  session: Answer | null,
+  agent: Answer | null = null,
+  task = TASK,
+  taskState = 'working',
+  status: Answer = statusOf(session, agent, taskState),
+): Answer {
+  return {
+    task_id: task,
+    number: 1,
+    org_id: t.org,
+    wg_id: t.wg,
+    task_state: taskState,
+    created_at: T,
+    session,
+    agent,
+    status,
+  };
+}
+
+/** The answer of `GET /v1/me/orchestrator` naming `found` (null: the user has none). */
+function named(found: Answer | null): Answer {
+  return { orchestrator: found, orchestrators: found === null || found.task_state === 'closed' ? [] : [found] };
+}
+
+/** The answer with the orchestrator of `TASK` in this state. */
 function hosted(
   t: TaskWorld,
   session: Answer | null,
@@ -90,22 +121,12 @@ function hosted(
   taskState = 'working',
   status: Answer = statusOf(session, agent, taskState),
 ): Answer {
-  return {
-    orchestrator: {
-      task_id: TASK,
-      org_id: t.org,
-      wg_id: t.wg,
-      task_state: taskState,
-      created_at: T,
-      session,
-      agent,
-      status,
-    },
-  };
+  return named(entry(t, session, agent, TASK, taskState, status));
 }
 
+const NONE = { orchestrator: null, orchestrators: [] };
 const running = (state = 'idle'): Answer => ({ session_id: SESSION, state, device_id: null });
-const ACTIVE = { agent_id: PAIRING, state: 'active' };
+const ACTIVE = { agent_id: PAIRING, state: 'active', last_used_at: USED };
 const UNTIL = '2026-11-30T13:00:00.000Z';
 const QUOTA = {
   phase: 'paused',
@@ -116,6 +137,7 @@ const QUOTA = {
   resumable: false,
   prompt_waiting: false,
 };
+const EXISTS = () => new HubError('orchestrator_unavailable', 409, { reason: 'exists' });
 
 interface Scene {
   readonly t: TaskWorld;
@@ -155,7 +177,7 @@ function agentsSay(t: TaskWorld, ...states: (string | null)[]) {
 
 beforeEach(() => {
   for (const mock of Object.values(mocks)) mock.mockReset();
-  mocks.prepareTask.mockResolvedValue({ body: { task_id: TASK, wg_id: 'w', events: [] } });
+  mocks.prepareTask.mockResolvedValue({ taskId: TASK, body: { task_id: TASK, wg_id: 'w', events: [] } });
   mocks.sendTask.mockResolvedValue({});
   mocks.loadTask.mockResolvedValue({ task_id: TASK });
   mocks.prepareFollowUp.mockResolvedValue({ event: 1 });
@@ -170,15 +192,18 @@ beforeEach(() => {
 });
 
 describe('parseHosted', () => {
-  it('reads none, a task without a session and a full answer, and refuses a malformed one', async () => {
+  it('reads none, a task without a session, a closed one and a full answer, and refuses a malformed one', async () => {
     const { t } = await scene();
-    expect(parseHosted({ orchestrator: null })).toBeNull();
+    expect(parseHosted(NONE)).toBeNull();
     expect(parseHosted(hosted(t, null))).toMatchObject({ taskId: TASK, orgId: t.org, session: null, agent: null });
-    const full = parseHosted(hosted(t, { ...running(), device_id: 'd' }, ACTIVE));
+    expect(parseHosted(hosted(t, null, null, 'closed'))?.status).toMatchObject({ phase: 'closed', resumable: true });
+    const full = parseHosted(
+      hosted(t, { ...running(), device_id: 'd' }, { agent_id: PAIRING, state: 'confirmed', last_used_at: null }),
+    );
     expect(full?.session).toEqual({ sessionId: SESSION, state: 'idle', deviceId: 'd' });
-    expect(full?.agent).toEqual({ agentId: PAIRING, state: 'active' });
+    expect(full?.agent).toEqual({ agentId: PAIRING, state: 'confirmed', lastUsedAt: null });
     expect(full?.status).toEqual({
-      phase: 'running',
+      phase: 'connecting',
       step: null,
       since: Date.parse(T),
       reason: null,
@@ -186,28 +211,35 @@ describe('parseHosted', () => {
       resumable: false,
       promptWaiting: false,
     });
+    expect(parseHosted(hosted(t, running(), ACTIVE))?.agent).toEqual({
+      agentId: PAIRING,
+      state: 'active',
+      lastUsedAt: Date.parse(USED),
+    });
     const paused = parseHosted(hosted(t, running('suspended'), ACTIVE, 'idle', QUOTA));
     expect(paused?.status).toMatchObject({
       phase: 'paused',
       reason: 'model_quota_exhausted',
       until: Date.parse(UNTIL),
     });
-    const base = hosted(t, null).orchestrator as Answer;
+    const base = entry(t, null);
     const status = base.status as Answer;
     for (const bad of [
       null,
       {},
+      { orchestrators: [] },
       { orchestrator: 1 },
       { orchestrator: { ...base, task_id: 3 } },
       { orchestrator: { ...base, session: 'x' } },
       { orchestrator: { ...base, agent: 'x' } },
+      { orchestrator: { ...base, agent: { ...ACTIVE, last_used_at: 3 } } },
       { orchestrator: { ...base, status: undefined } },
       { orchestrator: { ...base, status: { ...status, phase: 'sleeping' } } },
       { orchestrator: { ...base, status: { ...status, resumable: 'yes' } } },
       { orchestrator: { ...base, status: { ...status, prompt_waiting: undefined } } },
       { orchestrator: { ...base, status: { ...status, step: 4 } } },
     ]) {
-      expect(() => parseHosted(bad)).toThrow(HubError);
+      expect(() => parseHosted(bad)).toThrow('header_invalid');
     }
     // a malformed time is refused by the time parser, as `created_at` is
     expect(() => parseHosted({ orchestrator: { ...base, status: { ...status, until: 'soon' } } })).toThrow(
@@ -217,7 +249,7 @@ describe('parseHosted', () => {
 
   it('loads through the client and finds only the private organization', async () => {
     const s = await scene();
-    s.answers.push({ orchestrator: null });
+    s.answers.push(NONE);
     expect(await loadHosted(s.t.client)).toBeNull();
     ensureOrg(s.t.store, '01a22cdd-0000-7000-8000-000000000000'); // known, its log not read yet
     expect(privateOrg(s.t.context, s.t.me.id)).toBe(s.t.org);
@@ -225,39 +257,55 @@ describe('parseHosted', () => {
     const shared = await scene({ private: false });
     expect(privateOrg(shared.t.context, shared.t.me.id)).toBeNull();
   });
+
+  it('knows the refusal of a second one', () => {
+    expect(isExists(EXISTS())).toBe(true);
+    expect(isExists(new HubError('orchestrator_unavailable', 409, { reason: 'not_private' }))).toBe(false);
+    expect(isExists(new HubError('orchestrator_unavailable', 409, null))).toBe(false);
+    expect(isExists(new HubError('unavailable', 0, { reason: 'exists' }))).toBe(false);
+    expect(isExists(new Error('exists'))).toBe(false);
+  });
 });
 
 describe('startHosted', () => {
-  it('opens an active orchestrator at once', async () => {
+  it('opens the active orchestrator at once and creates nothing', async () => {
     const s = await scene();
     s.answers.push(hosted(s.t, running('working'), ACTIVE));
-    const steps: Step[] = [];
-    const started = await startHosted(s.env, (step) => steps.push(step));
+    const steps: [Step, string | null][] = [];
+    const started = await startHosted(s.env, (step, task) => steps.push([step, task]));
     expect(started).toEqual({ orgId: s.t.org, taskId: TASK, sessionId: SESSION });
-    expect(steps).toEqual(['find', 'session', 'ready']);
+    expect(steps).toEqual([
+      ['find', null],
+      ['session', TASK],
+      ['ready', TASK],
+    ]);
     expect(mocks.requestOrchestrator).not.toHaveBeenCalled();
-    expect(await startHosted(s.env)).toEqual(started); // the default progress reports nowhere
+    expect(mocks.prepareTask).not.toHaveBeenCalled();
+    expect(mocks.sendTask).not.toHaveBeenCalled();
+    expect(await startHosted(s.env)).toEqual(started); // the default progress reports nowhere; the same one again
   });
 
-  it('creates it in the private organization, waits for the session and approves it in the background', async () => {
+  it('creates it on first use, waits for the session and approves it in the background', async () => {
     const s = await scene();
-    s.answers.push(
-      { orchestrator: null },
-      hosted(s.t, null),
-      hosted(s.t, running('starting')),
-      hosted(s.t, running('idle')),
-    );
+    s.answers.push(NONE, hosted(s.t, null), hosted(s.t, running('starting')), hosted(s.t, running('idle')));
     agentsSay(s.t, 'confirmed', 'active');
-    const steps: Step[] = [];
-    const started = (await startHosted(s.env, (step) => steps.push(step))) as Started;
+    const steps: [Step, string | null][] = [];
+    const started = (await startHosted(s.env, (step, task) => steps.push([step, task]))) as Started;
     expect(started.sessionId).toBe(SESSION);
-    expect([...new Set(steps)]).toEqual(['find', 'create', 'session', 'resume', 'pairing', 'ready']);
+    expect(steps.slice(0, 3)).toEqual([
+      ['find', null],
+      ['create', null],
+      // the page learns the prepared task before it is sent
+      ['create', TASK],
+    ]);
+    expect([...new Set(steps.slice(3).map(([step]) => step))]).toEqual(['session', 'resume', 'pairing', 'ready']);
     expect(mocks.prepareTask).toHaveBeenCalledWith(s.t.context, {
       org: s.t.org,
       wg: s.t.wg,
       prompt: 'You are my orchestrator.',
       title: 'Orchestrator',
     });
+    expect(mocks.sendTask).toHaveBeenCalledTimes(1);
     expect(mocks.sendTask.mock.calls[0]![1].body.orchestrator).toBe(true);
     // a task without a session yet is prompted once, then waited for
     expect(mocks.sendFollowUp).toHaveBeenCalledTimes(1);
@@ -268,35 +316,59 @@ describe('startHosted', () => {
     expect(mocks.loadAgents).toHaveBeenCalledTimes(2);
   });
 
+  it('goes on with the one the hub stored when a creation raced with another one (get or create)', async () => {
+    const s = await scene();
+    // another tab created it between the reading and the sending: the hub refuses this one and names the other
+    s.answers.push(NONE, named(entry(s.t, running('working'), ACTIVE, OTHER)));
+    mocks.sendTask.mockRejectedValueOnce(EXISTS());
+    const started = await startHosted(s.env);
+    expect(started).toEqual({ orgId: s.t.org, taskId: OTHER, sessionId: SESSION });
+    expect(mocks.sendTask).toHaveBeenCalledTimes(1);
+    expect(mocks.sendFollowUp).not.toHaveBeenCalled();
+  });
+
   it('checks the pairing without a log state while the organization log is not read yet', async () => {
     const s = await scene();
     const unread = '01a22cdd-0000-7000-8000-000000000000';
     ensureOrg(s.t.store, unread);
-    const answer = hosted(s.t, running('idle'));
-    s.answers.push({ orchestrator: { ...(answer.orchestrator as Answer), org_id: unread } });
+    s.answers.push(named({ ...entry(s.t, running('idle')), org_id: unread }));
     agentsSay(s.t, 'active');
     await startHosted(s.env);
     expect(mocks.checkSessionPairing.mock.calls[0]![3]).toBeNull();
   });
 
-  it('prompts an ended session again and replaces a closed orchestrator', async () => {
+  it('prompts an ended session again with the first prompt', async () => {
     const s = await scene();
     s.answers.push(
-      hosted(s.t, running('stopped'), null, 'closed'),
       hosted(s.t, running('stopped')),
       hosted(s.t, running('stopped')),
       hosted(s.t, running('working'), ACTIVE),
     );
     await startHosted(s.env);
-    expect(mocks.sendTask).toHaveBeenCalledTimes(1);
+    expect(mocks.sendTask).not.toHaveBeenCalled();
     expect(mocks.sendFollowUp).toHaveBeenCalledTimes(1);
+    expect(mocks.prepareFollowUp.mock.calls[0]![2]).toBe('You are my orchestrator.');
+  });
+
+  it('reopens a closed one with the first prompt: the same task, no new one (ADR-763 section 5)', async () => {
+    const s = await scene();
+    s.answers.push(
+      hosted(s.t, running('stopped'), null, 'closed'),
+      hosted(s.t, running('requested')),
+      hosted(s.t, running('working'), ACTIVE),
+    );
+    const started = await startHosted(s.env);
+    expect(started).toMatchObject({ taskId: TASK });
+    expect(mocks.sendTask).not.toHaveBeenCalled();
+    expect(mocks.loadTask).toHaveBeenCalledWith(s.t.context, TASK);
+    expect(mocks.prepareFollowUp.mock.calls[0]![2]).toBe('You are my orchestrator.');
   });
 
   it('holds a pause that cannot go on now, without a prompt, and reports the status with each step', async () => {
     const s = await scene();
     s.answers.push(hosted(s.t, running('suspended'), ACTIVE, 'idle', QUOTA));
     const seen: [Step, HostedStatus | null][] = [];
-    const outcome = await startHosted(s.env, (step, status) => seen.push([step, status]));
+    const outcome = await startHosted(s.env, (step, _task, status) => seen.push([step, status]));
     expect(outcome).toEqual({
       held: {
         phase: 'paused',
@@ -339,32 +411,84 @@ describe('startHosted', () => {
     expect(mocks.requestOrchestrator).not.toHaveBeenCalled();
   });
 
-  it('holds a pause that stays after the resume prompt, and fails when the task is closed meanwhile', async () => {
+  it('holds a pause that stays after the resume prompt, and fails when the hub names another one meanwhile', async () => {
     const s = await scene();
     s.answers.push(hosted(s.t, running('suspended'), ACTIVE, 'idle'));
     const outcome = await startHosted(s.env);
     expect(outcome).toMatchObject({ held: { phase: 'paused', resumable: true }, resumed: true });
     expect(s.t.clock.now - RESUME_MS).toBeGreaterThanOrEqual(0);
     expect(mocks.sendFollowUp).toHaveBeenCalledTimes(1);
-    const closed = await scene();
-    closed.answers.push(hosted(closed.t, running('suspended'), ACTIVE, 'idle'), hosted(closed.t, null, null, 'closed'));
-    await expect(startHosted(closed.env)).rejects.toMatchObject({ code: 'unavailable' });
+    const other = await scene();
+    other.answers.push(
+      hosted(other.t, running('suspended'), ACTIVE, 'idle'),
+      named(entry(other.t, running('working'), ACTIVE, OTHER)),
+    );
+    await expect(startHosted(other.env)).rejects.toMatchObject({ code: 'unavailable' });
   });
 
-  it('refuses without an unlocked identity, without a private organization and when nothing comes', async () => {
+  it('refuses without an unlocked identity, without a private organization, on other refusals and when nothing comes', async () => {
     const s = await scene();
-    s.answers.push({ orchestrator: null });
+    s.answers.push(NONE);
     setIdentity(s.t.store, null);
     await expect(startHosted(s.env)).rejects.toMatchObject({ code: 'unauthorized' });
     const shared = await scene({ private: false });
-    shared.answers.push({ orchestrator: null });
+    shared.answers.push(NONE);
     await expect(startHosted(shared.env)).rejects.toMatchObject({ code: 'orchestrator_unavailable' });
+    // created, but the hub names none afterwards
     const lost = await scene();
-    lost.answers.push({ orchestrator: null });
+    lost.answers.push(NONE);
     await expect(startHosted(lost.env)).rejects.toMatchObject({ code: 'unavailable' });
+    // the sending fails otherwise: the refusal ends the start (a retry reads the hub first)
+    const unsent = await scene();
+    unsent.answers.push(NONE);
+    mocks.sendTask.mockRejectedValueOnce(new HubError('orchestrator_unavailable', 409, { reason: 'not_private' }));
+    const unsentSteps: [Step, string | null][] = [];
+    await expect(startHosted(unsent.env, (step, task) => unsentSteps.push([step, task]))).rejects.toMatchObject({
+      code: 'orchestrator_unavailable',
+    });
+    expect(unsentSteps).toEqual([
+      ['find', null],
+      ['create', null],
+      ['create', TASK],
+    ]);
   });
 
-  it('hands a start longer than START_MS to the live view, and stops when the page left or it disappears', async () => {
+  it('sends nothing more once the page no longer follows the start (left, or a newer start began)', async () => {
+    // before the creation is sent
+    const create = await scene();
+    create.answers.push(NONE);
+    const notSent = { ...create.env, live: () => mocks.prepareTask.mock.calls.length === 0 };
+    await expect(startHosted(notSent)).rejects.toMatchObject({ code: 'unavailable' });
+    expect(mocks.prepareTask).toHaveBeenCalledTimes(1);
+    expect(mocks.sendTask).not.toHaveBeenCalled();
+    // before the prompt of an ended (or closed) one is sent
+    const ended = await scene();
+    ended.answers.push(hosted(ended.t, running('stopped'), null, 'closed'));
+    const noPrompt = { ...ended.env, live: () => mocks.prepareFollowUp.mock.calls.length === 0 };
+    await expect(startHosted(noPrompt)).rejects.toMatchObject({ code: 'unavailable' });
+    expect(mocks.prepareFollowUp).toHaveBeenCalledTimes(1);
+    expect(mocks.sendFollowUp).not.toHaveBeenCalled();
+    // before each step of the approval: the request, the confirmation, the handover
+    const pairing = await scene();
+    pairing.answers.push(hosted(pairing.t, running()));
+    await expect(startHosted({ ...pairing.env, live: () => false })).rejects.toMatchObject({ code: 'unavailable' });
+    expect(mocks.requestOrchestrator).not.toHaveBeenCalled();
+    const confirm = await scene();
+    confirm.answers.push(hosted(confirm.t, running()));
+    const noConfirm = { ...confirm.env, live: () => mocks.preparePairing.mock.calls.length === 0 };
+    await expect(startHosted(noConfirm)).rejects.toMatchObject({ code: 'unavailable' });
+    expect(mocks.requestOrchestrator).toHaveBeenCalledTimes(1);
+    expect(mocks.confirmPairing).not.toHaveBeenCalled();
+    const hand = await scene();
+    hand.answers.push(hosted(hand.t, running()));
+    const before = mocks.confirmPairing.mock.calls.length;
+    const noHandOver = { ...hand.env, live: () => mocks.confirmPairing.mock.calls.length === before };
+    await expect(startHosted(noHandOver)).rejects.toMatchObject({ code: 'unavailable' });
+    expect(mocks.confirmPairing).toHaveBeenCalledTimes(before + 1);
+    expect(mocks.handOver).not.toHaveBeenCalled();
+  });
+
+  it('hands a start longer than START_MS to the live view, and stops when the page left or the one disappears', async () => {
     const slow = await scene();
     slow.answers.push(hosted(slow.t, running('vm_assigning')));
     expect(await startHosted(slow.env)).toMatchObject({
@@ -376,7 +500,7 @@ describe('startHosted', () => {
     left.answers.push(hosted(left.t, running('starting')));
     await expect(startHosted({ ...left.env, live: () => false })).rejects.toMatchObject({ code: 'unavailable' });
     const gone = await scene();
-    gone.answers.push(hosted(gone.t, running('starting')), { orchestrator: null });
+    gone.answers.push(hosted(gone.t, running('starting')), NONE);
     await expect(startHosted(gone.env)).rejects.toMatchObject({ code: 'unavailable' });
   });
 
@@ -393,8 +517,14 @@ describe('startHosted', () => {
     const left = await scene();
     left.answers.push(hosted(left.t, running()));
     agentsSay(left.t, 'confirmed');
+    // live through the three steps of the approval, left while the claim is awaited
     let reads = 0;
-    await expect(startHosted({ ...left.env, live: () => reads++ < 1 })).rejects.toMatchObject({ code: 'unavailable' });
+    const handedOver = mocks.handOver.mock.calls.length;
+    await expect(startHosted({ ...left.env, live: () => reads++ < 3 })).rejects.toMatchObject({
+      code: 'unavailable',
+    });
+    expect(mocks.handOver).toHaveBeenCalledTimes(handedOver + 1);
+    expect(reads).toBe(4);
     const refused = await scene();
     refused.answers.push(hosted(refused.t, running()));
     mocks.checkSessionPairing.mockRejectedValueOnce(new HubError('pairing_mismatch', 0));

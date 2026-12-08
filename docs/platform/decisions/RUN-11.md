@@ -16,7 +16,9 @@ The architecture-level points are ADR-038.
    task ≥ 10 ⇒ `CheckFailed("limit_exceeded")`, i.e. registered and answered `rejected` (never executed); the hub's H4
    stays binding (`denied` `limit_exceeded`). Counted on this device: sessions with `depth` > 0 of the task (running =
    not `stopped`/`failed`) plus `accepted`/`executing` requests whose child is not a local session yet. Children are
-   always started on the parent's device, so the local view equals the hub's except for requests in flight.
+   always started on the parent's device, so the local view equals the hub's except for requests in flight. (Later,
+   ADR-631 §7, behind the hub's `AGENT_HUB_CAPACITY_MOVE`: a child may start on another device with room; the
+   parent's device keeps it as `runner.remote_child` and reaches it through the hub, 05-runner.md §13.)
 3. The executor refuses a hub answer that contradicts the rules: no or an invalid `child_session_id`, a child ID that
    is a session of another parent (`upstream_error`), a requester that ended (`not_found`), depth > 2
    (`limit_exceeded`). A child ID already started for this parent is returned as the result again (idempotent).
@@ -26,6 +28,8 @@ The architecture-level points are ADR-038.
    access preference = the parent's access (a parent without recorded access is refused `upstream_error`), model = the checked `model_id` or the parent's model. The start is RUN-04's
    (`schedule_start`), so steps, budget marks, failure reasons and the journal are the same as for main sessions;
    `ensure_vm` returns the workgroup's running VM, and the amender refuses a child whose VM is not the parent's.
+   *Changed (2026-12-04, ADR-641 section 2): a child that names no `model_id` of its own runs on its task's model as a
+   required model when one is chosen for the task (`model_required`), and only otherwise on the parent's model.*
    *Changed (2026-12-02, ADR-075 addendum 9): the child is placed by the rules of every session and may get another
    VM of the workgroup; the amender no longer compares the VM.*
 5. Initial prompt ID = the operation ID (a UUID the guest registers for the prompt-origin check); text

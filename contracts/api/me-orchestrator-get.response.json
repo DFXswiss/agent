@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/me-orchestrator-get.response.json",
   "title": "GET /v1/me/orchestrator response",
-  "description": "the user's hosted orchestrator (ADR-320): its task in the user's private organization, the task's newest main session and that session's newest orchestrator agent; null without one",
+  "description": "the user's hosted orchestrator (ADR-320, ADR-763: exactly one per user, always the same one): orchestrator names it, also when its task is closed (null while the user has none), with its task in the user's private organization, the task's newest main session and that session's newest orchestrator agent; orchestrators holds the same entry while its task is not closed, else nothing, for the web client of ADR-432 section 7 during a rollout (truncated is no longer sent); number is 1 for every hosted orchestrator created since ADR-763",
   "type": "object",
   "properties": {
     "orchestrator": {
@@ -11,130 +11,106 @@
           "type": "null"
         },
         {
-          "type": "object",
-          "properties": {
-            "task_id": {
-              "$ref": "../common.json#/$defs/uuid"
+          "$ref": "#/$defs/hosted"
+        }
+      ]
+    },
+    "orchestrators": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "$ref": "#/$defs/hosted"
+      }
+    },
+    "truncated": {
+      "type": "boolean",
+      "const": true,
+      "description": "the list was cut at 100 hosted orchestrators, the newest ones are listed (ADR-086 section 2)"
+    }
+  },
+  "required": [
+    "orchestrator",
+    "orchestrators"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "hosted": {
+      "type": "object",
+      "properties": {
+        "task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "number": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "org_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "wg_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "task_state": {
+          "type": "string"
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "session": {
+          "oneOf": [
+            {
+              "type": "null"
             },
-            "org_id": {
-              "$ref": "../common.json#/$defs/uuid"
-            },
-            "wg_id": {
-              "$ref": "../common.json#/$defs/uuid"
-            },
-            "task_state": {
-              "type": "string"
-            },
-            "created_at": {
-              "$ref": "../common.json#/$defs/time"
-            },
-            "session": {
-              "oneOf": [
-                {
-                  "type": "null"
-                },
-                {
-                  "type": "object",
-                  "properties": {
-                    "session_id": {
-                      "$ref": "../common.json#/$defs/uuid"
-                    },
-                    "state": {
-                      "type": "string"
-                    },
-                    "device_id": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "$ref": "../common.json#/$defs/uuid"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "session_id",
-                    "state",
-                    "device_id"
-                  ],
-                  "additionalProperties": false
-                }
-              ]
-            },
-            "agent": {
-              "oneOf": [
-                {
-                  "type": "null"
-                },
-                {
-                  "type": "object",
-                  "properties": {
-                    "agent_id": {
-                      "$ref": "../common.json#/$defs/uuid"
-                    },
-                    "state": {
-                      "type": "string",
-                      "enum": [
-                        "open",
-                        "confirmed",
-                        "active",
-                        "closed"
-                      ]
-                    }
-                  },
-                  "required": [
-                    "agent_id",
-                    "state"
-                  ],
-                  "additionalProperties": false
-                }
-              ]
-            },
-            "status": {
-              "description": "the state the hub computes (ADR-320 section 1a); clients show it and derive nothing",
+            {
               "type": "object",
               "properties": {
-                "phase": {
+                "session_id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "state": {
+                  "type": "string"
+                },
+                "device_id": {
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "$ref": "../common.json#/$defs/uuid"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "session_id",
+                "state",
+                "device_id"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "agent": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "agent_id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "state": {
                   "type": "string",
                   "enum": [
-                    "closed",
-                    "ended",
-                    "stopping",
-                    "waiting",
-                    "starting",
-                    "paused",
-                    "connecting",
-                    "running"
+                    "open",
+                    "confirmed",
+                    "active",
+                    "closed"
                   ]
                 },
-                "step": {
-                  "description": "the session state of a start (phase starting), else null",
-                  "oneOf": [
-                    {
-                      "type": "null"
-                    },
-                    {
-                      "type": "string"
-                    }
-                  ]
-                },
-                "since": {
-                  "$ref": "../common.json#/$defs/time"
-                },
-                "reason": {
-                  "description": "the failure reason (ended), the pause reason (paused) or the task's waiting reason (starting), else null",
-                  "oneOf": [
-                    {
-                      "type": "null"
-                    },
-                    {
-                      "type": "string"
-                    }
-                  ]
-                },
-                "until": {
-                  "description": "when a model-quota pause ends by itself, else null",
+                "last_used_at": {
                   "oneOf": [
                     {
                       "type": "null"
@@ -143,45 +119,103 @@
                       "$ref": "../common.json#/$defs/time"
                     }
                   ]
-                },
-                "resumable": {
-                  "description": "a prompt of the user continues the orchestrator now (never while a prompt already waits for it)",
-                  "type": "boolean"
-                },
-                "prompt_waiting": {
-                  "description": "a prompt of the task waits undelivered for the session",
-                  "type": "boolean"
                 }
               },
               "required": [
-                "phase",
-                "step",
-                "since",
-                "reason",
-                "until",
-                "resumable",
-                "prompt_waiting"
+                "agent_id",
+                "state",
+                "last_used_at"
               ],
               "additionalProperties": false
             }
+          ]
+        },
+        "status": {
+          "description": "the state the hub computes (ADR-320 section 1a); clients show it and derive nothing",
+          "type": "object",
+          "properties": {
+            "phase": {
+              "type": "string",
+              "enum": [
+                "closed",
+                "ended",
+                "stopping",
+                "waiting",
+                "starting",
+                "paused",
+                "connecting",
+                "running"
+              ]
+            },
+            "step": {
+              "description": "the session state of a start (phase starting), else null",
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "since": {
+              "$ref": "../common.json#/$defs/time"
+            },
+            "reason": {
+              "description": "the failure reason (ended), the pause reason (paused) or the task's waiting reason (starting), else null",
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "until": {
+              "description": "when a model-quota pause ends by itself, else null",
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "../common.json#/$defs/time"
+                }
+              ]
+            },
+            "resumable": {
+              "description": "a prompt of the user continues the orchestrator now (never while a prompt already waits for it)",
+              "type": "boolean"
+            },
+            "prompt_waiting": {
+              "description": "a prompt of the task waits undelivered for the session",
+              "type": "boolean"
+            }
           },
           "required": [
-            "task_id",
-            "org_id",
-            "wg_id",
-            "task_state",
-            "created_at",
-            "session",
-            "agent",
-            "status"
+            "phase",
+            "step",
+            "since",
+            "reason",
+            "until",
+            "resumable",
+            "prompt_waiting"
           ],
           "additionalProperties": false
         }
-      ]
+      },
+      "required": [
+        "task_id",
+        "number",
+        "org_id",
+        "wg_id",
+        "task_state",
+        "created_at",
+        "session",
+        "agent",
+        "status"
+      ],
+      "additionalProperties": false
     }
-  },
-  "required": [
-    "orchestrator"
-  ],
-  "additionalProperties": false
+  }
 }

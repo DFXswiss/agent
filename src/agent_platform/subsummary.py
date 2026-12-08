@@ -1,0 +1,392 @@
+"""`subscriptions summary` and `subscriptions history`: the figures of "My subscriptions" as the hub computes them
+(SUB-SUMMARY, ADR-091 sections 3b-3d; the page shows the same answer, `web/src/core/subscriptions/summary.ts`).
+
+Nothing here computes a figure: every number comes from `GET /v1/me/subscriptions/summary` as it is (2026-12-04: "Ich
+erwarte nicht von dir, dass du das berechnest. Ich erwarte von dir, dass du das nachguckst."). The tool only brings
+what the hub cannot know, as the page does (`query`): the records of `subscriptions list` that do not verify (`skip`)
+and per record with a name the key of its name (`names`: the first 16 hex digits of the SHA-256 of the name in lower
+case; the primary record by its own sealed name), so the hub recognises a token file named like a record - only for
+the holder of the platform role `operator` with an organization the platform log grants (`token_files`): nobody else
+has token files, and the hub would learn a guessable name for nothing. Names, the order by name and the texts are the
+tool's.
+
+- `subscriptions summary [--fable] [--sort name|least-free|usable-again]`: per category of the page ("DFX Workspace":
+  what sessions may use, "View only": measure only) its line as the page shows it (`lines`: the number of
+  subscriptions, "usable now: x of y", "net x% free", the next release, when it is 50, 75 and 100 % free again without
+  further use) and its figures (`categories`), with every subscription: its net free figure, usable or not and when
+  (usable again, or the reset of its tightest window), its counted windows. `--fable`: only what is left for Fable (the
+  switch of the page). `--sort` (the control "Sorted by" of the page, 2026-12-04; sorting only, nothing is left out):
+  `name` (the default, as on the page: the own subscription first, then by the name in lower case - a token file by its
+  label, a record without a name or one that does not open by its key -, then by key), `least-free` (the hub's rank by
+  the figure, none last) or `usable-again` (the hub's rank: usable now first, then the soonest usable again); the
+  subscriptions of one rank by name. The subscriptions of other owners follow the own ones apart, in the same order
+  among themselves, as on the page.
+- `subscriptions history [--range 1h|5h|24h|7d|30d|90d] [--fable] [--preview]`: the course of "net x% free" per category
+  and provider (the chart of the page, ADR-091 section 3c) in the steps of the web (1, 5, 24 h in 5 min, 7 days in 30
+  min, 30 days in 2 h, 90 days in 6 h; the window ends with the step that holds now), `null` for a step without a
+  measurement; with `--preview` also the next 7 days without further use and when each line is 50, 75 and 100 % free
+  (ADR-091 section 3d).
+- A subscription of another owner the user's sessions may use (ADR-703; the hub's source `shared`) counts in "DFX
+  Workspace" as on the page: it is named by its label of `subscriptions list` (`shared_label`: `shared-` and the
+  last eight characters of its ID), never by its owner, and marked `shared`; every one counts (the hub cuts none,
+  ADR-788 section 2 l).
+- `summary_lines(account, entries)`: the line of every category for `subscriptions list`.
+
+A malformed answer of the hub is `response_invalid`.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import math
+from datetime import UTC, datetime
+from typing import Any
+from urllib.parse import urlencode
+
+from agent_platform.account import Account, unverified
+from agent_platform.commands import Context, Tree
+from agent_platform.errors import PlatformError
+from agent_platform.inbox import now_ms
+from agent_runner.crypto.encoding import format_time
+
+ROUTE = "/v1/me/subscriptions/summary"
+OPERATOR = "operator"
+SHARED = "shared"
+"""The source of a subscription of another owner the user's sessions may use (ADR-703)."""
+SORTS = ("name", "least-free", "usable-again")
+"""The choices of "Sorted by" (2026-12-04), the page's default first."""
+HUB_ORDER = {"least-free": "least_free", "usable-again": "usable_again"}
+CATEGORY_NAMES = {"workspace": "DFX Workspace", "view": "View only"}
+PROVIDER_NAMES = {"claude": "Claude"}
+RANGES = {
+    "1h": (3_600, 300),
+    "5h": (18_000, 300),
+    "24h": (86_400, 300),
+    "7d": (604_800, 1_800),
+    "30d": (2_592_000, 7_200),
+    "90d": (7_776_000, 21_600),
+}
+"""Per range its length and step in seconds: `HISTORY_RANGES` of the web (`web/src/core/subscriptions/summary.ts`)."""
+DEFAULT_RANGE = "24h"
+NOTE = (
+    'figures of the hub (GET /v1/me/subscriptions/summary), exactly as the page "My subscriptions" shows them:'
+    " quote them, never compute them yourself"
+)
+
+
+def name_key(name: str) -> str:
+    """The key the hub recognises a name by (module docstring)."""
+    return hashlib.sha256(name.lower().encode()).hexdigest()[:16]
+
+
+def _record_name(entry: dict[str, Any]) -> str | None:
+    """The sealed name of a listed record (the primary one's own name, not `own sessions`)."""
+    name = entry.get("record_name") if entry.get("primary") else entry.get("name")
+    return name if isinstance(name, str) else None
+
+
+def query(entries: list[dict[str, Any]], *, names: bool) -> dict[str, str]:
+    """What only the owner knows, from the entries of `subscriptions list` (module docstring); the keys of the names
+    only with `names` (`token_files`)."""
+    skip = [entry["id"] for entry in entries if entry.get("status") == "unverifiable"]
+    keys = [
+        f"{entry['id']}:{name_key(name)}"
+        for entry in entries
+        if names and entry.get("status") != "unverifiable" and (name := _record_name(entry)) is not None
+    ]
+    found = {"skip": ",".join(skip), "names": ",".join(keys)}
+    return {key: value for key, value in found.items() if value}
+
+
+def token_files(account: Account) -> bool:
+    """Whether the hub lists token files for the caller and so needs the keys of the names: the holder of the platform
+    role `operator` who is a member of an organization the verified platform log grants the operator's subscriptions
+    (as the page, `operatorOrgs`, and the hub's own choice of the organizations). Nobody else sends a key: the hub would
+    learn a guessable name for nothing."""
+    platform = account.platform()
+    if not platform.has_role(account.user_id, OPERATOR):
+        return False
+    orgs = {str(item.get("org_id")) for item in account.me().get("orgs", [])}
+    return any(platform.operator_subscriptions.get(org, False) for org in orgs)
+
+
+def read(account: Account, entries: list[dict[str, Any]], span: dict[str, str] | None = None) -> dict[str, Any]:
+    """`GET /v1/me/subscriptions/summary` for the listed records (and the span of the course)."""
+    found = query(entries, names=bool(entries) and token_files(account))
+    params = urlencode({**found, **(span or {})})
+    # no `?` without a query: the hub signs and checks the target as received, where an empty query has no `?`
+    answer: dict[str, Any] = account.call("GET", ROUTE + (f"?{params}" if params else ""))
+    if not all(isinstance(answer.get(name), dict) for name in ("general", "fable")):
+        raise unverified("response_invalid")
+    return answer
+
+
+def percent(value: float) -> str:
+    """A share as the page writes it: one decimal, rounded half up (`percent` of `web/src/ui/subscriptions`)."""
+    rounded = math.floor(value * 10 + 0.5) / 10
+    return f"{int(rounded)}%" if rounded == int(rounded) else f"{rounded}%"
+
+
+def _variant(answer: dict[str, Any], fable: bool) -> dict[str, Any]:
+    found: dict[str, Any] = answer["fable" if fable else "general"]
+    if not all(isinstance(found.get(name), list) for name in ("subscriptions", "sections")):
+        raise unverified("response_invalid")
+    return found
+
+
+def shared_label(record_id: str) -> str:
+    """The label of another owner's subscription (ADR-703): `shared-` and the last eight characters of its record ID,
+    the random part of the UUIDv7 - no owner, no name, no address."""
+    return f"shared-{record_id[-8:]}"
+
+
+def _named(entries: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    return {entry["id"]: entry for entry in entries}
+
+
+def _name(item: dict[str, Any], entries: dict[str, dict[str, Any]]) -> str:
+    """The name of a subscription as the page names it: a token file by its label, a record by its name, one that does
+    not verify never by what it claims, one of another owner (ADR-703) by its label of `subscriptions list`, never
+    by its owner."""
+    if item["source"] == "operator":
+        return str(item["key"]).removeprefix("operator:")
+    if item["source"] == SHARED:
+        return shared_label(str(item["key"]))
+    entry = entries.get(item["key"], {})
+    if item["verdict"] == "unverifiable" or entry.get("status") == "unverifiable":
+        return "not verifiable"
+    name = entry.get("name") or entry.get("email")
+    return str(name) if name else "unnamed"
+
+
+def _sort_name(item: dict[str, Any], entries: dict[str, dict[str, Any]]) -> str:
+    """What "alphabetical" sorts a subscription by, as the page (`byName` of `web/src/core/subscriptions`): a token file
+    by its label, a record by its own sealed name, one the hub names not verified or not loaded, or one without a name,
+    by its key."""
+    if item["source"] == "operator":
+        return str(item["key"]).removeprefix("operator:")
+    entry = entries.get(item["key"], {})
+    name = _record_name(entry) if item["verdict"] == "verified" and entry.get("status") != "unverifiable" else None
+    return name or str(item["key"])
+
+
+def _order(keys: list[str], variant: dict[str, Any], sort: str, entries: dict[str, dict[str, Any]]) -> list[str]:
+    """The keys in the order of "Sorted by" (2026-12-04): "alphabetical" - the own subscription first, then by the name
+    in lower case (code point order), then by key, as the page -, or the hub's rank of a figure, the subscriptions of
+    one rank alphabetical. The subscriptions of other owners (ADR-703, source `shared`) follow the own ones apart, in
+    the same order among themselves, as the page lists them ("Used by your tasks, owned by others")."""
+    items = {item["key"]: item for item in variant["subscriptions"]}
+    names = {key: _sort_name(item, entries) for key, item in items.items()}
+
+    def apart(key: str) -> bool:
+        return key in items and items[key]["source"] == SHARED
+
+    def by_name(key: str) -> tuple[bool, str, str]:
+        return (not entries.get(key, {}).get("primary", False), names.get(key, key).lower(), key)
+
+    if sort not in HUB_ORDER:
+        return sorted(keys, key=lambda key: (apart(key), *by_name(key)))
+    ranks = {item["key"]: item["rank"] for item in variant["orders"][HUB_ORDER[sort]]}
+    return sorted(keys, key=lambda key: (apart(key), ranks.get(key, len(ranks)), *by_name(key)))
+
+
+def _account(item: dict[str, Any], entries: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    figure = item["figure"]
+    return {
+        "key": item["key"],
+        "name": _name(item, entries),
+        "net_free": None if figure is None else percent(figure["free_percent"]),
+        "net_free_percent": None if figure is None else figure["free_percent"],
+        "usable": None if figure is None else figure["usable"],
+        # not usable: when it is usable again; usable: when its tightest window resets
+        "at": None if figure is None else figure["at"],
+        "view_only": item["category"] == "view",
+        # a subscription of another owner the user's sessions may use (`shared` of `subscriptions list`)
+        "shared": item["source"] == SHARED,
+        "measured_at": item["measured_at"],
+        "windows": [
+            {
+                "window": factor["window"],
+                "free": percent(factor["free"]),
+                "resets_at": factor["resets_at"],
+                "counted": factor["binds"],
+            }
+            for factor in item["factors"]
+        ],
+    }
+
+
+def _milestones(variant: dict[str, Any], category: str) -> list[dict[str, Any]]:
+    lines = variant.get("preview", {}).get("lines", [])
+    return next((line["milestones"] or [] for line in lines if line["category"] == category), [])
+
+
+def _sentence(section: dict[str, Any], milestones: list[dict[str, Any]]) -> str:
+    """The line of a category as the page shows it."""
+    count = len(section["subscriptions"])
+    parts = [f"{count} subscription{'s' if count != 1 else ''}"]
+    if section["counted"] > 0:
+        parts.append(f"usable now: {section['usable']} of {section['counted']}")
+    headline = section["headline"]
+    parts.append("no figure" if headline is None else f"net {percent(headline['free_percent'])} free")
+    if section["next_release"] is not None:
+        parts.append(f"next release {section['next_release']}")
+    if section["unverifiable"] > 0:
+        parts.append(f"{section['unverifiable']} not verifiable")
+    reached = [f"{item['mark']}% at {item['at']}" for item in milestones if item["at"] is not None]
+    if reached:
+        parts.append("free again without further use: " + ", ".join(reached))
+    return f"{CATEGORY_NAMES.get(section['category'], section['category'])}: " + ", ".join(parts)
+
+
+def overview(answer: dict[str, Any], entries: list[dict[str, Any]], *, fable: bool, sort: str) -> dict[str, Any]:
+    """The answer of `subscriptions summary` from the hub's answer (module docstring)."""
+    variant = _variant(answer, fable)
+    by_id = _named(entries)
+    items = {item["key"]: item for item in variant["subscriptions"]}
+    categories = []
+    for section in variant["sections"]:
+        keys = _order([part["key"] for part in section["subscriptions"]], variant, sort, by_id)
+        headline = section["headline"]
+        milestones = _milestones(variant, section["category"])
+        categories.append(
+            {
+                "category": section["category"],
+                "name": CATEGORY_NAMES.get(section["category"], section["category"]),
+                "line": _sentence(section, milestones),
+                "subscriptions": len(section["subscriptions"]),
+                "usable": section["usable"],
+                "counted": section["counted"],
+                "net_free": None if headline is None else percent(headline["free_percent"]),
+                "net_free_percent": None if headline is None else headline["free_percent"],
+                "next_release": section["next_release"],
+                "unreadable": section["unreadable"],
+                "unverifiable": section["unverifiable"],
+                "free_again": milestones,
+                "accounts": [_account(items[key], by_id) for key in keys],
+            }
+        )
+    return {
+        "at": answer["at"],
+        "fable": fable,
+        "sort": sort,
+        "note": NOTE,
+        "lines": [category["line"] for category in categories],
+        "categories": categories,
+    }
+
+
+def summary_lines(account: Account, entries: list[dict[str, Any]]) -> list[str]:
+    """The line of every category for `subscriptions list` (as the page shows it, switch "Fable" off)."""
+    lines: list[str] = overview(read(account, entries), entries, fable=False, sort="name")["lines"]
+    return lines
+
+
+def _listed(account: Account) -> list[dict[str, Any]]:
+    """The own records of `subscriptions list`."""
+    # a module, not its names: `subscriptions` imports this module for the line of `subscriptions list`
+    from agent_platform import subscriptions  # noqa: PLC0415
+
+    # the own records only: the names of the shared ones are not read (ADR-754, `named`)
+    entries: list[dict[str, Any]] = subscriptions.overview(account, named=False)["subscriptions"]
+    return entries
+
+
+def _summary(account: Account, args: Any, _context: Context) -> dict[str, Any]:
+    if args.sort not in SORTS:
+        raise PlatformError("invalid_argument", reason="sort")
+    entries = _listed(account)
+    return overview(read(account, entries), entries, fable=args.fable, sort=args.sort)
+
+
+def _text(ms: int) -> str:
+    return format_time(datetime.fromtimestamp(ms / 1000, UTC))
+
+
+def _points(x: list[str], values: list[float | None]) -> list[dict[str, Any]]:
+    return [{"at": at, "free_percent": value} for at, value in zip(x, values, strict=True)]
+
+
+def _line(line: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "category": line["category"],
+        "provider": line["provider"],
+        "name": PROVIDER_NAMES.get(line["provider"], line["provider"]),
+    }
+
+
+def history(account: Account, range_id: str, fable: bool, ahead: bool) -> dict[str, Any]:
+    """`subscriptions history` (module docstring)."""
+    if range_id not in RANGES:
+        raise PlatformError("invalid_argument", reason="range")
+    seconds, step = RANGES[range_id]
+    # the window ends with the step that holds now, as the web's `historyWindow`
+    until = (now_ms() // (step * 1000) + 1) * step * 1000
+    since = until - seconds * 1000
+    span = {"since": _text(since), "until": _text(until), "step": str(step)}
+    entries = _listed(account)
+    variant = _variant(read(account, entries, span), fable)
+    course = variant.get("history")
+    if not isinstance(course, dict):
+        raise unverified("response_invalid")
+    lines = [{**_line(line), "points": _points(course["x"], line["values"])} for line in course["lines"]]
+    result: dict[str, Any] = {"range": range_id, **span, "step": step, "fable": fable, "lines": lines}
+    if ahead:
+        # the 7 days of the milestones, whatever the range: the answer has no axis to centre, unlike the page's chart
+        # (its `ahead`, as long as the range; a written exception of `docs/platform/agent-parity.md`)
+        preview = variant["preview"]
+        result["preview"] = {
+            "from": preview["from"],
+            "until": preview["to"],
+            "lines": [
+                {
+                    **_line(line),
+                    "points": _points(preview["x"], line["values"]),
+                    "milestones": line["milestones"] or [],
+                }
+                for line in preview["lines"]
+            ],
+        }
+    return result
+
+
+def _history(account: Account, args: Any, _context: Context) -> dict[str, Any]:
+    return history(account, args.range, args.fable, args.preview)
+
+
+def register(tree: Tree) -> None:
+    group = tree.group("subscriptions", "Claude subscriptions logged in on a platform device")
+    sub = tree.command(
+        group,
+        "summary",
+        _summary,
+        'how much is left of the subscriptions, exactly as the page "My subscriptions" shows it: per category'
+        ' "usable now: x of y", "net x% free", the next release, when it is free again, and every subscription',
+        example="agent-platform subscriptions summary",
+        words=(
+            "restguthaben rest übrig wie viel frei netto nutzbar abos cloud-abos kontingent zusammenfassung sortiert"
+            " left remaining how much free net usable subscriptions quota summary sorted"
+        ),
+    )
+    sub.add_argument("--fable", action="store_true", help="only what is left for Fable (the switch of the page)")
+    sub.add_argument(
+        "--sort",
+        default=SORTS[0],
+        help="name (default: the own subscription first, then by name), least-free or usable-again",
+    )
+    sub = tree.command(
+        group,
+        "history",
+        _history,
+        'the course of "net free" per category and provider over 1, 5, 24 hours, 7, 30 or 90 days (the chart of'
+        ' "My subscriptions")',
+        example="agent-platform subscriptions history --range 7d",
+        words="verlauf netto frei kurve diagramm zeitraum abos history course net free chart range subscriptions",
+    )
+    sub.add_argument("--range", default=DEFAULT_RANGE, help="1h, 5h, 24h (default), 7d, 30d or 90d")
+    sub.add_argument("--fable", action="store_true", help="only what is left for Fable (the switch of the page)")
+    sub.add_argument(
+        "--preview",
+        action="store_true",
+        help="also the next 7 days without further use: the steps of each line and when it is 50, 75 and 100 %% free",
+    )

@@ -4,11 +4,18 @@ from pathlib import Path
 
 import pytest
 
-from agent_cli.a38_review import COMPLIANCE_PROMPT, validate_declaration, validate_review_record, validate_visible
+from agent_cli.a38_review import (
+    COMPLIANCE_PROMPT,
+    parse_review_block,
+    validate_declaration,
+    validate_review_record,
+    validate_visible,
+)
 from agent_cli.coordinator_a38 import (
     _render_review_comment,
     _run_cli,
     _second_review_request_note,
+    review_session,
     validate_second_review_payload,
 )
 from agent_cli.coordinator_common import CoordinatorError
@@ -89,7 +96,14 @@ def test_second_review_schema_and_rendered_comment_pass_guard_validators() -> No
     body = _render_review_comment(task, declaration, rules_bound=True, reviewer="reviewer")
     assert validate_declaration(declaration, head=HEAD, markdown_only=False, rules_bound=True) == []
     assert validate_visible(body, 1) == []
-    assert validate_review_record(body, declaration, rules_bound=True) == []
+    # the lanes name the review session, never the vendor or the model that ran it (ADR-657)
+    published = parse_review_block(body)
+    session = review_session(task, second=True)
+    assert {(lane["provider"], lane["model"], lane["model_number"]) for lane in published["lanes"]} == {
+        ("agent", f"Review session {session}", session)
+    }
+    assert validate_review_record(body, published, rules_bound=True) == []
+    assert body.startswith(f"EN:\nSecond review with Review session {session}\n")
     assert "Second review by @reviewer." in body
     assert len(body) < 65_536
 
@@ -250,6 +264,7 @@ def test_a38_cli_uses_worker_check_timeout(
     result = _run_cli(["policy", "--file", "policy.json"], worker=worker, cwd=tmp_path)
     assert result.returncode == 0
     assert captured["timeout"] == worker.check_timeout
+    assert captured["inherit_environment"] is False
 
 
 def test_a38_report_policy_is_normalized_with_readme_only_omit(

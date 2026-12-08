@@ -1,0 +1,113 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/me-tasks-counts.request.json",
+  "title": "GET /v1/me/tasks/counts request",
+  "description": "query parameters: the filters of the task dashboard (ADR-108 section 1) as in GET /v1/orgs/{org}/tasks/counts; a client asks one organization with at most one workgroup on that org's route and everything else here (HOME-TOTALS)",
+  "type": "object",
+  "properties": {
+    "exclude_org": {
+      "type": "array",
+      "description": "repeated: organizations left out of the caller's active memberships (the organizations a client does not list: an unverified log, or one a saved view did not choose); absent: every organization of the caller (a client that shows all of them names none, also with more than 100 organizations)",
+      "items": {
+        "$ref": "../common.json#/$defs/uuid"
+      },
+      "minItems": 1,
+      "maxItems": 100
+    },
+    "wg": {
+      "type": "array",
+      "description": "repeated: only these workgroups (the ones a dashboard view chose, of one or several organizations, or the listed ones while more than 100 organizations are left out), each readable by the caller in an organization of its active memberships (else 404 not_found); not together with exclude_org (400 request_invalid /wg)",
+      "items": {
+        "$ref": "../common.json#/$defs/uuid"
+      },
+      "minItems": 1,
+      "maxItems": 100
+    },
+    "state": {
+      "$ref": "../common.json#/$defs/task_state"
+    },
+    "status": {
+      "$ref": "../common.json#/$defs/task_status"
+    },
+    "urgency": {
+      "$ref": "../common.json#/$defs/task_urgency"
+    },
+    "assignee": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "string",
+          "const": "none"
+        }
+      ]
+    },
+    "topic": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "string",
+          "const": "none"
+        }
+      ]
+    },
+    "overview": {
+      "type": "string",
+      "enum": [
+        "working",
+        "waiting",
+        "no_agent"
+      ],
+      "description": "the overview of the open tasks as in GET /v1/workgroups/{wg}/tasks"
+    },
+    "situation": {
+      "type": "string",
+      "enum": [
+        "answer",
+        "person",
+        "merge",
+        "decision",
+        "stuck",
+        "paused",
+        "result",
+        "todo",
+        "working"
+      ],
+      "description": "only the open tasks of one situation of the start page, read from their attention record (agent_hub.attention.derive.SITUATIONS, HOT-53)"
+    }
+  },
+  "anyOf": [
+    {
+      "description": "the organizations of the caller but the ones left out (exclude_org), without wg",
+      "properties": {
+        "exclude_org": {},
+        "state": {},
+        "status": {},
+        "urgency": {},
+        "assignee": {},
+        "topic": {},
+        "overview": {},
+        "situation": {}
+      },
+      "additionalProperties": false
+    },
+    {
+      "description": "the chosen workgroups (wg), without exclude_org: both together are refused (400 request_invalid /wg)",
+      "properties": {
+        "wg": {},
+        "state": {},
+        "status": {},
+        "urgency": {},
+        "assignee": {},
+        "topic": {},
+        "overview": {},
+        "situation": {}
+      },
+      "additionalProperties": false
+    }
+  ],
+  "additionalProperties": false
+}

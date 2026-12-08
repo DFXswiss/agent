@@ -16,6 +16,16 @@
         "pool_ready": 2
       },
       "capacity_low": false,
+      "capacity_reasons": [],
+      "memory_use": {
+        "used_mib": 8192,
+        "budget_mib": 65536,
+        "share": 0.125,
+        "short": false,
+        "low_below_mib": 6553.6
+      },
+      "cpu_use": null,
+      "session_limit": null,
       "name_hint": 5
     }
   ],
@@ -24,5 +34,8 @@
       "user_id": "0193000a-0000-7000-8000-00000000000a",
       "access": "write"
     }
-  ]
+  ],
+  "placement": null,
+  "effective_placement": null,
+  "default_stale": false
 }

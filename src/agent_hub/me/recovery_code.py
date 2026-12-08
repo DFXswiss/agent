@@ -17,11 +17,17 @@ take the identity over. The replacement needs one of:
    caller (`credential_invalid`); the assertion is checked like a sign-in (`agent_core.passkey.webauthn`: type
    `webauthn.get`, challenge, origin, RP ID, UP and UV, signature, counter), each refusal with its code.
 2. **A finished recovery** (as before, 04-crypto.md section 5.5): a `recovery` registration ceremony of the caller
-   (never the proof ceremony with `hub_value`) that added a passkey after the slot was last written. Once per
-   recovery.
+   (never the proof ceremony with `hub_value`) that added a passkey after the slot was last written, and the caller's
+   browser session signed in with that passkey. Once per recovery; every other session of the user (one opened
+   before the recovery included) needs the assertion of way 1.
 
 Both replace `user_identity.recovery_id` (`409 id_conflict` when another user has it) and the slot, and are audited
 as `auth.recovery {step: "rotate"}`.
+
+The same fresh passkey assertion (`take`, `verify_assertion`) is what `POST /v1/passkeys/register/begin {add: true,
+assertion}` requires before a further passkey is added (`agent_hub.auth.passkeys_manage.begin_add`, 04-crypto.md
+section 5.6; audited `auth.recovery {step: "passkey_add"}`). The `rotate_begin` row of `begin` is therefore the
+challenge of a proof for either use.
 """
 
 from __future__ import annotations
@@ -140,16 +146,19 @@ def verify_assertion(
     return credential_reference(credential_id)
 
 
-def allowed_after_recovery(connection: psycopg.Connection[Any], user_id: uuid.UUID) -> bool:
+def allowed_after_recovery(connection: psycopg.Connection[Any], user_id: uuid.UUID, session_key: str | None) -> bool:
     """A finished recovery since the slot was last written: a used `recovery` registration ceremony of the user (not
     the proof ceremony, which carries `hub_value`) whose finish added a passkey (`created_at` = the ceremony's
-    `used_at`, both the hub clock of that request). The slot row is locked."""
+    `used_at`, both the hub clock of that request), and the browser session `session_key` of the caller signed in
+    with that passkey (no session key: never). The slot row is locked."""
     row = connection.execute(
         "SELECT 1 FROM hub.identity_bundle b WHERE b.user_id = %(user)s AND b.slot = 'recovery'"
         " AND EXISTS (SELECT 1 FROM hub.ceremony c JOIN hub.passkey p ON p.user_id = c.user_id"
-        " AND p.created_at = c.used_at WHERE c.user_id = %(user)s AND c.kind = 'recovery' AND c.hub_value IS NULL"
+        " AND p.created_at = c.used_at JOIN hub.browser_session s ON s.credential_id = p.credential_id"
+        " AND s.user_id = c.user_id AND s.key_id = %(key)s"
+        " WHERE c.user_id = %(user)s AND c.kind = 'recovery' AND c.hub_value IS NULL"
         " AND c.used_at IS NOT NULL AND c.used_at > b.updated_at) FOR UPDATE OF b",
-        {"user": user_id},
+        {"user": user_id, "key": session_key},
     ).fetchone()
     return row is not None
 
@@ -162,11 +171,13 @@ def rotate(
     now: datetime,
     *,
     agent_id: uuid.UUID | None = None,
+    session_key: str | None = None,
 ) -> None:
     """Replace the recovery ID (the caller writes the slot afterwards in the same transaction) and audit it;
     `proven_by` is the passkey of a verified assertion, None for the replacement after a recovery or by an agent
-    (`agent_id`: the agent's signed request is its proof, as the assertion is the browser's; ADR-056 §4)."""
-    if proven_by is None and agent_id is None and not allowed_after_recovery(connection, user_id):
+    (`agent_id`: the agent's signed request is its proof, as the assertion is the browser's; ADR-056 §4).
+    `session_key`: the key ID of the caller's browser session, which the replacement after a recovery is bound to."""
+    if proven_by is None and agent_id is None and not allowed_after_recovery(connection, user_id, session_key):
         raise HubError("forbidden")
     try:
         with connection.transaction():

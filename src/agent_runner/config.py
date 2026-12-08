@@ -105,6 +105,8 @@ NAMES = (
     "OPENROUTER_MANAGEMENT_KEY_FILE",
     "DFX_KEY_MAX_HEADROOM_USD",
     "DFX_KEY_MAX_PER_ORG",
+    "DFX_KEY_MAX_KEYS",
+    "DFX_KEY_MAX_USD_PER_DAY",
     # The platform browser (KOR-44, ADR-085; docs/platform/spec/13-work-vm.md section 13)
     "BROWSER_IDLE_SECONDS",
     "BROWSER_LIVE_MAX_KBPS",
@@ -164,6 +166,9 @@ _INTEGERS: dict[str, tuple[int, int, int]] = {
     "CONTEXT_WAIT_SECONDS": (180, 0, 3600),
     # live DFX keys one issuer creates per organization (ADR-081 section 7): a compromised hub cannot ask for more
     "DFX_KEY_MAX_PER_ORG": (50, 1, 100_000),
+    # ... and in total, and the USD of room it grants all keys together per UTC day (ADR-081 section 7)
+    "DFX_KEY_MAX_KEYS": (1000, 1, 1_000_000),
+    "DFX_KEY_MAX_USD_PER_DAY": (500, 1, 1_000_000),
     # KOR-44 platform browser (ADR-085 sections 2 and 6): idle teardown and the cap of the live picture (kbit/s).
     "BROWSER_IDLE_SECONDS": (600, 60, 3600),
     "BROWSER_LIVE_MAX_KBPS": (3000, 100, 100_000),
@@ -176,10 +181,11 @@ _INTEGERS: dict[str, tuple[int, int, int]] = {
 _OPTIONAL_INTEGERS: dict[str, tuple[int, int]] = {
     # the host reserve: empty = the host's measured base need, 4 GiB; each VM adds its host share (`vm.capacity`)
     "MEMORY_RESERVE_MIB": (0, 4_194_304),
-    # the device's one admission (`agent_runner.admission`): a new VM of any kind only while the host's CPU load (1 min,
-    # per core) is at most this - a work VM waiting in its queue only while another start boots (`Demand.booting`);
-    # empty = about 1-2 cores stay free (`vm.capacity.host_cpu_ratio`)
-    "CPU_LOAD_MAX_PERCENT": (10, 100),
+    # the device's one admission (`agent_runner.admission`): the share of the cores that may be busy; the rest is the
+    # host's reserve that work VMs leave idle (above 100: none; measured by idle cores, Release 44) - a work VM waiting
+    # in its queue is refused for it only while another start boots (`Demand.booting`); empty = about 1-2 cores stay
+    # free (`vm.capacity.host_cpu_ratio`)
+    "CPU_LOAD_MAX_PERCENT": (10, 400),
     # the store connections of the daemon (HOT-40): empty = one per daemon task plus the sessions' share, always within
     # the server's max_connections (`store.pool.open_store`)
     "STORE_CONNECTIONS": (8, 1000),
@@ -262,8 +268,9 @@ class Config:
     """... and while its guest's root file system has at least this free; below it the VM takes no session and the
     alert `vm_disk_low` fires (`vm.room`, `metrics.vmdisk`, ADR-539)."""
     cpu_load_max_percent: int | None = None
-    """The device's one admission: a new VM of any kind only while the host's load per core is at most this - a work VM
-    waiting in its queue only while another start boots (`admission.Demand.booting`); None: about 1-2 cores stay free
+    """The device's one admission: the share of the cores that may be busy, the rest is the reserve work VMs leave idle
+    (`agent_runner.admission`, measured by idle cores) - a work VM waiting in its queue is refused for it only while
+    another start boots (`admission.Demand.booting`); None: about 1-2 cores stay free
     (`vm.capacity.host_cpu_ratio`)."""
     store_connections: int | None = None
     """The daemon's store connections when set; None: one per daemon task plus the sessions' share (HOT-40)."""
@@ -285,6 +292,12 @@ class Config:
     compromised hub cannot raise a limit beyond it (ADR-081 section 7)."""
     dfx_key_max_per_org: int = 50
     """Live keys the issuer keeps per organization at most (`DFX_KEY_MAX_PER_ORG`); further requests are refused."""
+    dfx_key_max_keys: int = 1000
+    """Keys the issuer holds in total at most, those being revoked included (`DFX_KEY_MAX_KEYS`); further requests are
+    refused."""
+    dfx_key_max_usd_per_day: int = 500
+    """USD of room the issuer grants all its keys together per UTC day at most (`DFX_KEY_MAX_USD_PER_DAY`): new limits
+    and raises beyond it wait for the next day (ADR-081 section 7)."""
 
     @property
     def pg_dir(self) -> Path:
@@ -479,6 +492,8 @@ def load_config(
         openrouter_management_key_file=management,
         dfx_key_max_headroom_micro_usd=_usd_micro(raw("DFX_KEY_MAX_HEADROOM_USD"), "DFX_KEY_MAX_HEADROOM_USD"),
         dfx_key_max_per_org=integers["DFX_KEY_MAX_PER_ORG"],
+        dfx_key_max_keys=integers["DFX_KEY_MAX_KEYS"],
+        dfx_key_max_usd_per_day=integers["DFX_KEY_MAX_USD_PER_DAY"],
         **_workvm(raw, require, integers, test_mode),
         context_interval_seconds=integers["CONTEXT_INTERVAL_SECONDS"],
         context_cache_mib=integers["CONTEXT_CACHE_MIB"],

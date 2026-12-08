@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/ci.handover.json",
+  "title": "audit detail ci.handover",
+  "description": "detail of audit rows with action ci.handover: a device short of room handed a CI check to another device (ci.handover, ADR-631 section 8): target_id - the device with room the check is booked on, null when none (the check stays with the source), memory_mib - the RAM of the check's VM. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "target_id": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "memory_mib": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1048576
+    }
+  },
+  "required": [
+    "target_id",
+    "memory_mib"
+  ],
+  "additionalProperties": false
+}

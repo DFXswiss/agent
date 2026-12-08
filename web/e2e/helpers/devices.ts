@@ -13,7 +13,7 @@ import { b64uEncode } from '../../src/core/encoding/b64u';
 import { utf8 } from '../../src/core/encoding/bytes';
 import { uuid7 } from '../../src/core/encoding/ids';
 import { formatSeconds, formatTime } from '../../src/core/encoding/time';
-import { inviteSecrets, openPackage, parseCode } from '../../src/core/crypto/invite';
+import { inviteSecrets, openPackage, parseCode, signLookup } from '../../src/core/crypto/invite';
 import { Identity } from '../../src/core/crypto/keys';
 import { random } from '../../src/core/crypto/subtle';
 import { buildEntries } from '../../src/core/log/entries';
@@ -47,6 +47,7 @@ export const RUNNER_FEATURES = [
   'github.identities',
   'prompt.withdraw',
   'subscriptions',
+  'task.model',
 ] as const;
 
 const WS_TARGET = '/v1/device/ws';
@@ -126,7 +127,7 @@ export async function enrollOrgDevice(
   const lookup = await fetch(new URL('/v1/invites/lookup', origin), {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ invite_id: secrets.inviteId }),
+    body: JSON.stringify({ invite_id: secrets.inviteId, lookup_sig: await signLookup(secrets) }),
   });
   if (lookup.status !== 200) throw new Error(`lookup: ${lookup.status} ${await lookup.text()}`);
   const found = (await lookup.json()) as { org_id: string; package_ct: string; log: unknown[] };

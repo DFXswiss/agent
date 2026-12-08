@@ -22,7 +22,6 @@ export const LIST_IDS = [
   'platform.fleet',
   'settings.agents.activity',
   'monitoring.tree',
-  'session.workvm.runs',
   'task.charges',
   // the breakdown of the consumption of a task per session and work VM (ADR-477)
   'task.consumption',
@@ -30,11 +29,20 @@ export const LIST_IDS = [
   'community.messages',
   'pulls',
   'task.pulls',
+  // the history of a task (ADR-455 section 1)
+  'task.history',
+  // the links of a task (ADR-455 section 4, at most 1000)
+  'task.links',
   // the runs of the own CI of the platform for a task, one per pull request head (ADR-691)
   'task.ci',
   // the support area (ADR-096): the releases of a support person, the tasks of a released workgroup
   'support.releases',
   'support.tasks',
+  // who started whom (ADR-715): the start tree of the sessions of an organization
+  'starts.tree',
+  // the subscriptions of other owners the sessions of the user may use, one list per group of "My subscriptions":
+  // every one, never cut (ADR-788 section 2 l)
+  'subscriptions.shared',
 ] as const;
 
 export type ListId = (typeof LIST_IDS)[number];

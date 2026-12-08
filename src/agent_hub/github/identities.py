@@ -13,7 +13,8 @@ operation names.
   organization in which the human is an active member. A **task choice** of a company record (`usable_by` with
   `wg_id`) also needs the record to be of O and enabled for the task's workgroup (`github_enablement`). The runner
   applies the strict rule (own; the task's organization, enabled for the workgroup; the operator's organization; never
-  a company record in a private organization) from its verified logs.
+  a company record in a private organization) from its verified logs. The list (`list_for`) serves the result per
+  workgroup (`choices`: the records a task may choose and the one "Automatic" acts with), so no client computes it.
 - **Enablement** (`github_enablement`, ADR-113 section 2): the workgroups of its organization in which a company record
   may be chosen, be the workgroup's default and act through the organization's default. Set as a whole list by an
   active admin of the owning organization (`set_enablement`; `403 forbidden` otherwise, `404 not_found` for a record
@@ -147,7 +148,61 @@ def usable_by(
         return str(row[0]) == str(human)
     if is_private(connection, org_id) or not is_member(connection, row[0], human):
         return False
-    return wg_id is None or (str(row[0]) == str(org_id) and is_enabled(connection, identity_id, wg_id))
+    return wg_id is None or choosable(row[0], org_id, enabled=is_enabled(connection, identity_id, wg_id))
+
+
+def choosable(owner: UUID | str, org_id: UUID | str, *, enabled: bool) -> bool:
+    """A company record of an organization the human is an active member of, in an organization that is not a private
+    one, may be chosen for a task of a workgroup of `org_id`: it is a record of that very organization and enabled for
+    the workgroup (the task-choice part of `usable_by`, shared with `choices`)."""
+    return str(owner) == str(org_id) and enabled
+
+
+def _choices(connection: Connection, user: UUID, orgs: list[Any], listed: list[Identity]) -> list[dict[str, Any]]:
+    """`choices` of `GET /v1/me/github-identities`: for every workgroup the user has access to in one of the
+    organizations it is an active member of (sorted by workgroup), the records a task there may choose (`usable_by`
+    with `wg_id`: the own records, then the company records, each in list order - what a task the user owns may
+    choose), the records a task of another owner there may choose (`usable_others`: the company records alone, because
+    `PUT /v1/tasks/{task}/github-identity` also needs the owner to use them, ADR-628) and the record "Automatic" acts
+    with (`automatic`: the workgroup's default, else the organization's, each only while enabled for the workgroup;
+    null in a private organization or without such a default, then the task owner's own account acts)."""
+    wgs = connection.execute(
+        "SELECT a.wg_id, w.org_id, o.private FROM hub.wg_access a JOIN hub.wg w ON w.id = a.wg_id"
+        " JOIN hub.org o ON o.id = w.org_id"
+        " WHERE a.user_id = %s AND a.revoked_seq IS NULL AND w.org_id = ANY(%s::uuid[]) ORDER BY a.wg_id",
+        (user, orgs),
+    ).fetchall()
+    own = [str(item.id) for item in listed if item.owner.kind == USER]
+    company = [item for item in listed if item.owner.kind == ORG]
+    enabled = {
+        (str(identity), str(wg))
+        for identity, wg in connection.execute(
+            "SELECT identity_id, wg_id FROM hub.github_enablement WHERE identity_id = ANY(%s::uuid[])",
+            ([item.id for item in company],),
+        )
+    }
+    defaults = {
+        (scope, str(scope_id)): str(identity)
+        for scope, scope_id, identity in connection.execute(
+            "SELECT scope, scope_id, identity_id FROM hub.github_default"
+            " WHERE (scope = 'org' AND scope_id = ANY(%s::uuid[])) OR (scope = 'wg' AND scope_id = ANY(%s::uuid[]))",
+            (orgs, [wg for wg, _org, _private in wgs]),
+        )
+    }
+    found: list[dict[str, Any]] = []
+    for wg_id, org_id, private in wgs:
+        wg, org = str(wg_id), str(org_id)
+        usable = (
+            []
+            if private
+            else [
+                str(item.id) for item in company if choosable(item.owner.id, org, enabled=(str(item.id), wg) in enabled)
+            ]
+        )
+        named = [defaults.get(key) for key in (("wg", wg), ("org", org))]
+        automatic = None if private else next((item for item in named if (item, wg) in enabled), None)
+        found.append({"wg_id": wg, "usable": own + usable, "usable_others": usable, "automatic": automatic})
+    return found
 
 
 def require_usable(connection: Connection, identity_id: UUID, human: UUID, *, org_id: UUID, wg_id: UUID) -> None:
@@ -189,8 +244,10 @@ def list_for(connection: Connection, user: UUID) -> dict[str, Any]:
     """`GET /v1/me/github-identities`: the own records and the company records of the user's organizations (newest
     change first, then ID descending), the defaults of those organizations and of their workgroups the user reads
     (sorted by scope and scope ID; a default naming a company record in a private organization is left out, it never
-    acts there, ADR-113) and the enablement of those company records for the workgroups the user reads - every
-    workgroup of an organization the user administers (sorted by record and workgroup)."""
+    acts there, ADR-113), the enablement of those company records for the workgroups the user reads - every
+    workgroup of an organization the user administers (sorted by record and workgroup) - and per workgroup the user
+    has access to the records a task there may choose and the one "Automatic" acts with (`_choices`, E-58: the web
+    client and the agent tool show these and compute neither)."""
     orgs = [row[0] for row in connection.execute(_MEMBER_ORGS, (user,))]
     admin_orgs = [org for org in orgs if rights.can(connection, user, rights.ORG_ADMIN, org_id=org)]
     rows = connection.execute(
@@ -219,10 +276,12 @@ def list_for(connection: Connection, user: UUID) -> dict[str, Any]:
         " ORDER BY e.identity_id, e.wg_id",
         {"orgs": orgs, "admin": admin_orgs, "user": user},
     ).fetchall()
+    listed = [identity_of(row) for row in rows]
     return {
-        "identities": metas(connection, [identity_of(row) for row in rows]),
+        "identities": metas(connection, listed),
         "defaults": [_default_json(row) for row in defaults],
         "enablement": [{"identity_id": str(identity), "wg_id": str(wg)} for identity, wg in enabled],
+        "choices": _choices(connection, user, orgs, listed),
     }
 
 

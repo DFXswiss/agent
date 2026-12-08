@@ -121,11 +121,13 @@ export class EventReader {
             return false;
           })
         : items;
+    const arrivedAt = this.#clock.now();
     const entries: EventEntry[] = shown.map((item) => ({
       org,
       scopeId,
       scopeSeq: item.scope_seq,
       receivedAt: item.received_at,
+      arrivedAt,
       event: item.event,
       status: 'pending',
       code: null,

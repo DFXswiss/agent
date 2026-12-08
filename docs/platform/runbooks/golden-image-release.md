@@ -14,20 +14,32 @@ Inputs live in the agent repository: `images/golden.yaml`, `images/versions.json
 
 ## Build (on each runner device, as the runner account)
 
-1. Update the agent checkout of the runner installation to the release commit; `agent-runner doctor` must be green
-   except `golden` (Lima ≥ 2.3, `vz`, store, hub).
+A release runs these steps on every platform device by itself, only when the image's bundle changed since the commit
+it was built from ([platform-release.md](platform-release.md), phase images); the steps below are the way by hand. A
+build by hand on a platform device makes that device's record wrong: remove the image's entry from
+`<base>/components.json`, and the next release builds it again.
+
+1. Run the runner of the release commit: on a device installed from a checkout, update that checkout to it; on a
+   platform device in the release layout, `current` must name it (a release switches it), and every command below runs
+   as `<base>/current/.venv/bin/python -m agent_runner …` with the daemon's settings. `agent-runner doctor` must be
+   green except `golden` (Lima ≥ 2.3, `vz`, store, hub).
 2. `agent-runner image build` (optionally `--claude-version <V>`: must equal the pin, else the build refuses). The
    build creates `golden-build-<hex>`, provisions it, computes `exec-paths.json`, records `build.json`
    (`claude_version`, `guest_version`, `landlock_abi`, `exec_paths_sha256`, `built_at`, TUI start time), runs the
-   smoke tests (guest services healthy, `claude --version`, sandbox self-test of 05 §4.5, TUI start under Landlock),
+   smoke tests (guest services healthy, `claude --version`, no automatic package updates (step `updates`, HOT-60),
+   sandbox self-test of 05 §4.5, TUI start under Landlock),
    stops the VM and renames it `golden-<claude>-<guest>-<yyyymmdd>`. Target < 2 min. Any failed check, or Landlock
    ABI < 4, removes the build; the previous golden stays `ready`. Lima errors are appended to
    `$AGENT_RUNNER_HOME/log/image.log`.
 3. `agent-runner image list` – the new version is `ready`; exactly one golden is `ready` for new clones.
 4. `agent-runner doctor` – `golden ok`, `landlock ok` (ABI from the build record).
 5. When the Claude Code pin changed, install the same version on the host too
-   ([runner-installation.md §1](runner-installation.md#1-prerequisites)): the subscription login runs it there;
+   ([runner-installation.md §1](runner-installation.md#1-prerequisites)) – legacy path of rule
+   [E-62](../KONZEPT.md#e-62) until the strip of [ADR-538](../adr/538-a-runner-is-only-hardware.md), a stripped device
+   has no Claude Code on the host: the subscription login runs it there;
    doctor's `login_cli` line then reads `result=ok detail=version` instead of `result=warn detail=version_mismatch`.
+   A release on a platform device does this step as well, after the golden, on a host that has Claude Code
+   (`release.host … claude=…`; a host without it gets none, `claude=absent`).
 
 ## Operational test
 

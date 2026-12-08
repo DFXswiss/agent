@@ -20,8 +20,9 @@ Every change is audited (`agent_profile.set`, `agent_profile.delete`, `task.agen
 change is not. The profile of an analysis task (ADR-097 section 2) is never widened or cleared: only a profile within
 its snapshot is assigned, anything else is `403 forbidden` with detail `{"reason": "analysis"}`. The narrower snapshot
 keeps the name `analysis` (its types and reach are the chosen profile's), so the marker of the analysis holds. The
-profile of a hosted orchestrator's task (ADR-320 section 3) never changes: `403 forbidden` with detail
-`{"reason": "orchestrator"}`, also for the user's agent.
+built-in profile `orchestrator` comes only with the creation of a hosted orchestrator (ADR-320 section 3): no task
+gets it by a change and a task with it never changes it, `403 forbidden` with detail `{"reason": "orchestrator"}`,
+also for the user's agent (`hosted.locked`).
 """
 
 from __future__ import annotations
@@ -259,7 +260,7 @@ def set_task_profile(
 ) -> tuple[Effects, Any]:
     """`PUT /v1/tasks/{task}/agent-profile` in the caller's transaction (module docstring); effects and snapshot."""
     task = task_for_write(connection, user, task_id)
-    hosted.locked(connection, task.id)
+    hosted.locked(connection, task.id, name)
     effects = Effects()
     profile = None
     if name is not None:
@@ -287,6 +288,9 @@ def set_task_profile(
         detail={"profile": name, "reads": None if profile is None else profile.reads},
     )
     effects.org_frame(task.org_id, "task", cast(dict[str, Any], rows.task_json(connection, task.id)))
+    # the effective profile of every session of the task follows (`session_row.effective_profile`)
+    for frame in rows.task_session_frames(connection, task.id):
+        effects.org_frame(task.org_id, "session", frame)
     for (device,) in connection.execute(
         "SELECT DISTINCT device_id FROM hub.session WHERE task_id = %s AND device_id IS NOT NULL"
         " AND state NOT IN ('stopped', 'failed') ORDER BY device_id",

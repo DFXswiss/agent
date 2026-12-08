@@ -1,6 +1,7 @@
 # ADR-552: Tests of public repositories run on GitHub Actions
 
 Status: Accepted (2026-12-03)
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): with the last steps of P7 the session's guest makes both refusals and hands the runner the refusal code; the runner no longer reads the command or the working directory (§4a). Until then this decision holds as written.
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54)
 - Deviates from DESIGN.md: no
@@ -46,7 +47,9 @@ repository GitHub's runners cost minutes, so there the work VM stays the place f
    repository the task never fetched through the platform, or fetched before this change, counts as not public: the
    rule never blocks a private repository by mistake.
 5. **The message** of both refusals names the repository and says what to do: push the head, wait for the checks of
-   the pull request with `github.get_checks`, name that result as evidence; A38 needs no local CI report there.
+   the pull request with `github.get_checks`, name that result as evidence, read the logs of failed jobs with
+   `github.get_job_logs` and re-run a run of the pull request with `github.rerun` (Consequences); A38 needs no local
+   CI report there.
 
 The refusal reuses the existing codes (`repo_not_allowed` for the operation, `params_invalid` for the tool), so no
 contract, hub or web change is needed: both already carry a message.
@@ -76,27 +79,68 @@ waives the author-report gate of a public target with the reason `public reposit
 The key is opt-in, so every adopter that has not set it keeps its gate, and no existing configuration changes meaning.
 A guard refuses a configuration key it does not know: an adopter can set the key only once its guard workflow is pinned
 to a revision that contains this change. This repository therefore does it in a follow-up after the merge, in one
-reviewed change: move the pin of `.github/workflows/a38-guard.yml` to the merged revision, set `public_ci_on_github`,
-and make the checks that then replace the author report required for Ready - `platform-static` (`static`),
-`platform-runner` (`combine`) and `platform-web` (`web`) next to `test` (`pytest`) in `lifecycle.required_workflows`
-and `required_checks` of `.github/pr-guard.json`. Until then today's A38 rules apply here, and the author report keeps
-enforcing `platform-static`. The guard already reconciles when any of these workflows completes (`workflow_run`).
+reviewed change: move the pin of `.github/workflows/a38-guard.yml` to the merged revision and set
+`public_ci_on_github`. Until then today's A38 rules apply here, and the author report keeps enforcing
+`platform-static`. `platform-runner` (`combine`) is already required for Ready of every pull request into `develop`
+next to `test` (`pytest`), which every pull request requires: `test` in `lifecycle.required_workflows`,
+`platform-runner` in `lifecycle.conditional_workflows` for the target branch `develop` (the only one it runs for), and
+both checks in `required_checks` of `.github/pr-guard.json` (since 4 December, Consequences).
+`platform-static` and `platform-web` run only for changes of their paths and so cannot be required workflows of
+every pull request: a required workflow that a path filter skips would hold every other pull request in draft; they
+stay GitHub checks of the pull requests they concern, and `develop` runs them on every push. The guard already
+reconciles when any of these workflows completes (`workflow_run`).
 
 ## Consequences
 
 - No work VM runs tests or A38 for a public repository; the capacity stays for private repositories and sessions.
 - A public repository needs GitHub workflows that cover its tests, run on GitHub-hosted runners and finish quickly; a
   repository whose Actions are off gets no test evidence until they are on.
-- This repository runs its suites on pull requests to `develop` in parallel shards (`scripts/pytest_shard.py`): two
-  legacy shards, twelve platform shards with the PostgreSQL server of the hub tests, the guest tests, the static gate
-  and the quick web checks. Every job that another job waits for has at most 7 minutes and the job after it at most 2,
-  so a run's execution stays under ten minutes. Waiting for a runner is not bounded by a time limit: one head starts
-  about 20 jobs at once (12 platform shards, guest, combine, 2 legacy shards, timing, pytest, static, web), and GitHub
-  runs at most as many jobs of an organization at the same time as its plan allows (GitHub's usage limits name, for
-  standard runners, for example 20 on Free and 60 on Team). Several heads at once therefore queue on a small plan; the run then takes longer
-  than ten minutes although no job does. The shard counts are the lever: fewer shards mean fewer parallel jobs and
-  longer jobs. Until now only the legacy suite and the static gate ran on these pull requests. The Playwright suite of the web client takes far longer than ten minutes in one job, and its global
+- This repository runs its suites on pull requests to `develop` in parallel shards (`scripts/pytest_shard.py`): four
+  legacy shards, nineteen platform shards with the PostgreSQL server of the hub tests, the guest tests, the static
+  gate and the quick web checks. A shard takes whole test files, dealt out by their measured seconds (the committed
+  table `tests/platform/shard_seconds.json`, the longest file first to the shard with the fewest seconds; a hash of the
+  path balanced only the number of files, and on 8 December six of twelve shards of a push ran out of time). Even
+  balanced, twelve shards held about 445 s of tests each on GitHub's runners, more than the about 360 s the 9-minute
+  job leaves after its setup; the platform suite therefore runs in the fewest shards that keep each within 675
+  measured worker-seconds, about 324 s, 10 % below that (`SHARD_SECONDS` and `SHARDS` of `scripts/affected_tests.py`:
+  nineteen for the whole suite, and a pull request's selection in as few as its files need). Every test
+  job has at most 9 minutes (the legacy shards and `timing` at most 7), the
+  `scope` jobs before the shards at most 3 and the jobs after them at most 2, so every job stays under ten minutes. Waiting for a runner is not bounded
+  by a time limit: a full run of one head starts about 34 jobs (2 `review 1` jobs, 2 scope jobs, `plan`, 19 platform
+  shards, guest, combine, 4 legacy shards, timing, pytest, static, web), and GitHub runs at most as
+  many jobs of an organization at the same time as its plan allows (GitHub's usage limits name, for standard runners,
+  for example 20 on Free and 60 on Team). Several heads at once therefore queue on a small plan; the run then takes
+  longer than ten minutes although no job does. The shard counts are the lever: fewer shards mean fewer parallel jobs
+  and longer jobs. Since #621 a pull request that changes code runs only the platform shards its selection needs (job
+  `plan`, `scripts/ci_plan.py`, at most 4 minutes) and the guest tests only when the selection names them; a push to
+  `develop` runs all nineteen platform shards and the guest tests. The Playwright suite of the web client takes far
+  longer than ten minutes in one job, and its global
   teardown needs all of its browser coverage at once, so it runs every night on `develop` and by hand
   (`platform-web-e2e.yml`), never on a pull request or a push.
+- On 4 December this repository took 18 of the organization's 20 concurrent jobs (Free plan) and blocked app and
+  wallet-api. Since then a pull request starts only the jobs that decide something about it (07-testing.md section 8):
+  path filters for the static and web gates; the platform suite for every pull request into `develop`, drafts included, because
+  its `combine` is required for their Ready (the guard's own ready event would start no run), but for Markdown files alone only
+  one job with the top-level tests of `tests/platform` and the test files that name a changed file (at most 15, and no
+  product module, test helper or `conftest.py` naming it, else the code path, which since #621 runs the tests the change touches); the legacy suite only when a legacy file, `scripts/pytest_shard.py`, a
+  platform file the legacy run loads (`tests/platform/conftest.py` and its imports) or a workflow file changed. `develop`
+  runs everything, and in every test workflow a newer push to the same branch, `develop` included, cancels the older
+  run, because only the newest state counts (on 5 December six legacy runs of `develop` ran at once). The guard keeps at most one waiting run per pull request at the level of its workflow. A fork's
+  pull request runs the required workflows on GitHub-hosted runners with a read-only token and no secret; a run GitHub
+  holds for approval is approved by the guard only after its review gate.
 - A session whose task fetched only public repositories cannot use `test.run` for an unrelated scratch check; the
   message explains it, and `workvm_exec` stays available.
+- The logs of a GitHub Actions job and the re-run of a run need a sign-in at GitHub, so at first a person had to read a
+  failed job's log and re-run a run by hand (the owner, 2026-12-04). Two operations close that gap for every public
+  repository (`contracts/changes/ADR-552-actions.md`, 03-api.md section 9): `github.get_job_logs` (class `read`) reads
+  the failed jobs of one run, or of the newest runs of a pull request's head or of a ref, with the token of the task's
+  GitHub identity and gives each with the excerpts of its log around the places of failure (`github.joblogs`: error
+  annotations, tracebacks, failed tests, the lines before an exit code or a time limit), bounded per job and in all;
+  `github.rerun` (class `write`) re-runs the failed jobs (or every job) of a finished run, only of a pull request the
+  task opened or found with `github.create_pull_request`: the run's head repository is the pull request's and its head
+  branch or head commit is the pull request's (so also an earlier run of that branch), each compared only when both
+  sides name one - checked against the pull request at GitHub, never against the run's own list of pull requests -
+  and is `rights_denied` otherwise or while the run still runs.
+  Both reuse the existing error codes; a GitHub App connection needs the repository permission Actions (read for the
+  logs, read and write for a re-run), an OAuth connection (scope `repo`) has both. The session rules and the refusal
+  message of section 1 name both operations.

@@ -1,6 +1,6 @@
-// U-WEB-ui (11-agent-access.md section 11, ADR-082 sections 6 and 9.6-9.9): "Make this session my main orchestrator"
-// only for the task owner's running main session that the hub admits; the dialog names session, device and the
-// replaced orchestrator, says what the session gets, waits for the session's keys, checks the device's signature under
+// U-WEB-ui (11-agent-access.md section 11, ADR-082 sections 6 and 9.6-9.9, ADR-432): "Make this session an
+// orchestrator" only for the task owner's running main session that the hub admits; the dialog names session and
+// device, says what the session gets (next to the user's other orchestrators), waits for the session's keys, checks the device's signature under
 // the device key of the verified platform log, runs the pairing-tagged ceremony and the confirmation, then sends the
 // signed handover and waits for the claim; refusals and retries; the settings list names the session on DFX hardware.
 import { act, configure, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -20,6 +20,7 @@ import { Identity } from '../../src/core/crypto/keys';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
 import { putSession, putTasks, type SessionEntry } from '../../src/core/store/slices/tasks';
+import { useStore } from '../../src/ui/hooks/useStore';
 import { I18nProvider } from '../../src/ui/i18n';
 import { OrchestratorAction } from '../../src/ui/screens/session/OrchestratorAction';
 import { AgentsSection } from '../../src/ui/settings/sections/agents';
@@ -160,7 +161,7 @@ describe('OrchestratorAction', () => {
     const s = await scene();
     hub(s);
     mount(s, <OrchestratorAction entry={s.entry} depth={0} />);
-    expect(await screen.findByTestId('orchestrator.make')).toHaveTextContent('Make this session my main orchestrator');
+    expect(await screen.findByTestId('orchestrator.make')).toHaveTextContent('Make this session an orchestrator');
     expect(s.t.client.of(`GET ${PATH}`)).toHaveLength(1);
   });
 
@@ -168,14 +169,56 @@ describe('OrchestratorAction', () => {
     const s = await scene();
     hub(s);
     mount(s, <OrchestratorAction entry={s.entry} depth={0} />, 'de');
-    expect(await screen.findByTestId('orchestrator.make')).toHaveTextContent('Diese Session als Hauptorchestrator');
+    expect(await screen.findByTestId('orchestrator.make')).toHaveTextContent('Diese Session als Orchestrator');
+  });
+
+  it('is not offered for a suspended session: the hub refuses it', async () => {
+    // a suspended session still runs for the hub (`session_row.running`), but its orchestrator view refuses it
+    const s = await scene({ state: 'suspended' });
+    s.t.client.on(`GET ${PATH}`, () => ({ ...s.view, available: false, reason: 'not_running', pairing: null }));
+    mount(s, <OrchestratorAction entry={s.entry} depth={0} />);
+    await waitFor(() => expect(s.t.client.of(`GET ${PATH}`)).toHaveLength(1));
+    expect(s.entry.row.running).toBe(true);
+    expect(screen.queryByTestId('orchestrator.make')).toBeNull();
+  });
+
+  it("reads the hub's view again when the session's state changes", async () => {
+    const s = await scene({ state: 'starting' });
+    // the hub admits only a working or idle session (agent_hub.agents.orchestrator): starting and suspended are refused
+    s.t.client.on(`GET ${PATH}`, () => {
+      const state = s.t.store.getState().tasks.sessions[MAIN]!.row.state;
+      return state === 'starting' || state === 'suspended'
+        ? { ...s.view, available: false, reason: 'not_running', pairing: null }
+        : s.view;
+    });
+    // the session page passes the store's current entry (`SessionScreen`)
+    function LiveAction() {
+      const entry = useStore((current) => current.tasks.sessions[MAIN]!, s.t.store);
+      return <OrchestratorAction entry={entry} depth={0} />;
+    }
+    mount(s, <LiveAction />);
+    await waitFor(() => expect(s.t.client.of(`GET ${PATH}`)).toHaveLength(1));
+    expect(screen.queryByTestId('orchestrator.make')).toBeNull();
+    const move = (state: string) => {
+      act(() => {
+        putSession(s.t.store, sessionRow(s.t, { ...s.entry.row, state }) as never, [], 0);
+      });
+    };
+    move('working');
+    expect(await screen.findByTestId('orchestrator.make')).toBeInTheDocument();
+    expect(s.t.client.of(`GET ${PATH}`)).toHaveLength(2);
+    move('suspended');
+    await waitFor(() => expect(screen.queryByTestId('orchestrator.make')).toBeNull());
+    expect(s.t.client.of(`GET ${PATH}`)).toHaveLength(3);
   });
 
   it('is not offered to another user, for a subagent, a session that does not run or one the hub refuses', async () => {
     for (const [options, depth] of [
       [{ owner: '01a1ee56-5e00-7000-8000-000000000999' }, 0],
       [{}, 1],
-      [{ state: 'suspended' }, 0],
+      [{ state: 'stopped' }, 0],
+      // an older hub's row carries no `running`: not offered
+      [{ row: { running: undefined } }, 0],
     ] as const) {
       const s = await scene(options);
       hub(s);
@@ -185,6 +228,15 @@ describe('OrchestratorAction', () => {
       expect(s.t.client.of(`GET ${PATH}`)).toHaveLength(0);
       document.body.innerHTML = '';
     }
+    // a session whose task this browser has not loaded: its owner is unknown, not offered
+    const unknown = await scene();
+    hub(unknown);
+    const stray = { ...unknown.entry, row: { ...unknown.entry.row, task_id: OLD } } as SessionEntry;
+    mount(unknown, <OrchestratorAction entry={stray} depth={0} />);
+    await act(async () => undefined);
+    expect(screen.queryByTestId('orchestrator.make')).toBeNull();
+    expect(unknown.t.client.of(`GET ${PATH}`)).toHaveLength(0);
+    document.body.innerHTML = '';
     const refused = await scene();
     refused.t.client.on(`GET ${PATH}`, () => ({ ...refused.view, available: false, reason: 'not_private' }));
     mount(refused, <OrchestratorAction entry={refused.entry} depth={0} />);
@@ -200,7 +252,7 @@ describe('OrchestratorAction', () => {
     expect(screen.queryByTestId('orchestrator.make')).toBeNull();
   });
 
-  it('says so when the session is the main orchestrator already', async () => {
+  it('says so when the session is one of the orchestrators already', async () => {
     const s = await scene();
     s.t.client.on(`GET ${PATH}`, () => ({
       ...s.view,
@@ -208,13 +260,13 @@ describe('OrchestratorAction', () => {
     }));
     mount(s, <OrchestratorAction entry={s.entry} depth={0} />);
     expect(await screen.findByTestId('orchestrator.current')).toHaveTextContent(
-      'This session is your main orchestrator.',
+      'This session is one of your orchestrators.',
     );
   });
 });
 
 describe('OrchestratorDialog', { timeout: 20_000 }, () => {
-  it('names session, device and the replaced orchestrator, confirms and hands over signed', async () => {
+  it('names session and device, adds it next to the other orchestrators, confirms and hands over signed', async () => {
     const s = await scene();
     // the hub's list after the confirmation: the session's pairing waits for its claim
     const agents: unknown[] = [await agentRow(s, OLD, 'active'), await agentRow(s, s.pairing, 'confirmed')];
@@ -226,7 +278,9 @@ describe('OrchestratorDialog', { timeout: 20_000 }, () => {
     expect(screen.getByTestId('orchestrator.device')).toBeInTheDocument();
     expect(screen.getByTestId('orchestrator.access')).toHaveTextContent('full access');
     expect(screen.getByTestId('orchestrator.key')).toHaveTextContent('never leaves it');
-    expect(await screen.findByTestId('orchestrator.replaces')).toHaveTextContent('Replaces “Old Agent”');
+    expect(screen.getByTestId('orchestrator.main')).toHaveTextContent('Your other orchestrators stay connected.');
+    expect(screen.queryByTestId('orchestrator.replaces')).toBeNull();
+    await waitFor(() => expect(screen.getByTestId('orchestrator.confirm')).toBeEnabled());
     fireEvent.click(screen.getByTestId('orchestrator.confirm'));
     await screen.findByTestId('orchestrator.outcome.waiting');
     expect(mocks.signIn).toHaveBeenCalledWith(expect.objectContaining({ pairingId: s.pairing }));
@@ -245,7 +299,7 @@ describe('OrchestratorDialog', { timeout: 20_000 }, () => {
     await waitFor(() => expect(screen.queryByTestId('orchestrator.dialog')).toBeNull());
   });
 
-  it('names a session without a device and a replaced orchestrator whose label does not open', async () => {
+  it('names a session without a device and nothing about an existing orchestrator whose label does not open', async () => {
     const s = await scene();
     const other = await Identity.generate();
     const unreadable = await sealLabel(other.kemPublic(), OLD, s.t.me.id, { name: 'Hidden', host: 'Mac' });
@@ -254,10 +308,8 @@ describe('OrchestratorDialog', { timeout: 20_000 }, () => {
     mount(s, <OrchestratorAction entry={entry} depth={0} />);
     fireEvent.click(await screen.findByTestId('orchestrator.make'));
     expect(screen.getByTestId('orchestrator.device')).toHaveTextContent('No device');
-    expect(await screen.findByTestId('orchestrator.replaces')).toHaveTextContent(
-      'Replaces your current main orchestrator (an unknown agent).',
-    );
     await waitFor(() => expect(screen.getByTestId('orchestrator.confirm')).toBeEnabled());
+    expect(screen.queryByTestId('orchestrator.replaces')).toBeNull();
   });
 
   it('reports a session that did not claim', async () => {
@@ -380,16 +432,6 @@ describe('OrchestratorDialog checks', { timeout: 20_000 }, () => {
     mount(s, <OrchestratorAction entry={s.entry} depth={0} />);
     fireEvent.click(await screen.findByTestId('orchestrator.make'));
     expect(await screen.findByTestId('orchestrator.error')).toHaveAttribute('data-code', 'orchestrator_unavailable');
-  });
-
-  it('names an unknown main orchestrator it replaces', async () => {
-    const s = await scene();
-    const stranger = await Identity.generate();
-    const row = await agentRow(s, OLD, 'active');
-    hub(s, [{ ...row, label_ct: await sealLabel(stranger.kemPublic(), OLD, s.t.me.id, { name: 'X', host: 'Y' }) }]);
-    mount(s, <OrchestratorAction entry={s.entry} depth={0} />);
-    await openDialog();
-    expect(await screen.findByTestId('orchestrator.replaces')).toHaveTextContent('an unknown agent');
   });
 });
 

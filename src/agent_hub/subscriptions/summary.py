@@ -1,0 +1,1244 @@
+"""The figures of "My subscriptions", computed once (ADR-091 sections 3, 3b-3d as of 2026-12-04; 03-api.md section
+4.8): `GET /v1/me/subscriptions/summary`.
+
+The page "My subscriptions" (`web/src/ui/screens/subscriptions/SubscriptionsScreen.tsx`) and the agent tool
+(`agent-platform subscriptions summary`, the line of `subscriptions list`, `subscriptions history`) show these figures
+as they are; neither computes one of its own (2026-12-04: "Ich erwarte nicht von dir, dass du das berechnest. Ich
+erwarte von dir, dass du das nachguckst.").
+
+**The rows.** Every subscription record of the caller (`store.rows_for`: its newest reading, `state` and `fable_state`)
+and, for the holder of the platform role `operator`, the token files of the organizations the caller is an active member
+of and the verified platform log grants the operator's subscriptions (`operator_subscriptions` of
+`agent_hub.models.quotas`, once per label: the newest read wins, on a tie the first organization by ID). Only the
+owner can open a record, so the query brings what only the owner knows, as the client found it (`checked`):
+
+- `skip`: the records that do not verify (ADR-082 section 9.14): "not verifiable", never usable, in no figure;
+- `unloaded`: the records the client could not load now (no verdict): the hub's state of them counts nowhere, they
+  keep their reading and count in "x of y";
+- `names`: `<id>:<key>` per record with a name, `key` the first 16 hex digits of the SHA-256 of the name in lower case
+  (`name_key`). A token file whose label has the same key is that subscription: the record keeps its row, with the
+  file's reading when it has none of its own, and the file is not listed again. The clients send keys only for the
+  holder of the role `operator` with a granted organization, the only one with token files; the names stay sealed: the
+  hub learns a name only by guessing it.
+
+Beside them every subscription of another owner the caller's sessions may use (ADR-703: the operator's pool, an
+organization's share; `agent_hub.subscriptions.shared.usable_by`, the scope of `shared` in `GET /v1/me/subscriptions`,
+every one, ADR-788): source `shared`, by its ID, category `workspace`, its newest reading and the hub's states by the
+rule of a further subscription - figures only, never its owner, its name or the measuring device.
+
+A record's category is that of its use (`workspace`: the primary record, a record whose mirrored use -
+`subscription_use`, ADR-090 section 3 - names the pool or an organization, a skipped or unloaded record; `view`: measure
+only); a token file is `workspace` (the pool uses it). Every subscription is one of Claude (`PROVIDER`).
+
+**One figure per subscription** (`account_free`): what is left is the product of the shares left of its counted
+windows (the 5 hours and the week; a token file its fullest window; with "Fable" also the week of Fable, of the week and
+the week of Fable only the fuller one, `factors`), 0 % while the hub's state counts it as not usable, and the time it
+is usable again (the release) or its tightest counted window resets.
+
+**Totals** (`totals`) per category (`sections`) and per category and provider (`groups`): the headline is the mean of
+the figures of the subscriptions of the category (unreadable ones, ones without a reading and ones without a figure left
+out, `subscriptions` says why), `usable` of `counted` ("usable now: x of y", never one only to look at or one that does
+not verify), `unreadable`, `view_only`, `unverifiable` and the next release.
+
+**Orders** (`orders`, "Sorted by", 2026-12-04): the rank of every subscription by the figure ascending and by when it
+is usable again; subscriptions of one rank and the order by name are the client's (the names are sealed).
+
+**Preview** (`preview`, ADR-091 section 3d): per line (category and provider) its value from now to 7 days later if
+nothing more is used (`released_at`; a value changes only at the resets of the counted windows and the releases,
+`changes`) and when it reaches 50, 75 and 100 % (`milestones`). With `ahead` (seconds, only with a span) the same
+preview as long as the chart's range comes as `ahead` (2026-12-04: "Wenn ich 24 Stunden auswähle, will ich 24 Stunden
+links, 24 Stunden rechts."): the page draws it after the course, "now" in the middle of the axis; the milestones keep
+the 7 days.
+
+**Course** (`history`, ADR-091 section 3c, only with `since`, `step` and optionally `until`, the span of
+`agent_hub.subscriptions.history.checked`): per line and step the total of the rows as they were at the step's end
+(now for the step that holds now) with their newest measurement then (`sources`: each row's samples looked up by
+bisection, `measured`; `course_charts` computes both variants from one lookup per step and a row's figure again only
+where its sample or one of its `thresholds` changes), null for a step in which no subscription of the line was measured
+in the step or at most `STALE_MS` before its end and for a step that starts after now. The route reads in its
+transaction (`read`) and computes afterwards (`compute`).
+
+Every figure comes twice: `general` and `fable` (the switch "Fable" of the page, ADR-091 section 3a: on, only what is
+left for Fable counts). Times are those of the hub's clock (`at`).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from bisect import bisect_left
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta
+from functools import lru_cache
+from typing import Any
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.credentials.records import MAX_SUBSCRIPTIONS
+from agent_hub.crypto.encoding import format_time, parse_time
+from agent_hub.errors import HubError
+from agent_hub.log.platform import PlatformState
+from agent_hub.models.quotas import is_fable, operator_subscriptions, subscription_usage
+from agent_hub.orgs.logs import member_orgs
+from agent_hub.subscriptions import history
+from agent_hub.subscriptions.shared import Shared, usable_by
+from agent_hub.subscriptions.store import reading_of as stored_reading
+from agent_hub.subscriptions.store import rows_for
+
+Connection = psycopg.Connection[Any]
+EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+FULLEST = "fullest"
+"""The window of a token file: its fullest window, the only one the hub names of it (KOR-50)."""
+WHOLE = frozenset({"five_hour", "seven_day", FULLEST})
+"""The windows of the whole subscription; a week per model limits only its model (ADR-081 section 2)."""
+WINDOW_RE = re.compile(r"^(five_hour|seven_day|weekly:[A-Za-z0-9._-]{1,64})$")
+WORKSPACE, VIEW = "workspace", "view"
+CATEGORIES = (WORKSPACE, VIEW)
+PROVIDER = "claude"
+OPERATOR_ROLE = "operator"
+PREVIEW_MS = 7 * 86_400_000
+MARKS = (50, 75, 100)
+REACHED = 1e-9
+"""A value that reaches a mark: the figure is a product and a mean of shares, so a mark may be missed by rounding."""
+STALE_MS = 30 * 60 * 1000
+"""How old the newest measurement of a line may be at the end of a step for the step to have a point."""
+KEY_RE = re.compile(r"^[0-9a-f]{16}$")
+ID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+VERIFIED, UNVERIFIABLE, UNLOADED = "verified", "unverifiable", "unloaded"
+
+
+def name_key(name: str) -> str:
+    """The key a name is recognised by (module docstring): 16 hex digits of the SHA-256 of the name in lower case."""
+    return hashlib.sha256(name.lower().encode()).hexdigest()[:16]
+
+
+def ms_of(moment: datetime) -> int:
+    """Unix ms of a time (the web counts in ms: no float rounding)."""
+    return (moment - EPOCH) // timedelta(milliseconds=1)
+
+
+@lru_cache(maxsize=65_536)
+def ms_text(text: str) -> int:
+    """Unix ms of a time text, remembered: the samples of a course repeat their times (the resets of the windows, the
+    reading of a record in every step it is newest in)."""
+    return ms_of(parse_time(text))
+
+
+def ms(text: str | None) -> int | None:
+    return None if text is None else ms_text(text)
+
+
+def when(at: int | None) -> str | None:
+    return None if at is None else format_time(EPOCH + timedelta(milliseconds=at))
+
+
+# --- the query ---
+
+
+@dataclass(frozen=True)
+class Query:
+    """What only the owner knows (module docstring) and the span of the course (None: no course)."""
+
+    skip: frozenset[str]
+    unloaded: frozenset[str]
+    names: dict[str, str]
+    span: history.Query | None
+    ahead: int | None = None
+    """The length of the chart's preview in ms (`ahead`, only with a span), None: none."""
+
+
+AHEAD_RE = re.compile(r"^[1-9][0-9]{0,7}$")
+MAX_AHEAD_S = 92 * 86_400
+"""The longest preview of the chart: as long as the longest span of the course (`history.checked`)."""
+
+
+def _ahead(value: str | None, span: history.Query | None) -> int | None:
+    """`ahead` in seconds (the chart's preview as long as its range, 2026-12-04), as ms; only with a span."""
+    if value is None:
+        return None
+    if span is None or AHEAD_RE.fullmatch(value) is None or int(value) > MAX_AHEAD_S:
+        raise HubError("request_invalid", detail={"pointers": ["/ahead"]})
+    return int(value) * 1000
+
+
+def _ids(value: str | None, pointer: str) -> list[str]:
+    items = [] if value is None or value == "" else value.split(",")
+    if len(items) > MAX_SUBSCRIPTIONS:
+        raise HubError("request_invalid", detail={"pointers": [pointer]})
+    return items
+
+
+def checked(params: Mapping[str, str | None], now: datetime) -> Query:
+    """The query of a read (module docstring); `400 request_invalid` with the pointer."""
+    found: dict[str, list[str]] = {}
+    for name in ("skip", "unloaded"):
+        found[name] = _ids(params.get(name), f"/{name}")
+        if not all(ID_RE.fullmatch(item) for item in found[name]):
+            raise HubError("request_invalid", detail={"pointers": [f"/{name}"]})
+    names: dict[str, str] = {}
+    for item in _ids(params.get("names"), "/names"):
+        record, _, key = item.partition(":")
+        if ID_RE.fullmatch(record) is None or KEY_RE.fullmatch(key) is None or record in names:
+            raise HubError("request_invalid", detail={"pointers": ["/names"]})
+        names[record] = key
+    since, until, step = params.get("since"), params.get("until"), params.get("step")
+    span = None if since is None and until is None and step is None else history.checked(since, until, step, now)
+    return Query(frozenset(found["skip"]), frozenset(found["unloaded"]), names, span, _ahead(params.get("ahead"), span))
+
+
+# --- one subscription ---
+
+
+@dataclass(frozen=True)
+class Window:
+    window: str
+    used: float
+    resets: int | None
+
+
+@dataclass(frozen=True)
+class Usage:
+    """The hub's state of a subscription: `usable`, `exhausted` or `other` (a token file that is neither)."""
+
+    state: str
+    binding: str | None
+    release: int | None
+
+
+@dataclass(frozen=True)
+class Reading:
+    at: int
+    unreadable: bool
+    windows: tuple[Window, ...]
+
+
+@dataclass(frozen=True)
+class Row:
+    key: str
+    source: str
+    category: str
+    verdict: str
+    reading: Reading | None
+    usage: Usage | None
+    fable_usage: Usage | None
+    fable_windows: tuple[Window, ...] | None
+    """The windows for Fable when they differ from the reading's (a token file), else None."""
+    name: str | None
+    """The key of the record's name (`name_key`), None for a token file or a record without one."""
+    entry: dict[str, Any] | None
+    """A token file's entry as `GET /v1/orgs/{org}/quotas` names it now (what the client shows of it)."""
+    by_file: bool = False
+    """Its reading is a token file's: a token file, or a record named like one without a reading of its own (its one
+    window is the file's fullest, also when the file names none)."""
+
+
+def _rank(window: str) -> int:
+    return 0 if window == "five_hour" else 1 if window == "seven_day" else 2
+
+
+def ordered(windows: Iterable[Window]) -> list[Window]:
+    """5 hours, week, then per model by name (`orderedWindows` of the web)."""
+    return sorted(windows, key=lambda window: (_rank(window.window), window.window))
+
+
+def _windows(items: list[dict[str, Any]]) -> list[Window]:
+    """The windows of a reading, ordered; one of another form (not `five_hour`, `seven_day`, `weekly:<model>`) is left
+    out, as the page leaves it out."""
+    return ordered(
+        Window(item["window"], float(item["used_percent"]), ms(item["resets_at"]))
+        for item in items
+        if WINDOW_RE.fullmatch(item["window"])
+    )
+
+
+def reading_of(value: dict[str, Any] | None) -> Reading | None:
+    """A reading as `GET /v1/me/subscriptions` names it, None without one."""
+    if value is None:
+        return None
+    return Reading(ms_of(parse_time(value["fetched_at"])), bool(value["unreadable"]), tuple(_windows(value["windows"])))
+
+
+def _usage(value: dict[str, Any], *, fable: bool) -> Usage:
+    binding = value["binding"]
+    named = binding in ("five_hour", "seven_day") or (fable and binding is not None and is_fable(binding))
+    return Usage("usable" if value["usable"] else "exhausted", binding if named else None, ms(value["release"]))
+
+
+def usage_of(value: dict[str, Any] | None, *, fable: bool = False) -> Usage | None:
+    """`state` (with `fable` its `fable_state`) of a record, None without one; a binding window the rule cannot name
+    is none."""
+    return None if value is None else _usage(value, fable=fable)
+
+
+def file_row(entry: dict[str, Any]) -> Row:
+    """The row of a token file (KOR-50) by its entry of `GET /v1/orgs/{org}/quotas`: its fullest window, its state
+    (`usable` and `exhausted` count, the others are `other`) with the release `until` of an exhausted one, and for Fable
+    (ADR-091 section 3a) the fullest of its 5 hours, week and week of Fable - exhausted when the file is or one of them
+    is used up, released when the later of both ends. An entry without a Fable part (a sample stored by an older hub)
+    has no state for Fable and no window of it, as the page counted it (`fileFable`)."""
+    state, until, used = entry["state"], ms(entry["until"]), entry["used_percent"]
+    counted = state in ("usable", "exhausted")
+    fetched = ms(entry["fetched_at"])
+    windows = () if used is None else (Window(FULLEST, float(used), ms(entry["resets_at"])),)
+    return Row(
+        key=f"operator:{entry['label']}",
+        source="operator",
+        category=WORKSPACE,
+        verdict=VERIFIED,
+        reading=None if fetched is None else Reading(fetched, not entry["readable"], windows),
+        usage=Usage(
+            state if counted else "other",
+            None if used is None else FULLEST,
+            until if state == "exhausted" else None,
+        ),
+        **_file_fable(entry, counted=counted, until=until),
+        name=None,
+        entry=entry,
+        by_file=True,
+    )
+
+
+def _file_fable(entry: dict[str, Any], *, counted: bool, until: int | None) -> dict[str, Any]:
+    """`fable_usage` and `fable_windows` of a token file (`file_row`)."""
+    fable = entry.get("fable")
+    if not isinstance(fable, dict):
+        return {"fable_usage": None, "fable_windows": ()}
+    state = entry["state"]
+    exhausted = state == "exhausted" or fable["release"] is not None
+    releases = [at for at in (until if state == "exhausted" else None, ms(fable["release"])) if at is not None]
+    return {
+        "fable_usage": Usage(
+            "other" if not counted else "exhausted" if exhausted else "usable",
+            None if fable["used_percent"] is None else FULLEST,
+            None if not counted or not exhausted or not releases else max(releases),
+        ),
+        "fable_windows": ()
+        if fable["used_percent"] is None
+        else (Window(FULLEST, float(fable["used_percent"]), ms(fable["resets_at"])),),
+    }
+
+
+def is_view(row: Row) -> bool:
+    return row.category == VIEW
+
+
+def unverifiable(row: Row) -> bool:
+    return row.verdict == UNVERIFIABLE
+
+
+def for_fable(rows: Sequence[Row], fable: bool) -> list[Row]:
+    """The rows as the switch "Fable" counts them (ADR-091 section 3a). Off: every week of Fable is left out of the
+    readings and `state` counts. On: `fable_state` counts, and the readings keep every window Fable use counts in - the
+    5 hours, the week and the week of Fable (a token file: its fullest of them) -; a week of another model goes."""
+    found = []
+    for row in rows:
+        if row.reading is None:
+            found.append(replace(row, usage=row.fable_usage) if fable else row)
+            continue
+        if fable:
+            windows = row.fable_windows
+            if windows is None:
+                windows = tuple(window for window in row.reading.windows if counts(window.window))
+            found.append(replace(row, usage=row.fable_usage, reading=replace(row.reading, windows=windows)))
+        else:
+            kept = tuple(window for window in row.reading.windows if not is_fable(window.window))
+            # a reading without a week of Fable stays as it is (no copy: the course asks for every row at every step)
+            found.append(
+                row
+                if len(kept) == len(row.reading.windows)
+                else replace(row, reading=replace(row.reading, windows=kept))
+            )
+    return found
+
+
+def counts(window: str) -> bool:
+    """A window that makes the figure of a subscription: the 5 hours, the week, a token file's fullest window and -
+    in the rows `for_fable` gives with the switch on - the week of Fable."""
+    return window in WHOLE or is_fable(window)
+
+
+def counted_windows(windows: Iterable[Window]) -> list[Window]:
+    """The windows that count, once each, ordered."""
+    seen: set[str] = set()
+    found = []
+    for window in windows:
+        if counts(window.window) and window.window not in seen:
+            seen.add(window.window)
+            found.append(window)
+    return ordered(found)
+
+
+def free_percent(used: float, resets: int | None, now: int) -> float:
+    """What is left of a window in percent: 100 % less the used share, at least 0 %; 100 % once its reset passed."""
+    return 100.0 if resets is not None and resets <= now else max(0.0, 100.0 - used)
+
+
+@dataclass(frozen=True)
+class Factor:
+    window: Window
+    free: float
+    reset: bool
+    binds: bool
+
+
+def _is_week(window: str) -> bool:
+    return window == "seven_day" or is_fable(window)
+
+
+def factors(windows: Iterable[Window], now: int) -> list[Factor]:
+    """The counted windows as factors of the figure: of the week and the week of Fable (one period, the week of Fable a
+    cap inside the week) only the fuller one binds - on a tie the week of Fable -, every other window binds."""
+    found = [
+        Factor(
+            window,
+            free_percent(window.used, window.resets, now),
+            window.resets is not None and window.resets <= now,
+            True,
+        )
+        for window in counted_windows(windows)
+    ]
+    week: Factor | None = None
+    # ordered week before the week of Fable: on a tie the later one, the week of Fable, binds
+    for factor in found:
+        if _is_week(factor.window.window) and (week is None or factor.free <= week.free):
+            week = factor
+    return [replace(factor, binds=not _is_week(factor.window.window) or factor is week) for factor in found]
+
+
+def uncounted(windows: Iterable[Window]) -> list[Window]:
+    """The windows of a reading that are no factor of its figure (a week per model limits only its model)."""
+    return ordered(window for window in windows if not counts(window.window))
+
+
+def window_product(windows: Iterable[Window], now: int) -> float | None:
+    """The product of the shares left of the binding windows in percent, None without a counted window: the factors of
+    `factors`, multiplied in their order, without building them (the course asks for it for every row and step)."""
+    counted = counted_windows(windows)
+    if not counted:
+        return None
+    frees = [free_percent(window.used, window.resets, now) for window in counted]
+    week: int | None = None
+    # ordered week before the week of Fable: on a tie the later one, the week of Fable, binds (`factors`)
+    for index, window in enumerate(counted):
+        if _is_week(window.window) and (week is None or frees[index] <= frees[week]):
+            week = index
+    product = 1.0
+    for index, window in enumerate(counted):
+        if not _is_week(window.window) or index == week:
+            product *= frees[index] / 100
+    return product * 100
+
+
+def tightest_reset(windows: Iterable[Window], now: int) -> int | None:
+    """The reset of the counted window with the least left (on a tie the later reset), None when it names none."""
+    found: Factor | None = None
+    for factor in factors(windows, now):
+        if (
+            found is None
+            or factor.free < found.free
+            or (factor.free == found.free and _reset_order(factor) > _reset_order(found))
+        ):
+            found = factor
+    return None if found is None else found.window.resets
+
+
+def _reset_order(factor: Factor) -> int:
+    return -1 if factor.window.resets is None else factor.window.resets
+
+
+@dataclass(frozen=True)
+class Figure:
+    free: float
+    usable: bool
+    at: int | None
+
+
+def account_free(row: Row, now: int) -> Figure | None:
+    """The one figure of a subscription (module docstring); None without a reading, for an unreadable one, without the
+    hub's state and without a counted window (unless the hub names it exhausted)."""
+    state = None if row.usage is None else row.usage.state
+    if state == "exhausted":
+        release = row.usage.release if row.usage is not None else None
+        return Figure(0.0, False, release if release is not None and release > now else None)
+    if state is None or row.reading is None or row.reading.unreadable:
+        return None
+    product = window_product(row.reading.windows, now)
+    if product is None:
+        return None
+    if state == "usable":
+        return Figure(product, True, tightest_reset(row.reading.windows, now))
+    return Figure(0.0, False, None)
+
+
+# --- totals ---
+
+
+def _part(row: Row, now: int) -> tuple[str | None, float | None, int | None]:
+    """A subscription's part in the headline of its category: why it is left out, else its figure and the time of its
+    reading."""
+    if unverifiable(row):
+        return "unverifiable", None, None
+    if row.reading is None:
+        return "unmeasured", None, None
+    if row.reading.unreadable:
+        return "unreadable", None, None
+    figure = account_free(row, now)
+    return ("no-figure", None, None) if figure is None else (None, figure.free, row.reading.at)
+
+
+def part_free(row: Row, now: int) -> float | None:
+    """A subscription's figure in the headline of its own category, None when it is left out: `_part` without the
+    reason and the time, and `account_free` without the time it names (the course needs only the figure)."""
+    if unverifiable(row) or row.reading is None or row.reading.unreadable:
+        return None
+    state = None if row.usage is None else row.usage.state
+    if state == "exhausted":
+        return 0.0
+    if state is None:
+        return None
+    product = window_product(row.reading.windows, now)
+    if product is None:
+        return None
+    return product if state == "usable" else 0.0
+
+
+def totals(members: Sequence[Row], now: int) -> dict[str, Any]:
+    """The totals of a set of subscriptions of one category (module docstring)."""
+    counted = [row for row in members if not is_view(row) and not unverifiable(row)]
+    parts = [(row, *_part(row, now)) for row in members]
+    # a part without a reason to be left out has its figure and the time of its reading
+    figures = [(free, at) for _row, _left, free, at in parts if free is not None and at is not None]
+    headline = None
+    if figures:
+        headline = {
+            "free_percent": sum(free for free, _at in figures) / len(figures),
+            "accounts": len(figures),
+            "measured_at": when(min(at for _free, at in figures)),
+        }
+    releases = [
+        row.usage.release
+        for row in counted
+        if row.usage is not None
+        and row.usage.state == "exhausted"
+        and row.usage.release is not None
+        and row.usage.release > now
+    ]
+    return {
+        "headline": headline,
+        "unreadable": sum(1 for row in counted if row.reading is not None and row.reading.unreadable),
+        "counted": len(counted),
+        "view_only": sum(1 for row in members if is_view(row)),
+        "unverifiable": sum(1 for row in members if unverifiable(row)),
+        "usable": sum(1 for row in counted if row.usage is not None and row.usage.state == "usable"),
+        "next_release": when(min(releases)) if releases else None,
+        "subscriptions": [{"key": row.key, "free_percent": free, "left": left} for row, left, free, _at in parts],
+    }
+
+
+def groups(rows: Sequence[Row], now: int) -> list[tuple[str, list[Row], dict[str, Any]]]:
+    """The rows of one category per provider (by ID) with their totals."""
+    found: dict[str, list[Row]] = {}
+    for row in rows:
+        found.setdefault(PROVIDER, []).append(row)
+    return [(provider, members, totals(members, now)) for provider, members in sorted(found.items())]
+
+
+def sections(rows: Sequence[Row], now: int) -> list[dict[str, Any]]:
+    """The categories that hold a subscription, `workspace` first, each with its totals and its providers."""
+    found = []
+    for category in CATEGORIES:
+        members = [row for row in rows if row.category == category]
+        if not members:
+            continue
+        made = groups(members, now)
+        ordered_rows = [row for _provider, rows_of, _totals in made for row in rows_of]
+        found.append(
+            {
+                "category": category,
+                **totals(ordered_rows, now),
+                "groups": [{"provider": provider, **made_totals} for provider, _rows, made_totals in made],
+            }
+        )
+    return found
+
+
+def line_totals(rows: Sequence[Row], now: int) -> dict[tuple[str, str], float | None]:
+    """The headline of every category and provider (a line of the chart) at `now`."""
+    return {
+        (section["category"], group["provider"]): None
+        if group["headline"] is None
+        else group["headline"]["free_percent"]
+        for section in sections(rows, now)
+        for group in section["groups"]
+    }
+
+
+# --- preview ---
+
+
+def released_at(rows: Sequence[Row], now: int, at: int) -> list[Row]:
+    """The rows as they count at `at` when nothing more is used after `now`: an exhausted subscription whose known
+    release lies in `(now, at]` is usable from it on - unless it has no counted window (no product to count with: it
+    stays at its 0 %)."""
+    found = []
+    for row in rows:
+        usage = row.usage
+        if (
+            usage is None
+            or usage.state != "exhausted"
+            or usage.release is None
+            or usage.release <= now
+            or usage.release > at
+            or not counted_windows(() if row.reading is None else row.reading.windows)
+        ):
+            found.append(row)
+        else:
+            found.append(replace(row, usage=Usage("usable", usage.binding, None)))
+    return found
+
+
+def moments_of(row: Row, now: int, length: int = PREVIEW_MS) -> set[int]:
+    """The moments in `(now, now + length]` at which the figure of one subscription can change: the resets of its
+    counted windows and, exhausted, its release."""
+    moments = [window.resets for window in counted_windows(() if row.reading is None else row.reading.windows)]
+    if row.usage is not None and row.usage.state == "exhausted":
+        moments.append(row.usage.release)
+    return {at for at in moments if at is not None and now < at <= now + length}
+
+
+def changes(rows: Sequence[Row], now: int, length: int = PREVIEW_MS) -> list[int]:
+    """The moments in `(now, now + length]` at which a figure can change (`moments_of`), ascending, each once."""
+    found: set[int] = set()
+    for row in rows:
+        found.update(moments_of(row, now, length))
+    return sorted(found)
+
+
+def preview_figure(row: Row, now: int, at: int) -> float | None:
+    """The figure of one subscription in its line's headline at `at` of the preview (`released_at`, `_part`)."""
+    return _part(released_at((row,), now, at)[0], at)[1]
+
+
+class _Lines:
+    """The headline of every category of the preview, kept per moment: a subscription's figure changes only at its own
+    moments (`moments_of`), so a moment recomputes only the subscriptions due then and the means of their categories -
+    each mean summed in the order of the rows, as `totals` sums it, so every value equals that of `line_totals`."""
+
+    def __init__(self, rows: Sequence[Row], now: int) -> None:
+        self.rows, self.now = rows, now
+        self.figures = [preview_figure(row, now, now) for row in rows]
+        self.members: dict[str, list[int]] = {}
+        for position, row in enumerate(rows):
+            self.members.setdefault(row.category, []).append(position)
+        self.means = {category: self._mean(category) for category in self.members}
+
+    def _mean(self, category: str) -> float | None:
+        figures = (self.figures[position] for position in self.members[category])
+        found = [figure for figure in figures if figure is not None]
+        return sum(found) / len(found) if found else None
+
+    def advance(self, due: Iterable[int], at: int) -> None:
+        """The subscriptions at the positions `due` at `at` (every other one keeps its figure)."""
+        touched = set()
+        for position in due:
+            self.figures[position] = preview_figure(self.rows[position], self.now, at)
+            touched.add(self.rows[position].category)
+        for category in touched:
+            self.means[category] = self._mean(category)
+
+    def point(self, lines: Sequence[tuple[str, str]]) -> list[float | None]:
+        return [self.means.get(category) if provider == PROVIDER else None for category, provider in lines]
+
+
+def preview(
+    rows: Sequence[Row], lines: Sequence[tuple[str, str]], now: int, length: int = PREVIEW_MS
+) -> dict[str, Any]:
+    """How every line recovers over `length` ms from now without further use (module docstring): the 7 days of the
+    milestones, or the range of the chart (`ahead`)."""
+    end = now + length
+    due: dict[int, list[int]] = {}
+    for position, row in enumerate(rows):
+        for at in moments_of(row, now, length):
+            due.setdefault(at, []).append(position)
+    moments = [now, *sorted(at for at in due if at < end), end]
+    current = _Lines(rows, now)
+    x: list[int] = []
+    values: list[list[float | None]] = [[] for _ in lines]
+    for position, at in enumerate(moments):
+        if position > 0:
+            current.advance(due.get(at, ()), at)
+        point = current.point(lines)
+        inner = 0 < position < len(moments) - 1
+        if inner and all(value == values[index][-1] for index, value in enumerate(point)):
+            continue
+        x.append(at)
+        for index, value in enumerate(point):
+            values[index].append(value)
+    return {
+        "from": when(now),
+        "to": when(end),
+        "x": [when(at) for at in x],
+        "lines": [
+            {
+                "category": line[0],
+                "provider": line[1],
+                "values": values[index],
+                "milestones": milestones(x, values[index]),
+            }
+            for index, line in enumerate(lines)
+        ],
+    }
+
+
+def milestones(x: Sequence[int], values: Sequence[float | None]) -> list[dict[str, Any]] | None:
+    """When a line reaches 50, 75 and 100 %: the first point with at least the mark (null: not within the preview);
+    None for a line without a figure in the whole preview."""
+    if all(value is None for value in values):
+        return None
+    return [
+        {
+            "mark": mark,
+            "at": next(
+                (when(x[index]) for index, value in enumerate(values) if value is not None and value >= mark - REACHED),
+                None,
+            ),
+        }
+        for mark in MARKS
+    ]
+
+
+# --- course ---
+
+
+@dataclass(frozen=True)
+class RecordSample:
+    at: int
+    reading: Reading
+    usage: Usage
+    fable_usage: Usage
+
+
+@dataclass(frozen=True)
+class FileSample:
+    at: int
+    entry: dict[str, Any]
+    later: tuple[tuple[int, dict[str, Any]], ...]
+
+
+Sample = RecordSample | FileSample
+
+
+def entry_at(sample: FileSample, at: int) -> dict[str, Any]:
+    """A token file's entry at `at`: the newest of its later entries from before `at`, else the one of its time."""
+    found = sample.entry
+    for start, entry in sample.later:
+        if start <= at:
+            found = entry
+    return found
+
+
+class Series[T: (RecordSample, FileSample)]:
+    """The samples of one subscription, oldest first, with their times: the newest before a time by bisection."""
+
+    def __init__(self, samples: Sequence[T]) -> None:
+        self.samples: list[T] = list(samples)
+        self.ats: list[int] = [sample.at for sample in self.samples]
+
+    def before(self, end: int) -> T | None:
+        """The newest sample before `end`, whatever its age."""
+        index = bisect_left(self.ats, end)
+        return self.samples[index - 1] if index > 0 else None
+
+
+def fresh(sample: Sample | None, start: int, end: int) -> bool:
+    """A sample in the step `[start, end)` or at most `STALE_MS` old at its end."""
+    return sample is not None and (sample.at >= start or end - sample.at <= STALE_MS)
+
+
+def state_at(usage: Usage | None, at: int) -> Usage | None:
+    """A record's state at `at`: a used-up one whose release has passed by then is usable again (an unknown release
+    stays used up)."""
+    if usage is not None and usage.state == "exhausted" and usage.release is not None and usage.release <= at:
+        return Usage("usable", None, None)
+    return usage
+
+
+@dataclass(frozen=True)
+class Course:
+    records: dict[str, list[RecordSample]]
+    files: dict[str, list[FileSample]]
+
+
+class FileSeries:
+    """The samples of a token file: the newest read one before a time, one of a device that never read the file only
+    without one (the page keeps the newest read of a label)."""
+
+    def __init__(self, samples: Sequence[FileSample]) -> None:
+        self.read = Series([sample for sample in samples if sample.entry["fetched_at"] is not None])
+        self.all = Series(samples)
+
+    def before(self, end: int) -> FileSample | None:
+        return self.read.before(end) or self.all.before(end)
+
+
+class Source:
+    """Where the measurements of one row come from: a token file's, a record's own, else those of the token file named
+    like it."""
+
+    def __init__(self, own: Series[RecordSample] | None, file: FileSeries | None) -> None:
+        self.own = own
+        self.file = file
+
+    def before(self, end: int) -> Sample | None:
+        found = None if self.own is None else self.own.before(end)
+        if found is None and self.file is not None:
+            return self.file.before(end)
+        return found
+
+
+def sources(course: Course, rows: Sequence[Row]) -> list[Source]:
+    """The source of every row, each built once (the keys of the labels too)."""
+    files = {label: FileSeries(samples) for label, samples in course.files.items()}
+    by_key: dict[str, FileSeries] = {}
+    for label, series in files.items():
+        by_key.setdefault(name_key(label), series)
+    found = []
+    for row in rows:
+        if row.source == "operator":
+            found.append(Source(None, files.get(row.key.removeprefix("operator:"))))
+        else:
+            named = None if row.name is None else by_key.get(row.name)
+            found.append(Source(Series(course.records.get(row.key, [])), named))
+    return found
+
+
+def measured(row: Row, sample: Sample | None, at: int) -> Row:
+    """A row as `sample` measured it, at `at` (None: not measured then); a record the client could not load keeps its
+    reading but no state."""
+    if sample is None:
+        made = replace(row, reading=None, usage=None, fable_usage=None, fable_windows=None)
+    elif isinstance(sample, FileSample):
+        file = file_row(entry_at(sample, at))
+        made = replace(
+            row, reading=file.reading, usage=file.usage, fable_usage=file.fable_usage, fable_windows=file.fable_windows
+        )
+    else:
+        made = replace(
+            row,
+            reading=sample.reading,
+            usage=state_at(sample.usage, at),
+            fable_usage=state_at(sample.fable_usage, at),
+            fable_windows=None,
+        )
+    return replace(made, usage=None, fable_usage=None, fable_windows=None) if row.verdict == UNLOADED else made
+
+
+def _measurement(sample: Sample | None) -> Sample | None:
+    """A token file's sample of a device that never read it is no measurement."""
+    if isinstance(sample, FileSample) and sample.entry["fetched_at"] is None:
+        return None
+    return sample
+
+
+def thresholds(sample: Sample) -> list[int]:
+    """The times at which a row measured by `sample` can change its figure, ascending: the resets of its windows, the
+    releases of its states and, for a token file, the starts of its later entries and their own resets and releases.
+    Between two of them the figure stays the same (`free_percent`, `state_at` and `entry_at` compare with them only)."""
+    found: set[int] = set()
+
+    def add(windows: Iterable[Window] | None, usages: Iterable[Usage | None]) -> None:
+        found.update(window.resets for window in windows or () if window.resets is not None)
+        found.update(usage.release for usage in usages if usage is not None and usage.release is not None)
+
+    if isinstance(sample, RecordSample):
+        add(sample.reading.windows, (sample.usage, sample.fable_usage))
+        return sorted(found)
+    for start, entry in ((sample.at, sample.entry), *sample.later):
+        found.add(start)
+        file = file_row(entry)
+        add(None if file.reading is None else file.reading.windows, (file.usage, file.fable_usage))
+        add(file.fable_windows, ())
+    return sorted(found)
+
+
+class _Figures:
+    """The figure of every row at a step's end (`_part` of the row as its sample measured it, `measured`), computed
+    once per row and stretch between two `thresholds` of its sample, for both variants at once: the course of 400
+    steps needs a figure again only where a window reset, a release passed or a token file's entry changed."""
+
+    def __init__(self, rows: Sequence[Row]) -> None:
+        self.rows = rows
+        self.kept: dict[tuple[int, bool], tuple[int, int, float | None]] = {}
+        self.marks: dict[int, list[int]] = {}
+
+    def at(self, index: int, sample: Sample | None, at: int, fable: bool) -> float | None:
+        if sample is None:
+            return None
+        marks = self.marks.get(id(sample))
+        if marks is None:
+            marks = self.marks[id(sample)] = thresholds(sample)
+        passed = bisect_left(marks, at + 1)
+        kept = self.kept.get((index, fable))
+        if kept is not None and kept[0] == id(sample) and kept[1] == passed:
+            return kept[2]
+        # the row as the sample measured it is the same for both variants of the switch "Fable": built once, both
+        # figures kept (the course asks for both at every step)
+        made = measured(self.rows[index], sample, at)
+        for variant in (False, True):
+            self.kept[(index, variant)] = (id(sample), passed, part_free(for_fable([made], variant)[0], at))
+        return self.kept[(index, fable)][2]
+
+
+def course_charts(
+    course: Course, rows: Sequence[Row], lines: Sequence[tuple[str, str]], span: history.Query, now: int
+) -> dict[bool, dict[str, Any]]:
+    """Per line and step the total at the step's end (module docstring), with the switch "Fable" off (`False`) and on
+    (`True`); `rows` without the ones that do not verify. Every row's measurement of a step is looked up once (by
+    bisection) and serves both; a line's total is the mean of its rows' figures in the order of the rows, as `totals`
+    sums it (`_Figures`). A step that starts after now has no value."""
+    found = sources(course, rows)
+    figures = _Figures(rows)
+    members: dict[str, list[int]] = {}
+    for index, row in enumerate(rows):
+        members.setdefault(row.category, []).append(index)
+    until, step = ms_of(span.until), span.step * 1000
+    x: list[str | None] = []
+    values: dict[bool, list[list[float | None]]] = {fable: [[] for _ in lines] for fable in (False, True)}
+    start = ms_of(span.since)
+    while start < until:
+        at = min(start + step, now)
+        samples = [source.before(at) for source in found]
+        measuring = (
+            set()
+            if start > now
+            else {
+                (row.category, PROVIDER)
+                for row, sample in zip(rows, samples, strict=True)
+                if fresh(_measurement(sample), start, at)
+            }
+        )
+        x.append(when(start))
+        for fable, made in values.items():
+            for index, line in enumerate(lines):
+                if line not in measuring:
+                    made[index].append(None)
+                    continue
+                parts = (figures.at(member, samples[member], at, fable) for member in members.get(line[0], ()))
+                counted = [part for part in parts if part is not None]
+                made[index].append(sum(counted) / len(counted) if counted else None)
+        start += step
+    return {
+        fable: {
+            "since": format_time(span.since),
+            "until": format_time(span.until),
+            "step": span.step,
+            "x": x,
+            "lines": [
+                {"category": line[0], "provider": line[1], "values": made[index]} for index, line in enumerate(lines)
+            ],
+        }
+        for fable, made in values.items()
+    }
+
+
+def _record_rows(rows: Iterable[tuple[Any, ...]]) -> dict[str, list[RecordSample]]:
+    """Per record its samples from the rows of `history.own_rows` and `history.shared_rows` (its sample before the
+    span first, then oldest first), each with its reading and both states; the time of a sample is the database's,
+    never formatted and parsed again."""
+    found: dict[str, list[RecordSample]] = {}
+    for record, at, reading, state, fable in rows:
+        found.setdefault(str(record), []).append(_record_sample(ms_of(at), reading, state, fable))
+    return found
+
+
+def _record_sample(at: int, reading: dict[str, Any], state: dict[str, Any], fable: dict[str, Any]) -> RecordSample:
+    """One sample of a record: its reading and both states as the hub stores them."""
+    return RecordSample(
+        at,
+        Reading(ms_text(reading["fetched_at"]), bool(reading["unreadable"]), tuple(_windows(reading["windows"]))),
+        _usage(state, fable=False),
+        _usage(fable, fable=True),
+    )
+
+
+def _read_order(sample: FileSample) -> tuple[int, int]:
+    """By the time of the read (a file never read last), then by the measurement."""
+    read = ms(sample.entry["fetched_at"])
+    return (-1 if read is None else read, sample.at)
+
+
+def _file_samples(per_org: Iterable[list[dict[str, Any]]], since: int, step: int) -> dict[str, list[FileSample]]:
+    """Per label the newest sample of each step of the granted organizations, oldest first."""
+    newest: dict[str, dict[int, FileSample]] = {}
+    for items in per_org:
+        for item in items:
+            steps = newest.setdefault(item["label"], {})
+            for value in item["samples"]:
+                later = sorted(
+                    ((ms_of(parse_time(found["from"])), found["entry"]) for found in value.get("later", [])),
+                    key=lambda pair: pair[0],
+                )
+                sample = FileSample(ms_of(parse_time(value["at"])), value["entry"], tuple(later))
+                index = (sample.at - since) // step
+                known = steps.get(index)
+                if known is None or _read_order(sample) > _read_order(known):
+                    steps[index] = sample
+    return {label: sorted(steps.values(), key=lambda sample: sample.at) for label, steps in newest.items()}
+
+
+# --- the answer ---
+
+
+def _granted(connection: Connection, user: UUID, platform: PlatformState | None) -> list[UUID]:
+    """The organizations whose token files the caller is shown: none without the platform role `operator`."""
+    if platform is None or not platform.has_role(str(user), OPERATOR_ROLE):
+        return []
+    return [org.id for org in member_orgs(connection, user) if platform.operator_subscribed(str(org.id))]
+
+
+def _records(connection: Connection, user: UUID, query: Query, now: datetime) -> list[Row]:
+    shared = {
+        str(row[0])
+        for row in connection.execute("SELECT credential_id FROM hub.subscription_use WHERE owner_id = %s", (user,))
+    }
+    rows = []
+    for item in rows_for(connection, user, now):
+        record = item["id"]
+        verdict = UNVERIFIABLE if record in query.skip else UNLOADED if record in query.unloaded else VERIFIED
+        known = verdict == VERIFIED
+        workspace = item["primary"] or record in shared or not known
+        rows.append(
+            Row(
+                key=record,
+                source="record",
+                category=WORKSPACE if workspace else VIEW,
+                verdict=verdict,
+                reading=reading_of(item["reading"]),
+                usage=usage_of(item["state"]) if known else None,
+                fable_usage=usage_of(item["fable_state"], fable=True) if known else None,
+                fable_windows=None,
+                # only an opened record has a name the client could send
+                name=query.names.get(record) if known else None,
+                entry=None,
+            )
+        )
+    return rows
+
+
+def _shared(connection: Connection, usable: Sequence[Shared], now: datetime) -> list[Row]:
+    """The rows of the subscriptions of other owners the caller's sessions may use (ADR-703, `usable_by`): each by
+    its ID, in "DFX Workspace" (its use is never "measure only"), with its newest reading and the hub's states by
+    the rule of a further subscription, as `shared` of `GET /v1/me/subscriptions` names them; never a name (it
+    stays sealed for everybody but the owner)."""
+    rows = []
+    for shared in usable:
+        reading = stored_reading(connection, shared.id, shared.owner, False)
+        windows = None if reading is None else reading["windows"]
+        rows.append(
+            Row(
+                key=str(shared.id),
+                source="shared",
+                category=WORKSPACE,
+                verdict=VERIFIED,
+                reading=reading_of(reading),
+                usage=None if windows is None else usage_of(subscription_usage(windows, now)),
+                fable_usage=None
+                if windows is None
+                else usage_of(subscription_usage(windows, now, fable=True), fable=True),
+                fable_windows=None,
+                name=None,
+                entry=None,
+            )
+        )
+    return rows
+
+
+def _files(connection: Connection, orgs: Sequence[UUID], now: datetime) -> list[dict[str, Any]]:
+    """The token files of the granted organizations (`newest_files`)."""
+    return newest_files(operator_subscriptions(connection, org, now) for org in orgs)
+
+
+def _read(entry: dict[str, Any]) -> int:
+    read = ms(entry["fetched_at"])
+    return -1 if read is None else read
+
+
+def newest_files(per_org: Iterable[list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    """Once per label, by label: the newest read of the organizations (on a tie the first, a file never read last)."""
+    newest: dict[str, dict[str, Any]] = {}
+    for entries in per_org:
+        for entry in entries:
+            known = newest.get(entry["label"])
+            if known is None or _read(entry) > _read(known):
+                newest[entry["label"]] = entry
+    return [newest[label] for label in sorted(newest)]
+
+
+def subscription_rows(records: list[Row], files: Sequence[dict[str, Any]], shared: Sequence[Row] = ()) -> list[Row]:
+    """The records, then every token file that is no record, then the subscriptions of other owners (`shared`,
+    ADR-703; module docstring)."""
+    by_name = {row.name: index for index, row in enumerate(records) if row.name is not None}
+    listed = []
+    for entry in files:
+        file = file_row(entry)
+        index = by_name.get(name_key(entry["label"]))
+        if index is None:
+            listed.append(file)
+        elif records[index].reading is None:
+            records[index] = replace(
+                records[index],
+                reading=file.reading,
+                usage=file.usage,
+                fable_usage=file.fable_usage,
+                fable_windows=file.fable_windows,
+                by_file=True,
+            )
+    return [*records, *listed, *shared]
+
+
+def _window(window: Window) -> dict[str, Any]:
+    return {"window": window.window, "used_percent": window.used, "resets_at": when(window.resets)}
+
+
+def subscription(row: Row, now: int) -> dict[str, Any]:
+    """One subscription with its figure (module docstring) as the variant counts it."""
+    figure = account_free(row, now)
+    windows = () if row.reading is None else row.reading.windows
+    found: dict[str, Any] = {
+        "key": row.key,
+        "source": row.source,
+        "category": row.category,
+        "provider": PROVIDER,
+        "verdict": row.verdict,
+        "measured_at": None if row.reading is None else when(row.reading.at),
+        "by_file": row.by_file,
+        "unreadable": row.reading is not None and row.reading.unreadable,
+        "state": None if row.usage is None else row.usage.state,
+        "release": None if row.usage is None else when(row.usage.release),
+        "figure": None
+        if figure is None
+        else {"free_percent": figure.free, "usable": figure.usable, "at": when(figure.at)},
+        "factors": [
+            {**_window(factor.window), "free": factor.free, "reset": factor.reset, "binds": factor.binds}
+            for factor in factors(windows, now)
+        ],
+        "uncounted": [_window(window) for window in uncounted(windows)],
+    }
+    if row.entry is not None:
+        found["entry"] = row.entry
+    return found
+
+
+def _ranks(keys: Sequence[tuple[str, tuple[int, float]]]) -> list[dict[str, Any]]:
+    """Every key with its rank (0, 1, ...; equal sort values share one rank), in the order of the ranks and, on a tie,
+    of the rows."""
+    found: list[dict[str, Any]] = []
+    values = sorted({value for _key, value in keys})
+    rank = {value: index for index, value in enumerate(values)}
+    for key, value in sorted(keys, key=lambda item: item[1]):
+        found.append({"key": key, "rank": rank[value]})
+    return found
+
+
+def orders(rows: Sequence[Row], now: int) -> dict[str, list[dict[str, Any]]]:
+    """The ranks of the subscriptions in the orders of "Sorted by" that follow a figure (2026-12-04). Subscriptions of
+    one rank are equal for the order: the client orders them by name, as in "alphabetical", which is the client's alone
+    (the names are sealed):
+
+    - `least_free`: by the one figure ascending, one without a figure last;
+    - `usable_again`: the ones usable now first, then the not usable ones by the time they are usable again (soonest
+      first, an unknown time after them), one without a figure last."""
+    figures = [(row.key, account_free(row, now)) for row in rows]
+
+    def free(figure: Figure | None) -> tuple[int, float]:
+        return (1, 0.0) if figure is None else (0, figure.free)
+
+    def again(figure: Figure | None) -> tuple[int, float]:
+        if figure is None:
+            return (3, 0)
+        if figure.usable:
+            return (0, 0)
+        return (2, 0) if figure.at is None else (1, figure.at)
+
+    return {
+        "least_free": _ranks([(key, free(figure)) for key, figure in figures]),
+        "usable_again": _ranks([(key, again(figure)) for key, figure in figures]),
+    }
+
+
+def lines_of(rows: Sequence[Row], now: int) -> list[tuple[str, str]]:
+    """The lines of the chart and the preview: every category and provider of the rows that verify."""
+    return list(line_totals([row for row in rows if not unverifiable(row)], now))
+
+
+def variant(
+    rows: Sequence[Row], fable: bool, now: int, course: dict[str, Any] | None, ahead: int | None = None
+) -> dict[str, Any]:
+    """Every figure of the page with the switch "Fable" off or on (`course`: its course, None without a span; `ahead`:
+    the length of the chart's preview in ms, None without one)."""
+    shown = for_fable(rows, fable)
+    lines = lines_of(rows, now)
+    return {
+        "subscriptions": [subscription(row, now) for row in shown],
+        "orders": orders(shown, now),
+        "sections": sections(shown, now),
+        "preview": preview(shown, lines, now),
+        "ahead": None if ahead is None else preview(shown, lines, now, ahead),
+        "history": course,
+    }
+
+
+@dataclass(frozen=True)
+class Inputs:
+    """What the figures are computed from, read in one transaction (`read`): the rows and, with a span, the
+    database's rows of the samples of the course (`own`: `history.own_rows` and, of the subscriptions of other
+    owners, `history.shared_rows`; `files`: per organization `history.operator_rows`), which `compute` turns into
+    samples outside the transaction."""
+
+    rows: list[Row]
+    own: list[tuple[Any, ...]] | None = None
+    files: list[list[tuple[Any, ...]]] | None = None
+
+
+def read(connection: Connection, user: UUID, query: Query, platform: PlatformState | None, now: datetime) -> Inputs:
+    """The rows and, with a span, the rows of the samples of the course (module docstring): the reads of the answer,
+    nothing computed yet (`compute` runs outside the transaction, and builds the samples there too: at 200
+    subscriptions over 90 days they are 72 000)."""
+    orgs = _granted(connection, user, platform)
+    usable = usable_by(connection, user, platform)
+    rows = subscription_rows(
+        _records(connection, user, query, now), _files(connection, orgs, now), _shared(connection, usable, now)
+    )
+    if query.span is None:
+        return Inputs(rows)
+    span = query.span
+    files = [history.operator_rows(connection, org, span) for org in orgs]
+    records = history.own_rows(connection, user, span)
+    if usable:
+        records += history.shared_rows(connection, [shared.id for shared in usable], span)
+    return Inputs(rows, records, files)
+
+
+def course_of(inputs: Inputs, span: history.Query) -> Course | None:
+    """The samples of the course, built from the database's rows (`Inputs`); None without them."""
+    if inputs.own is None:
+        return None
+    per_org = (history.operator_grouped(rows, span.until) for rows in inputs.files or ())
+    return Course(_record_rows(inputs.own), _file_samples(per_org, ms_of(span.since), span.step * 1000))
+
+
+def compute(inputs: Inputs, query: Query, now: datetime) -> dict[str, Any]:
+    """`GET /v1/me/subscriptions/summary` from what `read` read (module docstring)."""
+    rows, at = inputs.rows, ms_of(now)
+    charts: dict[bool, dict[str, Any] | None] = {False: None, True: None}
+    course = None if query.span is None else course_of(inputs, query.span)
+    if course is not None and query.span is not None:
+        countable = [row for row in rows if not unverifiable(row)]
+        charts = {**course_charts(course, countable, lines_of(rows, at), query.span, at)}
+    return {
+        "at": when(at),
+        "general": variant(rows, False, at, charts[False], query.ahead),
+        "fable": variant(rows, True, at, charts[True], query.ahead),
+    }

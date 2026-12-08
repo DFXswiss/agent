@@ -1,5 +1,5 @@
-// U-WEB-ui-platform-invites (screen): the route only for verified inviters (loading, not available), the header link
-// only for inviters, creating an invitation shown once (the same ID again after a failure), the list with every state
+// U-WEB-ui-platform-invites (screen): the route only for verified inviters (loading, not available), the category
+// "Platform" of the main navigation and its sub-navigation only for inviters (ADR-765), creating an invitation shown once (the same ID again after a failure), the list with every state
 // and the revocation – in jsdom against the org world of tests/core/org/world.ts.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
@@ -11,7 +11,8 @@ import type { PlatformInviteRow } from '../../src/core/platform/invites';
 import { setPlatform } from '../../src/core/store/slices/orgs';
 import { setActiveOrg } from '../../src/core/store/slices/session';
 import { PlatformInvitesScreen } from '../../src/ui/screens/platform-invites/PlatformInvitesScreen';
-import { PlatformInvitesLink } from '../../src/ui/shell/header/platform-invites';
+import { CategoryNav } from '../../src/ui/shell/CategoryNav';
+import { Nav } from '../../src/ui/shell/Nav';
 import { orgWorld, type OrgWorld } from '../core/org/world';
 import { mount } from './org-world';
 
@@ -20,7 +21,8 @@ const at = [
     path: '/platform/invites',
     element: (
       <>
-        <PlatformInvitesLink />
+        <Nav />
+        <CategoryNav />
         <PlatformInvitesScreen />
       </>
     ),
@@ -57,11 +59,14 @@ describe('platform invitations', () => {
     expect(none.context.refreshLog).not.toHaveBeenCalled();
     act(() => setActiveOrg(none.store, none.org));
     await waitFor(() => expect(none.context.refreshLog).toHaveBeenCalledWith(none.org));
-    expect(screen.queryByTestId('shell.platform-invites')).toBeNull();
+    expect(screen.queryByTestId('shell.nav.platform')).toBeNull();
     const w = await orgWorld();
     inviter(w, false);
     mount(w, at, '/platform/invites');
     expect(screen.getByTestId('platform-invites.forbidden')).toBeVisible();
+    // no platform role: no category "Platform" and no sub-navigation of it
+    expect(screen.queryByTestId('shell.nav.platform')).toBeNull();
+    expect(screen.queryByTestId('shell.subnav.platform-invites')).toBeNull();
     expect(screen.queryByTestId('platform-invites.screen')).toBeNull();
   });
 
@@ -84,16 +89,27 @@ describe('platform invitations', () => {
         fail = false;
         throw new HubError('unavailable', 503);
       }
-      const body = raw as { invite_id: string; expires_at: string };
-      rows.unshift(row(body.invite_id, { expires_at: body.expires_at }));
-      return {};
+      // the hub sets the expiry from the hours by its own clock
+      const body = raw as { invite_id: string; hours: number };
+      const expires = formatTime(Date.now() + body.hours * 3600_000);
+      rows.unshift(row(body.invite_id, { expires_at: expires }));
+      return { expires_at: expires };
     });
     w.client.on('POST /v1/platform/invites/registered/revoke', () => {
       rows[rows.length - 1] = row('registered', { state: 'revoked', revoked_at: formatTime(Date.now()) });
       return {};
     });
     mount(w, at, '/platform/invites');
-    expect(screen.getByTestId('shell.platform-invites')).toHaveAttribute('href', '/platform/invites');
+    // an inviter is a platform admin too: the category "Platform" leads to its first page, the overview of devices and
+    // VMs, and is current on the invitations; its sub-navigation holds both pages (ADR-765)
+    const platform = screen.getByTestId('shell.nav.platform');
+    expect(platform).toHaveAttribute('href', '/platform/fleet');
+    expect(platform).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByTestId('shell.subnav')).toHaveAttribute('data-category', 'platform');
+    expect(screen.getByTestId('shell.subnav.platform-fleet')).toHaveAttribute('href', '/platform/fleet');
+    expect(screen.getByTestId('shell.subnav.platform-invites')).toHaveAttribute('href', '/platform/invites');
+    expect(screen.getByTestId('shell.subnav.platform-invites')).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByTestId('shell.subnav.platform-invites')).toHaveTextContent('Invitations');
     await waitFor(() => expect(screen.getAllByTestId('platform-invites.item')).toHaveLength(4));
     const states = screen.getAllByTestId('platform-invites.item').map((node) => node.dataset.state);
     expect(states).toEqual(['used', 'revoked', 'expired', 'open']);
@@ -112,13 +128,16 @@ describe('platform invitations', () => {
     await waitFor(() =>
       expect(screen.getByTestId('platform-invites.error')).toHaveAttribute('data-code', 'unavailable'),
     );
-    // the retry must be the identical request: the expiry is fixed after the first attempt
+    // the retry must be the identical request: the validity is fixed after the first attempt
     expect(screen.getByTestId('platform-invites.expiry')).toBeDisabled();
     fireEvent.click(screen.getByTestId('platform-invites.submit'));
     const code = (await screen.findByTestId('platform-invites.code')).textContent!;
-    const [first, second] = w.client.of('POST /v1/platform/invites').map((call) => call.body as Record<string, string>);
+    const [first, second] = w.client
+      .of('POST /v1/platform/invites')
+      .map((call) => call.body as Record<string, unknown>);
     expect(second).toEqual(first);
-    expect(Date.parse(second!.expires_at!) - Date.now()).toBeGreaterThan(167 * 3600_000);
+    expect(second).toMatchObject({ hours: 168 });
+    expect(second).not.toHaveProperty('expires_at');
     expect(JSON.stringify(w.client.calls)).not.toContain(code);
     expect(screen.getByTestId('platform-invites.link')).toHaveTextContent(`https://hub.example/invite#${code}`);
     expect(screen.getByTestId('platform-invites.warning')).toBeVisible();

@@ -11,7 +11,7 @@
   while its root is active and is itself no follow-up (`400 params_invalid`, `agent_hub.requests.store`);
 - `GET /v1/device-requests/{id}` (owner, else `404`): state, expiry and the responses in `seq` order;
 - `GET /v1/me/devices` without seeded rows lists the devices the logs make eligible (assigned to a workgroup the user
-  can access), online.
+  can access), online unless named in `offline`, with the `features` set for them.
 
 `respond` seals a response of the request's device (the platform device's identity; a final one answers the request's
 whole chain, as the hub's `end_chain`), `script` lets the device answer
@@ -52,6 +52,8 @@ class Relay:
     script: dict[str, list[list[tuple[object, bool]]]] = field(default_factory=dict)
     """Per kind, the answers the device gives at once to the next requests of that kind (one list per request); a
     callable answer is called with the opened request body."""
+    features: dict[str, list[str]] = field(default_factory=dict)
+    """The features a device announced (`GET /v1/me/devices` lists them; a device without an entry lists none)."""
 
 
 def relay(hub: HubFake) -> Relay:
@@ -116,6 +118,7 @@ def eligible(hub: HubFake, user: str) -> list[Json]:
                     "wg_ids": wgs,
                     "online": online,
                     "last_seen_at": None,
+                    **({"features": relay(hub).features[device]} if device in relay(hub).features else {}),
                 }
             )
     return rows

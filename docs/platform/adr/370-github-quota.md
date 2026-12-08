@@ -3,6 +3,10 @@
 Status: Accepted (2026-12-01); the App part of section 6 decided by
 [ADR-681](681-github-app-company-identity.md) (2026-12-05): each team organization's own GitHub App, for every
 `github.*` type, not one platform App for reads.
+Superseded in part by [ADR-798](798-github-limit-never-holds-up-work.md) (2026-12-08): the reserve of background work
+is 30 %, reads keep 5 % for writes, a session gets its fair share below 50 % (§4), the repository and a commit's checks
+are given again while fresh and the same read is sent once (§2), and `git` over HTTPS and GraphQL are judged there.
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the quota of a GitHub account is counted and measured by the central executor that runs the operations and the branch keeper's reads, not by a runner device of the platform (§2, §4, P4); devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
@@ -133,6 +137,10 @@ account with the person as co-author):
 > the permissions of each operation, and every client of the record keeps the rate gate of its installation
 > (`installation:<id>`, section 3). A private organization keeps the person's own account (ADR-113 section 1). The
 > part "each person's own account" stays as written.
+>
+> **Amended by [ADR-628](628-github-identity-of-the-task-owner.md) (2026-12-04):** "each person's own account" means
+> the task owner's own account for the owner's tasks; another person who gives an instruction in that task never acts
+> with their own account there.
 
 ## Consequences
 

@@ -54,7 +54,9 @@ from pathlib import Path
 import psycopg
 home = Path(sys.argv[1]).expanduser()
 port = (home / "pg" / "port").read_text(encoding="utf-8").strip()
-with psycopg.connect(f"host=127.0.0.1 port={port} user=agent dbname=agent_runner") as conn:
+with psycopg.connect(
+    host="127.0.0.1", port=port, user="agent", dbname="agent_runner", passfile=str(home / "pg" / "pgpass")
+) as conn:
     rows = conn.execute(
         "DELETE FROM runner.context_object WHERE task_id = %s RETURNING object_id::text, state", (sys.argv[2],)
     ).fetchall()

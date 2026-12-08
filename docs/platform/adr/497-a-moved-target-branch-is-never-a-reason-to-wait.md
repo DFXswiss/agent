@@ -1,6 +1,9 @@
 # ADR-497: A moved target branch is never a reason to wait
 
-Status: Accepted (2026-12-02); amends [ADR-352](352-base-into-task-branches-in-seconds.md) sections 3 and 5
+Status: Accepted (2026-12-02); amends [ADR-352](352-base-into-task-branches-in-seconds.md) sections 3 and 5; amended by
+[ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md) (2026-12-04): a conflict notice also reaches a
+session in a turn, a session on another device and a failed task, once per conflict state
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the keeper's GitHub reads with the person's identity, its merge commit and the moved-target check run in the central executor, never on a runner device of the platform (§2, §4, P4); devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-25](../KONZEPT.md#e-25)
 - Deviates from DESIGN.md: no
@@ -155,3 +158,16 @@ that this decision does not make; the text check is kept narrow and is only one 
   evidence to the base it measured (`coordinator_common.reopen_base_bound_checklist`) and measures again after a base
   move. It reruns rather than waits, and its evidence binding is part of the A38 protection; it is left unchanged
   here and named for the owner.
+
+## Amendment (2026-12-04, ADR-608)
+
+Decision, bullet "A pull request from the identity's fork": "handed over, once per base tip" and "a turn in progress
+gets it in the first round after the turn" are replaced. The central watch
+([ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md), `github.watch`) reads every linked pull
+request of an open task, a fork's included, and tells its conflict to the task's session in any state: idle or
+suspended through the keeper's round as before, in a turn at once - the guest holds the notice for the agent's next
+step (#498) -, and for a session that failed or stopped through the hub, which starts the next session for it. A fork's
+conflict has no file list (the keeper computes no merge into a fork), so it is told again on every new head, but not
+while the notice already handed for it still waits for the agent (ADR-608 section 2). The keeper's own round of a
+fork's pull request keeps its rule of once per base tip; the watch writes into the same row, so a conflict is told once
+by whichever reaches the session first.

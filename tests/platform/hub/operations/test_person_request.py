@@ -91,7 +91,8 @@ def test_a_session_reaches_a_person_there_and_back(ops: Ops, bound: None, publis
     created = ops.desk.rows(
         "SELECT actor_kind, actor_id::text, detail FROM hub.audit WHERE action = 'task.create' AND task_id = %s", task
     )
-    assert created == [("main_agent", session, {"origin": "device", "captured": True})]
+    initial = {"urgency": "high", "assignee_id": person.id, "topic_id": None}
+    assert created == [("main_agent", session, {"origin": "device", "captured": True, **initial})]
     signals.wait()
     assert [note["task_id"] for note in _notes(person, "task.attention")] == [task]
     # a repetition answers the same task and captures nothing again
@@ -161,3 +162,35 @@ def test_a_meta_event_of_another_task_is_refused(ops: Ops) -> None:
     response = ops.register(body, extensions=NOT_CONTRACT)
     assert response.status_code == 400, response.text
     assert response.json()["detail"]["pointers"] == ["/person_request/meta_event/header/task"]
+
+
+def test_a_request_names_a_new_task_or_one_of_the_sessions_workgroup(ops: Ops) -> None:
+    """The sealed `task.meta` of a request names a task of the session's workgroup: a new one (captured on acceptance)
+    or none of another workgroup, which is `header_invalid` with nothing stored."""
+    _task, session = ops.session()
+    body, _new = _body(ops, session, ops.scene.admin.id)
+    taken = ops.scene.new_task(wg=ops.scene.draft.default_wg)
+    body["person_request"]["task_id"] = taken
+    body["person_request"]["meta_event"] = _meta(ops, taken)
+    response = ops.register(body, extensions=NOT_CONTRACT)
+    assert (response.status_code, response.json()) == (400, {"error": "header_invalid"})
+    assert ops.desk.rows("SELECT count(*) FROM hub.event WHERE task_id = %s", taken) == [(0,)]
+    assert ops.desk.rows("SELECT count(*) FROM hub.operation WHERE id = %s", body["operation_id"]) == [(0,)]
+
+
+def test_the_task_id_of_a_refused_request_stays_in_the_sessions_workgroup(ops: Ops) -> None:
+    """A refused request keeps its sealed `task.meta` without a task; that task ID can later become a task of the
+    session's workgroup only, never one of another workgroup (`header_invalid`, nothing created)."""
+    scene = ops.scene
+    _task, session = ops.session()
+    _sent, task, answer = _ask(ops, session, scene.writer.id)
+    assert answer == {"state": "rejected", "error_code": "params_invalid"}
+    default = scene.draft.default_wg
+    elsewhere = scene.wg_event(scene.admin, "task.meta", task=task, scope_id=default, wg=default)
+    body = {"task_id": task, "wg_id": default, "events": [elsewhere]}
+    response = scene.admin.browser.post("/v1/tasks", json=body, extensions=NOT_CONTRACT)
+    assert (response.status_code, response.json()) == (400, {"error": "header_invalid"})
+    assert ops.desk.rows("SELECT count(*) FROM hub.task WHERE id = %s", task) == [(0,)]
+    own = scene.wg_event(scene.writer, "task.meta", task=task, scope_id=scene.wg, wg=scene.wg)
+    response = scene.writer.browser.post("/v1/tasks", json={"task_id": task, "wg_id": scene.wg, "events": [own]})
+    assert response.status_code == 200, response.text

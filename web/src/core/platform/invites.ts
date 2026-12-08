@@ -4,45 +4,32 @@
 // A user with the platform role `inviter`, or every user while the switch `open_platform_invites` is on (ADR-079) – read
 // from the verified platform log (`role_grant`/`role_revoke`, `platform_policy`, compiled root key), never from the
 // hub's word – creates platform user invitations for customers: the browser draws the
-// 16-byte code, derives `invite_id` and `pk_inv` and sends only them and the expiry (`POST /v1/platform/invites`;
-// `pk_inv` lets only the code's holder register through the invitation, ADR-043); the code is
+// 16-byte code, derives `invite_id` and `pk_inv` and sends only them and the validity in hours
+// (`POST /v1/platform/invites`; the hub sets the expiry by its own clock and answers it; `pk_inv` lets only the code's
+// holder register through the invitation, ADR-043); the code is
 // returned once (link `<origin>/invite#<code>`) and never stored or sent. A platform invitation has no package: the
 // invitee registers and creates its private org with platform access (ADR-026).
 //
-// `preparePlatformInvite` draws the code and fixes the expiry once, so that a retry after a lost answer sends the
-// identical request (the hub answers it like the first one, 03-api.md section 1). The list shows open, used, revoked
+// `preparePlatformInvite` draws the code and fixes the validity once, so that a retry after a lost answer sends the
+// identical request (the hub answers it like the first one with the same expiry, 03-api.md section 1). The list shows open, used, revoked
 // and expired invitations (newest first, as the hub orders them, page by page); open ones can be revoked.
-import { formatTime } from '../encoding/time';
 import { formatCode, generateCode, inviteSecrets } from '../crypto/invite';
-import type { PlatformState } from '../log/platform';
 import { HubError, type SignedClient } from '../net/signedFetch';
 import { refuse } from '../org/batch';
-import { EXPIRY_HOURS, HOUR_MS, USER_EXPIRY_HOURS } from '../org/expiry';
+import { EXPIRY_HOURS, USER_EXPIRY_HOURS } from '../org/expiry';
 import { LIMIT, type ListPage, readHubPage } from '../org/pages';
 import { isRecord } from '../registry';
 
-export const INVITER = 'inviter';
-/** The hub allows at most 30 days from its own clock; the longest choice keeps this margin for clock skew. */
+/** The inviter right lives in a module of its own (`inviter.ts`, kept out of the first load). */
+export { INVITER, isInviter, OPEN_INVITES } from './inviter';
+/** The longest validity: 30 days (ADR-005); the hub counts it from its own clock. */
 export const MAX_HOURS = 720;
-export const SKEW_MS = 120_000;
 /** Selectable expiries (1 h – 30 d) and the default (user invitations: 72 h, ADR-005). */
 export { EXPIRY_HOURS, USER_EXPIRY_HOURS };
 
 type Client = Pick<SignedClient, 'request'>;
 
-/** The switch that lets every user invite (ADR-079). */
-export const OPEN_INVITES = 'open_platform_invites';
-
-/**
- * The user may create platform invitations as the verified platform log says (false while it is not verified): the
- * platform role `inviter`, or anybody while the switch `open_platform_invites` is on (ADR-079; without the role the
- * hub lists and revokes only the user's own invitations).
- */
-export function isInviter(platform: PlatformState | null, userId: string | null): boolean {
-  return platform !== null && userId !== null && (platform.hasRole(userId, INVITER) || platform.policy(OPEN_INVITES));
-}
-
-/** A drawn invitation, ready to send (keep it to retry with the same ID and expiry). */
+/** A drawn invitation, ready to send (keep it to retry with the same ID and validity). */
 export interface PreparedPlatformInvite {
   readonly inviteId: string;
   /** b64u public key of `sk_inv` (ADR-043). */
@@ -51,13 +38,13 @@ export interface PreparedPlatformInvite {
   readonly code: string;
   /** `<origin>/invite#<code>`. */
   readonly link: string;
-  readonly expires: string;
+  /** The validity in whole hours; the hub sets the expiry from it by its own clock. */
+  readonly hours: number;
 }
 
-/** Draws the code (default: 16 random bytes) and fixes the expiry (`params_invalid` outside 1 h – 30 d). */
+/** Draws the code (default: 16 random bytes) and fixes the validity (`params_invalid` outside 1 h – 30 d). */
 export async function preparePlatformInvite(input: {
   readonly hours: number;
-  readonly now: number;
   readonly origin: string;
   readonly code?: () => Uint8Array;
 }): Promise<PreparedPlatformInvite> {
@@ -71,16 +58,20 @@ export async function preparePlatformInvite(input: {
     pkInv: secrets.pkInv,
     code: text,
     link: `${input.origin}/invite#${text}`,
-    expires: formatTime(input.now + Math.min(hours * HOUR_MS, MAX_HOURS * HOUR_MS - SKEW_MS)),
+    hours,
   };
 }
 
-/** `POST /v1/platform/invites` with the ID, `pk_inv` and the expiry only (the code never leaves the browser). */
-export async function createPlatformInvite(client: Client, prepared: PreparedPlatformInvite): Promise<void> {
+/**
+ * `POST /v1/platform/invites` with the ID, `pk_inv` and the validity in hours only (the code never leaves the browser);
+ * returns the expiry the hub set (an identical retry answers the same one; `unavailable` for a malformed answer).
+ */
+export async function createPlatformInvite(client: Client, prepared: PreparedPlatformInvite): Promise<string> {
   const answer = await client.request('POST', '/v1/platform/invites', {
-    body: { invite_id: prepared.inviteId, pk_inv: prepared.pkInv, kind: 'user', expires_at: prepared.expires },
+    body: { invite_id: prepared.inviteId, pk_inv: prepared.pkInv, kind: 'user', hours: prepared.hours },
   });
-  if (!isRecord(answer)) throw new HubError('unavailable', 200);
+  if (!isRecord(answer) || typeof answer.expires_at !== 'string') throw new HubError('unavailable', 200);
+  return answer.expires_at;
 }
 
 export type PlatformInviteState = 'open' | 'used' | 'revoked' | 'expired';

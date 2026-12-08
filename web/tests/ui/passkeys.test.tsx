@@ -2,19 +2,27 @@
 // adding on this device, another passkey answering the confirmation, refusals, a passkey without PRF, removal with a
 // failing reload, the dialog closed with Escape, the device key of this browser when IndexedDB refuses, and the
 // recovery code: created or renewed with one "Done" (KOR-01, KOR-22).
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { signIn } from '../../src/core/account/login';
 import { b64uEncode } from '../../src/core/encoding/b64u';
 import { register } from '../../src/core/account/register';
 import { parseRecoveryCode, recoveryId } from '../../src/core/crypto/recovery';
+import type { DeviceKeys } from '../../src/core/persist/device-key';
+import { setIdentity } from '../../src/core/store/slices/me';
 import { section } from '../../src/ui/settings/sections/passkeys';
+import { RecoveryCode } from '../../src/ui/settings/sections/passkeys/RecoveryCode';
+import { ThisBrowser } from '../../src/ui/settings/sections/passkeys/ThisBrowser';
 import { deviceKeys } from '../../src/ui/prf-missing/device';
 import { FakeAuthenticator, giveRecoveryCode } from '../core/account/authenticator';
 import { HubFailure, ORIGIN, SimHub } from '../core/account/hub';
+import { admitWorld } from '../core/org/admit-world';
 import { renderApp } from './harness';
+import { mount } from './org-world';
 import { pushPage } from './push-page';
+
+const UNAVAILABLE = new HubFailure(503, 'unavailable');
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -175,8 +183,9 @@ describe('the recovery code in the settings (KOR-01, KOR-22)', () => {
     const shown = (await screen.findByTestId('recovery-code.code')).textContent!.trim();
     expect(shown).toMatch(/^[A-Z2-7]{5}(-[A-Z2-7]{5}){3}-[A-Z2-7]{6}$/);
     // nothing to retype, one button
-    // the only text field of the settings is the one of the personal rules (ADR-344), never one of the code
-    expect(screen.queryAllByRole('textbox').map((box) => box.id)).toEqual(['personal-rules-input']);
+    // the page "Account and security" has no text field (the personal rules are on "Preferences", ADR-642), never one
+    // of the code
+    expect(screen.queryAllByRole('textbox')).toEqual([]);
     expect(screen.getByTestId('recovery-code.continue')).toHaveTextContent('Done');
     expect(screen.getByTestId('recovery-code.explain')).not.toHaveTextContent('current code');
     // a cancelled gesture keeps the code and changes nothing
@@ -233,5 +242,68 @@ describe('the recovery code in the settings (KOR-01, KOR-22)', () => {
     fireEvent.click(screen.getByTestId('passkeys.recovery.cancel'));
     expect(screen.getByTestId('passkeys.recovery')).toHaveAttribute('data-step', 'idle');
     expect(hub.log.some((entry) => entry.target === '/v1/me/recovery/begin')).toBe(false);
+  });
+
+  it('sets nothing when the slot is answered or refused after the page was left', async () => {
+    // the order of a test that ends before the hub answers: the section is gone, then the answer comes (#565 left it
+    // setting its state then, which failed once the test environment was torn down)
+    for (const late of [async () => ({ bundle_ct: 'A'.repeat(43) }), async () => Promise.reject(UNAVAILABLE)]) {
+      const hub = new SimHub();
+      const auth = new FakeAuthenticator();
+      let answer: () => void = () => undefined;
+      let asked = 0;
+      hub.override.set('GET /v1/me/bundles/recovery', async () => {
+        asked += 1;
+        await new Promise<void>((resolve) => (answer = resolve));
+        return late();
+      });
+      const { view } = await renderApp('/settings', { hub, auth }, async (made) => {
+        const registration = await register(made.app.anon, auth, hub.addInvite());
+        await made.app.begin(await signIn({ anon: made.app.anon, credentials: auth, origin: ORIGIN }));
+        await made.app.unlock(registration.identity);
+      });
+      await waitFor(() => expect(asked).toBe(1));
+      expect(screen.getByTestId('passkeys.recovery')).toHaveAttribute('data-status', 'loading');
+      view.unmount();
+      await act(async () => answer());
+      expect(screen.queryByTestId('passkeys.recovery')).toBeNull();
+    }
+  });
+});
+
+describe('the sections of the passkeys page after they are gone', () => {
+  it('this browser: an entry read or refused after the section was left sets nothing', async () => {
+    const { w } = await admitWorld({ as: 'ada' });
+    const entry = { info: async () => null, forget: async () => undefined } as unknown as DeviceKeys;
+    for (const late of [async () => entry, async () => Promise.reject(new Error('blocked'))]) {
+      let answer: () => void = () => undefined;
+      let asked = 0;
+      const keys = async () => {
+        asked += 1;
+        await new Promise<void>((resolve) => (answer = resolve));
+        return late();
+      };
+      const { router } = mount(w, [{ path: '/s', element: <ThisBrowser keys={keys} /> }], '/s');
+      await waitFor(() => expect(asked).toBe(1));
+      expect(screen.getByTestId('passkeys.browser')).toHaveAttribute('data-state', 'loading');
+      await act(async () => router.navigate('/elsewhere'));
+      expect(screen.getByTestId('elsewhere')).toBeInTheDocument();
+      await act(async () => answer());
+      expect(screen.queryByTestId('passkeys.browser')).toBeNull();
+      cleanup();
+    }
+  });
+});
+
+describe('the recovery code without an unlocked identity', () => {
+  it('reads no slot and offers no code while the identity is locked', async () => {
+    const { w } = await admitWorld({ as: 'ada' });
+    act(() => setIdentity(w.store, null));
+    const recoveryBundle = vi.fn(async () => null);
+    mount(w, [{ path: '/s', element: <RecoveryCode /> }], '/s', { recoveryBundle });
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(screen.getByTestId('passkeys.recovery')).toHaveAttribute('data-status', 'loading');
+    expect(screen.getByTestId('passkeys.recovery.create')).toBeDisabled();
+    expect(recoveryBundle).not.toHaveBeenCalled();
   });
 });

@@ -1,0 +1,451 @@
+// The links of a task on the task page (ADR-455 section 4), inside the fields panel: every link of the task from both
+// sides ("blocks", "is blocked by", "relates to", "duplicates", "is duplicated by"), newest first, with the other
+// task's number and title, "Remove" for writers, and "Add link" – a kind and a task picked by its number or title
+// among the tasks of the readable workgroups, also one not loaded yet (the bounded search of the dashboard, `scan.ts`,
+// with the count of the tasks searched and "Search further"). An older hub without the link routes answers 404: the
+// section says the hub does not support links yet. The links are a `WindowedList` (`task.links`): a task has up to
+// 1000 of them, and only the shown ones read their other task.
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import {
+  addLink,
+  LINK_CHOICES,
+  type LinkChoice,
+  type LinkRequest,
+  linkRequest,
+  linkSide,
+  type Links,
+  LINKS_PER_TASK,
+  loadLinks,
+  otherTask,
+  removeLink,
+  type TaskLink,
+} from '../../../core/tasks/links';
+import { selectTaskRows } from '../../../core/attention/view';
+import type { StoreState } from '../../../core/store/store';
+import { titles } from '../../../core/tasks/list';
+import { loadOverview, type Overview, readableWorkgroups, selectOverview } from '../../../core/tasks/overview';
+import { loadTask, sendErrorCode } from '../../../core/tasks/send';
+import type { TaskRow } from '../../../core/store/slices/tasks';
+import { formatNumber } from '../../../core/i18n';
+import { useStore } from '../../hooks/useStore';
+import { useI18n } from '../../i18n';
+import { type RowProps, WindowedList } from '../../lists/WindowedList';
+import { useAppEnv } from '../../shell/context';
+import { TITLES_MS } from '../home/AttentionGroup';
+import { useOrgView, useRowInfo, useTitles } from '../tasks/hooks';
+import { useSearchScan } from '../tasks/scan';
+import { ScanStatus } from '../tasks/TaskTable';
+import '../../../core/i18n/lazy/ticketing';
+
+const BUTTON = 'min-h-11 rounded border border-gray-300 px-3 text-sm disabled:opacity-50';
+const INPUT = 'min-h-11 min-w-0 rounded border border-gray-300 px-2';
+/** Candidates shown at most while picking a task. */
+export const CANDIDATES = 8;
+
+type Loaded =
+  | { readonly status: 'loading' }
+  | { readonly status: 'error'; readonly code: string }
+  | { readonly status: 'ready'; readonly links: Links };
+
+const NO_LINKS: readonly TaskLink[] = [];
+
+const NO_ROWS: readonly TaskRow[] = [];
+
+/**
+ * The number and title of a task row (the number alone while the title is not read). `pull`: pull the missing titles
+ * of `rows` here (the candidates of "Add link"); a row of the links list does not, its list pulls them for the shown
+ * links at once (`useLinkTitles`).
+ */
+function useTaskNames(rows: readonly TaskRow[], pull = true): (row: TaskRow) => string {
+  const { t } = useI18n();
+  useTitles(pull ? rows : NO_ROWS);
+  const info = useRowInfo(rows);
+  return useCallback(
+    (row: TaskRow) => {
+      const title = info.get(row.task_id)?.title;
+      const text = title?.status === 'verified' ? title.text : t('ticketing.links.untitled');
+      return row.number === undefined ? text : t('ticketing.links.numbered', { number: row.number, title: text });
+    },
+    [info, t],
+  );
+}
+
+/** "Add link": the kind and the task (module comment). */
+function AddLink({
+  row,
+  onAdded,
+  onExisting,
+  onCancel,
+}: {
+  readonly row: TaskRow;
+  readonly onAdded: () => void;
+  /** An equal link exists already: read the links again so it shows. */
+  readonly onExisting: () => void;
+  readonly onCancel: () => void;
+}) {
+  const { app } = useAppEnv();
+  const { t, error, locale } = useI18n();
+  const id = useId();
+  const { state, userId } = useOrgView(row.org_id);
+  const [choice, setChoice] = useState<LinkChoice>('relates');
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [code, setCode] = useState<string | null>(null);
+  const [kept, setKept] = useState<{ readonly key: string; readonly request: LinkRequest } | null>(null);
+  const wgsKey = state === null || userId === null ? '' : readableWorkgroups(state, userId).join(',');
+  const wgs = useMemo(() => (wgsKey === '' ? [] : wgsKey.split(',')), [wgsKey]);
+  // a number (`12` or `#12`) picks the task of that number, any other text searches the titles – both over the task
+  // lists of the readable workgroups with the bounded search of the dashboard (`scan.ts`): the pages are read further
+  // until the number's task or a page of title matches is found, at most SCAN_PAGES pages per request, with the count
+  // of the tasks searched and "Search further"
+  const number = /^#?(\d+)$/.exec(text.trim())?.[1] ?? null;
+  const query = useMemo(
+    () => ({ org: row.org_id, wgs, state: null, mine: null, search: number === null ? text : '' }),
+    [row.org_id, wgs, text, number],
+  );
+  const select = useMemo(() => selectOverview(query), [query]);
+  const view = useStore(select, app.store);
+  useEffect(() => {
+    void loadOverview(app.tasks, wgs, null);
+  }, [app, wgs]);
+  const numbered = useMemo(
+    () => (item: TaskRow) => number !== null && item.number === Number(number) && item.task_id !== row.task_id,
+    [number, row.task_id],
+  );
+  const enough = useMemo(
+    () => (number === null ? undefined : (found: Overview) => found.rows.some(numbered)),
+    [number, numbered],
+  );
+  const scan = useSearchScan(app.tasks, query, view, text.trim() !== '', enough);
+  const candidates = useMemo(
+    () =>
+      view.rows
+        .filter((item) => item.task_id !== row.task_id)
+        .filter((item) => number === null || numbered(item))
+        .slice(0, CANDIDATES),
+    [view.rows, row.task_id, number, numbered],
+  );
+  const name = useTaskNames(candidates);
+  const link = async (other: TaskRow) => {
+    setBusy(true);
+    setCode(null);
+    const key = `${other.task_id} ${choice}`;
+    try {
+      const request =
+        kept?.key === key ? kept.request : linkRequest(app.tasks.now(), row.task_id, other.task_id, choice);
+      setKept({ key, request });
+      await addLink(app.tasks, request);
+      onAdded();
+    } catch (failure) {
+      const refused = sendErrorCode(failure);
+      setCode(refused);
+      // an equal link exists already (`409 conflict`): not retried, the existing one is shown
+      if (refused === 'conflict') onExisting();
+      // the link ID belongs to another link (`409 id_conflict`): the next attempt is a new link with a new ID
+      if (refused === 'id_conflict') setKept(null);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="flex flex-col gap-2" data-testid="task.links.add">
+      <div className="flex flex-wrap items-end gap-2">
+        <div className="flex flex-col gap-1">
+          <label htmlFor={`${id}-kind`} className="text-xs text-gray-700">
+            {t('ticketing.links.kind')}
+          </label>
+          <select
+            id={`${id}-kind`}
+            className={INPUT}
+            value={choice}
+            disabled={busy}
+            onChange={(event) => setChoice(event.target.value as LinkChoice)}
+            data-testid="task.links.kind"
+          >
+            {LINK_CHOICES.map((item) => (
+              <option key={item} value={item}>
+                {t(`ticketing.link.${item}`)}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="flex min-w-40 flex-1 flex-col gap-1">
+          <label htmlFor={`${id}-task`} className="text-xs text-gray-700">
+            {t('ticketing.links.task')}
+          </label>
+          <input
+            id={`${id}-task`}
+            type="search"
+            className={INPUT}
+            value={text}
+            placeholder={t('ticketing.links.task.placeholder')}
+            disabled={busy}
+            onChange={(event) => setText(event.target.value)}
+            data-testid="task.links.search"
+          />
+        </div>
+        <button type="button" className={BUTTON} disabled={busy} onClick={onCancel} data-testid="task.links.cancel">
+          {t('ticketing.value.cancel')}
+        </button>
+      </div>
+      {text.trim() !== '' && (
+        <ul className="flex flex-col gap-1" data-testid="task.links.candidates" aria-busy={scan.loading}>
+          {candidates.length === 0 && (
+            <li
+              className="text-sm text-gray-700"
+              data-testid={scan.loading ? 'task.links.searching' : 'task.links.no-match'}
+            >
+              {t(scan.loading ? 'ticketing.links.searching' : 'ticketing.links.no-match')}
+            </li>
+          )}
+          {candidates.map((item) => (
+            <li key={item.task_id}>
+              <button
+                type="button"
+                className="min-h-11 w-full rounded border border-gray-200 px-2 text-left text-sm hover:bg-gray-50 disabled:opacity-50"
+                disabled={busy}
+                onClick={() => void link(item)}
+                data-testid="task.links.candidate"
+                data-task={item.task_id}
+              >
+                {name(item)}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {text.trim() !== '' && <ScanStatus scan={scan} />}
+      {code !== null && (
+        <p className="text-sm text-red-800" role="alert" data-testid="task.links.error" data-code={code}>
+          {code === 'conflict'
+            ? t('ticketing.links.conflict')
+            : code === 'link_quota'
+              ? t('ticketing.links.quota', { max: formatNumber(LINKS_PER_TASK, locale) })
+              : t('ticketing.links.failed', { reason: error(code).title })}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** Linked tasks read at a time, over the whole page (`limited`). */
+export const LINKED_READS_AT_ONCE = 8;
+/** Links a move of the list adds, and the most it renders (ADR-086 section 1; a task has at most 1000 links). */
+const LINKS_PAGE = 50;
+const LINKS_MAX_ROWS = 200;
+
+let running = 0;
+const waiting: (() => void)[] = [];
+
+/** Runs `read` once fewer than LINKED_READS_AT_ONCE reads run; a finished read hands its turn to the next one. */
+async function limited<T>(read: () => Promise<T>): Promise<T> {
+  if (running < LINKED_READS_AT_ONCE) running += 1;
+  else await new Promise<void>((resume) => waiting.push(resume));
+  try {
+    return await read();
+  } finally {
+    const next = waiting.shift();
+    if (next === undefined) running -= 1;
+    else next();
+  }
+}
+
+/**
+ * The row of a linked task, read once when its link is shown (only the rendered window reads, at most
+ * LINKED_READS_AT_ONCE at a time); a task the user cannot read stays unnamed (null).
+ */
+function useLinkedRow(task: string): TaskRow | null {
+  const { app } = useAppEnv();
+  useEffect(() => {
+    if (app.store.getState().tasks.tasks[task] !== undefined) return;
+    limited(() => loadTask(app.tasks, task)).catch(() => null);
+  }, [app, task]);
+  return useStore((state: StoreState) => state.tasks.tasks[task] ?? null, app.store);
+}
+
+/** One link of the list (a row of the `WindowedList`). */
+interface LinkItem {
+  readonly link: TaskLink;
+  readonly org: string;
+  readonly writer: boolean;
+  /** The link being removed, if any: every Remove waits meanwhile. */
+  readonly removing: string | null;
+  readonly onRemove: (link: string) => void;
+}
+
+function LinkRow({ item }: RowProps<LinkItem>) {
+  const { t } = useI18n();
+  const { link } = item;
+  const other = otherTask(link);
+  const found = useLinkedRow(other);
+  const rows = useMemo(() => (found === null ? NO_ROWS : [found]), [found]);
+  // the title comes from the pull of the whole list (`useLinkTitles`), never a pull per row (ADR-086 section 1)
+  const name = useTaskNames(rows, false);
+  const side = t(`ticketing.link.${linkSide(link)}`);
+  const otherName = found === null ? t('ticketing.links.unknown') : name(found);
+  return (
+    <>
+      <span className="text-gray-700">{side}</span>
+      <Link
+        className="flex min-h-11 items-center text-blue-800 underline"
+        to={`/o/${encodeURIComponent(item.org)}/t/${encodeURIComponent(other)}`}
+        data-testid="task.links.other"
+      >
+        {otherName}
+      </Link>
+      {item.writer && (
+        <button
+          type="button"
+          className={BUTTON}
+          // up to 200 "Remove" in a window: each names its link
+          aria-label={t('ticketing.links.remove-named', { link: `${side} ${otherName}` })}
+          disabled={item.removing !== null}
+          aria-busy={item.removing === link.link_id}
+          onClick={() => item.onRemove(link.link_id)}
+          data-testid="task.links.remove"
+        >
+          {t(item.removing === link.link_id ? 'ticketing.links.removing' : 'ticketing.links.remove')}
+        </button>
+      )}
+    </>
+  );
+}
+
+const linkKey = (item: LinkItem) => item.link.link_id;
+const sameLink = (a: LinkItem, b: LinkItem) =>
+  a.link === b.link && a.org === b.org && a.writer === b.writer && a.removing === b.removing;
+const linkAttributes = (item: LinkItem) => ({
+  'data-testid': 'task.links.item',
+  'data-side': linkSide(item.link),
+  'data-task': otherTask(item.link),
+});
+
+/**
+ * The titles of the linked tasks that are read (only the shown links read their task, `useLinkedRow`): pulled for all
+ * of them at once when the list rests for `TITLES_MS`, like the lists of the start page – never a pull per row, which
+ * with hundreds of links read the workgroup's title pages hundreds of times (ADR-086 section 1).
+ */
+function useLinkTitles(links: readonly TaskLink[]): void {
+  const { app } = useAppEnv();
+  const ids = useMemo(() => links.map(otherTask), [links]);
+  const select = useMemo(() => selectTaskRows(ids), [ids]);
+  const rows = useStore(select, app.store);
+  useEffect(() => {
+    if (rows.length === 0) return;
+    const timer = setTimeout(() => void titles(app.tasks, rows), TITLES_MS);
+    return () => clearTimeout(timer);
+  }, [app, rows]);
+}
+
+export function TaskLinks({ row, writer }: { readonly row: TaskRow; readonly writer: boolean }) {
+  const { app } = useAppEnv();
+  const { t, error } = useI18n();
+  const id = useId();
+  const [loaded, setLoaded] = useState<Loaded>({ status: 'loading' });
+  const [round, setRound] = useState(0);
+  const [adding, setAdding] = useState(false);
+  const [code, setCode] = useState<string | null>(null);
+  const taskId = row.task_id;
+  useEffect(() => {
+    let live = true;
+    loadLinks(app.tasks, taskId)
+      .then((links) => live && setLoaded({ status: 'ready', links }))
+      .catch((failure: unknown) => live && setLoaded({ status: 'error', code: sendErrorCode(failure) }));
+    return () => {
+      live = false;
+    };
+  }, [app, taskId, round]);
+  const supported = loaded.status === 'ready' && loaded.links.supported;
+  const links = loaded.status === 'ready' && loaded.links.supported ? loaded.links.links : NO_LINKS;
+  useLinkTitles(links);
+  // the link being removed: its button shows it and every Remove waits (no second click while it runs)
+  const [removing, setRemoving] = useState<string | null>(null);
+  const remove = async (link: string) => {
+    setCode(null);
+    setRemoving(link);
+    try {
+      await removeLink(app.tasks, taskId, link);
+    } catch (failure) {
+      setCode(sendErrorCode(failure));
+    } finally {
+      setRemoving(null);
+      // read again also after a refusal: the link may be gone already (removed elsewhere) or still there
+      setRound((value) => value + 1);
+    }
+  };
+  return (
+    <div className="flex flex-col gap-2 border-t border-gray-200 pt-3" data-testid="task.links">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 id={`${id}-heading`} className="text-sm font-semibold">
+          {t('ticketing.links.heading')}
+        </h3>
+        {writer && supported && !adding && (
+          <button type="button" className={BUTTON} onClick={() => setAdding(true)} data-testid="task.links.open">
+            {t('ticketing.links.add')}
+          </button>
+        )}
+      </div>
+      {loaded.status === 'loading' && (
+        <p className="text-sm text-gray-600" data-testid="task.links.loading">
+          {t('ticketing.links.loading')}
+        </p>
+      )}
+      {loaded.status === 'error' && (
+        <p className="text-sm text-red-800" role="alert" data-testid="task.links.load-error" data-code={loaded.code}>
+          {t('ticketing.links.load-failed', { reason: error(loaded.code).title })}
+        </p>
+      )}
+      {loaded.status === 'ready' && !supported && (
+        <p className="text-sm text-gray-700" data-testid="task.links.unsupported">
+          {t('ticketing.links.unsupported')}
+        </p>
+      )}
+      {supported && links.length === 0 && (
+        <p className="text-sm text-gray-700" data-testid="task.links.empty">
+          {t('ticketing.links.empty')}
+        </p>
+      )}
+      {/* up to 1000 links: a window of them at a time (ADR-086 section 1), newest first */}
+      <section aria-labelledby={`${id}-heading`}>
+        <WindowedList
+          listId="task.links"
+          items={links.map((link): LinkItem => ({
+            link,
+            org: row.org_id,
+            writer,
+            removing,
+            onRemove: (item) => void remove(item),
+          }))}
+          getKey={linkKey}
+          Row={LinkRow}
+          same={sameLink}
+          newest="start"
+          page={LINKS_PAGE}
+          maxRows={LINKS_MAX_ROWS}
+          className="flex flex-col gap-1"
+          rowClassName="flex flex-wrap items-center gap-2 text-sm"
+          rowHeight="sm"
+          rowAttributes={linkAttributes}
+          testId="task.links.list"
+        />
+      </section>
+      {code !== null && (
+        <p className="text-sm text-red-800" role="alert" data-testid="task.links.remove-error" data-code={code}>
+          {t('ticketing.links.remove-failed', { reason: error(code).title })}
+        </p>
+      )}
+      {adding && (
+        <AddLink
+          row={row}
+          onCancel={() => setAdding(false)}
+          onAdded={() => {
+            setAdding(false);
+            setRound(round + 1);
+          }}
+          onExisting={() => setRound(round + 1)}
+        />
+      )}
+    </div>
+  );
+}

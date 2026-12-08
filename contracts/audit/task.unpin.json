@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/task.unpin.json",
+  "title": "audit detail task.unpin",
+  "description": "detail of audit rows with action task.unpin: the actor removed its pin of the task (task_id of the row) from its view \"Who started whom\" (ADR-715); removing a pin that does not exist writes no row. Metadata only (02-data-model.md section 2.9).",
+  "$ref": "../common.json#/$defs/empty"
+}

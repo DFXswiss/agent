@@ -30,6 +30,9 @@ exactly the names of its tree (`runner.golden.guest_changes`, empty for a golden
   GitHub write types (HOT-33): `older_answer(answer)` leaves `fork` out of an operation answer and names the code
   `repo_read_only` as `repo_not_accessible` (`older_code`; its message, the exact sentence, stays), so the operation
   answer (`operations.pipeline`), `get_operation`, `list_operations` and `list_workgroup_operations` stay valid for it.
+- A guest without `MOVES` (ADR-631) knows no operation error code `device_short` (the work VM start a cut withdrew):
+  `without_move_codes(answer)` and `code_for` name it `upstream_error` with the same message (`MOVE_CODES`; a guest
+  before `FORKS` gets the same through `older_answer`).
 - A guest before `SHA256` knows only 40-digit object IDs in the `sha` fields of operation parameters and results
   (`contracts/ops/objects.json#/$defs/sha`; a SHA-256 repository names every object with 64): `without_sha256(answer)`
   turns an answer that names such an ID in one of those fields (`SHA_FIELDS`) into a failed answer with
@@ -39,9 +42,11 @@ exactly the names of its tree (`runner.golden.guest_changes`, empty for a golden
   answer. A guest before `VERIFICATION` knows neither `commits` (the list) of `github.push` nor `written` of
   `github.rebase` (FIX-03): `without_verification(answer)` leaves them out. A guest before `WAITING` knows no
   `waiting` in a `pending` operation answer (HOT-52): `without_waiting(answer)` leaves it out, and the pipeline never
-  answers such a guest's call early with it. A guest before `APP_LOGINS` refuses the bot login `<slug>[bot]` of a
-  company account's GitHub App in `github.list_identities` (ADR-681): `without_app_logins(answer)` leaves such an
-  identity out of the list. `answer_for(db, vm_id, answer)` applies every older form the guest of the VM needs.
+  answers such a guest's call early with it. A guest before `RELEASE_IN_USE` knows no `in_use` in the result of
+  `workvm.release` (a task VM another session holds stays): `without_in_use(answer)` leaves it out (the answer stays
+  `released: false`). A guest before `APP_LOGINS` refuses the bot login `<slug>[bot]` of a company account's GitHub
+  App in `github.list_identities` (ADR-681): `without_app_logins(answer)` leaves such an identity out of the list.
+  `answer_for(db, vm_id, answer)` applies every older form the guest of the VM needs.
 """
 
 from __future__ import annotations
@@ -63,8 +68,11 @@ KNOWN_EXPORT = (0, 12, 0)
 """The first guest version whose `files/export` takes `known` and answers `omitted` (FIX-02)."""
 FORKS = (0, 8, 0)
 """The first guest version that knows `repo_read_only` and the results' `fork` (HOT-33)."""
-OLDER_CODES = {"repo_read_only": "repo_not_accessible"}
-"""Operation error codes of a newer contract -> the code an older guest knows."""
+MOVE_CODES = {"device_short": "upstream_error"}
+"""Operation error codes of ADR-631 -> the code a guest without `MOVES` knows (the message stays)."""
+OLDER_CODES = {"repo_read_only": "repo_not_accessible", **MOVE_CODES}
+"""Operation error codes of a newer contract -> the code a guest before `FORKS` knows (it has no later change either,
+so `device_short` as well)."""
 START_ANSWER = (0, 11, 0)
 """The first guest version that knows the answer of a work VM that is still starting (13-work-vm.md section 3)."""
 FILE_MODES = (0, 24, 0)
@@ -109,6 +117,15 @@ def without_resources(answer: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
+def without_in_use(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer in the form a guest before `RELEASE_IN_USE` accepts: its result without `in_use`."""
+    out = dict(answer)
+    result = out.get("result")
+    if isinstance(result, dict):
+        out["result"] = {key: value for key, value in result.items() if key != "in_use"}
+    return out
+
+
 def without_verification(answer: Mapping[str, Any]) -> dict[str, Any]:
     """An operation answer in the form a guest before `VERIFICATION` accepts: its result without the list `commits`
     (of `github.push`; the count `commits` of `github.rebase` stays) and without `written`."""
@@ -126,12 +143,17 @@ def without_verification(answer: Mapping[str, Any]) -> dict[str, Any]:
 async def answer_for(db_or_conn: Any, vm_id: str | None, answer: Mapping[str, Any]) -> dict[str, Any]:
     """An operation answer in the form the guest of `vm_id` accepts (`older_answer` before `FORKS`,
     `without_resources` before `RESOURCES`, `without_verification` before `VERIFICATION`, `without_waiting` before
-    `WAITING`, `without_sha256` before `SHA256`, `without_app_logins` before `APP_LOGINS`)."""
+    `WAITING`, `without_sha256` before `SHA256`, `without_in_use` before `RELEASE_IN_USE`, `without_move_codes` without
+    `MOVES`, `without_app_logins` before `APP_LOGINS`)."""
     out = dict(answer)
     if not await current_guest(db_or_conn, vm_id, FORKS):
         out = older_answer(out)
+    if not await current_guest(db_or_conn, vm_id, MOVES):
+        out = without_move_codes(out)
     if not await current_guest(db_or_conn, vm_id, RESOURCES):
         out = without_resources(out)
+    if not await current_guest(db_or_conn, vm_id, RELEASE_IN_USE):
+        out = without_in_use(out)
     if not await current_guest(db_or_conn, vm_id, WAITING):
         out = without_waiting(out)
     if not await current_guest(db_or_conn, vm_id, VERIFICATION):
@@ -170,9 +192,38 @@ END_TURN = Change("CHECKPOINT-CAUSE")
 """The guest change that knows the control action `end_turn` and names the cause of a failed export
 (`contexts.checkpoint`)."""
 
+MOVES = Change("ADR-631")
+"""The guest change that knows the operation error code `device_short` (the start a cut withdraws, ADR-631)."""
+
+
+def move_code(code: Any) -> Any:
+    """The code a guest without `MOVES` knows; any other value as it is."""
+    return MOVE_CODES.get(code, code) if isinstance(code, str) else code
+
+
+def without_move_codes(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer in the form a guest without `MOVES` accepts: `device_short` named `upstream_error`, with
+    its message."""
+    out = dict(answer)
+    error = out.get("error")
+    if isinstance(error, dict):
+        out["error"] = {**error, "code": move_code(error.get("code"))}
+    return out
+
+
+def code_for(code: Any, *, forks: bool, moves: bool) -> Any:
+    """An operation error code in the form a guest accepts: `older_code` before `FORKS`, `move_code` without
+    `MOVES` (`list_operations`, `list_workgroup_operations`)."""
+    found = code if forks else older_code(code)
+    return found if moves else move_code(found)
+
+
 SHA256 = Change("SHA256-REPOS")
 """The guest change that knows the full object IDs of SHA-256 repositories (64 hex digits) in the `sha` fields of
 operation parameters and results, and in the expected blobs of an import of changes."""
+
+RELEASE_IN_USE = Change("WORKVM-RELEASE-IN-USE")
+"""The guest change that knows `in_use` in the result of `workvm.release` (a task VM another session holds stays)."""
 
 APP_LOGINS = Change("ADR-681")
 """The guest change that knows the bot login `<slug>[bot]` of a company account's GitHub App in the result of

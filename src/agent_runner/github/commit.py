@@ -41,22 +41,23 @@ Pre-check (before the dedupe tag, so the snapshot decides the dedupe fields):
 
 Commit identity (KOR-47, ADR-078 sections 4 and 5; checked first, before the repository, `commit_identity`): the
 pre-check runs after the resolution of the acting identity (`identity.resolved`). `committer` (an identity ID, default
-the acting identity) and `author` (default the committer) must each be usable by the acting user (`identity.usable`;
-`identity_forbidden`, also when the hub refuses the record with `403`); a record that is gone, refused or does not open
-with a valid `login` and `user_id` is `identity_unavailable`, and so is a token GitHub names another account for
-(`GET /user`, `identity.check_account`). `co_authors` (user IDs; duplicates are refused by the formal checks) must
-each be a human who instructed the task (the author of a delivered prompt stored here, `credentials.acting.
+the acting identity) and `author` (default the committer) must each be usable by the task owner (ADR-628;
+`identity.usable`; `identity_forbidden`, also when the hub refuses the record with `403`; another person's own record
+also raises the alarm `identity.foreign`); a record that is gone, refused or does not open
+with a valid `login` and `user_id` is `identity_unavailable` (a company record whose author was revoked with the message
+of `identity.unverifiable`, naming the account and the step that repairs it), and so is a token GitHub names another
+account for (`GET /user`, `identity.check_account`). `co_authors` (user IDs; duplicates are refused by the formal
+checks) must each be a human who instructed the task (the author of a delivered prompt stored here, `credentials.acting.
 instructors`; else `identity_forbidden`) with an own primary identity that is no copy of the operator's account
-(`people.account`, login and account ID only; else `identity_unavailable`). A commit is **always signed** (FIX-03):
-with the committer identity's own key, or else (FIX-02, `account_signer`) the key of another record of the **same
-account** the acting user may use - the acting user's primary record or a cached own or company record - whose key is
-registered at that account, so GitHub verifies the commit. Without any such key the commit is refused
-`identity_unavailable` (`NO_KEY`), never left unsigned. `signing:"none"` leaves it unsigned only while the workgroup's
-settings allow unsigned commits (`unsigned_commits`, default false), else it is `identity_forbidden`
-(`UNSIGNED_POLICY`). Both refusals name the next step: for `none` with a committer whose commits are signed, to leave
-`none` out (`KEEP_SIGNED`); otherwise (`_next_step`) the record to commit with instead - one the acting user may act
-with that holds a signing key and may write the repository (`identity.keyed_writer`; itself first, else through its
-fork) - or what a person can do. The
+(`people.account`, login and account ID only; else `identity_unavailable`). A commit is **always signed** (FIX-03): with
+the committer identity's own key, or else (FIX-02, `account_signer`) the key of another record of the **same account**
+the task owner may use - the task owner's primary record or a cached own or company record - whose key is registered
+at that account, so GitHub verifies the commit. Without any such key the commit is refused `identity_unavailable`
+(`NO_KEY`), never left unsigned. `signing:"none"` leaves it unsigned only while the workgroup's settings allow unsigned
+commits (`unsigned_commits`, default false), else it is `identity_forbidden` (`UNSIGNED_POLICY`). Both refusals name the
+next step: for `none` with a committer whose commits are signed, to leave `none` out (`KEEP_SIGNED`); otherwise
+(`_next_step`) the record to commit with instead - one the task owner may act with that holds a signing key and may
+write the repository (`identity.keyed_writer`; itself first, else through its fork) - or what a person can do. The
 signer is the record whose key signs. The data keeps author and committer as `{name: login, email:
 <id>+<login>@users.noreply.github.com}`, the co-authors likewise, the signing choice and the committer identity
 (`signer`, to open its key at execution); never a token or key.
@@ -86,22 +87,27 @@ makes `<slug>[bot]` author and committer and signs the commit; `github.push` pas
 commit only writes git objects (`contents: write`), also one that changes `.github/workflows/`: `workflows: write` is
 asked by the push that moves the branch to it (ADR-681 section 2), never by the commit.
 
-Executor: `POST /repos/{r}/git/blobs` (base64) for every added or modified file - each blob read from the snapshot and
-checked against its SHA, each answer's SHA compared with the local one; `POST /repos/{r}/git/trees` with `base_tree` =
-the parent tree, deletions (`sha: null`) first, then the files; GitHub's tree SHA must equal the local one
-(`tree_mismatch`, not retryable); `POST /repos/{r}/git/commits {message, tree, parents: [parent], author, committer,
-signature?}` - for a GitHub App committer only `{message, tree, parents}` (above). An identity that may only read the
-repository commits in its fork (HOT-33, `fork.route` in the pre-check: the parent is the head of the branch in the
-fork, the fork is created at execution when there is none yet, `fork.ensure`); the workspace directory stays the
-repository's and the result names the fork (`fork`). For every committer that is no GitHub App, author and committer
-are sent (explicit attribution, also for the acting identity) with one runner time (UTC, whole seconds;
+Executor: every added or modified file is read from the snapshot and checked against its SHA. A UTF-8 text without a
+NUL byte goes inline into the tree (`content` instead of `sha`, decided per path, up to `INLINE_BYTES` per commit;
+ADR-798: a commit of many files cost one request per file before); every other file is posted with `POST
+/repos/{r}/git/blobs` (base64), each content once, each answer's SHA compared with the local one. Then `POST
+/repos/{r}/git/trees` with `base_tree` = the parent tree, deletions (`sha: null`) first, then the files; GitHub's tree
+SHA must equal the local one - when GitHub refuses a tree with inline texts (not for a moment: a retryable failure is
+the pipeline's) or builds another one, the texts are posted as blobs and the tree is built again from the SHAs; a
+mismatch then is `tree_mismatch` (not retryable); `POST /repos/{r}/git/commits {message, tree, parents: [parent],
+author, committer, signature?}` - for a GitHub App committer only `{message, tree, parents}` (above). An identity that
+may only read the repository commits in its fork (HOT-33, `fork.route` in the pre-check: the parent is the head of the
+branch in the fork, the fork is created at execution when there is none yet, `fork.ensure`); the workspace directory
+stays the repository's and the result names the fork (`fork`). For every committer that is no GitHub App, author and
+committer are sent (explicit attribution, also for the acting identity) with one runner time (UTC, whole seconds;
 `signing.Person`); a GitHub App's commit sends neither, GitHub sets `<slug>[bot]`. The co-authors follow the message
 as `Co-authored-by: <login> <email>` trailer lines after one blank line (a message that ends with a line feed gets one
 more, one that does not gets two) and the trailers end with a line feed (`full_message`). With `signing:"key"` the
 committer identity's seed signs exactly the commit object GitHub stores (`signing.commit_text`) and the armoured SSH
 signature is sent as `signature`; a key that is gone or not valid then is `identity_unavailable`. Result
 `{commit_sha, parent_sha, tree_sha, files_changed}`. The scratch directory is removed when the operation ends, kept
-after a retryable failure for the next attempt; the snapshot never leaves the device except as these blobs.
+after a retryable failure for the next attempt; the snapshot never leaves the device except as these blobs and inline
+texts.
 """
 
 from __future__ import annotations
@@ -134,6 +140,8 @@ from agent_runner.github import (
     signing,
     snapshot,
     tarsafe,
+    text_gate,
+    vendor_names,
 )
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.guestlink.errors import GuestError
@@ -176,9 +184,9 @@ USE_SIGNER = (
 )
 KEEP_SIGNED = ' Next step: commit without signing "none": the commits of {login} are signed.'
 NO_SIGNER = (
-    " Next step: the person who gave the instruction connects a GitHub account with a signing key, or an admin of the"
-    " organization connects the organization's GitHub App as its company account and enables it for this workgroup"
-    " (GitHub signs the App's commits)."
+    " Next step: the task owner connects a GitHub account with a signing key, or an admin of the organization"
+    " connects the organization's GitHub App as its company account and enables it for this workgroup (GitHub signs"
+    " the App's commits)."
 )
 MERGE_PENDING = (
     "A merge of this repository was prepared in this session and is not pushed yet: commit it with merge: true and push"
@@ -188,6 +196,11 @@ MERGE_OUTDATED = (
     "No prepared merge of this pull request's branch is current in this session (the branch moved or nothing was"
     " prepared): call github.merge_base again."
 )
+
+
+INLINE_BYTES = 2 * 1024 * 1024
+"""At most this many bytes of text go inline into one commit's `POST /git/trees` (ADR-798); every further file, and
+every file that is no UTF-8 text, is posted as a blob of its own."""
 
 
 @dataclass(frozen=True)
@@ -379,7 +392,7 @@ async def _person(
     request: PrecheckRequest, book: OrgBook, identity_id: object, resolved: identity.Resolved
 ) -> dict[str, Any]:
     """`{name, email, signing, data, account, operator}` of the identity `identity_id` (None: the acting identity);
-    `operator`: the record is used as the operator's account of E-06 - the acting user may use it only as `operator`
+    `operator`: the record is used as the operator's account of E-06 - the task owner may use it only as `operator`
     (`identity.usable`) and it holds the operator's token (`source:"operator"`, ADR-053)."""
     data, version, source = resolved.data(), resolved.version, resolved.source
     if identity_id is not None:
@@ -387,14 +400,17 @@ async def _person(
             found = await identities.meta(request.context, str(identity_id))
         except HubRefusal as refusal:
             raise (identity.forbidden() if refusal.status == 403 else _unavailable()) from None
-        except RecordRefused:
-            raise _unavailable() from None
+        except RecordRefused as refused:
+            raise (identity.revoked(str(identity_id), refused) or _unavailable()) from None
         if found is None:
             raise _unavailable()
-        user = resolved.acting_user
+        user = resolved.acting_user  # the task owner (ADR-628)
+        if found.owner_kind == identities.USER and found.owner != user:
+            raise identity.foreign(request.context, request.operation, "commit")
         usable = await identity.usable_in(request.context, book, found, user=user, session=request.session)
         if usable is None:
             raise identity.forbidden()
+        await identity.refuse_revoked(request.context, found)
         source = usable
         data = {
             **data,
@@ -467,8 +483,8 @@ async def _keyed(request: PrecheckRequest, data: Mapping[str, Any], account: int
 async def account_signer(
     request: PrecheckRequest, book: OrgBook, resolved: identity.Resolved, account: int
 ) -> dict[str, Any] | None:
-    """Another record of the same GitHub account that the acting user may use and that holds a signing key (FIX-02):
-    the acting user's primary record, then the records of the user, the task organization and the operator
+    """Another record of the same GitHub account that the task owner may use and that holds a signing key (FIX-02):
+    the task owner's primary record, then the records of the user, the task organization and the operator
     organization - the cached ones first (listed at the hub when none of an owner is cached), and only when none of
     them holds a key the owners' lists read again at the hub (a key added since the last listing). Its key is
     registered at that account, so GitHub verifies the commit as that account's. None when there is none."""
@@ -519,14 +535,17 @@ async def _co_authors(
     async with store_session(request.context.pool) as conn:
         humans = await acting.instructors(conn, request.session.task_id)
     named = list(request.params.get("co_authors", []))
+    # the person who gave the instruction (HOT-14), named as co-author only - attribution: their record is read for
+    # login and account ID, its token is never used or handed out
+    instructing = request.operation.actor_id
     if company:  # the person who gave the instruction first, once (ADR-113 section 3)
-        named = [resolved.acting_user, *(human for human in named if human != resolved.acting_user)]
+        named = [instructing, *(human for human in named if human != instructing)]
     co_authors = []
     for human in named:
         if human not in humans:  # the acting user is always one: the author of the turn's prompt
             raise CheckFailed("identity_forbidden", message=NOT_INSTRUCTING)
         found = await people.account(request.context, human)
-        if company and human == resolved.acting_user:
+        if company and human == instructing:
             # named when the person has an own account apart from the committing one; never a refusal (module
             # docstring): the commit is the company account's either way
             if found is None or found[0] == committer["account"]:
@@ -585,7 +604,7 @@ async def commit_identity(request: PrecheckRequest) -> dict[str, Any]:
 
 
 async def _next_step(request: PrecheckRequest, book: OrgBook, committer: Mapping[str, Any]) -> str:
-    """The identity to commit with instead (FIX-03): one the acting user may act with that holds a signing key and may
+    """The identity to commit with instead (FIX-03): one the task owner may act with that holds a signing key and may
     write the repository (`identity.keyed_writer`) - one that writes it itself first, else one that writes through
     its fork (HOT-33, the session names it explicitly) - or what a person can do when there is none."""
     repo = str(request.params["repo"])
@@ -632,10 +651,40 @@ async def _marked(
     merge_commit.refuse_marked(bad)
 
 
+COAUTHOR_NAMES_AI = (
+    "vendor_names={codes}: the co-author trailer of {logins} would name AI. The platform builds that trailer from the"
+    " GitHub login of a person who instructed the task, and it writes no name of a vendor or model of AI to GitHub,"
+    " also not as part of a login (ADR-657; the rule has no exception list). Next step: commit without that person in"
+    " co_authors; in a commit of a company account the platform names the acting person by itself, so commit with"
+    " another identity (github_identity) there. The owner decides about such a login."
+)
+
+
+def trailers(message: str, co_authors: Sequence[Mapping[str, str]], *, listed: bool = True) -> None:
+    """ADR-657: the message as it will be written, with the co-author trailers the platform adds, names no vendor or
+    model of AI - judged before anything is uploaded. The message alone was judged already (`text_gate.vendor_free`),
+    so a finding here is a trailer: a person's GitHub login that reads as such a name. The refusal names those logins
+    and the cause, and points at what the session can change: `co_authors` when it `listed` them, else the identity
+    of a company account's commit, whose acting person the platform names by itself."""
+    if not co_authors:
+        return
+    found = vendor_names.findings(full_message(message, co_authors))
+    if found:
+        logins = [item["name"] for item in co_authors if vendor_names.findings(full_message("", [item]))]
+        codes = sorted({item.code for item in found}, key=vendor_names.CODES.index)
+        text = COAUTHOR_NAMES_AI.format(codes=",".join(codes), logins=", ".join(logins))
+        raise CheckFailed(
+            "params_invalid",
+            pointers=["/params/co_authors" if listed else "/params/github_identity"],
+            message=text[: vendor_names.LIMIT],
+        )
+
+
 async def check(request: PrecheckRequest) -> PrecheckResult:
     """The pre-check (module docstring). FIX-03: its phases are logged as `github.merge_base` logs its own
     (`merge_base.Progress`: `runner.github commit_phase operation_id= phase=identity|github|export|end
     elapsed_ms=`), so a commit that stays `received` names where it waited."""
+    text_gate.vendor_free(request)  # ADR-657: no vendor or model name of AI in the message, before anything is written
     log = merge_base.line_writer(request.context)
     progress = merge_base.Progress(what="commit", operation_id=request.operation.id, log=log)
     try:
@@ -649,6 +698,7 @@ async def _check(request: PrecheckRequest, progress: merge_base.Progress) -> Pre
     context, op_id = request.context, request.operation.id
     attribution = await commit_identity(request)
     progress.phase("identity")
+    trailers(str(request.params["message"]), attribution["co_authors"], listed="co_authors" in request.params)
     prep = await _prepared(request, repo, branch)
     async with access.client(request) as github:
         _, routed = await access.writable(github, repo)
@@ -722,6 +772,81 @@ async def _check(request: PrecheckRequest, progress: merge_base.Progress) -> Pre
     return PrecheckResult(dedupe={"parent_sha": parent, "tree_sha": tree_field}, data=data)
 
 
+def inline_text(content: bytes) -> str | None:
+    """The text of a file that goes inline into `POST /git/trees` (ADR-798): UTF-8 without a NUL byte, else None
+    (the file is posted as a blob)."""
+    if b"\0" in content:
+        return None
+    try:
+        return content.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+async def _blob(github: GitHubClient, repo: str, sha: str, content: bytes) -> None:
+    """`POST /git/blobs` of one file; GitHub's SHA must be the local one."""
+    blob = {"content": base64.b64encode(content).decode("ascii"), "encoding": "base64"}
+    answer = await github.request("POST", f"/repos/{repo}/git/blobs", body=blob)
+    if ops.obj(answer.data).get("sha") != sha:
+        raise OperationFailed("tree_mismatch", message="GitHub stored a blob with another SHA.")
+
+
+async def _tree(
+    github: GitHubClient, repo: str, base: str, entries: Sequence[Mapping[str, Any]], inline: Mapping[str, str]
+) -> object:
+    """`POST /git/trees` on `base` with the entries, those whose path `inline` names with their text as `content`
+    instead of their SHA; GitHub's tree SHA."""
+    tree = [
+        {**{name: value for name, value in entry.items() if name != "sha"}, "content": inline[entry["path"]]}
+        if entry["path"] in inline
+        else dict(entry)
+        for entry in entries
+    ]
+    answer = await github.request("POST", f"/repos/{repo}/git/trees", body={"base_tree": base, "tree": tree})
+    return ops.obj(answer.data).get("sha")
+
+
+async def _upload(github: GitHubClient, repo: str, data: Mapping[str, Any], scratch: Any, *, tree_sha: str) -> None:
+    """The new files and the tree of a commit (module docstring, "Executor"): texts inline in the tree up to
+    `INLINE_BYTES`, decided per path, every other file a blob; the tree built again from blobs when GitHub refuses the
+    tree with inline texts or builds another one; `tree_mismatch` when it still differs."""
+    entries: list[dict[str, Any]] = list(data.get("entries", []))
+    upload = data.get("upload")
+    inline: dict[str, str] = {}
+    posted: set[str] = set()
+    room = INLINE_BYTES
+    for entry in entries:
+        sha = entry["sha"]
+        if sha is None or (upload is not None and sha not in upload):
+            continue
+        try:
+            content = await bulkio.run(snapshot.read_blob, scratch, sha)
+        except snapshot.SnapshotInvalid:
+            raise OperationFailed("not_found", message=SNAPSHOT_MISSING) from None
+        text = inline_text(content)
+        if text is not None and len(content) <= room:  # inline in the tree: no request of its own (ADR-798)
+            inline[entry["path"]] = text
+            room -= len(content)
+        elif sha not in posted:
+            await _blob(github, repo, sha, content)
+            posted.add(sha)
+    try:
+        made = await _tree(github, repo, data["parent_tree"], entries, inline)
+    except GitHubError as error:
+        if not inline or error.retryable:
+            raise
+        made = None  # GitHub refused the texts inline (too large a body, a text it does not take): as blobs below
+    if made != tree_sha and inline:
+        # GitHub refused or stored an inline text otherwise than its bytes: the blobs one by one, then the tree again
+        for entry in entries:
+            if entry["path"] in inline and entry["sha"] not in posted:
+                await _blob(github, repo, entry["sha"], inline[entry["path"]].encode("utf-8"))
+                posted.add(entry["sha"])
+        made = await _tree(github, repo, data["parent_tree"], entries, {})
+    if made != tree_sha:
+        raise OperationFailed("tree_mismatch", message="GitHub built another tree than the snapshot.")
+
+
 async def _create(ctx: OperationContext, github: GitHubClient, scratch: Any) -> dict[str, Any]:
     repo, data = str(ctx.params["repo"]), ctx.data
     routed = data.get("fork")
@@ -729,23 +854,8 @@ async def _create(ctx: OperationContext, github: GitHubClient, scratch: Any) -> 
     repo = forked or repo
     parent, tree_sha = ops.text(data.get("parent_sha"), ops.SHA_RE), ops.text(data.get("tree_sha"), ops.SHA_RE)
     entries: list[dict[str, Any]] = list(data.get("entries", []))
-    upload = data.get("upload")
-    for entry in entries:
-        if entry["sha"] is None or (upload is not None and entry["sha"] not in upload):
-            continue
-        try:
-            content = await bulkio.run(snapshot.read_blob, scratch, entry["sha"])
-        except snapshot.SnapshotInvalid:
-            raise OperationFailed("not_found", message=SNAPSHOT_MISSING) from None
-        blob = {"content": base64.b64encode(content).decode("ascii"), "encoding": "base64"}
-        answer = await github.request("POST", f"/repos/{repo}/git/blobs", body=blob)
-        if ops.obj(answer.data).get("sha") != entry["sha"]:
-            raise OperationFailed("tree_mismatch", message="GitHub stored a blob with another SHA.")
     if entries:
-        body: dict[str, Any] = {"base_tree": data["parent_tree"], "tree": entries}
-        answer = await github.request("POST", f"/repos/{repo}/git/trees", body=body)
-        if ops.obj(answer.data).get("sha") != tree_sha:
-            raise OperationFailed("tree_mismatch", message="GitHub built another tree than the snapshot.")
+        await _upload(github, repo, data, scratch, tree_sha=tree_sha)
     elif tree_sha != data["parent_tree"]:  # a merge commit without change keeps the head's tree
         raise OperationFailed("tree_mismatch", message="GitHub built another tree than the snapshot.")
     merge = data.get("merge_parent")

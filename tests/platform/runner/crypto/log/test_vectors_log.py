@@ -325,6 +325,39 @@ def test_agents_log_valid_chain_and_projections() -> None:
     assert all(("parent" in m) is (m["kind"] == "agent") for m in members.values())
 
 
+def test_alongside_log_valid_chain_projections_and_readers() -> None:
+    """ADR-432: the log with several agents per user reproduces its heads and projections, its revoked agents and
+    the credential readers of its final state."""
+    data = load("log")
+    ctx = context(data)
+    section = data["alongside_valid"]
+    log = ctx.log({**section, "founder": data["founder"]})
+    assert [{"seq": s.seq, "hash": s.head} for s in log.states] == section["heads"]
+    assert [s.projection() for s in log.states] == section["projections"]
+    assert sorted(wraps.revoked_agents([log.state])) == section["revoked_agents"]
+    for user, readers in section["cred_readers"].items():
+        assert sorted(wraps.cred_readers([log.state], user)) == readers
+    active = [m for m in section["projections"][4]["members"] if m.get("parent") and m["removed_seq"] is None]
+    assert len({m["parent"] for m in active}) < len(active)  # a user with several active agents
+    other = ctx.log({**section["other"], "founder": data["founder"]})  # a second org of the same user
+    assert [{"seq": s.seq, "hash": s.head} for s in other.states] == section["other"]["heads"]
+    assert sorted(wraps.revoked_agents([log.state, other.state])) == section["other"]["revoked_agents"]
+    # an agent of the older form that comes back `alongside` keeps its mark: the agent it replaced stays superseded
+    returning = ctx.log({**section["returning"], "founder": data["founder"]})
+    assert [{"seq": s.seq, "hash": s.head} for s in returning.states] == section["returning"]["heads"]
+    assert sorted(wraps.revoked_agents([returning.state])) == section["returning"]["revoked_agents"]
+    back = next(p for p in returning.state.principals.values() if p.parent is not None and p.joined_seq == 16)
+    assert not back.alongside
+    assert len(section["returning"]["revoked_agents"]) == 2
+    # agents added `alongside` that come back `alongside` keep that mark: neither supersedes the other
+    rejoining = ctx.log({**section["rejoining"], "founder": data["founder"]})
+    assert [{"seq": s.seq, "hash": s.head} for s in rejoining.states] == section["rejoining"]["heads"]
+    assert sorted(wraps.revoked_agents([rejoining.state])) == section["rejoining"]["revoked_agents"] == []
+    returned = [p for p in rejoining.state.principals.values() if p.parent is not None and p.joined_seq >= 6]
+    assert len(returned) == 2
+    assert all(p.alongside and p.removed_seq is None for p in returned)
+
+
 def test_agent_wrap_cases_cred_readers_and_catch_up() -> None:
     data = load("log-wraps")
     ctx = context(data)

@@ -118,7 +118,7 @@
     {
       "workflow": ".github/workflows/platform-runner.yml",
       "job": "runner",
-      "reason": "Shards of the platform test gate (tests/platform) on GitHub-hosted ubuntu runners for pull requests to develop and pushes to it; this public repository's GitHub checks run them (ADR-552) and A38 does not replace GitHub checks here. Not part of the author report, whose required jobs are pytest and platform-static."
+      "reason": "Shards of the platform test gate (tests/platform) on GitHub-hosted ubuntu runners for pull requests to develop, staging and main and pushes to them; this public repository's GitHub checks run them (ADR-552) and A38 does not replace GitHub checks here. Not part of the author report, whose required jobs are pytest and platform-static."
     },
     {
       "workflow": ".github/workflows/platform-runner.yml",
@@ -129,6 +129,21 @@
       "workflow": ".github/workflows/platform-runner.yml",
       "job": "combine",
       "reason": "Combined platform coverage report with the 100 % gate of .coveragerc-platform over the shards and the Linux-only guest tests; a GitHub check of this public repository (ADR-552), not part of the author report."
+    },
+    {
+      "workflow": ".github/workflows/platform-runner.yml",
+      "job": "scope",
+      "reason": "Reads the file list of the pull request and decides whether the code path (the tests plan selects) or only the documentation tests of the platform suite run; measures nothing about the change, not a pull-request test."
+    },
+    {
+      "workflow": ".github/workflows/platform-runner.yml",
+      "job": "plan",
+      "reason": "Chooses which platform tests a pull request that changes code runs (scripts/ci_plan.py over scripts/affected_tests.py): a selection step of this public repository's GitHub checks (ADR-552), no test itself; not part of the author report."
+    },
+    {
+      "workflow": ".github/workflows/platform-runner.yml",
+      "job": "docs",
+      "reason": "The top-level tests of tests/platform (documents and repository rules) for a pull request that changes only documentation, instead of the shards; a GitHub check of this public repository (ADR-552), not part of the author report."
     },
     {
       "workflow": ".github/workflows/platform-guest-linux.yml",
@@ -148,12 +163,17 @@
     {
       "workflow": ".github/workflows/auto-release-pr.yaml",
       "job": "create-release-pr",
-      "reason": "Repository housekeeping after a push to develop: opens the develop to main release pull request through the GitHub API; measures nothing about the change, not a pull-request test."
+      "reason": "Release automation after a push to develop or staging: keeps the release pull requests develop to staging and staging to main open through the GitHub API (ADR-758); measures nothing about the change, not a pull-request test."
+    },
+    {
+      "workflow": ".github/workflows/platform-release-source.yml",
+      "job": "source",
+      "reason": "Source branch of a release (ADR-758): fails a pull request into staging that does not come from develop of this repository and one into main that does not come from staging, and every one the release automation did not open; runs only for these two base branches, reads the event's facts without a checkout and tests nothing."
     },
     {
       "workflow": ".github/workflows/platform-web.yml",
       "job": "web",
-      "reason": "Platform web gate (release checks, lint, types, Vitest with its coverage thresholds, build) on a GitHub-hosted runner for pull requests to develop and pushes to it; a GitHub check of this public repository (ADR-552), not part of the author report."
+      "reason": "Platform web gate (release checks, lint, types, Vitest with its coverage thresholds, build) on a GitHub-hosted runner for pull requests to develop, staging and main and pushes to them; a GitHub check of this public repository (ADR-552), not part of the author report."
     },
     {
       "workflow": ".github/workflows/platform-web-e2e.yml",
@@ -169,6 +189,11 @@
       "workflow": ".github/workflows/test.yml",
       "job": "timing",
       "reason": "The tests marked timing of the legacy suite without coverage tracing, a step of the A38 job pytest; on GitHub a job of its own beside the shards (ADR-552)."
+    },
+    {
+      "workflow": ".github/workflows/test.yml",
+      "job": "scope",
+      "reason": "Reads the file list of the pull request and decides whether the legacy suite has anything to check (a file outside the platform areas of ADR-001); measures nothing about the change, not a pull-request test."
     },
     {
       "workflow": ".github/workflows/test.yml",

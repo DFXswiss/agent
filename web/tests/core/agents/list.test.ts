@@ -1,5 +1,5 @@
 // The user's connected agents (11-agent-access.md sections 4 and 5.3): list with opened labels (unknown agent when a
-// label does not open), the agent each one replaced, the main orchestrator, malformed rows left out, failures with
+// label does not open), the agent an old row replaced, every orchestrator, malformed rows left out, failures with
 // their code, revoking one and all with the log clean-up right after it; the fields of an agent with its own identity
 // (ADR-082).
 import { describe, expect, it } from 'vitest';
@@ -8,7 +8,7 @@ import { revokeAgent, revokeAllAgents } from '../../../src/core/agents/revoke';
 import { sealLabel } from '../../../src/core/crypto/agent';
 import { Identity } from '../../../src/core/crypto/keys';
 import { HubError } from '../../../src/core/net/signedFetch';
-import { agentName, mainOrchestrator, remoteOrchestrator } from '../../../src/core/store/slices/agents';
+import { activeOrchestrators, agentName, remoteOrchestrator } from '../../../src/core/store/slices/agents';
 import { setIdentity } from '../../../src/core/store/slices/me';
 import { ensureOrg } from '../../../src/core/store/slices/orgs';
 import { AGENT, agentWorld, OTHER, USER } from './world';
@@ -45,9 +45,8 @@ describe('loadAgents', () => {
       [AGENT, 'Claude Code', OTHER],
       [OTHER, null, null],
     ]);
-    expect(mainOrchestrator(entries)?.agentId).toBe(AGENT);
-    expect(mainOrchestrator(entries, AGENT)).toBeNull();
-    expect(mainOrchestrator(null)).toBeNull();
+    expect(activeOrchestrators(entries).map((entry) => entry.agentId)).toEqual([AGENT]);
+    expect(activeOrchestrators(null)).toEqual([]);
     expect(w.store.getState().agents.status).toBe('ready');
     expect(agentName(w.store.getState(), AGENT)).toBe('Claude Code');
     expect(agentName(w.store.getState(), OTHER)).toBeNull();
@@ -74,6 +73,9 @@ describe('loadAgents', () => {
     expect(remoteOrchestrator(entries)?.agentId).toBe(AGENT);
     expect(remoteOrchestrator(entries.slice(1))).toBeNull();
     expect(remoteOrchestrator(null)).toBeNull();
+    // several orchestrators (ADR-432): the remote one is named even when a newer local one exists
+    expect(remoteOrchestrator([entries[1]!, entries[0]!])?.agentId).toBe(AGENT);
+    expect(activeOrchestrators(entries).map((entry) => entry.agentId)).toEqual([AGENT, OTHER]);
   });
 
   it('reads the fields of an agent with its own identity; a hub without them gives false and null (ADR-082)', async () => {
@@ -167,13 +169,16 @@ describe('revoking', () => {
 });
 
 describe('agentChanges', () => {
-  const note = (id: string, kind: string, ref: string | null) => ({
+  // the hub's detail of the row (rule E-58); the client reads no reference
+  const note = (id: string, kind: string, action: string | null) => ({
     notification_id: id,
     kind,
     org_id: null,
     wg_id: null,
     task_id: null,
-    ref,
+    ref: null,
+    detail: action === null ? null : { action, agent: OTHER, target: AGENT },
+    target: { kind: 'settings' },
     created_at: T,
     read_at: null,
   });
@@ -181,11 +186,11 @@ describe('agentChanges', () => {
   it('counts the notifications of a remote pairing or a revoked agent (ADR-067 section 4.4)', () => {
     expect(agentChanges({})).toBe(0);
     const rows = {
-      a: note('a', 'agent.account_change', `agent_paired_remote::${AGENT}`),
-      b: note('b', 'agent.account_change', `agent_revoked:${OTHER}:${AGENT}`),
-      c: note('c', 'agent.account_change', `passkey_removed:${OTHER}:x`),
+      a: note('a', 'agent.account_change', 'agent_paired_remote'),
+      b: note('b', 'agent.account_change', 'agent_revoked'),
+      c: note('c', 'agent.account_change', 'passkey_removed'),
       d: note('d', 'agent.account_change', null),
-      e: note('e', 'whiteboard.entry', 'agent_paired_remote::x'),
+      e: note('e', 'whiteboard.entry', 'agent_paired_remote'),
     };
     expect(agentChanges(rows)).toBe(2);
   });

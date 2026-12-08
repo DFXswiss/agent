@@ -92,12 +92,23 @@ export async function axeViolations(page: Page): Promise<string[]> {
     );
 }
 
+/**
+ * Two painted frames: the page has answered a change of the viewport (its `ResizeObserver` callbacks run in the frame
+ * after the change – a chart sizes its canvas there, `ui/charts/UPlotChart.tsx`).
+ */
+async function settled(page: Page): Promise<void> {
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(null)))),
+  );
+}
+
 /** Every check of section 12 on the page as it is now: at its own viewport, then at 360 × 640 (restored after). */
 export async function layoutProblems(page: Page): Promise<string[]> {
   const problems = [...(await axeViolations(page)), ...(await smallTargets(page)).map((target) => `target ${target}`)];
   const own = page.viewportSize()!;
   if (own.width !== NARROW.width || own.height !== NARROW.height) {
     await page.setViewportSize(NARROW);
+    await settled(page);
     problems.push(...(await smallTargets(page)).map((target) => `target@360 ${target}`));
   }
   const overflow = await horizontalOverflow(page);

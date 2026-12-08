@@ -1,6 +1,8 @@
 # ADR-061: One repository – agent-core is merged into agent; one distribution with separate extras
 
-Status: Accepted (2026-11-23)
+Status: Accepted (2026-11-23); partly superseded by [ADR-758](758-three-environments-each-follows-its-branch.md)
+(2026-12-07): `auto-release-pr.yaml` keeps two release pull requests open, `develop` -> `staging` and `staging` ->
+`main`, instead of one `develop` -> `main`
 
 - [KONZEPT](../KONZEPT.md): [E-22](../KONZEPT.md#e-22); 00 §5, §6; 07 §3, §4
 - Deviates from DESIGN.md: no

@@ -17,6 +17,7 @@ import { useAppEnv } from '../../../shell/context';
 import { TaskEntry } from '../../tasks/TaskItem';
 import { AgentStateLine } from '../AgentStateLine';
 import { SessionTree } from '../SessionTree';
+import '../../../../core/i18n/lazy/tasks';
 
 const IDS = { root: 'agents.item.agent', name: 'agents.item.name', handle: 'agents.item.handle' };
 
@@ -51,9 +52,8 @@ function Item({ org, id, state, userId, directory, now }: AgentItemProps) {
     >
       <div className="flex flex-col gap-1 px-2 pb-2 text-sm sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-3">
         <AgentStateLine attention={attention} now={now} testId="agents.item" />
-        {/* the role of the main agent is the rights profile of its task (ADR-094 section 1): the badge falls back to
-            the task's profile for an ID that names no session row */}
-        <RoleBadge session={id} task={id} />
+        {/* the role of the main agent is the rights profile of its task (ADR-094 section 1) */}
+        <RoleBadge profile={task.agent_profile} />
         <span className="text-gray-700" data-testid="agents.item.identity" data-identity={identity ?? ''}>
           {'GitHub: '}
           {identity === null ? (

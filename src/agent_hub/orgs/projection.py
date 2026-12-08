@@ -16,6 +16,10 @@
   `assigned_seq`/`unassigned_seq`;
 - `org_device`: the assignments of devices to the whole organization (`device_assign_org`, ADR-075);
 - `scope_epoch`: every new epoch of an `org`/`wg` scope with `created_seq` and the receipt time;
+- `invite`: an unused invitation the log revokes gets `revoked_at` (the receipt time; an earlier one stays) and loses
+  its package, by its `invite_revoke` or by the `remove` or demotion of its creator (`agent_hub.log.verify`); this is
+  the only writer of an org invitation's revocation (`agent_hub.invites.orgs` writes none; hub migration
+  `0089_invite_creator_ended` marked the rows stored before the creator rule the same way);
 - `support_release`: the active release of each workgroup to support (ADR-096, `agent_hub.support.store`).
 
 The incremental path (`agent_hub.orgs.append`) and the rebuild (`rebuild_org`) both fold `project_entry` over the
@@ -172,6 +176,16 @@ def _epochs(connection: Connection, before: OrgState | None, after: OrgState, se
             )
 
 
+def _invites(connection: Connection, org: UUID, before: OrgState | None, after: OrgState, at: datetime) -> None:
+    old = set() if before is None else {i.invite_id for i in before.invites.values() if i.revoked_seq is not None}
+    for invite_id in sorted({i.invite_id for i in after.invites.values() if i.revoked_seq is not None} - old):
+        connection.execute(
+            "UPDATE hub.invite SET revoked_at = COALESCE(revoked_at, %s), package_ct = NULL"
+            " WHERE id = %s AND org_id = %s AND used_at IS NULL",
+            (at, invite_id, org),
+        )
+
+
 def project_entry(
     connection: Connection, org: UUID, before: OrgState | None, after: OrgState, *, seq: int, at: datetime
 ) -> None:
@@ -182,6 +196,7 @@ def project_entry(
     _devices(connection, before, after, seq)
     _org_devices(connection, org, before, after, seq)
     _epochs(connection, before, after, seq, at)
+    _invites(connection, org, before, after, at)
     support.project_release(connection, org, before, after, at)
 
 

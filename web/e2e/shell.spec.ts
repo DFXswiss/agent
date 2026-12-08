@@ -35,6 +35,7 @@ test('an expired session offers to sign in again without leaving the page', asyn
   await addAuthenticator(page);
   await onboard(page, { origin: baseURL! });
   await page.getByTestId('shell.settings').click();
+  await page.getByTestId('shell.subnav.settings-preferences').click();
   await page.route('**/v1/me/settings', (route) => route.fulfill({ status: 401, json: { error: 'session_expired' } }), {
     times: 1,
   });

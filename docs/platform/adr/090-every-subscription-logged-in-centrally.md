@@ -1,6 +1,8 @@
 # ADR-090: Every Claude subscription logged in centrally – several logins per owner, measured, used only where the owner switches it on
 
-Status: Accepted (2026-11-25)
+Status: Accepted (2026-11-25); amended by ADR-703 (2026-12-03): §3 - the hub's mirror of the use also decides which
+other users see a subscription their sessions may use
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §2 and §4: login, renewal and measurement run in the central executor, not on a runner device of the platform; devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-07](../KONZEPT.md#e-07), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
@@ -84,21 +86,32 @@ Status: Accepted (2026-11-25)
   its owner switched it on for that very organization (or, as the operator, for the pool).
 - **The runner trusts only the sealed body.** The hub keeps a plaintext mirror (`hub.subscription_use`: record,
   organization, pool) that the owner's client sends with the record write (`PUT /v1/subscriptions/{id}` `use`), only
-  to know which devices to tell. A device that re-seals or logs in a record keeps its `use` (an eligible device can
+  to know which devices to tell (amended by [ADR-703](703-subscriptions-my-tasks-may-use.md) §1: also which other
+  users see the subscription, with its measured use and never its owner, because their sessions may use it; amended by
+  [ADR-754](754-the-owner-of-an-organizations-shared-subscription.md): one shared with an organization names its owner
+  to the members of that organization). A device that re-seals or logs in a record keeps its `use` (an eligible device can
   read the token anyway; trusting its `use` adds nothing). The desired state of a device lists `shared_subscriptions: [{subscription_id,
-  owner_id}]` for the organizations it serves; the runner fetches each record by ID (`GET
+  owner_id}]` for the organizations it serves (amended by
+  [ADR-788](788-one-rule-for-the-subscription-list-and-placement.md): by the one rule of the list, with `orgs`, the
+  organizations each is released for); the runner fetches each record by ID (`GET
   /v1/device/subscriptions/{id}`, eligible for the owner's `CK`), verifies it as every record and uses it for a
-  session of organization O only when the sealed `use` allows O. A hub can hide a subscription, never widen its use.
+  session of organization O only when the sealed `use` allows O (and, ADR-788, the row names O). A hub can hide a
+  subscription, never widen its use.
   A device that cannot open the owner's `CK` cannot use the subscription (it is skipped).
 - **Selection** (05-runner §10.1): the shared subscriptions join the operator pool of ADR-052 as a second source
   beside the token files. `auto`: own subscription (primary) → own API key → **pool** (token files for approved
-  organizations, shared subscriptions whose `use` allows the session's organization) → `platform`. Within the pool the
+  organizations, shared subscriptions whose `use` allows the session's organization - amended by
+  [ADR-788](788-one-rule-for-the-subscription-list-and-placement.md): whose row's `orgs` names it and whose sealed
+  `use` allows it; the pool's shared subscriptions only for an organization the platform log grants, never by a
+  device's environment list alone) → `platform`. Within the pool the
   rules of ADR-052 and ADR-081 apply unchanged (most room, fewest bound sessions, binding to the source not the value,
   blocks on `401`/`403` until the source changes – a new login is a new record version –, exhaustion, cost class
   `dfx`, reported as `claude_subscription`). Pool entries of records are named `sub-<record ID>` in bindings, limits
   and logs; the `operator_quota` snapshot lists the token files only (records are measured per record, §4).
 - A use switched off (new version without the organization) withdraws the subscription at the next renewal: a bound
-  session moves to another usable pool entry in place, or waits/fails as for an exhausted pool (ADR-081).
+  session moves to another usable pool entry in place, or waits/fails as for an exhausted pool (ADR-081). (Amended by
+  [ADR-788](788-one-rule-for-the-subscription-list-and-placement.md) §4: the same for every end of a release; without
+  another entry the access is withdrawn at once and the session is paused or fails - it never keeps the token.)
 
 ### 4. Measurement and overview (stage a)
 - The elected device of an owner (`quota_poll_owners`, now every owner with any subscription record) polls, besides

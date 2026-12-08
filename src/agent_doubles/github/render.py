@@ -28,6 +28,8 @@ from agent_doubles.github.repos import (
     Token,
     User,
     Verification,
+    WorkflowJob,
+    WorkflowRun,
     World,
     diff_trees,
     iso,
@@ -213,7 +215,7 @@ def repository(
         "deployments_url": f"{api}/deployments",
         "created_at": stamp,
         "updated_at": stamp,
-        "pushed_at": stamp,
+        "pushed_at": stamp if repo.pushed is None else iso(repo.pushed),
         "git_url": f"git://{urls.host}/{repo.full_name}.git",
         "ssh_url": f"git@{urls.host}:{repo.full_name}.git",
         "clone_url": f"{web}.git",
@@ -777,11 +779,62 @@ def check_run(urls: Urls, repo: Repo, item: CheckRun) -> dict[str, Any]:
     }
 
 
-def commit_status(urls: Urls, repo: Repo, item: CommitStatus) -> dict[str, Any]:
-    """A commit status (``GET …/commits/{ref}/status``, KOR-51)."""
+def workflow_run(urls: Urls, repo: Repo, item: WorkflowRun) -> dict[str, Any]:
+    """A workflow run (``GET …/actions/runs``, ADR-552): GitHub's fields the runner reads, and a few more."""
+    head = item.head_repo or repo
     return {
+        "id": item.id,
+        "name": item.name,
+        "head_branch": item.head_branch,
+        "head_sha": item.head_sha,
+        "event": item.event,
+        "status": item.status,
+        "conclusion": item.conclusion,
+        "run_attempt": item.run_attempt,
+        "run_number": item.id,
+        "created_at": iso(item.created),
+        "url": f"{urls.api}/repos/{repo.full_name}/actions/runs/{item.id}",
+        "html_url": f"{urls.web}/{repo.full_name}/actions/runs/{item.id}",
+        "jobs_url": f"{urls.api}/repos/{repo.full_name}/actions/runs/{item.id}/jobs",
+        "logs_url": f"{urls.api}/repos/{repo.full_name}/actions/runs/{item.id}/logs",
+        # GitHub names the pull requests of the base repository only; it leaves the list empty for a fork's head
+        "pull_requests": [],
+        "repository": {"id": repo.id, "full_name": repo.full_name},
+        "head_repository": {"id": head.id, "full_name": head.full_name},
+    }
+
+
+def workflow_job(urls: Urls, repo: Repo, run: WorkflowRun, item: WorkflowJob) -> dict[str, Any]:
+    """A job of a workflow run (``GET …/actions/runs/{id}/jobs``, ADR-552)."""
+    return {
+        "id": item.id,
+        "run_id": run.id,
+        "run_attempt": run.run_attempt,
+        "name": item.name,
+        "head_sha": run.head_sha,
+        "status": item.status,
+        "conclusion": item.conclusion,
+        "url": f"{urls.api}/repos/{repo.full_name}/actions/jobs/{item.id}",
+        "html_url": f"{urls.web}/{repo.full_name}/actions/runs/{run.id}/job/{item.id}",
+        "steps": [
+            {"name": step.name, "status": step.status, "conclusion": step.conclusion, "number": number}
+            for number, step in enumerate(item.steps, 1)
+        ],
+    }
+
+
+def commit_status(urls: Urls, repo: Repo, item: CommitStatus, *, creator: bool = False) -> dict[str, Any]:
+    """A commit status (``GET …/commits/{ref}/status``, KOR-51); with ``creator`` as ``GET …/commits/{ref}/statuses``
+    and ``POST …/statuses/{sha}`` answer it, with the account that posted it."""
+    found: dict[str, Any] = {
         "id": item.id,
         "state": item.state,
         "context": item.context,
+        "description": item.description,
         "url": f"{urls.api}/repos/{repo.full_name}/statuses/{item.sha}",
     }
+    if creator:
+        login = item.creator
+        kind = "Bot" if login is not None and login.endswith("[bot]") else "User"
+        found["creator"] = None if login is None else {"login": login, "type": kind}
+    return found

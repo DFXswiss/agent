@@ -20,7 +20,7 @@ import pytest
 from agent_runner import registry
 from agent_runner.billing import pause as credit
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import app, keeper, moved_target, ops, pulls, tasks
+from agent_runner.github import app, keeper, moved_target, ops, pulls, tasks, watch
 from agent_runner.github.app import NotInstalled
 from agent_runner.github.client import GitHubError
 from agent_runner.guestlink.client import JournalRecord
@@ -1042,9 +1042,13 @@ def test_the_daemon_tick_runs_the_check_after_the_keeper(monkeypatch: pytest.Mon
     async def sleep(_seconds: float) -> None:
         return None
 
+    async def watch_round(_deliverer: Any) -> None:
+        calls.append("watch")
+
     monkeypatch.setattr(keeper, "run_once", keeper_round)
     monkeypatch.setattr(moved_target, "run_once", check_round)
+    monkeypatch.setattr(watch, "run_once", watch_round)
     monkeypatch.setattr(tasks, "deliverer_for", lambda _context: object())
     context = SimpleNamespace(stopping=Stopping(), host=SimpleNamespace(sleep=sleep))
     asyncio.run(tasks.run_keeper(context))
-    assert calls == ["keeper", "moved_target"]
+    assert calls == ["watch", "keeper", "moved_target"]  # the central watch (ADR-608) goes first

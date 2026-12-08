@@ -28,18 +28,25 @@ with the same care and the same access as a database backup.
 written with mode 0600 under a temporary name and renamed when complete; an existing file is never overwritten.
 Output `exported <rows>`. Exit codes: 0 ok, 1 refused, 2 configuration error, 3 database unreachable.
 Export every organization (one file each) and keep a database dump of the whole `agent_hub` database beside it
-(the dump is the primary backup; the export is the verified, per-org portable form).
+(the dump is the primary backup; the export is the verified, per-org portable form). The files of one restore must
+come from one state of the hub: stop the hub, export every organization, then start the hub again. A restore of
+several files is refused (`failed conflict`) when the files name different platform-log or audit heads, or when a row
+that several files hold (hub-wide rows, rows of a user or device of several organizations) is missing from a newer
+file, because a row deleted between the exports would come back.
 
-Export right before every `agent-hub migrate` of a release ([ADR-504](../adr/504-migration-ids-instead-of-numbers.md)
-§8): the way back from a release with a migration is not a redeploy, since the older release refuses an applied
-migration it has no file for. The way back restores that export into an empty database migrated by the older release
-(section 3 of this runbook); events after the export are lost as with every restore. Restore matches the members of a row by column name, so an
-export restores into a database whose columns have another order.
+A release does not export: the way back from a release with a migration is not a redeploy, since the older release
+refuses an applied migration it has no file for, and it restores the physical restore point the release takes right
+before `agent-hub migrate` ([ADR-618](../adr/618-platform-release-in-minutes.md) §1, which replaces the export of
+[ADR-504](../adr/504-migration-ids-instead-of-numbers.md) §8 for this). An export restores into an empty database
+migrated by the older release as well (section 3 of this runbook); events after the export are lost as with every
+restore. Restore matches the members of a row by column name, so an export restores into a database whose columns have
+another order.
 
 **Where it runs.** Run `agent-hub export` and `agent-hub audit verify` in a **container of their own** (a one-off
-container of the hub image with the hub's environment and its own memory limit), **never inside the container or the
-memory of the running hub process**: a long read there competes with the live hub for one memory limit, and the
-OOM killer then ends the hub, not only the export. The commands stream: the export reads each table in blocks of at
+container of the hub image with the hub's environment and its own memory limit), **never inside the hub's container
+or the memory of the hub process**. The exports run while the hub is stopped (above); `audit verify` may run beside
+the running hub, and a long read inside it would compete with the live hub for one memory limit, so that the OOM
+killer ends the hub, not only the command. The commands stream: the export reads each table in blocks of at
 most 500 rows and about 16 MiB of stored data (a single larger row alone), writes and hashes each line at once, and
 `audit verify` reads the chain in the same bounded batches. Their memory therefore does not grow with the size of the
 organization or of single rows (the suite measures a peak below 256 MiB for 2 GiB of large events, for ten times the

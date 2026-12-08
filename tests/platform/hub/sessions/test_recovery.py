@@ -67,6 +67,50 @@ def task_state(desk: Desk, task: str) -> tuple[str, str | None]:
     return found["state"], found["state_reason"]
 
 
+def test_a_new_main_session_drops_the_former_context_share_at_once(world: World, published: MemoryPublisher) -> None:
+    """The frame that creates the next main session carries the task's `task_usage` (the hub's `usage_totals`): the
+    context share is the newest main session's, unknown until its first usage item, so the chat's usage strip does
+    not keep the former main session's share. The counters stay; a later placement frame carries no totals."""
+    desk = Desk(org_device_scene(world))
+    device = desk.scene.device
+    desk.online(device)
+    task, first = desk.started()
+    counted = desk.hub.clock()
+    desk.execute(
+        "INSERT INTO hub.usage_counter (session_id, requests, input_tokens, output_tokens, cache_read_tokens,"
+        " cache_write_tokens, thinking_tokens, cost_micro_usd, cost_basis, context_used_tokens,"
+        " context_window_tokens, last_provider, updated_at) VALUES (%s, 1, 100, 20, 3, 2, 0, 500, 'provider', 4000,"
+        " 16000, NULL, %s)",
+        first,
+        counted,
+    )
+    assert desk.scene.reader.browser.get(f"/v1/tasks/{task}").json()["usage"]["context_share"] == 0.25
+    desk.walk(first, "vm_assigning", "vm_ready", "sandbox_ready", "agent_starting")
+    published.clear()
+    desk.transition(first, "failed", "agent_start_failed")
+    _lost, attempt = mains(desk, task)
+    # the first frame of the new session is the one that creates it
+    created = next(item for item in frames(published, "session") if item["session"]["session_id"] == attempt["id"])
+    assert created["task_usage"] == {
+        "input_tokens": 100,
+        "output_tokens": 20,
+        "cache_tokens": 5,
+        "value_micro_usd": 500,
+        "value_bases": ["provider"],
+        "context_share": None,
+        "updated_at": format_time(counted),
+    }
+    assert created["task_usage"] == desk.scene.reader.browser.get(f"/v1/tasks/{task}").json()["usage"]
+    # the placement of the waiting session later is a state change: no totals
+    published.clear()
+    desk.hub.clock.advance(recovery.BACKOFF_SECONDS[0] + 1)
+    desk.online(device)
+    assert place(desk) == 1
+    placed = [item for item in frames(published, "session") if item["session"]["session_id"] == attempt["id"]]
+    assert placed
+    assert all("task_usage" not in item for item in placed)
+
+
 def test_a_start_the_runner_could_not_make_is_made_again(
     world: World, fleet: Fleet, published: MemoryPublisher
 ) -> None:
@@ -316,6 +360,33 @@ def test_the_hubs_other_attempts_neither_count_nor_break_the_row(desk: Desk) -> 
     assert mains(desk, task)[-1]["recovery_attempt"] == 2
     with desk.hub.pool.connection() as connection:
         assert recovery.attempt_number(connection, UUID(new_id())) == 1  # a task without sessions
+
+
+def test_the_conflict_watchs_start_takes_over_and_neither_counts_nor_breaks_the_row(desk: Desk) -> None:
+    """ADR-608 (review 1 round 10): the session the conflict watch starts (`platform_branch`) takes over the prompts
+    its predecessor did not deliver, like HOT-51's attempt, and HOT-51's count of attempts goes on across it - the
+    watch and HOT-51 never restart a task in turn without end."""
+    from agent_hub.contexts import watch  # noqa: PLC0415
+    from agent_hub.sessions.effects import Effects  # noqa: PLC0415
+    from agent_hub.sessions.taskstate import lock_task  # noqa: PLC0415
+
+    task, first = desk.started()
+    desk.transition(first, "failed", "agent_start_failed")
+    assert mains(desk, task)[-1]["recovery_attempt"] == 1
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        row = lock_task(connection, UUID(task))
+        assert row is not None
+        assert watch._start(connection, row, now=desk.hub.clock(), online_seconds=60, effects=Effects()) == "started"
+    started = mains(desk, task)[-1]
+    assert started["first_reason"] == "platform_branch"
+    assert pending(desk, task, started["id"]) == prompt_ids(desk, task)
+    desk.hub.clock.advance(recovery.BACKOFF_SECONDS[0] + 1)
+    online(desk)
+    place(desk)
+    device = placed(desk, started["id"])
+    desk.walk(started["id"], "vm_assigning", device=device)
+    desk.transition(started["id"], "failed", "sandbox_failed", device=device)
+    assert mains(desk, task)[-1]["recovery_attempt"] == 2
 
 
 def test_a_person_who_writes_ends_the_wait(desk: Desk) -> None:

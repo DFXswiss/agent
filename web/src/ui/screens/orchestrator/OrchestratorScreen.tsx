@@ -1,14 +1,18 @@
-// The page behind the menu entry "Orchestrator" (ADR-320 sections 1 and 1a): it shows the orchestrator's state as the
-// hub computes it (`status` of `GET /v1/me/orchestrator`: starting with its real step and since when, paused with the
-// reason in plain words, since when and when it continues, ended, being approved, running) while `startHosted` finds
-// or creates the user's hosted orchestrator, continues a paused or ended one, waits for its session and approves it in
-// the background (no dialog, no further passkey gesture: the unlocked identity of this browser session is the
-// approval). Then it opens the task page of the orchestrator on its tab "Claude Code" (`?tab=terminal`, ADR-105:
-// starting an agent opens it). A start that is held (paused and not resumable now, still paused after the resume
-// prompt, or a state that lasts longer than a start) shows the status and follows it live (`HELD_POLL_MS`): once its
-// phase changes, or it becomes resumable, the page goes on by itself, and "Continue now" stands where a resume is
-// possible; a prompt that already waits for the orchestrator is named and never sent again. A refusal shows its message and "Try again". The route needs the
-// unlocked identity (`shell/guard.ts`): an expired sign-in signs in again and comes back here.
+// The page behind the menu entry "Orchestrator" (ADR-320 sections 1 and 1a, ADR-763): the user's one hosted
+// orchestrator, always the same one. Opening the page starts it (`startHosted`): it finds it, or creates it on first
+// use, continues a paused, ended or closed one, waits for its session and approves it in the background (no dialog, no
+// further passkey gesture: the unlocked identity of this browser session is the approval), then opens the task page of
+// the orchestrator on its tab "Claude Code" (`?tab=terminal`, ADR-105: starting an agent opens it). There is no list
+// and no "New orchestrator": the hub refuses a second hosted orchestrator of the user.
+// While it starts, the page shows the orchestrator's state as the hub computes it (`status` of
+// `GET /v1/me/orchestrator`: starting with its real step and since when, paused with the reason in plain words, since
+// when and when it continues, ended, closed, being approved, running). A start that is held (paused and not resumable
+// now, still paused after the resume prompt, or a state that lasts longer than a start) shows the status and follows it
+// live (`HELD_POLL_MS`): once its phase changes, or it becomes resumable, the page goes on by itself, and "Continue now"
+// stands where a resume is possible; a prompt that already waits for the orchestrator is named and never sent again;
+// when the hub names another one meanwhile, the held start ends with `unavailable`. A refusal shows its message and
+// "Try again", which starts again: whatever an earlier try stored, the hub names the one (get or create, never two).
+// The route needs the unlocked identity (`shell/guard.ts`): an expired sign-in signs in again and comes back here.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { type Held, type HostedStatus, loadHosted, type Step, startHosted } from '../../../core/agents/hosted';
@@ -81,19 +85,33 @@ function StatusLines({ status }: { readonly status: HostedStatus }) {
   );
 }
 
+const PRIMARY = 'min-h-11 self-start rounded bg-gray-900 px-4 text-white';
+
+/** The start of the orchestrator: its task once it is known, the step, the hub's status once it was read and the
+ * `Held` that ended it without a running orchestrator. */
+interface Start {
+  readonly target: string | null;
+  readonly step: Step;
+  readonly status: HostedStatus | null;
+  readonly held: Held | null;
+  readonly failed: string | null;
+}
+
+const FIRST: Start = { target: null, step: 'find', status: null, held: null, failed: null };
+
 export function OrchestratorScreen() {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
   const navigate = useNavigate();
-  const [step, setStep] = useState<Step>('find');
-  const [status, setStatus] = useState<HostedStatus | null>(null);
-  const [held, setHeld] = useState<Held | null>(null);
-  const [failed, setFailed] = useState<string | null>(null);
-  const [attempt, setAttempt] = useState(0);
-  const live = useRef(true);
+  const [start, setStart] = useState<Start>(FIRST);
+  // counts the starts: a start is current until it ends, the page is left or a newer one begins
+  const generation = useRef(0);
 
-  useEffect(() => {
-    live.current = true;
+  // one start; the page shows FIRST until its first step is reported
+  const run = useCallback(() => {
+    generation.current += 1;
+    const mine = generation.current;
+    const current = () => generation.current === mine;
     const env = {
       tasks: app.tasks,
       confirm: { ...app.tasks, prefs: app.prefs },
@@ -101,52 +119,58 @@ export function OrchestratorScreen() {
       rootKey: app.rootKey,
       now: Date.now,
       sleep,
-      live: () => live.current,
+      live: current,
       prompt: t('hosted.task.prompt'),
       resume: t('hosted.task.resume'),
       title: t('hosted.task.title'),
       label: t('hosted.label'),
     };
-    startHosted(env, (next, current) => {
-      if (!live.current) return;
-      setStep(next);
-      setStatus(current);
+    startHosted(env, (step, task, status) => {
+      if (current()) setStart({ target: task, step, status, held: null, failed: null });
     }).then(
       (outcome) => {
-        if (!live.current) return;
+        if (!current()) return;
         if ('held' in outcome) {
-          setHeld(outcome);
+          setStart((last) => ({ ...last, held: outcome }));
           return;
         }
         // the orchestrator's session runs: its task opens on "Claude Code" (the plain link opens "Details")
-        navigate(`/o/${encodeURIComponent(outcome.orgId)}/t/${encodeURIComponent(outcome.taskId)}?tab=terminal`, {
-          replace: true,
-        });
+        navigate(`/o/${encodeURIComponent(outcome.orgId)}/t/${encodeURIComponent(outcome.taskId)}?tab=terminal`);
       },
-      (caught: unknown) => live.current && setFailed(errorCode(caught)),
+      (caught: unknown) => current() && setStart((last) => ({ ...last, failed: errorCode(caught) })),
     );
-    return () => {
-      live.current = false;
-    };
-  }, [app, attempt, navigate, t]);
-
-  const retry = useCallback(() => {
-    setFailed(null);
-    setHeld(null);
-    setStatus(null);
-    setAttempt((count) => count + 1);
-  }, []);
-
-  // a held page follows the status live and goes on by itself once it can
+  }, [app, navigate, t]);
+  // a further start ("Try again", "Continue now", a held start that goes on) begins from the first step
+  const begin = useCallback(() => {
+    setStart(FIRST);
+    run();
+  }, [run]);
+  // opening the page opens the one orchestrator; leaving it ends the start
   useEffect(() => {
-    if (held === null) return undefined;
+    run();
+    return () => {
+      generation.current += 1; // no start of this page is current any more
+    };
+  }, [run]);
+
+  const held = start.held;
+  const target = start.target;
+  // a held start follows the status of its orchestrator live and goes on by itself once it can
+  useEffect(() => {
+    if (held === null || target === null) return undefined;
     let active = true;
     const timer = setInterval(() => {
       loadHosted(app.tasks.client).then(
         (found) => {
-          if (!active || found === null) return;
-          if (goesOn(held, found.status)) retry();
-          else setHeld({ ...held, held: found.status });
+          // a read that ends after the held start did (page left, gone on) changes nothing
+          if (!active) return;
+          if (found === null || found.taskId !== target) {
+            // the hub names no orchestrator or another one: nothing is left to follow
+            setStart((last) => ({ ...last, held: null, failed: 'unavailable' }));
+            return;
+          }
+          if (goesOn(held, found.status)) begin();
+          else setStart((last) => ({ ...last, held: { ...held, held: found.status } }));
         },
         () => undefined, // a failed read changes nothing: the next one follows
       );
@@ -155,50 +179,47 @@ export function OrchestratorScreen() {
       active = false;
       clearInterval(timer);
     };
-  }, [app, held, retry]);
+  }, [app, held, target, begin]);
 
-  const shown = held?.held ?? status;
+  const shown = start.held?.held ?? start.status;
   return (
     <main className="mx-auto flex w-full max-w-xl flex-col gap-4 p-4" data-testid="hosted.screen">
       <h1 className="text-xl font-semibold" data-testid="hosted.title">
         {t('hosted.title')}
       </h1>
-      {failed !== null ? (
-        <div role="alert" className="flex flex-col gap-2" data-testid="hosted.error" data-code={failed}>
-          <p className="font-semibold">{error(failed).title}</p>
-          <p>{error(failed).body}</p>
-          <button
-            type="button"
-            className="min-h-11 self-start rounded bg-gray-900 px-4 text-white"
-            onClick={retry}
-            data-testid="hosted.retry"
-          >
-            {t('hosted.retry')}
-          </button>
-        </div>
-      ) : (
+      <p className="text-sm text-gray-700" data-testid="hosted.about">
+        {t('hosted.about')}
+      </p>
+      {start.failed === null ? (
         <div
           role="status"
           className="flex flex-col gap-1"
-          data-testid={held === null ? 'hosted.progress' : 'hosted.held'}
-          data-step={step}
+          data-testid={start.held === null ? 'hosted.progress' : 'hosted.held'}
+          data-step={start.step}
         >
-          {held === null && (
+          {start.held === null && (
             <p className="text-sm text-gray-700" data-testid="hosted.step">
-              {t(`hosted.step.${step}`)}
+              {t(`hosted.step.${start.step}`)}
             </p>
           )}
           {shown !== null && <StatusLines status={shown} />}
-          {held !== null && held.held.resumable && (
-            <button
-              type="button"
-              className="mt-2 min-h-11 self-start rounded bg-gray-900 px-4 text-white"
-              onClick={retry}
-              data-testid="hosted.resume"
-            >
-              {t('hosted.resume')}
-            </button>
+          {start.held?.held.resumable === true && (
+            <div className="mt-2 flex flex-wrap gap-2">
+              <button type="button" className={PRIMARY} onClick={begin} data-testid="hosted.resume">
+                {t('hosted.resume')}
+              </button>
+            </div>
           )}
+        </div>
+      ) : (
+        <div role="alert" className="flex flex-col gap-2" data-testid="hosted.error" data-code={start.failed}>
+          <p className="font-semibold">{error(start.failed).title}</p>
+          <p>{error(start.failed).body}</p>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className={PRIMARY} onClick={begin} data-testid="hosted.retry">
+              {t('hosted.retry')}
+            </button>
+          </div>
         </div>
       )}
     </main>

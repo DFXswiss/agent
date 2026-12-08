@@ -26,6 +26,7 @@ from agent_platform import (
     attention,
     claude,
     diagnose,
+    grouping,
     lookup,
     mainagents,
     membership,
@@ -418,12 +419,21 @@ def cmd_task_list(account: Account, args: argparse.Namespace, context: Context) 
     query = _list_query(args)
     if args.org is not None and (args.state in attention.CATEGORIES or args.state in attention.OVERVIEWS):
         # the org's situation view by attention category (KOR-39), or one overview of its open tasks (HOME-COUNTS)
-        if args.by_person or query != tasks.ListQuery(state=args.state):
+        if args.by_person or args.group_by or query != tasks.ListQuery(state=args.state):
             raise PlatformError("invalid_argument")
         limit = attention.LIST_DEFAULT if args.limit is None else args.limit
         return attention.task_list(account, args.org, args.state, mine=args.mine, limit=limit)
-    if args.mine or (args.org is not None and args.by_person):
+    if args.mine or (args.by_person and (args.org is not None or args.group_by)):
         raise PlatformError("invalid_argument")
+    listed = _task_list(account, args, query)
+    # `--org` answers with the resolved organizations of the dashboard, `--wg` with the org of its workgroup
+    orgs_of = [str(org) for org in listed.get("organizations") or [listed["org_id"]]]
+    how = grouping.grouping(account, orgs_of, args.group_by, args.topic)
+    return grouping.grouped(account, listed, how)
+
+
+def _task_list(account: Account, args: argparse.Namespace, query: tasks.ListQuery) -> dict[str, Any]:
+    """`task list --org` (the dashboard of one organization) or `task list --wg`."""
     if args.org is not None:
         # every readable workgroup of the org with the filters: the task dashboard of one org (ADR-108)
         dashboard = sessions.Dashboard(
@@ -445,8 +455,10 @@ def cmd_task_create(account: Account, args: argparse.Namespace, context: Context
         text_argument(args, context),
         args.device,
         args.vm,
+        auto=args.auto,
         github_identity=args.github_identity,
         modes=args.mode,
+        model_id=args.model,
     )
 
 
@@ -463,6 +475,9 @@ def _ticket(args: argparse.Namespace, context: Context) -> tickets.Ticket:
         topic=args.topic,
         new_topic=args.new_topic,
         status=getattr(args, "status", None),
+        fields=tuple(args.field or ()),
+        labels=tuple(args.label or ()),
+        unlabels=tuple(getattr(args, "unlabel", None) or ()),
     )
 
 
@@ -475,7 +490,8 @@ def cmd_task_edit(account: Account, args: argparse.Namespace, context: Context) 
 
 
 def cmd_task_start(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
-    return tickets.task_start(account, args.task, None if args.text is None else text_argument(args, context))
+    text = None if args.text is None else text_argument(args, context)
+    return tickets.task_start(account, args.task, text, args.model)
 
 
 def cmd_task_replies(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
@@ -533,6 +549,7 @@ def writing(work: Work) -> Handler:
 
 
 MESSAGE_HELP = "a personal message shown where the request is approved (one line, up to 500 characters), or - for stdin"
+MODEL_HELP = "the task's model, a model ID of `agent-platform models` (default: the model of your settings)"
 
 
 def _account_commands(tree: Tree) -> None:
@@ -686,7 +703,7 @@ def _task_commands(tree: Tree) -> None:
     sub = tree.add(
         group,
         "list",
-        with_account(cmd_task_list),
+        with_account(Account.reading(cmd_task_list)),
         "tasks of a workgroup, or of an org by attention",
         example="agent-platform task list --wg <wg_id> [--state open|closed]",
         words=(
@@ -721,7 +738,11 @@ def _task_commands(tree: Tree) -> None:
     )
     sub.add_argument("--wg", required=True, help="the workgroup ID (`wg list --org <org_id>`, `status`)")
     sub.add_argument("--text", required=True, help="the prompt, or - to read it from stdin")
-    sub.add_argument("--device", help="run it on this device (a device assigned to the workgroup)")
+    choice = sub.add_mutually_exclusive_group()
+    choice.add_argument("--device", help="run it on this device (a device assigned to the workgroup)")
+    choice.add_argument(
+        "--auto", action="store_true", help="let the platform choose (the workgroup default does not apply)"
+    )
     sub.add_argument("--vm", help="and on this VM of the workgroup on that device (needs --device)")
     sub.add_argument("--github-identity", help="the task's GitHub identity (from `github accounts`; default automatic)")
     sub.add_argument(
@@ -729,6 +750,7 @@ def _task_commands(tree: Tree) -> None:
         action="append",
         help="a working mode to switch on with the task (`modes list`), repeatable; none by default (no settings yet)",
     )
+    sub.add_argument("--model", help=MODEL_HELP)
     sub = tree.add(
         group,
         "prompt",
@@ -823,6 +845,10 @@ def _filter_arguments(sub: Parser) -> None:
     sub.add_argument("--topic", help="only tasks of this topic (from `topic list`, or none)")
     sub.add_argument("--github-org", help="only tasks of this GitHub organisation")
     sub.add_argument("--repo", help="only tasks of this repository (owner/name)")
+    sub.add_argument("--label", help="only tasks with this label (its name or ID, `label list`)")
+    sub.add_argument("--field", action="append", metavar="NAME=VALUE", help=sessions.FIELD_FILTER_HELP)
+    sub.add_argument("--not-unique", action="store_true", help=sessions.NOT_UNIQUE_HELP)
+    sub.add_argument("--group-by", metavar="GROUP", help=sessions.GROUP_HELP)
     sub.add_argument("--overview", choices=tickets.OVERVIEWS, help=sessions.OVERVIEW_HELP)
     sub.add_argument("--search", help="only tasks whose title contains this text (any case)")
     sub.add_argument("--order", choices=tickets.ORDERS, help="activity (default), created or urgency")
@@ -841,7 +867,15 @@ def _ticket_arguments(sub: Parser, *, edit: bool) -> None:
     sub.add_argument("--github-org", help="the GitHub organisation or account" + (" ('' clears)" if edit else ""))
     sub.add_argument("--repo", help="the repository owner/name" + (" ('' clears)" if edit else ""))
     sub.add_argument("--urgency", choices=tickets.URGENCIES, help="default normal" if not edit else None)
+    sub.add_argument(
+        "--field",
+        action="append",
+        metavar="NAME=VALUE",
+        help="a custom field of the topic (`topic field list`), repeatable; an empty value clears it",
+    )
+    sub.add_argument("--label", action="append", metavar="NAME", help="add this label (`label list`), repeatable")
     if edit:
+        sub.add_argument("--unlabel", action="append", metavar="NAME", help="remove this label, repeatable")
         sub.add_argument(
             "--status", choices=tickets.STATUSES, help="completed closes the task; todo/inProgress reopen it"
         )
@@ -852,7 +886,7 @@ def _ticket_commands(tree: Tree, group: Any) -> None:
     sub = tree.add(
         group,
         "capture",
-        writing(cmd_task_capture),
+        writing(Account.reading(cmd_task_capture)),
         "capture a task like a ticket, without starting an agent",
         example='agent-platform task capture --wg <wg_id> --title "Look at topic xy" --assignee me --urgency high',
         words=(
@@ -866,12 +900,13 @@ def _ticket_commands(tree: Tree, group: Any) -> None:
     sub = tree.add(
         group,
         "edit",
-        writing(cmd_task_edit),
-        "change a task's status, urgency, person, topic, title, description, GitHub organisation or repository",
+        writing(Account.reading(cmd_task_edit)),
+        "change a task's status, urgency, person, topic, title, description, GitHub organisation, repository, custom"
+        " fields or labels",
         example="agent-platform task edit --task <task_id> --status completed",
         words=(
-            "ändern bearbeiten status erledigt zuweisen umhängen dringlichkeit thema repository edit change assign"
-            " done complete reopen urgency"
+            "ändern bearbeiten status erledigt zuweisen umhängen dringlichkeit thema repository feld label edit change"
+            " assign done complete reopen urgency field label"
         ),
         then="agent-platform task show --task <task_id>",
     )
@@ -888,6 +923,7 @@ def _ticket_commands(tree: Tree, group: Any) -> None:
     )
     sub.add_argument("--task", required=True)
     sub.add_argument("--text", help="the first prompt instead of title and description, or - to read it from stdin")
+    sub.add_argument("--model", help=MODEL_HELP)
     sub = tree.add(
         group,
         "replies",

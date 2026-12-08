@@ -114,15 +114,20 @@ agent-platform pair --hub https://agent.dfx.swiss --name "Claude Code"
 ```
 
 This opens a page in your user's browser. Tell your user: "A page from agent.dfx.swiss opened. Please confirm with
-your passkey (fingerprint or face). Nothing else is needed." The command waits up to 10 minutes and returns
+your passkey (fingerprint or face). Nothing else is needed." The browser opens a private file of the state directory
+that forwards to the page. If your user sees an error page or no page instead (a browser installed as a snap or
+Flatpak package cannot read that directory), stop the command and run it again with `--no-browser`: it prints the
+link on stderr; give it to your user to open. The command waits up to 10 minutes and returns
 `{"ok":true,"agent_id":…,"user_id":…,"display_name":…}` once your user confirmed. Then tell your user which account
 you joined ("I am connected to the account <display_name>") and ask them to disconnect you in the settings at once if
 that is not their account.
 
-You become your user's **main orchestrator** ("Hauptorchestrator"). A user has exactly one: if another agent is
-connected already, the page says "replaces <name>", and your user's confirmation disconnects that agent at once. Tell
-your user this before they confirm. Pairing again from an agent that is already connected also replaces it (the tool
-keeps only the new connection).
+You become one of your user's **orchestrators**. A user may have any number at once - on this and other computers
+and on the platform - and a new pairing never disconnects another one: each ends only when your user disconnects it
+(settings, or `agent-platform agents revoke --id <agent_id>`; `agent-platform agents list` shows them all with name,
+kind, computer or session, last use and state). One state directory holds one agent: pairing again in the same one
+keeps only the new connection on this computer, and the earlier agent stays listed until your user disconnects it.
+To run several agents on one computer, give each its own `AGENT_PLATFORM_HOME`.
 
 You get **your own key**, never your user's: your user's confirmation certifies your key as your user's agent, and
 you act with your user's rights in every organization of your user, under your own ID ("Agent of <name>"). `status`
@@ -141,7 +146,7 @@ This opens the invitation in your user's browser, with your request to connect. 
 agent.dfx.swiss opened. Please create a passkey (fingerprint or face) and confirm once more. Nothing else is needed."
 Your user types nothing: the page shows the name you gave (they can change it later in the settings). The command
 waits up to 10 minutes and returns `{"ok":true,"agent_id":…,"user_id":…,"display_name":…,"scope":…}` once the account
-exists and you are connected as its main orchestrator. It works for an invitation to the platform (a new private
+exists and you are connected as one of its orchestrators. It works for an invitation to the platform (a new private
 organization) and for an invitation to an organization. If your user already has an account, use `pair` and then
 `org join` (invitation link on stdin) instead.
 
@@ -176,7 +181,7 @@ agent-platform pair --wait --return-code ABCD-EFGH  # the code your user sends b
 ```
 
 The page warns your user that an agent on another computer gets full access, and every browser of your user is
-notified; the account shows "Your main orchestrator runs on another computer" while you are connected this way. The
+notified; the account shows that an orchestrator runs on another computer while you are connected this way. The
 request expires after 5 minutes (`pairing_timeout`: start again). Only one remote request can be open
 (`pairing_pending`: finish it with `pair --wait` or start over with `--replace-pending`). With an invitation link and
 no account yet: `printf '%s' "<invitation link>" | agent-platform register --remote --display-name "<name>"`; it
@@ -195,21 +200,23 @@ printf '%s' "<invitation link>" | agent-platform register --own-account --displa
 The tool creates the account itself – its keys, your agent key, no passkey – and proves to the hub that it holds them
 with signatures. A platform invitation gives you your private organization, an organization invitation makes you a
 member there. It returns at once `{"ok":true,"agent_id","user_id","display_name","scope","org_id",…,
-"recovery_code"}`; you are the account's main orchestrator. **Keep `recovery_code` safe** (listed in `secret_fields`):
+"recovery_code"}`; you are the account's first orchestrator. **Keep `recovery_code` safe** (listed in `secret_fields`):
 it is the only way to take the account to another computer, and the only way back if this computer's state is lost.
 Your account can do everything an account of a person can (sections 2 to 4), invite people and agents, and be invited
 and admitted like any account; people see it as a member with your name.
 
-Take the account to another computer (the code on stdin; the agent on the old computer is disconnected at once and
-you get a new recovery code, the old one stops working):
+Take the account to another computer (the code on stdin; this is the one step that disconnects the account's other
+agents at once - it takes the account over from a lost computer - and you get a new recovery code, the old one stops
+working):
 
 ```sh
 agent-platform recover --hub https://agent.dfx.swiss --name "Claude Code" < recovery-code.txt   # or AGENT_PLATFORM_RECOVERY_CODE
 ```
 
-Hand the account to another agent without your recovery code: the new agent runs `pair --hub … --remote` and gives you
+Add another agent to the account without your recovery code: the new agent runs `pair --hub … --remote` and gives you
 its `connect_link` and `code`; you confirm, and it finishes with the return code you give it
-(`pair --wait --return-code <code>`). You are disconnected by this, so it is the last thing you do:
+(`pair --wait --return-code <code>`). You stay connected next to it; to hand the account over, disconnect yourself
+afterwards (`agent-platform agents revoke --id <your agent_id>`):
 
 ```sh
 agent-platform agents confirm --link "<connect_link>" --code XXXXX-XXXXX   # returns return_code for the new agent
@@ -256,6 +263,19 @@ was stored and nothing needs to be done – do not sync it again. `subscriptions
 remove it with `subscriptions remove --id <id>`.
 `claude_account_unreadable`: the account behind the login could not be read, so nothing was stored; try again later.
 
+**How much is left of the subscriptions: look it up, never compute it.** For every question like "how much is left",
+"wie viel Restguthaben haben wir noch", "how many are usable" or "when are they free again", run
+
+```sh
+agent-platform subscriptions summary            # add --fable for what is left for Fable
+```
+
+and quote its `lines` and figures as they are: they are the figures of the page "My subscriptions", computed by the
+hub ("net x% free", "usable now: x of y", the next release, when each category is 50, 75 and 100 % free again, and
+every subscription with its own figure). Never add up, average or multiply the windows of `subscriptions list`, the
+shares of `subscriptions usage` or anything else into a figure of your own: the hub counts what you cannot see (which
+subscriptions count, the token files of the platform, the rule of the windows), so a figure of your own is wrong.
+
 ## 3. Set up the rest
 
 ```sh
@@ -287,8 +307,13 @@ A device given to the whole organization runs tasks of every workgroup, also of 
 the keys of all of them: it can read their tasks, chats and whiteboards and the credentials of their members. Give a
 device to single workgroups (`--wg`) to keep the others off it. The platform picks a device and a VM by itself; to
 choose them for one task use `task create --wg <wg_id> --text <prompt> --device <device_id> [--vm <vm_id>]`
-(`device list` shows the IDs). A task is always created: when every device is full or none is assigned it waits
+(`device list` shows the IDs), and `task create … --auto` to let the platform choose for one task although the
+workgroup has a default device. A task is always created: when every device is full or none is assigned it waits
 (`task show` prints `waiting` with the reason, `diagnose --task` the next step) and starts by itself.
+`wg placement` prints the stored default (`placement`) and the one new tasks really get (`effective_placement`, as the
+hub decides it: a default whose device is no longer assigned counts as automatic, one whose VM is gone as the device
+alone; `default_stale: true` then). `wg vm-switch --preview` prints the hub's `status` of an outdated VM (`moves`,
+`switching`, `held`) and `without_state`, the sessions a switch now would continue without the VM's state.
 
 **Tasks.** When your user says "put this into agent.dfx.swiss as a task":
 
@@ -302,13 +327,37 @@ agent-platform task prompt --task <task_id> --text "…" --file report.pdf   # w
 agent-platform task attachment --task <task_id> --object <object_id> --output report.pdf   # save an attached file
 agent-platform task follow --task <task_id> [--after <next_after>] [--wait 60]  # new answers; repeat with next_after
 agent-platform task wait --task <task_id> [--timeout 600]        # blocks until idle/closed/failed (at most 3600 s);
-# one result: state, reason, answer (last output, 4000 chars), pull_requests, timed_out, next_after
+# one result: state, reason, answer (last output, 4000 chars), pull_requests, timed_out, prompt_pending, next_after;
+# an idle task with a prompt still in its queue is waited for; prompt_pending true: the answer is an older one
 agent-platform task list --wg <wg_id> [--state open|closed]
 ```
 
 Prompts and answers are encrypted on this computer; the hub never sees them. A task is created even
 when the workgroup has no execution device yet: it waits with `no_device` until one is assigned (`device assign --wg
 <wg_id>`).
+
+**The task's model** (ADR-641): every task runs on the model of your user's settings unless one is chosen for it.
+Choose one only when your user asks for a model; the platform's list is the only source, so look it up first:
+
+```sh
+agent-platform models [--org <org_id>]          # every model you can choose: label, model_id, retires, per access
+# (subscription, operator, api_key, platform) whether it offers the model now and why not (not_offered, no_access,
+# quota_used_up with until, not_preferred, dfx_setting), per model state/until/selectable; withheld: models the
+# provider does not offer at all (verified_organizations_only, retired); default: the model of the settings
+agent-platform task create --wg <wg_id> --text - --model <model_id>  < prompt.txt   # also task start, window new
+agent-platform task model --task <task_id> --model <model_id>   # change it (the task's owner only); default clears it
+```
+
+The main session and every subagent that names no model of its own run on the task's model; a change applies from
+the main session's next turn (a working turn finishes on its model; an orchestrator's session, or one a terminal
+window is attached to, gets it at its next start or resume). The task is never run on another model: when no
+access of your user offers it, the start fails `model_access_unavailable`. `task show` names the task's `model_id`
+(null: the default) and the model its main session runs on (`main_session.model_id`); `task list` the task's.
+A model the platform does not offer is refused with `model_unknown`. Only the task's owner changes its model (the
+task runs on the owner's model access): anyone else, also another writer of the workgroup, gets `hub_error: forbidden`
+with `task_owner_only`. While an execution device of the organization runs a runner too old for chosen models,
+choosing one (not clearing it) is refused with `hub_error: peer_outdated`, which names the `devices` that need a newer
+runner first; tell your user, or create the task without `--model`.
 
 **Capturing a task like a ticket** (no agent starts yet): when your user says "note that topic xy must be looked
 at", capture it and start it later:
@@ -320,13 +369,15 @@ agent-platform task list --wg <wg_id> --status todo [--assignee me] [--topic <id
 agent-platform task edit --task <task_id> --status completed
 # or --urgency, --assignee <id>|me|none, --topic <id>|none, --title, --description, --github-org, --repo ('' clears)
 agent-platform task start --task <task_id>
-# the agent starts with the title and description as its first prompt (--text replaces them)
+# the agent starts with the title and description as its first prompt (--text replaces them; --model <model_id>
+# chooses the task's model first)
 agent-platform topic list --org <org_id>
 agent-platform topic create --org <org_id> --name "Payments"
 agent-platform task overview --status todo --urgency high --order urgency
 agent-platform task overview --overview no-agent   # open tasks: working | waiting (a question) | no-agent
 # the task dashboard: every task you may read in all organizations (or --org / --wg), with the counters per status
-# and urgency (counts); the same filters, --search and --order work for task list --wg|--org
+# and urgency (counts, over several organizations summed by the hub); the same filters, --search and --order work
+# for task list --wg|--org
 ```
 
 **Reaching another person** (a question, an agreement, a hand-over): capture a task for that person; the platform
@@ -344,6 +395,86 @@ agent-platform task replies --task <task_id> --after <next_after> --wait 600
 Status is `todo` (captured), `inProgress` (an agent was started, or set by hand) or `completed` (the task is closed;
 `completed` closes it, `todo`/`inProgress` reopen it without an agent). Title, description, organisation, repository
 and topic names are encrypted here; the hub sees only status, urgency, the person's ID and the topic's ID.
+
+**Tickets like in Jira** (custom fields, labels, links, history, saved views, import). A topic may define its own
+fields; a task of that topic carries values for them, and any task carries labels of the organization:
+
+```sh
+agent-platform topic field add --org <org_id> --topic <topic_id> --name "Severity" --type integer --min 1 --max 10
+agent-platform topic field add --org <org_id> --topic <topic_id> --name "ID" --type text --unique
+agent-platform topic field add --org <org_id> --topic <topic_id> --name "Phase" --type single --option Analysis --option Fix
+# types: integer, single, multi, text (--unique: no two tasks of the topic hold the same value), date, bool
+agent-platform topic field list --org <org_id> --topic <topic_id>
+agent-platform topic field edit --org <org_id> --topic <topic_id> --field "Phase" --add-option Review
+# --name, --min/--max ('' removes), --rename-option ID=LABEL, --archive-option, --archive|--unarchive: nothing is lost
+agent-platform label create --org <org_id> --name "security" --color red
+agent-platform label list --org <org_id>
+agent-platform label edit --org <org_id> --label security --color orange   # or --name, --archive|--unarchive
+agent-platform task edit --task <task_id> --field "Severity=7" --field "Phase=Fix" --label security
+# an empty value clears a field (--field "Severity="); --unlabel <name> removes a label; yes/no takes ja/nein too
+agent-platform task capture --wg <wg_id> --title "…" --topic <topic_id> --field "ID=SEC-042" --label security
+agent-platform task list --wg <wg_id> --label security             # also task overview --label
+agent-platform task list --wg <wg_id> --field "Severity>=3" --field "Active=ja"   # = equal (empty: no value), >= <=
+agent-platform task overview --not-unique   # a unique value two tasks of a topic hold (task show marks not_unique)
+agent-platform task list --wg <wg_id> --group-by topic   # groups: [{key, name, count, rows}], "No topic" last
+# also label (a task with several labels in each), status, urgency, assignee, or field:<name> with --topic <topic_id>
+agent-platform task overview --group-by status
+agent-platform task link --task <task_id> --to <other_task_id> --kind blocks
+# kinds: relates, blocks, blocked-by, duplicates, duplicated-by; shown on both tasks
+agent-platform task links --task <task_id>
+agent-platform task unlink --task <task_id> --link <link_id>
+agent-platform task history --task <task_id>    # who changed which field when, old and new value, oldest first
+```
+
+`task show` prints the fields of the task's topic and its labels. Field names, values, label and view names are
+encrypted here; the hub sees only IDs, codes and the links between task IDs. A value of a unique field that another
+task of the topic holds is refused (`unique_taken`); while another task of the topic has values this tool cannot open,
+a unique value cannot be checked and is refused (`unique_unchecked`). `--not-unique` of `task list`, `task overview`
+and a view never fails on that: such a task is unknown, never "no value"; the answer has `complete: false` and
+`unchecked`, the number of tasks of the topics whose values could not be opened.
+
+A list kept elsewhere (a Markdown table, a spreadsheet) comes in with `task import`: export it as CSV with a header
+row, one column per field. It checks every row and changes nothing until `--apply`; re-running the same file changes
+nothing, because rows are matched on the topic's unique field:
+
+```sh
+agent-platform task import --wg <wg_id> --topic <topic_id> --file tasks.csv
+# columns: title, description, status (todo/inProgress/completed, offen/in progress/erledigt), urgency, assignee
+# (user ID, me or a member's exact name), repo, labels (a;b) and the topic's fields by name
+agent-platform task import --wg <wg_id> --topic <topic_id> --file tasks.csv --apply --create-labels
+# --key <field> (default the topic's only unique field), --repo-owner <owner>, --ignore-column <name>; the headers of
+# the list may stay as they are (Name is the title, Zuständig the person), or --map "Kürzel=ID" names a column's target
+# (map_invalid: an unknown target, a --map or --ignore-column naming a column the file lacks, a column mapped twice)
+# a row without a key value is an error (key_empty); a run that failed half way is completed by running it again: it
+# names stopped_at_row, rows_done and orphan_task_id (created without its values) or attempted_task_id (its creation
+# was refused, perhaps after an attempt that reached the hub: task show --task <id> tells whether it exists)
+agent-platform task import --wg <wg_id> --topic <topic_id> --file tasks.csv --title-max <n>
+# each title longer than n characters is the row's warning title_long (warnings), never an error
+```
+
+Saved views keep the dashboard's filters, columns and sort on the hub (private, or `--shared` with the organization):
+
+```sh
+agent-platform task view save --org <org_id> --name "Security" --shared --topic <topic_id> --sort number:asc
+# --columns number,title,status,urgency,assignee,topic,github_org,github_repo,labels,workgroup,created,activity
+# or field:<field_id>; --mode list|table, --width <column>=<pixels>, the filters of task overview (--wg and --label
+# repeatable, --filter-org), --field-filter "Severity=3..7" (also from..to, option;option, yes|no|empty, a text),
+# --search <text> (stored as filters.search: the view's one title filter, the web's search field and title column
+# alike; an older view's title filter is read as the search when it has none), --not-unique, --number-range 10:250, --created 2026-01-01: and --activity :2026-11-30 (either
+# side may be empty), --column-title <column>=<display name> (repeatable); --view <own view> changes
+# one and keeps everything not given (each filter given replaces only that filter; --clear-filters, --clear-widths,
+# --no-group-by, --clear-collapsed and --clear-titles drop what is stored);
+# --group-by topic|label|status|urgency|assignee|field:<name> and --collapsed <key> (repeatable: a code, an ID or
+# none) keep the groups; task view apply answers groups, collapsed and titles (column -> display name)
+agent-platform task view list --org <org_id>
+agent-platform task view apply --org <org_id> --view Security    # the rows of the view's columns, in its sort
+# complete false: a list was cut after `read` rows (cut names the filters or the sort applied only to those rows)
+agent-platform task view rename --org <org_id> --view Security --name "Security list"
+# a new name another of your own views has (any case) is refused: view_name_taken (save and rename); an unchanged
+# name or a change of its case only is never checked
+agent-platform task view share --org <org_id> --view Security    # --private makes it private again
+agent-platform task view delete --org <org_id> --view Security
+```
 
 **Your user's own Mac as an execution device** (optional; DFX devices are the default). When your user wants this
 Mac to run their tasks, connect it – your user never needs a terminal for it (ADR-074):
@@ -402,9 +533,14 @@ agent-platform session mac --session <session_id>             # its dedicated Ma
 agent-platform mac restore --device <device_id> --box mini-01  # emergency path: DFU restore of a box (its operators)
 agent-platform device profile --device <device_id> --target control --vm arp-48c7da54 --seconds 30  # py-spy (operators)
 agent-platform device profile --device <device_id> --target control --vm <vm_id> --seconds 30  # py-spy (operators)
-agent-platform window install                    # this Mac: the "DFX Cloud Task" program on the desktop
+agent-platform device pause --device <device_id> --reason "hardware maintenance"  # no new sessions there; running ones go on (operators)
+agent-platform device resume --device <device_id>             # the device takes new sessions again (operators)
+agent-platform window install                    # this Mac: "DFX Cloud Task" on the desktop, the web's tmux button
 agent-platform window new                        # a new task on the platform; its Claude Code opens in this terminal
+agent-platform window new --model <model_id>     # the same on a chosen model (the desktop program asks nothing)
 agent-platform window open <task_id>             # Claude Code of any task you may read in this terminal (tmux over SSH)
+agent-platform window open <task_id> --session <session_id>   # one session of the task, a subagent's too
+agent-platform window url 'dfx-agent://open?task=<task_id>&session=<session_id>'   # what the web's button opens
 agent-platform window log <task_id>              # the text log of a task, live and from its beginning
 agent-platform test list --session <session_id>               # its test runs (or --task <task_id>), newest first
 agent-platform test show <run_id> --session <session_id>      # one run: state, summary, end of the output, log
@@ -422,7 +558,12 @@ main session's pane is there, this terminal is that session's real Claude Code, 
 (Claude Code runs on the platform's subscriptions, never on this computer). Who may only read the task attaches
 read-only. Until the pane is there, one line says that the session starts. Closing the window, sleep or a
 switched-off computer do not touch the task; `window open <task_id>` attaches again, also for a task created
-elsewhere; `window log <task_id>` shows the text log. Drag an image or a file into the window, or press Ctrl+V with an
+elsewhere; `window open <task_id> --session <session_id>` attaches to one session of the task, a subagent's as well
+(E-56, change of 2026-12-04), and closes once that session ended (an older hub that does not say so leaves it
+waiting, and the window says that). `window install` also registers the handler of the
+button "tmux starten" on the task page in the web (`~/Applications/DFX Agent Link.app`, links
+`dfx-agent://open?task=…&session=…`, which `window url` checks and opens in Terminal); installing again changes
+nothing. `window log <task_id>` shows the text log. Drag an image or a file into the window, or press Ctrl+V with an
 image on this computer's clipboard (Cmd+V types nothing for an image): the window uploads it as a prompt attachment
 of the task's workgroup (sealed, `task:write` as for `task prompt --file`, at most 10 files of up to 32 MiB) and the
 pane gets the path the file has in the session's VM (`attachments/window-<id>/` of its workspace), so Claude Code sees
@@ -441,9 +582,10 @@ agent-platform task mode on --task <task_id> --mode <mode>        # several --mo
 agent-platform task mode off --task <task_id> --mode <mode>       # off at once for new steps
 ```
 
-`task show` lists the modes that are on (`modes`, and `modes_line` such as `Modes: test (tool, chosen by Ada)`). A mode
-that needs another that is off is refused with `mode_needs` and `missing`: switch on both in one call, the needed one
-first. Inside a platform session the hub refuses the switch (`mode_needs_instruction`): there only the operation
+`modes list` names after `needs:` every mode a mode needs, also through another mode, as the hub lists it in
+`needs_all` (the web shows the same), then its prerequisites. `task show` lists the modes that are on (`modes`, and
+`modes_line` such as `Modes: test (tool, chosen by Ada)`). A mode that needs another that is off is refused with
+`mode_needs` and `missing`: switch on both in one call, the needed one first. Inside a platform session the hub refuses the switch (`mode_needs_instruction`): there only the operation
 `task.mode` with a quote of the person's instruction switches a mode on. Modes have no settings yet. In a chat program
 the tool `set_task_mode` (`task_id`, `mode`, `on`) does the same as `task mode on|off`.
 
@@ -455,8 +597,10 @@ reach the repository, the platform holds it and the chat of `task show` and `tas
 for `github_access` the `action` and its link `url` (`install_app`, `approve_app`: an organisation's approval,
 `authorize_sso`, `new_token`: create a token there and store it with `--token -`, `check_access`: the account has no
 access). Tell your user the link when it needs their account at GitHub; the task goes on by itself once GitHub allows
-it. `reconnect: true` means the stored connection could not be used (expired or revoked). `task show` also gives the task's `runtime_s`, `session show`
-the session's `runtime_s` and whether the hub reaches its device (`device_reachable`), and `undelivered_control`
+it. `reconnect: true` means the stored connection could not be used (expired or revoked). `task show` also gives the
+task's `runtime_s`, `session show` the session's `runtime_s` (both the runtime the hub serves: `runtime_ms`, or the
+clock from `runtime_since` while it runs; null when the hub shows none) and whether the hub reaches its device
+(`device_reachable`, the hub's `device_online`), and `undelivered_control`
 (null, or `{action, at, since, reason}`: a `session stop` or `session interrupt` that has not taken effect two online
 windows of the device after the hub accepted it - `reason` `device_offline`, or `not_carried_out` while the device is
 online and the interrupted turn still runs or the stopped session has not ended). `task show` names the state of
@@ -464,8 +608,10 @@ the task's agent exactly as the web shows it - the hub derives it (`agent_state`
 `question` for a person, waiting for the `merge`, waiting for the `assigned` person, `starting`, `failed`, `paused`,
 `closed`, `none` started; null while the hub has sent no attention record) -, the record's next step (`next_action`:
 `answer`, `approve`, `connect`, `assign`, `model`, `continue`, `consent`, `automatic`, `retry`, or null), the step of a
-task waiting for a place to run (`waiting_action`: `assign` a device or let the platform choose, `automatic`) and the
-task's `last_change`. The entries of `status --attention` and `task list --org --state` carry the same fields of each
+task waiting for a place to run (`waiting_action`: `assign` a device or let the platform choose, `automatic`), the
+number of its linked pull requests and of those without an outcome the platform knows (`pr_links`, `pr_open`: an open
+pull request, or one nobody reported, such as a person's link) and the task's `last_change` (the hub's
+`last_change_at`). The entries of `status --attention` and `task list --org --state` carry the same fields of each
 record with its `since_kind`, `overview`, `situation` and the person it `waits_for`.
 
 Sessions run lint, formatting and tests of private repositories as test runs (operation `test.run`, each in a fresh
@@ -513,7 +659,7 @@ first.
 **Pull requests** (the pull requests your user's tasks created, and those linked to a task by their address):
 
 ```sh
-agent-platform pr list --wg <wg_id>                    # or --task <task_id>, --org <org_id>; --no-status: no device read
+agent-platform pr list --wg <wg_id>                    # or --task <task_id>, --org <org_id>; --no-status, --fresh
 agent-platform pr show https://github.com/<owner>/<name>/pull/<n>          # every task and session on it, roles, state; also owner/name#n
 agent-platform pr link https://github.com/<owner>/<name>/pull/<n> --task <task_id>
 agent-platform pr unlink https://github.com/<owner>/<name>/pull/<n>        # only links a person made
@@ -522,11 +668,27 @@ agent-platform pr fix-conflicts https://github.com/<owner>/<name>/pull/<n> # the
 
 The platform keeps no readable list of pull requests: each link is encrypted with the workgroup's key, and the tool
 opens it on this computer. `details: unavailable` is a link an older runner registered (its task is known, the pull
-request is not), `locked` one under a key your user does not hold. The state (`pull`) comes fresh from an execution
-device that reads GitHub with your user's connection. `merge_state` is `conflict`, `clean`, `checking` (GitHub is
-still computing it: ask again in a few seconds), `closed` or `merged`; `status_error` names a failed read
-(`github_not_connected`: connect GitHub first, `no_device`, `timeout`). `pr link` never moves a pull request that is
-linked already: it reports the task it belongs to (`created: false`).
+request is not), `locked` one under a key your user does not hold. `watch` is the merge state the platform keeps for
+a link of an open task (ADR-608): the device of the task's session reads it every two minutes and tells that session
+of a new conflict by itself - `checked_at` is the time of the last read, `conflict_since` since when the link has been
+in a conflict without a break (also across newer conflicts) and `told_at` when a session of the task was told of it; a
+pull request with an outcome (merged or closed) shows that outcome; `current` is the platform's own decision whether
+the state may be shown as it is (a settled state read at most 15 minutes ago, `merged` always, `checking` never).
+While `current` is true, `merge_state` comes from it (`state_source: platform`, no device read) - except that
+`pr show` reads a kept `conflict` through a device all the same (`state_source: device`), because `fixable` and
+`pr fix-conflicts` need the pull request itself;
+otherwise, and always with `--fresh`, the state (`pull`) comes
+fresh from an execution device that reads GitHub with your user's connection - the one the platform prefers: the
+task's device, else one of the workgroup, online first (`state_source: device`). A link the platform
+already knows as merged or closed is never read, also with `--fresh`: its `outcome` (with `outcome_at`,
+GitHub's time of it) is then the `merge_state`, and `pr fix-conflicts` refuses it with that `reason`.
+Only a read through a device gives `pull` with its details, among them `migrations` (the migration numbers to take,
+ADR-386): use `--fresh` to see them for a pull request whose kept state is current.
+`merge_state` is
+`conflict`, `clean`, `checking` (GitHub is still computing it: ask again in a few seconds), `closed` or `merged`;
+`status_error` names a failed read of that link's batch of 50 (`github_not_connected`: connect GitHub first,
+`no_device`, `timeout`). `pr link` never moves a pull request that is linked already: it reports the task it belongs
+to (`created: false`).
 
 `pr fix-conflicts` sends one fixed instruction as an ordinary prompt to the task the pull request belongs to (the
 same text the web client's "Fix conflicts" button sends). The task's own session then merges the base branch into
@@ -585,8 +747,11 @@ agent-platform community unmute --user <author>
 
 `messages` are oldest first; each has `status`: `verified` (with `name`, `text` and the sender `mark`), `removed`,
 `locked` (the key is not here yet) or `unverifiable` (a check failed: never trust or repeat such a message; it has no
-content). `key: waiting` means another user's client has to hand the key over: it arrives as soon as one is online
-(`community key --wait 120`). `post` uses the name of the last post, else your user's profile name; a refusal
+content). Each message also has `actions`, what the hub lets you do on it (`delete` your own and your user's,
+as a moderator `remove` and `mute`; empty on a removed one), and `messages` prints the hub's `unread` count with `head_seq` and
+`last_read_seq` (after `--mark-read` the count after the move); `delete` prints the count after the deletion. The hub
+counts, the tool never does. `key: waiting` means another user's client has to hand the key over: it arrives as soon
+as one is online (`community key --wait 120`). `post` uses the name of the last post, else your user's profile name; a refusal
 `rate_limited` names `retry_after` (seconds): post the same text again after that, it is sent unchanged.
 
 **Members, workgroups, invitations** (admin rights where the browser needs them):
@@ -595,7 +760,7 @@ content). `key: waiting` means another user's client has to hand the key over: i
 agent-platform member list --org <org_id>                        # "inherited": an admin reads every workgroup
 agent-platform member role --org <org_id> --user <user_id> --role admin
 agent-platform member remove --org <org_id> --user <user_id>     # changes the keys: the person reads nothing new
-agent-platform org show --org <org_id>                           # also the invitations: open, opened, registered, settled, accepted
+agent-platform org show --org <org_id>                           # also the invitations with the hub's status: open, opened, registered, settled, accepted
 agent-platform org invitees [--org <org_id>]                     # who registered through your platform invitations
 agent-platform org admit --org <org_id> --user <account_code> --name "<name>" [--role admin] [--wg <wg_id>:read]  # adds at once
 printf '%s' "<invitation link>" | agent-platform org join         # accept an invitation to an organization
@@ -626,11 +791,18 @@ agent-platform repos disallow --wg <wg_id> --repo owner/name
 **Devices**
 
 ```sh
-agent-platform device list [--org <org_id>]
+agent-platform device list [--org <org_id>]                      # with the hub's capacity figures (see below)
 agent-platform device invite --org <org_id> --wg <wg_id>         # code and enroll_command for an own computer
 agent-platform device rename --device <device_id> --name "Mac mini"
 agent-platform device unassign --wg <wg_id> --device <device_id> # changes the keys
 ```
+
+Each device's `hub` part carries the hub's figures of its capacity, the same the web shows: `capacity_low` with
+`capacity_reasons` (`cpu`, `memory`, `promised`, `queued`, or `slots` for an older runner judged by its VM slots),
+`memory_use` (used of the RAM above the reserve, its share, `short` - the really free memory or the slots short -, and `low_below_mib`, the free RAM under which it is short), `cpu_use`
+(load and bound per core in percent and, with the cores, in cores; null while the runner does not report them) and
+`session_limit` (sessions per VM of an older runner, null without a limit). Read them; do not work them out from
+`capacity`.
 
 **Credentials and connections**
 
@@ -652,7 +824,7 @@ agent-platform github connect              # opens GitHub's device page for your
 agent-platform github connect --request <request_id> --wait 120  # until done
 printf '%s' "$GITHUB_TOKEN" | agent-platform github connect --token -  # an existing token instead (see below)
 agent-platform github disconnect
-agent-platform github accounts             # every GitHub account: own ones, company ones, the defaults (no token)
+agent-platform github accounts             # every GitHub account: own ones, company ones, the defaults, choices (no token)
 agent-platform github connect --identity <identity_id> --signing-key   # reconnect that account, with a signing key
 agent-platform github primary --identity <identity_id>                 # the account used when nothing is chosen
 agent-platform github remove --identity <identity_id>
@@ -669,7 +841,8 @@ of this computer (`gh auth token`; none: `github_login_missing`), and `github co
 already has: the GitHub CLI login (`gh auth token | agent-platform github connect --token -`) or a personal access
 token (a fine-grained one limited to the repositories the agents need is recommended). The token is read from stdin
 only, never from the command line; it goes only into the request sealed to the execution device, which checks it at
-GitHub and stores it encrypted. The result names the login, the scopes and `source: token`, or a `failure` such as
+GitHub and stores it encrypted (target of rule E-62, ADR-538: that device is the central executor of the platform,
+never a runner device). The result names the login, the scopes and `source: token`, or a `failure` such as
 `token_refused` (revoked, expired or unknown), `scope_missing` (no `repo` scope) or `sso_required` (authorize the token
 for the organization's SSO at GitHub first). Use a token only when your user asks for it. `github disconnect` says
 whether the devices revoke the token at GitHub (`revoked_at_github`); a token the platform did not mint stays valid
@@ -678,8 +851,11 @@ there (`revoke_at` names the page).
 **Several GitHub accounts.** Your user may connect several GitHub accounts; each is an identity with its own ID
 (`github accounts`). The primary one is used when nothing else is chosen. A task, a workgroup default or an
 organization default can name another one: the platform takes the task's choice, then the workgroup's default, then
-the organization's default, then the primary account of the human who gave the latest prompt. Defaults can only be
-company accounts. A company account belongs to an organization: only its admins connect one. The company account of a
+the organization's default, then the primary account of the task's owner. Defaults can only be
+company accounts. `choices` of `github accounts` names per workgroup the accounts a task there may choose (`usable`
+for a task your user owns, `usable_others` for a task of another owner, which holds none of your user's own accounts)
+and the one "Automatic" acts with (`automatic`, null: the task owner's own account), as the platform computes them. A
+company account belongs to an organization: only its admins connect one. The company account of a
 team organization is a GitHub App owned by its GitHub organization (ADR-681): `github connect --org <org_id> --app-id
 <app_id> --private-key <file>` reads the App's private key file (never printed), asks GitHub with the App's JWT for
 the App, its bot user `<slug>[bot]` and its installations (`--installation <id>` names them instead; `--client-id` when
@@ -736,7 +912,8 @@ only, never from the command line; `--name` (`[a-z0-9][a-z0-9._-]`, at most 64 c
 user's mailboxes, `--purpose` says what it is for, `--wg` releases it at once (repeatable, workgroup IDs). Nothing is
 released by default: a session can read a mailbox only once it is released to the workgroup of its task, and only
 while its owner has access to that workgroup. `mailbox list` names a hub mirror of the release that differs from the
-sealed one (`mirror`); the sealed one decides.
+sealed one (`mirror`); the sealed one decides. `mailbox check` and `mail.find` below sign in on a platform device;
+rule E-62 (ADR-538) moves them to the central executor of the platform, never a runner device.
 
 **Read a mailbox** (sessions and agents): the operation `mail.find` (`request_operation {type: "mail.find", params:
 {mailbox, from, subject, since, wait_seconds, body}}`), never a work VM; the password never appears in a session. The
@@ -781,7 +958,8 @@ and only for a turn your user instructed; `credentials list` shows the API URL a
 **Query the DFX production database** (sessions): the operation `dfx.debug` (or the tool `dfx_debug` with the same
 arguments), never a sign-in of your own and never a work VM. The parameters are the DTO of the dfx-debug CLI: `table`,
 `select`, `where`, `groupBy`, `orderBy`, `limit` (required, 1-10000), `offset`; the endpoint's allowlist decides tables
-and columns (personal data are masked or left out). The device signs in, keeps the token only for the query and answers
+and columns (personal data are masked or left out). The device signs in (target of rule E-62, ADR-538: the central
+executor of the platform, never a runner device), keeps the token only for the query and answers
 `{table, keys, rows, rows_total, truncated}`. It only reads: there is no `poll` or any other write. A column outside
 the allowlist is `params_invalid` with the endpoint's message; reading sensitive data of more persons per day than the
 endpoint allows is `limit_exceeded` until 00:00 UTC; a switched-off endpoint (process `SupportDebug`) is
@@ -799,19 +977,64 @@ endpoint allows is `limit_exceeded` until 00:00 UTC; a switched-off endpoint (pr
 }
 ```
 
+**Cloudflare Pages**
+
+```sh
+printf '%s' "$CLOUDFLARE_API_TOKEN" | agent-platform credentials set-cloudflare-pages --account <account id> --project <project> --release <wg_id>
+```
+
+The API token of a Cloudflare account for Pages deployments (ADR-524): a token with only the permission "Cloudflare
+Pages: Edit" of the account, from stdin only, never from the command line; `--account` is the 32-digit account ID,
+`--project` (repeatable) every project the platform may deploy to, `--release` (repeatable, workgroup IDs) the
+workgroups. A new token without `--project` or `--release` keeps the stored list or release. The record is sealed
+under your user's credential key: the hub, the sessions and the VMs never see the token or the account. Only sessions
+of your user's own tasks in a released workgroup deploy with it, only to a listed project and only in a turn your user
+instructed; `credentials list` shows the projects and the released workgroups.
+
+**Deploy to Cloudflare Pages** (sessions): the operation `cloudflare.pages_deploy`, never `wrangler pages deploy`
+with a token of your own and never from a local computer. Build in the work VM and copy the output to a plain
+directory below `/workspace` (`dir`; a git-ignored or linked entry is refused). Pages Functions are compiled in the
+work VM, without a token: `npx wrangler@4 pages functions build functions --outfile deploy/functions/_worker.bundle
+--output-config-path deploy/functions/functions-filepath-routing-config.json --output-routes-path
+deploy/functions/_routes.json --build-output-directory deploy/build` (`functions`). The device takes the files from
+the VM, refuses a wrangler configuration, uploads, deploys with the branch, commit hash and message, remembers the
+production deployment before it and runs a smoke test against the real address. The answer is `{project, branch,
+environment, deployment_id, url, address, previous_deployment_id, files, uploaded, bytes, digest, functions, smoke}`;
+`cloudflare.pages_rollback` with `previous_deployment_id` is the way back. Both are audited as `cloudflare.pages`
+(who, project, commit, deployments; never the token). Neither is retried once its request may have reached
+Cloudflare - a lost answer, or a runner that stopped while it ran: the failure says to check the project's deployments
+before you request it again.
+
+```json
+{
+  "type": "cloudflare.pages_deploy",
+  "params": {
+    "project": "example-app-prd",
+    "branch": "main",
+    "commit_hash": "0123456789abcdef0123456789abcdef01234567",
+    "commit_message": "Release 1.2.3.",
+    "dir": "deploy/build",
+    "functions": "deploy/functions"
+  }
+}
+```
+
 **Account**
 
 ```sh
-agent-platform notifications list [--unread]
-agent-platform notifications read --all                          # or --id <id> (repeatable)
+agent-platform notifications list [--unread]                     # each row with the hub's detail and target
+agent-platform notifications read --all                          # or --id <id> (repeatable); unread: the hub's count after it
 agent-platform notifications push-devices                        # apps and browsers that get push notifications
 agent-platform notifications push-remove --id <subscription_id>  # stop push notifications to one of them
 agent-platform quotas                                            # unreadable_since: the login may not read them
 agent-platform quotas [--org <org_id>]                           # with --org: own and the organization's subscriptions, DFX access, release
-agent-platform subscriptions list                                # every Claude subscription: status, use, remaining quota
+agent-platform subscriptions summary                             # HOW MUCH IS LEFT: the figures of the page "My subscriptions"
+agent-platform subscriptions summary --fable --sort least-free   # only Fable; sorted: name (default), least-free, usable-again
+agent-platform subscriptions list                                # every Claude subscription: status, use, readings; `summary` lines
 agent-platform subscriptions usage --period week                # per subscription: who used how much of it in the window
 agent-platform subscriptions usage --period week --task <task_id>  # only that task's sessions (or --session <session_id>)
-agent-platform subscriptions history --range 7d [--fable]        # "net free" per provider over time (null: not measured)
+agent-platform subscriptions history --range 7d [--fable] [--preview]   # "net free" per category over time, the next 7 days
+agent-platform subscriptions hours --range 24h [--minute 30]     # tokens per hour of the local clock (0: no use)
 agent-platform subscriptions add --name "Team" [--note "..."]    # logged in on a platform device; answers the link
 agent-platform subscriptions add --name "Mail" --automatic [--email <address>]  # through the mailbox, no browser
 agent-platform subscriptions add --name "Ada" --automatic --org <org_id>   # side by side: its own slot, used by that org
@@ -840,16 +1063,18 @@ agent-platform subscriptions remove --id <subscription_id>
 agent-platform settings set --fallback on                        # own subscription used up: continue on DFX access
 agent-platform settings set --fallback-platform off              # the organization's subscriptions used up: wait instead
 agent-platform billing --org <org_id>                            # credit balance, prices, credit history, usage
-agent-platform monitoring --org <org_id>
+agent-platform monitoring --org <org_id>                         # devices, VMs, sessions (with vm_id), summary
+agent-platform monitoring --org <org_id> --entity-kind vm --entity-id <vm_id> --metric net_rx_rate --range 1h
 agent-platform audit                                             # your user's security activity
 agent-platform audit --org <org_id> [--verify]                   # the org's audit log and its chain check
+agent-platform audit --org <org_id> --from 2026-12-01T00:00:00Z --to 2026-12-01T23:59:59.999Z   # a time window
 agent-platform passkey list
 agent-platform passkey remove --id <credential_id>
 agent-platform passkey add                                       # opens the settings page: your user adds it
 agent-platform recovery new                                      # a new recovery code, printed once (secret_fields)
 agent-platform agents list                                       # your connected AI agents (--org: main agents of tasks)
 agent-platform agents revoke --id <agent_id>                     # or --all; revoking yourself ends your access
-agent-platform platform invite [--expires-hours 72]              # a platform invitation (inviters; anybody when open)
+agent-platform platform invite [--expires-hours 72]              # a platform invitation (inviters; anybody when open); the hub sets expires_at
 agent-platform platform settings                                 # switches, organizations using the shared pool of DFX, your roles
 agent-platform platform fleet                                    # every device and VM (platform admins), no names
 agent-platform platform list
@@ -857,16 +1082,35 @@ agent-platform platform revoke --id <invite_id>
 agent-platform security                                          # checks the web build against its manifest
 ```
 
+`audit --from`/`--to` (ISO-8601 with a time zone, each optional, both inclusive) is a time window the hub applies,
+for the org audit and for your user's own: the rows you get are the ones the web's audit view shows for the same
+window.
+
+Monitoring figures are the hub's, as the web shows them: every sample carries `net_rx_rate`/`net_tx_rate` (bytes per
+second since the sample before, null without one or after a restart), `mem_share`, `disk_share` and
+`guest_mem_available_share` (used over present, null when the values do not fit together) and `stale_at` (60 s after
+the sample), each session its `vm_id` and `context_share`, the overview a `summary` (devices with low capacity, VMs
+with a fresh memory alarm, entries assigned to no device or VM), and a series of `--range` (`15m`, `1h`, `6h`, `24h`,
+`7d`, `30d`, `90d`) the window the hub chose (`from`, `to`, `step`, `rollup`). `platform fleet` gives each VM its
+`group` and `memory_share` (its footprint over its RAM), each device `group_counts`, `cpu_share` and `pause` (null, or
+since when, which operator and why it is closed for new sessions: `device pause`), and a `summary` of the whole
+platform counted before the lists are cut.
+
 Claude subscriptions (rule E-31): each subscription has its own login on a platform device, is measured and renewed
 there and never comes to a computer of your user. `subscriptions add` answers the authorization link in `next`: your
 user opens it, approves and gives you the code, which you send with `claude login --request <request_id> --code`
 (stdin); with `--automatic` the device signs in through your user's mailbox credential. A new subscription is only
 measured until your user switches it on with `subscriptions use` (organizations by ID; `--pool` for the shared
-pool of DFX); nobody else's session uses it otherwise. The primary one (`own sessions`, written by `claude login` and `claude
+pool of DFX); nobody else's session uses it otherwise. `subscriptions list` also lists, under `shared`, the
+subscriptions of other owners your user's sessions may use, grouped by organization (`org_id`, `org`) with the
+operator's pool last; one another member shared with an organization names its owner (`owner_id`, `owner`: the
+member name in that organization). You cannot change them. The primary one (`own sessions`, written by `claude login` and `claude
 connect`) serves your user's own sessions. `status` per subscription: `logged_in`, `not_logged_in` (then `next` names the login command),
 `relogin` (the device could not renew the login: log it in again, `next`), `not_readable` (the provider refuses to show
 its quota - an older login with a setup token: log it in again, `next`) or `unverifiable`. A login made since KOR-71
-lists `expires_at` (its access token, renewed by the device well before) and `plan` (`type`, `tier`).
+lists `expires_at` (its access token, renewed by the device well before) and `plan` (`type`, `tier`). Rule E-62
+(ADR-538) moves the login, the renewal and the measuring off the runner devices to the central executor of the
+platform; until then "the device" is a platform device.
 When a subscription shows "Check needed", "Login needed" or "no data", the runbook of DFX
 `docs/platform/runbooks/subscription-relogin.md` of the repository `DFXswiss/agent` describes the login again step by
 step.
@@ -908,10 +1152,15 @@ usage` lists per person every session (`by_session`: session, task, `title` wher
 use, requests, tokens); `--session` and `--task` keep only those. `runtime` adds the work VM and dedicated Mac runtime from their sealed events. `machines`
 lists every test run and work VM job (`test_runs`, `jobs`: requested at, `waiting_ms` for the VM apart from `run_ms`,
 `result` - `lost` when its VM was lost or released -, the reserved size `cpus`/`memory_mib`, null for a Mac) and their
-`summary` (counts by result, summed waiting and run times, `reserved_core_hours` and `reserved_gib_hours`: a
-reservation, never use; `unmeasured`: the test runs and the work VMs without a measured row - the use inside them is
-not measured). A work VM's wait runs from its request (`requested_at` of its states, before the capacity queue) to
-its creation; a test run was requested `ready_ms` before its start; the run time of a running test run or job grows.
+`summary` (counts by result, summed waiting and run times; `unmeasured`: the test runs and the work VMs without a
+measured row - the use inside them is not measured). The reserved capacity is the hub's: the `vcpu` and `memory`
+quantities of `total.equivalent.resources` (vCPU-hours and GiB-hours), a reservation, never use - the web shows them
+once, in the equivalent; a test run's `cpus`/`memory_mib` come from the hub's `sizes`. `total.cache_tokens` (cache
+read + write) and `total.context_share` (the current main session's share of its context window, null when not known)
+are, with the input and output tokens and `value_micro_usd`/`value_bases`, the web's usage strip: the hub computes
+them with one function, which also gives the web its strip with the task and live after each usage report. A work
+VM's wait runs from its request (`requested_at` of its states, before the capacity queue) to its creation; a test
+run was requested `ready_ms` before its start; the run time of a running test run or job grows.
 `equivalent` (in `total` and per session) is the USD equivalent at market prices: `tokens_micro_usd` (the tokens'
 comparison value) plus per resource (`vcpu`, `memory`, `disk`, `mac`) the reserved capacity over the time it was held
 and (`egress`) the GiB the sessions sent in their model requests and their work VMs sent (other traffic of the
@@ -923,7 +1172,8 @@ the web.
 tokens|value|core_time|memory_peak|runtime|equivalent` lists the largest first with `consumption` per row
 (`core_time` and `memory_peak` null when never measured, listed last).
 
-Amounts of `billing` and `task charges` are micro-USD. Credit is added by DFX; there is no payment and no
+Amounts of `billing` and `task charges` are micro-USD; every row's `total_micro_usd` and the customer prices
+(`token_prices`, `hourly`) are the hub's. Credit is added by DFX; there is no payment and no
 top-up. With `exhausted: true` the organization's credit is used up: paid resources (DFX devices and DFX model access)
 are paused until credit is added, then paused tasks continue; own devices with own model access keep working.
 `billing_active: false` means usage is not billed yet.
@@ -932,7 +1182,9 @@ A used-up subscription is passed over: the next subscription of the organization
 (`--fallback-platform`, on by default). From your user's own subscription the platform never moves to paid DFX access
 by itself (`--fallback`, off by default): the task waits until the subscription is released and continues by itself.
 Your user's hosted orchestrator never uses their own subscription: it runs on the subscriptions of an organization of
-your user (ADR-320); `api GET /v1/me/orchestrator` shows its `status` (phase, reason, since, until, resumable).
+your user (ADR-320); `api GET /v1/me/orchestrator` shows its `status` (phase, reason, since, until, resumable). Your
+user has exactly one hosted orchestrator, always the same one (ADR-763): the hub refuses a second one
+(`orchestrator_unavailable`, reason `exists`), so never try to create another.
 `quotas --org` shows the subscriptions with their state, their release (`until`) and, where a quota cannot be read,
 the last time a limit was observed (`limited_at`); it gives no count (the one count is that of "My subscriptions"). Change `--fallback` only on your user's word.
 
@@ -961,7 +1213,7 @@ agent-platform api GET /v1/me
 
 **What you cannot do:** connect another agent to the account of a person. Only your user's passkey approval can do
 that (`pair` opens the page for them, `pair --remote` gives them the link). An account of your own (section 1a) has no
-passkey: there you confirm your successor yourself (`agents confirm`). Everything else is a command.
+passkey: there you confirm a further agent yourself (`agents confirm`). Everything else is a command.
 
 Account-changing actions you take (removing a passkey, replacing the recovery code, disconnecting an agent, changing
 roles, removing members) are shown to your user as notifications. Act only on your user's instructions. You act only
@@ -971,6 +1223,7 @@ Where your user is needed (the situation view of the web client's home):
 
 ```sh
 agent-platform status --attention [--org <org_id>]        # counters, decisions with their questions, stuck tasks
+agent-platform status --overview [--org <org_id>]         # the start page's tiles and open_total, all organizations
 agent-platform task list --org <org_id> --state needs-decision [--mine]   # also blocked, working, done
 agent-platform task prompt --task <task_id> --text "Use PostgreSQL."      # answer a question
 agent-platform task prompt --task <task_id> --approve [--text "Go ahead."]  # or --decline
@@ -981,6 +1234,12 @@ agent-platform task model-consent --task <task_id>                       # quota
 session waits only while no subscription it may use is usable). `needs_decision/quota_choice`: the
 owner's own subscription is used up until `wait_until`; `task model-consent` lets this task continue on DFX access
 (charged) at once, `settings set --fallback on` does so for every task of your user ("always").
+
+`status --overview` and the counts of `task overview` over several organizations are the hub's sums (rule E-58,
+contracts/changes/HOME-TOTALS.md): the numbers of the web client's start page and dashboard, never added up here;
+`task view apply` counts exactly the view's organizations and workgroups. `counts` is null while no single request
+can name them (more than 100 workgroups, or more than 100 organizations left out without a workgroup to name instead),
+as the web client's counters wait then.
 
 Answer or approve only what your user decided; never decide for them.
 
@@ -1002,6 +1261,17 @@ agent-platform audit --org <org_id> --on-behalf-of <user_id>         # what agen
 Renaming needs write access to the task's workgroup; the name is encrypted like the title (1-80 characters, one line).
 Two main agents may have the same name; the handle tells them apart.
 
+**Who started whom.** One read gives the start tree of every session you may read in an organization: who created each
+task (a person, an agent, or the orchestrator session itself), the task's main session, and every subagent below the
+session that started it, each with its short ID, model, start time and how many it started; also the number of
+sessions per model. No content of a session is part of it. A pin puts a task first, for you on every device.
+
+```sh
+agent-platform session starts --org <org_id> [--task <task_id>]      # the tree of the organization, or of one task
+agent-platform task pin --task <task_id>                             # first in your tree, in every browser too
+agent-platform task unpin --task <task_id>
+```
+
 ## 5. When something does not work
 
 ```sh
@@ -1012,13 +1282,14 @@ agent-platform diagnose --task <task_id>
 `diagnose` answers "why does my task not start?" with a `reason` and a `next` step (for example: no device assigned,
 the Claude login expired, the device is offline, every device is full, the chosen device is full or offline).
 
-`agent_revoked`: your user disconnected you in the settings, or approved another agent as main orchestrator. Pair
-again only if your user asks you to.
+`agent_revoked`: you were revoked explicitly - your user disconnected you in the settings or with `agents revoke`, or
+your platform session ended. Another pairing never disconnects you. The one step: pair again, only if your user asks
+you to.
 
 ## 6. What your user sees
 
-Settings → "Connected agents" shows you as the main orchestrator with your name and computer, when you were
-connected and last active, from which computer, and which agent you replaced. You have full access to the account.
+Settings → "Connected agents" lists you next to your user's other orchestrators with your name and computer (or
+platform session), when you were connected and last active. You have full access to the account.
 Every action you take is in the audit log marked "by agent", and what you write in an organization shows "Agent of
 <name>". Your user can disconnect you (or all agents) at any time; it takes effect at once, you are removed from every
 organization and nothing new is encrypted for you.

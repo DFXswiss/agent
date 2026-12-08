@@ -86,6 +86,8 @@ COUNTS: dict[str, int] = {
     "live_sessions": 20,
     "community_messages": 2_000,
     "pr_links": 1_000,
+    "task_links": 1_000,
+    "shared_subscriptions": 400,
 }
 """The data set of ADR-086 section 4 (operations: one card per chat round, so `chat_per_kind` of them). Members, org
 devices and open org invitations stay below the ADR's 500/600/1 000 while the first sign-in of a browser into an org
@@ -376,6 +378,8 @@ class Seeder:
         lap("org")
         members = self.members(founder, org, counts)
         lap("members")
+        self.shared_subscriptions(org, members, counts["shared_subscriptions"])
+        lap("shared subscriptions")
         tasks = self.tasks(founder, org, counts["tasks"], 2 + counts["live_sessions"])
         lap("tasks")
         big = self.chat_task(founder, org, tasks[0], counts["chat_per_kind"], big_items=True)
@@ -391,6 +395,8 @@ class Seeder:
         ]
         self.pr_links(founder, org, tasks[:2], counts["pr_links"])
         lap("pr links")
+        self.task_links(founder, org, tasks, counts["task_links"])
+        lap("task links")
         self.platform_invites(counts["platform_invites"])
         lap("platform invites")
         self.community(founder, counts["community_messages"])
@@ -636,7 +642,9 @@ class Seeder:
                     "",
                 ),
             ]
-            if index % 10 == 0:  # a second file right after the first: a file group
+            # a second file right after the first: a file group, every tenth round and the newest one, so the first
+            # window of the chat (about ten rounds) holds one whatever the number of kinds per round
+            if index % 10 == 0 or index == per_kind - 1:
                 kinds.insert(
                     3,
                     (
@@ -818,7 +826,6 @@ class Seeder:
                 "chat:test.run",
                 "chat:browser.state",
                 "chat:mac.state",
-                "list:session.workvm.runs",
                 "tab:ci",
                 "list:task.ci",
             )
@@ -891,6 +898,27 @@ class Seeder:
                 rows,
             )
 
+    def shared_subscriptions(self, org: Org, members: Sequence[Actor], count: int) -> None:
+        """`count` further subscriptions of the members, each released for the organization (rows without content: the
+        list of "My subscriptions" names them by their ID and opens none), so the founder's page lists them all - far
+        more than one window of `subscriptions.shared` (ADR-788 section 2 l)."""
+        at = now()
+        records = [(str(uuid7()), members[index % len(members)].id) for index in range(count)]
+        with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
+            cursor.executemany(
+                "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
+                " created_at, is_primary) VALUES (%s, %s, 'claude_subscription', 1, 1, '{}', %s, %s, %s, %s, false)",
+                [
+                    (record, owner, secrets.token_bytes(32), secrets.token_bytes(64), at, at)
+                    for record, owner in records
+                ],
+            )
+            cursor.executemany(
+                "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
+                " VALUES (%s, %s, false, %s, %s)",
+                [(record, owner, Jsonb([org.id]), at) for record, owner in records],
+            )
+
     def task_of(self, session: str) -> str:
         with self.pool.connection() as connection:
             row = connection.execute("SELECT task_id FROM hub.session WHERE id = %s", (session,)).fetchone()
@@ -961,6 +989,21 @@ class Seeder:
                     connection, UUID(founder.id), UUID(org.wg), epoch=1, tag=tag, sealed=sealed, task_id=task,
                     now=start + timedelta(seconds=index),
                 )  # fmt: skip
+
+    def task_links(self, founder: Actor, org: Org, tasks: Sequence[str], count: int) -> None:
+        """`count` links of the big task (ADR-455 section 4; the hub's bound is 1 000 per task), "relates to" the next
+        tasks, made by the founder: rows without content, inserted directly like the tasks themselves."""
+        start = now() - timedelta(days=1)
+        others = tasks[1 : 1 + count]
+        with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
+            cursor.executemany(
+                "INSERT INTO hub.task_link (id, org_id, from_task_id, to_task_id, kind, created_by, created_at)"
+                " VALUES (%s, %s, %s, %s, 'relates', %s, %s)",
+                [
+                    (str(uuid7()), org.id, tasks[0], other, founder.id, start + timedelta(seconds=index))
+                    for index, other in enumerate(others)
+                ],
+            )
 
     def platform_invites(self, count: int) -> None:
         """Open platform invitations at the list cap (one platform-log append)."""

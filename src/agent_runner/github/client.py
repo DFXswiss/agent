@@ -6,7 +6,8 @@ one Git fetch over smart HTTP for `github.bundle`, still without the `git` binar
 carries `Accept: application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28` and, with a token,
 `Authorization: Bearer <token>`; the timeout is 30 s; redirects
 are never followed, except by `download` (tarballs, RUN-10), which follows exactly one redirect to the codeload host of
-the configured web URL and never forwards the token there.
+the configured web URL - or, for a job log (ADR-552), to the `https` storage URL GitHub names (`log_allowed`) - and
+never forwards the token there.
 
 Answers are classified into `GitHubError` with a closed `kind`:
 
@@ -34,6 +35,13 @@ request is counted by the daemon's meter (`quota.Meter`), and `GET` answers are 
 (`quota.ResponseCache`): an object named by its SHA is never asked again, anything else with an `ETag` is asked again
 with `If-None-Match`, whose `304` GitHub does not count.
 
+ADR-798: before every request (also a tarball's download) the budget scheduler admits it by its lane
+(`quota.Budget.hold`: writes always, background work above 30 % of the budget, reads above 5 % and, below 50 % while
+the budget is behind its window, within their session's fair part), else it fails `rate_limited` until the reset,
+noted for the step. A daemon's clients (`GitHubSettings.client`) give a kept answer of the repository or of a commit's
+checks again without asking while it is fresh (`quota.fresh_for`; every write to the repository ends that), and a
+`GET` that is already on its way for the same token and URL is joined instead of sent again (`quota.Flights`).
+
 `GitHubSettings` (one per daemon, `settings_for(context)`) carries the configured URLs, the client IDs (GitHub App,
 OAuth App), the GitHub App's URL name, the clocks, the rate gates per account, the meter and the response cache; tests
 may set `github_options` (`GitHubOptions`) on the context.
@@ -41,19 +49,20 @@ may set `github_options` (`GitHubOptions`) on the context.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import inspect
 import json
 import re
 import time
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 from urllib.parse import urlencode, urlsplit
 
 import httpx
 
-from agent_runner.github import quota
+from agent_runner.github import quota, vendor_names
 from agent_runner.httpshare import tls_context
 
 TOKEN_RE = re.compile(r"^[!-~]{1,4096}$")
@@ -71,7 +80,7 @@ MAX_REFUSAL_BYTES = 64 * 1024
 MAX_BODY_BYTES = 16 * 1024 * 1024
 """Upper bound of a JSON answer (pages of at most 100 items; pull-request patches are bounded by GitHub)."""
 RATE_WAIT_MAX_S = 60.0
-DEFAULT_RETRY_AFTER_S = 60.0
+DEFAULT_RETRY_AFTER_S = quota.DEFAULT_WAIT_S
 RETRY_AFTER_MAX_S = 3600.0
 PER_PAGE = 100
 SECONDARY_TEXT = "secondary rate limit"
@@ -161,11 +170,45 @@ class GitHubError(Exception):
         self.sso_url = sso_url
 
 
+class TextRefused(GitHubError):
+    """A write request whose text names a vendor or model of AI, carries a generated-with footer or a co-author
+    trailer of AI (`vendor_names.outgoing`, ADR-657): refused before it is sent, kind `unprocessable`, never
+    retryable. `field` is the body field, `refusal` the sentence that names the place and the fix; `ops.failure` makes
+    it `params_invalid` with that sentence."""
+
+    def __init__(self, field: str, refusal: str) -> None:
+        super().__init__("unprocessable", message=refusal)
+        self.field = field
+        self.refusal = refusal
+
+
+WRITE_METHODS = frozenset({"POST", "PATCH", "PUT", "DELETE"})
+
+
 @dataclass(frozen=True)
 class GitHubResponse:
     status: int
     data: Any
     headers: httpx.Headers
+
+
+@dataclass(frozen=True)
+class _Ask:
+    """One request as `GitHubClient.request` prepared it for `GitHubClient._ask`: the cache key of a `GET` with a
+    token, whether its answer never changes, the kept answer, and the repository with its write generation at the
+    start (an answer stored later carries that generation, so a write in between makes it stale)."""
+
+    method: str
+    target: str
+    body: Mapping[str, object] | None
+    params: Mapping[str, str | int] | None
+    resource: str
+    endpoint: str
+    key: tuple[str, str] | None
+    fixed: bool
+    cached: quota.Cached | None
+    repo: str | None
+    generation: int
 
 
 @dataclass
@@ -202,6 +245,8 @@ class GitHubOptions:
     wall: Callable[[], float] = time.time
     sleep: Callable[[float], Awaitable[None]] | None = None
     transport: httpx.AsyncBaseTransport | None = None
+    fresh: bool = True
+    """False: the daemon's clients ask GitHub for every read again (tests of what GitHub answers in between)."""
 
 
 @dataclass
@@ -219,6 +264,10 @@ class GitHubSettings:
     """The URL name of the GitHub App (`<web>/apps/<slug>`), for the install link of a next step (KOR-65)."""
     meter: quota.Meter = field(default_factory=quota.Meter)
     cache: quota.ResponseCache = field(default_factory=quota.ResponseCache)
+    flights: quota.Flights = field(default_factory=quota.Flights)
+    fresh: bool = True
+    """Fresh answers for the daemon's clients (`quota.fresh_for`, ADR-798); tests switch them off with
+    `GitHubOptions.fresh`."""
 
     def gate(self, owner: str) -> RateGate:
         return self.gates.setdefault(owner, RateGate())
@@ -240,6 +289,8 @@ class GitHubSettings:
             transport=self.transport,
             meter=self.meter,
             cache=self.cache,
+            flights=self.flights,
+            fresh=self.fresh,
         )
         made.oauth_client_id, made.app_slug = self.oauth_client_id, self.app_slug
         return made
@@ -265,6 +316,7 @@ def settings_for(context: Any) -> GitHubSettings:
         transport=options.transport,
         oauth_client_id=getattr(config, "github_oauth_client_id", None),
         app_slug=getattr(config, "github_app_slug", None),
+        fresh=options.fresh,
     )
     setattr(context, ATTRIBUTE, built)
     return built
@@ -316,6 +368,13 @@ def codeload_allowed(web_url: str, location: str) -> bool:
     return (target.scheme, target.netloc) == (web.scheme, web.netloc) and target.path.startswith("/codeload/")
 
 
+def log_allowed(_web_url: str, location: str) -> bool:
+    """A job log redirect target (ADR-552): GitHub sends the plain text log from a storage host of its own with a
+    signed, short-lived URL, so any `https` URL with a host and without credentials; the token never goes there."""
+    target = urlsplit(location)
+    return target.scheme == "https" and bool(target.hostname) and target.username is None and target.password is None
+
+
 class GitHubClient:
     """One token's requests to the GitHub API (and the web host for the device flow)."""
 
@@ -332,6 +391,8 @@ class GitHubClient:
         timeout: float = TIMEOUT_S,
         meter: quota.Meter | None = None,
         cache: quota.ResponseCache | None = None,
+        flights: quota.Flights | None = None,
+        fresh: bool = False,
     ) -> None:
         self.api_url = api_url.rstrip("/")
         self.web_url = web_url.rstrip("/")
@@ -339,6 +400,10 @@ class GitHubClient:
         self._token_key = quota.token_key(token)
         self.meter = meter if meter is not None else quota.Meter()
         self.cache = cache if cache is not None else quota.ResponseCache()
+        self.flights = flights if flights is not None else quota.Flights()
+        self.fresh = fresh
+        """Whether kept answers are given again without asking GitHub while fresh (`quota.fresh_for`); a daemon's
+        clients do (`GitHubSettings.fresh`), a client made on its own does not."""
         self.token_kind = token_kind(token)
         """The kind of the token (`token_kind`), kept after `aclose` for the next step of a refusal (KOR-65)."""
         self.source: str | None = None
@@ -422,6 +487,7 @@ class GitHubClient:
         if limit is not None and remaining is not None:
             budget.limit, budget.remaining = limit, remaining
             budget.reset = None if reset is None else float(reset)
+            budget.opened(budget.reset)
         if remaining != 0:
             return None
         until = float(reset) if reset is not None else self.wall() + DEFAULT_RETRY_AFTER_S
@@ -442,10 +508,23 @@ class GitHubClient:
         fixed = urlsplit(target).query == "" and quota.immutable(method, relative, params)
         return (self._token_key, address), fixed
 
-    def _endpoint(self, method: str, target: str) -> str:
+    def _relative(self, target: str) -> str:
+        """The path of `target` below the API URL's base path (an Enterprise Server's `/api/v3`)."""
         path = urlsplit(target).path
         base = urlsplit(self.api_url).path.rstrip("/")
-        return quota.endpoint_of(method, path.removeprefix(base) if base and path.startswith(base) else path)
+        return path.removeprefix(base) if base and path.startswith(base) else path
+
+    def _endpoint(self, method: str, target: str) -> str:
+        return quota.endpoint_of(method, self._relative(target))
+
+    def _admit(self, resource: str, method: str) -> None:
+        """The budget scheduler's admission (`quota.Budget.hold`): a request its lane may not send now fails
+        `rate_limited` until the reset, noted for the running step (the pipeline holds or waits it; the keeper
+        skips)."""
+        kind, session = quota.CALLER.get()
+        wait = self.gate.budget(resource).hold(quota.lane_of(method, kind), session, self.wall())
+        if wait is not None:
+            raise self._limited(wait)
 
     async def _send(self, request: httpx.Request, limit: int) -> tuple[int, httpx.Headers, bytes]:
         try:
@@ -494,16 +573,64 @@ class GitHubClient:
         url: str | None = None,
     ) -> GitHubResponse:
         """One API request (`path` below the API URL, or an absolute `url` of a `Link` header on the API host); a `GET`
-        is answered from the response cache where it can be (module docstring)."""
+        is answered from the response cache where it can be, and joins the same read on its way (module docstring). A
+        write request whose text breaks the rule of ADR-657 is refused before it is sent (`TextRefused`)."""
+        write = method.upper() in WRITE_METHODS
+        if write:
+            # an absolute `url` is GraphQL's endpoint (`graphql`): judged by the path of that URL
+            refused = vendor_names.outgoing(method, urlsplit(path if url is None else url).path, body)
+            if refused is not None:
+                raise TextRefused(*refused)
         target = url if url is not None else self.api_url + path
-        resource, endpoint = resource_of(target), self._endpoint(method, target)
+        resource, endpoint, relative = resource_of(target), self._endpoint(method, target), self._relative(target)
+        repo = quota.repo_of(relative)
+        if write:
+            self.cache.written(repo)  # no answer of the repository kept before this write is fresh any more
+        if write and (repo is not None or url is not None):
+            # a write that changes something at GitHub (a repository, a GraphQL mutation; not an App token's mint):
+            # the step's further reads finish it in the write lane (ADR-798, Review 2)
+            quota.wrote()
         key, fixed = self._cache_key(method, target, params)
         cached = None if key is None else self.cache.get(key)
         if cached is not None and cached.etag is None:
             self.meter.count(endpoint, "cached")
             return _from_cache(cached)
+        window = quota.fresh_for(method, relative, quota.CALLER.get()[0]) if self.fresh else 0.0
+        if cached is not None and self.cache.fresh(cached, window, self.wall()) and quota.keeps(relative, cached.raw):
+            self.meter.count(endpoint, "fresh")
+            return _from_cache(cached)
+        generation = self.cache.generation(repo)
+        ask = _Ask(method, target, body, params, resource, endpoint, key, fixed, cached, repo, generation)
+        if key is None:
+            try:
+                response, _ = await self._ask(ask)
+            finally:
+                if write:  # again at its end: a read begun while the write was on its way is stale as well
+                    self.cache.written(repo)
+            return response
+        flight = (key[0], f"{key[1]}#{generation}")  # a read after a write never joins one from before it
+        joined = self.flights.joined(flight)
+        if joined is not None:
+            shared = await asyncio.shield(joined)
+            if shared is not None:
+                self.meter.count(endpoint, "coalesced")
+                return _from_cache(shared)
+        future = self.flights.lead(flight)
+        answer: quota.Cached | None = None
+        try:
+            response, answer = await self._ask(ask)
+        finally:
+            self.flights.land(flight, future, answer)
+        return response
+
+    async def _ask(self, ask: _Ask) -> tuple[GitHubResponse, quota.Cached | None]:
+        """Ask GitHub (the loop of `request`): the scheduler's admission and the rate gate first, then the request with
+        `If-None-Match` of a kept answer; the response and the answer the same reads on their way get."""
+        method, target, body, params = ask.method, ask.target, ask.body, ask.params
+        resource, endpoint, key, fixed, cached = ask.resource, ask.endpoint, ask.key, ask.fixed, ask.cached
         waited = False
         while True:
+            self._admit(resource, method)
             await self._gate_wait(resource)
             content = None if body is None else json.dumps(body, separators=(",", ":")).encode("utf-8")
             headers = self._headers()
@@ -516,15 +643,27 @@ class GitHubClient:
             exhausted = self._note_limit(answer_headers, resource)
             if status == 304 and cached is not None:
                 self.meter.count(endpoint, "not_modified")
-                return _from_cache(cached)
+                confirmed = replace(cached, at=self.wall(), generation=ask.generation)
+                assert key is not None  # a kept answer has a key
+                self.cache.put(key, confirmed)
+                return _from_cache(cached), confirmed
             self.meter.count(endpoint, "counted")
+            self.gate.budget(resource).spend(*quota.CALLER.get())
             if 200 <= status < 300:
                 data = _parse(raw)
                 etag = answer_headers.get("etag")
+                entry = quota.Cached(
+                    status,
+                    raw,
+                    tuple(answer_headers.multi_items()),
+                    None if fixed else etag,
+                    at=self.wall(),
+                    repo=ask.repo,
+                    generation=ask.generation,
+                )
                 if key is not None and (fixed or etag):
-                    entry = quota.Cached(status, raw, tuple(answer_headers.multi_items()), None if fixed else etag)
                     self.cache.put(key, entry)
-                return GitHubResponse(status, data, answer_headers)
+                return GitHubResponse(status, data, answer_headers), entry
             if status in (403, 429) and exhausted is not None and exhausted <= RATE_WAIT_MAX_S and not waited:
                 waited = True
                 continue
@@ -590,20 +729,30 @@ class GitHubClient:
             raise self._refusal(status, answer_headers, None, None)
         return GitHubResponse(status, _parse(raw), answer_headers)
 
-    async def download(self, path: str, write: Callable[[bytes], Awaitable[None] | None], *, max_bytes: int) -> int:
+    async def download(
+        self,
+        path: str,
+        write: Callable[[bytes], Awaitable[None] | None],
+        *,
+        max_bytes: int,
+        allowed: Callable[[str, str], bool] = codeload_allowed,
+    ) -> int:
         """Stream an API download (`GET path`) into `write` (a plain or an awaitable callable: a `bulkio.FileSink`
-        writes outside the event loop's thread, HOT-49), following one redirect to the codeload host of the web URL
-        without the token; the number of bytes. More than `max_bytes` is `invalid_response`."""
+        writes outside the event loop's thread, HOT-49), following one redirect without the token to a target
+        `allowed(web_url, location)` accepts - the codeload host of the web URL (tarballs), `log_allowed` for a job
+        log; the number of bytes. More than `max_bytes` is `invalid_response`."""
+        self._admit("core", "GET")
         await self._gate_wait()
         request = self._client.build_request("GET", self.api_url + path, headers=self._headers())
         try:
             response = await self._client.send(request, stream=True)
             try:
                 self.meter.count(self._endpoint("GET", self.api_url + path), "counted")
+                self.gate.budget("core").spend(*quota.CALLER.get())
                 exhausted = self._note_limit(response.headers)
                 if response.status_code in REDIRECTS:
                     location = response.headers.get("location", "")
-                    if not codeload_allowed(self.web_url, location):
+                    if not allowed(self.web_url, location):
                         raise GitHubError("invalid_response", status=response.status_code)
                     await response.aclose()
                     plain = self._client.build_request("GET", location, headers={"User-Agent": USER_AGENT})

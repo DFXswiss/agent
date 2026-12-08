@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/community-messages-delete.response.json",
   "title": "DELETE /v1/community/messages/{id} response",
-  "description": "Body of a successful response to DELETE /v1/community/messages/{id} (14-community.md section 4.1).",
+  "description": "Body of a successful response to DELETE /v1/community/messages/{id} (14-community.md section 4.1): the role of the deletion and the deleting reader's figures after it.",
   "type": "object",
   "properties": {
     "deleted": {
@@ -11,10 +11,27 @@
         "author",
         "moderator"
       ]
+    },
+    "unread": {
+      "description": "the reader's unread messages of others after its read position (removed ones never count)",
+      "$ref": "../common.json#/$defs/count"
+    },
+    "head_seq": {
+      "$ref": "../common.json#/$defs/seq"
+    },
+    "last_read_seq": {
+      "$ref": "../common.json#/$defs/seq"
+    },
+    "posted": {
+      "type": "boolean"
     }
   },
   "required": [
-    "deleted"
+    "deleted",
+    "unread",
+    "head_seq",
+    "last_read_seq",
+    "posted"
   ],
   "additionalProperties": false
 }

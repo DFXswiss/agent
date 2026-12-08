@@ -9,20 +9,26 @@
 // connection state is loaded once when first needed; a typed reference shows the hint only once the state is known (a
 // connected user sees nothing flash). The offer sits below the form: its token field belongs to no form, and Enter
 // there never sends the task. The device choice (ADR-075 section 6) goes into the request as `placement`;
-// "Automatic" while the workgroup has a default is applied to the created task afterwards (`PUT
-// /v1/tasks/{task}/placement`, best effort), since a request without `placement` takes the default.
+// "Automatic" goes as `placement: "automatic"`, so no workgroup default applies (one request, no follow-up). The hub
+// delivers this client itself (11-agent-access.md section 12), so it serves `effective_placement` and takes that name.
+// Where the choice is not shown (the devices are not read, or the workgroup has none) no field is sent, and neither
+// while the person leaves a preselected device (the workgroup default) untouched: the hub applies its default itself.
 // When the user may choose a GitHub identity (ADR-078 section 3: own accounts, company accounts of the
 // organization enabled for the workgroup, ADR-113), a choice "GitHub account" goes with the task (`github_identity`;
 // default automatic).
 // The field "Working modes" (`ModeChoice`, ADR-098 section 3) starts empty with every composer; the chosen modes go with
 // the task as `modes` (left out when none is chosen).
+// The field "Model" (`ModelChoice`, ADR-641 section 7) offers the hub's list of the organization (`GET
+// /v1/orgs/{org}/models`), "Default (settings)" first; a chosen model goes with the task as `model_id`. While the list
+// is not read (or a hub of an older release has none) the field is not shown and the task takes the default.
 // Files and images (ADR-109, `Attachments.tsx`): attached by the button, by dropping them onto the composer or by
 // pasting into the prompt field; uploaded and committed before the prompt is sealed, named in its `attachments`.
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { loadGithub } from '../../core/github/connection';
 import { mentionsGithub } from '../../core/github/mention';
-import { applyAutomatic, samePlacement } from '../../core/tasks/placement';
+import { AUTOMATIC_PLACEMENT, samePlacement } from '../../core/tasks/placement';
+import { selectable } from '../../core/tasks/models';
 import { type PreparedTask, prepareTask, sendable, sendErrorCode, sendTask } from '../../core/tasks/send';
 import { PlacementSelect, useDeviceChoice } from './DeviceChoice';
 import { useStore } from '../hooks/useStore';
@@ -33,6 +39,7 @@ import { useAboveKeyboard } from '../responsive/keyboard';
 import { GithubConnect } from '../settings/sections/github/Connect';
 import { useDirectory } from '../screens/tasks/hooks';
 import { AUTOMATIC, IdentityChoice } from './IdentityChoice';
+import { DEFAULT_MODEL, ModelChoice, useOrgModels } from './ModelChoice';
 import { ModeChoice } from './ModeChoice';
 import { AttachButton, attachHandlers, AttachmentList, useAttachments } from './Attachments';
 import type { AttachmentRef } from '../../core/attachments/transfer';
@@ -74,10 +81,23 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
   const [github, setGithub] = useState(false);
   const [identity, setIdentity] = useState(AUTOMATIC);
   const [modes, setModes] = useState<readonly string[]>([]);
+  const [model, setModel] = useState(DEFAULT_MODEL);
+  const models = useOrgModels(org);
+  // only a model the list of this organization offers for choice goes with the task; else the default (a model chosen
+  // in another organization that this one lists without an access is not kept)
+  const chosenModel =
+    models.status === 'ready' && models.list.models.some((item) => item.modelId === model && selectable(item))
+      ? model
+      : DEFAULT_MODEL;
   const directory = useDirectory(org, false);
   const prepared = useRef<PreparedTask | null>(null);
-  const { devices, choice, setChoice } = useDeviceChoice(wg);
-  const hasDefault = devices !== null && devices.placement !== null;
+  const { devices, choice, picked, setChoice } = useDeviceChoice(wg);
+  // the choice is shown once the devices are read and there is one; its "Automatic" is named in the request, so no
+  // default - also a stale one that holds again by the time of sending - applies; not shown, no field is sent. A device
+  // the person left preselected is the hub's default: no field is sent, so the hub applies its default when the task
+  // arrives (also one on a device closed for new sessions since, which waits as offline, ADR-075 addendum 11)
+  const offered = devices !== null && devices.devices.length > 0;
+  const placement = !picked && choice !== null ? null : (choice ?? (offered ? AUTOMATIC_PLACEMENT : null));
   const field = useRef<HTMLTextAreaElement>(null);
   // stays above the on-screen keyboard while typing (06-web.md section 12.1)
   const form = useRef<HTMLFormElement>(null);
@@ -111,18 +131,20 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
         known.wg === wg &&
         known.prompt === text &&
         sameObjects(known.attachments, refs) &&
-        samePlacement(known.placement, choice) &&
+        samePlacement(known.placement, placement) &&
         (known.body.github_identity ?? AUTOMATIC) === identity &&
-        sameModes(known.body.modes ?? [], modes)
+        sameModes(known.body.modes ?? [], modes) &&
+        (known.body.model_id ?? DEFAULT_MODEL) === chosenModel
           ? known
           : await prepareTask(app.tasks, {
               org,
               wg,
               prompt: text,
               attachments: refs,
-              placement: choice,
+              placement,
               modes,
               ...(identity !== AUTOMATIC && { githubIdentity: identity }),
+              ...(chosenModel !== DEFAULT_MODEL && { modelId: chosenModel }),
             });
       prepared.current = task;
       const sent = await sendTask(app.tasks, task, {
@@ -130,7 +152,6 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
       });
       prepared.current = null;
       attachments.clear();
-      await applyAutomatic(app.tasks, sent.task.task_id, choice, hasDefault);
       // the person started an agent: the task opens on "Claude Code" with its start (the plain link opens "Details")
       navigate(`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(sent.task.task_id)}?tab=terminal`);
     } catch (failure) {
@@ -200,7 +221,7 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
           data-testid="composer.prompt"
         />
         <AttachmentList attachments={attachments} disabled={sending} testId="composer.attachments" />
-        {devices !== null && devices.devices.length > 0 && (
+        {offered && (
           <PlacementSelect
             org={org}
             devices={devices}
@@ -219,6 +240,15 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
           disabled={sending}
           testId="composer.identity"
         />
+        {models.status === 'ready' && (
+          <ModelChoice
+            list={models.list}
+            value={chosenModel}
+            onChange={setModel}
+            disabled={sending}
+            testId="composer.model"
+          />
+        )}
         <ModeChoice value={modes} onChange={setModes} disabled={sending} />
         <div className="flex items-center gap-3">
           <button

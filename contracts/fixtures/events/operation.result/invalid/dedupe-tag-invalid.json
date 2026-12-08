@@ -1,0 +1,9 @@
+{
+  "operation_id": "0193002d-0000-7000-8000-00000000002d",
+  "status": "succeeded",
+  "dedupe_tag": "not a tag",
+  "result": {
+    "comment_id": 11,
+    "url": "https://github.com/example-org/example-repo/pull/7#c11"
+  }
+}

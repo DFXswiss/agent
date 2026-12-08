@@ -27,7 +27,9 @@
 6a. a batch that assigns a device to the whole organization, or that adds a device (other than by its own `accept`)
    to an org that has such an assignment, only when every active device of the org after the batch reports the
    feature `log.org_assign` on its live channel (`409 peer_outdated`, ADR-075 §5: older runners cannot read the new
-   entries);
+   entries); likewise `log.support` for the support release (ADR-096), `log.trust` for `trust` (ADR-082 section 9.1
+   as amended) and `log.agents_alongside` for a batch that adds an agent `alongside` or adds a device to an org whose
+   log holds such an entry (ADR-432);
 6b. a batch in which a platform device joins by itself (ADR-471), or that adds a device (other than by its own
    `accept`) to an org whose log holds such a join, only when every active device of the org after the batch reports
    `log.platform_join` (`409 peer_outdated`: older runners refuse the entry);
@@ -39,8 +41,9 @@ routes: a batch that is rolled back (also one of several orgs in one transaction
 
 Refusals of the log rules keep their codes (03-api.md section 11). Other areas append through `append_batch` with an
 `extra` step that runs in the same transaction (HUB-11 stores the invitation package with its `invite` entry, HUB-08
-appends the device `accept` of an enrollment). The browser route refuses `invite`/`invite_revoke` entries (they exist
-only together with their invitation row, `POST /v1/orgs/{org}/invites`) and device `accept` entries (decision HUB-05).
+appends the device `accept` of an enrollment). The browser route and the batches of an agent confirmation or conversion
+(`agent_hub.agents.identity.apply_batches`) refuse `invite`/`invite_revoke` entries (they exist only together with
+their invitation row, `POST /v1/orgs/{org}/invites`) and device `accept` entries (`browser_refuses`, decision HUB-05).
 """
 
 from __future__ import annotations
@@ -59,7 +62,14 @@ from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.invites import audit_invite_use
 from agent_hub.crypto.encoding import b64u_decode, canonical
 from agent_hub.crypto.errors import CryptoError
-from agent_hub.device.features import LOG_ORG_ASSIGN, LOG_PLATFORM_JOIN, LOG_SUPPORT, LOG_TRUST, outdated_devices
+from agent_hub.device.features import (
+    LOG_AGENTS_ALONGSIDE,
+    LOG_ORG_ASSIGN,
+    LOG_PLATFORM_JOIN,
+    LOG_SUPPORT,
+    LOG_TRUST,
+    outdated_devices,
+)
 from agent_hub.errors import ERROR_STATUSES, HubError
 from agent_hub.events.store import StoredEvent, append_events
 from agent_hub.log.batch import BatchResult, check_batch
@@ -76,6 +86,17 @@ from agent_hub.support import store as support
 Connection = psycopg.Connection[Any]
 Body = dict[str, Any]
 CRYPTO_FALLBACK = {"log_fork": "header_invalid"}
+INVITE_TYPES = frozenset({"invite", "invite_revoke"})
+
+
+def browser_refuses(body: object) -> bool:
+    """Entries a browser or an agent confirmation never appends: `invite`/`invite_revoke` (only with their invitation
+    row, HUB-11) and a device `accept` (only through the enrollment of the device, HUB-08). A body without a string
+    `type` is left to the log rules (`header_invalid`)."""
+    kind = body.get("type") if isinstance(body, dict) else None
+    if not isinstance(kind, str):
+        return False
+    return kind in INVITE_TYPES or (kind == "accept" and cast(dict[str, Any], body).get("kind") != "user")
 
 
 AGENT_APPENDER = "agent"
@@ -379,6 +400,45 @@ def _require_entry_feature(
         raise HubError("peer_outdated", detail={"devices": outdated[:MAX_DETAIL_DEVICES]})
 
 
+def alongside(body: Body) -> bool:
+    """An `agent_add`, or a `genesis`/`accept` with an `agent` member, that adds its agent `alongside` (ADR-432)."""
+    if body["type"] == "agent_add":
+        return body.get("alongside") is True
+    member = body.get("agent") if body["type"] in ("genesis", "accept") else None
+    return isinstance(member, dict) and member.get("alongside") is True
+
+
+def require_alongside(entries: Sequence[object]) -> None:
+    """ADR-432: a client adds a new agent only `alongside` (`409 client_outdated` otherwise): the hub no longer revokes
+    a user's other agents when one is added, so an entry that would replace them in the log is refused. Checked by
+    `append_batch` for every batch, and before it by the routes that take entries from a client (`POST /v1/orgs`,
+    `POST /v1/orgs/{org}/log`, the confirmation batches); the log rules themselves keep reading the older form."""
+    for entry in entries:
+        body = _body(entry)
+        if body is None:
+            continue
+        adds = body.get("type") == "agent_add" or (body.get("type") in ("genesis", "accept") and "agent" in body)
+        if adds and not alongside(body):
+            raise HubError("client_outdated")
+
+
+def require_alongside_feature(
+    connection: Connection, before: VerifiedLog | None, after: VerifiedLog, bodies: Sequence[Body]
+) -> None:
+    """ADR-432: `409 peer_outdated` (with `detail.devices`) for a batch that adds an agent `alongside` while an active
+    device of the org has not announced `log.agents_alongside`, and for a batch that adds a device (other than by its
+    own `accept`) to an org whose log already holds such an entry: an older runner would stop at the unknown member."""
+    if not any(alongside(cast(Body, entry["body"])) for entry in after.entries):
+        return
+    accepted = {str(body["subject"]) for body in bodies if body["type"] == "accept" and body.get("kind") == DEVICE}
+    devices = members(after.state)[1] - accepted
+    if not any(alongside(body) for body in bodies) and before is not None:
+        devices -= members(before.state)[1]
+    outdated = outdated_devices(connection, devices, LOG_AGENTS_ALONGSIDE)
+    if outdated:
+        raise HubError("peer_outdated", detail={"devices": outdated[:MAX_DETAIL_DEVICES]})
+
+
 def check(
     log: VerifiedLog | None,
     entries: Sequence[object],
@@ -440,6 +500,7 @@ def append_batch(
     if org is None:
         raise HubError("not_found")
     require_authored(entries, appender)
+    require_alongside(entries)  # ADR-432: for every caller, not only the routes
     platform = logs.platform_state(connection, root_key)
     log = logs.verified_log(connection, org, platform)
     if expected_seq != org.head_seq + 1:
@@ -454,6 +515,7 @@ def append_batch(
     bodies = [cast(Body, entry["body"]) for entry in after.entries[log.head.seq + 1 :]]
     require_org_assign_feature(connection, log.state, after.state, bodies)
     require_support_feature(connection, log, after, bodies)
+    require_alongside_feature(connection, log, after, bodies)
     require_platform_join_feature(connection, log, after)
     _accepts(connection, org_id, bodies, appender, now)
     excluded = frozenset() if platform is None else platform.excluded(after.state)

@@ -4,28 +4,46 @@
 Installed by the box's bootstrap package; the runner calls it as `sudo -n /usr/local/sbin/agent-mac …` over SSH as
 the controller account `agentctl`. Every answer is one JSON line (the runner checks it against a closed shape).
 
-  agent-mac probe              {"generation": str, "accounts": [str], "workspace": bool, "helper": bool}
+  agent-mac probe              {"generation": str, "accounts": [str], "workspace": bool, "helper": bool,
+                                "screen_local": bool}
   agent-mac account-add NAME   a fresh administrator NAME (random password, never printed), /workspace owned by it,
                                NAME written to /var/db/agent-mac/account; {"ok": true}
   agent-mac screen-start       reads a one-time password (8 letters or digits) on stdin, enables Screen Sharing for
-                               the allocation's account with that VNC password, on the box's loopback only;
-                               {"ok": true}
-  agent-mac screen-stop        disables Screen Sharing again; {"ok": true}
+                               the allocation's account with that VNC password, on the box's loopback only
+                               (`VNCOnlyLocalConnections` of com.apple.RemoteManagement and the pf anchor
+                               `com.apple/000.agent-mac.screen`, both set before the start); when the start fails,
+                               or `netstat` then shows no listener of it (after up to LISTEN_TRIES looks), a listener
+                               of it off the loopback while the anchor is not in force, or cannot run, switches it
+                               off again and fails; {"ok": true}
+  agent-mac screen-stop        disables Screen Sharing again; {"ok": true}. The LaunchDaemon
+                               `swiss.dfx.agent-mac.screen-off` of the bootstrap package runs it at every boot, and
+                               again every 10 s until a run succeeds: the anchor lives only until a restart, Screen
+                               Sharing would come back without it.
 
 `generation` is written once by the bootstrap package at the first boot after an erase (`uuidgen`), so a new value
 proves a new installation. `accounts` are the local accounts with a UID of 501 or more (people's accounts; Apple's own
-have lower UIDs).
+have lower UIDs). `screen_local` is false when a TCP listener on the Screen Sharing port is bound to an address other
+than the box's loopback (`netstat`) and the anchor is not in force; the runner reaches the screen only through its SSH
+connection to 127.0.0.1.
+
+The anchor drops the Screen Sharing ports on every interface but `lo0`, so the screen stays on the loopback whichever
+address macOS binds its listener to (launchd may hold the port on every address); `/etc/pf.conf` of macOS evaluates
+the anchors below `com.apple`. In force means: pf enabled, the anchor holding its drop rule for each port, the main
+ruleset's first anchor `com.apple/*` with no `pass ... quick` before it, and the anchor the first child of `com.apple`.
 """
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import pwd
 import re
 import secrets
+import socket
 import subprocess
 import sys
+import time
 
 STATE = "/var/db/agent-mac"
 GENERATION = os.path.join(STATE, "generation")
@@ -39,6 +57,22 @@ PASSWORD_RE = re.compile(r"^[A-Za-z0-9]{8}$")
 KICKSTART = (
     "/System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart"
 )
+DEFAULTS = "/usr/bin/defaults"
+NETSTAT = "/usr/sbin/netstat"
+REMOTE_MANAGEMENT = "/Library/Preferences/com.apple.RemoteManagement"
+SCREEN_PORT = "5900"
+PFCTL = "/sbin/pfctl"
+# `000.` sorts before every child Apple ships (`100.InternetSharing`, `200.AirDrop`, `250.ApplicationFirewall`): pf
+# evaluates the children of `com.apple/*` in name order, and this one must decide the screen's packets first.
+PF_PARENT = "com.apple"
+PF_ANCHOR = "com.apple/000.agent-mac.screen"
+PF_HOOK = 'anchor "com.apple/*"'
+GUARDED_PORTS = (SCREEN_PORT, "3283")  # Screen Sharing and Remote Management
+GUARD_RULES = "block drop in quick on ! lo0 proto { tcp udp } from any to any port { 5900 3283 }\n"
+# `pfctl -s rules` prints a port by its name of /etc/services where it has one (5900 `rfb`, 3283 `net-assistant`).
+GUARD_RULE_RE = re.compile(r"^block drop in quick on ! ?lo0 proto tcp from any to any port = (\S+)$")
+LISTEN_TRIES = 10
+LISTEN_PAUSE = 1.0
 
 
 def answer(value: dict) -> None:
@@ -50,14 +84,94 @@ def fail(message: str) -> None:
     sys.exit(2)
 
 
-def run(argv: list[str], text: str | None = None) -> None:
+def run(argv: list[str], text: str | None = None) -> str:
     result = subprocess.run(argv, input=text, capture_output=True, text=True, check=False, timeout=120)
     if result.returncode != 0:
         fail(f"{argv[0]} exit {result.returncode}")
+    return result.stdout
 
 
 def people() -> list[str]:
     return sorted(entry.pw_name for entry in pwd.getpwall() if entry.pw_uid >= 501 and not entry.pw_name.startswith("_"))
+
+
+def loopback(address: str) -> bool:
+    """Whether a local address of `netstat -an` (`127.0.0.1`, `::1`, a link-local address on `lo0`, `*`) is on the
+    loopback."""
+    host, _, scope = address.partition("%")
+    if scope:
+        return scope == "lo0"
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:  # `*` (every address) and anything else
+        return False
+
+
+def screen_listeners() -> list[str]:
+    """The local addresses of the TCP listeners on the Screen Sharing port (`netstat -an -p tcp`)."""
+    hosts = []
+    for line in run([NETSTAT, "-an", "-p", "tcp"]).splitlines():
+        fields = line.split()
+        if len(fields) < 6 or not fields[0].startswith("tcp") or fields[5] != "LISTEN":
+            continue
+        host, _, port = fields[3].rpartition(".")
+        if port == SCREEN_PORT:
+            hosts.append(host)
+    return hosts
+
+
+def guard() -> None:
+    """Put the anchor that drops the Screen Sharing ports off the loopback in force (rules, then pf enabled)."""
+    run([PFCTL, "-a", PF_ANCHOR, "-f", "-"], GUARD_RULES)
+    run([PFCTL, "-E"])  # enables pf, counted by reference; never disables what another part of the box enabled
+
+
+def guarded() -> bool:
+    """Whether pf is enabled, the anchor drops every port of GUARDED_PORTS on every interface but the loopback, and pf
+    applies it: the main ruleset evaluates `com.apple/*` as its first anchor before any `pass ... quick` rule, and the
+    anchor is the first child of `com.apple` (the checks of `agent_runner.workvm.firewall`)."""
+    if not any(line.startswith("Status: Enabled") for line in run([PFCTL, "-s", "info"]).splitlines()):
+        return False
+    ports = set()
+    for line in run([PFCTL, "-a", PF_ANCHOR, "-s", "rules"]).splitlines():
+        match = GUARD_RULE_RE.match(line.strip())
+        if match:
+            ports.add(port_number(match.group(1)))
+    if not ports >= set(GUARDED_PORTS):
+        return False
+    return hooked(run([PFCTL, "-s", "rules"])) and first_child(run([PFCTL, "-a", PF_PARENT, "-s", "Anchors"]))
+
+
+def hooked(main_rules: str) -> bool:
+    """Whether `anchor "com.apple/*"` is the first `anchor` line of the main ruleset and no `pass ... quick` rule comes
+    before it."""
+    lines = [line.strip() for line in main_rules.splitlines()]
+    first_anchor = next((i for i, line in enumerate(lines) if line.startswith("anchor ")), None)
+    if first_anchor is None or not lines[first_anchor].startswith(PF_HOOK):
+        return False
+    first_pass = next((i for i, line in enumerate(lines) if line.startswith("pass") and " quick" in line), len(lines))
+    return first_anchor < first_pass
+
+
+def first_child(listing: str) -> bool:
+    """Whether the anchor is the first child of `com.apple` (`pfctl -a com.apple -s Anchors`), so evaluated first."""
+    names = [line.strip() for line in listing.splitlines() if line.strip()]
+    return bool(names) and names[0] == PF_ANCHOR
+
+
+def port_number(port: str) -> str:
+    """The number of a TCP port as `pfctl` prints it, a number or a service name; "" for an unknown name."""
+    if port.isdigit():
+        return port
+    try:
+        return str(socket.getservbyname(port, "tcp"))
+    except OSError:
+        return ""
+
+
+def contained(hosts: list[str]) -> bool:
+    """Whether the listeners `hosts` of the Screen Sharing port are reachable on the loopback only."""
+    return all(loopback(host) for host in hosts) or guarded()
 
 
 def cmd_probe() -> None:
@@ -72,6 +186,7 @@ def cmd_probe() -> None:
             "accounts": people(),
             "workspace": os.path.lexists(WORKSPACE),
             "helper": os.access(HELPER, os.X_OK) and os.path.isfile(CORE),
+            "screen_local": contained(screen_listeners()),
         }
     )
 
@@ -99,33 +214,55 @@ def cmd_screen_start() -> None:
         fail("invalid password")
     with open(ACCOUNT_FILE, encoding="utf-8") as handle:
         name = handle.read().strip()
-    run(
-        [
-            KICKSTART,
-            "-activate",
-            "-configure",
-            "-access",
-            "-on",
-            "-users",
-            name,
-            "-privs",
-            "-all",
-            "-clientopts",
-            "-setvnclegacy",
-            "-vnclegacy",
-            "yes",
-            "-setvncpw",
-            "-vncpw",
-            password,
-            "-restart",
-            "-agent",
-        ]
-    )
+    run([DEFAULTS, "write", REMOTE_MANAGEMENT, "VNCOnlyLocalConnections", "-bool", "yes"])
+    guard()
+    # Whatever the setting and the anchor did: a start that fails, no listener, a listener off the loopback without
+    # the anchor in force, or a check that cannot run switches the screen off again.
+    local = False
+    try:
+        run(
+            [
+                KICKSTART,
+                "-activate",
+                "-configure",
+                "-access",
+                "-on",
+                "-users",
+                name,
+                "-privs",
+                "-all",
+                "-clientopts",
+                "-setvnclegacy",
+                "-vnclegacy",
+                "yes",
+                "-setvncpw",
+                "-vncpw",
+                password,
+                "-restart",
+                "-agent",
+            ]
+        )
+        hosts = screen_listeners()
+        for _ in range(LISTEN_TRIES - 1):  # the listener may come up a moment after the restart
+            if hosts:
+                break
+            time.sleep(LISTEN_PAUSE)
+            hosts = screen_listeners()
+        local = bool(hosts) and contained(hosts)
+    finally:
+        if not local:
+            screen_off()
+    if not local:
+        fail("screen sharing not on loopback only")
     answer({"ok": True})
 
 
-def cmd_screen_stop() -> None:
+def screen_off() -> None:
     run([KICKSTART, "-deactivate", "-configure", "-access", "-off"])
+
+
+def cmd_screen_stop() -> None:
+    screen_off()
     answer({"ok": True})
 
 

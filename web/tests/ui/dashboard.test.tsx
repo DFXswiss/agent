@@ -6,7 +6,11 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
+import { openEvent } from '../../src/core/crypto/event';
+import { b64uDecode } from '../../src/core/encoding/b64u';
+import { fromUtf8 } from '../../src/core/encoding/bytes';
 import { createI18n } from '../../src/core/i18n';
+import { epochKey, ORG } from '../../src/core/log/state';
 import { HubError } from '../../src/core/net/signedFetch';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import { ensureOrg, setLog } from '../../src/core/store/slices/orgs';
@@ -58,7 +62,7 @@ const SITUATION_OF: Readonly<Record<string, string>> = { todo: 'todo', inProgres
  * Ada in two organizations: "Acme" (the route's, a captured urgent task and an agent task) and "Beta" (one task;
  * `named: false` leaves out its profiles).
  */
-async function world({ named = true }: { named?: boolean } = {}) {
+async function world({ named = true, betaWg = 'Ops' }: { named?: boolean; betaWg?: string } = {}) {
   const t = await taskWorld();
   // a second organization with its own IDs (`World.create` names every org alike)
   const beta = new World(await idOf('beta org'), await idOf('beta wg'));
@@ -84,7 +88,7 @@ async function world({ named = true }: { named?: boolean } = {}) {
   ]);
   putEvents(t.store, beta.org, [
     ...(named ? [event(beta.org, beta.org, 1, { kind: 'org.profile', author: t.me.id }, { name: 'Beta' })] : []),
-    event(beta.org, beta.org, 2, { kind: 'wg.profile', wg: beta.defaultWg, author: t.me.id }, { name: 'Ops' }),
+    event(beta.org, beta.org, 2, { kind: 'wg.profile', wg: beta.defaultWg, author: t.me.id }, { name: betaWg }),
   ]);
   const titles = (org: string, wg: string, items: [string, string][]) =>
     putEvents(
@@ -144,6 +148,10 @@ async function world({ named = true }: { named?: boolean } = {}) {
     target.includes('status=todo') ? counts(1, 0, 1) : counts(1, 1, 1),
   );
   t.client.on(`GET /v1/orgs/${beta.org}/tasks/counts`, () => counts(1, 0, 0));
+  // over both organizations the hub counts (HOME-TOTALS)
+  t.client.on('GET /v1/me/tasks/counts', (_body, target) =>
+    target.includes('status=todo') ? counts(2, 0, 1) : counts(2, 1, 1),
+  );
   for (const scope of [t.org, t.wg, beta.org, beta.defaultWg]) {
     t.client.on(`GET /v1/scopes/${scope}/events`, () => ({ events: [], next_after: null, head: 0 }));
   }
@@ -169,7 +177,7 @@ const count = (id: string) => screen.getByTestId(`dashboard.count.${id}`).getAtt
 const countCalls = (t: TaskWorld) => t.client.calls.filter((call) => call.target.includes('/tasks/counts'));
 
 describe('task dashboard', () => {
-  it('lists the tasks of every organization with their place and sums the counters', async () => {
+  it('lists the tasks of every organization with their place and shows the hub counters over them', async () => {
     const { t, beta } = await world();
     mount(t);
     await waitFor(() => expect(titles()).toEqual(['Weekly report', 'Write docs', 'Fix payments']));
@@ -179,6 +187,26 @@ describe('task dashboard', () => {
       'Acme · Default',
     ]);
     await waitFor(() => expect(count('status.todo')).toBe('2'));
+    // every organization shown: one answer of the hub over every membership, without a list of organizations, and no
+    // answer per organization added up here
+    expect(new Set(countCalls(t).map((call) => call.target))).toEqual(new Set(['/v1/me/tasks/counts']));
+    // an organization whose log is not verified is neither listed nor counted: the hub leaves it out
+    const gamma = '0190f000-0000-7000-8000-0000000000c9';
+    act(() =>
+      t.store.update('me', (me) => ({
+        ...me,
+        profile: {
+          orgs: [
+            ...((me.profile?.orgs as unknown[]) ?? []),
+            { org_id: gamma, role: 'member', private: false, default_wg: '0190f000-0000-7000-8000-0000000000ca' },
+          ],
+        },
+      })),
+    );
+    await waitFor(() =>
+      expect(countCalls(t).map((call) => call.target)).toContain(`/v1/me/tasks/counts?exclude_org=${gamma}`),
+    );
+    expect(titles()).toEqual(['Weekly report', 'Write docs', 'Fix payments']);
     expect(count('status.inProgress')).toBe('1');
     expect(count('status.completed')).toBe('0');
     expect(count('urgency.urgent')).toBe('1');
@@ -213,6 +241,139 @@ describe('task dashboard', () => {
     fireEvent.click(await screen.findByTestId('tasks.filter.reset'));
     await waitFor(() => expect(titles()).toHaveLength(3));
     expect(screen.getByTestId('tasks.filter.org')).toHaveValue('');
+  });
+
+  it("names the workgroup column's choices as the select above: the organization first, workgroups alike", async () => {
+    const { t } = await world({ betaWg: 'Default' });
+    mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    const named = ['Acme · Default', 'Beta · Default'];
+    expect(
+      within(screen.getByTestId('tasks.filter.wg'))
+        .getAllByRole('option')
+        .map((node) => node.textContent),
+    ).toEqual(['All workgroups', ...named]);
+    // the table with the workgroup column: its header is the one choice, with the same names
+    fireEvent.click(screen.getByTestId('tasks.mode.table'));
+    fireEvent.click(screen.getByTestId('table.columns'));
+    const item = screen.getAllByTestId('table.columns.item').find((node) => node.dataset.column === 'workgroup')!;
+    fireEvent.click(within(item).getByTestId('table.columns.toggle'));
+    await waitFor(() => expect(screen.queryByTestId('tasks.filter.wg')).toBeNull());
+    fireEvent.click(screen.getByTestId('table.filter.workgroup'));
+    const choices = screen
+      .getAllByTestId('table.filter.workgroup.option')
+      .map((node) => node.closest('label')!.textContent!.trim());
+    expect(choices).toEqual(named);
+  });
+
+  it('counts only the organizations a saved view chose, leaving out the other organizations (rule E-58)', async () => {
+    const { t, beta } = await world();
+    // a third verified organization the view does not choose
+    const gamma = new World(await idOf('gamma org'), await idOf('gamma wg'));
+    gamma.add(t.me);
+    await gamma.batch(t.me, [
+      { type: 'genesis', subject: t.me.id, pub: t.me.identity.public(), default_wg: gamma.defaultWg, private: false },
+    ]);
+    ensureOrg(t.store, gamma.org);
+    setLog(t.store, gamma.org, gamma.log!);
+    t.store.update('me', (me) => ({
+      ...me,
+      profile: {
+        orgs: [
+          ...((me.profile?.orgs as unknown[]) ?? []),
+          { org_id: gamma.org, role: 'admin', private: false, default_wg: gamma.defaultWg },
+        ],
+      },
+    }));
+    t.client.on(`GET /v1/workgroups/${gamma.defaultWg}/tasks`, () => ({ tasks: [], next_before: null }));
+    for (const scope of [gamma.org, gamma.defaultWg]) {
+      t.client.on(`GET /v1/scopes/${scope}/events`, () => ({ events: [], next_after: null, head: 0 }));
+    }
+    const VIEW = '0190f000-0000-7000-8000-0000000000d8';
+    putEvents(t.store, t.org, [
+      event(
+        t.org,
+        t.org,
+        9,
+        { kind: 'view.profile', ref: VIEW, author: t.me.id },
+        {
+          name: 'Two',
+          shared: false,
+          mode: 'list',
+          filters: { orgs: [t.org, beta.org], workgroups: [] },
+          columns: [],
+          sort: { column: 'activity', direction: 'desc' },
+        },
+      ),
+    ]);
+    mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    fireEvent.click(screen.getAllByTestId('views.option').find((node) => node.getAttribute('data-view') === VIEW)!);
+    // the hub counts the two chosen organizations: the third is left out like an unverified one
+    await waitFor(() =>
+      expect(countCalls(t).map((call) => call.target)).toContain(`/v1/me/tasks/counts?exclude_org=${gamma.org}`),
+    );
+    await waitFor(() => expect(count('status.todo')).toBe('2'));
+  });
+
+  it('applies a saved view of several organizations and workgroups (ADR-455 section 6)', async () => {
+    const { t, beta } = await world();
+    const VIEW = '0190f000-0000-7000-8000-0000000000d9';
+    putEvents(t.store, t.org, [
+      event(
+        t.org,
+        t.org,
+        9,
+        { kind: 'view.profile', ref: VIEW, author: t.me.id },
+        {
+          name: 'Both',
+          shared: false,
+          mode: 'list',
+          filters: { orgs: [t.org, beta.org], workgroups: [t.wg, beta.defaultWg] },
+          columns: [],
+          sort: { column: 'activity', direction: 'desc' },
+        },
+      ),
+    ]);
+    mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    fireEvent.click(screen.getAllByTestId('views.option').find((node) => node.getAttribute('data-view') === VIEW)!);
+    // both organizations and both workgroups apply, not only the first of each
+    expect(screen.getByTestId('tasks.filter.org')).toHaveValue('*several');
+    expect(screen.getByTestId('tasks.filter.wg')).toHaveValue('*several');
+    expect(within(screen.getByTestId('tasks.filter.wg')).getByRole('option', { name: '2 chosen' })).toBeDisabled();
+    await waitFor(() => expect(titles()).toEqual(['Weekly report', 'Write docs', 'Fix payments']));
+    // the counters of exactly the two workgroups, counted once by the hub (rule E-58), never summed here
+    await waitFor(() =>
+      expect(
+        countCalls(t).some((call) => {
+          const [path, query] = call.target.split('?');
+          const wgs = new URLSearchParams(query).getAll('wg');
+          return path === '/v1/me/tasks/counts' && [...wgs].sort().join() === [t.wg, beta.defaultWg].sort().join();
+        }),
+      ).toBe(true),
+    );
+    await waitFor(() => expect(count('status.todo')).toBe('2'));
+    // saved again: both organizations and both workgroups are in the written view
+    fireEvent.click(screen.getByTestId('views.save-as'));
+    fireEvent.change(screen.getByTestId('views.name'), { target: { value: 'Copy' } });
+    t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.org, scope_seq: 50 }] }));
+    fireEvent.click(screen.getByTestId('views.submit'));
+    await waitFor(() => expect(t.client.of('POST /v1/events')).toHaveLength(1));
+    const sealed = (t.client.of('POST /v1/events')[0]!.body as { events: { event: unknown }[] }).events[0]!.event;
+    const key = t.world.held.get(t.me.id)!.get(epochKey(ORG, t.org, t.world.state.epoch(ORG, t.org)))!;
+    const body = JSON.parse(fromUtf8(await openEvent(key, sealed, b64uDecode(t.me.identity.public().sig))));
+    expect(body.name).toBe('Copy');
+    expect([...body.filters.orgs].sort()).toEqual([t.org, beta.org].sort());
+    expect([...body.filters.workgroups].sort()).toEqual([t.wg, beta.defaultWg].sort());
+    // one workgroup chosen again: the choice of several is gone
+    fireEvent.change(screen.getByTestId('tasks.filter.wg'), { target: { value: t.wg } });
+    await waitFor(() => expect(titles()).toEqual(['Weekly report', 'Fix payments']));
+    expect(screen.getByTestId('tasks.filter.org')).toHaveValue('*several');
+    fireEvent.change(screen.getByTestId('tasks.filter.org'), { target: { value: '' } });
+    fireEvent.change(screen.getByTestId('tasks.filter.wg'), { target: { value: '' } });
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    expect(within(screen.getByTestId('tasks.filter.wg')).queryByRole('option', { name: '2 chosen' })).toBeNull();
   });
 
   it('filters by a click on a counter, clears with a second click, and sorts', async () => {
@@ -276,7 +437,7 @@ describe('task dashboard', () => {
     const before = countCalls(t).length;
     act(() => putTasks(t.store, [{ ...rows[t.wg]![1]!, status: 'inProgress', last_activity_at: at(9) } as TaskRow]));
     await waitFor(() => expect(countCalls(t).length).toBeGreaterThan(before));
-    t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, () => {
+    t.client.on('GET /v1/me/tasks/counts', () => {
       throw new HubError('unavailable', 503);
     });
     act(() => t.store.update('connection', (connection) => ({ ...connection, round: connection.round + 1 })));
@@ -287,7 +448,7 @@ describe('task dashboard', () => {
 
   it('shows dashes until the first counters arrive, and an organization without a read name generically', async () => {
     const { t } = await world({ named: false });
-    t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, () => new Promise(() => undefined));
+    t.client.on('GET /v1/me/tasks/counts', () => new Promise(() => undefined));
     mount(t);
     await waitFor(() => expect(titles()).toHaveLength(3));
     expect(screen.getAllByTestId('tasks.row.wg')[1]).toHaveTextContent('Organization · Ops');

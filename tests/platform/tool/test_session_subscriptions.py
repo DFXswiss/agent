@@ -50,7 +50,10 @@ def test_session_show_names_the_subscriptions_that_served_it(tool: Tool, hub: Hu
     assert code == 0, shown
     found = shown["subscriptions"]
     assert (found["access"], found["unattributed_tokens"]) == ("subscription", 40)
-    assert found["now"] == {**_now(theirs), "own": False, "name": None}
+    # another owner's further subscription: by its label, never by its owner (ADR-703)
+    label = f"shared-{theirs['subscription_id'][-8:]}"
+    now = {key: value for key, value in _now(theirs).items() if key != "owner_id"}
+    assert found["now"] == {**now, "own": False, "name": None, "label": label}
     first, second, third = found["served"]
     assert (first["own"], first["name"], first["tokens"], first["first_at"]) == (False, None, 100, SPAN["first_at"])
     assert (second["own"], second["name"], second["token_share"]) == (True, "Team", 0.5)
@@ -201,3 +204,26 @@ def test_usage_lists_every_session_with_its_title(tool: Tool, hub: HubFake, acco
         person = {**_person(account.id), "by_session": broken}
         state_of(hub).usage = {"period": "week", "subscriptions": [_entry(own, account.id, person)]}
         assert tool.run("subscriptions", "usage", "--period", "week")[1]["reason"] == "response_invalid", broken
+
+
+def test_session_show_names_a_further_subscription_of_another_owner_by_its_label(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    """ADR-703: another owner's further subscription that served a session is named by its label as `subscriptions
+    list` names the shared ones, never by its owner (no `owner_id`), also one the list does not hold (no longer shared);
+    another person's primary subscription keeps its owner; the list is not read for it."""
+    task = new_task(tool, default_wg(hub, account))
+    session = add_session(hub, task)
+    pooled, owner = uuid7(), uuid7()
+    state_of(hub).raw_list = {"subscriptions": "broken"}  # `subscriptions list` would fail on it
+    shared = _served(pooled, owner, 0.5)
+    primary = _served(uuid7(), owner, 0.5, primary=True)
+    sessions_of(hub).served[session] = _block("subscription", _now(shared), shared, primary)
+    code, shown = tool.run("session", "show", "--session", session)
+    assert code == 0, shown
+    found = shown["subscriptions"]
+    label = f"shared-{pooled[-8:]}"
+    assert found["now"] == {"subscription_id": pooled, "primary": False, "own": False, "name": None, "label": label}
+    first, second = found["served"]
+    assert (first["label"], "owner_id" in first) == (label, False)
+    assert (second["owner_id"], "label" in second) == (owner, False)

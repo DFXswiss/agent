@@ -8,7 +8,8 @@ against the state **before** it, in this order (the same in every implementation
    (`log_chain`); L2 `prev` = hash of the previous entry (`log_chain`);
 3. L3 `genesis` exactly at `seq` 0 (`log_genesis`), `subject == by`, `pub.sig` = the pinned founder key and `sig`
    valid under it (`log_genesis`);
-4. `accept`: the invitation exists (`invite_not_in_log`), is not revoked (`invite_revoked`), L7 not yet accepted
+4. `accept`: the invitation exists (`invite_not_in_log`), is not revoked (`invite_revoked`; one that ended with its
+   creator's admin right only with `now`, below), L7 not yet accepted
    (`invite_consumed`), not expired at hub receipt (`invite_expired`, only with `now`), then `by == subject`, kind as
    invited, subject not an active member (a former member of the same kind may rejoin; a user with its earlier
    identity keys), `sig` under `pub.sig` and `inv_sig` under `pk_inv` (`log_accept`);
@@ -22,23 +23,45 @@ against the state **before** it, in this order (the same in every implementation
    `by_id_sig` (`PlatformState.identity_anchored`; without platform state refused) (`log_admit`). The admitted user
    has not consented (`Principal.consented`): devices of this org are no recipients of its credential key.
 
+An invitation ends with its creator's admin right: `invite` records its creator (`acting(by)`: an agent's user); a
+`remove` of that user and a `role` that takes the admin role from it revoke every invitation it created that is still
+open (`revoked_seq` = the `seq` of that entry, `creator_ended`). The hub refuses a later `accept` or `invite_revoke` of
+it (`invite_revoked`, only with `now`), while a reader replaying a log written before this rule accepts both (history
+stays valid): such an `invite_revoke` keeps the `seq` of the end and makes it final as any revocation, so every reader
+refuses a later `accept` (`creator_ended` false).
+
 Agents (ADR-082, `log_agent` for the agent rules): `genesis`/`accept` with the member `agent` are signed by the agent's
 key (`log_genesis`/`log_accept` otherwise; `inv_sig` unchanged) and add the agent; `agent_add` is signed by its user
 (`by == user`, L4/L8 as usual) or by the agent itself (`by == subject`, under `pub.sig` from the body). The agent rule
 (`log_agent`): `user` is an active user member; `by` is the user or the subject; the subject is no principal of the
-org, except an agent of the same user with the same keys and generation that was removed with its user; `gen` is
-greater than the generation of every other agent of the user in the log; `cert` is valid under the user's signing key
-in the state before the entry. An active agent of the user with a lower generation is replaced (removed at the same
-`seq`). An agent authors every other entry with the rights of its user (`OrgState.acting`); `remove` of a user removes
-its active agent at the same `seq`; an agent is removed by itself (leaving), its user (or the user's agent) or an admin;
-`remove`/`role` by a principal whose subject is the author's user counts as the user leaving or demoting itself
-(`rotation.self_owed`). `trust {subject}` (ADR-082 section 9.1 as amended): the user (or its active agent, `acting(by)
-== subject`) confirms its membership in this org explicitly; `anchor` becomes the entry's signer, except that the
-user's own confirmation stays (a later `trust` by an agent, e.g. a superseded one still active in this log, changes
-nothing); `log_rights` for anybody else, or a subject that is no active user member. Nothing else anchors.
+org, except an agent of the same user with the same keys and generation that was removed with its user; `cert` is
+valid under the user's signing key in the state before the entry. The generation and the effect depend on
+`alongside` (ADR-432):
+
+- without it (the form of ADR-082 before ADR-432): `gen` is greater than the generation of every other agent of the
+  user in the log, and every active agent of the user is replaced (removed at the same `seq`); `cert` must be of the
+  form of ADR-082 (`v: 1`);
+- with `alongside: true`: `gen` differs from the generation of every other agent of the user in the log and is greater
+  than the generation of every agent of the user added without `alongside` (an agent such an entry superseded never
+  comes back); no other agent is touched, so a user has any number of active agents. `cert` may be of either form
+  (`v: 1` or `v: 2`).
+- an entry the agent writes itself (`agent_add` with `by == subject`, or the `agent` member of `genesis`/`accept`,
+  signed by the agent's key) with `alongside`: `gen` is in addition greater than the generation of every agent of the
+  user in the log; an older agent is added only by its user.
+
+An agent authors every other entry with the rights of its user (`OrgState.acting`); `remove` of a user removes all its
+active agents at the same `seq`; an agent is removed by itself (leaving), its user (or one of the user's agents) or an
+admin; `remove`/`role` by a principal whose subject is the author's user counts as the user leaving or demoting itself
+(`rotation.self_owed`). `trust {subject}` (ADR-082 section 9.1 as amended): the user (or any of its active agents,
+`acting(by) == subject`) confirms its membership in this org explicitly; the entry's signer joins the user's `anchors`
+(each signer once, in the order of their first `trust`), except that the user's own confirmation already covers
+everything (a later `trust` by an agent, e.g. a superseded one still active in this log, changes nothing);
+`log_rights` for anybody else, or a subject that is no active user member. Nothing else anchors. With several agents
+(ADR-432) the confirmation of each signer counts on its own: the revocation of one of them withdraws only its own.
 When a user (or its agent) removes its agent, or an `agent_add` replaces it, the R of that agent is owed by the user
-(`OrgState.agent_owed`): the user or its active agent may `rotate` those scopes without the admin or write right; a
-`rotate` clears the scope from `agent_owed` and from `pending`.
+(`OrgState.agent_owed`): the user or any of its active agents may `rotate` those scopes without the admin or write
+right; a `rotate` clears the scope from `agent_owed` and from `pending`. The R of a removed agent does not shrink
+because other agents of its user stay: it held the keys itself.
 
 Support (ADR-096): `support_grant {wg, access}` by an active admin or a user with effective `write` on the workgroup
 (`OrgState.can_release`, an agent with its user's rights), the workgroup writable and the access different from the
@@ -52,7 +75,8 @@ client sends when the org lost platform access; an admin's `remove` keeps it out
 `platform_seq` names in the verifier's platform state (`log_signature` without one); at the hub also platform access
 and a still valid certification (`log_rights`). Every other `device_assign_org` stays an admin entry.
 
-`now` (hub receipt time) switches on the checks that only the hub can make at append time: invitation expiry and,
+`now` (hub receipt time) switches on the checks that only the hub can make at append time: invitation expiry, the
+`accept` and the `invite_revoke` of an invitation that ended with its creator's admin right and,
 for `device_assign` of a platform device, that the org has platform access (ADR-026, the hub answers
 `platform_access_denied` before; here `log_rights` as backstop) and that the certification named by `platform_seq`
 is still valid. A reader replaying the log checks neither (history stays valid). L9/L10 are `entries.check_extends`
@@ -96,9 +120,22 @@ def _signer(body: Body, own: str) -> str:
     return own if agent is None else agent["pub"]["sig"]
 
 
-def _add_agent(state: OrgState, user: str, agent: Body, seq: int) -> OrgState:
-    """The agent rule of ADR-082 sections 1 and 9.1 (`log_agent`); replaces the user's active agent."""
+def _cert_valid(user_sig: str, agent: Body, user: str, *, alongside: bool) -> bool:
+    """The user's certificate of the agent: a certificate of the current form (`v: 2`, ADR-432) only in an entry that
+    adds its agent `alongside`, one of the form of ADR-082 (`v: 1`) in either form of the entry."""
+    versions = agent_format.CERT_VERSIONS if alongside else (agent_format.CERT_VERSION_REPLACING,)
+    agent_id, pub, gen = cast(str, agent["id"]), agent["pub"], agent["gen"]
+    texts = [agent_format.cert_text(agent_id, pub, user, gen, version) for version in versions]
+    return any(signature_valid(b64u_decode(user_sig), agent["cert"], text) for text in texts)
+
+
+def _add_agent(state: OrgState, user: str, agent: Body, seq: int, *, by_agent: bool) -> OrgState:
+    """The agent rule of ADR-082 sections 1 and 9.1 and ADR-432 (`log_agent`): without `alongside` the new agent
+    replaces every active agent of the user, with it the user's other agents stay. An entry written by the agent
+    itself (`by_agent`: an `agent_add` with `by == subject`, or the `agent` member of `genesis`/`accept`) adds it
+    `alongside` only above the generation of every agent of the user in the log; below, only the user adds it."""
     agent_id, gen, pub = cast(str, agent["id"]), cast(int, agent["gen"]), cast(dict[str, str], agent["pub"])
+    alongside = agent.get("alongside") is True
     parent = state.member(user)
     former = state.principals.get(agent_id)
     # a new agent, or the same agent (keys, generation) coming back after it was removed together with its user
@@ -106,25 +143,33 @@ def _add_agent(state: OrgState, user: str, agent: Body, seq: int) -> OrgState:
     allowed = former is None or (
         former.removed_with_user and former.parent == user and former.gen == gen and (former.kem, former.sig) == keys
     )
-    newest = all(gen > cast(int, p.gen) for p in state.principals.values() if p.parent == user and p.id != agent_id)
+    others = [p for p in state.principals.values() if p.parent == user and p.id != agent_id]
+    if alongside and not by_agent:  # a generation is never reused and never older than a replacing agent
+        ordered = all(gen != p.gen and (p.alongside or gen > cast(int, p.gen)) for p in others)
+    else:  # the form of ADR-082, and an agent adding itself: above every other agent of the user in the log
+        ordered = all(gen > cast(int, p.gen) for p in others)
     valid = (
         parent is not None
         and parent.kind == USER
         and allowed
-        and newest
-        and signature_valid(b64u_decode(parent.sig), agent["cert"], agent_format.cert_text(agent_id, pub, user, gen))
+        and ordered
+        and _cert_valid(parent.sig, agent, user, alongside=alongside)
     )
     if not valid:
         fail("log_agent")
     principals = dict(state.principals)
-    replaced = state.agent_of(user)
-    if replaced is not None:
-        principals[replaced.id] = replace(replaced, removed_seq=seq)
-    principals[agent_id] = Principal(agent_id, AGENT, AGENT, pub["kem"], pub["sig"], seq, parent=user, gen=gen)
+    replaced = [] if alongside else state.agents_of(user)
+    for found in replaced:
+        principals[found.id] = replace(found, removed_seq=seq)
+    # an agent that comes back keeps the mark of its first entry: one added in the older form superseded the agents
+    # below it, and its return `alongside` does not take that back (ADR-432 section 1, `wraps.revoked_agents`)
+    marked = alongside and (former is None or former.alongside)
+    principals[agent_id] = Principal(
+        agent_id, AGENT, AGENT, pub["kem"], pub["sig"], seq, parent=user, gen=gen, alongside=marked
+    )
     after = replace(state, principals=principals)
-    if replaced is None:
-        return after
-    return _owe(after, rotation.required_set(state, after, replaced.id), user)
+    owed = frozenset(scope for found in replaced for scope in rotation.required_set(state, after, found.id))
+    return _owe(after, owed, user) if owed else after
 
 
 def _owe(state: OrgState, scopes: frozenset[Scope], user: str) -> OrgState:
@@ -138,7 +183,7 @@ def _join_agent(state: OrgState, body: Body, seq: int) -> OrgState:
     if agent is None:
         return state
     user = cast(str, body["subject"])
-    after = _add_agent(state, user, agent, seq)
+    after = _add_agent(state, user, agent, seq, by_agent=True)  # the agent's key signs the entry
     joined = replace(after.principals[user], join_agent=cast(str, agent["id"]))
     return replace(after, principals={**after.principals, user: joined})
 
@@ -175,7 +220,8 @@ def _accept(state: OrgState, body: Body, entry: Body, seq: int, now: datetime | 
     invite = state.invites.get(cast(str, body["invite_id"]))
     if invite is None:
         fail("invite_not_in_log")
-    if invite.revoked_seq is not None:
+    # an invitation that ended with its creator's admin right: refused at the hub, kept in a replayed history
+    if invite.revoked_seq is not None and (now is not None or not invite.creator_ended):
         fail("invite_revoked")
     if invite.accepted_seq is not None:
         fail("invite_consumed")
@@ -268,28 +314,46 @@ def _invite(state: OrgState, body: Body, seq: int) -> OrgState:
         wgs=dict(wgs),
         expires=cast(str, body["expires"]),
         seq=seq,
+        created_by=state.acting(cast(str, body["by"])),
     )
     return replace(state, invites={**state.invites, invite.invite_id: invite})
 
 
-def _invite_revoke(state: OrgState, body: Body, seq: int) -> OrgState:
+def _end_invites(state: OrgState, user: str, seq: int) -> OrgState:
+    """`user` lost its admin right at `seq` (`remove`, demotion): every invitation it created that is still open is
+    revoked at `seq` (module docstring)."""
+    ended = {
+        invite.invite_id: replace(invite, revoked_seq=seq, creator_ended=True)
+        for invite in state.invites.values()
+        if invite.created_by == user and invite.revoked_seq is None and invite.accepted_seq is None
+    }
+    return replace(state, invites={**state.invites, **ended}) if ended else state
+
+
+def _invite_revoke(state: OrgState, body: Body, seq: int, now: datetime | None) -> OrgState:
     invite = state.invites.get(cast(str, body["invite_id"]))
     if invite is None:
         fail("invite_not_in_log")
     if invite.accepted_seq is not None:
         fail("invite_consumed")
     if invite.revoked_seq is not None:
+        # an invitation that ended with its creator's admin right: refused at the hub; replayed, the revocation makes
+        # the end final, so a later accept is refused by every reader (module docstring)
+        if now is None and invite.creator_ended:
+            return replace(state, invites={**state.invites, invite.invite_id: replace(invite, creator_ended=False)})
         fail("invite_revoked")
     return replace(state, invites={**state.invites, invite.invite_id: replace(invite, revoked_seq=seq)})
 
 
-def _role(state: OrgState, body: Body) -> OrgState:
+def _role(state: OrgState, body: Body, seq: int) -> OrgState:
     principal = state.member(cast(str, body["subject"]))
     if principal is None or principal.kind != USER or principal.role == body["role"]:
         fail("log_rights")
     if principal.role == ADMIN and state.admins() == [principal.id]:
         fail("last_admin")
     after = replace(state, principals={**state.principals, principal.id: replace(principal, role=str(body["role"]))})
+    if principal.role == ADMIN:  # a demotion ends the invitations of the former admin
+        after = _end_invites(after, principal.id, seq)
     if rotation.self_owed(state, body):
         # self-demotion: like leaving, the subject cannot rotate what it no longer reads (ADR-058 section 3)
         after = replace(after, pending=after.pending | rotation.lost(state, after, body))
@@ -429,8 +493,7 @@ def _remove(state: OrgState, body: Body, seq: int) -> OrgState:
     # an agent removed by its user, the user's agent or itself is revoked in every log (`wraps.revoked_agents`)
     by_owner = found.parent is not None and state.acting(by) == found.parent
     principals = {**state.principals, subject: replace(found, removed_seq=seq, removed_by_owner=by_owner)}
-    agent = state.agent_of(subject)
-    if agent is not None:  # "with its user" (ADR-082 section 9.2)
+    for agent in state.agents_of(subject):  # "with its user" (ADR-082 section 9.2), every one of them (ADR-432)
         principals[agent.id] = replace(agent, removed_seq=seq, removed_with_user=True)
     after = replace(
         state,
@@ -439,6 +502,7 @@ def _remove(state: OrgState, body: Body, seq: int) -> OrgState:
         assignments={key: value for key, value in state.assignments.items() if key[0] != subject},
         org_assignments={key: value for key, value in state.org_assignments.items() if key != subject},
     )
+    after = _end_invites(after, subject, seq)
     if rotation.self_owed(state, body):
         # leaving: the leaver cannot rotate (L8), so the rotation is owed by the remaining holders
         after = replace(after, pending=after.pending | rotation.lost(state, after, body))
@@ -519,27 +583,37 @@ def _agent_add(state: OrgState, body: Body, entry: Body, seq: int) -> OrgState:
     _rights(by == subject or cast(Principal, author).active)
     if by not in (user, subject):
         fail("log_agent")
-    return _add_agent(state, user, {"id": subject, **{k: body[k] for k in ("pub", "gen", "cert")}}, seq)
+    return _add_agent(
+        state,
+        user,
+        {"id": subject, **{k: body[k] for k in ("pub", "gen", "cert", "alongside") if k in body}},
+        seq,
+        by_agent=by == subject,
+    )
 
 
 def _trust(state: OrgState, body: Body) -> OrgState:
-    """`trust {subject}`: the user, or its active agent acting for it, confirms the user's membership in this org
-    (ADR-082 section 9.1 as amended); `anchor` becomes the signer, but the user's own confirmation stays: an agent that
-    is still active here although it is superseded elsewhere cannot withdraw it. The clients write it only after the
-    person confirmed the org by name; an `agent_add`, a re-pairing or a clean-up never anchors."""
+    """`trust {subject}`: the user, or one of its active agents acting for it, confirms the user's membership in this
+    org (ADR-082 section 9.1 as amended); the signer joins the user's `anchors`. The user's own confirmation covers
+    everything, so nothing changes after it: an agent that is still active here although it is superseded elsewhere
+    cannot add to it. With several agents (ADR-432) each signer's confirmation counts on its own, so revoking one of
+    them later does not withdraw the confirmation of another. The clients write it only after the person confirmed the
+    org by name; an `agent_add`, a re-pairing or a clean-up never anchors."""
     by, subject = cast(str, body["by"]), cast(str, body["subject"])
     member = state.member(subject)
     _rights(member is not None and member.kind == USER and state.acting(by) == subject)
-    if cast(Principal, member).anchor == subject:
+    anchors = cast(Principal, member).anchors
+    if subject in anchors or by in anchors:
         return state
-    return replace(state, principals={**state.principals, subject: replace(cast(Principal, member), anchor=by)})
+    confirmed = replace(cast(Principal, member), anchors=(*anchors, by))
+    return replace(state, principals={**state.principals, subject: confirmed})
 
 
 Transition = Callable[[OrgState, Body, int, _Context], OrgState]
 _ADMIN_ONLY: dict[str, Transition] = {
     "invite": lambda state, body, seq, _c: _invite(state, body, seq),
-    "invite_revoke": lambda state, body, seq, _c: _invite_revoke(state, body, seq),
-    "role": lambda state, body, _s, _c: _role(state, body),
+    "invite_revoke": lambda state, body, seq, ctx: _invite_revoke(state, body, seq, ctx.now),
+    "role": lambda state, body, seq, _c: _role(state, body, seq),
     "wg_create": lambda state, body, seq, _c: _wg_create(state, body, seq),
     "wg_archive": lambda state, body, seq, _c: _wg_archive(state, body, seq),
     "grant": lambda state, body, _s, _c: _grant(state, body),

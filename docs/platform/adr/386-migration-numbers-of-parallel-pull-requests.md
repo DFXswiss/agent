@@ -5,7 +5,11 @@ merge and the branch that is not merged yet takes the free number by itself). Se
 the branch keeper, section 4 in the harness rules; section 5 rests with the CI task (#285). Superseded for ID series
 by [ADR-504](504-migration-ids-instead-of-numbers.md): in a series that `.agent/migration-ids.json` names, sections 1
 to 4 hold with IDs instead of numbers as ADR-504 §6 says (no `taken`, no `gap`; the keeper converts and restamps);
-numbered series keep this ADR, amended by ADR-504 §7 for the repair of a duplicate.
+numbered series keep this ADR, amended by ADR-504 §7 for the repair of a duplicate. Amended by
+[ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md) (2026-12-07): `pr show` passes `migrations` on
+only when it reads the pull request through a device (`--fresh`, a kept conflict, no current state; amendment
+"2026-12-07, ADR-608").
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §3 - the keeper's renumbering merge commit is computed, signed and pushed by the central executor, with the workspace export and import sealed between the guest and the central executor (§2, §4, P4); devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
@@ -202,3 +206,12 @@ fast answer: it needs no VM and is red within one poll.
   device.
 - Nothing changes for the loaders, `schema_version`, backups or goldens.
 - Two open pull requests with the same number are both green until one is merged; each names the other.
+
+## Amendment (2026-12-07, ADR-608)
+
+Section 2, bullet "Pull requests" page, "the agent tool's `pr show` passes the field on": since
+[ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md) `pr list` and `pr show` show the state the
+platform keeps while the hub calls it current and then read no pull request through a device (except `pr show` of a
+kept `conflict`), so they carry no `pull` and no `migrations`; with `--fresh` both carry them. `pr show` passes `migrations` on when it reads the pull request through a device: with `--fresh`,
+for a kept `conflict`, and for a link without a current state. The web reads every link without an outcome through a
+device and shows the field as before.

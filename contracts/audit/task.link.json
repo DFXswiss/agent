@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/task.link.json",
+  "title": "audit detail task.link",
+  "description": "detail of audit rows with action task.link: a link between two tasks was created (ADR-455 section 4); one row on each of the two tasks (task_id of the row), direction seen from that task. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "link_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "kind": {
+      "$ref": "../common.json#/$defs/task_link_kind"
+    },
+    "other_task_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "direction": {
+      "$ref": "../common.json#/$defs/task_link_direction"
+    }
+  },
+  "required": [
+    "link_id",
+    "kind",
+    "other_task_id",
+    "direction"
+  ],
+  "additionalProperties": false
+}

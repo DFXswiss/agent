@@ -8,7 +8,7 @@ known or not, is `404 not_found`. Without a cursor the pull covers every scope t
 What a scope returns:
 
 - workgroup scope: every kind except the watched kinds (`agent_hub.events.watched`: the browser record is read only
-  by browsers, ADR-085), `support.info` (ADR-096) and `ci.check` (ADR-691);
+  by browsers, ADR-085), `support.info` (ADR-096), `ci.check` (ADR-691) and `task.fields` (ADR-455);
 - org scope: `org.profile`, `wg.profile`, `member.profile`, `device.profile` and the org-level whiteboard kinds.
 
 `kinds` narrows this further (an unknown kind is `400 request_invalid`; a watched kind is never returned). The
@@ -43,7 +43,8 @@ is drained when it has none left, and the first one that has an event ends the p
 are not drained. For a pull in the runner's form (cursors, no `kinds`) the route
 stores them with `record_drained` in `device_presence.inbox_drained` (in a transaction of its own, after the read);
 the scheduler prefers a device that drained the workgroup's scope (`agent_hub.scheduler.load`). A connect clears the
-list (`agent_hub.stream.presence.connect`).
+list (`agent_hub.stream.presence.connect`); a pull while the device's connection has ended records nothing (the
+list says nothing after the device was away).
 """
 
 from __future__ import annotations
@@ -70,10 +71,13 @@ HELD = LogCache(4096)
 PAGE_DEFAULT = 200
 PAGE_MAX = 1000
 WG_KINDS = (
-    frozenset(rule.kind for rule in KIND_RULES if rule.scope != ORG) - watched.KINDS - {"support.info", "ci.check"}
+    frozenset(rule.kind for rule in KIND_RULES if rule.scope != ORG)
+    - watched.KINDS
+    - {"support.info", "ci.check", "task.fields"}
 )
-"""Every workgroup kind but the watched ones, `support.info` (names for support persons only, ADR-096) and `ci.check`
-(the CI page of the web reads it; no device needs it, and a device of an older version knows no such kind, ADR-691)."""
+"""Every workgroup kind but the watched ones, `support.info` (names for support persons only, ADR-096), `ci.check`
+(the CI page of the web reads it; no device needs it, and a device of an older version knows no such kind, ADR-691)
+and `task.fields` (custom field values of captured tasks: sessions never need them, ADR-455)."""
 ORG_KINDS = frozenset(
     {
         "org.profile",
@@ -231,6 +235,6 @@ def record_drained(connection: Connection, device_id: UUID | str, drained: Seque
     found = sorted(drained)
     connection.execute(
         "UPDATE hub.device_presence SET inbox_drained = %s::uuid[]"
-        " WHERE device_id = %s AND inbox_drained IS DISTINCT FROM %s::uuid[]",
+        " WHERE device_id = %s AND disconnected_at IS NULL AND inbox_drained IS DISTINCT FROM %s::uuid[]",
         (found, device_id, found),
     )

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/subscriptions-list.response.json",
   "title": "GET /v1/me/subscriptions response",
-  "description": "Every Claude subscription of the caller, newest change first, each with its newest reading (03-api.md section 4.8, ADR-090).",
+  "description": "Every Claude subscription of the caller, newest change first, each with its newest reading (03-api.md section 4.8, ADR-090), and the subscriptions of other owners the caller's sessions may use (ADR-703).",
   "type": "object",
   "properties": {
     "subscriptions": {
@@ -12,6 +12,15 @@
       },
       "minItems": 0,
       "maxItems": 200
+    },
+    "shared": {
+      "type": "array",
+      "description": "ADR-703, ADR-788: every subscription of another owner the caller's sessions may use - all of them, never cut (what a session may be placed on is shown; complete by design like the membership of an organization, the schema's bound is the most one answer holds within the 8 MiB the signed clients accept, agent_hub.subscriptions.shared.SHARED_ANSWER, logged by the hub when exceeded) -, newest change first; absent from an older hub, which also sent shared_truncated (no longer a field: SUB-SHARED-ALL)",
+      "items": {
+        "$ref": "objects.json#/$defs/shared_subscription_row"
+      },
+      "minItems": 0,
+      "maxItems": 5000
     }
   },
   "required": [

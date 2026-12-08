@@ -5,6 +5,7 @@ exhaustion moves running sessions, blocks survive a restart, the operator's subs
 §3 (case "own hardware + DFX access" is reachable and is booked from the provider's figures) and ADR-076 §1 (two new
 attention reasons). §8 added 2026-11-30 (HOT-39): no own subscription of an account that is already an organization's
 subscription.
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §7: the DFX key issuer and its management key are central.
 
 - [KONZEPT](../KONZEPT.md): [§4 Punkt 4](../KONZEPT.md#k-4-b4), [§6 Punkt 2](../KONZEPT.md#k-6-b2), [Idee 45](../KONZEPT.md#k-idee-45), [Idee 46](../KONZEPT.md#k-idee-46), [E-02](../KONZEPT.md#e-02), [E-04](../KONZEPT.md#e-04), [E-05](../KONZEPT.md#e-05), [E-07](../KONZEPT.md#e-07), [E-11](../KONZEPT.md#e-11), [E-19](../KONZEPT.md#e-19), [A4](../KONZEPT.md#a-4)
 - Deviates from DESIGN.md: no
@@ -57,7 +58,8 @@ subscription.
 - **Trigger**: a gateway `usage` record with status `429` of a session on such an access. **Confirmation**:
   - *readable quota* – the runner reads the usage endpoint with the same token at once (at most once per access per
     `CHECK_S` = 60 s): the access is exhausted when one of the windows of the whole subscription (`five_hour`,
-    `seven_day`; a per-model `weekly:<model>` window does not count – Claude Code changes the model itself) reports
+    `seven_day`; a per-model `weekly:<model>` window does not count – Claude Code changes the model itself –, except
+    for a session on a required model: there the week of its model family counts too, [ADR-641](641-choose-the-model-of-every-task.md) §6) reports
     `used_percent >= 100` with `resets_at` in the future; it is exhausted **until the latest `resets_at` of those full
     windows** (the provider's own release time). A read the endpoint does not answer (another status – its own `429`
     too –, a malformed document, a transport error) is repeated by the step `model_fallback` until it is answered or
@@ -80,7 +82,9 @@ subscription.
   of the session that completed it (one block, deferral or mark per session per 10 min), so one guest cannot take
   the pool.
 - **Shared limit of the per-device DFX key** (§7): a `402` of an org device's `platform` session (the key's `limit`
-  is reached before the issuer raised it) marks `dfxkey:<device_id>` until `now + 120 s` (two issuer polls).
+  is reached before the issuer raised it) marks `dfxkey:<device_id>` until `now + 120 s` (two issuer polls). While the
+  issuer's room of the day is used up (§7) the limit is not raised until 00:00 UTC, so each further `402` marks it
+  again until then.
 
 ### 3. Order: the next available access of the same cost class
 `model.access.resolve` walks the steps of the preference as before (`auto`: own subscription → own API key → operator
@@ -183,7 +187,8 @@ Reconcile step `model_fallback` (after `billing`, on every desired state and eve
   request was refused because the former subscription does not cover <model>. Continue the interrupted work."`.
 - **Human**: every switch writes the audit row `session.model_switched` (from/to access and model, cause, until;
   metadata only) and an in-app notification to the task's owner ("Modell gewechselt: … → …"); the task view shows the
-  line. A wait is the attention record of the task (ADR-076): `blocked/quota_wait` "Wartet auf Modellkontingent –
+  line, from the newest such row the hub serves with the task (`model_switch` of `GET /v1/tasks/{task}`; change note
+  of 2026-12-04, contracts/changes/TASK-SESSION-FACTS.md). A wait is the attention record of the task (ADR-076): `blocked/quota_wait` "Wartet auf Modellkontingent –
   weiter um 14:05" when no person is needed (counted under "No agent", never "Running": no agent works while it
   waits; `working/quota_wait` before 2026-12-01), `needs_decision/quota_choice` "Dein Abo ist bis 14:05 erschöpft – mit
   DFX-Zugang weiterarbeiten?" when `dfx_choice` is set. The card offers "Mit DFX-Zugang weiterarbeiten" (`POST
@@ -215,7 +220,8 @@ Reconcile step `model_fallback` (after `billing`, on every desired state and eve
   (until the latest reset of its full windows, or by its latest limit). `GET /v1/me/subscriptions` names the same state
   for every subscription record of the caller (`state {usable, binding, release}`), always over the windows its
   reading shows (for the own subscription those of the newest measuring device, with its latest limit), so the page "My
-  subscriptions" and its card count "usable now" and the next release by the rule of this summary. Shares are shown as
+  subscriptions" counts "usable now" and the next release by the rule of this summary (its card on the home page is
+  gone since [ADR-642](642-every-view-in-one-place.md), 2026-12-04). Shares are shown as
   what is left (100 % less the used share; a window whose reset has passed is free again) in the settings sections and
   on that page alike.
 - The runner sends the new fields and items only to a hub whose device state carries `model_fallback: {api: 1}`;
@@ -246,8 +252,9 @@ operator needs one of an organization account.)
   `dfx_keys.requests: [{request_id, org_id, device_id, device_kem}]` (`device_kem` from the hub's device registry).
   Before creating, the issuer deletes a key named for the same request that a crash left behind (lookup by name). It
   creates one key per org device (`name` = `dfx-` + the request ID – its first characters are the time part of a
-  UUIDv7 and would not tell requests apart –, `limit` = the request's `headroom_usd` when the hub names one, else 0
-  until the first poll sets it), seals it with HPKE to `device_kem` (info binds request, org, device, `device_kem` and key reference),
+  UUIDv7 and would not tell requests apart –, `limit` = `min(headroom_usd, AGENT_RUNNER_DFX_KEY_MAX_HEADROOM_USD)`, at
+  most the issuer's room left of the day; a request without room, or while that room is used up, gets no key, see
+  "Bounding the cost"), seals it with HPKE to `device_kem` (info binds request, org, device, `device_kem` and key reference),
   signs the envelope with its device signing key, forgets the key and sends `dfx_key_issued {request_id, org_id,
   device_id, key_ref, envelope}`. The hub stores the envelope (ciphertext only) in `hub.dfx_key` and delivers it in the
   org device's state (`dfx_key_held`).
@@ -272,9 +279,15 @@ operator needs one of an organization account.)
 - **Bounding the cost**: on every poll the issuer sets `limit = spent + headroom_usd`. The hub divides the org's
   balance (divided by the `platform` factor) evenly over the org's keys, at most `AGENT_HUB_DFX_KEY_HEADROOM_USD`
   (default 5) each, so the sum of all keys' room never exceeds the credit; the issuer caps it once more at
-  `AGENT_RUNNER_DFX_KEY_MAX_HEADROOM_USD` (default 5), so a compromised hub cannot raise a limit beyond that. An
-  exhausted organization gets `disabled: true` (switched off at the provider); a device that leaves the organization
-  or is removed gets `revoke: true` (the key is deleted, the hub drops the envelope).
+  `AGENT_RUNNER_DFX_KEY_MAX_HEADROOM_USD` (default 5), so a compromised hub cannot raise a limit beyond that. Each
+  issuer also keeps two bounds of its own: at most `AGENT_RUNNER_DFX_KEY_MAX_KEYS` (default
+  1000) keys in total, those being revoked included until they are deleted, by the issuer or at the provider
+  (further requests are refused), and at
+  most `AGENT_RUNNER_DFX_KEY_MAX_USD_PER_DAY` (default 500) of room granted to all its keys together per UTC day (a new
+  key's limit and every raise above the highest limit counted for the key count, kept in the runner's store across
+  restarts; beyond it a request gets no key and limits stay where they are until the next day). An exhausted
+  organization gets `disabled: true` (switched off at the provider); a device that leaves the organization or is
+  removed gets `revoke: true` (the key is deleted, the hub drops the envelope).
 - **Controlled stop on own hardware**: the credit pause of ADR-062 §6 now also acts on an org device for every
   session whose access is `platform` (a DFX key); sessions on own access there are never touched.
 - **Operator subscriptions stay on platform devices** (open question F2; ADR-052 §2): no token of the operator's pool
@@ -291,7 +304,10 @@ still. The hub never sees a token, so whoever holds one names its account:
   address. `hub.subscription_account` keeps the newest naming per record (`upload` or `measured`; NULL when a write
   named none, so a late reading of a replaced token cannot name the old account again).
 - **Duplicate**: an own subscription (the primary record) whose account is named by a further subscription record whose
-  mirrored use lists an organization the owner is an active member of. The operator's pool (`pool`) does not count.
+  mirrored use lists an organization the owner is an active member of (amended by
+  [ADR-788](788-one-rule-for-the-subscription-list-and-placement.md): and the further record's owner as well - the one
+  rule of list and placement; a record that rule does not release never serves the owner's sessions, so it makes
+  nothing a duplicate). The operator's pool (`pool`) does not count.
 - **Refused at upload**: `PUT /v1/me/credentials/claude_subscription` takes the optional `account_ref`; for a duplicate
   the hub answers `409 subscription_duplicate_account` and stores nothing. The agent tool reads the profile before every
   write (`claude connect`, `sync`, `watch`, `setup-token`); a token the endpoint refuses (`401`/`403`, every setup token)
@@ -327,9 +343,9 @@ still. The hub never sees a token, so whoever holds one names its account:
   account and places it on the issuing platform device; without it own hardware simply has no DFX access (as before).
 - Guest unchanged: the runner learns the release time from the usage endpoint, not from the `429` headers (the guest
   journal carries the status only).
-- Residual risk: a compromised hub could obtain a limited key by naming a key of its own as `device_kem` – money up
-  to the issuer's cap, booked and visible, never content (the issuer does not hold the org log to check the KEM key
-  against the device's enrolment).
+- Residual risk: a compromised hub could obtain a limited key by naming a key of its own as `device_kem` – money
+  within each issuer's bounds (`AGENT_RUNNER_DFX_KEY_MAX_USD_PER_DAY`, `AGENT_RUNNER_DFX_KEY_MAX_KEYS`), booked and
+  visible, never content (the issuer does not hold the org log to check the KEM key against the device's enrolment).
 - Each device learns an exhaustion itself (one provider check at its first `429`); the limits are not shared through
   the hub.
 - §8: hub migration 0047 (`hub.subscription_account`), the error `subscription_duplicate_account`, the request field

@@ -68,7 +68,7 @@ from tests.platform.hub.conftest import (
 )
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import Actor, World
-from tests.platform.tool.conftest import PairRun, Tool, fragment, make_tool, post_form, wait_for
+from tests.platform.tool.conftest import PairRun, Tool, fragment, make_tool, opened_redirect, post_form
 
 ROOT_KEY = b64u_encode(raw_public(root_private_key()))
 Ring = dict[tuple[str, str, int], bytes]
@@ -258,7 +258,9 @@ def confirmation(real: RealHub, who: Person, pairing_id: str, secret: bytes) -> 
     kem = b64u_decode(pub["kem"], 32)
     user = who.id
     cert = agent_format.sign_cert(who.actor.identity.sig, pairing_id, pub, user, gen)
+    # added next to the person's other agents, as every client writes it since ADR-432
     add = {"type": "agent_add", "subject": pairing_id, "user": user, "pub": pub, "gen": gen, "cert": cert}
+    add["alongside"] = True
     _held, cred = browser_ring(real, who)
     cred_wraps = []
     for epoch, key in sorted(cred.items()):
@@ -311,7 +313,7 @@ def pair(real: RealHub, who: Person, *extra: str) -> dict[str, Any]:
 
     run.thread = threading.Thread(target=target, daemon=True)
     run.thread.start()
-    link = fragment(wait_for(lambda: who.tool.opened()[seen:] and who.tool.opened()[seen], 30))
+    link = fragment(opened_redirect(who.tool, seen, 30)[1])
     pairing_id = link["p"]
     kem, sig, _answer = _pairing_keys(real, pairing_id)
     assert link["f"] == agent_format.fingerprint(kem, sig)  # the page shows the fingerprint of the hub's keys
@@ -338,6 +340,21 @@ def confirm_remote(real: RealHub, who: Person, pairing_id: str, code: str) -> st
     body["handover_ct"] = agent_format.seal_handover(kem, pairing_id, who.id, secret, ROOT_KEY)
     _confirm(real, who, pairing_id, body)
     return agent_format.format_code(agent_format.return_code(secret, pairing_id, who.id))
+
+
+def online(real: RealHub, device: Actor) -> None:
+    """The device holds its live channel: a presence row with a fresh heartbeat. The hub prefers only an online device
+    for a sign-in (`GET /v1/me/devices?purpose=...`, 03-api.md section 4.1), and the tool sends its request to that
+    one."""
+    now = real.harness.clock()
+    real.fleet.execute(
+        "INSERT INTO hub.device_presence (device_id, hub_instance, connected_at, last_heartbeat_at)"
+        " VALUES (%s, 'test', %s, %s) ON CONFLICT (device_id) DO UPDATE SET last_heartbeat_at = EXCLUDED"
+        ".last_heartbeat_at, disconnected_at = NULL",
+        device.id,
+        now,
+        now,
+    )
 
 
 def run_ok(tool: Tool, *argv: str, stdin: str = "") -> dict[str, Any]:

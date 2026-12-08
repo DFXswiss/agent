@@ -14,10 +14,12 @@ import pytest
 
 from agent_runner.mac import box as box_module
 from agent_runner.mac.box import (
+    FINGERPRINT_RE,
     BoxShell,
     MacError,
     Probe,
     SshControl,
+    fingerprint,
     parse_host_key,
     parse_probe,
     run_command,
@@ -150,11 +152,15 @@ PROBE = {
     "accounts": ["agentctl"],
     "workspace": False,
     "helper": True,
+    "screen_local": True,
 }
 
 
 def test_parse_probe_accepts_only_the_closed_shape() -> None:
-    assert parse_probe(answer(PROBE)) == Probe(PROBE["generation"], ("agentctl",), False, True)  # type: ignore[arg-type]
+    generation = PROBE["generation"]
+    assert isinstance(generation, str)
+    assert parse_probe(answer(PROBE)) == Probe(generation, ("agentctl",), False, True, True)
+    assert parse_probe(answer({**PROBE, "screen_local": False})).screen_local is False
     bad = [
         answer(PROBE, code=1),
         answer(PROBE, truncated=True),
@@ -168,6 +174,8 @@ def test_parse_probe_accepts_only_the_closed_shape() -> None:
         answer({**PROBE, "accounts": ["a"] * 65}),
         answer({**PROBE, "workspace": "no"}),
         answer({**PROBE, "helper": 1}),
+        answer({**PROBE, "screen_local": "yes"}),
+        answer({key: value for key, value in PROBE.items() if key != "screen_local"}),  # a helper without the check
     ]
     for result in bad:
         with pytest.raises(MacError):
@@ -179,6 +187,14 @@ def test_parse_host_key() -> None:
     for text in ("", f"h {KEY}\nh ssh-ed25519 {'B' * 68}\n", "h ssh-rsa AAAA\n"):
         with pytest.raises(MacError):
             parse_host_key(text)
+
+
+def test_fingerprint_is_the_one_ssh_keygen_prints() -> None:
+    # `ssh-keygen -lf` of a generated key: `256 SHA256:K96QeI2JgYUYK8WsxDwt9FKq99a4q1E/OIAjp+kG6dA x (ED25519)`
+    key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAc0RznY5Gmxqc3NTrZsEhWQE89CsUz3KRJ/uqe5p8qV"
+    assert parse_host_key(f"192.0.2.2 {key}\n") == key
+    assert fingerprint(key) == "SHA256:K96QeI2JgYUYK8WsxDwt9FKq99a4q1E/OIAjp+kG6dA"
+    assert FINGERPRINT_RE.fullmatch(fingerprint(KEY)) is not None
 
 
 def test_ssh_control_pins_probes_and_adds_accounts(tmp_path: Path) -> None:

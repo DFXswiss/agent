@@ -10,6 +10,11 @@
       "online": true,
       "last_seen_at": "2026-12-01T21:22:00.000Z",
       "agent_version": "0.1.0",
+      "pause": {
+        "at": "2026-12-01T20:00:00.000Z",
+        "by": "01930003-0000-7000-8000-000000000002",
+        "reason": "Hardware maintenance until Friday"
+      },
       "capacity": {
         "vm_memory_budget_mib": 65536,
         "vm_memory_used_mib": 16384,
@@ -19,6 +24,16 @@
         "cpus": 24
       },
       "capacity_low": false,
+      "capacity_reasons": [],
+      "memory_use": {
+        "used_mib": 16384,
+        "budget_mib": 65536,
+        "share": 0.25,
+        "short": false,
+        "low_below_mib": 6553.6
+      },
+      "cpu_use": null,
+      "session_limit": null,
       "name_hint": "Mac Studio M5 Ultra",
       "latest": {
         "ts": "2026-12-01T21:22:00.000Z",
@@ -33,9 +48,24 @@
         "reachable": true,
         "state": "active",
         "free_vm_slots": 6,
-        "free_mem_bytes": 51539607552
+        "free_mem_bytes": 51539607552,
+        "net_rx_rate": null,
+        "net_tx_rate": null,
+        "mem_share": 0.625,
+        "disk_share": 0.25,
+        "guest_mem_available_share": null,
+        "stale_at": "2026-12-01T21:23:00.000Z"
       },
-      "stale": false
+      "stale": false,
+      "cpu_share": 0.14583333333333334,
+      "group_counts": {
+        "agent": 1,
+        "pool": 0,
+        "work": 0,
+        "ci": 0,
+        "stopped": 1,
+        "broken": 0
+      }
     }
   ],
   "vms": [
@@ -45,7 +75,11 @@
       "kind": "agent",
       "state": "running",
       "broken": false,
-      "size": { "cpus": 4, "memory_bytes": 8589934592, "disk_bytes": 53687091200 },
+      "size": {
+        "cpus": 4,
+        "memory_bytes": 8589934592,
+        "disk_bytes": 53687091200
+      },
       "org_id": "01930001-0000-7000-8000-000000000001",
       "wg_id": "01930002-0000-7000-8000-000000000001",
       "sessions": 22,
@@ -75,9 +109,17 @@
         "mem_psi_full_avg60": 0,
         "oom_kills": 0,
         "mem_state": "tight",
-        "mem_alarms": ["pressure"]
+        "mem_alarms": ["pressure"],
+        "net_rx_rate": null,
+        "net_tx_rate": null,
+        "mem_share": null,
+        "disk_share": 0.3725290298461914,
+        "guest_mem_available_share": 0.12903225806451613,
+        "stale_at": "2026-12-01T21:23:00.000Z"
       },
-      "stale": false
+      "stale": false,
+      "memory_share": null,
+      "group": "agent"
     },
     {
       "vm_id": "wvm-0a1b2c3d",
@@ -85,21 +127,37 @@
       "kind": "work",
       "state": "stopped",
       "broken": false,
-      "size": { "cpus": 4, "memory_bytes": 8589934592, "disk_bytes": null },
+      "size": {
+        "cpus": 4,
+        "memory_bytes": 8589934592,
+        "disk_bytes": null
+      },
       "org_id": "01930001-0000-7000-8000-000000000002",
       "wg_id": "01930002-0000-7000-8000-000000000002",
       "sessions": null,
       "session_id": "01a1ee56-5e00-7003-8f1b-340691d99f03",
       "latest": null,
-      "stale": true
+      "stale": true,
+      "memory_share": null,
+      "group": "stopped"
     }
   ],
   "orgs": [
-    { "org_id": "01930001-0000-7000-8000-000000000001", "private": false, "owner_id": null },
+    {
+      "org_id": "01930001-0000-7000-8000-000000000001",
+      "private": false,
+      "owner_id": null
+    },
     {
       "org_id": "01930001-0000-7000-8000-000000000002",
       "private": true,
       "owner_id": "01930003-0000-7000-8000-000000000001"
     }
-  ]
+  ],
+  "summary": {
+    "devices": 1,
+    "online": 1,
+    "vms": 2,
+    "memory_alarms": 1
+  }
 }

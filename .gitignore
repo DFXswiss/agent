@@ -26,3 +26,10 @@ src/agent_hub/static/*
 !src/agent_hub/static/.keep
 !web/build/
 !web/tests/build/
+
+# The OPAQUE binding (native/opaque): its cargo build and the wheel cache of platform-runner.yml
+native/opaque/target/
+.opaque-wheel/
+
+# The seconds per test file a shard of platform-runner.yml measures (PYTEST_SHARD_REPORT, scripts/pytest_shard.py)
+shard-times.json

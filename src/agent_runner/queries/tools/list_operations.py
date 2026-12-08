@@ -55,6 +55,7 @@ ERROR_CODES = frozenset(
         "repo_read_only",
         "mode_not_instructed",
         "mode_needs",
+        "device_short",
     }
 )
 """`contracts/enums/operation-error-codes.json` (a test compares them)."""
@@ -72,14 +73,17 @@ async def list_operations(call: QueryCall) -> QueryOutcome:
                 (call.session.task_id, scope.wg_id, limit),
             )
             rows = await cur.fetchall()
-            current = await guest_features.current_guest(conn, call.session.vm_id, guest_features.FORKS)
-        # a guest before HOT-33 knows no `repo_read_only` (`guest_features.older_code`)
+            forks = await guest_features.current_guest(conn, call.session.vm_id, guest_features.FORKS)
+            moves = await guest_features.current_guest(conn, call.session.vm_id, guest_features.MOVES)
+        # a guest before HOT-33 knows no `repo_read_only`, one without ADR-631 no `device_short` (`code_for`)
         found: list[dict[str, Any]] = [
             {
                 "operation_id": op_id,
                 "type": op_type,
                 "state": state,
-                "error_code": (code if current else guest_features.older_code(code)) if code in ERROR_CODES else None,
+                "error_code": (
+                    guest_features.code_for(code, forks=forks, moves=moves) if code in ERROR_CODES else None
+                ),
                 "created_at": time_text(created.timestamp()),
             }
             for op_id, op_type, state, code, created in rows

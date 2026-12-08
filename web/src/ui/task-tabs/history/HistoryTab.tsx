@@ -1,0 +1,318 @@
+// Tab "History" of a task (ADR-455 section 1): who changed which field when, old → new, oldest first – the join of the
+// task's audit rows and its verified `task.meta` / `task.fields` events (`core/tasks/history.ts`). Each entry names the
+// actor (a person by the member directory – for an agent account the person behind it, marked "by agent" –, an agent
+// session, a device, the platform), the time, the field and
+// both values; created, captured or imported, closed, reopened, linked and unlinked read as sentences. A sealed value
+// the browser holds no key for shows as "locked", an initial value an older hub did not record as "not recorded". When
+// a source had more pages than are read, the tab names it and how far it read: the audit rows, the task's sealed field
+// events, or both. The entries are a `WindowedList` (oldest first, the newest at the end).
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { formatEventTime, formatNumber, localTimeZone } from '../../../core/i18n';
+import { AGENT, DEVICE } from '../../../core/log/state';
+import type { FieldDef } from '../../../core/tasks/fields';
+import {
+  type HistoryEntry,
+  historyEntries,
+  type HistorySource,
+  type HistoryValue,
+  loadHistory,
+  selectHistoryEvents,
+  showHistory,
+} from '../../../core/tasks/history';
+import { sendErrorCode } from '../../../core/tasks/send';
+import { STATUSES } from '../../../core/tasks/tickets';
+import { useNow } from '../../countdown/useNow';
+import { useStore } from '../../hooks/useStore';
+import { useI18n } from '../../i18n';
+import { type RowProps, WindowedList } from '../../lists/WindowedList';
+import { personName } from '../../names/names';
+import type { TaskTabProps } from '../../registries/task-tabs';
+import { useDefsByTopic, useLabels, valueText } from '../../screens/tasks/fieldkit';
+import { useDirectory, useOrgView } from '../../screens/tasks/hooks';
+import { topicLabel, useTopics } from '../../screens/tasks/tickets';
+import { useAppEnv } from '../../shell/context';
+import '../../../core/i18n/lazy/ticketing';
+
+type Loaded =
+  | { readonly status: 'loading' }
+  | { readonly status: 'error'; readonly code: string }
+  | ({ readonly status: 'ready' } & HistorySource);
+
+const LOADING: Loaded = { status: 'loading' };
+
+/** The sentences of an event of the task (no old → new). */
+const EVENTS = new Set([
+  'created',
+  'captured',
+  'imported',
+  'closed',
+  'reopened',
+  'linked',
+  'unlinked',
+  'sealed',
+  'earliest',
+]);
+/** The words of the fields of the hub and of `task.meta`. */
+const FIELD_KEYS: Readonly<Record<string, string>> = {
+  status: 'tickets.field.status',
+  urgency: 'tickets.field.urgency',
+  person: 'tickets.field.person',
+  topic: 'tickets.field.topic',
+  title: 'tickets.field.title',
+  description: 'tickets.field.description',
+  github_org: 'tickets.field.github-org',
+  github_repo: 'tickets.field.github-repo',
+  labels: 'ticketing.labels.heading',
+};
+
+export function HistoryTab({ orgId, taskId }: TaskTabProps) {
+  const { app } = useAppEnv();
+  const { t, error, locale } = useI18n();
+  const tasks = useStore((state) => state.tasks.tasks, app.store);
+  const wg = tasks[taskId]?.wg_id ?? '';
+  const { state } = useOrgView(orgId);
+  const directory = useDirectory(orgId, state !== null);
+  const topics = useTopics(orgId);
+  const byTopic = useDefsByTopic(orgId);
+  const labels = useLabels(orgId);
+  const now = useNow(false);
+  const [round, setRound] = useState(0);
+  // while the tab is shown it shows the task's history events as paged lists (core/store/focus.ts): the bounded event
+  // store keeps them before everything else, so title pages other views pull do not empty the shown history
+  useEffect(() => (wg === '' ? undefined : showHistory(app.store, wg, taskId)), [app, wg, taskId]);
+  // what was read, for the task it belongs to (another task, or "Try again", shows "loading" until it answers); a live
+  // change of the task (its activity, state, status) reads the audit rows again and keeps the last reading meanwhile
+  const row = tasks[taskId];
+  const base = `${orgId} ${wg} ${taskId} ${round}`;
+  const reading = `${base} ${row?.last_activity_at ?? ''} ${row?.state ?? ''} ${row?.status ?? ''}`;
+  const [answer, setAnswer] = useState<{ readonly base: string; readonly loaded: Loaded } | null>(null);
+  const loaded: Loaded = answer?.base === base ? answer.loaded : LOADING;
+  // a reading is never thrown away by a live change of the task (on a busy task every change would restart it and
+  // "loading" could last for good), and readings never pile up: per task (`base`) at most one runs, and the live
+  // changes that arrive meanwhile ask for one more, started when it answers (so each answer is the newest)
+  const shown = useRef<{ readonly base: string; running: boolean; again: boolean } | null>(null);
+  useEffect(() => {
+    if (wg === '') return;
+    if (shown.current?.base !== base) shown.current = { base, running: false, again: false };
+    const run = shown.current;
+    if (run.running) {
+      run.again = true;
+      return;
+    }
+    const read = () => {
+      run.running = true;
+      void loadHistory(app.tasks, orgId, wg, taskId)
+        .then(
+          (source): Loaded => ({ status: 'ready', ...source }),
+          (failure: unknown): Loaded => ({ status: 'error', code: sendErrorCode(failure) }),
+        )
+        .then((next) => {
+          run.running = false;
+          if (shown.current !== run) return;
+          setAnswer({ base, loaded: next });
+          if (run.again) {
+            run.again = false;
+            read();
+          }
+        });
+    };
+    read();
+  }, [app, orgId, wg, taskId, base, reading]);
+  const events = useStore(
+    useMemo(() => selectHistoryEvents(wg, taskId), [wg, taskId]),
+    app.store,
+  );
+  const entries = useMemo(() => {
+    if (loaded.status !== 'ready') return [];
+    const principals = state?.principals;
+    return historyEntries(
+      loaded.rows,
+      events,
+      {
+        kindOf: (id) => principals?.get(id)?.kind ?? 'user',
+        isAgent: (id) => principals?.get(id)?.kind === AGENT,
+      },
+      // per kind: a kind read to its start shows its first event as the change it was, not as "earliest"
+      loaded.partialKinds,
+      loaded.unverifiedEvents,
+    );
+  }, [loaded, events, state]);
+  const defs = useMemo(
+    () => new Map([...byTopic.values()].flat().map((def): [string, FieldDef] => [def.id, def])),
+    [byTopic],
+  );
+  const unreadable = new Set(loaded.status === 'ready' ? loaded.unreadable : []);
+  const who = (entry: HistoryEntry): string => {
+    if (entry.actor === null) return t('ticketing.history.platform');
+    if (entry.actorKind === DEVICE) return t('ticketing.history.device');
+    if (entry.actorKind === 'main_agent' || entry.actorKind === 'subagent') {
+      // the person whose instruction the agent followed, when the hub names one (the entry is marked "by agent")
+      return entry.onBehalfOf != null ? personName(t, directory, entry.onBehalfOf) : t('ticketing.history.agent');
+    }
+    // an agent account writes for its person: the person is named (the entry is marked "by agent")
+    return personName(t, directory, state === null ? entry.actor : state.acting(entry.actor));
+  };
+  const fieldName = (field: string): string => {
+    if (field.startsWith('field:')) return defs.get(field.slice(6))?.name ?? t('ticketing.field.unknown');
+    // every field `core/tasks/history.ts` names that is no event and no `field:` is a key of FIELD_KEYS
+    return t(FIELD_KEYS[field]!);
+  };
+  const value = (item: HistoryValue): string => {
+    switch (item.type) {
+      case 'none':
+        return t('ticketing.value.none');
+      case 'unrecorded':
+        return t('ticketing.history.unrecorded');
+      case 'locked':
+        return t('ticketing.history.locked');
+      case 'code':
+        return t(
+          (STATUSES as readonly string[]).includes(item.value)
+            ? `tickets.status.${item.value}`
+            : `tickets.urgency.${item.value}`,
+        );
+      case 'person':
+        return personName(t, directory, item.id);
+      case 'topic':
+        return topicLabel(t, topics, item.id);
+      case 'text':
+        return item.text;
+      case 'value':
+        return valueText(t, defs.get(item.field) ?? null, item.value);
+      case 'labels':
+        return item.ids.length === 0
+          ? t('ticketing.value.none')
+          : item.ids
+              .map((id) => labels.find((label) => label.id === id)?.name ?? t('ticketing.label.unknown'))
+              .join(', ');
+      default: {
+        const number = tasks[item.other]?.number;
+        // the linked task as its number; one the hub refused to show "a task you cannot read" (ADR-455 section 4)
+        const other =
+          number !== undefined
+            ? t('ticketing.history.number', { number })
+            : unreadable.has(item.other)
+              ? t('ticketing.history.unreadable')
+              : t('ticketing.links.unknown');
+        return t('ticketing.history.link', { side: t(`ticketing.link.${item.side}`), task: other });
+      }
+    }
+  };
+  const time = (at: number) => formatEventTime(at, { locale, timeZone: localTimeZone(), now });
+  return (
+    // the tab names the section already ("History"): no heading repeats it, the section keeps it as its name
+    <section
+      className="flex flex-col gap-3"
+      aria-label={t('ticketing.history.heading')}
+      data-testid="task.history"
+      aria-busy={loaded.status === 'loading'}
+    >
+      {loaded.status === 'loading' && (
+        <p className="text-gray-600" data-testid="task.history.loading">
+          {t('ticketing.history.loading')}
+        </p>
+      )}
+      {loaded.status === 'error' && (
+        <div role="alert" className="flex flex-wrap items-center gap-2 text-red-800" data-testid="task.history.error">
+          <span>{t('ticketing.history.failed', { reason: error(loaded.code).title })}</span>
+          <button type="button" className="min-h-11 underline" onClick={() => setRound(round + 1)}>
+            {t('ticketing.history.retry')}
+          </button>
+        </div>
+      )}
+      {/* which source was cut: the audit rows, the task's sealed field events, or both */}
+      {loaded.status === 'ready' && !loaded.auditComplete && (
+        <p className="text-sm text-gray-700" data-testid="task.history.partial" data-source="audit">
+          {t('ticketing.history.partial.audit', { count: formatNumber(loaded.rows.length, locale) })}
+        </p>
+      )}
+      {loaded.status === 'ready' && !loaded.eventsComplete && (
+        <p className="text-sm text-gray-700" data-testid="task.history.partial" data-source="event">
+          {t('ticketing.history.partial.events', { count: formatNumber(loaded.events, locale) })}
+        </p>
+      )}
+      {/* events that failed verification are never shown: the tab says how many were left out */}
+      {loaded.status === 'ready' && loaded.unverified > 0 && (
+        <p className="text-sm text-gray-700" data-testid="task.history.unverified">
+          {t('ticketing.history.unverified', { count: formatNumber(loaded.unverified, locale) })}
+        </p>
+      )}
+      {loaded.status === 'ready' && entries.length === 0 && (
+        <p className="text-gray-700" data-testid="task.history.empty">
+          {t('ticketing.history.empty')}
+        </p>
+      )}
+      <WindowedList
+        listId="task.history"
+        items={entries.map((entry): Shown => ({
+          entry,
+          time: time(entry.at),
+          who: who(entry),
+          byAgent: t('ticketing.history.by-agent'),
+          what: EVENTS.has(entry.field)
+            ? t(`ticketing.history.event.${entry.field}`, { old: value(entry.old), new: value(entry.new) })
+            : t('ticketing.history.change', {
+                field: fieldName(entry.field),
+                old: value(entry.old),
+                new: value(entry.new),
+              }),
+        }))}
+        getKey={shownKey}
+        Row={EntryRow}
+        same={sameShown}
+        newest="end"
+        page={PAGE}
+        maxRows={MAX_ROWS}
+        as="ol"
+        className="flex flex-col gap-2"
+        rowClassName="flex flex-col gap-1 rounded border border-gray-200 p-2 text-sm"
+        rowAttributes={entryAttributes}
+        testId="task.history.list"
+      />
+    </section>
+  );
+}
+
+/** Entries a move of the history list adds, and the most it renders. */
+const PAGE = 50;
+const MAX_ROWS = 200;
+
+/** One entry of the list with its texts. */
+interface Shown {
+  readonly entry: HistoryEntry;
+  readonly time: string;
+  readonly who: string;
+  readonly byAgent: string;
+  readonly what: string;
+}
+
+const shownKey = (item: Shown): string => item.entry.key;
+const sameShown = (a: Shown, b: Shown): boolean =>
+  a.time === b.time && a.who === b.who && a.what === b.what && a.entry.byAgent === b.entry.byAgent;
+const entryAttributes = (item: Shown) => ({
+  'data-testid': 'task.history.entry',
+  'data-field': item.entry.field,
+  'data-source': item.entry.source,
+});
+
+function EntryRow({ item }: RowProps<Shown>) {
+  const { entry } = item;
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-x-2 text-xs text-gray-600">
+        <time dateTime={new Date(entry.at).toISOString()} data-testid="task.history.time">
+          {item.time}
+        </time>
+        <span data-testid="task.history.who">{item.who}</span>
+        {entry.byAgent && (
+          <span className="rounded bg-purple-100 px-2 text-purple-900" data-testid="task.history.by-agent">
+            {item.byAgent}
+          </span>
+        )}
+      </div>
+      <p className="whitespace-pre-wrap break-words" data-testid="task.history.what">
+        {item.what}
+      </p>
+    </>
+  );
+}

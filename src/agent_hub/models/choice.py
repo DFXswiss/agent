@@ -1,0 +1,341 @@
+"""The model of a task and the list of models one may choose (KONZEPT E-65, ADR-641 sections 1 and 4).
+
+- `set_task_model(connection, user, task_id, model_id, *, now, catalog, root_key)`: `PUT /v1/tasks/{task}/model` in
+  the caller's transaction - `task:write` (`task_for_write`) and the task's owner only (`403 forbidden` for every other
+  writer: the task runs on its owner's accesses, which the list below describes for its caller), a model of the catalog
+  (`agent_hub.models.allowed.check`) behind the feature gate `task.model` (`require_feature`; clearing always passes),
+  the audit row `task.model {model_id}` (none for an unchanged value),
+  the `task` frame and the hint `reconcile {}` to the devices of the task's live sessions, which give the new model to
+  the main session from its next turn (ADR-641 section 3). The pattern of `PUT /v1/tasks/{task}/github-identity`
+  (`agent_hub.github.routes.set_task_identity`).
+- `org_models(connection, org, user, *, now, window, platform, catalog)`: `GET /v1/orgs/{org}/models` - the caller's
+  default (`user_settings`), every model of the catalog in catalog order with its label, retirement day, limits and list
+  prices and, per access, whether it offers the model now and why not:
+  * `subscription` (the caller's own primary `claude_subscription` record, not a duplicate of an organization's
+    subscription, HOT-39) and `operator` (the organization's pool as the runner serves it: the token files of the
+    platform devices the verified platform log grants the organization, ADR-079, and the further subscriptions the one
+    rule of list and placement releases for the organization, ADR-788, `shared_with`):
+    `not_offered` when the catalog does not allow the model for `subscription`,
+    `no_access` without the access, `quota_used_up` with `until` when every subscription of it has used up a window
+    that counts for the model (`quotas.subscription_state` with the model's family: the 5 hours, the week and the week
+    of that family; for Fable the week of Fable) - the earliest release among them, null when none is known; an
+    operator file the device reports `blocked` or `ignored` offers nothing, and a `deferred` one counts only while
+    its week of the model's family is used up (a task on the model waits on it, as the runner's `operator.used_up`);
+  * `api_key` (the caller's own primary `anthropic_api_key` record; never limited): `not_offered` or `no_access`;
+  * `platform` (`quotas.platform_available`): `not_offered` or `no_access`.
+  The caller's access preference (`user_settings.model_access`, the person's default) decides which accesses a task
+  of the caller walks, as the runner does (`agent_runner.model.selection.order` with `access.plan`; `PREFERRED`):
+  `auto` all four, `subscription` the own subscription and the organization's pool, `api_key` and `platform` only
+  themselves. An access outside the preference that would offer the model now or once its quota is free is
+  `not_preferred` instead: the setting bars it, and a task on the model would fail `model_access_unavailable`.
+  The crossing rules of the runner (`agent_runner.model.access._steps`, ADR-081 section 1) apply as well (`_crossing`):
+  while the caller has an own access the preference walks (the own subscription record that is no duplicate, or the
+  own API key), the DFX accesses (`operator`, `platform`) serve only with the setting `fallback_own_to_dfx`; after a
+  pool whose quota for the model is used up, `platform` serves only with `fallback_operator_to_platform`. Such an
+  access that would offer the model is `dfx_setting`. A task's own consent (`task.model_consent`) lifts the first rule
+  for that task; the list of the organization cannot see it.
+  Per model the hub also names the result for a picker (`_summary`, KONZEPT E-58: the clients compute none of it):
+  `state` - `available` when an access offers it now, else `quota_used_up` when an access has used up its quota for
+  it, else `dfx_setting` when only a DFX access the caller's fallback settings bar would offer it, else
+  `not_preferred` when only an access outside the preference would offer it, else `no_access` when an access
+  the catalog allows for it is missing, else `not_offered` -, `until` (for `quota_used_up` the earliest known release
+  among those accesses, else null) and `selectable` (`available` or `quota_used_up`: a person may choose the model, a
+  used-up one runs once its quota is free again).
+  `withheld`: the catalog's models the provider does not offer at all, with their reason. The readings are those of
+  "My subscriptions" for the own subscription (its primary reading, the newest measuring device's windows with its
+  latest limit, `agent_hub.subscriptions.store.reading_of`), of `GET /v1/orgs/{org}/quotas` for the token files and
+  DFX access (`agent_hub.models.quotas`) and of `subscription_quota` for the shared subscriptions; nothing here is a
+  list of its own.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, cast
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.audit.recorder import unchanged
+from agent_hub.config import ModelCatalog
+from agent_hub.crypto.encoding import format_time, parse_time
+from agent_hub.errors import HubError
+from agent_hub.log.platform import PlatformState
+from agent_hub.models import quotas
+from agent_hub.models.allowed import check, require_feature
+from agent_hub.sessions import rows
+from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.taskstate import Actor, audit
+from agent_hub.subscriptions.accounts import duplicate_owners
+from agent_hub.subscriptions.shared import released_in
+from agent_hub.subscriptions.store import reading_of
+from agent_hub.tasks.service import task_for_write
+
+Connection = psycopg.Connection[Any]
+ACCESSES = ("subscription", "operator", "api_key", "platform")
+CATALOG_KIND = {
+    "subscription": "subscription",
+    "operator": "subscription",
+    "api_key": "api_key",
+    "platform": "platform",
+}
+"""The catalog's access kind of each access of the list (the operator's subscriptions are subscriptions)."""
+AVAILABLE = "available"
+NOT_OFFERED = "not_offered"
+NOT_PREFERRED = "not_preferred"
+DFX_SETTING = "dfx_setting"
+NO_ACCESS = "no_access"
+QUOTA = "quota_used_up"
+USABLE = "usable"
+EXHAUSTED = "exhausted"
+DEFERRED = "deferred"
+
+
+def set_task_model(
+    connection: Connection,
+    user: UUID,
+    task_id: UUID,
+    model_id: str | None,
+    *,
+    now: datetime,
+    catalog: ModelCatalog,
+    root_key: bytes,
+) -> Effects:
+    """`PUT /v1/tasks/{task}/model` in the caller's transaction (module docstring); the effects."""
+    task = task_for_write(connection, user, task_id)
+    if task.owner_id != user:
+        raise HubError("forbidden")  # the task runs on its owner's accesses (ADR-641 section 1)
+    check(catalog, model_id)  # `agent_hub.models.allowed`
+    if model_id is not None:
+        require_feature(connection, task.org_id, root_key)
+    effects = Effects()
+    current = cast(
+        tuple[Any, ...], connection.execute("SELECT model_id FROM hub.task WHERE id = %s", (task.id,)).fetchone()
+    )
+    if current[0] == model_id:
+        unchanged()
+        return effects
+    connection.execute("UPDATE hub.task SET model_id = %s WHERE id = %s", (model_id, task.id))
+    audit(connection, Actor("user", user), "task.model", task, now, detail={"model_id": model_id})
+    effects.org_frame(task.org_id, "task", cast(dict[str, Any], rows.task_json(connection, task.id)))
+    for (device,) in connection.execute(
+        "SELECT DISTINCT device_id FROM hub.session WHERE task_id = %s AND device_id IS NOT NULL"
+        " AND state NOT IN ('stopped', 'failed') ORDER BY device_id",
+        (task.id,),
+    ):
+        effects.hint(device, "reconcile", {})
+    return effects
+
+
+def _entry(kind: str, *, available: bool, reason: str | None = None, until: datetime | None = None) -> dict[str, Any]:
+    return {
+        "kind": kind,
+        "available": available,
+        "reason": None if available else reason,
+        "until": None if until is None else format_time(until),
+    }
+
+
+def _quota_entry(kind: str, releases: list[datetime | None], usable: bool) -> dict[str, Any]:
+    """A subscription access: offered while one of its subscriptions is usable for the model, else used up until the
+    earliest known release (`now` stands for an unknown one: no time is named), else no access."""
+    if usable:
+        return _entry(kind, available=True)
+    if not releases:
+        return _entry(kind, available=False, reason=NO_ACCESS)
+    known = [moment for moment in releases if moment is not None]
+    return _entry(kind, available=False, reason=QUOTA, until=min(known) if known else None)
+
+
+def _release(found: datetime | None, now: datetime) -> datetime | None:
+    """A release time as the list names it: None for one that is unknown (`subscription_state` answers `now`)."""
+    return None if found is None or found <= now else found
+
+
+def _record(connection: Connection, user: UUID, kind: str) -> bool:
+    return (
+        connection.execute(
+            "SELECT 1 FROM hub.credential WHERE owner_id = %s AND kind = %s AND is_primary", (user, kind)
+        ).fetchone()
+        is not None
+    )
+
+
+def _own(connection: Connection, user: UUID, model: str, now: datetime, held: bool) -> dict[str, Any]:
+    if not held:
+        return _entry("subscription", available=False, reason=NO_ACCESS)
+    # the windows "My subscriptions" shows: the newest measuring device's, never a stale row of another device
+    reading = reading_of(connection, user, user, primary=True)
+    windows = [] if reading is None else reading["windows"]
+    release = quotas.own_release(connection, user, windows, now, family=quotas.model_family(model))
+    return _quota_entry("subscription", [] if release is None else [_release(release, now)], release is None)
+
+
+def _operator(files: list[dict[str, Any]] | None, model: str, now: datetime) -> dict[str, Any]:
+    if files is None:
+        return _entry("operator", available=False, reason=NO_ACCESS)
+    family = quotas.model_family(model)
+    usable, releases = False, []
+    for entry in files:
+        if entry["state"] not in (USABLE, EXHAUSTED, DEFERRED):
+            continue  # blocked or ignored: offers nothing
+        windows = entry["windows"]
+        if entry["state"] == DEFERRED:
+            # deferred for a moment: no choice for a new session, but a task on the model waits on it while the
+            # model's week is used up, as on a usable one (`agent_runner.model.operator.STARTABLE`, `used_up`)
+            windows = [window for window in windows if quotas.week_family(window["window"]) is not None]
+        until = None if entry["until"] is None else parse_time(entry["until"])
+        limited = entry["state"] == EXHAUSTED
+        found = quotas.subscription_state(windows, now, limited=limited, until=until, family=family)
+        if found is None and entry["state"] == DEFERRED:
+            continue  # its week of the model is free: it offers nothing until the deferral ends
+        if found is None:
+            usable = True
+        else:
+            releases.append(_release(found, now))
+    return _quota_entry("operator", releases, usable)
+
+
+SHARED_WITH = (
+    "SELECT q.windows, q.unreadable FROM unnest(%(ids)s::uuid[]) r(id)"
+    " LEFT JOIN hub.subscription_quota q ON q.credential_id = r.id ORDER BY r.id"
+)
+
+
+def shared_with(connection: Connection, org: UUID, platform: PlatformState | None) -> list[dict[str, Any]]:
+    """The further subscriptions the organization's pool serves besides the operator's token files: those the one rule
+    of the list and of the placement releases for the organization (`agent_hub.subscriptions.shared.released_in`,
+    ADR-788), as pool entries with their newest reading (`subscription_quota`). One without a reading, or whose reading
+    is unreadable, counts as usable: the runner tries it (`agent_runner.model.operator.Pool`)."""
+    ids = [release.id for release in released_in(connection, [str(org)], platform)]
+    rows = connection.execute(SHARED_WITH, {"ids": ids}).fetchall()
+    return [
+        {"state": USABLE, "windows": [] if windows is None or unreadable else list(windows), "until": None}
+        for windows, unreadable in rows
+    ]
+
+
+PREFERRED = {
+    "auto": frozenset(ACCESSES),
+    "subscription": frozenset({"subscription", "operator"}),
+    "api_key": frozenset({"api_key"}),
+    "platform": frozenset({"platform"}),
+}
+"""The accesses a task walks per access preference (module docstring; the runner's `selection.order` and
+`access.plan`)."""
+
+
+def _preferred(entry: dict[str, Any], walked: frozenset[str]) -> dict[str, Any]:
+    """An access outside the preference that would offer the model (now or once its quota is free): `not_preferred`."""
+    if entry["kind"] in walked or not (entry["available"] or entry["reason"] == QUOTA):
+        return entry
+    return _entry(entry["kind"], available=False, reason=NOT_PREFERRED)
+
+
+def _crossing(found: list[dict[str, Any]], walked: frozenset[str], accesses: dict[str, Any]) -> list[dict[str, Any]]:
+    """The runner's crossing rules (module docstring): a DFX access the fallback settings bar is `dfx_setting`."""
+    own = any(kind in walked and accesses[kind] for kind in ("subscription", "api_key"))
+    pool = next(entry for entry in found if entry["kind"] == "operator")
+    pool_used_up = "operator" in walked and pool["reason"] == QUOTA
+    barred = set()
+    if own and not accesses["own_to_dfx"]:
+        barred = {"operator", "platform"}
+    elif pool_used_up and not accesses["operator_to_platform"]:
+        barred = {"platform"}
+    return [
+        _entry(entry["kind"], available=False, reason=DFX_SETTING)
+        if entry["kind"] in barred and (entry["available"] or entry["reason"] == QUOTA)
+        else entry
+        for entry in found
+    ]
+
+
+def _summary(found: list[dict[str, Any]]) -> tuple[str, str | None]:
+    """The model's `state` and `until` for a picker (module docstring) from its accesses."""
+    if any(entry["available"] for entry in found):
+        return AVAILABLE, None
+    used = [entry for entry in found if entry["reason"] == QUOTA]
+    if used:
+        known = [parse_time(entry["until"]) for entry in used if entry["until"] is not None]
+        return QUOTA, format_time(min(known)) if known else None
+    for reason in (DFX_SETTING, NOT_PREFERRED, NO_ACCESS):
+        if any(entry["reason"] == reason for entry in found):
+            return reason, None
+    return NOT_OFFERED, None
+
+
+def _model(
+    connection: Connection, model: str, info: Any, *, catalog: ModelCatalog, accesses: dict[str, Any], now: datetime
+) -> dict[str, Any]:
+    found: list[dict[str, Any]] = []
+    for kind in ACCESSES:
+        if model not in catalog.allowed[CATALOG_KIND[kind]]:
+            found.append(_entry(kind, available=False, reason=NOT_OFFERED))
+        elif kind == "subscription":
+            found.append(_own(connection, accesses["user"], model, now, accesses["subscription"]))
+        elif kind == "operator":
+            found.append(_operator(accesses["operator"], model, now))
+        else:
+            found.append(_entry(kind, available=accesses[kind], reason=NO_ACCESS))
+    walked = PREFERRED.get(accesses["preference"], PREFERRED["auto"])
+    found = _crossing([_preferred(entry, walked) for entry in found], walked, accesses)
+    state, until = _summary(found)
+    return {
+        "model_id": model,
+        "label": info.get("label", model),
+        "retires": info.get("retires"),
+        "context_window": info["context_window"],
+        "max_output": info["max_output"],
+        "price_per_mtok": dict(info["price_per_mtok"]),
+        "available": state == AVAILABLE,
+        "state": state,
+        "until": until,
+        "selectable": state in (AVAILABLE, QUOTA),
+        "access": found,
+    }
+
+
+def org_models(
+    connection: Connection,
+    org: UUID,
+    user: UUID,
+    *,
+    now: datetime,
+    window: int,
+    platform: PlatformState | None,
+    catalog: ModelCatalog,
+) -> dict[str, Any]:
+    """The answer of `GET /v1/orgs/{org}/models` (module docstring); the caller checks `org:member`."""
+    settings = connection.execute(
+        "SELECT COALESCE(model_access, 'auto'), model_id, COALESCE(fallback_own_to_dfx, false),"
+        " COALESCE(fallback_operator_to_platform, true) FROM hub.user_settings WHERE user_id = %s",
+        (user,),
+    ).fetchone()
+    granted = platform is not None and platform.operator_subscribed(str(org))
+    shared = shared_with(connection, org, platform)
+    pool = (quotas.operator_files(connection, org) if granted else []) + shared
+    accesses = {
+        "preference": "auto" if settings is None else settings[0],
+        "own_to_dfx": False if settings is None else settings[2],
+        "operator_to_platform": True if settings is None else settings[3],
+        "user": user,
+        "subscription": _record(connection, user, "claude_subscription")
+        and user not in duplicate_owners(connection, [user]),
+        "operator": pool if granted or shared else None,
+        "api_key": _record(connection, user, "anthropic_api_key"),
+        "platform": quotas.platform_available(connection, org, now, window),
+    }
+    return {
+        "default": {
+            "model_access": "auto" if settings is None else settings[0],
+            "model_id": None if settings is None else settings[1],
+        },
+        "models": [
+            _model(connection, model, info, catalog=catalog, accesses=accesses, now=now)
+            for model, info in catalog.models().items()
+        ],
+        "withheld": [
+            {"model_id": model, "label": entry["label"], "reason": entry["reason"]}
+            for model, entry in catalog.withheld().items()
+        ],
+    }

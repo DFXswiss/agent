@@ -100,7 +100,7 @@ SPEC_GUEST = {
     ("POST", "/v1/sessions/{id}/orchestrator/export"): ("", "pairing_id files"),
     ("POST", "/v1/sessions/{id}/orchestrator/import"): ("pairing_id files", ""),
     ("POST", "/v1/relay/{id}/answer"): ("status headers body error", ""),
-    ("GET", "/v1/metrics"): ("", "vm sessions"),
+    ("GET", "/v1/metrics"): ("", "vm sessions services"),  # services: optional, HOT-55 (#394)
     ("POST", "/v1/profile"): (
         "process mode seconds rate threads gil idle native subprocesses",
         "process mode pid format bytes sha256 data",
@@ -119,7 +119,7 @@ SPEC_GUEST_NESTED = {
     " disk_total_bytes net_rx_bytes net_tx_bytes uptime_seconds load1"
     # memory inside the VM, optional (08-monitoring.md section 1.1, contracts/changes/FLEET.md)
     " mem_free_bytes swap_total_bytes mem_psi_some_avg10 mem_psi_some_avg60 mem_psi_full_avg10 mem_psi_full_avg60"
-    " oom_kills",
+    " oom_kills swap_used_bytes",
     # The optional counters after `state` were added by RUN-15 (contracts/changes/RUN-15.md), `sandbox_denials` by
     # KOR-60 (contracts/changes/KOR-60.md).
     ("guest/objects.json", "/$defs/session_metrics"): "session_id cpu_usage_usec mem_current_bytes mem_max_bytes"
@@ -789,7 +789,7 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
         "",
         None,
     ),
-    "workvm.release": ("scope", "released workvm_id", "", None),
+    "workvm.release": ("scope", "released workvm_id in_use", "", None),
     # KOR-43 (ADR-080 section 1; 13-work-vm.md section 12)
     "test.run": (
         "kind command cwd timeout_seconds size",
@@ -867,6 +867,28 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     "github.bundle": ("repo ref base github_identity", "repo head_sha base_sha path objects bytes", "", None),
     # contracts/changes/FIX-03.md: the commits of a pull request with GitHub's verification
     "github.list_commits": ("repo number github_identity", "commits truncated", "", None),
+    # contracts/changes/ADR-552-actions.md: the logs of failed GitHub Actions jobs, and a re-run
+    "github.get_job_logs": ("repo run_id ref number job github_identity", "head_sha runs jobs truncated", "", None),
+    "github.rerun": (
+        "repo run_id failed_only github_identity",
+        "run_id run_attempt failed_only html_url",
+        "repo run_id run_attempt jobs",
+        86400,
+    ),
+    # contracts/changes/CFP-01.md (ADR-524): deployments to Cloudflare Pages by the device
+    "cloudflare.pages_deploy": (
+        "project branch commit_hash commit_message dir functions digest smoke_path",
+        "project branch environment deployment_id url address previous_deployment_id files uploaded bytes digest"
+        " functions smoke",
+        "",
+        None,
+    ),
+    "cloudflare.pages_rollback": (
+        "project deployment_id",
+        "project deployment_id previous_deployment_id url address smoke",
+        "",
+        None,
+    ),
 }
 SPEC_REPO = "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$"
 # 03-api.md section 9: (type, field, longest valid value length).
@@ -887,6 +909,7 @@ SPEC_TEXT_LIMITS = [
     ("mail.find", "from", 200),
     ("mail.find", "subject", 200),
     ("mac.request", "purpose", 500),
+    ("cloudflare.pages_deploy", "commit_message", 2000),
 ]
 SPEC_PROTECTED_DEFAULT: list[str] = []
 

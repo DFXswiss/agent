@@ -15,6 +15,8 @@
     "placement": {
       "device_id": "0193000d-0000-7000-8000-00000000000d",
       "vm_id": null
-    }
+    },
+    "pr_links": 0,
+    "pr_open": 0
   }
 }

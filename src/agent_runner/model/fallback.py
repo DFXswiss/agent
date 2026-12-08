@@ -5,7 +5,9 @@ the daemon task of the same name (every `TICK_S`). Each session is handled under
 so no prompt is handed over in between; every pause is recorded in `runner.model_pause` (`model.pauses`) before the
 guest is asked anything.
 
-For a running session (`working`, `idle`) without a pause whose access is used up (`model.limits`):
+For a running session (`working`, `idle`) without a pause whose access is used up (`model.limits`; for a session on a
+required model also when the latest reading shows the week of its model's family used up, `limits.Limits.used_up`,
+ADR-641 section 6 - the pause's `until` is then that week's release):
 
 1. **Same kind** - a session on a used-up operator file whose pool has another selectable file is left to its renewal
    (`model.gateways`, in place, the model stays);
@@ -31,7 +33,9 @@ earlier, the owner's setting or the task's consent allows a DFX access). An inte
 the switch sentence (`SWITCHED`) when its access kind changed, else `AVAILABLE`; a session that was idle stays
 suspended until its next prompt, which is then delivered. **Credit first**: while the session's credit pause holds
 (`billing.pause.credit_holds`) nothing is continued here. **No flapping**: a running session is never moved back;
-the next resume or start resolves anew.
+the next resume or start resolves anew. A session whose access was withdrawn (an ended release, ADR-788 section 4)
+is always suspended first, also when its access is free again before this run: its gateway holds no credential, and
+only the resume resolves one anew.
 
 **Removed own access** (ADR-081 section 4 point 9): a `switch` pause without `until` is written by `model.gateways`
 when the owner's own record of a running main session was deleted and another access is allowed; it is carried on
@@ -207,9 +211,12 @@ async def _pause_guest(env: SessionEnv, session: LocalSession, pause: pauses.Pau
 
 async def _used_up(env: SessionEnv, session: LocalSession) -> tuple[str, limits.Limit] | None:
     """The label and the limit of a running session's used-up access that its renewal cannot fix in place (step 1),
-    None when its access is not used up."""
+    None when its access is not used up. A session on a required model counts the week of its model's family as well
+    (`limits.Limits.used_up`, `gateways.required_week`; ADR-641 section 6): Claude Code would change the model itself
+    when that week is used up, which a required model must not."""
     label, key = await label_of(env, session)
-    limit = None if key is None else limits.limits_for(env.context).active(key)
+    week = await gateways.required_week(env, session)
+    limit = None if key is None else limits.limits_for(env.context).used_up(key, week)
     if key is None or limit is None:
         return None
     if key.startswith(limits.OPERATOR):
@@ -217,7 +224,7 @@ async def _used_up(env: SessionEnv, session: LocalSession) -> tuple[str, limits.
         pool = await operator.refreshed(env.context)
         exclude = (key[len(limits.OPERATOR) :],)
         org = await hosted.org_for(env.context, session)
-        other = None if pool is None else pool.choose(exclude=exclude, org_id=org, model=session.model_id)
+        other = None if pool is None else pool.choose(exclude=exclude, org_id=org, model=session.model_id, week=week)
         if other is not None:
             return None  # step 1: the renewal moves it to another file
     return label, limit
@@ -338,7 +345,11 @@ async def carry_on(deliverer: Any, session: LocalSession, pause: pauses.Pause) -
         else:
             _label, key = await label_of(env, session)
             starting = session.state not in SUSPENDABLE
-            if isinstance(outcome, Resolved) and not pause.interrupted and (starting or outcome.key == key):
+            # a session whose access was withdrawn (an ended release, `model.gateways`) holds no credential any more:
+            # it is suspended, so its resume resolves the access anew, even when that access is free again
+            withdrawn = session.id in access.provisions(env.context).withdrawn
+            free = isinstance(outcome, Resolved) and not pause.interrupted and (starting or outcome.key == key)
+            if free and not withdrawn:
                 # free again before it was suspended; a start that waits on another access than the one now free
                 # gets its prompt there and, should that access still be used up, is moved like a running session
                 await _end(env, session.id)

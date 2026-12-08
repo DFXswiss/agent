@@ -742,6 +742,24 @@ def _install_guard_workflow(fake: FakeAPI, *, changed: bool = True) -> None:
     ).encode()
 
 
+MAINTAINER = 3030
+
+
+def _add_maintainer_approval(fake: FakeAPI) -> None:
+    fake.files[(HEAD, ".github/a38.json")] = fake.files[(BASE, ".github/a38.json")]
+    fake.permissions["maintainer"] = {"permission": "write", "user": {"id": MAINTAINER}}
+    fake.reviews = [
+        {
+            "id": 100,
+            "user": {"id": MAINTAINER, "login": "maintainer"},
+            "state": "APPROVED",
+            "commit_id": HEAD,
+            "submitted_at": "2026-09-05T13:00:00Z",
+            "body": "Looks good",
+        }
+    ]
+
+
 class A38ReportReviewOrderTests(unittest.TestCase):
     """ADR-655: a local CI report counts only when its run started after the defect-free Review 1 comment."""
 
@@ -4469,9 +4487,26 @@ class A38PrGuardConfigScopeTests(unittest.TestCase):
         self.assertTrue(result.ok, msg=result.reasons)
         self.assertEqual(result.status, "pass")
 
-    def test_guard_docs_waives_author_report_and_skips_guard_workflow_bytes(self) -> None:
+    def test_guard_docs_keeps_guard_workflow_bytes_changed_without_approval(self) -> None:
         fake = FakeAPI()
         _install_guard_workflow(fake, changed=True)
+        fake.pull_files = [
+            {"filename": GUARD_WORKFLOW_PATH, "status": "modified"},
+            {"filename": "docs/ci-runners.md", "status": "modified"},
+        ]
+        result = assess_pull(fake.api(), REPO, 1, dry_run=True)
+        self.assertFalse(result.ok)
+        self.assertEqual(result.status, "fail")
+        self.assertIn(
+            f"{GUARD_WORKFLOW_PATH} bytes changed vs base; "
+            "a maintainer must approve the current head",
+            result.reasons,
+        )
+
+    def test_guard_docs_with_maintainer_approval_waives_author_report(self) -> None:
+        fake = FakeAPI()
+        _install_guard_workflow(fake, changed=True)
+        _add_maintainer_approval(fake)
         fake.pull_files = [
             {"filename": GUARD_WORKFLOW_PATH, "status": "modified"},
             {"filename": "docs/ci-runners.md", "status": "modified"},
@@ -4481,10 +4516,6 @@ class A38PrGuardConfigScopeTests(unittest.TestCase):
         self.assertEqual(result.status, "pass")
         self.assertTrue(result.write_ready)
         self.assertEqual(result.write_ready_reason, "guard-docs change set")
-        self.assertFalse(
-            any("a38-guard.yml bytes changed" in r for r in result.reasons),
-            msg=result.reasons,
-        )
         self.assertIn("optional for this guard-docs waiver", result.comment_body)
         self.assertIn(
             "author local-CI report not required because the change set is "
@@ -4512,6 +4543,7 @@ class A38PrGuardConfigScopeTests(unittest.TestCase):
         fake = FakeAPI()
         fake.pull = fake._pull(HEAD, BASE, draft=True)
         _install_guard_workflow(fake, changed=True)
+        _add_maintainer_approval(fake)
         fake.pull_files = [
             {"filename": GUARD_WORKFLOW_PATH, "status": "modified"},
             {"filename": "docs/ci-runners.md", "status": "modified"},
@@ -4543,6 +4575,49 @@ class A38PrGuardConfigScopeTests(unittest.TestCase):
             result.comment_body,
         )
 
+    def test_draft_guard_docs_posts_no_status_until_a_maintainer_approves(self) -> None:
+        fake = FakeAPI()
+        fake.pull = fake._pull(HEAD, BASE, draft=True)
+        _install_guard_workflow(fake, changed=True)
+        fake.pull_files = [
+            {"filename": GUARD_WORKFLOW_PATH, "status": "modified"},
+            {"filename": "docs/ci-runners.md", "status": "modified"},
+        ]
+        blocked = reconcile_pull(fake.api(), REPO, 1, dry_run=False, publish=True)
+        self.assertTrue(blocked.draft)
+        self.assertFalse(blocked.ok)
+        self.assertEqual(blocked.status, "fail")
+        self.assertEqual(
+            blocked.reasons,
+            [
+                f"{GUARD_WORKFLOW_PATH} bytes changed vs base; "
+                "a maintainer must approve the current head"
+            ],
+        )
+        self.assertIn("status:skipped:draft", blocked.writes)
+        self.assertTrue(
+            any(w.startswith("comment:approval:create:") for w in blocked.writes),
+            msg=blocked.writes,
+        )
+        self.assertEqual(fake.statuses, [])
+        _add_maintainer_approval(fake)
+        result = reconcile_pull(fake.api(), REPO, 1, dry_run=False, publish=True)
+        self.assertTrue(result.ok, msg=result.reasons)
+        self.assertTrue(
+            any(w.startswith("comment:approval:delete:") for w in result.writes),
+            msg=result.writes,
+        )
+        self.assertEqual(
+            [(s["context"], s["state"], s["description"]) for s in fake.statuses],
+            [
+                (
+                    status_context_enforce("develop"),
+                    "success",
+                    "pass: guard-docs change set; A38 report not required",
+                )
+            ],
+        )
+
     def test_other_workflow_bytes_changed_with_markdown_still_fails(self) -> None:
         fake = FakeAPI()
         fake.pull_files = [
@@ -4557,18 +4632,22 @@ class A38PrGuardConfigScopeTests(unittest.TestCase):
         self.assertTrue(any("bytes changed" in r for r in result.reasons))
         self.assertFalse(result.write_ready)
 
-    def test_guard_workflow_alone_waives_and_skips_bytes_changed(self) -> None:
+    def test_guard_workflow_alone_needs_maintainer_approval(self) -> None:
         fake = FakeAPI()
         _install_guard_workflow(fake, changed=True)
         fake.pull_files = [{"filename": GUARD_WORKFLOW_PATH, "status": "modified"}]
+        blocked = assess_pull(fake.api(), REPO, 1, dry_run=True)
+        self.assertFalse(blocked.ok)
+        self.assertEqual(blocked.status, "fail")
+        self.assertTrue(
+            any("a38-guard.yml bytes changed" in r for r in blocked.reasons),
+            msg=blocked.reasons,
+        )
+        _add_maintainer_approval(fake)
         result = assess_pull(fake.api(), REPO, 1, dry_run=True)
         self.assertTrue(result.ok, msg=result.reasons)
         self.assertEqual(result.status, "pass")
         self.assertEqual(result.write_ready_reason, "guard-docs change set")
-        self.assertFalse(
-            any("a38-guard.yml bytes changed" in r for r in result.reasons),
-            msg=result.reasons,
-        )
 
     def test_markdown_only_does_not_skip_guard_workflow_bytes_changed(self) -> None:
         fake = FakeAPI()
@@ -4580,7 +4659,7 @@ class A38PrGuardConfigScopeTests(unittest.TestCase):
             msg=result.reasons,
         )
 
-    def test_second_github_listing_cannot_flip_skip_bytes(self) -> None:
+    def test_second_github_listing_keeps_guard_workflow_bytes_changed(self) -> None:
         fake = FakeAPI()
         _install_guard_workflow(fake, changed=True)
         markdown_files = [{"filename": "docs/guide.md", "status": "modified"}]
@@ -4856,6 +4935,112 @@ class A38MergeBaseApprovalTests(unittest.TestCase):
             any(f"/git/trees/{MERGE_BASE}" in url for url in urls),
             msg=urls,
         )
+
+    def test_second_changed_workflow_reuses_the_merge_base_tree(self) -> None:
+        fake = FakeAPI()
+        fake.merge_base = MERGE_BASE
+        first = ".github/workflows/extra.yml"
+        second = ".github/workflows/test.yml"
+        wf = _workflow_yaml(["pytest"])
+        for path in (first, second):
+            fake.files[(MERGE_BASE, path)] = wf
+            fake.files[(BASE, path)] = wf
+            fake.files[(HEAD, path)] = wf + b"\n# pull request change\n"
+        for sha in (HEAD, BASE, MERGE_BASE):
+            fake.tree_paths[sha] = [first, second]
+        fake.files[(BASE, ".github/a38.json")] = json.dumps(
+            _policy(
+                exclusions=[
+                    {"workflow": first, "job": "pytest", "reason": "second copy of the suite"}
+                ]
+            )
+        ).encode()
+        urls: list[str] = []
+        orig = fake.request_fn
+
+        def request_fn(
+            method: str, url: str, body: bytes | None = None
+        ) -> tuple[int, Any, dict[str, str]]:
+            urls.append(url)
+            return orig(method, url, body)
+
+        fake.request_fn = request_fn  # type: ignore[method-assign]
+        result = assess_pull(fake.api(), REPO, 1, dry_run=True)
+        for path in (first, second):
+            self.assertIn(
+                f"{path} bytes changed vs base; a maintainer must approve the current head",
+                result.reasons,
+            )
+        self.assertEqual(
+            len([url for url in urls if f"/git/trees/{MERGE_BASE}" in url]),
+            1,
+            msg=urls,
+        )
+
+    def test_invalid_head_workflow_is_a_problem_beside_its_bytes_change(self) -> None:
+        fake = FakeAPI()
+        path = ".github/workflows/test.yml"
+        fake.files[(HEAD, path)] = b"name: test\non: [push]\njobs: []\n"
+        result = assess_pull(fake.api(), REPO, 1, dry_run=True)
+        self.assertFalse(result.ok)
+        self.assertIn(f"{path} jobs must be a mapping", result.reasons)
+        self.assertIn(
+            f"{path} bytes changed vs base; a maintainer must approve the current head",
+            result.reasons,
+        )
+        self.assertIn(
+            "policy classifies workflow jobs absent from the current head",
+            result.reasons,
+        )
+
+    def test_invalid_base_policy_still_compares_pr_guard_config_with_the_merge_base(self) -> None:
+        fake = FakeAPI()
+        fake.merge_base = MERGE_BASE
+        path = ".github/pr-guard.json"
+        base_config = json.dumps(_pr_guard_config()).encode()
+        fake.files[(BASE, ".github/a38.json")] = b'{"schema":"nope"}'
+        fake.files[(HEAD, path)] = json.dumps(
+            _pr_guard_config(enforce=["integration"])
+        ).encode()
+        fake.files[(MERGE_BASE, path)] = base_config
+        fake.files[(BASE, path)] = base_config
+        urls: list[str] = []
+        orig = fake.request_fn
+
+        def request_fn(
+            method: str, url: str, body: bytes | None = None
+        ) -> tuple[int, Any, dict[str, str]]:
+            urls.append(url)
+            return orig(method, url, body)
+
+        fake.request_fn = request_fn  # type: ignore[method-assign]
+        result = assess_pull(fake.api(), REPO, 1, dry_run=True)
+        self.assertFalse(result.ok)
+        self.assertTrue(
+            any("maintainer config error" in r for r in result.reasons),
+            msg=result.reasons,
+        )
+        # Without a readable policy no workflow is compared, so the merge base
+        # serves only the pr-guard.json comparison.
+        self.assertTrue(
+            any(MERGE_BASE in url and "pr-guard.json" in url for url in urls),
+            msg=urls,
+        )
+        self.assertFalse(
+            any(f"/git/trees/{MERGE_BASE}" in url for url in urls),
+            msg=urls,
+        )
+
+    def test_open_snapshot_without_default_branch_fails_closed(self) -> None:
+        from dataclasses import replace
+
+        fake = FakeAPI()
+        api = fake.api()
+        snapshot = replace(a38_guard.fetch_pull(api, REPO, 1), default_branch="")
+        with self.assertRaisesRegex(
+            GuardError, "pull repository default_branch missing or invalid"
+        ):
+            assess_pull(api, REPO, 1, pull=snapshot)
 
 
 class A38WorkflowInventoryTests(unittest.TestCase):
@@ -6199,7 +6384,7 @@ class A38GuardWorkflowRunTests(unittest.TestCase):
         self.assertIn('workflows: ["a38 pr event", "REPLACE_WITH_CI_WORKFLOW_NAME"]', text)
         self.assertNotIn("pull_request_target:", text)
         self.assertIn("a38-pr-guard-sweep-", text)
-        self.assertIn("github.event.workflow_run.head_sha", text)
+        self.assertIn("github.event.workflow_run.head_repository.full_name", text)
         self.assertIn("cancel-in-progress: false", text)
         self.assertNotIn("actions/checkout", text)
 

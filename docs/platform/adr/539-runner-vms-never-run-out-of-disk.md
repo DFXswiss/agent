@@ -30,7 +30,7 @@ an ended session's directories: a `stopped` or `failed` session never starts aga
 the runner takes the final checkpoint of a main session when the guest reports `stopped` or `failed` (05-runner.md
 §6.6). The host keeps what matters - the checkpoints (`<home>/contexts/`, the hub), the journal records (acknowledged
 into the runner's store before the guest prunes them, and stored apart from the session's directory), and the
-transcript as `session.output`/`session.tool` events. KONZEPT idea 39 says the same: at the end the sandbox is freed,
+transcript as `session.output`/`session.tool` events. [KONZEPT idea 39](../KONZEPT.md#k-idee-39) says the same: at the end the sandbox is freed,
 logs, results and context are kept. The 7 days were a buffer without a reader.
 
 ## Decision
@@ -50,7 +50,10 @@ disk.
 As a preferred VM it is left like a full one (HOT-48), with one difference: a working session of the task ties no new
 session to it (`lifecycle._stays`, `disk`) - a new sandbox there fails at once, as on 2026-12-03. What exists on that
 VM alone stays as on a full VM, logged and alerted (`vm_placed_full`): a resumed subagent (it has no checkpoint) and a
-resume without a complete checkpoint, because moving them would lose their work.
+resume without a complete checkpoint, because moving them would lose their work. *Changed by ADR-364 addendum 1: no
+session starts on a VM without room any more, so such a resume waits for the disk to be freed (`vm_full`, `runner.alert
+vm_full_wait`; `Room.takes_resume` is False below the minimum); a new session leaves the VM in any case, so `_stays`
+needs no `disk` flag.*
 
 ### 2. The alert (runner)
 

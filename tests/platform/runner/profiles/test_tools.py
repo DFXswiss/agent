@@ -101,7 +101,7 @@ def test_a_refused_tool_is_answered_forbidden() -> None:
         return Client()
 
     async def main() -> None:
-        env = SimpleNamespace(client=client, log=print)
+        env = SimpleNamespace(client=client, log=print, context=None, wall=lambda: 0.0)
         task = Calls(None).spawn(env, None, local(), pending_id="p1", tool="workvm_exec", arguments={}, refused="No.")  # type: ignore[arg-type]
         assert task is not None
         await task

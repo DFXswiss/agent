@@ -416,7 +416,8 @@ describe('reading', () => {
       ['unverifiable', false],
       ['unverifiable', false],
     ]);
-    expect(state(reader).messages[0]).toMatchObject({ name: 'Anna', text: 'from the agent' });
+    // the user's own agent's message is the user's own: the hub offers `delete` on it (ADR-082)
+    expect(state(reader).messages[0]).toMatchObject({ name: 'Anna', text: 'from the agent', actions: ['delete'] });
     expect(reader.prefs.communityKeys(a.id)[a.id]).toBe(hub.keys.get(a.id));
     // the user's key is pinned like a user author's: another key of that user makes the agent unverifiable
     const pinned = connect(hub, hub.signIn(a));
@@ -424,6 +425,10 @@ describe('reading', () => {
     await pinned.engine.start();
     expect(state(pinned).messages[0]).toMatchObject({ status: 'unverifiable', name: null, text: null });
     expect(state(pinned).messages[0]).not.toHaveProperty('agent');
+    // the action the hub names is the one it grants: the user deletes its agent's message as its author
+    await reader.engine.remove(hub.rows[0]!.id);
+    expect(hub.rows[0]!.deleted).toBe('author');
+    expect(state(reader).messages[0]).toMatchObject({ removed: true, actions: [] });
   });
 
   it('shows no content of a message that fails any check', async () => {
@@ -478,22 +483,48 @@ describe('reading', () => {
     expect(await failure(() => A.engine.loadOlder())).toBe('request_invalid');
     hub.answer.set('GET /v1/community/messages', () => null);
     expect(await failure(() => A.engine.pullNew())).toBe('request_invalid');
+    const figures = { unread: 0, head_seq: 1, last_read_seq: 0, posted: false };
+    const row = { seq: 1, id: 'i', author: 'u', created_at: 't', deleted: 'author', message: null };
+    // the old forms: a row without the hub's actions or with an unknown one, a page without the reader's figures
+    const pages = [
+      { messages: [row], authors: {}, ...figures },
+      { messages: [{ ...row, actions: ['ban'] }], authors: {}, ...figures },
+      { messages: [], authors: {} },
+      { messages: [], authors: {}, ...figures, unread: -1 },
+      { messages: [], authors: {}, ...figures, head_seq: 'x' },
+      { messages: [], authors: {}, ...figures, last_read_seq: null },
+      { messages: [], authors: {}, ...figures, posted: 'yes' },
+    ];
+    for (const page of pages) {
+      hub.answer.set('GET /v1/community/messages', () => page);
+      expect(await failure(() => A.engine.pullNew())).toBe('request_invalid');
+    }
     hub.answer.set('GET /v1/community/messages', () => ({
       messages: [],
       authors: { x: null, y: { sig_pub: 1 } },
       next_before: 5,
+      ...figures,
     }));
     await A.engine.pullNew();
   });
 
-  it('marks moderators and drops removed messages', async () => {
+  it('marks moderators, drops removed messages and takes the hub figures the frame pull brings', async () => {
     const { hub, a, A, raw } = await withHolder();
+    const b = await hub.user();
     hub.moderators.add(a.id);
     const row = await hub.sealed(a, raw, body('Anna', 'x'));
+    const other = await hub.sealed(b, raw, body('Bea', 'y'));
     await A.engine.pullNew();
-    expect(state(A).messages[0]).toMatchObject({ moderator: true, status: 'verified' });
+    expect(state(A).messages[0]).toMatchObject({ moderator: true, status: 'verified', actions: ['delete'] });
+    expect(state(A).messages[1]!.actions).toEqual(['remove', 'mute']);
+    expect(state(A).unread).toBe(1);
+    // another browser removes both: the frame drops the content at once, the pull brings the hub's count
+    row.deleted = 'author';
+    other.deleted = 'moderator';
     frame(A, 'delete', row.seq);
-    expect(state(A).messages[0]).toMatchObject({ removed: true, text: null, name: null });
+    expect(state(A).messages[0]).toMatchObject({ removed: true, text: null, name: null, actions: [] });
+    frame(A, 'delete', other.seq);
+    await until(() => state(A).unread === 0);
   });
 });
 
@@ -508,9 +539,11 @@ describe('live frames', () => {
     await A.engine.start();
     hub.calls.length = 0;
     frame(A, 'other');
-    frame(A, 'delete', 99);
     await settle();
     expect(hub.calls).toEqual([]);
+    frame(A, 'delete', 99); // an unknown removal: nothing to drop, the pull brings the hub's figures
+    await settle();
+    expect(hub.calls).toEqual(['GET /v1/community/messages?after=0&limit=100']);
   });
 
   it('reads state and new messages again after a reconnect or resync', async () => {
@@ -618,12 +651,59 @@ describe('read position, deletion and moderation', () => {
     expect(hub.calls).toEqual([]);
     await B.engine.markRead(9);
     expect(state(B)).toMatchObject({ lastRead: 2, unread: 0 });
-    hub.answer.set('PUT /v1/community/read', () => ({}));
-    await B.engine.markRead(3);
-    expect(state(B).lastRead).toBe(3);
-    hub.answer.set('PUT /v1/community/read', () => ({ last_read_seq: 1 }));
+    hub.answer.set('PUT /v1/community/read', () => ({ last_read_seq: 3 })); // the old answer form
+    expect(await failure(() => B.engine.markRead(3))).toBe('request_invalid');
+    expect(state(B).lastRead).toBe(2);
+    hub.answer.set('PUT /v1/community/read', (b) => ({ ...(b as object), last_read_seq: 1, unread: 5 }));
     await B.engine.markRead(4);
-    expect(state(B).lastRead).toBe(3);
+    expect(state(B)).toMatchObject({ lastRead: 2, unread: 0 }); // an older answer is left out
+  });
+
+  it("reads the loaded rows again when the reader's moderator role changes between two refreshes", async () => {
+    const { hub, a, raw } = await withHolder();
+    const b = await hub.user();
+    const B = connect(hub, b);
+    await B.engine.start();
+    const pulls = () => hub.calls.filter((call) => call.startsWith('GET /v1/community/messages'));
+    const actions = () => state(B).messages.map((m) => m.actions);
+    // a grant while nothing is loaded yet: the empty window is read again from the start
+    hub.moderators.add(b.id);
+    hub.calls.length = 0;
+    await B.engine.refresh();
+    expect(pulls()).toEqual(['GET /v1/community/messages?after=0&limit=100']);
+    await hub.sealed(a, raw, body('Anna', 'x'));
+    await hub.sealed(a, raw, body('Anna', 'y'));
+    await B.engine.pullNew();
+    expect(actions()).toEqual([
+      ['remove', 'mute'],
+      ['remove', 'mute'],
+    ]);
+    // a revocation: the loaded rows lose the moderator's actions at the next refresh
+    hub.moderators.delete(b.id);
+    hub.calls.length = 0;
+    await B.engine.refresh();
+    expect(pulls()).toEqual(['GET /v1/community/messages?after=0&limit=100']);
+    expect(state(B).moderator).toBe(false);
+    expect(actions()).toEqual([[], []]);
+    // a grant whose reading fails: the role is shown, the rows stay stale and the next refresh reads them again
+    hub.moderators.add(b.id);
+    hub.failWith('GET /v1/community/messages', new HubError('unavailable', 503));
+    hub.calls.length = 0;
+    await B.engine.refresh();
+    expect(state(B).moderator).toBe(true);
+    expect(actions()).toEqual([[], []]);
+    expect(pulls()).toEqual(['GET /v1/community/messages?after=0&limit=100']);
+    hub.calls.length = 0;
+    await B.engine.refresh();
+    expect(pulls()).toEqual(['GET /v1/community/messages?after=0&limit=100']);
+    expect(actions()).toEqual([
+      ['remove', 'mute'],
+      ['remove', 'mute'],
+    ]);
+    // an unchanged role reads nothing again
+    hub.calls.length = 0;
+    await B.engine.refresh();
+    expect(pulls()).toEqual([]);
   });
 
   it('deletes own messages and lets moderators remove and mute', async () => {
@@ -633,17 +713,50 @@ describe('read position, deletion and moderation', () => {
     const own = await hub.sealed(a, raw, body('Anna', 'x'));
     const other = await hub.sealed(b, raw, body('Bea', 'y'));
     await A.engine.pullNew();
+    expect(state(A).unread).toBe(1);
     await A.engine.remove(own.id);
     expect(state(A).messages[0]!.removed).toBe(true);
     expect(await failure(() => A.engine.remove(other.id))).toBe('forbidden');
     hub.moderators.add(a.id);
     await A.engine.remove(other.id);
     expect(hub.rows[1]!.deleted).toBe('moderator');
+    expect(state(A).unread).toBe(0); // the hub's count after the removal
+    hub.failWith('DELETE /v1/community/messages/x', () => ({ deleted: 'author' })); // the old answer form
+    expect(await failure(() => A.engine.remove('x'))).toBe('request_invalid');
     await A.engine.setMuted(b.id, true);
     expect(await A.engine.mutes()).toEqual([{ user: b.id, mutedAt: T0 }]);
     await A.engine.setMuted(b.id, false);
     expect(await A.engine.mutes()).toEqual([]);
     expect(hub.calls).toContain(`DELETE /v1/community/mutes/${b.id}`);
+    // moderation is the person's (ADR-082): a moderator's agent is not muted, a mute named through an agent binds
+    // its user, and an unmute through the user frees both
+    const agentOf = async (user: User) => {
+      const bot = await hub.user();
+      hub.agents.set(bot.id, { user: user.id });
+      hub.members.set(bot.id, { last_read: 0, muted: null });
+      return bot;
+    };
+    expect(await failure(async () => A.engine.setMuted((await agentOf(a)).id, true))).toBe('forbidden');
+    expect(await failure(() => A.engine.setMuted('nobody', true))).toBe('not_found');
+    const bot = await agentOf(b);
+    await A.engine.setMuted(bot.id, true);
+    expect(await hub.request(b.id, 'GET', '/v1/community', undefined)).toMatchObject({ member: { muted: true } });
+    await A.engine.setMuted(b.id, true); // already muted through the agent: no second row
+    expect(await A.engine.mutes()).toEqual([{ user: bot.id, mutedAt: T0 }]);
+    await A.engine.setMuted(b.id, false);
+    expect(await A.engine.mutes()).toEqual([]);
+    // the person is a member when any of its IDs joined: a mute through the user's ID while only its agent joined is
+    // stored and listed on the agent's row; the stored mute of a moderator's person binds nobody and is not listed
+    const c = await hub.user();
+    const solo = await agentOf(c);
+    await A.engine.setMuted(c.id, true);
+    expect(await A.engine.mutes()).toEqual([{ user: solo.id, mutedAt: T0 }]);
+    hub.moderators.add(c.id);
+    expect(await A.engine.mutes()).toEqual([]);
+    hub.moderators.delete(c.id);
+    expect(await A.engine.mutes()).toEqual([{ user: solo.id, mutedAt: T0 }]);
+    await A.engine.setMuted(c.id, false);
+    expect(await A.engine.mutes()).toEqual([]);
     hub.answer.set('GET /v1/community/mutes', () => ({ mutes: [null, { user: 1 }, { user: 'x', muted_at: 5 }] }));
     expect(await A.engine.mutes()).toEqual([{ user: 'x', mutedAt: 0 }]);
     hub.answer.set('GET /v1/community/mutes', () => ({ mutes: [{ user: 'y', muted_at: 'bad' }] }));
@@ -760,17 +873,19 @@ describe('start, tick and failures', () => {
       patched({ wrap: 5 }),
       patched({ request: { id: 1 } }),
       patched({ request: 'x' }),
+      // the reader's figures are the hub's and must be there
+      patched({ member: { last_read_seq: -1, posted: false } }),
+      patched({ member: { last_read_seq: 0 } }),
+      patched({ unread: 'x' }),
+      patched({ head_seq: 1.5 }),
     ];
     for (const variant of variants) {
       hub.answer.set('GET /v1/community', variant);
       expect(await failure(() => A.engine.refresh())).toBe('request_invalid');
     }
-    hub.answer.set(
-      'GET /v1/community',
-      patched({ member: { last_read_seq: -1 }, unread: 'x', head_seq: 1.5, limits: {} }),
-    );
+    hub.answer.set('GET /v1/community', patched({ limits: {} }));
     await A.engine.refresh();
-    expect(state(A)).toMatchObject({ lastRead: 0, unreadBase: 0, baseHead: 0, textChars: 2000, nameChars: 64 });
+    expect(state(A)).toMatchObject({ lastRead: 0, unread: 0, head: 0, textChars: 2000, nameChars: 64 });
     expect(codeOf(new CryptoError('decrypt_failed'))).toBe('decrypt_failed');
   });
 
@@ -805,6 +920,14 @@ describe('start, tick and failures', () => {
     frame(B, 'message');
     B.timers.advance(POLL_MS);
     await settle();
+    // a refusal that arrives after a sign-out writes nothing either
+    const { hub: other, a: c, A: C } = await withHolder();
+    other.failWith('POST /v1/community/messages', () => {
+      c.store.reset();
+      throw new HubError('community_muted', 403);
+    });
+    expect(await failure(() => C.engine.post('Anna', 'x'))).toBe('community_muted');
+    expect(state(C)).toMatchObject({ phase: 'idle', muted: false });
   });
 
   it('stops serving and polling after a sign-out', async () => {

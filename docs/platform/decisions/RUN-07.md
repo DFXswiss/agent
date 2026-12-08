@@ -78,15 +78,20 @@ Small decisions of the package that runs every `request_operation` through "regi
 23. A result with `existing:true` (open PR found by the executor) is answered `status:"duplicate"` without
     `duplicate_of` (03 §9).
 24. An operation found `executing` when the pipeline (re)starts ends `failed` `timeout` `retryable:true` and is never
-    executed again.
+    executed again. Amended by ADR-524 §6 (2026-12-07): a type of `pipeline.INTERRUPTED_ACTIONS`
+    (`cloudflare.pages_deploy`, `cloudflare.pages_rollback`) ends `timeout` without `retryable`, with the advice to check
+    the project's deployments first.
 25. `task.set_title`: device-authored `task.meta {title}` (header `session=""`, `ref=""`) through the outbox, result
     `{}`.
 
 ## Duplicates and answers
-26. A duplicate's original counts only within the requesting operation's workgroup (local row: also the same type;
-    stored result event: the same workgroup), so a hub naming a foreign original never moves plaintext of another
-    workgroup into a VM (00 §3 B4). The hub's `original.result_event_id` is not compared (the workgroup check is the
-    boundary; within a workgroup the session may read the operations anyway, ADR-024). A duplicate's answer comes from the original's local row (it ran here) or its verified `operation.result` event
+26. A duplicate's original counts only within the requesting operation's workgroup and only with the requesting
+    operation's own dedupe tag (local row: its `dedupe_tag`; stored result event: the workgroup and the body's
+    `dedupe_tag`, which every result of an operation with a dedupe slot carries), so a hub naming a foreign original
+    never moves plaintext of another workgroup into a VM (00 §3 B4) and never answers a request with the result of
+    another request of the workgroup: the tag is keyed with the workgroup key and covers the type and the type's
+    dedupe fields (04-crypto.md §4.10), so only the request the hub matched counts. An operation without a tag has no
+    original. The hub's `original.result_event_id` is not compared. A duplicate's answer comes from the original's local row (it ran here) or its verified `operation.result` event
     (another device; one inbox pull per second while waiting). It waits within the MCP wait (20 s from the request);
     nothing final gives `pending` with `duplicate_of`. An original that failed gives `failed` with its error. A
     duplicate writes no event and no transition (the hub stored the decision).
@@ -122,7 +127,9 @@ Small decisions of the package that runs every `request_operation` through "regi
 33. M1: journal bodies with a NUL character or a lone surrogate anywhere, or nested deeper than 64, are refused as
     malformed records (PostgreSQL `jsonb` would refuse them and roll back the whole journal page forever).
 34. M3: an `accepted` operation whose request is older than 29 min (the hub expires `accepted` after 30 min; one
-    minute margin) is not executed: `expired` `timeout` with event and transition.
+    minute margin) is not executed: `expired` `timeout` with event and transition. Amended by ADR-798 §5
+    (2026-12-08): for a held operation the 29 min count from the end of its hold (`Pipeline._accepted_age`), since
+    the hub's 30 min count from its decision, which comes after the hold.
 35. M4: the final transaction (and every final write) is tried 3 times on store errors (1 s, 2 s); only then the
     error propagates (the row stays `executing`, which the next run ends `failed timeout` without executing again).
 36. M5/L1: error codes are restricted to the closed list (`OPERATION_ERROR_CODES`, compared with the contract):
