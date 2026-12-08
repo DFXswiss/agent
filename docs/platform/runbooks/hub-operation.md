@@ -32,6 +32,28 @@ ADR-074 §7).
 `OWNER_DATABASE` is for `migrate` and `restore` only and refused in the hub process. Any other `AGENT_HUB_*` name is refused; the
 error names the variable and the rule, never the value.
 
+**One set per environment** ([ADR-758](../adr/758-three-environments-each-follows-its-branch.md) section 4). There
+are three hubs - DEV (`https://dev-agent.dfx.swiss`, branch `develop`), STG (`https://stg-agent.dfx.swiss`, branch
+`staging`) and production (`https://agent.dfx.swiss`, branch `main`) -, each with its own database and its own
+values; DEV and STG never get a secret, a key or data of production. An operator registers for a new environment:
+
+| What | Per environment |
+|---|---|
+| `PUBLIC_URL` | the environment's origin; its host is the WebAuthn RP ID, so accounts and passkeys exist per environment |
+| `SIGNING_KEY`, `HUB_KEY_ID` | a new Ed25519 seed and a key ID that names the environment; never the seed of another hub |
+| `PLATFORM_ROOT_KEY` | a root key generated for the environment; the operator CLI is enrolled per environment |
+| `DATABASE`, `OWNER_DATABASE` | a database with its own two roles and passwords; no dump, restore point or export of production is loaded |
+| `TRUSTED_PROXIES`, `FORWARDED_HEADER` | the environment's own reverse proxy (§4), with a certificate for its host |
+| web build (`STATIC_DIR`) | built with the environment's root key (`VITE_PLATFORM_ROOT_KEY`): the key is compiled in, so the hub image of one environment never serves another |
+| DNS and certificate | the environment's host; no further name is needed |
+| GitHub | a GitHub App and an OAuth App of its own for the device flow (client IDs and app slug in the runner's settings `AGENT_RUNNER_GITHUB_CLIENT_ID`, `AGENT_RUNNER_GITHUB_OAUTH_CLIENT_ID`, `AGENT_RUNNER_GITHUB_APP_SLUG`; the device flow has no callback address), and a CI app under its own name (`agent-ci setup --name`) with `task_url` of the CI configuration set to the environment's origin |
+| model access | model provider keys, management key and operator subscriptions of its own; never those of production |
+| runner devices | paired with this hub only (`AGENT_RUNNER_HUB_URL`, `AGENT_RUNNER_PLATFORM_ROOT_KEY` of the environment); a device serves one environment |
+| operator CLI and sessions | `--hub` names the environment's origin; the passkeys, accounts and enrollments of another environment do not exist here |
+
+Nothing is registered for push (the hub creates its VAPID key in its own database) or for passkeys (bound to the
+host of `PUBLIC_URL`).
+
 ## 3. Database and start
 
 1. PostgreSQL database `agent_hub`, schema `hub`, two roles: the owner (migrations) and the writer (hub process;

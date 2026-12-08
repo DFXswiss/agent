@@ -27,6 +27,8 @@ import {
   operatorRow,
   providerName,
   reading,
+  sharedGroups,
+  sharedOrg,
   sharedRows,
   untilParts,
 } from '../../../src/core/subscriptions/subscriptions';
@@ -446,7 +448,7 @@ describe('loadSubscriptions', () => {
     });
     expect(row!.reading!.deviceId).toBeNull();
     // the hub's `mine` and `tasks` are not read: the user's own use and tasks are on "Who used how much" (rule E-61)
-    expect(row!.shared).toEqual({ truncated: false });
+    expect(row!.shared).toEqual({ truncated: false, owner: null });
     expect(sharedRows({ shared: [shared], shared_truncated: true })[0]!.shared!.truncated).toBe(true);
     // their figures are the hub's (`summary.ts`): the row carries the reading as listed and no state
     expect(unread).toMatchObject({ reading: null, shared: { truncated: false } });
@@ -465,6 +467,60 @@ describe('loadSubscriptions', () => {
     expect(
       sharedRows({ shared: [{ ...shared, mine: undefined, tasks: undefined }] }).map((found) => found.key),
     ).toEqual([id(70)]);
+  });
+
+  it('reads the owner of an organization share and groups the shared ones by organization (ADR-754)', () => {
+    const base = { reading: null, state: null, fable_state: null, mine: {}, tasks: [] };
+    const [orgA, orgB, owner] = [id(91), id(92), id(93)];
+    const rows = sharedRows({
+      shared: [
+        { ...base, id: id(70), via: { pool: true, orgs: [] }, owner_id: null },
+        { ...base, id: id(71), via: { pool: false, orgs: [orgB] }, owner_id: owner },
+        // usable through both: listed once, under the first organization by ID
+        { ...base, id: id(72), via: { pool: true, orgs: [orgB, orgA] }, owner_id: owner },
+        { ...base, id: id(73), via: { pool: false, orgs: [orgA] } }, // an older hub: no owner
+        { ...base, id: id(74), via: { pool: true, orgs: [] }, owner_id: owner }, // an owner without organization
+        { ...base, id: id(75), via: { pool: false, orgs: [orgA] }, owner_id: 7 }, // an owner that is no ID
+      ],
+    });
+    expect(rows.map((row) => [row.key, row.shared!.owner])).toEqual([
+      [id(70), null],
+      [id(71), owner],
+      [id(72), owner],
+      [id(73), null],
+    ]);
+    expect(rows.map(sharedOrg)).toEqual([null, orgB, orgA, orgA]);
+    expect(sharedOrg({ ...rows[0]!, use: null })).toBeNull();
+    expect(sharedGroups(rows).map((group) => [group.org, group.rows.map((row) => row.key)])).toEqual([
+      [orgA, [id(72), id(73)]],
+      [orgB, [id(71)]],
+      [null, [id(70)]],
+    ]);
+    // without a pool row there is no pool group; nothing at all, no group
+    expect(sharedGroups(rows.slice(1)).map((group) => group.org)).toEqual([orgA, orgB]);
+    expect(sharedGroups([])).toEqual([]);
+  });
+
+  it('reads the log of every organization a shared one is listed under, once, also when it fails (ADR-754)', async () => {
+    const t = await credWorld();
+    const other = id(94);
+    const base = { reading: null, state: null, fable_state: null, mine: {}, tasks: [] };
+    t.client.on('GET /v1/me/subscriptions', () => ({
+      subscriptions: [],
+      shared: [
+        { ...base, id: id(70), via: { pool: false, orgs: [other] }, owner_id: id(93) },
+        { ...base, id: id(71), via: { pool: false, orgs: [other] }, owner_id: id(93) },
+        { ...base, id: id(72), via: { pool: false, orgs: [t.org] }, owner_id: id(93) }, // its log is there already
+        { ...base, id: id(73), via: { pool: true, orgs: [] } },
+      ],
+    }));
+    t.context.refreshLog.mockClear();
+    t.context.refreshLog.mockImplementation(async () => {
+      throw new HubError('unavailable', 503);
+    });
+    // a log that cannot be read leaves the rows as they are: the page names an unknown person until it is read
+    expect((await loadSubscriptions(t.context)).map((row) => row.key)).toEqual([id(70), id(71), id(72), id(73)]);
+    expect(t.context.refreshLog.mock.calls).toEqual([[other]]);
   });
 });
 
