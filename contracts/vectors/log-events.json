@@ -4960,6 +4960,20 @@
           "user"
         ],
         "header": {
+          "ref": "set",
+          "task": "empty",
+          "wg": "empty"
+        },
+        "kind": "settings.skills",
+        "note": "ref = the organization ID (its skill source) or a workgroup ID (that workgroup's override), ADR-433",
+        "right": "org_admin",
+        "scope": "org"
+      },
+      {
+        "authors": [
+          "user"
+        ],
+        "header": {
           "ref": "empty",
           "session": "empty",
           "task": "empty",
