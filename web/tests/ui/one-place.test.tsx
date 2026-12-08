@@ -109,6 +109,10 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
     ],
     reason: 'the chart building block (it shows the series it is given)',
   },
+  // the building blocks of calm pages (ADR-796, `ui/calm`): each shows what its caller gives it
+  Overview: { modules: [], reason: 'the summary figures and the first rows of a landing page (ADR-796)' },
+  OverviewList: { modules: [], reason: 'the at most ten rows of a list on a landing page (ADR-796)' },
+  ActionGroup: { modules: [], reason: 'the actions of a row, the destructive ones apart (ADR-796)' },
   ToggleGroup: { modules: [], reason: 'the switch building block between two views of a page (it shows no data)' },
   WindowedList: { modules: [], reason: 'the list building block of every list (ADR-086 section 1)' },
 };
@@ -203,11 +207,15 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   ],
   '/subscriptions/usage': [
     'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
+    // the way back of its sub-pages while the subscriptions are read
+    'src/ui/screens/subscriptions/SubscriptionUsageScreen.tsx',
     'src/ui/subscriptions/ProviderList.tsx',
   ],
   '/subscriptions/manage': [
     'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
     'src/ui/subscriptions/ProviderList.tsx',
+    // the way back of its full list
+    'src/ui/subscriptions/SubscriptionManager.tsx',
   ],
   '/subscriptions/access': [
     'src/ui/screens/home/Actions.tsx',
@@ -220,6 +228,40 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   '?tab=pulls': ['src/ui/screens/home/PullLine.tsx', 'src/ui/task-tabs/details/DetailsTab.tsx'],
   '?tab=charges': ['src/ui/task-tabs/details/DetailsTab.tsx'],
   '?tab=consumption': ['src/ui/task-tabs/details/DetailsTab.tsx'],
+};
+
+/** The sub-pages of the calm pages (ADR-796, rule E-67): the one place of a full list, or of the items of one thing,
+ *  is a route below its landing page, rendered by one module – with the shared sub-page shell (`FullListPage`) unless
+ *  `own` names why the page keeps a presentation of its own. */
+const SUB_PAGES: Readonly<
+  Record<string, { readonly landing: string; readonly module: string; readonly own?: string }>
+> = {
+  '/subscriptions/all': {
+    landing: '/subscriptions',
+    module: 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
+    own: 'the three levels of `SectionList` (ADR-091 section 3): categories, their totals and "Sorted by"',
+  },
+  '/subscriptions/usage/all': {
+    landing: '/subscriptions/usage',
+    module: 'src/ui/screens/subscriptions/SubscriptionUsageScreen.tsx',
+  },
+  '/subscriptions/usage/:subscription': {
+    landing: '/subscriptions/usage',
+    module: 'src/ui/screens/subscriptions/SubscriptionUsageScreen.tsx',
+  },
+  '/subscriptions/manage/all': {
+    landing: '/subscriptions/manage',
+    module: 'src/ui/subscriptions/SubscriptionManager.tsx',
+  },
+  '/platform/fleet/all': {
+    landing: '/platform/fleet',
+    module: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
+  },
+  '/platform/fleet/:device': {
+    landing: '/platform/fleet',
+    module: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
+    own: "the VMs of one device in the hub's six groups, each a disclosure with its own windowed list",
+  },
 };
 
 function sources(dir: string): string[] {
@@ -292,6 +334,27 @@ describe('the navigation tree', () => {
     expect(wrong).toEqual([]);
     // every page outside the main navigation is a route
     expect(Object.keys(OUTSIDE).filter((path) => !places.some((place) => place.path === path))).toEqual([]);
+  });
+
+  it('gives every full list its sub-page below its landing page, in the shared shell (ADR-796)', () => {
+    const routes = screenRoutes().map((route) => route.path);
+    const shell = /<FullListPage[\s/<>]/;
+    for (const [path, page] of Object.entries(SUB_PAGES)) {
+      expect(routes, path).toContain(path);
+      expect(routes, path).toContain(page.landing);
+      expect(path.startsWith(`${page.landing}/`), path).toBe(true);
+      const module = FILES.find((file) => file.path === page.module);
+      expect(module, page.module).toBeDefined();
+      if (page.own === undefined) expect(shell.test(module!.text), page.module).toBe(true);
+    }
+    // the shell is rendered by the modules of sub-pages only: a full list never stands on a landing page
+    const shells = FILES.filter((file) => shell.test(file.text) && !file.path.startsWith('src/ui/calm/')).map(
+      (file) => file.path,
+    );
+    const modules = Object.values(SUB_PAGES)
+      .filter((page) => page.own === undefined)
+      .map((page) => page.module);
+    expect(shells.sort()).toEqual([...new Set(modules)].sort());
   });
 
   it('names known categories only, and every category of the menu has pages', () => {

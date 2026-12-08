@@ -143,13 +143,19 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/settings` | account and security: the account ID, passkeys and recovery code, connected agents, sign out (§3.6, §8.3; ADR-642: a former anchor `/settings#<section>` leads to the page of that section) | user |
 | `/settings/preferences` | personal rules, push notifications, language (§2.5, §8.2a, §10.6) | user |
 | `/settings/connections` | GitHub, mailboxes (§8.1) | user |
-| `/subscriptions` | the overview of the category "AI subscriptions": every subscription of the user with its readings and, apart, every subscription of another owner the user's sessions may use, grouped by organization, one shared with an organization named by its owner's member name, one of the operator's pool by nobody (§4.0 "My subscriptions", ADR-091, ADR-703, ADR-754) | user |
-| `/subscriptions/usage` | who used how much of the user's subscriptions (§4.0 "Who used how much", ADR-103) | user |
-| `/subscriptions/manage` | manage the Claude subscriptions: add, log in, name, use, log out, remove (§8.2) | user |
+| `/subscriptions` | the overview of the category "AI subscriptions", "My subscriptions": the hub's figures and the ten subscriptions with the least left, the charts on request (§4.0 "My subscriptions", ADR-091, ADR-796) | user |
+| `/subscriptions/all` | its full list: every subscription of the user with its readings in its category on three levels and, apart, every subscription of another owner the user's sessions may use, grouped by organization, one shared with an organization named by its owner's member name, one of the operator's pool by nobody (§4.0 "My subscriptions", ADR-091, ADR-703, ADR-754) | user |
+| `/subscriptions/usage` | who used how much of the user's subscriptions: the figures and the ten fullest subscriptions in use (§4.0 "Who used how much", ADR-103) | user |
+| `/subscriptions/usage/all` | its full list: every subscription of the period with search, order and filters (§4.0, ADR-796) | user |
+| `/subscriptions/usage/:subscription` | one subscription: its people, their tokens and their sessions (§4.0, ADR-796) | user |
+| `/subscriptions/manage` | manage the Claude subscriptions: add, and the ones that need attention first with their actions – log in, name, use, log out, remove (§8.2) | user |
+| `/subscriptions/manage/all` | its full list: every subscription with search, order and filters (§8.2, ADR-796) | user |
 | `/subscriptions/access` | model access, credentials, model access of the organization (§8.2) | user |
 | `/o/:org/billing` | credit and usage of the organization (12-billing.md §9) | org:member |
 | `/platform/invites` | platform invitations (§7.4) | platform:inviter |
-| `/platform/fleet` | every platform and org device with its VMs and the memory inside them (§7.6) | platform:admin |
+| `/platform/fleet` | the platform's devices and VMs: the figures and one row per device (§7.6) | platform:admin |
+| `/platform/fleet/all` | its full list: every platform and org device with search, order and filters (§7.6, ADR-796) | platform:admin |
+| `/platform/fleet/:device` | one device with its values, its VMs in groups and the memory inside them (§7.6, ADR-796) | platform:admin |
 | `/security` | security page (§10.5) | anon |
 | `*` | not found | – |
 
@@ -420,7 +426,25 @@ overview with the list of its chosen tile, the composer, the subscriptions.
 - **My subscriptions** (KOR-68, [ADR-091](../adr/091-subscriptions-at-a-glance.md), rule E-30): below the composer the
   link "Go to your AI subscriptions" to the page `/subscriptions`, the one place of the subscriptions in the app
   ([E-61](../KONZEPT.md#e-61), [ADR-642](../adr/642-every-view-in-one-place.md); until then a card here repeated its
-  first two levels). The page shows every subscription of the user, measured centrally, showing everywhere what is
+  first two levels).
+  **A calm page with its full list** ([ADR-796](../adr/796-calm-pages.md), §12.3c). The navigation entry and the
+  heading have one name, "My subscriptions" ("Meine Abos"; the entry said "Overview" before). The landing page
+  `/subscriptions` opens with six figures, each the hub's except the fourth: subscriptions, usable now ("12 of 40",
+  the total of "DFX Workspace"), its "net free", action needed (the subscriptions that ask their owner for a login or
+  a check, as the line of a category counts them), the next release, and how many are only to look at. Then at most
+  ten subscriptions, the least free first (the hub's order `least_free`), one line each: the name (another owner's
+  subscription by its owner or "Shared subscription", its ID behind the copy control), one word about its use
+  ("usable", "not usable", "view only", "not verifiable", what it needs, "no data", "not measured yet"), the share
+  left as a bar with "net 23.5% free" and the time to its reset or until it is usable again; a subscription that asks
+  for a login or a check, or holds no token, has that one action as a button, and the login opens on the page.
+  "Show all {n}" – or, for ten subscriptions and fewer, the link "Show the categories, their totals and the details
+  of every subscription" – leads to the full list `/subscriptions/all`, which keeps everything described below: the
+  two categories, the three levels, every (i), "Sorted by" (in the address, `?sort=`) and the facts of the third
+  level. "Fable" is on both pages and in the address (`?fable=1`); the links between them keep it. Below the list of
+  the landing page, closed until asked for (`?charts=1`): the two charts described below, their range switch with the
+  visible label "Time range". `?login=<id>` opens a login on either page. Every percentage follows the locale
+  ("23,5 %" in German).
+  The pages show every subscription of the user, measured centrally, showing everywhere what is
   LEFT ("82% free": 100 % less the used share, at least 0 %, a window whose reset has passed free again – the hub's
   figures of `GET /v1/me/subscriptions/summary`, ADR-091 §3e; "Model access and quotas" uses the same rule in the
   browser, `freePercent` of `core/credentials/quotas.ts`) – in three levels
@@ -502,8 +526,8 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   it is listed in "DFX Workspace" as "Subscription (not verifiable)" with its code, why and the error catalog's text
   (§2.5), and counts in none of its figures (named apart, "1 not verifiable"; its (i) names it among the ones left
   out). The page and its texts load lazily.
-  **"Net free" over time** (SUB-HISTORY, SUB-SUMMARY, ADR-091 §3c, 2026-12-02): at the very top of the page, above the switches and
-  the categories, a line chart of the course of "net x% free" (`FreeChart`): one line per category and provider – the
+  **"Net free" over time** (SUB-HISTORY, SUB-SUMMARY, ADR-091 §3c, 2026-12-02; below the list of the landing page
+  and closed until asked for since ADR-796, at the very top of the page before), a line chart of the course of "net x% free" (`FreeChart`): one line per category and provider – the
   total its line in the category shows ("DFX Workspace · Claude", "View only · Claude") –, y the share left (0–100 %),
   x the time, the range switch (1 h, 5 h, 24 h, 7, 30, 90 days), legend and tooltip (uPlot), a
   sparkline per line on a phone and the accessible data table (§9.1); it follows "Fable". Every point is the hub's
@@ -566,32 +590,51 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   Computed by the hub (`ahead` – the chart's preview, asked for with `ahead=R` – and `preview` – the milestones' 7 days
   – of `GET /v1/me/subscriptions/summary`, ADR-091 §3e); the agent tool's `subscriptions history --preview` and
   `subscriptions summary` give the same rule over the 7 days of the milestones.
-- **Who used how much** (KOR-75, [ADR-103](../adr/103-subscription-usage-per-person.md)): the sub-page
-  `/subscriptions/usage` of the page `/subscriptions` (2026-12-02: the section below the categories made the page too
-  long), linked below the page's heading ("Who used how much") and from level 3 of each subscription of another owner
-  (ADR-703, rule E-61); a link "Back to My subscriptions" leads back. The same
-  rule as the page: the unlocked user, the overview once the user's subscriptions are read. Only the sub-page reads the
-  overview (`GET /v1/me/subscriptions/usage`), and only while it is open; the page itself reads only the hourly sums of
-  its bar chart (SUB-HOURS, `GET /v1/me/subscriptions/usage/hours`). The sub-page loads lazily. The period is the running 5-hour window, the running week or a
-  span of days the user chooses (at most 92; an invalid span is refused before any request). Per subscription a
-  heading (an own one by its name as in the list, a further one of another owner
-  "Shared subscription" with its ID as a second line - ADR-703 §6, ADR-754 §9, also one the list does not hold -, another person's
-  own one as "Subscription of <name>"), the
-  span, the
-  measured use of the window with its age or "no measurement", and a table (scrolling sideways on a phone): person
-  (oneself "you", an agent as "Agent of …"), input, output, cache read, cache write, tokens in total, sessions, share
-  of the tokens and "share of the quota (estimated)" (`≈ 30%`, "—" without a measurement), with a total line for an
-  own subscription used by several people. Below each person the same table lists the person's latest sessions on the
-  subscription (`subusage.session`, ADR-103 §5; at most ten, a fixed bound, and a line names how many more there are
-  and that the agent tool lists every one, and when the hub listed only the latest 500): session, first and last use,
-  the task's title where the user reads its workgroup (the titles of the shown tasks selected and loaded once for the
-  list; "a task you do not read", "task no longer known" otherwise), the four token counts, the total and the requests.
-  A note says that the share is an estimate (the provider measures per
-  subscription only); for a chosen span that the provider measures no quota for it. Another person's subscription
-  shows the user's own row only. Below, what the usage through DFX access is, with the link to the page "Credit and
-  usage" of the active organization (`/o/:org/billing`), its one place, where it is shown per person (ADR-083 §2,
-  ADR-642). Data:
-  `GET /v1/me/subscriptions/usage`, refreshed every minute.
+- **Who used how much** (KOR-75, [ADR-103](../adr/103-subscription-usage-per-person.md); a calm page since
+  [ADR-796](../adr/796-calm-pages.md), §12.3c): the page `/subscriptions/usage` of the category "AI subscriptions"
+  (2026-12-02: the section below the categories made the page `/subscriptions` too long), one name everywhere – the
+  navigation entry, the heading and the links say "Who used how much" ("Wer hat wie viel genutzt") –, linked below
+  the heading of "My subscriptions" and from level 3 of each subscription of another owner (ADR-703, rule E-61); a
+  link "Back to My subscriptions" leads back. The same rule as the page: the unlocked user, the overview once the
+  user's subscriptions are read. Only these pages read the overview (`GET /v1/me/subscriptions/usage`, refreshed every
+  minute), and only while one is open; "My subscriptions" itself reads only the hourly sums of its bar chart
+  (SUB-HOURS, `GET /v1/me/subscriptions/usage/hours`). They load lazily. The period is the running 5-hour window, the
+  running week or a span of days the user chooses (at most 92; an invalid span is refused before any request); it
+  stands in the address (`?period=week`, a chosen span as `&from=&to=`, nothing for the 5-hour window) and the links
+  between the three pages keep it.
+  - **The landing page** opens with six figures – subscriptions, full (100 % of the measured window used), nearly full
+    (10 % left or less), in use, unused, the period; for a chosen span, for which the provider measures no quota, a
+    dash instead of the two counts – and then the ten fullest subscriptions somebody used, one row each: the name (an
+    own one as in the list; a further one of another owner "Shared subscription", never its owner, its ID behind the
+    copy control – ADR-703 §6, ADR-754 §9, also one the list does not hold –; another person's own one "Subscription
+    of <name>", marked "your use only"), the used share of the measured window as a bar ("no measurement of this
+    window" without a reading), the time to its reset and the three people who used most of it with their share of
+    the tokens, the others as "+n" (oneself "you", an agent as "Agent of …"). "Show all {n}" leads to the full list,
+    the unused subscriptions are one line that leads to the full list filtered by them, and a row leads to the page of
+    its subscription.
+  - **The full list** `/subscriptions/usage/all` (`FullListPage`, list `subscriptions.usage`): every subscription of
+    the answer as the same row, the fullest first, with a search (names of subscriptions and people), the orders
+    fullest, most tokens and name, and the filters use (in use, unused; visible), fill level and owner (behind "More
+    filters").
+  - **One subscription** `/subscriptions/usage/:subscription` (list `subscriptions.usage.people`): the span, the
+    measured use as a bar with the time of the reading and of the reset, that another person's subscription shows the
+    user's own use only, the total of an own subscription used by several people (tokens, the measured use as its
+    share of the quota), and the people who used it, the largest share of the tokens first (search by name, order by
+    share or name): person, tokens in total, the share of the tokens as a bar and "share of the quota (estimated)"
+    (`≈ 30 %`, a dash without a measurement). Only on request, each behind its disclosure: the tokens by kind (input,
+    output, cache read, cache write, total) with the number of sessions, of a person and of the total; and the
+    person's sessions on the subscription (`subusage.session`, ADR-103 §5; list `subscriptions.usage.sessions`, ten at
+    first, the rest by the list's own control, a line says when the hub listed only the latest 500): the task's title
+    where the user reads its workgroup (the titles selected and loaded once for the opened list; "a task you do not
+    read", "task no longer known" otherwise) with the session's ID behind the copy control, the last use (relative,
+    the exact time on demand) and the first, the four token counts, the total and the requests.
+  - On all three, closed until asked for (`?explain=1`): that the share is an estimate (the provider measures per
+    subscription only) or, for a chosen span, that the provider measures no quota for it; that "tokens in total" is
+    the sum of the four kinds and mostly "cache read"; why a subscription has no measurement; and the command of the
+    agent tool that lists the same figures. No ID is visible anywhere, nothing scrolls sideways, percentages follow
+    the locale.
+  - Below the landing page's list, what the usage through DFX access is, with the link to the page "Credit and usage"
+    of the active organization (`/o/:org/billing`), its one place, where it is shown per person (ADR-083 §2, ADR-642).
 - **The list of a tile**: "Needs a decision" longest waiting first, the others newest first. It is a windowed list
   paged by the hub (50 per page; at most 50 entries in the DOM, moved by 25, the window of the chat bundling, §5.2);
   an empty list shows one short line. It carries no number of its own: the tile does. The tile counts every
@@ -1886,6 +1929,34 @@ main navigation, next to the platform invitations ([ADR-765](../adr/765-header-w
 Anyone else gets the neutral "not available" page (§12.6); the hub refuses them too and records every read
 (`GET /v1/platform/fleet`, `03-api.md` §4.11, `08-monitoring.md` §6.2).
 
+**A calm page with two sub-pages** ([ADR-796](../adr/796-calm-pages.md), §12.3c); what the two points below list is
+all still shown, in these places:
+
+- **The landing page** `/platform/fleet`: five figures – devices, online, VMs (the hub's `summary`), VMs that need
+  attention (the hub's count of memory alarms plus its counts of the VMs set aside on the listed devices) and devices
+  with low capacity – and at most ten devices as one row each: name with the copy control of its ID (or "Device
+  without a readable name"), the state in words (online or offline, and a certification state other than active),
+  the number of its VMs, a notice (unreachable, the capacity-low badge, "n VMs set aside") and CPU and memory as bars
+  of the hub's shares. A click on a column orders the rows (a number with the most first, a second click turns it).
+  "Show all {n}" leads to the full list. The sentence about memory alarms and what the hub cut stand above the rows.
+- **Every device** `/platform/fleet/all` (`FullListPage`, list `platform.fleet`): the same row per device, the ones
+  that need attention first, with a search by name, five orders and the filters state (visible), kind and "needs
+  attention" (behind "More filters").
+- **One device** `/platform/fleet/:device`: every value of the device listed below (kind, states, reachability, the
+  capacity-low badge, the age of its values, version, uptime, the last contact as a relative time with the exact
+  time on demand, CPU, memory, disk, network, the organizations) and its VMs in the six groups, each a disclosure
+  with its count that is closed unless the group needs attention – it holds a VM set aside, or a VM whose memory
+  raised an alarm – or the address names it (`?pool=1`); a search (kind, state, organization, workgroup) and a filter
+  by state apply to all groups, and a group with a match opens. The VMs of a group are a windowed list (list
+  `platform.fleet.vms`, three at first, the rest by its control). A VM is one line – what it is in words ("Agent
+  VM") with the copy control of its ID, its state in the words of the monitoring (`monitoring.vm-state.*`, never the
+  code; "Another state" for one it does not know), the memory light and the age of its values – and its values
+  (size, CPU, memory, uptime, organization, workgroup, sessions, network) open below the line on request.
+- No ID is on any of these pages: an organization the admin cannot name is "a private organization of another
+  person" or "an organization without a readable name", a workgroup "Workgroup without a readable name", the session
+  of a work VM "one session", each with the copy control of its ID. A failed read is a sentence; its code is a detail
+  on request. Plurals come from the catalogs.
+
 - Every device of the platform, platform and org devices of every org, newest enrolment first: name (the decrypted
   label where the admin reads the device's org, else the runner's hardware name, else the ID), kind, state other than
   active, online/offline, reachable, capacity-low badge, version, uptime, last seen, CPU as cores used of the CPUs
@@ -2019,6 +2090,21 @@ The sections of this part are the page "Model access" (`/subscriptions/access`) 
 the section "Claude subscriptions" is its page "Manage subscriptions" (`/subscriptions/manage`)
 ([ADR-642](../adr/642-every-view-in-one-place.md); before, all were sections of `/settings`, whose former anchors lead
 there).
+
+**"Manage subscriptions" is a calm page** ([ADR-796](../adr/796-calm-pages.md), §12.3c). The landing page
+`/subscriptions/manage` opens with "Add a subscription" and "Add several subscriptions", then five figures –
+subscriptions, login needed (no token, or the provider no longer reads it), not verified (not verifiable or not
+checked yet), shared with sessions, only measured – and at most ten subscriptions, the ones that need attention first
+(a login the provider asks for, one never logged in, then the ones not verified, then the logged-in ones with the most
+room first); "Show all {n}" leads to the full list `/subscriptions/manage/all` (`FullListPage`, list
+`subscriptions.manage`) with a search (name, address, note, mailbox), the orders "needs attention first", name and
+"most room", and the filters use and state. A subscription is one line: its name and address, its state in one word
+with a tone (the long explanation, the code of a record that does not verify, the note and the own mailbox are a
+detail that opens below the line on request) and its use in one word (own sessions, shared with sessions, only
+measured). Its actions are one group: one primary button "Log in now" where a login is needed; "Log in again", "Name
+and note", "Use" and "Mailbox" in a quiet menu ("Actions for <name>"); "Log out" and "Remove" as the menu's last
+group, below a divider and in red. "Remove" asks for confirmation as before. Every form opens below the line and works
+as before; while one is open the actions are away. German addresses the person as "du" and says "Session".
 
 - Preference (`auto`, `subscription`, `api_key`, `platform`) and model choice (`PUT /v1/me/settings`). Allowed model
   IDs per access kind come only from `GET /v1/config` (`models`); there is no build-time list. `platform` explains it is available only on DFX devices.

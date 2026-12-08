@@ -1,18 +1,35 @@
 // The category "AI subscriptions" ("KI-Abos", KOR-68, rule E-30, ADR-642): the overview "My subscriptions"
-// `/subscriptions`, the user's own, its page "Who used how much" (ADR-103), `/subscriptions/usage`, and the pages of
-// the settings registry "Manage subscriptions" (`/subscriptions/manage`) and "Model access" (`/subscriptions/access`);
-// all loaded lazily like the other screens.
+// `/subscriptions`, the user's own, with its full list in categories `/subscriptions/all`, its page "Who used how
+// much" (ADR-103), `/subscriptions/usage`, with its full
+// list `/subscriptions/usage/all` and the page of one subscription `/subscriptions/usage/:subscription` (calm pages,
+// ADR-796: a full list is a sub-page of its landing page), and the pages of the settings registry "Manage
+// subscriptions" (`/subscriptions/manage`, with its full list `/subscriptions/manage/all`) and "Model access"
+// (`/subscriptions/access`); all loaded lazily like the other screens.
 import type { RouteObject } from 'react-router-dom';
 import { lazyScreen } from '../../lazy/screen';
 
 const SubscriptionsScreen = lazyScreen(() => import('./SubscriptionsScreen'), 'SubscriptionsScreen');
+const SubscriptionsAllScreen = lazyScreen(() => import('./SubscriptionsScreen'), 'SubscriptionsAllScreen');
 const SubscriptionUsageScreen = lazyScreen(() => import('./SubscriptionUsageScreen'), 'SubscriptionUsageScreen');
+const SubscriptionUsageAllScreen = lazyScreen(() => import('./SubscriptionUsageScreen'), 'SubscriptionUsageAllScreen');
+const SubscriptionUsageDetailScreen = lazyScreen(
+  () => import('./SubscriptionUsageScreen'),
+  'SubscriptionUsageDetailScreen',
+);
 const ManagePage = lazyScreen(() => import('../../settings/SettingsScreen'), 'ManagePage');
+const SubscriptionManagerAll = lazyScreen(
+  () => import('../../subscriptions/SubscriptionManager'),
+  'SubscriptionManagerAll',
+);
 const AccessPage = lazyScreen(() => import('../../settings/SettingsScreen'), 'AccessPage');
 
 export const routes: RouteObject[] = [
   { path: '/subscriptions', element: <SubscriptionsScreen /> },
+  { path: '/subscriptions/all', element: <SubscriptionsAllScreen /> },
   { path: '/subscriptions/usage', element: <SubscriptionUsageScreen /> },
+  { path: '/subscriptions/usage/all', element: <SubscriptionUsageAllScreen /> },
+  { path: '/subscriptions/usage/:subscription', element: <SubscriptionUsageDetailScreen /> },
   { path: '/subscriptions/manage', element: <ManagePage /> },
+  { path: '/subscriptions/manage/all', element: <SubscriptionManagerAll /> },
   { path: '/subscriptions/access', element: <AccessPage /> },
 ];

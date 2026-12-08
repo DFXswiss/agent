@@ -221,7 +221,21 @@ blocks and pages.
 | `/platform/fleet` | 68 screens, no control, raw states, IDs between names | one row per device with its state in words and its number of VMs; the VMs of a device on a sub-page; IDs behind the copy control |
 
 The routes of their sub-pages follow `<landing>/<name>`; the change that builds a sub-page names it and adds it to
-06-web.md §2.4, to the hub's list of web routes and to `web/tests/ui/one-place.test.tsx`.
+06-web.md §2.4, to the hub's list of web routes and to `web/tests/ui/one-place.test.tsx`. The sub-pages built here:
+
+| Landing page | Sub-page | What it is |
+|---|---|---|
+| `/subscriptions` | `/subscriptions/all` | every subscription in its category on three levels, with "Fable" and "Sorted by"; it keeps the presentation of ADR-091 §3 instead of the sub-page shell, and its levels are closed when it opens |
+| `/subscriptions/usage` | `/subscriptions/usage/all` | the full list of the subscriptions of the period (search, order, filters) |
+| `/subscriptions/usage` | `/subscriptions/usage/:subscription` | one subscription: its people, the tokens by kind and the sessions on request |
+| `/subscriptions/manage` | `/subscriptions/manage/all` | the full list of the user's subscriptions (search, order, filters by use and state) |
+| `/platform/fleet` | `/platform/fleet/all` | the full list of the devices (search, order, filters by state, kind and "needs attention") |
+| `/platform/fleet` | `/platform/fleet/:device` | one device: its values and its VMs in the hub's six groups, closed unless they need attention, with a search and a filter by state; each group a windowed list |
+
+The period of "Who used how much" stands in the address of all three pages (`?period=`, a chosen span as
+`&from=&to=`), so the sub-pages show the period of the page they were opened from. A sub-page whose list belongs to
+one thing (one subscription, one device) says what it knows about that thing above its filters (the introduction of
+the sub-page shell) and shows the caller's loading or failure state instead of a count while its items are not read.
 
 ### 6. Every other route
 
