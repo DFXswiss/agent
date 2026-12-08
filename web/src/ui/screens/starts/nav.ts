@@ -6,7 +6,7 @@ export const nav: NavEntry[] = [
     id: 'starts',
     order: 25,
     to: '/o/:org/starts',
-    labelKey: 'startsnav.nav',
+    labelKey: 'shell.page.starts',
     category: 'work',
   },
 ];

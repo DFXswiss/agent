@@ -53,6 +53,8 @@ import { RoleBadge } from '../../profiles/RoleBadge';
 import { IdentityName } from '../../settings/sections/github/identities';
 import { Purpose } from '../../screens/session/children/Purpose';
 import '../../../core/i18n/lazy/mainagent';
+// the start times and the link to "Who started whom" (ADR-715): texts of the area `starts`, not of the first load
+import '../../../core/i18n/lazy/starts';
 import { TmuxButton } from './TmuxButton';
 
 /** Rows rendered at first, rows added by a move, the cap. */
@@ -248,8 +250,8 @@ function StartedAt({ node }: { readonly node: SessionNode }) {
   return (
     <span className="text-xs text-gray-600" data-testid="sessions.started" data-count={count}>
       {count === 0
-        ? t('task.sessions.started_at', { time })
-        : t('task.sessions.started_count', { time, count: formatNumber(count, locale) })}
+        ? t('starts.tab.started_at', { time })
+        : t('starts.tab.started_count', { time, count: formatNumber(count, locale) })}
     </span>
   );
 }
@@ -364,7 +366,7 @@ export function SessionsTab({ orgId, taskId }: TaskTabProps) {
         to={`/o/${encodeURIComponent(orgId)}/starts`}
         data-testid="sessions.starts"
       >
-        {t('task.sessions.starts')}
+        {t('starts.tab.link')}
       </Link>
       <WindowedList
         listId="task.sessions"

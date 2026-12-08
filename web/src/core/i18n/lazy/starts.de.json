@@ -19,5 +19,8 @@
   "unpin": "Nicht mehr anheften",
   "pin.failed": "Das Anheften wurde nicht gespeichert: {error}",
   "more": "{count} weitere Aufgaben sind nicht gezeigt; gezeigt sind die {max} angehefteten oder zuletzt aktiven.",
-  "cut": "Gezeigt sind nur die ersten {max} Sessions."
+  "cut": "Gezeigt sind nur die ersten {max} Sessions.",
+  "tab.link": "Wer hat wen gestartet in der Organisation",
+  "tab.started_at": "gestartet {time}",
+  "tab.started_count": "gestartet {time}, startete {count}"
 }

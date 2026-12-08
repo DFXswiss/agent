@@ -19,5 +19,8 @@
   "unpin": "Remove the pin",
   "pin.failed": "The pin could not be stored: {error}",
   "more": "{count} more tasks are not shown; the {max} pinned or most recently active ones are.",
-  "cut": "Only the first {max} sessions are shown."
+  "cut": "Only the first {max} sessions are shown.",
+  "tab.link": "Who started whom in the organization",
+  "tab.started_at": "started {time}",
+  "tab.started_count": "started {time}, started {count}"
 }
