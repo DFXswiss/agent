@@ -849,6 +849,23 @@ def test_restore_moves_transcript_and_workspace_into_the_new_sandbox(
     manager.stop(SESSION)
 
 
+def test_an_older_archive_with_a_file_history_is_still_staged_and_restored(
+    manager: sessions.SessionManager, control_client: ControlClient
+) -> None:
+    """The export leaves `file-history/<id>/` out since 2026-12-08 (ADR-072 addendum); a checkpoint of an older guest
+    still holds it and is staged and restored as before."""
+    raw = tar_of(
+        ("context.json", context_json()),
+        (f"transcript/projects/{OLD_KEY}/{CID}.jsonl", b"{}\n"),
+        (f"transcript/file-history/{CID}/abc@v1", b"old"),
+    )
+    assert stage_raw(control_client, raw).status == 200
+    manager.create(restore_request())
+    claude = Path(manager.paths.sessions_root, SESSION, "home", ".claude")
+    assert (claude / "file-history" / CID / "abc@v1").read_text() == "old"
+    manager.stop(SESSION)  # no capture thread outlives the test
+
+
 def test_restored_files_are_the_scanner_baseline_and_no_chat_flood(
     manager: sessions.SessionManager,
     context: ControlContext,
