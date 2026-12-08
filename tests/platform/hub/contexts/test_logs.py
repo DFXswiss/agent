@@ -272,6 +272,21 @@ def test_the_organisation_quota_counts_each_kind_on_its_own(checkpoints: Checkpo
     assert checkpoints.put(checkpoint.object_id, 0, session, context_chunk).status_code == 200
 
 
+def test_the_object_limit_is_that_of_a_checkpoint_only(checkpoints: Checkpoints, limits: Limits) -> None:
+    """ADR-111 addendum 2026-12-08 part C: `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` (32 MiB) bounds a checkpoint; a log of
+    a test run or work VM job (the runner keeps up to 256 MiB of one, ADR-080 section 3) is not refused by it."""
+    task, session = checkpoints.outbox.session()
+    log = checkpoints.seal_log(task, session, bytes(range(256)) * 1025 + b"tail")
+    checkpoint = checkpoints.seal(task, session)
+    limits(context_max_object_bytes=1)
+    for index, chunk in enumerate(log.chunks):
+        assert checkpoints.put(log.object_id, index, session, chunk, kind="log").status_code == 200
+    assert checkpoints.commit(log).status_code == 200
+    refused = checkpoints.put(checkpoint.object_id, 0, session, checkpoint.chunks[0])
+    quota = {"scope": "object", "limit": 1, "used": 0}
+    assert error(refused) == (413, {"error": "quota_exceeded", "detail": {"quota": quota}})
+
+
 # --- commit -----------------------------------------------------------------------------------------------------------
 
 

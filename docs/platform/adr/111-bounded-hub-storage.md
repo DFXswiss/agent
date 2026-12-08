@@ -194,7 +194,9 @@ again, and gigabytes on the hub are a defect. Three changes:
   checkpoints only. The job's log line names the kind (`storage.context_retention kind=… objects=… bytes=…`).
 - **C. The object limit defaults to 32 MiB.** `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` defaults to 33554432 (8 GiB
   before), the value the production hub runs with. A larger checkpoint is refused as before (`413 quota_exceeded`,
-  scope `object`); the runner keeps its local copy and reports it (ADR-072 §6).
+  scope `object`); the runner keeps its local copy and reports it (ADR-072 §6). The limit applies to checkpoints
+  only: a log (ADR-080) stays bounded by the runner's `AGENT_RUNNER_LOG_MAX_MIB` (256 MiB) and by
+  `AGENT_HUB_LOG_ORG_BYTES`, as before, when the 8 GiB object limit never reached it.
 - **D. A refused upload stays until `contexts.expire`.** A larger checkpoint is refused only at the chunk that
   crosses the limit, so every refusal leaves up to the limit in `hub.context_chunk` until `contexts.expire` removes
   it six hours later, as for every interrupted upload (measured 2026-12-08: 376 refusals in four hours left 11 GB

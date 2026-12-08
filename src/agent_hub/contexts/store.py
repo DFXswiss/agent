@@ -7,8 +7,9 @@ not checkpointed). The first chunk creates the object (`uploading`) for that ses
 device under the same object ID is `409 id_conflict`. A chunk is stored once: the identical bytes again answer
 `replayed: true`, other bytes at a stored index (or any chunk after the commit) `409 id_conflict`. A sealed chunk is
 at least 29 bytes (`400 request_invalid` at `/ct`) and at most `CHUNK_CT_BYTES` (`413 size_exceeded`). Quotas
-(`413 quota_exceeded` with `detail.quota {scope, limit, used}`): the sealed bytes of one object stay within
-`AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, those of every checkpoint of the organisation within
+(`413 quota_exceeded` with `detail.quota {scope, limit, used}`): the sealed bytes of one checkpoint stay within
+`AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` (a log is bounded by the runner's log limit and its organisation quota, not by
+this one; ADR-111 addendum 2026-12-08 part C), those of every checkpoint of the organisation within
 `AGENT_HUB_CONTEXT_ORG_BYTES` (checked under a per-organisation advisory lock, so parallel uploads cannot overshoot).
 A refusal for a quota is recorded: the route writes the audit row `session.context_refused {reason, scope, limit, used,
 requested}` (actor the device, result `denied`) in a transaction of its own, after the refused one was rolled back.
@@ -286,7 +287,7 @@ def put_chunk(
         return True
     if row[2] != "uploading":
         raise HubError("id_conflict")
-    if row[3] + len(ct) > limits.max_object_bytes:
+    if kind == "context" and row[3] + len(ct) > limits.max_object_bytes:
         raise QuotaRefused(
             session, object_id, scope="object", limit=limits.max_object_bytes, used=int(row[3]), requested=len(ct)
         )
