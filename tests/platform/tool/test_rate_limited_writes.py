@@ -130,6 +130,26 @@ def test_a_failure_after_the_login_was_sent_names_the_request(
     assert not {"subscription_id", "resume"} & set(plain)
 
 
+@pytest.mark.parametrize("extra", [(), ("--org", ORG)])
+def test_a_failed_screen_take_over_names_the_login_that_goes_on(
+    tool: Tool, hub: HubFake, account: User, extra: tuple[str, ...]
+) -> None:
+    """`--vnc`: the device has no screen for the check for humans (`vnc.open` fails). That is no failure of the login,
+    which still runs at the device: the failure names the login's request and the command that follows it, with or
+    without a record written first."""
+    device = parallel_device(tool, hub, account)
+    state_of(hub).screens.add(device)
+    relay(hub).script["claude.login"] = [[({"step": "needs_human", "vnc_available": True}, False)]]
+    relay(hub).script["vnc.open"] = [[({"step": "failed", "code": "no_screen"}, True)]]
+    argv = ("subscriptions", "add", "--name", "Ada", "--automatic", "--vnc", *extra, "--wait", "5")
+    failed = tool.run(*argv)[1]
+    assert (failed["error"], failed["failure"]) == ("device_request_failed", "no_screen")
+    [login] = [key for key, row in relay(hub).requests.items() if row["kind"] == "claude.login"]
+    assert failed["request_id"] == login
+    assert failed["resume"] == f"agent-platform subscriptions check --request {login}"
+    assert list(state_of(hub).records) == ([failed["subscription_id"]] if extra else [])
+
+
 def test_the_waits_of_one_request_are_bounded(tool: Tool, hub: HubFake, account: User, quick: list[float]) -> None:
     """A `Retry-After` the rest of the bound cannot hold ends the waits at once; without a usable one the tool waits
     `RATE_FALLBACK_S`; another refusal is never waited out."""
@@ -172,7 +192,7 @@ def test_a_failed_create_names_its_task_and_create_with_id_creates_no_second(
     task = failed["task_id"]
     created = tool.run("task", "create", "--wg", wg, "--text", "Hello", "--id", task)[1]
     assert (created["ok"], created["task_id"], list(hub.tasks)) == (True, task, [task])
-    hub.hooks[route] = lambda _body, _request: (409, {"error": "id_conflict"})
+    # the command again: its new sealing under the known ID is refused (`id_conflict`), the task is the answer
     again = tool.run("task", "create", "--wg", wg, "--text", "Hello", "--id", task)[1]
     assert (again["task_id"], again["existing"], again["wg_id"]) == (task, True, wg)
     assert again["session_id"] == hub.tasks[task]["task"].get("main_session_id")
@@ -182,7 +202,6 @@ def test_a_failed_create_names_its_task_and_create_with_id_creates_no_second(
     assert (foreign["error"], foreign["hub_error"], foreign["task_id"]) == ("hub_refused", "id_conflict", task)
     hub.tasks[task]["task"]["wg_id"] = wg
     assert other != wg
-    # without `--id` an `id_conflict` stays the refusal, and a malformed ID is refused before anything is sent
-    unasked = tool.run("task", "create", "--wg", wg, "--text", "Hello")[1]
-    assert unasked["hub_error"] == "id_conflict"
+    # a malformed ID is refused before anything is sent
     assert tool.run("task", "create", "--wg", wg, "--text", "Hello", "--id", "x")[1]["error"] == "invalid_argument"
+    assert list(hub.tasks) == [task]

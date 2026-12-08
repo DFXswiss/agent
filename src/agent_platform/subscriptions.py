@@ -738,8 +738,10 @@ def _resumable(error: PlatformError, record_id: str, prepared: dict[str, Any], w
     """A failure after the login was sent (`written`: the record exists already), naming the record, the request and
     the command that goes on with it: a login still running is followed (`subscriptions check --request`), a failed
     one of an existing record starts again for that record (`subscriptions login --id`); a second `add` would start
-    another login and another record. A failed login of a record the device was to write left nothing behind."""
-    if error.code == "device_request_failed":
+    another login and another record. A failed login of a record the device was to write left nothing behind. Only a
+    failure of the login's own request is the login's (`request_id`): a failed screen take-over (`vnc.open`, `--vnc`)
+    leaves the login running, so it is followed and the failure names the login's request."""
+    if error.code == "device_request_failed" and error.fields.get("request_id") == prepared["id"]:
         if written:
             again = f"agent-platform subscriptions login --id {record_id}"
             error.fields.update(subscription_id=record_id, resume=again)

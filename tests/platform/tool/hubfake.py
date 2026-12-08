@@ -1085,7 +1085,11 @@ class HubFake:
         if org is None or self._member(request, org) is None:
             return 404, {"error": "not_found"}
         if task in self.tasks:
-            return 200, {**self.tasks[task]["created"], "replayed": True}
+            # idempotency over `task_id` as the hub has it (`agent_hub.tasks.service`): the same request again is
+            # answered as before, a new sealing under the known ID is `409 id_conflict`
+            known = self.tasks[task]
+            same = known.get("body", body) == body
+            return (200, {**known["created"], "replayed": True}) if same else (409, {"error": "id_conflict"})
         # `start` (ADR-544): only the task.meta, and the main session starts without a first prompt; a captured task
         # (ADR-107) is the task.meta alone as well, without an agent: it waits as `todo` for its first prompt
         captured = body.get("start") is not True and self._task_events(wg, task, body["events"], ["task.meta"])
@@ -1114,7 +1118,7 @@ class HubFake:
         if captured:
             row["status"] = "todo"
         created = {"task": row, "session": {"session_id": uuid7()}, "events": []}
-        self.tasks[task] = {"task": row, "sessions": [], "transitions": [], "created": created}
+        self.tasks[task] = {"task": row, "sessions": [], "transitions": [], "created": created, "body": body}
         return 200, created
 
     def r_task_prompt(self, request: Request, body: Json, task: str) -> tuple[int, Any]:
