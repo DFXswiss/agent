@@ -833,8 +833,18 @@ def test_the_sweep_names_a_delegated_head_the_platform_passed() -> None:
     github.routes[f"/repos/{REPO}/pulls?state=open&per_page=100"] = (
         200,
         [
-            {"number": 11, "head": {"sha": "c" * 40, "repo": {"full_name": REPO}}, "user": {"id": AUTHOR}, "base": base},
-            {"number": 13, "head": {"sha": "d" * 40, "repo": {"full_name": FORK}}, "user": {"id": AUTHOR}, "base": base},
+            {
+                "number": 11,
+                "head": {"sha": "c" * 40, "repo": {"full_name": REPO}},
+                "user": {"id": AUTHOR},
+                "base": base,
+            },
+            {
+                "number": 13,
+                "head": {"sha": "d" * 40, "repo": {"full_name": FORK}},
+                "user": {"id": AUTHOR},
+                "base": base,
+            },
         ],
         {},
     )

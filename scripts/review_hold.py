@@ -242,9 +242,7 @@ def _delegation(client: Any, config: HoldConfig, event: PullEvent) -> tuple[bool
     return (True, DELEGATED) if state == "success" else (False, PLATFORM.format(state=state))
 
 
-def platform_state(
-    api: Any, repo: str, head: str, apps: Sequence[str], *, number: int, base_ref: str
-) -> str | None:
+def platform_state(api: Any, repo: str, head: str, apps: Sequence[str], *, number: int, base_ref: str) -> str | None:
     """The state of the platform CI's check of pull request `number` (into `base_ref`) on `head`, None when the platform
     does not check it (module docstring, "Delegated to the platform CI").
 
