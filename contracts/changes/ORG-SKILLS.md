@@ -52,6 +52,6 @@ rule E-65). This record replaces the placeholder that #422 left on `develop`.
 
 Producers and consumers: the web client and the agent tool write `settings.skills`; the runner keeps it (runner
 migration `0076_skill_settings`), writes the `skills` status and the audit row, and fails a start with
-`skills_unavailable`; the hub stores the audit row, notifies the admins (hub migration `0091_skill_sets` widens the
+`skills_unavailable`; the hub stores the audit row, notifies the admins (hub migration `0092_skill_sets` widens the
 notification kinds), serves the notification's detail and target and derives the attention record. An older hub refuses the new audit action and failure reason,
 so the roll-out is hub first, then the runners and the goldens (guest change `ADR-433-skills`).
