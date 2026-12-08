@@ -3,7 +3,8 @@
 Status: Accepted (2026-12-07; step 1, text only. Step 2 – voice messages and files – is a later decision)
 
 - [KONZEPT](../KONZEPT.md): [Idee 34](../KONZEPT.md#k-idee-34), [§5 Punkt 2](../KONZEPT.md#k-5-b2), [E-04](../KONZEPT.md#e-04), [E-11](../KONZEPT.md#e-11), [E-46](../KONZEPT.md#e-46), [E-50](../KONZEPT.md#e-50)
-- Deviates from DESIGN.md: no (none beyond ADR-001; see "Deviation from DESIGN.md")
+- Deviates from DESIGN.md: none beyond ADR-001; deviates from E-62 / ADR-538 - an open deviation until the owner
+  decides (see "Deviation from E-62 / ADR-538 (open owner decision)")
 - Summary: Telegram as a second channel of the hosted orchestrator's conversation (ADR-320): each user connects a personal Telegram bot (credential kind `telegram_bot`, sealed under the user's `CK`, one per user, the bot's numeric ID as plaintext mirror `hub.telegram_bot_use`) and links Telegram accounts explicitly with a one-time code (device request `telegram.link`); the runner of the device that runs the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed) polls Telegram (`getUpdates`, no webhook), hands the text of a linked account's private chat to the orchestrator's agent tool, which signs it as an ordinary `prompt` of its own task marked `channel: "telegram"`, and mirrors every assistant text of that session to the linked chats; text only, no added working permission, the hub never sees the token or a text
 
 ## Context
@@ -202,7 +203,10 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
 ### 7. The web
 One settings section "Telegram" (`06-web.md` §8.4): the end-to-end notice with its confirmation, the token entry, the
 link code with its deep link, the linked accounts with removal and the status of §6. The chat marks prompts that came
-over Telegram "via Telegram". The user's agent (not the hosted orchestrator) has the same steps as the commands
+over Telegram "via Telegram" - only when the reader verified an agent as the prompt's author and its body names the
+channel `telegram`; the `channel` field alone marks nothing, so a person cannot make a prompt of their own look as if
+it came through Telegram. Runner and web apply the same rule: the runner names Telegram only for a prompt the hub
+reports as `via_agent`, the web only for a prompt whose verified author kind is `agent`. The user's agent (not the hosted orchestrator) has the same steps as the commands
 `agent-platform telegram status|connect|link|unlink|disconnect` (parity, `11-agent-access.md` §8.4).
 
 ### 8. No added working permission
@@ -244,7 +248,7 @@ status (§4). This ADR adds no limit of orchestrators made by hand and changes n
   with the claimant's token (§2): a user who names another person's bot ID without its token never blocks the owner,
   and a failed check (`401`, another bot) releases the claim. The remaining window: until the claimant's device
   confirmed or refused the token, two users may hold an unconfirmed row of one bot, and of two users who both hold a
-  bot's real token the first confirmed claim wins (the other's report `ok` is `409 bot_in_use`). A device that reports
+  bot's real token the first confirmed claim wins (the other's report `ok` is `409 id_conflict` (`bot_in_use`)). A device that reports
   `ok` for a token it never checked is outside this rule: a device acts for its operator, as for every status it
   reports.
 
@@ -287,13 +291,29 @@ status (§4). This ADR adds no limit of orchestrators made by hand and changes n
   be a device, not the user. The user's agent in the session signs it.
 - **A send tool or operation for the orchestrator**: it would add a working permission the concept forbids; the mirror
   of the session's own text needs none.
-- **The token in the session VM**: an access lives on the device, never in a session or VM (ADR-098 §7).
+- **The token in the session VM**: the session and its VM hold no access of the user's own (E-08, ADR-098 §7: never
+  in a session or VM); where the token is opened instead is the deviation named in "Deviation from E-62 / ADR-538"
+  (the runner device today, the central executor as ADR-538's target).
 - **Reusing `src/agent_cli/telegram_act.py`**: a local, environment-configured status post of the legacy tool, a
   different job; nothing of it fits a sealed per-user record or a conversation.
 
 ## Follow-up
 Step 2 – voice messages (transcribed) and files from Telegram, answers still text – is decided and built separately.
 
+## Deviation from E-62 / ADR-538 (open owner decision)
+E-62 and [ADR-538](538-a-runner-is-only-hardware.md) make a runner only hardware: credentials of users are opened and
+used only by the central executor, never on a runner device. The Telegram bridge of this ADR does not follow that yet:
+it opens the `telegram_bot` record, calls the Bot API with its token and seals and writes record versions on the runner
+device that serves the hosted orchestrator (`src/agent_runner/telegram/bot.py` `opened`, `bridge.py` `_checked_bot`
+and the poller, `linking.py` `add_account`). The central executor of ADR-538 has no code and no host yet (its phases
+P1, P2 and P4 are not built; D-538-2 is open), so the bridge has nowhere else to run today.
+
+- Target: the bridge moves to the central executor with ADR-538 P2/P4, as `github.*`, `mail.find` and `dfx.debug` do;
+  the runner then carries only ciphertext and the guest's hand-over of the text.
+- Until the owner decides, this is an open deviation, not a granted exception. The options before the owner: A - grant
+  a named, open deviation for the Telegram bridge until the central executor exists; B - hold back polling, sending
+  and linking until the central executor exists and ship only the parts without the token.
+
 ## Deviation from DESIGN.md
 None beyond ADR-001. DESIGN.md §3 rejects Telegram as the ping transport of the legacy tool; this ADR builds no ping
-transport.
+transport. The deviation from E-62 / ADR-538 is named in its own section above.

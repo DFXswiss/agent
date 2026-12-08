@@ -1378,7 +1378,10 @@ one the hub refuses (`not_found`, `forbidden`) reads "a task you cannot read".
   `(ts, scope_seq)`:
   - `prompt` – right-aligned bubble with author name; plain text (not Markdown) whose bare `http(s):`/`mailto:` URLs
     are links (§2.1 rules); a prompt whose body carries `channel: "telegram"` is marked "via Telegram" next to the
-    author (ADR-706, §8.4); below it the prompt's attachments (ATT-01, ADR-109): an image
+    author (ADR-706, §8.4) only when its verified author is an agent (the author kind the reader's event check,
+    `checkEvent`, determines); a prompt a person signed is never marked, whatever its body says - the rule of the
+    runner's sender line (`via_agent`), kept in one place (`web/src/core/chat/channel.ts`) for both looks of the chat;
+    below it the prompt's attachments (ATT-01, ADR-109): an image
     (PNG, JPEG, GIF, WebP) fetched, checked against the reference and opened at once and shown as a picture
     (`data:` URL, the CSP stays `img-src 'self' data:`), a click toggles full size; every other file as a named entry
     with its size that fetches, opens and saves the file when clicked; a file that cannot be opened says so.

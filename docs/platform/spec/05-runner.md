@@ -3545,7 +3545,9 @@ device does not carry the state (the user's next click on "Orchestrator" sets it
 
 The runner of the device that runs the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed) carries the orchestrator's
 conversation to and from its owner's own Telegram bot. It holds the owner's `telegram_bot` record
-(`04-crypto.md` §4.4, read like every credential record, §2.6) and opens the token only in memory.
+(`04-crypto.md` §4.4, read like every credential record, §2.6) and opens the token only in memory. Target of ADR-538
+(E-62): the bridge moves to the central executor with ADR-538 P2/P4; until then an open deviation (ADR-706, "Deviation
+from E-62 / ADR-538").
 
 **Client** (`agent_runner.telegram.client`): only `getMe`, `getUpdates` (long polling; never a webhook – the runner has
 no inbound port; it asks only for the update kinds `message`, `edited_message` and `channel_post`) and `sendMessage`
@@ -3571,12 +3573,12 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    poller sends its status with the session (item 6) and goes on only when the hub took it (the row is then `served`;
    the mirror sends only for a served row), so a device whose session moved stops at its next pass whatever its own
    state, and neither takes nor confirms an update (Telegram keeps it for the device that serves). When the hub
-   refuses the status with `403` (it means another session: of another device, or another hosted orchestrator session
-   of the owner on this device), the owner is retired on this device and the row takes the next of the owner's
-   hosted orchestrator main sessions here (newest first, cyclic). A retired owner is asked of the hub again every
-   30 s with that session, before the record is opened, and is served again once the hub takes the status - so
-   closing a newer orchestrator hands the channel back (ADR-706 §10); a newer session clears the retirement too. A
-   `404` (no device serves) or an unreachable hub skips the poll. An owner without a
+   refuses the status with `403` (the hub names another session or device, or none), the owner is retired on this
+   device and the row takes the next of the owner's hosted orchestrator main sessions here (newest first, cyclic). A
+   retired owner is asked of the hub again every 30 s with that session, before the record is opened (unless the
+   cached record is newer: then it is opened and checked first), and is served again once the hub takes the status -
+   so the channel comes back when the hub names this device's session again (ADR-706 §10); a newer session clears the
+   retirement too. A `404` (no record at the hub) or an unreachable hub skips the poll. An owner without a
    `telegram_bot` record is not polled.
 2. Each pass reads the record (`telegram.bot.opened`: the body and the token only inside it). A new record version
    starts at `unchecked`; a record of another bot also starts `update_offset` at 0 and deletes the former bot's
@@ -3667,8 +3669,8 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    (`telegram_poll.confirmed_version`) that is also the cached one, so neither the report after a start nor a retired
    owner's question claims a bot for a record not checked yet. A `403` (another session or device, or none) retires the
    owner on this device (item 1); a `404` (no record at the hub) retires nothing. `ok` claims the bot at the hub,
-   `token_revoked` and `mismatch` release the claim (ADR-706 §2); a `409 bot_in_use` (another user's claim holds the
-   bot) or a `400` (the hub's stored `bot_id` is not the confirmed bot) skips the poll like a `404`.
+   `token_revoked` and `mismatch` release the claim (ADR-706 §2); a `409 id_conflict` (`bot_in_use`: another user's
+   claim holds the bot) or a `400` (the hub's stored `bot_id` is not the confirmed bot) skips the poll like a `404`.
 
 The fixed texts (`telegram.texts`) are the only texts the platform itself sends to a chat, each in English, then
 German, in one message, without personal data, a host name or an address: only text messages the user writes reach the
