@@ -35,6 +35,7 @@
   "accounts.item": "Telegram user {id}",
   "accounts.linked": "Linked {time}",
   "accounts.remove": "Remove",
+  "accounts.removing": "Removing …",
   "accounts.remove-failed": "The account could not be removed: {reason}",
   "accounts.full": "At most {count} accounts can be linked.",
   "link.start": "Link a Telegram account",

@@ -35,6 +35,7 @@
   "accounts.item": "Telegram-Nutzer {id}",
   "accounts.linked": "Verknüpft {time}",
   "accounts.remove": "Entfernen",
+  "accounts.removing": "Wird entfernt …",
   "accounts.remove-failed": "Das Konto konnte nicht entfernt werden: {reason}",
   "accounts.full": "Höchstens {count} Konten können verknüpft werden.",
   "link.start": "Telegram-Konto verknüpfen",

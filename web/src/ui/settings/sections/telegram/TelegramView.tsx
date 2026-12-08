@@ -245,13 +245,19 @@ function Accounts({
   const reason = useReason();
   const time = useTime();
   const [failure, setFailure] = useState<string | null>(null);
+  // the account whose removal runs: every "Remove" waits for it, so a second click starts no second write (the
+  // `removing` of the task links, `TaskLinks`)
+  const [removing, setRemoving] = useState<number | null>(null);
   const remove = async (userId: number) => {
+    setRemoving(userId);
     setFailure(null);
     try {
       await removeAccount(app.tasks, userId);
       onChanged();
     } catch (error) {
       setFailure(requestErrorCode(error));
+    } finally {
+      setRemoving(null);
     }
   };
   return (
@@ -276,10 +282,12 @@ function Accounts({
               <button
                 type="button"
                 className={BUTTON}
+                disabled={removing !== null}
+                aria-busy={removing === item.userId}
                 onClick={() => void remove(item.userId)}
                 data-testid={`telegram.account.${item.userId}.remove`}
               >
-                {t('telegram-bot.accounts.remove')}
+                {t(removing === item.userId ? 'telegram-bot.accounts.removing' : 'telegram-bot.accounts.remove')}
               </button>
             </li>
           ))}

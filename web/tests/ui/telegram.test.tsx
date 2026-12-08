@@ -1,7 +1,8 @@
 // The settings section "Telegram" in jsdom: the notice on end-to-end encryption confirmed before the token form, an
 // invalid token and username refused, connecting (the token never in the DOM afterwards), another account's bot
 // (`bot_in_use`), the link of a Telegram account (done, expired, other failures with their reason, no hosted
-// orchestrator, no username, a refused start), removing a linked account, disconnecting, every state of the bot the hub
+// orchestrator, no username, a refused start), removing a linked account (one write for a double click, busy while it
+// runs), disconnecting, every state of the bot the hub
 // reports (the token form again while it is `token_revoked` or `mismatch`, keeping the linked accounts of the same
 // bot), a record that does not open, and a failed load in German. The token canary: the fake token never appears
 // in the DOM, the console, an error text, the store, the web storage or a request body after it was typed.
@@ -392,6 +393,45 @@ describe('TelegramView', () => {
     expect(screen.getByTestId('telegram.account.43')).toBeVisible();
     expect((await hub.opened()).accounts).toEqual([account(43)]);
     expect(hub.stored!.version).toBe(2);
+  });
+
+  it('makes one write for a double click on "Remove" and is busy until it ended', async () => {
+    const { t, hub } = await page({ seed: (h) => h.seed(botBody({ accounts: [account(42), account(43)] })) });
+    await screen.findByTestId('telegram.account.42');
+    // each write waits for its gate, so the test sees the buttons while it runs
+    const gates: (() => void)[] = [];
+    t.client.on('PUT /v1/me/credentials/telegram_bot', async (body) => {
+      await new Promise<void>((resolve) => gates.push(resolve));
+      return hub.put(body as Record<string, unknown>);
+    });
+    const removeOf = (id: number) => screen.getByTestId(`telegram.account.${id}.remove`);
+    hub.failPut = [new HubError('forbidden', 403)];
+    fireEvent.click(removeOf(42));
+    fireEvent.click(removeOf(42));
+    fireEvent.click(removeOf(43));
+    await waitFor(() => expect(gates).toHaveLength(1));
+    expect(removeOf(42)).toBeDisabled();
+    expect(removeOf(42)).toHaveAttribute('aria-busy', 'true');
+    expect(removeOf(42)).toHaveTextContent('Removing …');
+    // the other accounts wait as well, without being the one removed
+    expect(removeOf(43)).toBeDisabled();
+    expect(removeOf(43)).toHaveAttribute('aria-busy', 'false');
+    expect(removeOf(43)).toHaveTextContent('Remove');
+    await act(async () => gates[0]!());
+    expect(await screen.findByTestId('telegram.accounts.failed')).toHaveAttribute('data-code', 'forbidden');
+    expect(hub.puts).toHaveLength(1);
+    expect(gates).toHaveLength(1);
+    // usable again after the failure
+    expect(removeOf(42)).toBeEnabled();
+    expect(removeOf(42)).toHaveAttribute('aria-busy', 'false');
+    expect(removeOf(42)).toHaveTextContent('Remove');
+    expect(removeOf(43)).toBeEnabled();
+    fireEvent.click(removeOf(42));
+    await waitFor(() => expect(gates).toHaveLength(2));
+    await act(async () => gates[1]!());
+    await waitFor(() => expect(screen.queryByTestId('telegram.account.42')).toBeNull());
+    expect(hub.puts).toHaveLength(2);
+    expect((await hub.opened()).accounts).toEqual([account(43)]);
   });
 
   it('offers no further link when ten accounts are linked', async () => {
