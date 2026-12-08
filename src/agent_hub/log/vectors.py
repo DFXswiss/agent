@@ -3412,11 +3412,33 @@ SESSION = pid("session")
 
 def build_events() -> Json:
     """The kind matrix and event checks E1-E9 for readers and the hub against the main log (section 6.4)."""
-    main, plat, agents = main_builder(), platform_builder(), agents_builder()
+    main, plat, agents, recert = main_builder(), platform_builder(), agents_builder(), recertified_builder()
     ctx = Context(
-        {"main": main.entries, "platform": plat.entries, "agents": agents.entries, "support": support_builder().entries}
+        {
+            "main": main.entries,
+            "platform": plat.entries,
+            "platform_recertified": recert.entries,
+            "agents": agents.entries,
+            "support": support_builder().entries,
+        }
     )
     full = len(main.entries)
+    # pdev, certified again with new keys after its first certification ended, removed and assigned again under the
+    # new certification: its keys at an `lh` before the removal are those of the ended certification
+    reassigned = LogBuilder(entries=main.entries)
+    reassigned.add("remove", "alice", subject=pid("pdev"))
+    reassigned.add("device_assign", "alice", device=pid("pdev"), wg=W1, platform_seq=PDEV_RECERT_SEQ)
+    reassigned_args = {
+        "entries": reassigned.entries[full:],
+        "platform": _platform_ref(len(recert.entries), "platform_recertified"),
+    }
+    # the org device `device`, removed and joined again with new keys: its keys at an `lh` before the removal are those
+    # of the ended membership
+    rejoined = LogBuilder(entries=main.entries)
+    rejoined.add("remove", "alice", subject=pid("device"))
+    rejoined.invite_device("alice", "device-again", [W1])
+    rejoined.accept("device", "device", code_label="device-again", key_label="device-new")
+    rejoined_args = {"entries": rejoined.entries[full:]}
 
     def ev(
         author: str, kind: str, scope: str, scope_id: str, epoch: int, /, *, lh: int, label: str, **extra: str
@@ -3673,6 +3695,30 @@ def build_events() -> Json:
             "author_not_writer",
         ),
         neg(
+            "author_key_of_ended_certification",
+            "check_event",
+            _main_args(full, event=reader_cases["platform_read"], **reassigned_args),
+            "author_not_writer",
+        ),
+        neg(
+            "hub_author_key_of_ended_certification",
+            "check_event_hub",
+            _main_args(full, event=reader_cases["platform_read"], now=now, **reassigned_args),
+            "author_not_writer",
+        ),
+        neg(
+            "author_key_of_ended_membership",
+            "check_event",
+            _main_args(full, event=reader_cases["operation_params"], **rejoined_args),
+            "author_not_writer",
+        ),
+        neg(
+            "hub_author_key_of_ended_membership",
+            "check_event_hub",
+            _main_args(full, event=reader_cases["operation_params"], now=now, **rejoined_args),
+            "author_not_writer",
+        ),
+        neg(
             "E7_reader_other_session_device",
             "check_event",
             _main_args(full, event=reader_cases["session_output"], session_device=pid("pdev")),
@@ -3748,6 +3794,7 @@ def build_events() -> Json:
         "logs": {
             "main": main.entries,
             "platform": plat.entries,
+            "platform_recertified": recert.entries,
             "agents": agents.entries,
             "support": support_builder().entries,
         },

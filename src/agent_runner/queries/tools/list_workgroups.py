@@ -4,9 +4,10 @@ workgroups the session cannot read (names are organization metadata every member
 one (`ReadScope.readable`: a session reads only its own workgroup, ADR-636, KONZEPT E-65 point 2C; no new field, so
 older guests keep validating the result).
 
-Organization level: the owner must be an active member. Archived workgroups are left out (they take no tasks; the
-session's own one is still readable by its ID, ADR-636). The default workgroup comes first, the others by name. Names
-come from the verified `wg.profile` events.
+Organization level (`ReadScope.require_org`): the owner must be an active member, and the session's workgroup must not
+be released to support now (ADR-096). Archived workgroups are left out (they take no tasks; the session's own one is
+still readable by its ID, ADR-636). The default workgroup comes first, the others by name. Names come from the
+verified `wg.profile` events.
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ async def list_workgroups(call: QueryCall) -> QueryOutcome:
     async def read() -> QueryOutcome:
         common.arguments(call, frozenset())
         scope = common.scope_of(call)
+        scope.require_org()
         state = scope.state
         found = []
         async with common.store(call.context) as (conn, key):

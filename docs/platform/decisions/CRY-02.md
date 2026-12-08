@@ -45,7 +45,11 @@ Decisions taken where `04-crypto.md` sections 4.3, 4.7, 4.8, 5.10, 5.11, 6.1-6.4
    certification of the device. In hub append mode (`now`) `device_assign` additionally needs a still valid
    certification and platform access. `PlatformState.excluded(state)` (principals whose certification has ended) is
    passed as `excluded` to readers, wraps, catch-up, batches and the hub's event checks; a reader showing the history
-   of a device decertified later may leave it out (the hub refused its events from the decertification on).
+   of a device decertified later may leave it out (the hub refused its events from the decertification on). Every
+   event check (`check_event` of the hub, its runner copy and the web twin) also refuses an author whose keys or
+   `platform_seq` at `lh` are not the ones it has in the current state: removed and assigned again under a new
+   certification, or an org device that rejoined with new keys (no. 13), the device authors nothing with the keys of
+   the ended certification or membership, its history included.
 9. **Platform access** (ADR-026): the hub answers `platform_access_denied` (not a log code) from its
    `org.platform_access` flag before running the rules; the rules take the flag as `platform_access` (fail-closed,
    default false) and refuse a `device_assign` with `platform_seq` in append mode with `log_rights` as backstop.

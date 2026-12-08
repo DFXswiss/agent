@@ -6,8 +6,12 @@ person whose prompt or typed text started the turn, evaluated against the verifi
 the call (`OrgBook`, never a cached answer of the hub). The person of the turn is still captured for the audit
 (`QueryCall.actor_id`), and decides nothing.
 
-- organization level (workgroup names, members of the org, org whiteboard): the owner is an active user of the org;
-- the session's own workgroup (tasks, chat messages, workgroup and task whiteboards, operations, workgroup members):
+- organization level (workgroup names, member and device names of either `list_members` scope, org whiteboard): the
+  owner is an active user of the org, and the session's workgroup is not released to support now
+  (`ReadScope.require_org`): while it is, support persons (ADR-096) write in its tasks, and the names sealed under the
+  organization key, which they never hold, would reach them through any turn (`forbidden` `SUPPORT_RELEASED`;
+  `get_context` then shows the organization, the workgroup and the owner by their IDs, `ReadScope.reads_org`);
+- the session's own workgroup (tasks, chat messages, workgroup and task whiteboards, operations):
   additionally the owner has explicit `read` or `write` access to it (`OrgState.explicit_access`; a session is never
   started for an owner who cannot write there);
 - another workgroup W (`decide`): never (KONZEPT E-65 point 2C) - `forbidden` (`OWN_ONLY`) for every other W alike,
@@ -53,6 +57,11 @@ OWN_ONLY = ReadRefused(
     "A session reads only its own workgroup and the organization level (workgroup names, members, the organization's"
     " whiteboard); another workgroup's content is read by a task in that workgroup.",
 )
+SUPPORT_RELEASED = ReadRefused(
+    "forbidden",
+    "This workgroup is released to support, so its sessions read only this workgroup, not the organization level"
+    " (workgroup names, members, the organization's whiteboard), until the release ends.",
+)
 
 REACH_SENTENCE = (
     "This session's rights profile reads only its own {reach}; ask the session that started you or a person."
@@ -96,6 +105,20 @@ class ReadScope:
             raise ReadRefused("forbidden", REACH_SENTENCE.format(reach="workgroup")).at(wg_id)
         if self.reach == "task" and task_id is not None and task_id != self.task_id:
             raise ReadRefused("forbidden", REACH_SENTENCE.format(reach="task")).at(wg_id)
+
+    def require_org(self) -> None:
+        """The organization level (module docstring): `ReadRefused` forbidden while the session's workgroup is released
+        to support (ADR-096), whoever started the turn."""
+        if self.state.support_release(self.wg_id) is not None:
+            raise SUPPORT_RELEASED
+
+    def reads_org(self) -> bool:
+        """Whether the organization level is readable (`require_org` without its refusal)."""
+        try:
+            self.require_org()
+        except ReadRefused:
+            return False
+        return True
 
     def require_workgroup(self) -> str:
         """The owner's access to the session's workgroup (`ReadRefused` forbidden without)."""

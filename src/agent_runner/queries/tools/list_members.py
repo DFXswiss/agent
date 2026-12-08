@@ -1,16 +1,18 @@
 """`list_members {scope: "org" | "workgroup", workgroup_id?}` (03-api.md section 8.1, ADR-089).
 
 - `org` (organization level): every active user (`role` admin/member) and device (`role` device) of the org;
-- `workgroup` (workgroup level): the users with explicit access to the session's workgroup (`workgroup_id`, allowed
-  only for this scope, names only that one; `ReadScope.readable`, ADR-636) (`access` read/write;
-  default workgroup: every user writes; an admin's inherited read is not listed, it is no membership of the
-  workgroup, ADR-058 section 1) and the devices assigned to it (`access` write: they author the session events of the
-  workgroup).
+- `workgroup` (organization level and workgroup level): the users with explicit access to the session's workgroup
+  (`workgroup_id`, allowed only for this scope, names only that one; `ReadScope.readable`, ADR-636) (`access`
+  read/write; default workgroup: every user writes; an admin's inherited read is not listed, it is no membership of
+  the workgroup, ADR-058 section 1) and the devices assigned to it (`access` write: they author the session events of
+  the workgroup).
 
 Platform devices whose certification has ended are left out (no readers, no authors), and so are agents (ADR-082: an
-agent acts as its user and is no member of its own). Names come from the verified
-`member.profile` (users) and `device.profile` (devices) events; sorted by kind (users first), then name, and cut
-to the members that fit into one answer (`projection.BUDGET`; the tool has no paging).
+agent acts as its user and is no member of its own). Names come from the verified `member.profile` (users) and
+`device.profile` (devices) events, sealed under the organization key: both scopes need the organization level of the
+read scope (`ReadScope.require_org`; none while the session's workgroup is released to support, ADR-096). Sorted by kind
+(users first), then name, and cut to the members that fit into one answer (`projection.BUDGET`; the tool has no
+paging).
 """
 
 from __future__ import annotations
@@ -48,6 +50,7 @@ async def list_members(call: QueryCall) -> QueryOutcome:
         ):
             raise common.PARAMS_INVALID
         scope = common.scope_of(call)
+        scope.require_org()
         wg_id: str | None = None
         if level == "workgroup":
             scope.require_workgroup()

@@ -3,7 +3,8 @@ whiteboard (organization level), of the session's workgroup (`workgroup_id` name
 ADR-636), or of a task of it (level `task`; the hub's task row names its workgroup), newest first, from the kept
 verified whiteboard events sealed in that scope (`projection.entries`). `task_id` is required exactly for level `task`
 and `workgroup_id` is allowed only for level `workgroup` (the tool schema cannot say so, contract change GST-07; the
-guest checks it too). A task of any other workgroup is `not_found`.
+guest checks it too). A task of any other workgroup is `not_found`. The org whiteboard needs the organization level of
+the read scope (`ReadScope.require_org`).
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ async def get_whiteboard(call: QueryCall) -> QueryOutcome:
         scope = common.scope_of(call)
         read_wg_id: str | None = None
         if level == projection.ORG_LEVEL:
+            scope.require_org()
             scope_id = scope.org_id
         else:
             scope.require_workgroup()

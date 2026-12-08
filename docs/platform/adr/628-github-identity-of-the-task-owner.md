@@ -65,12 +65,15 @@ last instruction, not on whose task it is.
   may clear the choice, `tests/platform/hub/github/test_tasks.py`).
 - A child session's choice of that kind is not repaired on the task page: the session's choice comes before the
   task's (`identity.resolve`), no endpoint changes it, and children inherit it
-  (`agent_hub.operations.children`). Such a child and its descendants stay refused and alarmed until they end; until
-  then a step of theirs acts only with an explicit `github_identity` of the operation that the task owner may use.
+  (`agent_hub.operations.children`). Such a child and every descendant that inherited the choice stay refused and
+  alarmed until they end; until then a step of theirs acts only with an explicit `github_identity` of the operation
+  that the task owner may use. A descendant whose `subagent.request` names its own `github_identity` does not inherit
+  the stale choice.
 - The pre-checks of a registered operation read GitHub with the owner's identity before the registration (the
   repository, the account, a pull request, a tree; `operations.pipeline` step 1), so H2 does not back them either.
   They only read; every write happens in an executor after H2. Unlike the rounds of decision 4 they do not check
-  again that the owner still writes in the workgroup: the owner is checked when the session starts.
+  that the owner still writes in the workgroup: the device checks the owner only when a main session starts, and only
+  for explicit access to the workgroup (`sessions.service._owner_member`); a child session takes its parent's owner.
 - A pull request that another person's account opened before the update is kept and read with the owner's identity
   from now on (`github.keeper`, `contexts.outcomes`). While the owner has no connection or no access to that
   repository, its outcome read stays unread (`identity_github_not_connected`, `github_not_found`) and is tried again;

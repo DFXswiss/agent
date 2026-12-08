@@ -64,6 +64,9 @@ Decision for [E-65](../KONZEPT.md#e-65). (Numbered after its pull request, `adr/
    hub or the log - also for the process analysis of ADR-097, whose figure reads of other workgroups are gone (its
    scope `org` analyses the organization level from the task's workgroup). The checks
    "the instructing human is no member any more" (`HUMAN_GONE`) and "unknown human" (`UNKNOWN_HUMAN`) are removed.
+   The organization level (names sealed under the organization key, #566) follows the workgroup, not the person: while
+   the session's workgroup is released to support (ADR-096), support persons write in its tasks and never hold that
+   key, so no turn reads it (`ReadScope.require_org`, `SUPPORT_RELEASED`; `get_context` shows IDs instead of names).
 4. **DFX debug (3A): the release suffices** (`agent_runner.dfxdebug.access`). The owner's sign-in serves every turn of
    the owner's tasks in a workgroup it is released to; only a session without a known owner is refused.
 5. **The typed turn and its audit.** Only a person with `task:write` can type: the SSH attach of ADR-544 pairs `write`
@@ -175,6 +178,10 @@ Decision for [E-65](../KONZEPT.md#e-65). (Numbered after its pull request, `adr/
   release (1B) is added.
 - #680 ("typed text acts as the attached person") attributes a typed turn's **rights** to the attached person; E-65
   decided against that: the person is named only in the audit (point 5 here).
+- #566 (merged first) kept the organization level from a support person who instructs a session of a released
+  workgroup, by the person of the turn (a known non-member, or an unknown one while released). With E-65 the person
+  decides nothing, so this change keeps its protection by the workgroup alone: while the release is active, no turn
+  of the workgroup's sessions reads the organization level, a member's turn included (point 3).
 
 ## Acceptance
 | Point | Test |

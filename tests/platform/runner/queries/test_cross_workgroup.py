@@ -24,6 +24,7 @@ from agent_runner.crypto.log.state import ADMIN, DEVICE, MEMBER, USER, OrgState,
 from agent_runner.queries.rights import (
     NO_ACCESS,
     OWN_ONLY,
+    SUPPORT_RELEASED,
     ReadRefused,
     decide,
 )
@@ -31,7 +32,7 @@ from agent_runner.subagents import instructions
 from agent_runner.subagents.extensions import QueryCall, QueryOutcome
 
 from ..reconcile.rig import Rig, pid
-from .kit import ALICE, BOB, CAROL, TASK, TASK_ONE, TASK_TWO, WG, WG_ONE, WG_TWO, RKit, run, task_row
+from .kit import ALICE, BOB, CAROL, ORG, TASK, TASK_ONE, TASK_TWO, WG, WG_ONE, WG_TWO, RKit, run, task_row
 
 # -- the decision table ----------------------------------------------------------------------------------------------
 
@@ -142,6 +143,11 @@ def research(k: RKit) -> None:
 async def audit_of(k: RKit, index: int = -1) -> tuple[str, Mapping[str, Any]]:
     audit = (await k.read_audits())[index]
     return audit["result"], audit["detail"]
+
+
+def names_in_context(found: Mapping[str, Any]) -> tuple[str, str, str]:
+    """The organization, workgroup and task owner names of a `get_context` answer."""
+    return found["org"]["name"], found["workgroup"]["name"], found["task"]["owner"]["display_name"]
 
 
 async def only_own(k: RKit, sid: str, person: str | None) -> None:
@@ -375,21 +381,46 @@ def test_a_child_reads_like_its_task_and_names_the_person_of_its_instruction(rig
 
 def test_a_support_person_instructing_changes_nothing_of_the_reads(rig: Rig) -> None:
     """ADR-096 with ADR-636: a support person of the verified platform log instructs a session; it reads its own
-    workgroup with or without a release to support, and never another one."""
+    workgroup with or without a release to support, and never another one. While the workgroup is released to support,
+    no turn reads what is sealed under the organization key (org whiteboard, `list_members` of either scope,
+    `list_workgroups`), whoever started it: support persons write in its tasks (#566 in terms of E-65). `get_context`
+    then shows the organization, workgroup and owner by their IDs."""
     from agent_runner.crypto.log import vectors as v  # noqa: PLC0415 - only this test needs the vector identities
 
     sam = pid("sam")
+    org_reads: tuple[tuple[str, dict[str, Any]], ...] = (
+        ("get_whiteboard", {"level": "org"}),
+        ("list_members", {"scope": "org"}),
+        ("list_members", {"scope": "workgroup"}),
+        ("list_workgroups", {}),
+    )
 
     async def body(k: RKit) -> None:
+        k.events.board("whiteboard.entry", pid("entry/org-only"), {"level": "org", "text": "org only"}, level="org")
         await k.pull()
         k.env.world.platform.add("user_certify", user=sam, pub=v.pub("sam"))
         k.env.world.platform.add("role_grant", subject=sam, role="support")
         await k.extend()
         sid = await k.session(1)
+        k.hub.tasks = [task_row(TASK)]
+        # no release yet: a turn with an unknown instructing human reads the organization level (ADR-089)
+        for tool, arguments in org_reads:
+            assert (await k.read(sid, tool, arguments))["status"] == "ok", tool
         await k.instruct(sid, sam)
         assert (await k.read(sid, "list_tasks", {}))["status"] == "ok"
         await k.extend(lambda log: log.add("support_grant", "alice", wg=WG, access="write"))
         assert (await k.read(sid, "list_tasks", {}))["status"] == "ok"
         assert (await k.read(sid, "list_tasks", {"workgroup_id": WG_ONE}))["error"] == OWN_ONLY_ERROR
+        # while the workgroup is released to support, no turn reads the organization level, whoever started it
+        # (support persons write in its tasks): the support person, nobody known, and the member bob alike
+        refused = {"error": "forbidden", "message": SUPPORT_RELEASED.message}
+        for actor in (sam, None, BOB):
+            await k.instruct(sid, actor)
+            for tool, arguments in org_reads:
+                assert (await k.read(sid, tool, arguments))["error"] == refused, (actor, tool)
+                assert await audit_of(k) == ("denied", {"result_count": 0, "read_wg_id": None, "triggered_by": actor})
+            # `get_context` answers, with the IDs instead of the names sealed under the organization key
+            assert names_in_context(await k.ok(sid, "get_context")) == (ORG, WG, ALICE), actor
+            assert (await k.read(sid, "list_tasks", {}))["status"] == "ok", actor
 
     run(rig, body)
