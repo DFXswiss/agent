@@ -84,7 +84,8 @@ export function HistoryTab({ orgId, taskId }: TaskTabProps) {
   useEffect(() => {
     if (wg === '') return undefined;
     const keys = HISTORY_KINDS.map((kind) => historyKey(wg, taskId, kind));
-    const releases = keys.map((key) => show(app.store, { scope: wg, task: taskId, key }));
+    // by key only: the history keeps its own lists, it shows none of the task's bulk events (they stay skipped)
+    const releases = keys.map((key) => show(app.store, { scope: wg, key }));
     return () => {
       for (const release of releases) release();
       app.store.update('pages', (pages) => {

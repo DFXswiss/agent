@@ -431,6 +431,15 @@ export async function loadHistory(
   // each kind on its own: a hub that does not know `task.fields` (ADR-455 section 9) still gives the title's history
   const unverifiedEvents: UnverifiedEvent[] = [];
   const readKind = async (kind: string) => {
+    const key = historyKey(wg, task, kind);
+    // the read is a paged list from the start of its first page on: the event store keeps its events while the tab
+    // shows them, and raises its boundary when it still drops one (no silent gap, ADR-086 section 1)
+    setPage(context.store, key, {
+      status: 'ready',
+      code: null,
+      before: null,
+      list: { scope: wg, query: { kinds: [kind], task } },
+    });
     let before: number | null = NEWEST;
     let count = 0;
     for (let page = 0; page < EVENT_PAGES && before !== null; page += 1) {
@@ -444,14 +453,14 @@ export async function loadHistory(
       count += read.events.length;
       before = read.nextBefore;
     }
-    // the read as a paged list: its boundary is where it stopped (null: to the start)
-    setPage(context.store, historyKey(wg, task, kind), {
-      status: 'ready',
-      code: null,
-      before,
-      list: { scope: wg, query: { kinds: [kind], task } },
-    });
-    return { count, complete: before === null };
+    // the boundary: where the read stopped (null: at the start), or above an event the store dropped meanwhile (the
+    // boundary it raised), whichever is higher; a list the closed tab removed is not written again
+    const known = context.store.getState().pages[key];
+    if (known === undefined) return { count, complete: before === null };
+    const raised = known.before;
+    const boundary = before === null ? raised : raised === null ? before : Math.max(before, raised);
+    setPage(context.store, key, { before: boundary });
+    return { count, complete: boundary === null };
   };
   const meta = await readKind(TITLE_KIND);
   let values = { count: 0, complete: true };
