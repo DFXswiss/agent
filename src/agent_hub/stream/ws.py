@@ -38,7 +38,7 @@ from uuid import UUID
 
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
-from agent_hub.scheduler.core import LOAD_KEYS, LOAD_MAX_PCT
+from agent_hub.scheduler.core import LOAD_KEYS, LOAD_FULL_PCT
 
 LOG = logging.getLogger("agent_hub.stream")
 HINT_BUFFER = 256
@@ -131,7 +131,7 @@ def _items(value: object, keys: tuple[str, str], pattern: re.Pattern[str], state
 def parse_heartbeat(text: str) -> dict[str, Any]:
     """The capacity of a heartbeat frame (`FrameInvalid` for anything else): the five counters, optionally the further
     counters and settings of ADR-075 section 2 and the load measurement of ADR-819 - `cpu_use_pct` and
-    `memory_use_pct`, whole percentages from 0 to `LOAD_MAX_PCT`, both or neither. The two counters of
+    `memory_use_pct`, whole percentages from 0 to `LOAD_FULL_PCT`, both or neither. The two counters of
     `DROPPED_CAPACITY_KEYS` are accepted and left out of the result."""
     try:
         data = json.loads(text)
@@ -148,7 +148,7 @@ def parse_heartbeat(text: str) -> dict[str, Any]:
     checked: dict[str, Any] = {key: _count(value) for key, value in capacity.items()}
     counts = {key: value for key, value in checked.items() if key not in DROPPED_CAPACITY_KEYS}
     figures = [counts[key] for key in LOAD_KEYS if key in counts]
-    if len(figures) == 1 or any(value > LOAD_MAX_PCT for value in figures):
+    if len(figures) == 1 or any(value > LOAD_FULL_PCT for value in figures):
         raise FrameInvalid("load")
     _items(data["sessions"], ("session_id", "state"), _UUID_RE, SESSION_STATES)
     _items(data["vms"], ("vm_id", "state"), _VM_ID_RE, VM_STATES)

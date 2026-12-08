@@ -26,6 +26,7 @@
   "reason.no_device": "No execution device is assigned to this workgroup.",
   "reason.placement_offline": "The chosen device {device} is offline – the task starts as soon as it is back.",
   "reason.keys_pending": "The device with room is still receiving the keys of this workgroup – the task starts as soon as they are there.",
+  "reason.load_unknown": "No device reports its load – the task starts as soon as one sends a current measurement.",
   "reason.platform_access_required": "This organization has no execution device yet – DFX has been notified.",
   "reason.device_failed": "Interrupted: the device failed – the task continues once the device is back or another suitable device can take it over.",
   "chosen-device": "device",

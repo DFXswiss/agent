@@ -767,6 +767,18 @@
       "action": "Warte, bis laufende Arbeiten beendet sind, und versuche es dann noch einmal."
     }
   },
+  "load_unknown": {
+    "en": {
+      "title": "No device reports its load",
+      "body": "The devices are online, but none sent a current load measurement – the task starts as soon as one does.",
+      "action": "No action needed. A device that never reports its load needs a newer runner version."
+    },
+    "de": {
+      "title": "Kein Gerät meldet seine Auslastung",
+      "body": "Die Geräte sind online, aber keines hat eine aktuelle Messung seiner Auslastung gesendet – die Aufgabe startet, sobald eines das tut.",
+      "action": "Keine Aktion nötig. Ein Gerät, das seine Auslastung nie meldet, braucht eine neuere Runner-Version."
+    }
+  },
   "local_session_removed": {
     "en": {
       "title": "Local session removed",

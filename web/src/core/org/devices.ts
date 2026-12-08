@@ -82,7 +82,7 @@ export function deviceLabel(input: string): string | null {
 
 // --- the hub's view ---
 
-export { type Capacity, type CapacityFigures, type CpuUse, isCapacity, type MemoryUse } from './capacity';
+export { type Capacity, type CapacityFigures, type DeviceLoad, isCapacity, type MemoryUse } from './capacity';
 
 /** The optional details of a capacity report that are present and well-formed, in display order. */
 export const DETAIL_FIELDS = [
@@ -101,14 +101,13 @@ export const DETAIL_FIELDS = [
 ] as const;
 export type DetailField = (typeof DETAIL_FIELDS)[number];
 
-/** `[field, value]` of every reported detail (malformed values are left out); the cores only while there is no CPU bar
- *  (the hub's `cpu_use` in cores), which names them (one presentation per piece of information, 06-web.md section
- *  12.3b). */
-export function capacityDetails(hub: Pick<HubDevice, 'capacity' | 'cpu_use'>): [DetailField, number][] {
+/** `[field, value]` of every reported detail (malformed values are left out). The cores are always among them: the
+ *  CPU bar of the card shows the use of the whole device in percent and names no cores (E-68). */
+export function capacityDetails(hub: Pick<HubDevice, 'capacity'>): [DetailField, number][] {
   const record = hub.capacity as unknown as Record<string, unknown>;
-  const bar = hub.cpu_use !== null && hub.cpu_use.cores !== null;
-  const shown = bar ? DETAIL_FIELDS.filter((field) => field !== 'cpus') : DETAIL_FIELDS;
-  return shown.flatMap((field): [DetailField, number][] => (count(record[field]) ? [[field, record[field]]] : []));
+  return DETAIL_FIELDS.flatMap((field): [DetailField, number][] =>
+    count(record[field]) ? [[field, record[field]]] : [],
+  );
 }
 
 /** A live VM of a workgroup on a device with its occupying sessions (`GET /v1/orgs/{org}/devices`, `vms`). */
@@ -201,16 +200,6 @@ export async function loadOrgDevices(
   const page = await readHubPage(context.client, path, 'devices', before, LIMIT_MAX);
   if (!page.items.every(isHubDevice)) throw new HubError('unavailable', 200);
   return { rows: page.items.map(hubDevice), nextBefore: page.nextBefore, truncated: page.truncated };
-}
-
-/** The decimals of the load and the bound in cores (the hub's `cpu_use`): none from a load of 10 cores on, else one,
- *  and more (at most two) while two different figures would print alike – "load 34 of 36 cores · limit 34" in red
- *  would not say why. Formatting only: the figures are the hub's. */
-export function cpuDigits(load: number, bound: number): number {
-  let digits = load >= 10 ? 0 : 1;
-  const shown = (value: number) => Math.round(value * 10 ** digits);
-  while (digits < 2 && load !== bound && shown(load) === shown(bound)) digits += 1;
-  return digits;
 }
 
 /** The memory figures of the device card beside the measured use (CAPACITY-STATE), in MiB, each null while the runner

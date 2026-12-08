@@ -12,6 +12,7 @@ import { useI18n } from '../../i18n';
 import { NoName } from '../../names/names';
 import type { RowAttributes, RowProps } from '../../lists/WindowedList';
 import { CapacityBadge } from '../devices/CapacityBadge';
+import { LoadFigure } from '../devices/LoadFigure';
 import { deviceName } from '../devices/parts';
 import { EntityCharts } from './EntityCharts';
 import { MemoryBadge, MemoryInside } from './memory';
@@ -280,6 +281,8 @@ function DeviceView({ row }: { readonly row: DeviceRow }) {
             testId="monitoring.device.capacity-low"
           />
         )}
+        {/* the device's load score, through the device card's own component (ADR-819 section 10) */}
+        <LoadFigure load={device.load} testId="monitoring.device.load" />
       </Header>
       <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         <Resources item={device} prefix="monitoring.device" />

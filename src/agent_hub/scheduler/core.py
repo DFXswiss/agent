@@ -73,7 +73,7 @@ NEW_VM_DISK_MIB = 20480
 LOAD_FRESH_SECONDS = 30
 """A stored load score is fresh while it was measured at most this long before the hub's clock: two heartbeat
 intervals of 15 s (ADR-819 section 6). Both times are the hub's."""
-LOAD_MAX_PCT = 100
+LOAD_FULL_PCT = 100
 """The largest load figure and score: a percentage of the whole device."""
 LOAD_KEYS = ("cpu_use_pct", "memory_use_pct")
 """The two figures of a load measurement in a heartbeat's capacity (ADR-819 section 2): both or neither."""
@@ -161,7 +161,7 @@ def _count(value: object) -> int:
 def score(cpu_use_pct: int, memory_use_pct: int) -> int:
     """The load score of a device (ADR-819 section 1): the larger of its CPU use and its RAM use in whole percent, at
     most 100. A device is as loaded as its scarcer resource."""
-    return min(LOAD_MAX_PCT, max(cpu_use_pct, memory_use_pct))
+    return min(LOAD_FULL_PCT, max(cpu_use_pct, memory_use_pct))
 
 
 def measurement(capacity: Mapping[str, Any]) -> tuple[int, int] | None:

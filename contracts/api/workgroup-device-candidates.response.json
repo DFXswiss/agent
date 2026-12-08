@@ -34,8 +34,8 @@
           "memory_use": {
             "$ref": "objects.json#/$defs/memory_use"
           },
-          "cpu_use": {
-            "$ref": "objects.json#/$defs/cpu_use"
+          "load": {
+            "$ref": "../common.json#/$defs/device_load"
           },
           "session_limit": {
             "$ref": "objects.json#/$defs/session_limit"
@@ -50,7 +50,7 @@
           "capacity_low",
           "capacity_reasons",
           "memory_use",
-          "cpu_use",
+          "load",
           "session_limit"
         ],
         "additionalProperties": false
