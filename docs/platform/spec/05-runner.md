@@ -1843,7 +1843,8 @@ null only for such a session resolved before the label was stored. Deltas of dif
   `session.context_restored {object_id, workspace, stale}` once the guest reports `agent_starting`;
   otherwise `RESTART_LINE` and audit `session.context_fallback {reason}` (`context_missing`, `context_invalid`,
   `context_unavailable`, `version_incompatible`, `restore_failed`, `model_family_changed`: `context_refused` with the
-  reason `model_family`, ADR-791 - no checkpoint at all, not even a cached one). A start from a checkpoint that failed
+  reason `model_family`, ADR-791 - no checkpoint the hub holds and no cached one of a crossed session or of the other
+  family; a newer cached checkpoint of a healthy source is restored, as after a failed start). A start from a checkpoint that failed
   (`agent_start_failed` or `sandbox_failed` before the restored agent ran - also when the guest refused the request
   itself, which writes no journal record) marks the checkpoint: the next start of the task on this device goes without
   it (`restore_failed`, with the line to check out the task's branch and the web's sentence at the task), and after two
@@ -2134,10 +2135,12 @@ also while it is `suspended` (`model.gateways.misbound`, run before every renewa
 this device's catalog does not list is a required model without an access, not such a case. A prompt then starts the
 task again in a new session with its own binding: no checkpoint of the crossed session is offered (`context_refused`
 with the reason `model_family`, `agent_hub.contexts.start_failures.conversation`), and the runner starts a new conversation
-at once without any cached checkpoint either, reporting the fallback reason `model_family_changed`
-(`contexts.restore`). The device that ended the session - every failure with `model_not_allowed`, at a renewal, a start or a
-resume (`sessions.events.fail`) - marks it (`runner.session.model_crossed`) and restores no
-cached checkpoint of it in any case, also when the hub held none of them and so refused nothing. A checkpoint whose
+at once, reporting the fallback reason `model_family_changed` (`contexts.restore`), unless a newer cached checkpoint of
+a healthy source is there, which it restores as after a failed start. The device that ended the session - every
+failure with `model_not_allowed`, at a renewal, a start or a resume (`sessions.events.fail`) - marks it
+(`runner.session.model_crossed`) and restores no cached checkpoint of it in any case, also when the hub held none of
+them and so refused nothing; the same for a cached checkpoint of a session from before the binding that ran a model
+of the other family than its access. A checkpoint whose
 conversation is of another family than the restoring session's binding (`context.family` of the hub, else the
 family of its session on this device) is not restored either: a new conversation with `model_family_changed`.
 

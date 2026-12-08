@@ -64,9 +64,10 @@ every prompt. The chain in the code (develop at 861a62dd):
    of another release) is no such case: it stays a required model that waits or fails `model_access_unavailable`, and
    its refusal is left as it is. No checkpoint of such a session is offered again (`agent_hub.contexts.start_failures.
    conversation`): the entry names `context_refused {object_id, reason: "model_family"}`, and the runner starts a new
-   conversation at once, without any cached checkpoint of the session or its source either, and reports the fallback
-   reason `model_family_changed` (its own sentence in the web, not that of a failed restore); the new session reads the
-   task's messages, since the old conversation carries the other family's model. The device that ended the session -
+   conversation at once and reports the fallback reason `model_family_changed` (its own sentence in the web, not that
+   of a failed restore); the new session reads the task's messages, since the old conversation carries the other
+   family's model. A newer cached checkpoint of a healthy source (one not crossed and of the session's family) is still
+   restored, as after a failed start. The device that ended the session -
    at a renewal, a start or a resume: every failure with `model_not_allowed` (`sessions.events.fail`) - marks it
    (`runner.session.model_crossed`, runner migration `0076_session_model_binding`) and never restores a cached
    checkpoint of it either, also when the hub held none of its checkpoints yet and so refused nothing. A later
@@ -76,7 +77,8 @@ every prompt. The chain in the code (develop at 861a62dd):
    main session after a changed task model, a recovery attempt - does not restore it but starts a new conversation
    (`model_family_changed`, `contexts.restore._refuse`; the same for a cached checkpoint of a session of the other
    family on the device). A checkpoint of a session from before the binding whose model belongs to the other family
-   than the access it reported counts as crossed.
+   than the access it reported counts as crossed, on the hub and for a cached checkpoint on the device
+   (`contexts.restore._crossed_unbound`).
    The runner checks this before every renewal of a running session and for every `suspended` one
    (`model.gateways.misbound`). The hub gives such a failure no automatic next attempt (`agent_hub.sessions.recovery`):
    a prompt starts the task again in a new session with its own binding.
