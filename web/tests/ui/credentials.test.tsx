@@ -257,8 +257,11 @@ describe('credentials list', () => {
     credentialsPage(t);
     const code = await screen.findByTestId('credentials.item.telegram_bot.code');
     expect(screen.getByTestId('credentials.item.telegram_bot')).toHaveAttribute('data-status', 'unverifiable');
-    expect(code).toHaveTextContent('Not verifiable (header_invalid): Manage it in the section Telegram');
+    expect(code).toHaveTextContent('Not verifiable (header_invalid): this record is not used.');
     expect(code).not.toHaveTextContent('Delete it and store it again');
+    // the row names the section once: in its link, not again in the code's text
+    const row = screen.getByTestId('credentials.item.telegram_bot').textContent ?? '';
+    expect(row.split('Manage it in the section Telegram')).toHaveLength(2);
     expect(screen.queryByTestId('credentials.item.telegram_bot.delete')).toBeNull();
     expect(screen.getByTestId('credentials.item.telegram_bot.manage')).toHaveAttribute(
       'href',
