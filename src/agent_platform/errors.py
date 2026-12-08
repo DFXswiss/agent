@@ -451,6 +451,15 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "device: start it on the page Orchestrator (`agent-platform api GET /v1/me/orchestrator` shows its status), "
         "then link again."
     ),
+    ("invalid_argument", "invalid_token"): (
+        "This is not a Telegram bot token: a token is the bot's number, a colon and 30 to 64 letters, digits, dashes "
+        "or underscores, as @BotFather gives it. Copy it again and pass it on stdin to `agent-platform telegram "
+        "connect`."
+    ),
+    ("invalid_argument", "accounts_full"): (
+        "The bot has the most linked Telegram accounts a bot may have: remove one with `agent-platform telegram "
+        'unlink <telegram_user_id>` (or in the web, settings "Telegram"), then link again.'
+    ),
     ("not_found", "no_telegram_bot"): (
         "No Telegram bot is connected, or the stored one cannot be opened: connect one with `agent-platform telegram "
         "connect`."
