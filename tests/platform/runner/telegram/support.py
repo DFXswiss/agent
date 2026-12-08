@@ -198,6 +198,8 @@ class TelegramHub(CredHub):
     an owner without a record (no `bot_ids` entry) `404 not_found`, and an `ok` whose `bot_id` is not the stored one
     `400 request_invalid`, as the hub's rules answer them."""
 
+    routed: list[tuple[str, str]]
+    """Every request the hub double answered, `(method, path)`."""
     statuses: list[tuple[str, Json]]
     status_refusals: list[tuple[int, Json]]
     sessions: list[str]
@@ -208,9 +210,10 @@ class TelegramHub(CredHub):
     def setup(self) -> None:
         super().setup()
         self.statuses, self.status_refusals, self.sessions, self.serving = [], [], [], None
-        self.confirmed = []
+        self.confirmed, self.routed = [], []
 
     def route(self, method: str, target: str, body: Any) -> tuple[int, dict[str, Any]]:
+        self.routed.append((method, urlsplit(target).path))
         parts = urlsplit(target).path.strip("/").split("/")
         if parts[:3] == ["v1", "device", "telegram"] and len(parts) == 4 and method == "PUT":
             self.check("api/device-telegram-put.request.json", body)

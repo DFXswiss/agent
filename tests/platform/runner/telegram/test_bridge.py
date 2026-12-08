@@ -68,6 +68,9 @@ def test_the_owners_served_here(store_dsn: str, monkeypatch: pytest.MonkeyPatch)
 
     async def body(rig: Rig) -> None:
         assert await bridge.targets(rig.context) == []
+        await rig.record()
+        async with rig.env.pool.connection() as conn:  # Bob's record in the cache (its body is never opened here)
+            await cache._store(conn, BOB, bot.KIND, 1, {"header": {}})
         early = datetime(2026, 11, 20, tzinfo=UTC)
         await rig.session(MAIN, created=early)
         other = "0193000c-0000-7000-8000-0000000000c{}".format
@@ -197,6 +200,28 @@ def test_a_fetch_between_the_two_reads_never_revokes_the_new_token(
     run(store_dsn, monkeypatch, body)
 
 
+def test_an_owner_without_a_bot_causes_no_hub_request(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Defect D6 of Review 1: the hosted orchestrator of an owner without a cached `telegram_bot` record gets no poll
+    row, no task and no hub request; once the credential refresh brings the record in, the owner is served."""
+
+    async def body(rig: Rig) -> None:
+        await rig.session()
+        bridge_ = bridge.Bridge(rig.context)
+        rig.hub.routed.clear()  # the requests of the rig's own start
+        try:
+            await bridge_.align()
+            assert bridge_.tasks == {}
+            assert await rig.rows("SELECT owner_id FROM runner.telegram_poll") == []
+            assert rig.hub.routed == []
+            await rig.record()  # the refresh of the owner's credentials brings the record in
+            await bridge_.align()
+            assert sorted(bridge_.tasks) == [ALICE]
+        finally:
+            await bridge_.stop(ALICE)
+
+    run(store_dsn, monkeypatch, body)
+
+
 def test_without_a_usable_record_nothing_is_polled(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """No record (the unconfigured default): nothing polled, nothing logged. A record that does not have the contract's
     form: nothing polled, the reason logged (never the body)."""
@@ -208,6 +233,7 @@ def test_without_a_usable_record_nothing_is_polled(store_dsn: str, monkeypatch: 
         assert await poll(rig) == bridge.IDLE_S
         assert "record_unavailable" not in rig.env.log()
         await rig.record(bot_body(bot_id=OTHER_BOT_ID))  # the bot_id is not the token's prefix
+        await bridge.targets(rig.context)
         assert await poll(rig) == bridge.IDLE_S
         assert "record_unavailable owner=" in rig.env.log()
         assert "reason=invalid" in rig.env.log()
@@ -516,6 +542,9 @@ def test_the_passes_of_an_owner(store_dsn: str, monkeypatch: pytest.MonkeyPatch)
         assert await found.poll_pass(ALICE, backoff()) == bridge.IDLE_S  # no record yet
         assert await found.mirror_pass(ALICE, backoff()) == bridge.IDLE_S
         await rig.record()
+        await bridge.targets(rig.context)
+        async with rig.env.pool.connection() as conn:
+            await store.reported(conn, ALICE, ("ok", 0, 0))
         await rig.output("hello", "m1")
         rig.bot.scripted["sendMessage"] = [refusal(401, "Unauthorized")]
         assert await found.mirror_pass(ALICE, backoff()) == bridge.IDLE_S

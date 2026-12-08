@@ -17,7 +17,8 @@ opening the record (unless the cached record is newer than the row's: then it is
 serves again once the hub takes it - so the channel comes back when the hub names this device's session again (ADR-706
 section 10). A `404` (no `telegram_bot` record at the hub) and an unreachable hub skip the poll. So a device whose
 session moved, also with its state still `ok`, never takes or confirms an update: Telegram keeps it for the device
-that serves. An owner without a `telegram_bot` record is not polled (the unconfigured default).
+that serves. An owner without a cached `telegram_bot` record is not polled and causes no hub request (the unconfigured
+default): it gets no row and no task until the credential refresh brings its record in.
 
 **Per owner** two asyncio tasks run, never a blocking call on the event loop:
 
@@ -53,6 +54,7 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
+from agent_runner.credentials import cache
 from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.model.hosted import ORCHESTRATOR
 from agent_runner.orgs.book import book_for, private_refusal
@@ -103,7 +105,9 @@ async def hosted(context: Any, conn: AsyncConnection[Any], current: LocalSession
 
 
 async def targets(context: Any) -> list[str]:
-    """Remember the newest local hosted orchestrator main session of every owner and return the owners served here."""
+    """Remember the newest local hosted orchestrator main session of every owner with a cached `telegram_bot` record
+    and return the owners served here: only those with a cached record (the credential refresh brings a new record in,
+    `credentials.cache.refresh_owner`), so an owner without a bot gets no row, no task and no hub request."""
     async with session(context.pool) as conn:
         seen: set[str] = set()
         for current in reversed(await records.listed(conn)):  # newest first
@@ -112,8 +116,13 @@ async def targets(context: Any) -> list[str]:
                 continue
             if await hosted(context, conn, current):
                 seen.add(owner)
-                await store.serve(conn, owner, current.id, current.created_at)
-        return [found.owner_id for found in await store.polls(conn)]
+                if await cache.cached(conn, owner, bot.KIND) is not None:
+                    await store.serve(conn, owner, current.id, current.created_at)
+        return [
+            found.owner_id
+            for found in await store.polls(conn)
+            if await cache.cached(conn, found.owner_id, bot.KIND) is not None
+        ]
 
 
 async def candidates(context: Any, conn: AsyncConnection[Any], owner: str) -> list[str]:
