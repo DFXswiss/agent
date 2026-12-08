@@ -50,7 +50,6 @@ EXCEPTIONS = {
     "window install": "puts the desktop program on the desktop of this computer (test_window)",
     "window new": "starts a task and gives this terminal to ssh, attached to the session's tmux pane (test_window)",
     "window open": "gives this terminal to ssh, attached to the session's tmux pane (test_window)",
-    "window log": "runs until its window closes (test_window)",
     "optimize adopt": "takes the answer of a process analysis, which only a session on a device writes; the task of "
     "this account is an ordinary one, refused as `not_analysis` (test_optimize: adopt on both boards)",
 }
