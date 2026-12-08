@@ -188,8 +188,8 @@ because it is the same view as the tab "Sessions" of a task at the scope of the 
 
 ## 5. WP-3 – The organization
 
-Routes: `/o/:org/members`, `/o/:org/workgroups`, `/o/:org/devices`, `/o/:org/github`, `/o/:org/billing`,
-`/o/:org/w/:wg/settings`.
+Routes: `/o/:org/members`, `/o/:org/workgroups`, `/o/:org/devices`, `/o/:org/github`, `/o/:org/skills`,
+`/o/:org/billing`, `/o/:org/w/:wg/settings`.
 
 ### `/o/:org/members`
 
@@ -237,6 +237,18 @@ Routes: `/o/:org/members`, `/o/:org/workgroups`, `/o/:org/devices`, `/o/:org/git
   registering opens with a sentence that it is done with the agent tool and a link to the guide, the command
   collapsed, the organization's ID behind the copy control (C11, D-796-5); states as sentences; "Remove" apart.
 
+### `/o/:org/skills` – organization skills
+
+- **Defects:** not part of the review: the page came with [ADR-433](adr/433-organization-skill-sets.md) on
+  2026-12-08, after the measurements. **Measured by the guard** on 2026-12-09 with the large data set: 946 px at the
+  desktop size, 1 114 px at the phone size, no list, no finding of C2, C3, C7, C8, C9 or C12, so the route is not on
+  the allow-list and must keep passing.
+- **Target:** the package looks at the page in a browser first and checks the criteria the guard does not measure.
+  From the source: the page shows the source of the organization and one line per workgroup, then the form of an
+  admin (target, repository, ref, manifest, "Save", "Remove") and the link to the audit. So: the source of the
+  organization as the summary; the lines per workgroup at most ten with "Show all {n}" (C3 with many workgroups, which
+  the data set does not have); "Remove" in the separated group (C13).
+
 ### `/o/:org/billing`
 
 - **Defects (from the source; the organization of the review had no charges):** the usage per workgroup is labelled
@@ -264,9 +276,10 @@ Routes: `/o/:org/members`, `/o/:org/workgroups`, `/o/:org/devices`, `/o/:org/git
 ### Files, acceptance, dependencies
 
 - **Files:** `web/src/ui/screens/members/`, `workgroups/`, `devices/`, `github-accounts/`, `billing/`,
-  `wg-settings/`, `web/src/ui/settings/sections/billing/`; catalogs `catalog/members`, `catalog/invite-org`,
-  `catalog/devices`, `catalog/mac`, `catalog/githubnav`, `catalog/billing`, `catalog/profiles`, `catalog/orgs`,
-  `lazy/workgroups`, `lazy/capacity`, `lazy/identities`, `lazy/wg-settings`; specs `web/e2e/members.spec.ts`,
+  `wg-settings/`, `org-skills/`, `web/src/ui/settings/sections/billing/`, `web/src/ui/settings/sections/org-skills/`;
+  catalogs `catalog/members`, `catalog/invite-org`, `catalog/devices`, `catalog/mac`, `catalog/githubnav`,
+  `catalog/billing`, `catalog/profiles`, `catalog/orgs`, `lazy/workgroups`, `lazy/capacity`, `lazy/identities`,
+  `lazy/wg-settings`, `lazy/device-card`, `lazy/orgskills`; specs `web/e2e/members.spec.ts`,
   `workgroups.spec.ts`, `devices.spec.ts`, `wg-settings.spec.ts`, `admit.spec.ts`, `invite-org.spec.ts`, their
   counterparts in `web/e2e/volume/` and `github-accounts.spec.ts` there, and the unit tests of these screens.
 - **Acceptance:** section 2 point 5; in addition no command is the only way on `/o/:org/github` and
@@ -292,8 +305,10 @@ Routes: `/o/:org/monitoring`, `/o/:org/monitoring/unassigned`, `/o/:org/audit`.
   choice labelled; errors as sentences.
 - **Changed after the measurement:** since [ADR-760](adr/760-one-presentation-of-a-device.md) (#760) this page no
   longer lists the devices: it keeps its warnings, the link to the unassigned entries and a link to the page
-  "Devices", where the rows per device of the target above now belong (WP-3). The package measures again first and
-  applies the target to what the page still shows.
+  "Devices", where the rows per device of the target above now belong (WP-3). With the large data set the guard
+  measured 923 px at the desktop size and 844 px at the phone size without a finding on 2026-12-09, so the route left
+  the allow-list and must keep passing. The package measures again first and applies the target, and the criteria the
+  guard does not measure, to what the page still shows.
 
 ### `/o/:org/monitoring/unassigned`
 
@@ -383,9 +398,10 @@ Routes: `/settings`, `/settings/preferences`, `/settings/connections`, `/subscri
 
 ### Files, acceptance, dependencies
 
-- **Files:** `web/src/ui/screens/settings/`, `web/src/ui/settings/` except `sections/billing/` (WP-3) and
-  `sections/subscription-logins/` (#796), `web/src/ui/screens/platform-invites/`; catalogs `catalog/settings`,
-  `catalog/passkeys`, `catalog/push`, `catalog/github`, `catalog/mailboxes`, `catalog/credentials`,
+- **Files:** `web/src/ui/screens/settings/`, `web/src/ui/settings/` except `sections/billing/` and
+  `sections/org-skills/` (WP-3) and `sections/subscription-logins/` (#796),
+  `web/src/ui/screens/platform-invites/`; catalogs `catalog/settings` (it also holds the title of the page
+  "Organization skills" of WP-3), `catalog/passkeys`, `catalog/push`, `catalog/github`, `catalog/mailboxes`, `catalog/credentials`,
   `catalog/platform-invites`, `lazy/account`, `lazy/agents`, `lazy/pushview`, `lazy/mailbox`, `lazy/model`,
   `lazy/login-check`, `lazy/requests`; specs `web/e2e/settings.spec.ts`, `passkeys.spec.ts`, `recovery-code.spec.ts`,
   `platform-invites.spec.ts`, `invite-platform.spec.ts`, `web/e2e/volume/settings.spec.ts`,
@@ -530,7 +546,8 @@ the start and leaves the other texts of its catalogs to WP-8.
 
 **Catalog owners.** A catalog area has one owner (sections 3–9). An area that the screens of several packages read
 keeps the owner named there: `lazy/tasks` and `lazy/ticketing` WP-1; `lazy/model` WP-5; `lazy/identities` WP-3;
-`lazy/support` WP-6; `lazy/vm-memory` WP-4; `lazy/mainagent` and `lazy/analysis` WP-1; `lazy/names` and `lazy/lists`
+`lazy/support` WP-6; `lazy/vm-memory` WP-4; `lazy/device-card` WP-3 (the monitoring screens of WP-4 read it since
+ADR-760); `lazy/mainagent` and `lazy/analysis` WP-1; `lazy/names` and `lazy/lists`
 WP-8. Another package that needs a new text there puts it into a catalog of its own. The catalogs of the pages
 converted in #796 (`lazy/subscriptions`, `lazy/subscription-login`, `lazy/subusage`, `lazy/platform-fleet`,
 `catalog/platform-fleetnav`) and the texts of the building blocks belong to no page package; WP-8 takes them. The
@@ -591,7 +608,7 @@ packages change one file:
 |---|---|---|---|
 | WP-1 | `/o/:org`, `/o/:org/tasks`, `/o/:org/w/:wg` | #796 (#704 is merged) | WP-2 … WP-7 |
 | WP-2 | `/o/:org/t/:task` (12 tabs), `/o/:org/s/:session` (3 tabs), `/o/:org/starts` | #796 | WP-1, WP-3 … WP-7 |
-| WP-3 | `/o/:org/members`, `/o/:org/workgroups`, `/o/:org/devices`, `/o/:org/github`, `/o/:org/billing`, `/o/:org/w/:wg/settings` | #796 | the other page packages |
+| WP-3 | `/o/:org/members`, `/o/:org/workgroups`, `/o/:org/devices`, `/o/:org/github`, `/o/:org/skills`, `/o/:org/billing`, `/o/:org/w/:wg/settings` | #796 | the other page packages |
 | WP-4 | `/o/:org/monitoring`, `/o/:org/monitoring/unassigned`, `/o/:org/audit` | #796 | the other page packages |
 | WP-5 | `/settings`, `/settings/preferences`, `/settings/connections`, `/subscriptions/access`, `/platform/invites` | #796 | the other page packages |
 | WP-6 | `/notifications`, `/orchestrator`, `/community`, `/o/:org/pulls`, `/o/:org/w/:wg/pulls`, `/o/:org/whiteboard`, `/o/:org/w/:wg/whiteboard`, `/support`, `/support/:org/:wg`, `/support/:org/:wg/:task` | #796 | the other page packages |

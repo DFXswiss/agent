@@ -267,9 +267,13 @@ work package:
 The packages share no file and can run in parallel once this change is merged. Until a package is merged its routes
 are an open deviation in [KONZEPT part D](../KONZEPT.md#d-offen), and those of them that do not pass the guard yet
 are on the allow-list. A route that already passes the guard is not on it (section 4: listing a passing route fails
-the run); nine routes pass today (`*`, `/app`, `/login`, `/invite`, `/recover`, `/connect`, `/o/:org/workgroups`,
-`/settings/preferences`, `/settings/connections`), and the criteria the guard does not check stay with their
-package.
+the run); eleven routes pass today (`*`, `/app`, `/login`, `/invite`, `/recover`, `/connect`, `/o/:org/workgroups`,
+`/o/:org/skills`, `/o/:org/monitoring`, `/settings/preferences`, `/settings/connections`), and the criteria the guard
+does not check stay with their package. Two of them came with `develop` while this change was open: the page
+"Organization skills" `/o/:org/skills` ([ADR-433](433-organization-skill-sets.md)), which passed when it was first
+measured, and `/o/:org/monitoring`, which passes since
+[ADR-760](760-one-presentation-of-a-device.md) moved the devices to the page "Devices" and therefore left the
+allow-list.
 
 ### 7. Texts that stated the old time format
 
