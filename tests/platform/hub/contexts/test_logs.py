@@ -290,7 +290,8 @@ def test_a_log_is_not_held_to_the_object_limit_of_a_checkpoint(checkpoints: Chec
 
 
 def test_a_log_above_its_own_object_limit_is_refused(checkpoints: Checkpoints, limits: Limits) -> None:
-    """The log's limit applies - not that of a checkpoint - and the refusal names it; the upload goes at once."""
+    """The log's limit applies - not that of a checkpoint - and the refusal names it; unlike a refused checkpoint
+    upload (rule E-67), the refused log upload stays until `contexts.expire`."""
     desk = checkpoints.outbox.desk
     task, session = checkpoints.outbox.session()
     log = checkpoints.seal_log(task, session, b"x" * (runlog.CHUNK_BYTES + 1))
@@ -304,7 +305,7 @@ def test_a_log_above_its_own_object_limit_is_refused(checkpoints: Checkpoints, l
     detail = {**quota, "reason": "quota_exceeded", "requested": len(second)}
     device = UUID(checkpoints.outbox.device.id)
     assert audit_rows(desk, "session.context_refused") == [("device", device, log.object_id, detail)]
-    assert kinds(checkpoints) == {}
+    assert kinds(checkpoints) == {str(log.object_id): "log"}  # not removed at the refusal
     limits(log_max_object_bytes=limit + 1, context_max_object_bytes=limit)
     for index, chunk in enumerate(log.chunks):
         assert checkpoints.put(log.object_id, index, session, chunk, kind="log").status_code == 200

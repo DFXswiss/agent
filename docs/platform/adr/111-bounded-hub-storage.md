@@ -175,7 +175,7 @@ largest checkpoint (1585 MiB) was 95 % Claude Code's `file-history/<id>/` (1.5 G
 each edit). The checkpoints of closed tasks were 30 GB, kept 30 days by section 1; the object limit was 8 GiB, so
 nothing stopped such a checkpoint. The owner's rule ([E-67](../KONZEPT.md#e-67)): the hub is an orchestrator
 of cloud sessions and holds what is relevant for that work; what GitHub holds or is stored already is not stored
-again, and gigabytes on the hub are a defect. Three changes:
+again, and gigabytes on the hub are a defect. Four changes:
 
 - **A. The guest no longer exports `file-history`.** `agent_guest.contexts.export_context` leaves out
   `file-history/<claude_session_id>/` (it changes ADR-072 §2). The copies Claude Code keeps before each edit are no
@@ -202,8 +202,9 @@ again, and gigabytes on the hub are a defect. Three changes:
   every refusal left up to the limit in `hub.context_chunk` until `contexts.expire` removed it six hours later, and a
   session above the limit tries again every ten minutes under a new object (measured 2026-12-08: 376 refusals in
   four hours left 11 GB). The transaction that writes the audit row `session.context_refused` now also deletes the
-  refused upload: the object of that ID by the calling device in state `uploading`, its chunks by cascade
-  (`agent_hub.contexts.store.record_refusal`). A complete checkpoint and another device's object are never touched;
+  refused checkpoint upload: the object of that ID by the calling device in state `uploading` and of kind `context`,
+  its chunks by cascade (`agent_hub.contexts.store.record_refusal`). A complete checkpoint, a log (a refused log upload
+  goes with `contexts.expire` as before) and another device's object are never touched;
   the runner never completes a refused object (it ends it `refused` and keeps its local copy). Response and audit
   row are unchanged.
 
