@@ -4,7 +4,7 @@
 // a bar of 0, no series when nothing was used), and the label of an hour on a night the clock changes.
 import { afterEach, describe, expect, it } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
-import { historyRange } from '../../../src/core/subscriptions/history';
+import { historyRange } from '../../../src/core/subscriptions/summary';
 import {
   browserOffset,
   HOUR_MS,

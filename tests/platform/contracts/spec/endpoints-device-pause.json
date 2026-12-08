@@ -1,0 +1,19 @@
+{
+  "description": "Endpoint of a platform operator who closes a device for new sessions or opens it again (03-api.md sections 4.6.2 and 4.11, ADR-075 addendum 11).",
+  "rights": [
+    "platform:operator"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "PUT",
+      "path": "/v1/platform/devices/{device}/pause",
+      "rights": [
+        "platform:operator"
+      ],
+      "section": "4.11"
+    }
+  ]
+}

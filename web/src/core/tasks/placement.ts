@@ -3,8 +3,9 @@
 // - `loadWorkgroupDevices`: `GET /v1/workgroups/{wg}` – the devices assigned to the workgroup (directly or through
 //   the organization) with presence, capacity and the workgroup's live VMs, and the workgroup's default `placement`
 //   (the composer's preselection). Display data only: the hub decides and checks every choice (`403
-//   placement_forbidden` for a device that is no candidate, `409 placement_invalid` for a VM that is no live VM of the
-//   workgroup on it); keys are never derived from it.
+//   placement_forbidden` for a device that is no candidate, `409 placement_invalid` for a device a platform operator
+//   closed for new sessions (ADR-075 addendum 11) or a VM that is no live VM of the workgroup on it); keys are never
+//   derived from it.
 // - `setWorkgroupPlacement`: `PUT /v1/workgroups/{wg}/placement` (writers; `null` = automatic), with the test
 //   workgroup's "a VM of its own per task" (`vm_per_task`, ADR-112) when given.
 // - `setTaskPlacement`: `PUT /v1/tasks/{task}/placement` – "Choose automatically" of a task that waits for its chosen
