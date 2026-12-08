@@ -210,8 +210,8 @@ def test_session_show_names_a_further_subscription_of_another_owner_by_its_label
     tool: Tool, hub: HubFake, account: User
 ) -> None:
     """ADR-703: another owner's further subscription that served a session is named by its label as `subscriptions
-    list` names the shared ones, never by its owner (no `owner_id`), also one the list does not hold (cut by its bound,
-    or no longer shared); another person's primary subscription keeps its owner; the list is not read for it."""
+    list` names the shared ones, never by its owner (no `owner_id`), also one the list does not hold (no longer shared);
+    another person's primary subscription keeps its owner; the list is not read for it."""
     task = new_task(tool, default_wg(hub, account))
     session = add_session(hub, task)
     pooled, owner = uuid7(), uuid7()

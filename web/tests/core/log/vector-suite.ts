@@ -241,6 +241,19 @@ const POSITIVE: Record<string, (data: Any) => Promise<void>> = {
       data.alongside_valid.returning.revoked_agents,
       'alongside returning revoked',
     );
+    // agents added `alongside` that come back `alongside` keep that mark: neither supersedes the other
+    const rejoining = await ctx.log({ ...data.alongside_valid.rejoining, founder: data.founder });
+    same(
+      rejoining.states.map((s) => ({ seq: s.seq, hash: s.head })),
+      data.alongside_valid.rejoining.heads,
+      'alongside rejoining heads',
+    );
+    same(
+      [...wraps.revokedAgents([rejoining.state])].sort(),
+      data.alongside_valid.rejoining.revoked_agents,
+      'alongside rejoining revoked',
+    );
+    same(data.alongside_valid.rejoining.revoked_agents, [], 'alongside rejoining none revoked');
     // ADR-096: releases to support (read, write, revoked with rotation, archived)
     const support = await ctx.log({ ...data.support_valid, founder: data.founder });
     same(

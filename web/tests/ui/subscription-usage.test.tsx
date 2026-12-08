@@ -139,7 +139,7 @@ describe('who used how much', () => {
 
   it('names another owner’s further subscription by its ID, never by its owner, also one the list does not hold (ADR-703)', async () => {
     const t = await world();
-    // the list holds no `shared` (cut by its bound, or no longer shared): the heading still names no owner
+    // the list holds no `shared` (no longer shared): the heading still names no owner
     t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [] }));
     const foreign = entry(t, { subscription_id: OTHER, owner_id: OWNER, own: false, total: null });
     t.client.on(USAGE, () => ({ period: 'five_hour', subscriptions: [foreign] }));

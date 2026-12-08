@@ -87,6 +87,7 @@ COUNTS: dict[str, int] = {
     "community_messages": 2_000,
     "pr_links": 1_000,
     "task_links": 1_000,
+    "shared_subscriptions": 400,
 }
 """The data set of ADR-086 section 4 (operations: one card per chat round, so `chat_per_kind` of them). Members, org
 devices and open org invitations stay below the ADR's 500/600/1 000 while the first sign-in of a browser into an org
@@ -377,6 +378,8 @@ class Seeder:
         lap("org")
         members = self.members(founder, org, counts)
         lap("members")
+        self.shared_subscriptions(org, members, counts["shared_subscriptions"])
+        lap("shared subscriptions")
         tasks = self.tasks(founder, org, counts["tasks"], 2 + counts["live_sessions"])
         lap("tasks")
         big = self.chat_task(founder, org, tasks[0], counts["chat_per_kind"], big_items=True)
@@ -893,6 +896,27 @@ class Seeder:
                 "INSERT INTO hub.charge (id, org_id, wg_id, task_id, session_id, device_id, origin_seq, kind, at,"
                 " amount_micro_usd, price_version, quantity) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                 rows,
+            )
+
+    def shared_subscriptions(self, org: Org, members: Sequence[Actor], count: int) -> None:
+        """`count` further subscriptions of the members, each released for the organization (rows without content: the
+        list of "My subscriptions" names them by their ID and opens none), so the founder's page lists them all - far
+        more than one window of `subscriptions.shared` (ADR-788 section 2 l)."""
+        at = now()
+        records = [(str(uuid7()), members[index % len(members)].id) for index in range(count)]
+        with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
+            cursor.executemany(
+                "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
+                " created_at, is_primary) VALUES (%s, %s, 'claude_subscription', 1, 1, '{}', %s, %s, %s, %s, false)",
+                [
+                    (record, owner, secrets.token_bytes(32), secrets.token_bytes(64), at, at)
+                    for record, owner in records
+                ],
+            )
+            cursor.executemany(
+                "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
+                " VALUES (%s, %s, false, %s, %s)",
+                [(record, owner, Jsonb([org.id]), at) for record, owner in records],
             )
 
     def task_of(self, session: str) -> str:
