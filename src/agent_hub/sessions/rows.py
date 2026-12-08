@@ -230,7 +230,7 @@ def runtime(start: datetime, end: datetime | None, running: bool) -> dict[str, A
     return {"runtime_ms": None, "runtime_since": format_time(start) if running else None}
 
 
-def task_actions(state: str, analysis: object, main_session_id: object, agent_profile: object = None) -> list[str]:
+def task_actions(state: str, analysis: object, main_session_id: object, agent_profile: object) -> list[str]:
     """The actions of a task by its state (`TASK_ACTIONS`, in that order): none for a closed task; an open one may be
     closed and have its agent's name, identity and working modes chosen, its profile unless it is an analysis task
     (ADR-097 section 2: its profile only narrows, `agent_hub.profiles.routes`) or holds the built-in `orchestrator`

@@ -63,10 +63,10 @@ def test_runtime_ends_with_the_end_runs_with_the_clock_and_else_is_not_shown() -
 
 def test_the_actions_of_a_task_follow_its_state() -> None:
     main = str(new_id())
-    assert rows.task_actions("closed", None, main) == []
-    assert rows.task_actions("working", None, main) == OPEN_ACTIONS
+    assert rows.task_actions("closed", None, main, None) == []
+    assert rows.task_actions("working", None, main, None) == OPEN_ACTIONS
     # an analysis task never changes its profile; a task without a main session may start an agent
-    assert rows.task_actions("idle", {"scope": "wg"}, None) == [
+    assert rows.task_actions("idle", {"scope": "wg"}, None, None) == [
         "close",
         "rename_agent",
         "set_identity",
@@ -106,7 +106,9 @@ def test_the_shared_fixture_is_what_the_hub_computes() -> None:
     assert {key: task[key] for key in ("runtime_ms", "runtime_since")} == rows.runtime(
         times["created_at"], None, task["state"] != "closed"
     )
-    assert task["actions"] == rows.task_actions(task["state"], task["analysis"], task["main_session_id"])
+    assert task["actions"] == rows.task_actions(
+        task["state"], task["analysis"], task["main_session_id"], task["agent_profile"]
+    )
     by_id = {item["session"]["session_id"]: item["session"] for item in body["sessions"]}
     for session in by_id.values():
         assert {key: session[key] for key in ("running", "controls")} == rows.session_facts(session["state"])
