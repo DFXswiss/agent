@@ -128,9 +128,16 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   an update still reach a second device (a crash between the two steps), its prompt carries the same event ID: the
   runner derives it at the first hand-over from the bot and the update (a UUIDv7 with the message's date whose random
   part is an HMAC-SHA-256 of the bot and update IDs under a key derived from the bot's token, so only a holder of the
-  token can derive it), stores it with the update and uses the stored ID at every later hand-over - also after a new
-  token of the same bot; the hub refuses the second event with that ID (`409 event_conflict`, the tool's `prompt_taken`), and the second device records the update as
+  token can derive it), stores it with the update and uses the stored ID at every later hand-over on that device - also
+  after a new token of the same bot; the hub refuses the second event with that ID (`409 event_conflict`, the tool's `prompt_taken`), and the second device records the update as
   delivered without a second prompt or a fixed text.
+- Residual risk, stated: the key depends on the token, because no other key is sure to be the same on every device
+  that may serve the owner (the owner's `CK` changes its epoch, and a device need not hold the older epochs; a device
+  key or a random key is per device). So one case can still bring a text twice: a hand-over of an update had an
+  unknown outcome on one device, the user then stored a new token of the same bot, and the bot moved to another device
+  before the first one confirmed the offset at Telegram. The second device derives another event ID under the new token,
+  and the hub takes its prompt as a new one. The text then appears twice in the conversation; nothing else is
+  repeated, and the hub's refusal holds for every other case.
 - Telegram numbers updates per bot: a record with another bot starts the offset at 0 and drops the update rows of the
   former bot.
 - For such a text the runner resumes a paused orchestrator session (by the existing resume path; the update waits
@@ -259,7 +266,9 @@ status (§4). This ADR adds no limit of orchestrators made by hand and changes n
 - **Residual risks, stated.** Whoever controls a linked Telegram account can instruct the orchestrator as the user;
   the user removes the account in the web. Telegram sees the texts in clear; the user is told and confirms. A leaked
   token lets its holder read the bot's updates and write into the linked chats until the user revokes it at BotFather;
-  the device reports `conflict` when another consumer polls and `token_revoked` after the revocation.
+  the device reports `conflict` when another consumer polls and `token_revoked` after the revocation. A text whose
+  hand-over had an unknown outcome may reach the conversation twice when a new token of the bot and a move of the bot
+  to another device both come before the offset was confirmed (§4).
 - **Claims on a bot.** The hub cannot check who owns a bot, so a bot's claim waits for the serving device's `getMe`
   with the claimant's token (§2): a user who names another person's bot ID without its token never blocks the owner,
   and a failed check (`401`, another bot) releases the claim. The remaining window: until the claimant's device

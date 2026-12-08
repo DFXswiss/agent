@@ -3625,7 +3625,8 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      /v1/sessions/{id}/orchestrator/telegram`, §17.3) with that ID as `prompt_id` - at the first hand-over a UUIDv7
      derived from the bot and the update, at every later one the stored ID (also after a new token of the same bot) (millisecond part the message's `date`, random part
      an HMAC-SHA-256 of the bot and update IDs under a key derived from the bot's token, `bot.prompt_key`: every
-     device that holds the token derives the same, and nobody without it can guess it), whose agent tool signs it as a `prompt` of
+     device that holds the token derives the same, and nobody without it can guess it; another device after a new token
+     derives another one, the residual risk of ADR-706 §4), whose agent tool signs it as a `prompt` of
      its own task with `channel: "telegram"` and that event ID once the hub names this task
      as `orchestrator` (the user's hosted orchestrator, ADR-763), this session as its newest main session and its `status.phase` as `running`,
      `connecting` or `paused`. Any other phase is `not_orchestrator`: the guest answers `409 state_conflict` with

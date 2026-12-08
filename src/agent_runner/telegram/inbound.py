@@ -23,7 +23,8 @@ offers it again):
   without the change `ADR-706` (`GUEST`: an older golden has no Telegram route): kept. Running: the update is
   stored `delivering` with its event ID, then the guest's agent tool signs the text as a prompt of its own task with
   that event ID (`guestlink.orchestrator_telegram`, I7) - `prompt_id(bot, update)` at the first hand-over, the stored
-  one at every later hand-over, also after a new token of the same bot: an answer stores `accepted` with the prompt's
+  one at every later hand-over on this device, also after a new token of the same bot (another device derives it
+  afresh: the residual risk of ADR-706 section 4): an answer stores `accepted` with the prompt's
   `event_id`; `id_conflict` (`prompt_taken`: the hub holds that prompt, another device handed this update over before
   the bot moved here) stores `accepted` too and sends nothing; `state_conflict`
   with the cause `not_orchestrator` (the hub names no running hosted orchestrator for this session) gets the fixed
@@ -125,7 +126,9 @@ def prompt_id(found_bot: Bot, update: Mapping[str, Any]) -> str:
     and whose random part is an HMAC of the bot and the update ID under a key derived from the bot's token
     (`Bot.prompt_key`) - every device that holds the token derives the same ID, so the hub refuses a second hand-over of
     one update (module docstring), and nobody without the token can guess it. Only the first hand-over derives it:
-    `handle` reuses the ID stored with that hand-over, so a new token of the same bot never makes a second prompt."""
+    `handle` reuses the ID stored with that hand-over, so a new token of the same bot never makes a second prompt on
+    this device. Another device derives the ID afresh: after a new token it differs (the residual risk of ADR-706
+    section 4)."""
     found = _message(update)
     date = _id(found[0].get("date")) if found is not None else None
     message = f"{found_bot.bot_id}:{int(update['update_id'])}".encode()
