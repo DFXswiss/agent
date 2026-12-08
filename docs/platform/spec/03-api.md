@@ -1409,7 +1409,9 @@ announced `central.handover` and an online valid central executor that announced
 session's workgroup (the one with the smallest ID). The row stores it (`executor_id`), the answer names it
 (`executor_id`, also on a repetition) and it gets the hint `reconcile`: it executes the operation and reports the
 result event and the steps (`operation_transition` in its own outbox, §6.1), and the session's device does not execute
-it and may only report `expired` for it. Without such a pair, for a device of an organization (D-538-1) and for an
+it and may only report `expired` for it. The operation row of the `operation` frame and of the operation reads (§5)
+names it as `executor_id` (null: the session's device executes it), so a client accepts the `operation.result` event
+of that author. Without such a pair, for a device of an organization (D-538-1) and for an
 older runner the session's device executes it as before; registration, rights and dedupe do not change.
 A task that moves (ADR-631, only while the hub runs with `AGENT_HUB_CAPACITY_MOVE=1`): while a release mark of the task's
 main session is open, or the session is `stopping` with `device_short` (§4.6.3), every registration of the task's

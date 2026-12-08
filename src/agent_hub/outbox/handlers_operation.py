@@ -46,7 +46,7 @@ RELEASES_SLOT = frozenset({"failed", "expired"})
 ROW_COLUMNS = (
     "id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state, error_code, retryable, duplicate_of,"
     " attempt, params_event_id, result_event_id, created_at, decided_at, started_at, finished_at, github_identity,"
-    " triggered_by"
+    " triggered_by, executor_id"
 )
 ROW_FIELDS = (
     "operation_id",
@@ -70,6 +70,7 @@ ROW_FIELDS = (
     "finished_at",
     "github_identity",
     "triggered_by",
+    "executor_id",
 )
 
 

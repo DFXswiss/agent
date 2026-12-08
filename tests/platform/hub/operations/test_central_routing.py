@@ -96,6 +96,13 @@ def test_a_routed_operation_names_its_executor(
     operation = body["operation_id"]
     assert ops.desk.rows("SELECT executor_id::text FROM hub.operation WHERE id = %s", operation) == [(executor,)]
     assert [str(entry.audience.id) for entry in published.items() if entry.frame == "reconcile"] == [executor]
+    # the operation row names the executor, so a client accepts its `operation.result` event
+    frames = [dict(entry.data) for entry in published.items() if entry.frame == "operation"]
+    assert [frame["executor_id"] for frame in frames] == [executor]
+    contracts_registry().validate("ws/sse/operation.json", frames[0])
+    read = ops.scene.reader.browser.get(f"/v1/operations/{operation}")
+    assert read.status_code == 200, read.text
+    assert read.json()["operation"]["executor_id"] == executor
     assert (routed[-1]["device"], routed[-1]["operation_type"]) == (UUID(ops.device.id), "github.comment")
     # a repetition answers the same decision
     assert ops.register(body).json() == {"state": "accepted", "executor_id": executor, "replayed": True}

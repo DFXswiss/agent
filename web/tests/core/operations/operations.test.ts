@@ -9,6 +9,7 @@ import {
   loadOperations,
   pullOperationEvents,
 } from '../../../src/core/operations/load';
+import { operationParts } from '../../../src/core/operations/parts';
 import {
   factsOf,
   httpsUrl,
@@ -58,6 +59,7 @@ function row(t: TaskWorld, overrides: Partial<OperationRow> = {}): OperationRow 
     decided_at: null,
     started_at: null,
     finished_at: null,
+    executor_id: null,
     ...overrides,
   };
 }
@@ -112,7 +114,10 @@ describe('operations slice', () => {
   it('checks rows and orders newest first with the ID as tie-breaker', async () => {
     const t = await taskWorld();
     expect(isOperationRow(row(t))).toBe(true);
+    expect(isOperationRow(row(t, { executor_id: null }))).toBe(true);
+    expect(isOperationRow(row(t, { executor_id: DEVICE }))).toBe(true);
     for (const bad of [
+      { ...row(t), executor_id: 7 },
       null,
       { ...row(t), type: 1 },
       { ...row(t), error_code: 3 },
@@ -380,6 +385,36 @@ describe('operationView', () => {
       status: 'unverifiable',
       code: 'params_invalid',
     });
+  });
+
+  it('takes the result author from executor_id while it is set, else from device_id (ADR-538 step P1)', async () => {
+    const t = await taskWorld();
+    const EXECUTOR = '0190f000-0000-7000-8000-0000000000e1';
+    const fromDevice = event(t, 'operation.result', succeeded({ ok: 1 }));
+    const fromExecutor = event(t, 'operation.result', succeeded({ ok: 2 }), { author: EXECUTOR });
+    const paramsOfDevice = event(t, 'operation.params', params('github.push', {}));
+    // no executor (absent or null): the session's device must be the author, as before
+    for (const plain of [row(t), row(t, { executor_id: null })]) {
+      expect(operationParts([fromDevice], OP, plain).result).toMatchObject({
+        status: 'verified',
+        value: { result: { ok: 1 } },
+      });
+      expect(operationParts([fromExecutor], OP, plain).result).toEqual({
+        status: 'unverifiable',
+        code: 'header_invalid',
+      });
+    }
+    // routed to a central executor: its result counts, the device's does not; the parameters stay the device's
+    const routed = row(t, { executor_id: EXECUTOR });
+    expect(operationParts([fromExecutor], OP, routed).result).toMatchObject({
+      status: 'verified',
+      value: { result: { ok: 2 } },
+    });
+    expect(operationParts([fromDevice], OP, routed).result).toEqual({
+      status: 'unverifiable',
+      code: 'header_invalid',
+    });
+    expect(operationParts([paramsOfDevice], OP, routed).params).toMatchObject({ status: 'verified' });
   });
 
   it('takes the newest event of the operation and skips pending, locked and other events', async () => {

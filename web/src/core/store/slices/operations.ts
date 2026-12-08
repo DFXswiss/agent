@@ -33,6 +33,11 @@ export interface OperationRow {
   readonly github_identity?: string | null;
   /** The human whose instruction the operation followed (ADR-078 section 2); absent or null for older runners. */
   readonly triggered_by?: string | null;
+  /**
+   * The central executor the hub routed the operation to (ADR-538 section 4, step P1): it writes the
+   * `operation.result` event; absent or null when the session's device (`device_id`) executes it.
+   */
+  readonly executor_id?: string | null;
 }
 
 /** `operation_transition`: `by_id` is the device, null for the hub's decision. */
@@ -120,6 +125,7 @@ export function isOperationRow(value: unknown): value is OperationRow {
     isRecord(value) &&
     ID_FIELDS.every((field) => typeof value[field] === 'string') &&
     NULLABLE_TEXT.every((field) => value[field] === null || typeof value[field] === 'string') &&
+    (value.executor_id === undefined || value.executor_id === null || typeof value.executor_id === 'string') &&
     typeof value.retryable === 'boolean' &&
     Number.isSafeInteger(value.attempt) &&
     typeof value.created_at === 'string' &&

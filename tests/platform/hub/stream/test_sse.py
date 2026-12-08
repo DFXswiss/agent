@@ -106,6 +106,7 @@ def _operation_row(scene: Scene, task: str, session: str) -> Json:
         "decided_at": now,
         "started_at": None,
         "finished_at": None,
+        "executor_id": None,
     }
 
 

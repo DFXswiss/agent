@@ -1660,6 +1660,17 @@
             }
           ],
           "description": "the human whose instruction the operation followed (ADR-078 section 2); null for operations registered by older runners"
+        },
+        "executor_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the central executor the hub routed the operation to (ADR-538 section 4, step P1, rule E-62); it reports the steps and writes the operation.result event, so a client accepts that event's author when this is set; null: the session's device (device_id) executes it"
         }
       },
       "required": [
@@ -1681,7 +1692,8 @@
         "created_at",
         "decided_at",
         "started_at",
-        "finished_at"
+        "finished_at",
+        "executor_id"
       ],
       "additionalProperties": false
     },
