@@ -5,7 +5,8 @@ switched back to "measure only". Its owner still lists it."""
 
 from __future__ import annotations
 
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 from uuid import UUID
 
 from agent_hub.crypto.ids import uuid7
@@ -31,10 +32,12 @@ def told(desk: Desk) -> list[Json]:
     return list(desk.client(desk.scene.device).get("/v1/device/state").json()["subscriptions"]["shared"])
 
 
-def told_everywhere(desk: Desk) -> list[dict[str, str]]:
-    """What a platform device serving the operator's pool and the organization would be told."""
+def told_everywhere(desk: Desk) -> list[dict[str, Any]]:
+    """What a platform device serving the operator's pool and the organization would be told: the owner holds the
+    platform role `operator` and the organization is granted the operator's pool."""
+    platform = SimpleNamespace(operator_subscribed=lambda _org: True, has_role=lambda _user, _role: True)
     with desk.hub.pool.connection() as connection:
-        return store.shared_for(connection, UUID(desk.scene.device.id), [desk.scene.org], platform=True)
+        return store.shared_for(connection, UUID(desk.scene.device.id), [desk.scene.org], cast(Any, platform))
 
 
 def mirror(desk: Desk, record_id: str) -> list[tuple[Any, ...]]:
@@ -50,7 +53,8 @@ def test_a_measure_only_subscription_is_told_to_no_device(desk: Desk) -> None:
     assert told_everywhere(desk) == []
     # shared with the organization and the pool, then switched back to measure only
     switched = put(desk, writer, pool=True, orgs=[org])
-    assert told(desk) == [{"subscription_id": switched, "owner_id": writer.id}]
+    assert told(desk) == [{"subscription_id": switched, "owner_id": writer.id, "orgs": [org]}]
+    assert told_everywhere(desk) == [{"subscription_id": switched, "owner_id": writer.id, "orgs": [org]}]
     put(desk, writer, version=2, record_id=switched, pool=False, orgs=[])
     assert mirror(desk, switched) == []
     assert told(desk) == []

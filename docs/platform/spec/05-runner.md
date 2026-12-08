@@ -2099,9 +2099,10 @@ with `OPERATOR_SUBSCRIPTION_DIR`, a session of an organization granted in the ve
 (`org_operator_subscriptions`, ADR-079; without such an entry: listed in `OPERATOR_SUBSCRIPTION_ORGS`) takes a usable
 token file of the operator's pool (the file with the fewest bound sessions, then the one unused the longest); the
 explicit preference `claude_subscription` takes it too when the owner has no own subscription on this device. The
-shared subscriptions of the pool (`sub-<record ID>`, ADR-090 §3) whose sealed use is `pool` serve exactly the
-organizations the token files serve (the same rule, log or list; before 2026-12-01 only the log, so an organization of
-the list was left with the token files). **No wait while something is usable** (owner, 2026-12-01): a session starts
+shared subscriptions of the pool (`sub-<record ID>`, ADR-090 §3) whose sealed use is `pool` serve only the
+organizations the hub's row names, which are those the verified platform log grants (ADR-788 §2 c, the one rule of the
+list and the placement; it ends the widening of 2026-12-01): an organization `OPERATOR_SUBSCRIPTION_ORGS` alone grants
+gets the token files only. **No wait while something is usable** (owner, 2026-12-01): a session starts
 on a used-up entry and waits (`model_wait`) only while no entry it may use is usable for its model; then the runner
 logs every entry with the reason it is no choice (`operator_pool_empty problem=… skipped=<name>:<reason>,…`, reasons
 `not_allowed`, `exhausted`, `blocked`, `deferred`, `ignored`, `refuses_model`), and the task shows the wait as
@@ -2111,11 +2112,18 @@ pool. Token files: regular files of the runner account, mode 0600, one access to
 with `O_NOFOLLOW` and checked before reading (anything else is ignored, logged once by name and never read).
 **Shared subscriptions** (KOR-69, ADR-090 §3) join the pool as entries `sub-<record ID>`: the further subscriptions
 the desired state lists in `subscriptions.shared`, each fetched and verified like every record of its owner and used
-for a session only when the record's **sealed** `use` allows the session's organization (`orgs` names it, or `pool`
-while the owner holds the platform role `operator` and the verified platform log grants the organization the
-operator's subscriptions); a record without a token or a use is no entry. They follow the rules of the files
+for a session only when its row's `orgs` names the session's organization (the hub's one rule of the list and the
+placement, ADR-788; a row without `orgs` releases nothing for a new session, while a session already on it stays by
+its sealed use) and the record's **sealed** `use` allows it as well (`orgs`
+names it, or `pool` while the owner holds the platform role `operator` and the organization may use the operator's
+pool); a record without a token or a use is no entry. They follow the rules of the files
 (choice, binding, renewal at a new record version, blocks, deferrals, exhaustion; a session whose entry no longer
-allows its organization moves to another one at its renewal). Without `OPERATOR_SUBSCRIPTION_DIR` the pool holds them
+allows its organization moves to another one at its renewal). A session whose entry is no longer released for its
+organization on this device (also when the device lost the owner's key eligibility, so its row is gone) and that no
+other entry can take never keeps its token: the access is withdrawn at once, and a running
+main session gets a `switch` pause (another access kind is allowed) or a `wait` pause (the accesses it may use are
+used up), anything else fails with `model_access_unavailable` (ADR-788 §4); a list holding a row the runner cannot
+read is no complete projection and neither ends nor revokes an entry it does not name. Without `OPERATOR_SUBSCRIPTION_DIR` the pool holds them
 alone; metrics, `doctor` and `operator_quota` show the token files only. Other
 organizations see no difference; an empty pool changes nothing (`model_access_unavailable` or the next kind). An explicit preference that is unavailable → session `failed`
 reason `model_access_unavailable` (no silent fallback); the task's chat offers its owner the connection, and the

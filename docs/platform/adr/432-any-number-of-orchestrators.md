@@ -43,6 +43,11 @@ until the person paired again and connected each account anew. The next pairing 
 - **Revoked agents across logs** (`wraps.revoked_agents`): an agent is revoked when its user, an agent of its user or
   itself removed it in any log, or when an agent of the same user with a higher generation that was added **without**
   `alongside` exists in any log. An agent added `alongside` supersedes nobody.
+- **An agent that comes back** after it was removed together with its user (the same keys and generation, ADR-082),
+  through the user's rejoining or a later `agent_add`, stays marked `alongside` only while its first entry and every
+  return are: one first added without `alongside` still supersedes the agents below it although it returns
+  `alongside`, one whose entries all are `alongside` supersedes nobody, and a return without `alongside` replaces as in
+  ADR-082 and ends the mark for good (`log.json`, `alongside_valid.returning` and `alongside_valid.rejoining`).
 - Every rule that named "the active agent" now names each of them: `remove` of a user removes all its agents ("with
   its user"); catch-up gives every slot of a user to each of its active agents (ADR-082 §9.4); the credential readers
   of a user are the user, each active agent that is not revoked and the entitled devices; `rotation.losers` names all

@@ -910,6 +910,14 @@ def test_cli_module_constants() -> None:
 
 # --- real process -----------------------------------------------------------------------------------------------
 
+DAEMON_ON_MACOS = (
+    "import sys\n"
+    "from agent_runner.__main__ import main\n"
+    "from agent_runner.host import Host\n"
+    "sys.exit(main(['run'], Host(platform='darwin')))\n"
+)
+"""`python -m agent_runner run` with the host's platform set to macOS."""
+
 
 def test_real_daemon_process_stops_on_sigterm(env_for: Callable[..., dict[str, str]], runner_home: Path) -> None:
     """`python -m agent_runner run` with its own initdb cluster; SIGTERM ends it with exit 0 within 10 s."""
@@ -921,8 +929,10 @@ def test_real_daemon_process_stops_on_sigterm(env_for: Callable[..., dict[str, s
     for name, value in os.environ.items():
         if name in ("AGENT_PG_BIN", "HOME", "TMPDIR") or name.startswith("COVERAGE"):
             env[name] = value
+    # The runner runs on macOS only (R-3.6, `config.check_platform`): the real process is told it runs there, as the
+    # host of every in-process test is, so the test also runs on the Linux runners of CI (ADR-552).
     proc = subprocess.Popen(
-        [sys.executable, "-m", "agent_runner", "run"],
+        [sys.executable, "-c", DAEMON_ON_MACOS],
         env=env,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
