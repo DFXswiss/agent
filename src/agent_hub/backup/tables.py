@@ -151,6 +151,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("task_mode", TASK_ROWS),
     # the links between the org's tasks (ADR-455 section 4): both tasks are the org's, after the task rows
     TableRule("task_link", ORG_ROWS),
+    # the tasks a person pinned to the top of "Who started whom" (ADR-715), open and ended ones: the org's rows
+    TableRule("task_pin", ORG_ROWS),
     TableRule("session", ORG_ROWS),
     TableRule("session_transition", SESSION_ROWS, append_only=True),
     # every release request of a main session and its answer, kept for good (ADR-631, KONZEPT E-66)
