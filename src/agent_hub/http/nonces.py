@@ -2,7 +2,7 @@
 
 A nonce is accepted once per key ID within the replay window of 600 s (the time window of 120 s refuses anything
 older). Rows older than the window are deleted on every insert (legacy rule) and by the purge job (`http/jobs.py`);
-a deleted row moves to `hub.request_nonce_removed` (rule E-66, migration `0098_removed_archives`), which the replay
+a deleted row moves to `hub.request_nonce_removed` (rule E-66, migration `0100_removed_archives`), which the replay
 check never reads.
 """
 

@@ -1,4 +1,4 @@
--- 0097_row_history: what the hub deletes or overwrites is kept (rule E-66 of KONZEPT: the hub does not delete).
+-- 0099_row_history: what the hub deletes or overwrites is kept (rule E-66 of KONZEPT: the hub does not delete).
 --
 -- The live tables keep their rows, columns, indexes and readers. A trigger of `hub.keep_row()` on each table of
 -- `agent_hub.storage.history.HISTORY` copies a row into the append-only table `hub.row_history` before the hub loses
