@@ -48,9 +48,13 @@ EXCEPTIONS = {
     "passkey add": "opens the user's browser for the new passkey (test_security)",
     "github connect": "would take the token of the GitHub CLI logged in on the computer of the test (test_devicereq)",
     "subscriptions add-many": "reads the user's file of subscriptions and mailboxes (test_subscriptions_parallel)",
+    "window install": "without --org it needs an account of one organization; this one has several (test_window)",
+    "window new": "without --org it needs an account of one organization; this one has several (test_window)",
+    "optimize adopt": "takes the answer of a process analysis task, which this account has none of (test_optimize)",
+    "task view delete": "removes the view `Security` that the other view examples use (test_jira_realhub)",
 }
 # Commands that change the account for the ones after them: run in this order at the end.
-LAST = ("task close", "wg archive", "member remove", "org leave", "agents revoke", "recover")
+LAST = ("task view rename", "task close", "wg archive", "member remove", "org leave", "agents revoke", "recover")
 REFUSED = {"invalid_argument", "internal"}
 HUB_REFUSED = {"request_invalid", "invalid_argument", "internal"}
 PLACEHOLDER = re.compile(r"<[^<>]*>|\$[A-Z]+|…|https://agent\.dfx\.swiss")
@@ -175,6 +179,7 @@ def account(real: RealHub) -> tuple[dict[str, str], Tool]:
         "<invitation link>": str(second["invite_link"]),
         "<your user's name>": "Ada",
         "<name>": "Carol",
+        "<model_id>": "default",  # `task model`: clears the task's own model (an ID the hub offers depends on it)
         "<mode>": "test",  # a working mode (ADR-098); the real hub of the test offers no test mode: refused 404
         "$KEY": "sk-test-" + "k" * 20,
         "$PASSWORD": "example-password",

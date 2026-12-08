@@ -1090,7 +1090,7 @@ agent-platform platform invite [--expires-hours 72]              # a platform in
 agent-platform platform settings                                 # switches, organizations using the shared pool of DFX, your roles
 agent-platform platform fleet                                    # every device and VM (platform admins), no names
 agent-platform platform list
-agent-platform platform revoke --id <invite_id>
+agent-platform platform revoke --id=<invite_id>                  # "=": an ID may start with "-"
 agent-platform security                                          # checks the web build against its manifest
 ```
 
