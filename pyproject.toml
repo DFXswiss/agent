@@ -134,7 +134,7 @@ ignore = ["PLR2004", "PLR0913"]
 [tool.mypy]
 python_version = "3.12"
 strict = true
-mypy_path = ["src", "scripts/probes", "deploy/monitoring"]
+mypy_path = ["src", "scripts/probes", "deploy/monitoring", "native/opaque"]
 explicit_package_bases = true
 warn_unreachable = true
 files = ["src/agent_hub", "src/agent_runner", "src/agent_guest", "src/agent_doubles", "src/agent_platform", "scripts/probes", "scripts/*.py", "scripts/release/*.py", "deploy/monitoring/agent_monitoring", "tests/platform"]

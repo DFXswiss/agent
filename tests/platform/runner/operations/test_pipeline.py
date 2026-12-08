@@ -770,6 +770,32 @@ def test_an_operation_interrupted_while_executing_fails_timeout_and_is_never_run
     run(rig, body)
 
 
+@pytest.mark.parametrize(
+    ("op_type", "action"), [("cloudflare.pages_deploy", "deploy"), ("cloudflare.pages_rollback", "roll back")]
+)
+def test_an_interrupted_pages_operation_is_not_retryable_and_says_to_check_first(
+    rig: Rig, op_type: str, action: str
+) -> None:
+    """ADR-524 section 6: the daemon may have stopped after the request left the device, so a retry could deploy
+    twice; the answer says to check the project's deployments first."""
+
+    async def body(env: Any) -> None:
+        kit_, _ = await comment_kit(env)
+        sid = await kit_.session()
+        op_id = await kit_.request(sid, "task.set_title", {"title": "x"})
+        async with env.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE runner.operation SET state = 'executing', type = %s WHERE id = %s", (op_type, op_id)
+            )
+        await kit_.pipeline.process(op_id)
+        op = await kit_.op(op_id)
+        assert (op.state, op.error_code, op.retryable) == ("failed", "timeout", False)
+        assert op.answer is not None
+        assert op.answer["error"]["message"] == pipeline_module.INTERRUPTED.format(action=action)
+
+    run(rig, body)
+
+
 def test_wg_scope_of_the_result_event(rig: Rig) -> None:
     async def body(env: Any) -> None:
         kit_, _ = await comment_kit(env)

@@ -574,8 +574,11 @@ point 9).
   than a tenth of the RAM above the reserve is really free (`memory_measured_free_mib`; the promise and the queue bound
   new VMs only): the room check of (3) measures the VM, never the host, so without it a host over its capacity would
   still fill its running VMs. The refusal does not wait for a passing peak (`PASSING`): the hub places the next
-  attempt elsewhere (ADR-049). The attempt right after such a refusal is the hub's last resort - it found no better
-  device, or the task is pinned here - and passes (`runner.vm.host_last_resort wg_id= reason= …`): the task's newest
+  attempt elsewhere (ADR-049). The check and the booking of the start's core (§3.8: every start holds a core while it
+  boots) are one step under the device's lock, as for a slot (§3.4), so new main sessions of several workgroups that
+  arrive together count each other and do not all pass on the same idle cores; a start that then takes a slot hands
+  the booking to the slot (counted once), and a start that is refused or fails afterwards gives it back. The attempt
+  right after such a refusal is the hub's last resort - it found no better device, or the task is pinned here - and passes (`runner.vm.host_last_resort wg_id= reason= …`): the task's newest
   other main session on this device ended `failed` without a VM (`runner.session`, so also after a restart and however
   long the hub held the attempt back), and the hub's `resume_from` of the new session is absent or older than that
   refusal, so no session of the task ran in between (`vm.records.refused_before`). A device refuses a task at most once
@@ -1048,12 +1051,20 @@ counts only while its VM is needed, and **the free resources, not a fixed number
 - **New VMs** take the free slot with the fewest stopped VMs (then the lowest number), so the own slot of a stopped VM
   is mostly free when it is needed.
 - **Queue** (`WORKVM_QUEUE_SECONDS`, 13 §2): requests wait in the order of their place. The place belongs to the task
-  or session (`workvm.manager.Place`), not to the request: a request that timed out keeps it for another
-  `WORKVM_QUEUE_SECONDS`, and the next request of the task or session stands where the first one stood - in the queue
-  and in the device's admission (its age). Only the request after a time-out continues a place: a request that comes
-  while another one of the same task or session waits (parallel test runs, CI jobs) gets a place of its own, so no task
-  keeps its first age for ever. The place ends with the VM, another failure, or the end of the session or task. The `timeout` answer names the place and an estimate (the place times the mean interval of the work VMs
-  admitted in the last 30 minutes, `Admission.estimate_s`; none when none was admitted). A request goes when every
+  or session (`workvm.manager.Place`), not to the request: a request that timed out keeps it for the wait its answer
+  asks for before the next request (`retry_after`, `WORKVM_QUEUE_SECONDS` + 61 s) and another `WORKVM_QUEUE_SECONDS`
+  (31 minutes by default, `_kept_seconds`), and the next request of the task or session within that time stands where
+  the first one stood - in the queue and in the device's admission (its age). A kept place holds nobody back while no
+  request of it waits. Only the request after a time-out continues a place: a request that comes while another one of
+  the same task or session waits (parallel test runs, CI jobs) gets a place of its own, so no task keeps its first age
+  for ever. An implicit start that timed out while no call waited is answered to the next call; its place is kept for
+  the same time again from that answer on (once, only while it is still kept, `_renew_place`). An implicit start
+  cancelled for a larger one of its scope (ADR-390) hands its place on to that one (`_resized`). The place ends with
+  the VM, another failure, the end of the session or task, or when nobody took it up within the kept time; places live
+  in memory, so a runner restart forgets them with the queue. The `timeout` answer names the device (the label of its
+  `device.profile` in the request's organization, in printable ASCII, else "this device"), the place, how many wait,
+  an estimate (the place times the mean interval of the work VMs admitted in the last 30 minutes,
+  `Admission.estimate_s`; none when none was admitted) and how long the place is kept. A request goes when every
   request before it that has no VM yet is a stopped VM whose own slot another VM holds (it could not start now anyway).
   A request that got its VM no longer holds the ones behind it while it boots - its `starting` row already holds its
   slot, RAM and disk (HOT-42: before, work VMs started one after another, 5-6 minutes in the queue with 310 GiB free).
@@ -1163,7 +1174,11 @@ use it up to 100 %.
   A session start refused for a passing peak (`cpu`, `disk`, `turn`) chooses again every 2 s for up to 60 s first
   (`vm.lifecycle.SLOT_WAIT_S`, `runner.vm.slot_wait`), outside the workgroup's lock, so the workgroup's resumes and
   starts on a VM with room go on meanwhile: a peak passes within twice the 30 s of a VM's boot (Release 44,
-  2026-12-02: a golden build refused three starts for 30 s with two-thirds of the RAM free). Every refusal logs the numbers it was decided with: `runner.vm.slot_refused wg_id= reason= …` -
+  2026-12-02: a golden build refused three starts for 30 s with two-thirds of the RAM free). This wait is for the slot
+  of a VM only: the host check of a new main session (§3.3; `host_cpu`, `host_memory`) runs before it and refuses at
+  once, also for a CPU peak that would pass within those 60 s - a burst of boots included, whose cores it counts like
+  the slot's check -, because the hub places the next attempt on another device and the attempt that comes back
+  passes as the last resort. Every refusal logs the numbers it was decided with: `runner.vm.slot_refused wg_id= reason= …` -
   `idle_cores= starting_cores= reserve_cores= need_cores= cores= source=` (cpu), `disk_free_mib= need_mib=` (disk), `need_mib= room_mib= room_now_mib= used_mib= promised_mib=
   budget_mib= in_flight=` and `ahead_mib=` (turn) or `released_mib=` (memory) -, and the refused placement names the
   reason (`runner.vm.placement … code=capacity_exhausted detail=`). A stopped VM of an older golden whose replacement
@@ -2181,11 +2196,12 @@ platform budget counts the pending cost (§10.2), every pending item besides the
 - Further subscriptions (KOR-69, ADR-090 §4; `quota/further.py`): towards a hub whose state carries
   `subscriptions.api`, the polling device lists the owner's `claude_subscription` records (`GET
   /v1/device/subscriptions`, at most every 900 s) and polls every non-primary one that holds a token with the rules
-  above (900 s, `429`, 24 h after `401`/`403` unless a new login); items `quota {owner_id, subscription_id, windows |
-  unavailable, fetched_at}` without `limited` (these subscriptions serve no session of the owner). A record under an
-  older `CK` epoch than the newest one the device holds is first re-sealed under it (`PUT
-  /v1/device/subscriptions/{id}` without a request), so a rotation by a client that does not know further
-  subscriptions leaves none unreadable. A record without a token (not logged in) is skipped.
+  above (900 s, `429`, 24 h after `401`/`403` unless a new login; a record whose version changed since its last
+  measurement - a new login, a renewal, a re-seal - is measured at the next tick, §10.6a, but never before the wait
+  after a `429` ended); items `quota {owner_id, subscription_id, windows | unavailable, fetched_at}` without
+  `limited` (these subscriptions serve no session of the owner). A record under an older `CK` epoch than the newest
+  one the device holds is first re-sealed under it (`PUT /v1/device/subscriptions/{id}` without a request), so a
+  rotation by a client that does not know further subscriptions leaves none unreadable. A record without a token (not logged in) is skipped.
 - Renewal of further subscriptions (KOR-71, ADR-092 §2; `quota/renewal.py`): the same polling device renews a full
   login (`kind: "oauth_login"` with `token` and `refresh_token`) `1800 s` before its `expires_at` and at once after a
   `401` of the usage endpoint (then it measures again at the next tick instead of reporting "not readable"): `POST
@@ -2224,7 +2240,14 @@ from the usage endpoint's answer (`quota/need.py`):
 
 Towards a hub with `subscriptions.api >= 4` every `quota` item of such a record carries `need {cause, blocker}`; a
 record without token that must log in again is reported `unavailable` with its need whenever the need changes, and a
-record whose own login just ended is measured again at once. The hub keeps the need until a reading without one,
+record whose own login just ended is measured again at once. A further subscription whose record version changed (a
+login stored by hand, by the platform or by a renewal) is measured at the next tick, not after 900 s, so a reading
+without a need withdraws the reported need within seconds. In both cases only the wait after a `429` (§10.6) holds the
+measurement back until it ended. When that early reading of a new version fails for a passing reason (a transport
+error or timeout, a status other than 200, 401, 403 and 429, an invalid document or one without windows), it is tried
+again after 30, 60, 120 and 240 s instead of 900 s, until a reading, a `401`/`403` or a `429` settles it; after the
+last try the record waits for its round. A failed reading reports nothing, so it never reports the withdrawn need
+again. The hub keeps the need until a reading without one,
 names it in `GET /v1/me/subscriptions` and notifies the owner of a new blocker (`subscription.attention`). The device
 keeps since when each record could not be measured: `agent_runner_subscription_unmeasurable_seconds{subscription,
 cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
@@ -3037,6 +3060,61 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   owner_id, table, filter, rows, result}` after every attempt that reached the API; `filter` names the WHERE tree's
   columns and operators, never a value; `rows` is `rows_total`, the number of rows the endpoint answered (also when
   the answer is truncated), 0 after a failure.
+
+### 12.4 `cloudflare.pages_deploy` and `cloudflare.pages_rollback`: Cloudflare Pages (CFP-01, ADR-524)
+
+`agent_runner.cfpages`, executed by the device; the token never reaches a session or a VM:
+- **Whose token** (`cfpages.access` on `credentials.released.open_released`, the check `dfx.debug` uses too; pre-check
+  and again at the execution): the task owner's `cloudflare_pages` record
+  (device route `/v1/device/credentials/{owner}/cloudflare_pages`, cached like every record), only when the person
+  whose instruction started the turn is the task owner (`rights_denied`; HOT-28 continuations as for `dfx.debug`), the
+  record verifies and opens (`not_found` naming `agent-platform credentials set-cloudflare-pages`, or a device that
+  holds the `CK`), its **sealed** `use.wgs` names the session's workgroup and the owner has explicit `read`/`write`
+  access there now, the project is on its sealed `projects` list and the token and account have their form
+  (`rights_denied` naming the remedy); `hub_unreachable` when the record cannot be read.
+- **Files** (deploy only, `cfpages.files`): `WorkVms.pack_into` packs `dir` and `functions` of the session's running
+  VM with `workvm-job pack` into the device's scratch directory (`workvm_unavailable` without a running VM, `not_found`
+  for a directory the helper cannot pack, `params_invalid` for one beyond the 512 MiB of `manager.SYNC_LIMIT` or the
+  100 000 entries of `sync.MAX_ENTRIES` - the helper's exit code `jobs.PACK_TOO_LARGE` or a pack cut at the limit,
+  `workvm_sync_too_large`; a helper of version 2 answers that with exit code 2, `not_found`, whose message names the
+  limits); `workvm.sync.read_pack` checks the archive as for `workvm_sync from_vm`.
+  Refused with `params_invalid` and the remedy: an entry the pack left out (link, `.git`, git-ignored, protected), an
+  empty `dir`, `wrangler.toml|json|jsonc` or `.wrangler` anywhere, a `_worker.js` in `dir`, more than 20 000 assets or
+  one above 25 MiB, a `_headers`/`_redirects`/`_routes.json` above 1 MiB, a `_routes.json` that is no JSON object,
+  any file in `functions` but `_worker.bundle` (required; a multipart body with a `metadata` part),
+  `functions-filepath-routing-config.json` and `_routes.json`, and a `digest` that differs. As wrangler, `_headers`,
+  `_redirects`, `_routes.json` are fields, `.DS_Store`, `node_modules` (anywhere) and a top-level `functions` (each as a
+  file or a directory, in exactly that spelling) are not deployed.
+  Asset keys are BLAKE3 of base64 and extension (`cfpages.blake3`, plain Python), content types wrangler's table.
+- **Requests** (`cfpages.client`, `https://api.cloudflare.com/client/v4`, 60 s each, no redirects): the project, the
+  upload token (JWT), `check-missing`, `upload` (buckets of ≤ 1000 files and ≤ 25 MiB), `upsert-hashes`, the
+  deployment as `multipart/form-data`, also without a file (manifest, branch, commit hash, commit message cut to 384
+  bytes, `commit_dirty` false, the special files, `_worker.bundle`, the routing config, `_routes.json` of `dir` before
+  the generated one), then the deployment every 2 s until its stage `deploy` succeeded or failed (at most 60 reads); rollback
+  `POST …/deployments/{id}/rollback`.
+- **Smoke test**: production at the first custom domain (else `<subdomain>`), a preview at its branch alias (else the
+  deployment URL): `/` 2xx and the probe (`smoke_path`, else the first non-HTML asset of at most 5 MiB and with a path of
+  at most 1024 characters, the `maxLength` of `smoke.probe`, Cloudflare did not hold before) with the deployed SHA-256,
+  up to 12 tries 5 s apart, no credential. The site is the session's: a redirect is followed only to `https` on the
+  same host and at most 3 times (else its status is the answer), a body is read up to 5 MiB (none of `/`), each try
+  ends after 30 s. A failed smoke test is reported, not an error.
+- **Failures**: `400` → `params_invalid` with Cloudflare's message; `404` of the project or upload token / of the
+  rollback → `not_found`; `401`/`403` → `upstream_error` naming the token's permission, but at `check-missing`,
+  `upload` and `upsert-hashes` (the upload JWT, renewed 30 s before its `exp` and once after a `401`/`403`) a second
+  refusal → retryable `upstream_error` naming the upload token; `429`/`5xx`, no answer and a timeout →
+  `upstream_error`/`timeout`, retryable only before the create (or rollback) request left the device or when its
+  connection was never made - a lost answer to it may hide a deployment, so it says to check the deployments first,
+  and a `429` was not carried out; a successful answer to that request without a readable deployment counts as lost,
+  and an operation the pipeline finds `executing` after the runner stopped ends `timeout`, not retryable, with the same
+  advice and no audit row (`pipeline.INTERRUPTED_ACTIONS`); after the deployment exists the message names it; a file
+  that changed on the device during the upload → retryable `upstream_error`; a failed stage →
+  `upstream_error` naming the production deployment that still serves; not finished after 120 s → `upstream_error`
+  saying it may still go live, with the way back. Messages pass as printable ASCII with the token and the account ID
+  replaced by `[hidden]` (`credentials.released.scrubbed`); the client replaces the upload JWT in its own refusals.
+- **Audit**: the outbox item `audit` `cloudflare.pages` (target `credential`/the token's record) with
+  `{operation_id, owner_id, kind, project, commit_hash, deployment_id, previous_deployment_id, digest, smoke, result}`
+  after every attempt that passed the access check - never the token or the account (nor the branch: the audit chain
+  takes no free text, the commit names the build).
 
 ## 13. Subagents (ADR-088, ADR-038)
 

@@ -1,0 +1,22 @@
+# The repository's own minimal Python binding of opaque-ke (04-crypto.md sections 1 and 4.17, ADR-563 section 11.1).
+# Every dependency is pinned exactly; Cargo.lock pins the whole tree with checksums and the builds use --locked.
+[package]
+name = "agent-opaque"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT"
+publish = false
+description = "OPAQUE-3DH (RFC 9807) of agent.dfx.swiss: ristretto255, SHA-512, Argon2id, through opaque-ke."
+
+[lib]
+name = "agent_opaque"
+crate-type = ["cdylib"]
+
+[dependencies]
+opaque-ke = { version = "=4.0.1", default-features = false, features = ["argon2", "ristretto255", "std"] }
+argon2 = { version = "=0.5.3", default-features = false, features = ["alloc"] }
+sha2 = { version = "=0.10.9", default-features = false }
+rand_core = { version = "=0.6.4", features = ["getrandom"] }
+rand_chacha = { version = "=0.3.1", default-features = false }
+pyo3 = { version = "=0.25.1", features = ["extension-module", "abi3-py311"] }
