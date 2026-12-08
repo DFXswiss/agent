@@ -9,7 +9,9 @@
   the commit `ref` names: every check run `{name, status, conclusion}` and the newest status per context
   `{context, state}` (at most `CHECKS_SHOWN` each, `truncated`) and one `state`: `failure` when a finished run or a
   status failed (a conclusion other than `success`, `neutral` or `skipped`; a status `failure` or `error`), else
-  `pending` while one is not finished, else `success`, and `none` without any.
+  `pending` while one is not finished, else `success`, and `none` without any. With `wait_seconds` (at most 1800,
+  ADR-798 A1.5) it waits while the state is `pending` for an event of GitHub's webhooks on the commit's checks, and answers
+  once they finished (`get_checks`).
 - `github.merge` (pre-check and executor): the pull request is open, no draft and its head is `head_sha`
   (`merge_outdated` otherwise), its base branch is not protected by the workgroup (`branch_protected`), and the
   workgroup's merge criteria and separation of duties hold (`reviews.criteria`, `rights_denied` with the sentence of
@@ -38,11 +40,13 @@ import contextlib
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from agent_runner.github import access, app, ops, push
+from agent_runner.github import access, app, events, ops, push
 from agent_runner.github.client import PER_PAGE, GitHubClient, GitHubError
+from agent_runner.operations import drain
 from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.extensions import (
     CheckFailed,
@@ -73,6 +77,7 @@ REFUSED = (
     " pull request and its checks."
 )
 REVIEW_STATE_RE = re.compile(r"^[A-Z_]{1,32}$")
+SHA_RE = re.compile(r"^([0-9a-f]{40}|[0-9a-f]{64})$")
 WORD_RE = re.compile(r"^[a-z_]{1,32}$")
 
 
@@ -192,8 +197,53 @@ async def list_reviews(ctx: OperationContext, github: GitHubClient) -> dict[str,
     }
 
 
+async def _draining(pool: Any, now: datetime) -> bool:
+    """Whether a planned restart's drain holds operations now (`operations.drain`): a wait for checks ends then."""
+    async with store_session(pool) as conn:
+        found = await conn.execute("SELECT value FROM runner.sync_state WHERE key = %s", (drain.DRAIN_KEY,))
+        row = await found.fetchone()
+    return drain.holding(None if row is None else str(row[0]), now)
+
+
 async def get_checks(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
-    return await checks_of(github, str(ctx.params["repo"]), str(ctx.params["ref"]))
+    """The checks of `ref` (`checks_of`); with `wait_seconds` (ADR-798 A1.5) the operation waits while they are `pending`
+    for GitHub to tell the hub of a change of the commit's checks (`events.wait`), reads them again after such an event
+    or after the fallback time without one (`events.fallback_s`), and answers once they are no longer `pending`, the
+    wait ran out (`wait_ended: timed_out`) or a planned restart began (`restart`; ask again) - with `waited_seconds`
+    and `wait_ended` (`finished` for checks that finished). Its session learns of the answer with `operation.finished`
+    as of every operation that ran longer than its call: waiting for checks costs no request while nothing changes."""
+    repo, ref = str(ctx.params["repo"]), str(ctx.params["ref"])
+    wait = float(ctx.params.get("wait_seconds", 0))
+    if wait <= 0:
+        return await checks_of(github, repo, ref)
+    context, meter = ctx.context, github.meter
+    sha = ref.lower() if SHA_RE.fullmatch(ref.lower()) else None
+    seen = None if sha is None else events.generation(context, repo, sha)
+    found = await checks_of(github, repo, ref)
+    sha = str(found["sha"])
+    seen = seen if seen is not None and sha == ref.lower() else events.generation(context, repo, sha)
+    start = last_read = github.wall()
+    ended = "finished"
+    while found["state"] == "pending":
+        now = github.wall()
+        if now - start >= wait:
+            ended = "timed_out"
+            break
+        if await _draining(context.pool, datetime.now(UTC)):
+            ended = "restart"
+            break
+        due = last_read + events.fallback_s(context, repo) - now
+        came = False
+        if due > 0:
+            step = min(wait - (now - start), due, events.DRAIN_CHECK_S)
+            came = await events.wait(context, repo, sha, step, seen)
+            if not came and github.wall() - last_read < events.fallback_s(context, repo):
+                continue
+        meter.webhook("woken_event" if came else "woken_poll")
+        seen = events.generation(context, repo, sha)
+        found = await checks_of(github, repo, ref)
+        last_read = github.wall()
+    return {**found, "waited_seconds": int(github.wall() - start), "wait_ended": ended}
 
 
 async def _decide(

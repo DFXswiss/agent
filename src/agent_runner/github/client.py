@@ -209,6 +209,10 @@ class _Ask:
     cached: quota.Cached | None
     repo: str | None
     generation: int
+    scope: str | None = None
+    touched: tuple[int, int] = (0, 0)
+    """What of the repository the read is (`quota.scope_of`) and its event generation at the start (ADR-798 A1): an event
+    of GitHub's webhooks in between makes the stored answer stale as a write does."""
 
 
 @dataclass
@@ -595,12 +599,19 @@ class GitHubClient:
         if cached is not None and cached.etag is None:
             self.meter.count(endpoint, "cached")
             return _from_cache(cached)
-        window = quota.fresh_for(method, relative, quota.CALLER.get()[0]) if self.fresh else 0.0
+        live = self.cache.is_live(repo, self.wall())
+        window = quota.fresh_for(method, relative, quota.CALLER.get()[0], live=live) if self.fresh else 0.0
         if cached is not None and self.cache.fresh(cached, window, self.wall()) and quota.keeps(relative, cached.raw):
             self.meter.count(endpoint, "fresh")
             return _from_cache(cached)
-        generation = self.cache.generation(repo)
-        ask = _Ask(method, target, body, params, resource, endpoint, key, fixed, cached, repo, generation)
+        if live and cached is not None and window > 0 and self.cache.fallback(cached, window, self.wall()):
+            # ADR-798 A1: the webhooks are live and no event ended this answer - only its window did (the slow poll)
+            self.meter.fallback(endpoint)
+        generation, scope = self.cache.generation(repo), quota.scope_of(relative)
+        touched = self.cache.touched(repo, scope)
+        ask = _Ask(
+            method, target, body, params, resource, endpoint, key, fixed, cached, repo, generation, scope, touched
+        )
         if key is None:
             try:
                 response, _ = await self._ask(ask)
@@ -608,7 +619,8 @@ class GitHubClient:
                 if write:  # again at its end: a read begun while the write was on its way is stale as well
                     self.cache.written(repo)
             return response
-        flight = (key[0], f"{key[1]}#{generation}")  # a read after a write never joins one from before it
+        # a read after a write or an event never joins one from before it
+        flight = (key[0], f"{key[1]}#{generation}#{touched[0]}.{touched[1]}")
         joined = self.flights.joined(flight)
         if joined is not None:
             shared = await asyncio.shield(joined)
@@ -643,7 +655,9 @@ class GitHubClient:
             exhausted = self._note_limit(answer_headers, resource)
             if status == 304 and cached is not None:
                 self.meter.count(endpoint, "not_modified")
-                confirmed = replace(cached, at=self.wall(), generation=ask.generation)
+                confirmed = replace(
+                    cached, at=self.wall(), generation=ask.generation, scope=ask.scope, touched=ask.touched
+                )
                 assert key is not None  # a kept answer has a key
                 self.cache.put(key, confirmed)
                 return _from_cache(cached), confirmed
@@ -660,6 +674,8 @@ class GitHubClient:
                     at=self.wall(),
                     repo=ask.repo,
                     generation=ask.generation,
+                    scope=ask.scope,
+                    touched=ask.touched,
                 )
                 if key is not None and (fixed or etag):
                     self.cache.put(key, entry)

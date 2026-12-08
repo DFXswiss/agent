@@ -1,0 +1,266 @@
+"""GitHub's webhooks on the central executor (ADR-798 A1.3 and A1.4; hub side `agent_hub.webhooks`).
+
+GitHub tells the hub when something changes; the hub keeps each delivery's routed fields and sends the platform devices
+the content-free hint `github_events`. This module reads them and routes them to whoever waits, so nothing polls
+GitHub while it waits.
+
+**The feed** (`pull`): `GET /v1/device/github-events?after=<seq>` page by page until `more` is false, on every hint and
+at least every `PULL_S` (`run`, a daemon task; a hint may be lost, the hub never queues one). The first read of a daemon
+names no `after` and starts at the current end: what happened before the start is in no kept answer of this daemon
+(its response cache starts empty). An organization's device gets `403` (the feed is for platform devices, ADR-538):
+it stops asking for `REFUSED_S` and keeps polling as before. A hub that cannot be reached ends the pull; the next one
+goes on from the same `after`.
+
+**Liveness**: each answer names the GitHub owners whose hooks are active; their webhooks count as live until
+`LIVE_S` after the answer (`quota.ResponseCache.set_live`). While live, the fresh windows of the repository, the checks
+of a commit and a pull request are `quota.FRESH_LIVE_S` (10 minutes, the slow fallback); once the feed stops answering
+they fall back to ADR-798's windows within `LIVE_S`.
+
+**Routing an event** (`apply`): it ends exactly the kept answers it can change (`quota.ResponseCache.touch`) and wakes
+the waits for the checks of its commit (`Waiters`):
+
+| Event | Ends | Wakes the checks of its commit |
+|---|---|---|
+| `check_run` `created`, `rerequested`, or `completed` with a conclusion that is no success | the checks of its commit (and its pull request) | yes |
+| `check_run` otherwise (`in_progress`, `completed` with `success`, `neutral`, `skipped`) | nothing: the state of the commit's checks stays what it was | no |
+| `check_suite`, `workflow_run` (every action) | the checks of its commit (and its pull request) | yes |
+| `status` | the checks of its commit | yes |
+| `pull_request`, `pull_request_review`, `issue_comment` on a pull request | that pull request | no |
+| `push` | everything of the repository (its tip moved: every pull request's mergeability may change) | no |
+
+So the one state a session reads (`merge.checks_state`: pending, failure, success) is never older than the event that
+changed it; the single runs' details may lag by up to the window. `push` and `pull_request` events also start the
+branch keeper's next round early (`keeper_pause`: `KEEPER_MIN_S` after the event).
+
+**Waiting for checks** (`wait`): `github.get_checks` with `wait_seconds` (`merge.get_checks`) waits on `Waiters` for an
+event of its commit, at most until its fallback time (`fallback_s`: `quota.FRESH_LIVE_S` while live, else
+`quota.FRESH_CHECKS_S`) and at most `DRAIN_CHECK_S` at a time, so a planned restart's drain never waits for it
+(`operations.drain`).
+
+The meter counts `events` applied and the waits woken by an event (`woken_event`) or by their fallback time
+(`woken_poll`, `quota.Meter.webhook`).
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from typing import Any
+
+from agent_runner.github import client as github_client
+from agent_runner.github import quota
+from agent_runner.sync.http import HubRefusal, HubTransportError
+from agent_runner.sync.runtime import runtime
+
+TARGET = "/v1/device/github-events"
+ATTRIBUTE = "github_events"
+PULL_S = 60.0
+LIVE_S = 180.0
+REFUSED_S = 3600.0
+KEEPER_MIN_S = 15.0
+DRAIN_CHECK_S = 30.0
+MAX_PAGES = 20
+GOOD_CONCLUSIONS = frozenset({"success", "neutral", "skipped"})
+RUN_TOUCH_ACTIONS = frozenset({"created", "rerequested", "requested", "requested_action"})
+CHECK_EVENTS = frozenset({"check_suite", "workflow_run", "status"})
+PULL_EVENTS = frozenset({"pull_request", "pull_request_review", "issue_comment"})
+
+
+@dataclass
+class Waiters:
+    """The waits for the checks of a commit, by `(repository path, sha)` (`quota.repo_of` form, lower case)."""
+
+    waiting: dict[tuple[str, str], set[asyncio.Event]] = field(default_factory=dict)
+
+    def add(self, key: tuple[str, str]) -> asyncio.Event:
+        event = asyncio.Event()
+        self.waiting.setdefault(key, set()).add(event)
+        return event
+
+    def remove(self, key: tuple[str, str], event: asyncio.Event) -> None:
+        found = self.waiting.get(key)
+        if found is not None:
+            found.discard(event)
+            if not found:
+                del self.waiting[key]
+
+    def wake(self, key: tuple[str, str]) -> int:
+        found = self.waiting.get(key, set())
+        for event in found:
+            event.set()
+        return len(found)
+
+
+@dataclass
+class Feed:
+    """The daemon's state of the feed (module docstring)."""
+
+    after: int | None = None
+    refused_until: float = 0.0
+    waiters: Waiters = field(default_factory=Waiters)
+    keeper: asyncio.Event = field(default_factory=asyncio.Event)
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    wake: asyncio.Event = field(default_factory=asyncio.Event)
+    """Set by the hint: the daemon task pulls at once."""
+
+
+def feed_for(context: Any) -> Feed:
+    found = getattr(context, ATTRIBUTE, None)
+    if isinstance(found, Feed):
+        return found
+    made = Feed()
+    setattr(context, ATTRIBUTE, made)
+    return made
+
+
+def _line(context: Any, text: str) -> None:
+    context.log.write(f"runner.github_events {text}\n")
+    context.log.flush()
+
+
+def repo_path(repo: str) -> str:
+    """`owner/name` of the feed as `quota.repo_of` names a repository: `/repos/owner/name`, lower case."""
+    return f"/repos/{repo.lower()}"
+
+
+def apply(cache: quota.ResponseCache, waiters: Waiters, item: Mapping[str, Any]) -> tuple[bool, bool]:
+    """Route one event of the feed (module docstring, table): `(woke a wait, wakes the keeper)`."""
+    event, repo = item.get("event"), item.get("repo")
+    if not isinstance(event, str) or not isinstance(repo, str):
+        return False, False
+    path = repo_path(repo)
+    sha = item.get("head_sha") if isinstance(item.get("head_sha"), str) else None
+    found = item.get("number")
+    number = found if isinstance(found, int) and not isinstance(found, bool) else None
+    action, state = item.get("action"), item.get("state")
+    if event == "push":
+        cache.touch(path)
+        return False, True
+    if event in PULL_EVENTS:
+        if number is not None:
+            cache.touch(path, f"pull:{number}")
+        return False, event == "pull_request"
+    checks = event in CHECK_EVENTS or (
+        event == "check_run"
+        and (action in RUN_TOUCH_ACTIONS or (action == "completed" and state not in GOOD_CONCLUSIONS))
+    )
+    if not checks or sha is None:
+        return False, False
+    cache.touch(path, f"sha:{sha}")
+    if number is not None:
+        cache.touch(path, f"pull:{number}")
+    return waiters.wake((path, sha)) > 0, False
+
+
+async def pull(context: Any) -> int:
+    """Read the feed to its end and route every event (module docstring); the number of events applied."""
+    feed = feed_for(context)
+    settings = github_client.settings_for(context)
+    if settings.wall() < feed.refused_until:
+        return 0
+    sync = runtime(context)
+    if sync is None:
+        return 0
+    applied = 0
+    async with feed.lock:
+        for _ in range(MAX_PAGES):
+            target = TARGET if feed.after is None else f"{TARGET}?after={feed.after}"
+            try:
+                answer = await sync.client.request("GET", target)
+            except HubRefusal as refused:
+                if refused.status == 403:
+                    feed.refused_until = settings.wall() + REFUSED_S
+                _line(context, f"pull_refused status={refused.status}")
+                break
+            except HubTransportError:
+                _line(context, "pull_failed")
+                break
+            events, following = answer.get("events"), answer.get("next")
+            hooks = answer.get("hooks")
+            if not isinstance(events, list) or not isinstance(following, int) or not isinstance(hooks, list):
+                _line(context, "pull_invalid")
+                break
+            owners = [str(item["owner"]) for item in hooks if isinstance(item, dict) and isinstance(item.get("owner"), str)]
+            settings.cache.set_live(owners, settings.wall() + LIVE_S)
+            for item in events:
+                if isinstance(item, dict):
+                    _, keeper = apply(settings.cache, feed.waiters, item)
+                    if keeper:
+                        feed.keeper.set()
+                    applied += 1
+            feed.after = following
+            if answer.get("more") is not True:
+                break
+    if applied:
+        settings.meter.webhook("events", applied)
+    return applied
+
+
+async def hint(context: Any, _hint: Mapping[str, object]) -> None:
+    """The hint `github_events`: the daemon task pulls at once."""
+    feed_for(context).wake.set()
+
+
+async def until(context: Any, event: asyncio.Event, seconds: float) -> bool:
+    """Wait for `event` at most `seconds` of the daemon's clock (`context.host.sleep`); whether it was set."""
+    if event.is_set():
+        return True
+    waiter = asyncio.ensure_future(event.wait())
+    sleeper = asyncio.ensure_future(context.host.sleep(max(seconds, 0.0)))
+    try:
+        await asyncio.wait({waiter, sleeper}, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        for task in (waiter, sleeper):
+            task.cancel()
+        await asyncio.gather(waiter, sleeper, return_exceptions=True)
+    return event.is_set()
+
+
+async def run(context: Any) -> None:
+    """The daemon task: pull on every hint and at least every `PULL_S`."""
+    feed = feed_for(context)
+    while not context.stopping.is_set():
+        try:
+            await pull(context)
+        except Exception as exc:
+            _line(context, f"pull_crashed error={type(exc).__name__}")
+        await until(context, feed.wake, PULL_S)
+        feed.wake.clear()
+
+
+async def keeper_pause(context: Any, seconds: float) -> None:
+    """The branch keeper's pause between two ticks: `seconds`, or until a `push` or `pull_request` event asked for a
+    round - then `KEEPER_MIN_S` more, so a burst of events never runs rounds back to back (module docstring)."""
+    feed = feed_for(context)
+    if await until(context, feed.keeper, seconds):
+        feed.keeper.clear()
+        await context.host.sleep(min(KEEPER_MIN_S, seconds))
+
+
+def fallback_s(context: Any, repo: str) -> float:
+    """How long a wait for the checks of `repo` (`owner/name`) waits for an event before it reads again."""
+    settings = github_client.settings_for(context)
+    live = settings.cache.is_live(repo_path(repo), settings.wall())
+    return quota.FRESH_LIVE_S if live else quota.FRESH_CHECKS_S
+
+
+def generation(context: Any, repo: str, sha: str) -> int:
+    """The events of the checks of `sha` in `repo` so far (the scope's part of `quota.ResponseCache.touched`; a `push`
+    to the repository is none of them): taken before a read, it tells a later `wait` whether one came in between."""
+    return github_client.settings_for(context).cache.touched(repo_path(repo), f"sha:{sha.lower()}")[1]
+
+
+async def wait(context: Any, repo: str, sha: str, seconds: float, since: int | None = None) -> bool:
+    """Wait at most `seconds` for an event that changed the checks of `sha` in `repo`; whether one came - at once when
+    one came since the generation `since` (taken before the last read), so none between that read and the wait is
+    missed."""
+    feed = feed_for(context)
+    key = (repo_path(repo), sha.lower())
+    event = feed.waiters.add(key)
+    try:
+        if since is not None and generation(context, repo, sha) != since:
+            return True
+        return await until(context, event, seconds)
+    finally:
+        feed.waiters.remove(key, event)

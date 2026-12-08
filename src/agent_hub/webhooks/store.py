@@ -1,0 +1,223 @@
+"""The webhooks and deliveries in the hub database (migration `0097_github_webhooks`, ADR-798 A1.2).
+
+- `create_hook`: a new hook of a GitHub owner with a fresh random secret (`SECRET_BYTES` from `secrets`); a rotation
+  (an active hook of the same owner exists) keeps the older ones valid for `ROTATE_GRACE_S` and then retires them,
+  so GitHub can be switched to the new secret without a gap. At most `MAX_ACTIVE` hooks are active at once.
+- `retire_hook`: ends a hook now (its row stays, E-66).
+- `active_secrets`: the hooks a delivery may be signed with at `now`, newest first (bounded by `MAX_ACTIVE`).
+- `record`: stores a verified delivery once (`seq` one above the highest under `LOCK`, so commit order is `seq` order);
+  a known delivery ID is a replay (`False`).
+- `count`: counts a received delivery per UTC day and event, a refused one per UTC day and reason.
+- `feed`: the deliveries after a `seq` for the platform devices, and the active hooks with their last delivery.
+- `hooks`: the list for an operator (never the secret).
+- `measure`: what the monitoring textfile shows (`agent_hub.storage.textfile`).
+"""
+
+from __future__ import annotations
+
+import secrets as random
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.ids import uuid7
+from agent_hub.errors import HubError
+from agent_hub.webhooks.deliveries import Delivery
+
+SECRET_BYTES = 32
+MAX_ACTIVE = 20
+"""Active hooks at most: a delivery is compared with every active secret."""
+ROTATE_GRACE_S = 86_400
+"""How long the older hooks of an owner stay valid after a new one is created (a rotation)."""
+FEED_LIMIT = 500
+LAG_WINDOW_S = 3600
+"""The deliveries whose lag the textfile measures: those received in the last hour."""
+LOCK = "SELECT pg_advisory_xact_lock(hashtext('hub.github_delivery'))"
+
+
+@dataclass(frozen=True)
+class Hook:
+    id: UUID
+    owner: str
+    secret: bytes
+
+
+def _active(now: datetime) -> tuple[str, dict[str, Any]]:
+    return "(retired_at IS NULL OR retired_at > %(now)s)", {"now": now}
+
+
+def active_secrets(connection: Any, now: datetime) -> list[Hook]:
+    """The hooks that verify a delivery at `now`, newest first."""
+    where, params = _active(now)
+    rows = connection.execute(
+        f"SELECT id, owner, secret FROM hub.github_hook WHERE {where} ORDER BY created_at DESC, id DESC LIMIT %(n)s",
+        {**params, "n": MAX_ACTIVE},
+    ).fetchall()
+    return [Hook(UUID(str(row[0])), str(row[1]), bytes(row[2])) for row in rows]
+
+
+def create_hook(connection: Any, owner: str, user: UUID, now: datetime) -> tuple[UUID, bytes, list[UUID]]:
+    """A new hook of `owner` (module docstring): `(id, secret, the hooks it rotates)`."""
+    connection.execute("SELECT pg_advisory_xact_lock(hashtext('hub.github_hook'))")
+    where, params = _active(now)
+    count = connection.execute(f"SELECT count(*) FROM hub.github_hook WHERE {where}", params).fetchone()
+    if int(count[0]) >= MAX_ACTIVE:
+        raise HubError("quota_exceeded")
+    until = now + timedelta(seconds=ROTATE_GRACE_S)
+    rotated = connection.execute(
+        "UPDATE hub.github_hook SET retired_at = %(until)s WHERE owner = %(owner)s"
+        " AND (retired_at IS NULL OR retired_at > %(until)s) RETURNING id",
+        {"until": until, "owner": owner},
+    ).fetchall()
+    hook_id = UUID(uuid7(int(now.timestamp() * 1000)))
+    secret = random.token_bytes(SECRET_BYTES)
+    connection.execute(
+        "INSERT INTO hub.github_hook (id, owner, secret, created_at, created_by) VALUES (%s, %s, %s, %s, %s)",
+        (hook_id, owner, secret, now, user),
+    )
+    return hook_id, secret, sorted(UUID(str(row[0])) for row in rotated)
+
+
+def retire_hook(connection: Any, hook_id: UUID, now: datetime) -> bool:
+    """End the hook now; False when there is no such active hook."""
+    where, params = _active(now)
+    found = connection.execute(
+        f"UPDATE hub.github_hook SET retired_at = %(now)s WHERE id = %(id)s AND {where} RETURNING id",
+        {**params, "id": hook_id},
+    ).fetchone()
+    return found is not None
+
+
+def record(connection: Any, delivery_id: str, hook: UUID, found: Delivery, now: datetime) -> int | None:
+    """Store a verified delivery; its `seq`, None for a delivery ID that is stored already (a replay)."""
+    connection.execute(LOCK)
+    if connection.execute("SELECT 1 FROM hub.github_delivery WHERE delivery_id = %s", (delivery_id,)).fetchone():
+        return None
+    row = connection.execute(
+        "INSERT INTO hub.github_delivery (seq, delivery_id, hook_id, event, action, repo, head_sha, number, state,"
+        " sent_at, received_at) SELECT COALESCE(max(seq), 0) + 1, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s"
+        " FROM hub.github_delivery RETURNING seq",
+        (
+            delivery_id,
+            hook,
+            found.event,
+            found.action,
+            found.repo,
+            found.head_sha,
+            found.number,
+            found.state,
+            found.sent_at,
+            now,
+        ),
+    ).fetchone()
+    return int(row[0])
+
+
+def count(connection: Any, outcome: str, reason: str, now: datetime) -> None:
+    """Count one delivery for the UTC day of `now`: `received` by its event, `refused` by the reason."""
+    connection.execute(
+        "INSERT INTO hub.github_delivery_count (day, outcome, reason, count) VALUES (%s, %s, %s, 1)"
+        " ON CONFLICT (day, outcome, reason) DO UPDATE SET count = hub.github_delivery_count.count + 1",
+        (now.date(), outcome, reason),
+    )
+
+
+def _item(row: Sequence[Any]) -> dict[str, Any]:
+    seq, event, action, repo, head_sha, number, state, received = row
+    item: dict[str, Any] = {"seq": int(seq), "event": str(event), "received_at": format_time(received)}
+    for name, value in (("action", action), ("repo", repo), ("head_sha", head_sha), ("number", number), ("state", state)):
+        if value is not None:
+            item[name] = value
+    return item
+
+
+def feed(connection: Any, after: int | None, now: datetime, limit: int = FEED_LIMIT) -> dict[str, Any]:
+    """`{events, next, hooks}`: the deliveries after `after` (oldest first, at most `limit`; without `after` none, only
+    `next`, the current end, so a device that starts reads from now on), `next` the `seq` to ask after, and the active
+    hooks' owners with the time of their last delivery."""
+    top = connection.execute("SELECT COALESCE(max(seq), 0) FROM hub.github_delivery").fetchone()
+    events: list[dict[str, Any]] = []
+    if after is not None:
+        rows = connection.execute(
+            "SELECT seq, event, action, repo, head_sha, number, state, received_at FROM hub.github_delivery"
+            " WHERE seq > %s ORDER BY seq LIMIT %s",
+            (after, limit),
+        ).fetchall()
+        events = [_item(row) for row in rows]
+    following = events[-1]["seq"] if events else (int(top[0]) if after is None else max(after, 0))
+    where, params = _active(now)
+    hooks = connection.execute(
+        f"SELECT h.owner, max(d.received_at) FROM hub.github_hook h LEFT JOIN hub.github_delivery d ON d.hook_id = h.id"
+        f" WHERE {where} GROUP BY h.owner ORDER BY h.owner",
+        params,
+    ).fetchall()
+    return {
+        "events": events,
+        "next": following,
+        "more": len(events) == limit,
+        "hooks": [
+            {"owner": str(owner), **({} if last is None else {"last_delivery_at": format_time(last)})}
+            for owner, last in hooks
+        ],
+    }
+
+
+def hooks(connection: Any, now: datetime) -> list[dict[str, Any]]:
+    """Every hook, newest first, with its deliveries and its last one (never the secret)."""
+    rows = connection.execute(
+        "SELECT h.id, h.owner, h.created_at, h.retired_at, count(d.seq), max(d.received_at) FROM hub.github_hook h"
+        " LEFT JOIN hub.github_delivery d ON d.hook_id = h.id GROUP BY h.id ORDER BY h.created_at DESC, h.id DESC"
+        " LIMIT 100"
+    ).fetchall()
+    found = []
+    for hook_id, owner, created, retired, count, last in rows:
+        item: dict[str, Any] = {
+            "id": str(hook_id),
+            "owner": str(owner),
+            "created_at": format_time(created),
+            "active": retired is None or retired > now,
+            "deliveries": int(count),
+        }
+        if retired is not None:
+            item["retired_at"] = format_time(retired)
+        if last is not None:
+            item["last_delivery_at"] = format_time(last)
+        found.append(item)
+    return found
+
+
+@dataclass(frozen=True)
+class Measure:
+    """The textfile's figures (`agent_hub.storage.textfile`): deliveries by event, refusals by reason (all time), and
+    the lag of the last `LAG_WINDOW_S` (seconds from the time the payload names to the receipt; the largest and the
+    sum and count, so a rate gives the mean)."""
+
+    received: tuple[tuple[str, int], ...]
+    refused: tuple[tuple[str, int], ...]
+    lag_max: float
+    lag_sum: float
+    lag_count: int
+
+
+def measure(connection: Any, now: datetime) -> Measure:
+    counted = connection.execute(
+        "SELECT outcome, reason, sum(count) FROM hub.github_delivery_count GROUP BY outcome, reason"
+        " ORDER BY outcome, reason"
+    ).fetchall()
+    received = [(reason, total) for outcome, reason, total in counted if outcome == "received"]
+    refusals = [(reason, total) for outcome, reason, total in counted if outcome == "refused"]
+    lag = connection.execute(
+        "SELECT COALESCE(max(x), 0), COALESCE(sum(x), 0), count(x) FROM (SELECT GREATEST(EXTRACT(EPOCH FROM"
+        " (received_at - sent_at)), 0) AS x FROM hub.github_delivery WHERE sent_at IS NOT NULL AND received_at > %s) l",
+        (now - timedelta(seconds=LAG_WINDOW_S),),
+    ).fetchone()
+    return Measure(
+        tuple((str(event), int(count)) for event, count in received),
+        tuple((str(reason), int(count)) for reason, count in refusals),
+        float(lag[0]),
+        float(lag[1]),
+        int(lag[2]),
+    )
