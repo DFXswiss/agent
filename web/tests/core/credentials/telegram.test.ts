@@ -1,7 +1,7 @@
 // The user's Telegram bot in the browser (settings section "Telegram"): the `telegram_bot` body exactly as the contract
 // allows it, the token form and its bot ID, reading the record (verified and opened, never the token), connecting with
-// the plaintext `bot_id` (another user's bot is `bot_in_use`), removing a linked account as the record's next version,
-// disconnecting, the hub's state of the bot, and the link of a Telegram account (`telegram.link {code_hash}` to the
+// the plaintext `bot_id` (another user's bot is `bot_in_use`; a new token of the same bot keeps the linked accounts),
+// removing a linked account as the record's next version, disconnecting, the hub's state of the bot, and the link of a Telegram account (`telegram.link {code_hash}` to the
 // device of the hosted orchestrator's main session).
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
@@ -223,6 +223,50 @@ describe('connectTelegram', () => {
     expect(hub.puts[0]).toMatchObject({ expected_version: 4, bot_id: 987654321 });
     expect((hub.stored!.record.header as Record<string, unknown>).id).toBe(RECORD_ID);
     expect(await hub.opened()).toMatchObject({ bot_username: null, accounts: [], bot_id: 987654321 });
+  });
+
+  it('keeps the linked accounts for a new token of the same bot and drops them for another bot', async () => {
+    const { t, hub } = await telegramWorld();
+    const renewed = `${BOT_ID}:FAKE-test-token-not-real-222222222222`;
+    await hub.seed(botBody({ accounts: [account(5), account(6)] }), { author: t.device, version: 2 });
+    await connectTelegram(t.context, { token: renewed, username: '', noticeConfirmedAt: NOW });
+    expect(await hub.opened()).toEqual({
+      token: renewed,
+      bot_id: BOT_ID,
+      bot_username: null,
+      accounts: [account(5), account(6)],
+      notice_confirmed_at: '2026-11-21T12:00:00.000Z',
+    });
+    expect(hub.stored!.version).toBe(3);
+    await connectTelegram(t.context, { token: OTHER_TOKEN, username: '', noticeConfirmedAt: NOW });
+    expect(await hub.opened()).toMatchObject({ token: OTHER_TOKEN, bot_id: 987654321, accounts: [] });
+    expect(hub.stored!.version).toBe(4);
+  });
+
+  it('starts with no account when the stored record of the same bot does not open', async () => {
+    const { t, hub } = await telegramWorld();
+    // a signature that does not verify (a fault of the crypto) and an author who is no writer (a refusal of the form)
+    const good = await hub.seed(botBody({ accounts: [account(5)] }));
+    const sig = good.sig.replace(/^./, (c) => (c === 'A' ? 'B' : 'A'));
+    hub.stored = { record: { ...good, sig } as never, version: 1 };
+    await connectTelegram(t.context, { token: TOKEN, username: '', noticeConfirmedAt: NOW });
+    expect(await hub.opened()).toMatchObject({ bot_id: BOT_ID, accounts: [] });
+    await hub.seed(botBody({ accounts: [account(5)] }), { author: await actor('telegram-stranger'), version: 3 });
+    await connectTelegram(t.context, { token: TOKEN, username: '', noticeConfirmedAt: NOW });
+    expect(await hub.opened()).toMatchObject({ bot_id: BOT_ID, accounts: [] });
+    expect(hub.stored!.version).toBe(4);
+  });
+
+  it('fails for a refusal of the hub while the stored record is opened, writing nothing', async () => {
+    const { t, hub } = await telegramWorld();
+    await hub.seed(botBody({ accounts: [account(5)] }));
+    t.client.on('GET /v1/wraps', () => {
+      throw new HubError('rate_limited', 429);
+    });
+    await expect(
+      connectTelegram(t.context, { token: TOKEN, username: '', noticeConfirmedAt: NOW }),
+    ).rejects.toMatchObject({ code: 'rate_limited' });
+    expect(hub.puts).toEqual([]);
   });
 
   it('refuses a token or a username of another form before anything is sent', async () => {

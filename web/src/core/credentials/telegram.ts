@@ -8,9 +8,11 @@
 //   user, a device the verified logs entitle to the user's `CK` or the user's active agent, signature, `CK` of the
 //   record's epoch, a body of the contract). Only the bot ID, the username, the linked accounts (Telegram user ID and
 //   the link time) and the notice time leave this module - never the token, never a chat ID.
-// - `connectTelegram`: a new body (no account yet) sealed under the newest own `CK` and `PUT
+// - `connectTelegram`: a new body sealed under the newest own `CK` and `PUT
 //   /v1/me/credentials/telegram_bot` with the plaintext `bot_id` next to the record (the hub keeps one user per bot);
-//   another user's bot is `409 id_conflict` with `detail.reason` `bot_in_use`, refused here as `bot_in_use`.
+//   another user's bot is `409 id_conflict` with `detail.reason` `bot_in_use`, refused here as `bot_in_use`. A new
+//   token of the same bot (the stored record opens and its `bot_id` is the new token's) keeps the linked accounts;
+//   another bot, no stored record or one that does not open starts with no account.
 // - `removeAccount`: the stored record opened, the account left out and sealed again as the next version.
 // - Disconnecting is `deleteCredential` of `records.ts` with this kind, as for every record.
 // - A write that meets a concurrent one (`version_conflict`, `epoch_stale`) is built once more on the stored record.
@@ -215,20 +217,35 @@ export async function connectTelegram(context: RequestsContext, input: ConnectIn
   const parsed = parseToken(input.token) ?? refuse('invalid_token');
   const username = parseUsername(input.username);
   if (username === false) refuse('invalid_username');
-  const body: TelegramBotBody = {
-    token: parsed.token,
-    bot_id: parsed.botId,
-    bot_username: username,
-    accounts: [],
-    notice_confirmed_at: formatTime(input.noticeConfirmedAt),
-  };
   await retried(async () => {
     const record = await fetchStored(context);
     // a stored record (also one that does not open) is replaced: its ID and version are read from its header, which
     // `newHeader` checks again; the hub refuses a version that is not its stored one
     const header = isRecord(record) && isRecord(record.header) ? (record.header as Fields) : null;
-    await put(context, header, body);
+    await put(context, header, {
+      token: parsed.token,
+      bot_id: parsed.botId,
+      bot_username: username,
+      accounts: record === null ? [] : await keptAccounts(context, record, parsed.botId),
+      notice_confirmed_at: formatTime(input.noticeConfirmedAt),
+    });
   });
+}
+
+/** The linked accounts a new token of the same bot keeps: those of the stored record when it opens and names `botId`;
+ *  none for another bot or a record that does not open. A refusal of the hub while it is opened fails the write. */
+async function keptAccounts(
+  context: RequestsContext,
+  record: unknown,
+  botId: number,
+): Promise<TelegramBotBody['accounts']> {
+  try {
+    const { body } = await openStored(context, record);
+    return body.bot_id === botId ? body.accounts : [];
+  } catch (error) {
+    if (!(error instanceof CryptoError || error instanceof RequestError)) throw error;
+    return [];
+  }
 }
 
 /** Leaves the linked account `telegramUserId` out of the record (its next version). */

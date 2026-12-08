@@ -245,7 +245,25 @@ describe('credentials list', () => {
     );
     expect(screen.getByTestId('credentials.item.mailbox')).toHaveAttribute('data-status', 'unverifiable');
     expect(screen.getByTestId('credentials.item.mailbox.code')).toHaveTextContent('header_invalid');
+    expect(screen.getByTestId('credentials.item.mailbox.code')).toHaveTextContent('Delete it and store it again');
     expect(screen.getByTestId('mailbox.save')).toHaveTextContent('Save mailbox');
+  });
+
+  it('points an unverifiable Telegram bot to the section "Telegram", which has no "Delete" here', async () => {
+    const t = await world();
+    await seed(t, 'telegram_bot', botBody());
+    t.hub.records.set('telegram_bot', { ...t.hub.records.get('telegram_bot')!, record: 'junk' as never });
+    t.client.on('GET /v1/me/credentials/telegram_bot', () => ({ record: t.hub.records.get('telegram_bot')!.record }));
+    credentialsPage(t);
+    const code = await screen.findByTestId('credentials.item.telegram_bot.code');
+    expect(screen.getByTestId('credentials.item.telegram_bot')).toHaveAttribute('data-status', 'unverifiable');
+    expect(code).toHaveTextContent('Not verifiable (header_invalid): Manage it in the section Telegram');
+    expect(code).not.toHaveTextContent('Delete it and store it again');
+    expect(screen.queryByTestId('credentials.item.telegram_bot.delete')).toBeNull();
+    expect(screen.getByTestId('credentials.item.telegram_bot.manage')).toHaveAttribute(
+      'href',
+      '/settings/connections#settings-telegram',
+    );
   });
 
   it('names the repair for a record whose author is no writer any more', async () => {

@@ -105,11 +105,15 @@ export function CredentialList({
   const detail = useDetail();
   // "nicht prüfbar" with the code; for a record whose author is no writer any more the error catalog's text, which
   // names the repair (ADR-082 §9.14) - deleting it would lose what `credentials rotate --force` re-signs; any other
-  // code keeps the plain instruction
-  const unverifiable = (code: string): string =>
-    code === 'author_not_writer'
-      ? t('credentials.unverifiable.why', { code, why: `${error(code).body} ${error(code).action}` })
+  // code keeps the plain instruction, except for the Telegram bot: its row has no "Delete", so its text points to its one
+  // place, the section "Telegram" (linked next to it), which connects it again or disconnects it
+  const unverifiable = (kind: CredentialKind, code: string): string => {
+    if (code === 'author_not_writer')
+      return t('credentials.unverifiable.why', { code, why: `${error(code).body} ${error(code).action}` });
+    return kind === 'telegram_bot'
+      ? t('credentials.unverifiable.why', { code, why: t('credentials.list.telegram') })
       : t('credentials.list.unverifiable', { code });
+  };
   const [deleting, setDeleting] = useState<CredentialKind | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -153,7 +157,7 @@ export function CredentialList({
                     className="text-sm text-red-800"
                     data-testid={`credentials.item.${entry.kind}.code`}
                   >
-                    {unverifiable(String(entry.code))}
+                    {unverifiable(entry.kind, String(entry.code))}
                   </span>
                 )}
                 <span className="text-sm text-gray-600" data-testid={`credentials.item.${entry.kind}.version`}>
