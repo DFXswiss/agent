@@ -3690,7 +3690,8 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
 6. Status: `PUT /v1/device/telegram/{owner}` `{session_id, state, refused, blocked}`, with `ok` also the `bot_id`
    `getMe` confirmed (`03-api.md` §6.1), when it
    changed since the last report, once after every start of the daemon and before every poll (item 1; an unchanged
-   status writes nothing at the hub), never while `unchecked` (the hub's own state until a device reports); for a
+   status writes nothing at the hub), never while `unchecked` (the hub's own state until a device reports, and again
+   after a new record version of the same bot); for a
    retired owner only the poller's question every 30 s (item 1; a retired owner whose cached record is newer opens it
    and checks it with `getMe` first). No status is sent while the row belongs to another record or version than the
    cached one (`telegram_poll.record_version`, `record_id`), and `ok` only for the record version `getMe` confirmed
