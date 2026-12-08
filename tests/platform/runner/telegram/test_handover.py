@@ -25,8 +25,23 @@ from agent_runner.guestlink.errors import GuestRefused
 from agent_runner.sync.backoff import Backoff
 from agent_runner.telegram import bridge, inbound, mirror, store, texts
 
-from ..credentials.kit import ALICE
-from .support import BOT_ID, CHAT, MAIN, NEWER, OTHER_BOT_ID, Guest, Rig, guest, message, run
+from ..credentials.kit import ALICE, BOB
+from .support import (
+    BOB_MAIN,
+    BOB_ORG,
+    BOB_TASK,
+    BOB_WG,
+    BOT_ID,
+    CHAT,
+    MAIN,
+    NEWER,
+    OTHER_BOT_ID,
+    Guest,
+    Rig,
+    guest,
+    message,
+    run,
+)
 
 DEVICE_B_SESSION = "0193000c-0000-7000-8000-0000000000d1"
 """The owner's newest hosted orchestrator session on another device."""
@@ -155,6 +170,7 @@ def test_two_hosted_orchestrator_sessions_on_one_device(store_dsn: str, monkeypa
         await rig.record()
         await rig.session(MAIN, created=datetime(2026, 11, 20, tzinfo=UTC))
         await rig.session(NEWER, task="0193000c-0000-7000-8000-0000000000a9")
+        await rig.session(BOB_MAIN, owner=BOB, task=BOB_TASK, org=BOB_ORG, wg=BOB_WG)  # another owner: no candidate
         await bridge.targets(rig.context)
         assert (await row(rig)).session_id == NEWER
         delivery = guest(rig, monkeypatch)
