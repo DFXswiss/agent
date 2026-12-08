@@ -5,8 +5,9 @@ They run as root on a Linux kernel with Landlock ABI >= 4 and systemd: in the `g
 
 The fixtures provide what the golden image provides in production: a stand-in for the Claude binary, the exec
 paths of `build.json` (computed with `ldd` like the golden build), `/srv/sessions` as a `noexec` mount, the guest
-directories hidden from sessions, a listener on the platform port 7700 and the egress rules of 05-runner.md
-section 4.3 (a test copy of the nftables table under its own name).
+directories hidden from sessions, a listener on the platform port 7700, the egress rules of 05-runner.md
+section 4.3 (a test copy of the nftables table under its own name) and the image's `vm.memfd_noexec` and masked
+socket services.
 """
 
 from __future__ import annotations
@@ -37,6 +38,21 @@ CLAUDE_STUB = TEST_ROOT / "claude"
 SANDBOX_DIR = TEST_ROOT / "sandbox"
 LAUNCHER = SANDBOX_DIR / "landlock.py"
 PROBE = SANDBOX_DIR / "probe.py"
+MEMFD_NOEXEC = "/proc/sys/vm/memfd_noexec"
+# The services the golden image masks or purges (images/provision/10-slim.sh) that listen on an abstract unix socket
+# (iscsid, multipathd) or start a root service through a socket a session can connect to (lxd-installer, snapd and
+# the units of its snaps: the LXD snap listens on an abstract socket once a connection activated it).
+IMAGE_MASKED_UNITS = (
+    "iscsid.socket",
+    "iscsid.service",
+    "multipathd.socket",
+    "multipathd.service",
+    "lxd-installer.socket",
+    "snapd.socket",
+    "snapd.service",
+    "snapd.seeded.service",
+)
+SNAP_UNITS = "snap.*"
 NFT_TABLE = "agent_sessions_test"
 NFT_RULES = f"""
 table inet {NFT_TABLE} {{
@@ -90,6 +106,37 @@ def guest() -> Guest:
     exec_paths = ldd_paths(str(CLAUDE_STUB), python, str(ctypes_so))
     interpreter = next(path for path in exec_paths if "/ld-linux" in path)
     return Guest(python, lib_dynload, tuple(exec_paths), str(CLAUDE_STUB), interpreter)
+
+
+def _services_last(name: str) -> tuple[bool, str]:
+    return (not name.endswith(".socket"), name)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def image_settings() -> None:
+    """The golden image's settings the session units rely on (ADR-045, ATS-03), on every host the tests run on (the
+    GitHub job and the guest-ci VM have neither): no executable memfd (`vm.memfd_noexec = 2`,
+    images/files/etc/sysctl.d/60-agent-guest.conf) and no root service a session unit could reach or start through a
+    unix socket (`IMAGE_MASKED_UNITS`; images/provision/10-slim.sh masks or purges them). Kept after the run, as in
+    the image: the tests run only on a throw-away host (the guest-ci VM, the GitHub runner)."""
+    Path(MEMFD_NOEXEC).write_text("2\n")
+    listed = subprocess.run(
+        ["systemctl", "list-units", "--all", "--plain", "--no-legend", "--type=socket,service", SNAP_UNITS],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    snaps = sorted((line.split()[0] for line in listed.stdout.splitlines() if line.strip()), key=_services_last)
+    units = (*IMAGE_MASKED_UNITS, *snaps)
+    # Stopped first, then masked: a unit file in /etc/systemd/system (the snaps') cannot be masked, absent units can.
+    # One unit per call (sockets before their services): an unknown name never keeps the others running.
+    for name in units:
+        subprocess.run(["systemctl", "stop", name], capture_output=True, check=False)
+        subprocess.run(["systemctl", "mask", name], capture_output=True, check=False)
+    for name in units:
+        state = subprocess.run(["systemctl", "is-active", name], capture_output=True, text=True, check=False)
+        if state.stdout.strip() in ("active", "activating", "reloading"):
+            pytest.fail(f"{name} still runs after systemctl mask --now")
 
 
 @pytest.fixture(scope="session", autouse=True)
