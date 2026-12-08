@@ -28,9 +28,9 @@ from agent_runner.credentials import cache
 from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.orgs.db import session
 from agent_runner.telegram import client as telegram_client
-from agent_runner.telegram.forms import MAX_ACCOUNTS
+from agent_runner.telegram.forms import BOT_KIND, MAX_ACCOUNTS
 
-KIND = "telegram_bot"
+KIND = BOT_KIND
 TIME_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$")
 """The contracts' `time` (`2026-11-21T12:00:00.000Z`): the form the mirror compares with the drafts' times."""
 TRANSPORT: httpx.AsyncBaseTransport | None = None
@@ -57,6 +57,8 @@ class Bot:
     """The record's `bot_username` (None: the record names none); a `/start@<username>` is addressed to this bot."""
     prompt_key: bytes = field(default=b"", repr=False)
     """The key of the prompt IDs of this bot's updates (`prompt_key` of the token; in memory only, for the block)."""
+    record_id: str = ""
+    """The ID of the record (a record deleted and connected again starts at version 1 under another ID)."""
 
     def account(self, user_id: object) -> Account | None:
         return next((found for found in self.accounts if found.user_id == user_id), None)
@@ -111,23 +113,36 @@ def make_client(token: str) -> telegram_client.TelegramClient:
 
 async def version(context: Any, owner: str) -> int | None:
     """The version of the owner's cached record (None without one)."""
+    found = await cached(context, owner)
+    return None if found is None else found[0]
+
+
+async def cached(context: Any, owner: str) -> tuple[int, str] | None:
+    """`(version, record ID)` of the owner's cached record (None without one)."""
     async with session(context.pool) as conn:
         found = await cache.cached(conn, owner, KIND)
-    return None if found is None else found[0]
+    return None if found is None else (found[0], str(found[1]["header"]["id"]))
 
 
 @asynccontextmanager
 async def opened(context: Any, owner: str) -> AsyncIterator[tuple[Bot, telegram_client.TelegramClient]]:
-    """The owner's record and a client of its token for one block (module docstring). The version is the one of the
-    record the body was opened from (`cache.opened_version`): a fetch that lands in between never pairs a newer
+    """The owner's record and a client of its token for one block (module docstring). The version and ID are those of
+    the record the body was opened from (`cache.opened_header`): a fetch that lands in between never pairs a newer
     version with the older token."""
-    async with cache.opened_version(context, owner, KIND) as (current, body):
+    async with cache.opened_header(context, owner, KIND) as (header, body):
         token, bot_id, accounts = checked(body)
         client = make_client(token)
         key = prompt_key(token)
         del token
         try:
-            found = Bot(version=current, bot_id=bot_id, accounts=accounts, username=username_of(body), prompt_key=key)
+            found = Bot(
+                version=int(header["version"]),
+                bot_id=bot_id,
+                accounts=accounts,
+                username=username_of(body),
+                prompt_key=key,
+                record_id=str(header["id"]),
+            )
             yield found, client
         finally:
             await client.aclose()

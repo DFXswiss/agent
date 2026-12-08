@@ -439,6 +439,7 @@ TABLES = {
         "session_id",
         "session_created_at",
         "record_version",
+        "record_id",
         "bot_id",
         "update_offset",
         "state",

@@ -27,7 +27,8 @@ default): it gets no row and no task until the credential refresh brings its rec
 **Per owner** two asyncio tasks run, never a blocking call on the event loop:
 
 - the **poller** (`poll_once`): the record for one pass (`telegram.bot.opened`: the body only inside it); a new record
-  version starts at `unchecked` (another bot also starts its update offset at 0); `getMe` first (after every start and
+  version or another record (another ID, also at version 1) starts at `unchecked`, not `served` and with no version
+  confirmed (another bot also starts its update offset at 0); `getMe` first (after every start and
   every new record): another `id` than the record's `bot_id` is `mismatch` and nothing is polled, the record's bot is
   `ok`; then the hub's check (`serving`) and one long poll `getUpdates(offset, POLL_TIMEOUT_S)`. Every update is
   handled in order (`telegram.inbound.handle`) and its offset confirmed (`telegram_poll.update_offset`, the next
@@ -44,12 +45,12 @@ default): it gets no row and no task until the credential refresh brings its rec
   the backoff.
 - the **mirror** (`telegram.mirror.mirror_once`).
 
-**Status** (I5, `report`): `{session_id, state, refused, blocked}` (with `ok` also the `bot_id` that `getMe`
-confirmed: the hub claims the bot on it) goes to the hub (`PUT /v1/device/telegram/{owner}`) when it changed since the
-last report, once after every start of the daemon and before every poll (`serving`) - never while `unchecked`, the
-hub's own state until a device reports, `ok` only for the record version `getMe` confirmed that is also the cached
-one (`store.Poll.confirmed_version`), and from `report` never for a retired owner (`serving` asks for it); metadata
-only, never a token or a text.
+**Status** (I5, `report`): `{session_id, state, refused, blocked}` (with `ok` also the `bot_id` that `getMe` confirmed:
+the hub claims the bot on it) goes to the hub (`PUT /v1/device/telegram/{owner}`) when it changed since the last report,
+once after every start of the daemon and before every poll (`serving`) - never while `unchecked`, the hub's own state
+until a device reports, never while the row belongs to another record or version than the cached one
+(`store.Poll.record_id`), `ok` only for the record version `getMe` confirmed (`store.Poll.confirmed_version`), and from
+`report` never for a retired owner (`serving` asks for it); metadata only, never a token or a text.
 """
 
 from __future__ import annotations
@@ -168,11 +169,12 @@ def _updates(found: list[dict[str, Any]], offset: int) -> list[dict[str, Any]]:
 
 
 async def _with_record(context: Any, owner: str, poll: store.Poll, found: Bot, checked: dict[str, int]) -> store.Poll:
-    """The owner's poll row for the opened record: a new record version or bot is stored and checked again."""
-    if poll.record_version == found.version and poll.bot_id == found.bot_id:
+    """The owner's poll row for the opened record: a new record version, another record (a disconnect and a new
+    connection, which starts at version 1 again) or another bot is stored and checked again."""
+    if (poll.record_version, poll.bot_id, poll.record_id) == (found.version, found.bot_id, found.record_id):
         return poll
     async with session(context.pool) as conn:
-        await store.set_record(conn, owner, found.version, found.bot_id)
+        await store.set_record(conn, owner, found.version, found.bot_id, found.record_id)
         current = await store.poll(conn, owner)
     checked.pop(owner, None)
     assert current is not None  # the row is never deleted
@@ -314,7 +316,7 @@ async def poll_once(context: Any, owner: str, backoff: Backoff, checked: dict[st
     the row's opens it instead (its status belongs to the former version; the new one is checked with `getMe` first)."""
     async with session(context.pool) as conn:
         poll = await store.poll(conn, owner)
-    if poll is not None and poll.retired and poll.record_version == await bot.version(context, owner):
+    if poll is not None and poll.retired and (poll.record_version, poll.record_id) == await bot.cached(context, owner):
         wait = await serving(context, owner, backoff)
         if wait is not None:
             return wait
@@ -366,15 +368,18 @@ async def _send_status(context: Any, sync: Any, poll: store.Poll) -> str:
 
 async def _reportable(context: Any, owner: str, *, retired: bool) -> tuple[Any, store.Poll] | None:
     """The sync runtime and the owner's poll row when a status can be sent: enrolled, served, not `unchecked` - what
-    the hub shows until a device reports (`device-telegram-put.request.json`) -, unless `retired`, not retired, and
-    `ok` only for the record version `getMe` confirmed that is also the cached one (never for a newer record this
-    device has not checked yet: the hub claims the bot on `ok`)."""
+    the hub shows until a device reports (`device-telegram-put.request.json`) -, unless `retired`, not retired, only
+    while the row belongs to the cached record (its version and ID: a state of a former record is never reported for a
+    newer one or for a record connected again), and `ok` only for the record version `getMe` confirmed (never for a
+    record this device has not checked yet: the hub claims the bot on `ok`)."""
     sync = runtime(context)
     async with session(context.pool) as conn:
         poll = await store.poll(conn, owner)
     if sync is None or poll is None or (poll.retired and not retired) or poll.state == "unchecked":
         return None
-    if poll.state == "ok" and not poll.confirmed_version == poll.record_version == await bot.version(context, owner):
+    if (poll.record_version, poll.record_id) != await bot.cached(context, owner):
+        return None  # the state belongs to another record (or version) than the cached one: the next pass checks it
+    if poll.state == "ok" and poll.confirmed_version != poll.record_version:
         return None
     return sync, poll
 

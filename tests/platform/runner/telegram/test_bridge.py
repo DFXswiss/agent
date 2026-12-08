@@ -62,6 +62,52 @@ async def row(rig: Rig, owner: str = ALICE) -> store.Poll:
     return found
 
 
+@pytest.mark.parametrize("before", ["token_revoked", "mismatch", "ok"])
+def test_a_disconnect_and_a_new_connection_count_as_a_new_record(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, before: str
+) -> None:
+    """Defect 1 of the fourth Review 1: a deleted record connected again starts at version 1 under another ID. The
+    bridge takes it as a new record - `unchecked`, nothing confirmed, not `served`, `getMe` again - so a revoked or
+    mismatched token recovers, and `ok` is never reported for the new record before its `getMe`."""
+
+    async def body(rig: Rig) -> None:
+        await rig.record()
+        await rig.session()
+        await bridge.targets(rig.context)
+        guest(rig, monkeypatch)
+        checked: dict[str, int] = {}
+        if before == "token_revoked":
+            rig.bot.scripted["getMe"] = [refusal(401, "Unauthorized")]
+        elif before == "mismatch":
+            rig.bot.me_id = OTHER_BOT_ID
+        await poll(rig, checked=checked)
+        first = await row(rig)
+        assert (first.state, first.record_version) == (before, 1)
+        # the owner disconnects (the device purges its copy on the hint) and connects the same bot again
+        del rig.hub.records[(ALICE, bot.KIND)]
+        await cache.purge(rig.context, ALICE, bot.KIND)
+        rig.bot.me_id = None
+        await rig.record()
+        cached = await bot.cached(rig.context, ALICE)
+        assert cached is not None
+        assert cached[1] != first.record_id
+        # until the next pass took the new record, no status of the former one is sent for it
+        assert await bridge._reportable(rig.context, ALICE, retired=False) is None
+        calls = len(rig.bot.calls)
+        await poll(rig, checked=checked)
+        assert rig.bot.calls[calls] == "getMe"
+        found = await row(rig)
+        assert (found.state, found.record_version, found.confirmed_version) == ("ok", 1, 1)
+        assert found.record_id == cached[1]
+        assert await bridge._reportable(rig.context, ALICE, retired=False) is not None
+        # `ok` without the confirmation of the version it belongs to is never reported
+        async with rig.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.telegram_poll SET confirmed_version = NULL WHERE owner_id = %s", (ALICE,))
+        assert await bridge._reportable(rig.context, ALICE, retired=False) is None
+
+    run(store_dsn, monkeypatch, body)
+
+
 def test_the_owners_served_here(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """The newest main session of each owner whose effective profile is the built-in `orchestrator` in the owner's
     private organization; it stays served after it ended; an older session never replaces a newer one."""

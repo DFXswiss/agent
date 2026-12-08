@@ -319,6 +319,14 @@ async def opened(context: Any, owner: str, kind: str) -> AsyncIterator[dict[str,
 async def opened_version(context: Any, owner: str, kind: str) -> AsyncIterator[tuple[int, dict[str, Any]]]:
     """`(version, body)` of the owner's credential for the duration of the block: the version of the very record the
     body was opened from (its verified header), never a second read of the cache that a fetch may have moved."""
+    async with opened_header(context, owner, kind) as (header, body):
+        yield int(header["version"]), body
+
+
+@asynccontextmanager
+async def opened_header(context: Any, owner: str, kind: str) -> AsyncIterator[tuple[dict[str, Any], dict[str, Any]]]:
+    """`(header, body)` of the owner's credential for the duration of the block: the header of the very record the body
+    was opened from (its ID and version), never a second read of the cache that a fetch may have moved."""
     async with session(context.pool) as conn:
         found = await cached(conn, owner, kind)
     try:
@@ -329,7 +337,7 @@ async def opened_version(context: Any, owner: str, kind: str) -> AsyncIterator[t
         raise CredentialUnavailable("missing")
     body = await _open(context, owner, kind, record)
     try:
-        yield int(record["header"]["version"]), body
+        yield cast(dict[str, Any], record["header"]), body
     finally:
         body.clear()
 

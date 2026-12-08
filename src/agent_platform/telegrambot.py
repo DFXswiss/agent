@@ -55,9 +55,9 @@ from agent_platform.credentials import (
 from agent_platform.errors import PlatformError
 from agent_runner.crypto.agent import crockford32
 from agent_runner.crypto.encoding import format_time
-from agent_runner.telegram.forms import LINK_KIND, STATES, code_hash
+from agent_runner.telegram.forms import BOT_KIND, LINK_KIND, STATES, code_hash
 
-KIND = "telegram_bot"
+KIND = BOT_KIND
 PATH = f"/v1/me/credentials/{KIND}"
 LINK_CODE_BYTES = 5
 """40 random bits: 8 Crockford-32 characters."""

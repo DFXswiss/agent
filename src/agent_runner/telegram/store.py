@@ -49,6 +49,9 @@ class Poll:
     that record at an older version (`bridge._behind_link`)."""
     linked_record: str | None = None
     """The ID of the record `linked_version` belongs to."""
+    record_id: str | None = None
+    """The ID of the record `record_version` belongs to: a record deleted and connected again starts at version 1 under
+    another ID, and counts as a new record (`set_record`)."""
 
     @property
     def status(self) -> tuple[str, int, int]:
@@ -59,7 +62,7 @@ class Poll:
 _POLL = (
     "owner_id::text, session_id::text, session_created_at, record_version, bot_id, update_offset, state, refused,"
     " blocked, reported_state, reported_refused, reported_blocked, retired, served, confirmed_version, linked_version,"
-    " linked_record::text"
+    " linked_record::text, record_id::text"
 )
 
 
@@ -80,6 +83,7 @@ def _poll(row: tuple[Any, ...]) -> Poll:
         confirmed_version=row[14],
         linked_version=row[15],
         linked_record=row[16],
+        record_id=row[17],
     )
 
 
@@ -107,21 +111,23 @@ async def serve(conn: AsyncConnection[Any], owner: str, session_id: str, created
     )
 
 
-async def set_record(conn: AsyncConnection[Any], owner: str, version: int, bot_id: int) -> None:
-    """A new version of the owner's record: the state starts again at `unchecked` and no version is confirmed (a revoked
-    or mismatched token is checked again once the record changed) and a retired owner is served again (the status tells
-    the hub). Another bot
+async def set_record(conn: AsyncConnection[Any], owner: str, version: int, bot_id: int, record_id: str) -> None:
+    """A new version of the owner's record, or another record (a disconnect and a new connection, `record_id`): the
+    state starts again at `unchecked`, no version is confirmed (a revoked or mismatched token is checked again once the
+    record changed), the row is not `served` until the hub takes a status for it (the mirror waits) and a retired owner
+    is served again (the status tells the hub). Another bot
     starts its updates afresh: Telegram numbers the updates per bot, so the offset goes back to 0 and the rows of the
     former bot's updates are deleted (an update of the new bot with the same ID is never taken for one of the old), and
     its counters start at 0 (the hub's row of another bot starts there too)."""
     found = await poll(conn, owner)
     other_bot = found is not None and found.bot_id not in (None, bot_id)  # the first record follows no former bot
     await conn.execute(
-        "UPDATE runner.telegram_poll SET record_version = %s, bot_id = %s, state = 'unchecked', retired = false,"
-        " confirmed_version = NULL, update_offset = CASE WHEN %s THEN 0 ELSE update_offset END,"
+        "UPDATE runner.telegram_poll SET record_version = %s, bot_id = %s, record_id = %s, state = 'unchecked',"
+        " retired = false, served = false, confirmed_version = NULL,"
+        " update_offset = CASE WHEN %s THEN 0 ELSE update_offset END,"
         " refused = CASE WHEN %s THEN 0 ELSE refused END, blocked = CASE WHEN %s THEN 0 ELSE blocked END,"
         " updated_at = now() WHERE owner_id = %s",
-        (version, bot_id, other_bot, other_bot, other_bot, owner),
+        (version, bot_id, record_id, other_bot, other_bot, other_bot, owner),
     )
     if other_bot:
         await conn.execute("DELETE FROM runner.telegram_update WHERE owner_id = %s", (owner,))

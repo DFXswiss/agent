@@ -2,8 +2,8 @@
 -- token, a prompt or an output text (the hub and this store keep no content of the channel).
 --
 -- `telegram_poll`: one row per owner whose hosted orchestrator's newest main session runs on this device
--- (`session_id`, kept also after the session ended, so the fixed text can answer); `record_version` and `bot_id` of
--- the `telegram_bot` record the state belongs to, `confirmed_version` (the record version whose `getMe` named that
+-- (`session_id`, kept also after the session ended, so the fixed text can answer); `record_version`, `record_id` and
+-- `bot_id` of the `telegram_bot` record the state belongs to (another ID is another record, also at version 1), `confirmed_version` (the record version whose `getMe` named that
 -- bot; `ok` is reported only for it), `linked_version` and `linked_record` (the version and ID of the record this
 -- device wrote with a linked account: the poller does not poll while the cached record is that record at an older
 -- version; cleared once it is not), the confirmed `update_offset` of `getUpdates`, the bridge `state`
@@ -23,6 +23,7 @@ CREATE TABLE runner.telegram_poll (
     session_id uuid NOT NULL,
     session_created_at timestamptz NOT NULL,
     record_version integer,
+    record_id uuid,
     bot_id bigint,
     update_offset bigint NOT NULL DEFAULT 0 CHECK (update_offset >= 0),
     state text NOT NULL DEFAULT 'unchecked'
