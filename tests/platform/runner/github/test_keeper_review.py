@@ -387,12 +387,24 @@ def test_a_clean_line_merge_uploads_its_blob_and_signs(store_dsn: str, start_git
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
+def inline_refused(request: httpx.Request) -> httpx.Response | None:
+    """GitHub refuses the tree with a text inline (`422`) and stores the text's blob under another SHA."""
+    if request.method == "POST" and request.url.path.endswith("/git/trees") and b'"content"' in request.content:
+        return httpx.Response(422, json={"message": "Invalid tree"})
+    return answering("/git/blobs", 201, {"sha": "e" * 40}, "POST")(request)
+
+
 @pytest.mark.parametrize(
-    ("path_end", "method", "reason"),
-    [("/git/blobs", "POST", "blob_mismatch"), ("/git/trees", "POST", "tree_mismatch")],
+    ("answer", "reason"),
+    [(inline_refused, "blob_mismatch"), (answering("/git/trees", 201, {"sha": "e" * 40}, "POST"), "tree_mismatch")],
 )
 def test_github_storing_something_else_is_never_merged(
-    store_dsn: str, start_github: Any, tmp_path: Path, *, path_end: str, method: str, reason: str
+    store_dsn: str,
+    start_github: Any,
+    tmp_path: Path,
+    *,
+    answer: Callable[[httpx.Request], httpx.Response | None],
+    reason: str,
 ) -> None:
     github = start_github(world=two_sided_world())
     clean_line_merge(github)
@@ -401,7 +413,7 @@ def test_github_storing_something_else_is_never_merged(
     async def body(r: R10) -> None:
         sid, deliverer = await ready(r)
         head = repo(github).refs["refs/heads/feature"]
-        intercept(r, github, answering(path_end, 201, {"sha": "e" * 40}, method))
+        intercept(r, github, answer)
         with pytest.raises(keeper.Skip, match=reason):
             await keeper.keep(deliverer, item(sid))
         assert repo(github).refs["refs/heads/feature"] == head

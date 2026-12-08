@@ -14,8 +14,9 @@ background work (the branch keeper) waits then, so steps a person waits for keep
 `keeper` or `outcomes`, else `other`), its endpoint (`endpoint_of`: the path with names, numbers and SHAs replaced, a
 bounded set) and its outcome - `counted` (GitHub counted it), `not_modified` (a conditional request answered `304`,
 which GitHub does not count), `cached` (an object named by its SHA, answered from `ResponseCache` without a request),
-`fresh` (a fresh answer, below) or `coalesced` (the answer of the same read on its way, below) - and the counted
-requests per session. The
+`fresh` (a fresh answer, below), `coalesced` (the answer of the same read on its way, below) or `batched` (a read of a
+background round answered from the round's GraphQL query, endpoint `POST /graphql`; `pullbatch`, ADR-809 section 3) -
+and the counted requests per session. The
 monitoring textfile shows them (`agent_runner_github_requests_total`, `agent_runner_github_session_requests_total`,
 `agent_runner_github_rate_remaining`, `agent_runner_github_rate_limit`,
 `agent_runner_github_rate_reset_timestamp_seconds`).
@@ -24,7 +25,10 @@ monitoring textfile shows them (`agent_runner_github_requests_total`, `agent_run
 of `GET` requests by token and URL. An answer of an object named by its SHA (`git/blobs`, `git/trees`, `git/commits`,
 `commits/<sha>`) never changes and is answered from the cache without a request; any other answer with an `ETag` is
 asked again with `If-None-Match`, and GitHub's `304` (not counted) is answered with the cached data. The key is a
-digest of the token, never the token, so an answer is only ever given to the token GitHub gave it to.
+digest of the token, never the token, so an answer is only ever given to the token GitHub gave it to - except that the
+installation tokens of a GitHub App share one key per installation, repository and permission set
+(`installation_key`, ADR-809 section 1): GitHub renews them every hour, and each new token reaches exactly what the
+one before reached, so a token-keyed cache would start cold every hour.
 
 **Budget scheduler** (ADR-798 section 3, `Budget.hold`, asked by the client before every request): every request
 has a lane - `write` (every write method, and every further request of a step that sent a write to a repository or a
@@ -97,7 +101,7 @@ CACHE_BYTES = 256 * 1024 * 1024
 CACHE_ENTRY_BYTES = 32 * 1024 * 1024
 SESSIONS_KEPT = 2000
 """Sessions the meter keeps counts of (the oldest are dropped beyond)."""
-OUTCOMES = ("counted", "not_modified", "cached", "fresh", "coalesced")
+OUTCOMES = ("counted", "not_modified", "cached", "fresh", "coalesced", "batched")
 RESOURCES = ("core", "graphql", "search", "code_search")
 SHA_RE = gitobj.OID_RE
 _IMMUTABLE_RE = re.compile(rf"^/repos/[^/]+/[^/]+/(git/(blobs|trees|commits)|commits)/{gitobj.OID}$")
@@ -155,6 +159,20 @@ def immutable(method: str, path: str, params: Mapping[str, Any] | None) -> bool:
 def token_key(token: str | None) -> str:
     """The digest that stands for a token in the cache (never the token itself)."""
     return "" if token is None else hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def installation_key(app_id: int, installation: int, repository: str | None, permissions: Mapping[str, str]) -> str:
+    """The digest that stands for every installation token of one App installation narrowed to the same repository
+    and permissions (module docstring, "Response cache"; ADR-809 section 1): GitHub renews such a token every hour and
+    the daemon mints a new one after a `401`, yet each of them reaches exactly what the others reached, so their kept
+    answers are one cache. `repository` is the name without owner (None: not narrowed); its case is GitHub's own
+    business, so it is compared in lower case. A token digest (`token_key`) is 64 hexadecimal digits, so the prefix
+    keeps both kinds of key apart."""
+    seed = json.dumps(
+        [app_id, installation, None if repository is None else repository.lower(), sorted(permissions.items())],
+        separators=(",", ":"),
+    )
+    return "installation:" + hashlib.sha256(seed.encode("utf-8")).hexdigest()
 
 
 def lane_of(method: str, kind: str) -> str:

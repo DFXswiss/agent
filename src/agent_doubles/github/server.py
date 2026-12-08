@@ -28,9 +28,11 @@ Routes (`ROUTES`, the REST subset the runner uses, 05-runner.md §11.4 and §12.
   commit id is the one git computes for the signed object). Wrong JSON types are ``422`` in GitHub's wording. The
   ``verification`` of commit answers (git commit, REST commit, compare) and the account attribution by email
   (``author``/``committer`` of the REST commit) follow `agent_doubles.github.repos`.
-- GraphQL (HOT-30): ``POST /graphql`` answers only the two mutations of a pull request's draft state
+- GraphQL (HOT-30): ``POST /graphql`` answers the two mutations of a pull request's draft state
   (``convertPullRequestToDraft``, ``markPullRequestReadyForReview``), with ``200`` and ``data`` or ``errors`` like
-  GitHub; the node's repository is checked like a REST write of pull requests.
+  GitHub; the node's repository is checked like a REST write of pull requests. It also answers the A38 guard's query of
+  review threads and the background rounds' query of many pull requests (``query BackgroundPulls``, ADR-809). GraphQL
+  requests count against their own ``graphql`` budget (``x-ratelimit-resource: graphql``), as at GitHub.
 - SSH signing keys of the authenticated user: ``GET``/``POST /user/ssh_signing_keys``,
   ``GET``/``DELETE /user/ssh_signing_keys/{key_id}`` (``POST {title?, key}`` is ``201 {key, id, title,
   created_at}``; an invalid or already registered key ``422 Validation Failed``; another account's or an unknown key
@@ -408,6 +410,14 @@ GITHUB_SIGNATURE = (
 
 GRAPHQL_MUTATIONS = ("convertPullRequestToDraft", "markPullRequestReadyForReview")
 """The GraphQL mutations the double answers (a pull request's draft state, HOT-30)."""
+BACKGROUND_PULLS = "BackgroundPulls"
+"""The operation name of the background rounds' query of many pull requests (ADR-809 section 3)."""
+BACKGROUND_FIELDS = (
+    "number state merged mergeable headRefName headRefOid headRepository { nameWithOwner }"
+    " headRef { target { oid } } baseRefName baseRefOid baseRef { target { oid } }"
+)
+"""The fields each pull request of that query reads (`agent_runner.github.pullbatch.FIELDS`)."""
+BACKGROUND_ALIAS_RE = re.compile(r"(p[0-9]+): pullRequest\(number: \$(n[0-9]+)\)")
 
 
 def graphql_error(mutation: str | None, kind: str, message: str) -> dict[str, Any]:
@@ -610,11 +620,14 @@ class GitHubDouble:
             return list(self._failures)
 
     def rate_headers(
-        self, user: User | None, exhausted_for: int | None = None, *, count: bool = True
+        self, user: User | None, exhausted_for: int | None = None, *, count: bool = True, resource: str = "core"
     ) -> list[tuple[str, str]]:
-        """Rate-limit headers after counting one request of `user` (anonymous requests share one bucket); `count`
-        False leaves the request out, as GitHub does for a `304` of a conditional request (HOT-52)."""
-        key = user.login.lower() if user else ""
+        """Rate-limit headers after counting one request of `user` (anonymous requests share one bucket) against
+        `resource` - ``core``, or ``graphql`` for ``POST /graphql``, which GitHub counts apart (one point for each query
+        of the double, ADR-809); `count` False leaves the request out, as GitHub does for a `304` of a conditional
+        request (HOT-52)."""
+        login = user.login.lower() if user else ""
+        key = login if resource == "core" else f"{resource}:{login}"
         now = int(self.clock())
         with self._lock:
             if self._reset_at is None or now >= self._reset_at:
@@ -630,7 +643,7 @@ class GitHubDouble:
             ("x-ratelimit-remaining", str(remaining)),
             ("x-ratelimit-reset", str(reset)),
             ("x-ratelimit-used", str(min(used, RATE_LIMIT))),
-            ("x-ratelimit-resource", "core"),
+            ("x-ratelimit-resource", resource),
         ]
 
     def _issue_token(self, login: str, kind: str = "app", scope: str = "") -> str:
@@ -954,7 +967,9 @@ class _Handler(DoubleHandler):
             sent += [
                 ("x-github-api-version-selected", API_VERSION),
                 ("x-github-media-type", "github.v3; format=json"),
-                *self.double.rate_headers(call.user, exhausted, count=count),
+                *self.double.rate_headers(
+                    call.user, exhausted, count=count, resource="graphql" if call.route.name == "graphql" else "core"
+                ),
             ]
         return sent
 
@@ -1830,8 +1845,9 @@ class _Handler(DoubleHandler):
         request's ``reviewThreads`` (`_review_threads`). Any other query is a failure."""
         body = call.json_body()
         query, variables = body.get("query"), body.get("variables")
-        if isinstance(query, str) and "reviewThreads" in query and isinstance(variables, dict):
-            return self._review_threads(call, variables)
+        answered = self._graphql_query(call, query, variables)
+        if answered is not None:
+            return answered
         mutation = next((name for name in GRAPHQL_MUTATIONS if isinstance(query, str) and name in query), None)
         if mutation is None or not isinstance(variables, dict):
             self.double.fail(f"{call.route.key}: unsupported GraphQL request")
@@ -1852,6 +1868,76 @@ class _Handler(DoubleHandler):
             return 200, graphql_error(mutation, "UNPROCESSABLE", "Pull request is closed"), []
         pull.draft, pull.updated = mutation == "convertPullRequestToDraft", self.double.world.stamp()
         return 200, {"data": {mutation: {"pullRequest": {"isDraft": pull.draft}}}}, []
+
+    def _graphql_query(self, call: Call, query: object, variables: object) -> Result | None:
+        """The queries `_r_graphql` answers (`_review_threads`, `_background_pulls`); None for any other request."""
+        if not isinstance(query, str) or not isinstance(variables, dict):
+            return None
+        if "reviewThreads" in query:
+            return self._review_threads(call, variables)
+        if query.startswith(f"query {BACKGROUND_PULLS}("):
+            return self._background_pulls(call, query, variables)
+        return None
+
+    def _background_pulls(self, call: Call, query: str, variables: dict[str, Any]) -> Result:
+        """The background rounds' query of many pull requests of one repository (ADR-809 section 3,
+        `agent_runner.github.pullbatch`): ``repository(owner, name)`` with one alias ``p<i>: pullRequest(number:
+        $n<i>)`` each, answered with the fields the query names (`BACKGROUND_FIELDS`) as GitHub answers them - ``state``
+        ``OPEN``/``CLOSED``/``MERGED``, ``mergeable`` ``MERGEABLE``/``CONFLICTING``/``UNKNOWN`` (computed as for
+        ``GET …/pulls/{n}``: the first read after a move starts it), the refs' ``target`` null for a deleted branch. A
+        number without a pull request is ``null`` with a ``NOT_FOUND`` error at its alias, the others are answered; a
+        repository the token does not reach is ``null`` with ``NOT_FOUND``, an App's installation token without
+        ``pull_requests`` or ``contents`` read ``FORBIDDEN``. A query of another form is a failure."""
+        owner, name = variables.get("owner"), variables.get("name")
+        aliases = BACKGROUND_ALIAS_RE.findall(query)
+        if not isinstance(owner, str) or not isinstance(name, str) or not aliases or BACKGROUND_FIELDS not in query:
+            self.double.fail(f"{call.route.key}: malformed background query")
+            return 200, graphql_error(None, "UNSUPPORTED", "The double does not answer this query."), []
+        repo, token = self.double.world.repo(owner, name), call.the_token
+        if repo is None or not token.reaches(repo):
+            missing = graphql_error(
+                None, "NOT_FOUND", f"Could not resolve to a Repository with the name '{owner}/{name}'."
+            )
+            return 200, {"data": {"repository": None}, **missing}, []
+        if token.kind == "installation" and not (token.reads("pull_requests") or token.reads("contents")):
+            return 200, {"data": {"repository": None}, **graphql_error(None, "FORBIDDEN", NOT_BY_INTEGRATION)}, []
+        found: dict[str, Any] = {}
+        errors: list[dict[str, Any]] = []
+        for alias, variable in aliases:
+            number = variables.get(variable)
+            pull = repo.pulls.get(number) if isinstance(number, int) and not isinstance(number, bool) else None
+            if pull is None:
+                found[alias] = None
+                message = f"Could not resolve to a PullRequest with the number of {number}."
+                errors.append({"type": "NOT_FOUND", "path": ["repository", alias], "message": message})
+                continue
+            found[alias] = self._pull_node(repo, pull)
+        answer: dict[str, Any] = {"data": {"repository": found}}
+        if errors:
+            answer["errors"] = errors
+        return 200, answer, []
+
+    def _pull_node(self, repo: Repo, pull: Pull) -> dict[str, Any]:
+        """One pull request of `_background_pulls` in GraphQL's form."""
+        known = repo.read_mergeability(pull)
+        mergeable, _state = render.mergeability(repo, pull, known)
+        head, base, _changes, _commits = render.pull_changes(repo, pull)
+        source = pull.source or repo
+        head_tip, base_tip = source.branch(pull.head), repo.branch(pull.base)
+        merged = pull.merged_at is not None
+        return {
+            "number": pull.number,
+            "state": "MERGED" if merged else "OPEN" if pull.state == "open" else "CLOSED",
+            "merged": merged,
+            "mergeable": "UNKNOWN" if mergeable is None else "MERGEABLE" if mergeable else "CONFLICTING",
+            "headRefName": pull.head,
+            "headRefOid": head,
+            "headRepository": {"nameWithOwner": source.full_name},
+            "headRef": None if head_tip is None else {"target": {"oid": head_tip}},
+            "baseRefName": pull.base,
+            "baseRefOid": base,
+            "baseRef": None if base_tip is None else {"target": {"oid": base_tip}},
+        }
 
     def _review_threads(self, call: Call, variables: dict[str, Any]) -> Result:
         """The review threads of a pull request (the A38 guard's query): the double keeps none, so one empty page. A

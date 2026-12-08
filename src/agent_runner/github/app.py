@@ -36,6 +36,8 @@ never written, logged or passed on):
   (`ops.app_installation_lists`).
 - uses of one token key wait for each other while it is minted (`AppTokens.locks`, one lock per key); no other use
   waits, so a mint for one repository never holds up another.
+- every token of one key keeps its answers under that key (`Grant.cache_key`, `quota.installation_key`; ADR-809
+  section 1): the token renewed after an hour, or minted again after a `401`, finds the answers of the one before.
 
 **The operation's scope.** Which repository and which permissions a client of an App record needs comes from the
 operation it is opened for (`scope_of`: the operation's type and the `repo` of its parameters): every client of an
@@ -60,6 +62,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from agent_runner.github import quota
 from agent_runner.github.app_form import (
     ACCOUNT_RE,
     CLIENT_ID_RE,
@@ -319,6 +322,9 @@ class Grant:
     token: str
     expires: float
     permissions: Mapping[str, str] = field(default_factory=dict)
+    cache_key: str | None = None
+    """The key of the token's kept answers (`quota.installation_key`: the App, the installation, the repository the
+    token is narrowed to and its permissions, ADR-809 section 1), shared by every token minted for the same key."""
 
 
 TokenKey = tuple[int, int, str | None, tuple[tuple[str, str], ...]]
@@ -425,10 +431,11 @@ class AppTokens:
                 repositories = [scope.repo.split("/", 1)[1]]
             name = None if repositories is None else repositories[0].lower()
             key = (app.app_id, number, name, tuple(sorted(permissions.items())))
+            shared = quota.installation_key(app.app_id, number, name, permissions)
             async with self.locks.setdefault(key, asyncio.Lock()):
                 cached = self.tokens.get(key)
                 if cached is not None and cached[1] - TOKEN_MARGIN_S > now:
-                    return Grant(number, cached[0], cached[1], permissions)
+                    return Grant(number, cached[0], cached[1], permissions, shared)
                 try:
                     token, until = await mint(jwt, number, repositories=repositories, permissions=permissions)
                 except GitHubError as error:
@@ -442,7 +449,7 @@ class AppTokens:
                         raise
                     raise NotInstalled(scope.repo, app.slug) from None
                 self.tokens[key] = (token, until)
-                return Grant(number, token, until, permissions)
+                return Grant(number, token, until, permissions, shared)
         raise AssertionError("unreachable: the second attempt returns or raises")  # pragma: no cover
 
     def forget(self, app: App, number: int, repo: str) -> None:
