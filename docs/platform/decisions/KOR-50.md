@@ -30,7 +30,9 @@ Design: [ADR-081](../adr/081-model-access-fallback-and-dfx-access-on-own-hardwar
    marks nothing (Claude Code retries it); `weekly:<model>` windows do not count (Claude Code changes the model itself).
 5. **Headroom 5 USD.** The hub divides an organization's balance (÷ the `platform` factor) over its keys, at most
    `AGENT_HUB_DFX_KEY_HEADROOM_USD` (5) each; the issuer caps it once more with its own
-   `AGENT_RUNNER_DFX_KEY_MAX_HEADROOM_USD` (5), so a compromised hub cannot raise a key beyond that.
+   `AGENT_RUNNER_DFX_KEY_MAX_HEADROOM_USD` (5), so a compromised hub cannot raise a key beyond that; each issuer
+   also bounds the room it grants all its keys per UTC day with its own `AGENT_RUNNER_DFX_KEY_MAX_USD_PER_DAY` (500)
+   and the number of its keys with `AGENT_RUNNER_DFX_KEY_MAX_KEYS` (1000) (ADR-081 §7).
 6. **Booking of a provider key per organization and device, split by session cost.** The issuer reports the
    provider's cumulative spend; the hub books only the difference to the highest figure booked (idempotent across
    repeats, failovers and crashes) with the factor `platform`, split over that device's sessions by the provider cost

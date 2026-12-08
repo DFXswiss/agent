@@ -668,7 +668,9 @@
    "browser_live_max_kbps": "rate",
    "cpu_load_max_percent": "setting",
    "dfx_key_max_headroom_micro_usd": "integer",
+   "dfx_key_max_keys": "setting",
    "dfx_key_max_per_org": "setting",
+   "dfx_key_max_usd_per_day": "setting",
    "log_max_mib": "size",
    "vm_load_max_percent": "setting",
    "workvm_max_size": "setting"
@@ -775,8 +777,11 @@
    "MAX_RUNNING": "rate"
   },
   "src/agent_runner/dfxkeys/issuer.py": {
+   "DEFAULT_MAX_KEYS": "setting",
    "DEFAULT_MAX_PER_ORG": "setting",
+   "DEFAULT_MAX_USD_PER_DAY": "setting",
    "MAX_LOGGED": "page",
+   "max_keys": "setting",
    "max_per_org": "setting"
   },
   "src/agent_runner/dfxkeys/openrouter.py": {
