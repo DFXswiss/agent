@@ -3711,8 +3711,12 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    answer and its record sends again at the account's next link.
 6. Status: `PUT /v1/device/telegram/{owner}` `{session_id, state, refused, blocked}`, with every state the record it
    belongs to (`record_id`, `record_version`: the row's, which for `ok` is `telegram_poll.confirmed_version`) and with
-   `ok` also the `bot_id` `getMe` confirmed (`03-api.md` §6.1; the hub refuses a status of another record or an older
-   version with `409 version_conflict` whatever its state), when it
+   `ok` also the `bot_id` `getMe` confirmed (`03-api.md` §6.1; the hub refuses a status of another record or another
+   version with `409 version_conflict` whatever its state, and audits every change of the counters). Higher counters
+   alone go to the hub at most once per `forms.COUNTER_WINDOW_S` (`bridge.outgoing`, held in the daemon's memory on
+   the host's monotonic clock); in between every status, also `serving` before each poll, carries the counters last
+   reported, and a new state, lower counters, a row not `served` and the first report after a start send them at once.
+   The status goes when it
    changed since the last report, once after every start of the daemon and before every poll (item 1; an unchanged
    status writes nothing at the hub), never while `unchecked` (the hub's own state until a device reports, and again
    after a new record version of the same bot); for a

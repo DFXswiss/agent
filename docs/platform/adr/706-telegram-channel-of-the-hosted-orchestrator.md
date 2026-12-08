@@ -61,7 +61,8 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
 ### 2. The bot record (credential kind `telegram_bot`)
 - The user creates a bot with Telegram's BotFather and enters its token in the web (§7). The browser seals the record
   under the user's `CK` like every credential (`04-crypto.md` §4.4): `telegram_bot {token, bot_id, bot_username|null,
-  accounts:[{user_id, chat_id, linked_at}], notice_confirmed_at}` – `bot_id` is the token's numeric prefix,
+  accounts:[{user_id, chat_id, linked_at}], notice_confirmed_at}` – `bot_id` is the token's numeric prefix (a token is
+  `^[0-9]{5,15}:[A-Za-z0-9_-]{30,64}$`; 15 digits are always below 2^53−1, so the pattern alone bounds the bot ID),
   `accounts` the linked Telegram accounts (at most 10, unique `user_id`), `notice_confirmed_at` when the user confirmed
   the end-to-end notice (§5). One record per user (not a kind with several records).
 - `PUT /v1/me/credentials/telegram_bot` carries `bot_id` in plaintext next to the sealed record (required for this
@@ -80,15 +81,12 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   or a link: the device checks it once more; the claim stays). The state and counters of the row not removed follow
   each report of the serving device
   (§6; a report that names another bot stores the state `mismatch` and keeps the counters), every change of the state,
-  the claim or the reporting device audited as `telegram.status`. Higher counters of the same device alone are audited
-  once per window of 300 s (the audit window of repeats, ADR-063, `COUNTER_WINDOW`): the first such report after a
-  window without a `telegram.status` row of that device carries the counters it replaced, and the reports inside the
-  window are stored without a row, so a stranger who writes to the bot (raising `refused` on every pass) adds at most
-  one row per window. Every audited report that replaces the counters or the reporting device - also a lower counter of
-  the same device, a reset of its local store - names the device and the counters the row held before
-  (`previous_device_id`, `previous_refused`, `previous_blocked`), so the counters' values are kept at the granularity
-  of the window (E-66); only the values in between inside one window are not
-  ([Offene Abweichungen](../KONZEPT.md#d-offen), row E-66). The credential row itself is still deleted by the existing credential path.
+  the claim, the reporting device or the counters audited as `telegram.status`: every report that replaces the
+  counters or the reporting device names the device and the counters the row held before (`previous_device_id`,
+  `previous_refused`, `previous_blocked`), so every value the counters had at the hub stays in the audit (E-66). The
+  bound is the device's: it sends higher counters alone at most once per `COUNTER_WINDOW_S` (300 s,
+  `agent_runner.telegram.forms`, the audit window of repeats of ADR-063) and holds them in between (§6), so a stranger
+  who writes to the bot (raising `refused` on every pass) adds at most one row per window. The credential row itself is still deleted by the existing credential path.
 - Connecting a new token (in the web while no record opens or the status is `token_revoked` or `mismatch`, or with
   `agent-platform telegram connect`) replaces the record: a token of the same bot (`bot_id`) keeps the linked accounts
   of the stored record when it opens; another bot, or a record that does not open, starts without accounts.
@@ -260,10 +258,14 @@ arrive twice: after a crash between Telegram's answer and that record, at the ac
   the mirror got with it) is never written to the row of a newer record.
 - The device reports the state as metadata, when it changed and before every poll (§4): `PUT
   /v1/device/telegram/{owner}` `{session_id, state, refused, blocked, record_id, record_version}` (with every state the
-  record and version the reported state belongs to: a report of another record or of an older version than the stored
+  record and version the reported state belongs to: a report of another record or of another version than the stored
   one is `409 version_conflict` with reason `record_outdated` and writes nothing, so a device that checked an older
   token never claims the bot for a newer record and a stale `token_revoked` never overwrites the `unchecked` of a new
-  token; with `ok` also the `bot_id` its `getMe` confirmed) – only for the newest main session of the
+  token - a device learns versions only from the hub, so a higher one is a former record whose ID was written again;
+  with `ok` also the `bot_id` its `getMe` confirmed; the device sends higher counters alone at most once per
+  `COUNTER_WINDOW_S` and holds them in between - every status, also the one before each poll, carries the counters last
+  reported, and a new state, lower counters, a row not served and the first report after a start send them at once) –
+  only for the newest main session of the
   user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed), from its device (§10; else `403 device_not_assigned`, the code the link request
   of §3 gets from a device that does not serve); states `ok`, `token_revoked`, `conflict`, `unreachable`,
   `mismatch` (the hub shows `unchecked` until a device reports, and again after each new version of the record with
