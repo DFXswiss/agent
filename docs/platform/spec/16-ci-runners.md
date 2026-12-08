@@ -1462,7 +1462,8 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    `AGENT_CI_REPOSITORY`, `AGENT_CI_PULL_REQUEST`, `AGENT_CI_HEAD_SHA` and `AGENT_CI_BASE_REF` - names and numbers, no
    credential - so a command can fetch the history the archive leaves out; and when room is short the controller
    starts the checks of release pull requests first, then those of a repair of the target branch (title "Unblocks
-   develop" or label `unblocks-develop`), then the rest, each rank in the order the Review 1 comments were found.
+   develop" or label `unblocks-develop`), then the rest, each rank in the order the Review 1 comments were found;
+   once a check finds no room, no check of a later head starts in that tick (no smaller check overtakes a larger one).
    A second `check` with the same key (repository, pull request, head, digest of the definition, name) joins the
    first: a restarted controller does not start a check twice, and a changed definition never joins an earlier check.
    A check the controller cancelled as `superseded` is not joined: when its head or the base's definition comes back,

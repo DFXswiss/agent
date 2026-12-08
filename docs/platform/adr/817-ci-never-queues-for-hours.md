@@ -118,8 +118,10 @@ and each leaves a check run on the default branch's tip, which the guard ignores
 The controller starts the checks that wait for room by rank (`controller.priority_of`): release pull requests first,
 then a repair of the target branch - a title that starts with "Unblocks develop" (also behind the session prefix) or
 the label `unblocks-develop` -, then every other; within a rank the head whose Review 1 comment the controller found
-first. Title and label only order; they never decide whether a check runs. The device's admission (spec 16 section
-6.6) still decides whether there is room.
+first. The order is strict: once a check of a head finds no room, no check of a later head starts in that tick, so the
+smaller checks of later heads never take the room a larger check ahead of them waits for (the head's own other checks
+may start). Title and label only order; they never decide whether a check runs. The device's admission (spec 16
+section 6.6) still decides whether there is room.
 
 ### 4. Runs of closed pull requests are cancelled (built, needs no switch)
 

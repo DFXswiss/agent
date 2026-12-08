@@ -625,6 +625,46 @@ def test_when_room_is_short_a_repair_of_develop_takes_it_first(tmp_path: Path) -
     assert _started(link) == [4, 5, 3]
 
 
+def test_a_smaller_check_of_a_later_head_never_takes_the_room_a_larger_one_ahead_waits_for(tmp_path: Path) -> None:
+    """ADR-817: the repair's xlarge check finds no room; the standard checks of the later head wait too, while the
+    repair's own standard check may start. Once the xlarge room is there, the order goes on."""
+    control, link, github, _clock, _logs = _controller(tmp_path)
+    link.pulls = {3: PR_OWNER, 4: PR_OWNER}
+    github.files["develop"] = json.dumps(
+        {
+            "checks": [
+                {"name": "platform", "command": "pytest", "size": "xlarge"},
+                {"name": "static", "command": "make lint"},
+            ]
+        }
+    ).encode()
+    github.open = [
+        Pull(3, "3" * 40, "develop", title="Feature three"),
+        Pull(4, "4" * 40, "develop", title="Unblocks develop: repair"),
+    ]
+    link.fits["xlarge"] = False
+    _tick(control)
+    assert [(body["head"]["number"], body["check"]["name"]) for body in link.ops("check")] == [(4, "static")]
+    assert control.metrics.deferred == 3  # the repair's platform check, and both checks of head 3
+    link.fits["xlarge"] = True
+    _tick(control, poll=False)
+    started = [(body["head"]["number"], body["check"]["name"]) for body in link.ops("check")]
+    assert started == [(4, "static"), (4, "platform"), (3, "platform"), (3, "static")]
+
+
+def test_a_head_without_its_archive_holds_no_room_for_the_heads_after_it(tmp_path: Path) -> None:
+    """A head that could start nothing (its archive was dropped) counts as waiting but never blocks the later heads."""
+    control, link, github, _clock, _logs = _controller(tmp_path)
+    link.pulls = {3: PR_OWNER, 4: PR_OWNER}
+    github.files["develop"] = json.dumps({"checks": [{"name": "unit", "command": "pytest"}]}).encode()
+    github.open = [Pull(3, "3" * 40, "develop"), Pull(4, "4" * 40, "develop")]
+    asyncio.run(control.poll())
+    control.heads[(REPO, 3)].archive = None
+    _tick(control, poll=False)
+    assert [body["head"]["number"] for body in link.ops("check")] == [4]
+    assert control.metrics.deferred == 1
+
+
 def test_within_a_rank_the_head_reviewed_first_takes_the_room_first(tmp_path: Path) -> None:
     pulls = [Pull(3, "3" * 40, "develop"), Pull(4, "4" * 40, "develop")]
     control, link, _github, clock = _scarce(tmp_path, 0, pulls)

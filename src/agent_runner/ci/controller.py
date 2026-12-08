@@ -61,7 +61,9 @@ read once with `GET /app`), so the merge gate counts only the statuses of `<slug
   environment `AGENT_CI_*`, ADR-817), its status says "running". When room is short, the heads go in the order of
   `priority_of` (ADR-817): the release pull requests first, then those whose title starts with "Unblocks develop" or
   that carry the label `unblocks-develop` (a repair of the target branch every other pull request waits for), then the
-  rest; within one rank the head whose Review 1 comment came first.
+  rest; within one rank the head whose Review 1 comment came first. The order is strict: once a check of a head finds
+  no room, no later head starts a check in that tick, so a smaller check never takes the room a larger one ahead of it
+  waits for (the head's own other checks may start).
 - **running**: `result`; once final, the status becomes `success` (`passed`), `failure` (`failed`, `timed_out`) or
   `error` (`cancelled`, `error`) with a short description (state, duration, counts of the summary) and the link of
   the head's page (`target`, below); the check is audited `ended` with the state, the reason, the size, the duration
@@ -815,23 +817,36 @@ class Controller:
                 self.log(f"ci.report_dropped number={head.number}")
         self.ending = ending
         fits: dict[str, bool] = {}
-        # by rank, then by the time of the Review 1 comment (`Head.order`); `sorted` keeps the order of acceptance
+        # by rank, then by the time of the Review 1 comment (`Head.order`); `sorted` keeps the order of acceptance. Once
+        # a check of a head found no room, no later head starts a check in this tick: a smaller check of a lower rank
+        # never takes the room a larger one ahead of it waits for (ADR-817); the head's own other checks may start.
+        waiting = False
         for head in sorted(self.heads.values(), key=lambda head: head.order):
             if not head.reviewed and any(run.state == "queued" for run in head.runs):
                 await self._review(head)
-            for run in head.runs:
-                if run.state == "queued" and not head.reviewed:
-                    run.want = ("pending", HELD)
-                    self.metrics.held += 1
-                elif run.state == "queued":
-                    if run.want == ("pending", HELD):
-                        run.want = ("pending", "queued")  # Review 1 is there: the check waits for capacity only
-                    await self._start(head, run, fits)
-                elif run.state == "running":
-                    await self._follow(head, run)
+            waiting = await self._advance_runs(head, fits, waiting) or waiting
             await self._post(head)
             if head.done:
                 self._drop_archive(head)
+
+    async def _advance_runs(self, head: Head, fits: dict[str, bool], waiting: bool) -> bool:
+        """Hold, start or follow each check of the head (`advance`); `waiting`: a check of an earlier head found no
+        room, so none of this head starts. Whether a check of this head found no room."""
+        deferred = False
+        for run in head.runs:
+            if run.state == "queued" and not head.reviewed:
+                run.want = ("pending", HELD)
+                self.metrics.held += 1
+            elif run.state == "queued":
+                if run.want == ("pending", HELD):
+                    run.want = ("pending", "queued")  # Review 1 is there: the check waits for capacity only
+                if waiting:
+                    self.metrics.deferred += 1
+                elif not await self._start(head, run, fits):
+                    deferred = True
+            elif run.state == "running":
+                await self._follow(head, run)
+        return deferred
 
     async def _review(self, head: Head) -> None:
         """Mark the head reviewed, and when, once its Review 1 comment exists (`_reviewed`)."""
@@ -865,16 +880,21 @@ class Controller:
             self.log(f"ci.review_found number={head.number} source=github")
         return found
 
-    async def _start(self, head: Head, run: Run, fits: dict[str, bool]) -> None:
+    async def _start(self, head: Head, run: Run, fits: dict[str, bool]) -> bool:
+        """Start the check when a VM of its size fits; False when it waits for room (`advance` then starts no check of
+        a later head in this tick)."""
         size = run.check.size
         if size not in fits:
             try:
                 fits[size] = (await self.link.call("capacity", size=size)).get("fits") is True
             except (LinkDown, LinkRefused):
                 fits[size] = False
-        if not fits[size] or head.archive is None or head.attribution is None:
+        if not fits[size]:
             self.metrics.deferred += 1
-            return
+            return False
+        if head.archive is None or head.attribution is None:
+            self.metrics.deferred += 1
+            return True  # nothing this head could start: it holds no room the heads after it need
         fits.pop(size)  # this check takes the room: the next one asks again
         check = run.check
         try:
@@ -893,16 +913,17 @@ class Controller:
                 },
             )
         except LinkDown:
-            return  # the runner is away: try again on the next tick
+            return True  # the runner is away: try again on the next tick (it answers no later head either)
         except LinkRefused as refused:
             self.metrics.failures[refused.code] += 1
             self.log(f"ci.check_refused number={head.number} check={check.name} code={refused.code}")
             await self._ended(head, run, {"state": "error", "reason": refused.code})
-            return
+            return True
         run.check_id, run.started_at, run.state = str(answer["check_id"]), self.clock(), "running"
         run.want = ("pending", "running")
         self.metrics.observe(self.metrics.pickup, run.started_at - run.queued_at)
         self.log(f"ci.check_started number={head.number} check={check.name} check_id={run.check_id}")
+        return True
 
     async def _follow(self, head: Head, run: Run) -> None:
         try:
