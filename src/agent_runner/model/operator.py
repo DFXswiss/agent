@@ -849,7 +849,8 @@ def listed_shared(desired: Mapping[str, Any] | None) -> list[tuple[str, str, fro
             and _UUID_RE.fullmatch(owner)
         ):
             assert isinstance(row, Mapping)  # a record ID was read from it
-            found.append((record, owner, _org_ids(row.get("orgs"))))
+            # an empty `orgs` is no release either (the contract asks for at least one): unknown, never an end
+            found.append((record, owner, _org_ids(row.get("orgs")) or None))
     return found
 
 

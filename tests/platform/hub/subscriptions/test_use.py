@@ -75,7 +75,8 @@ def test_a_device_is_told_about_subscriptions_for_its_organizations(desk: Desk) 
     assert _shared(desk, device) == [{"subscription_id": named, "owner_id": writer.id, "orgs": [org]}]
     assert desk.client(device).get("/v1/device/state").json()["subscriptions"]["api"] == 5
     # the operator's pool reaches platform devices only, and only by the rule of the list (owner `operator`, granted
-    # organization: `tests/platform/hub/usage/test_subscription_one_rule.py`); a device of an organization never
+    # organization: `tests/platform/hub/usage/test_subscription_one_rule.py`); a device of an organization never hears
+    # of it
     with desk.hub.pool.connection() as connection:
         told = store.shared_for(connection, UUID(device.id), [org], None)
     assert pooled not in {row["subscription_id"] for row in told}

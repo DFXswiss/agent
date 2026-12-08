@@ -185,12 +185,14 @@ def test_the_shared_rows_of_the_desired_state_and_a_sealed_use_are_checked() -> 
         {"subscription_id": record, "owner_id": ALICE},  # a hub before ADR-788: never widened to every organization
         {"subscription_id": record, "owner_id": ALICE, "orgs": "x"},
         {"subscription_id": record, "owner_id": ALICE, "orgs": ["x"]},
+        {"subscription_id": record, "owner_id": ALICE, "orgs": []},  # refused by the contract: no release, no end
         "junk",
     ]
     found = operator.listed_shared({"subscriptions": {"api": 5, "shared": rows}})
     # a row without valid `orgs` is kept with None: it releases nothing, and it is no known end either
     assert found == [
         (record, ALICE, frozenset({ORG})),
+        (record, ALICE, None),
         (record, ALICE, None),
         (record, ALICE, None),
         (record, ALICE, None),
