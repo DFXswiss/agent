@@ -56,7 +56,12 @@ read once with `GET /app`), so the merge gate counts only the statuses of `<slug
 - **queued**: started only while a CI VM of its size would start now (`capacity`, the device's admission): the
   controller takes a check only for capacity it has (spec 16 section 6.6); otherwise it waits
   (`agent_ci_checks_deferred_total`). Started (`check`, with a key of repository, pull request, head, digest of the
-  definition and name, so a restarted controller joins a check that still runs), its status says "running".
+  definition and name, so a restarted controller joins a check that still runs, and with the head it checks -
+  repository, pull request number, head SHA and base branch - which the runner gives the check's command as the
+  environment `AGENT_CI_*`, ADR-817), its status says "running". When room is short, the heads go in the order of
+  `priority_of` (ADR-817): the release pull requests first, then those whose title starts with "Unblocks develop" or
+  that carry the label `unblocks-develop` (a repair of the target branch every other pull request waits for), then the
+  rest; within one rank the head whose Review 1 comment came first.
 - **running**: `result`; once final, the status becomes `success` (`passed`), `failure` (`failed`, `timed_out`) or
   `error` (`cancelled`, `error`) with a short description (state, duration, counts of the summary) and the link of
   the head's page (`target`, below); the check is audited `ended` with the state, the reason, the size, the duration
@@ -112,6 +117,7 @@ import argparse
 import asyncio
 import contextlib
 import os
+import re
 import secrets
 import sys
 import tempfile
@@ -151,6 +157,22 @@ HELD = aggregate.HELD
 """The pending status of a check held until its head's Review 1 comment exists (ADR-655)."""
 STATUS_OF = {"passed": "success", "failed": "failure", "timed_out": "failure", "cancelled": "error", "error": "error"}
 FINAL = frozenset(STATUS_OF)
+PRIORITY_RELEASE, PRIORITY_UNBLOCKS, PRIORITY_OTHER = 0, 1, 2
+"""The ranks of `priority_of`: a lower rank takes the room first (ADR-817)."""
+UNBLOCKS_LABEL = "unblocks-develop"
+UNBLOCKS_TITLE = re.compile(r"(?:[0-9a-f]{8} - )?unblocks develop\b", re.IGNORECASE)
+"""A title that starts with "Unblocks develop", also behind the session prefix of CONTRIBUTING.md."""
+
+
+def priority_of(pull: Pull, release: bool) -> int:
+    """The rank of a head's checks when room is short (module docstring, "queued"): a release pull request, then a
+    repair of the target branch, then every other. Title and labels decide only this order, never whether a check
+    runs."""
+    if release:
+        return PRIORITY_RELEASE
+    if UNBLOCKS_LABEL in pull.labels or UNBLOCKS_TITLE.match(pull.title):
+        return PRIORITY_UNBLOCKS
+    return PRIORITY_OTHER
 
 
 class Link(Protocol):
@@ -252,6 +274,21 @@ class Head:
     """When GitHub's comments of the pull request were last read for the head's Review 1 comment."""
     summary_posted: tuple[str, str] | None = None
     """The aggregate status (`aggregate.aggregate`) GitHub took last for this head."""
+    base_ref: str = ""
+    """The pull request's base branch; the check's command gets it as `AGENT_CI_BASE_REF` (ADR-817)."""
+    priority: int = PRIORITY_OTHER
+    """The rank of the head's checks when room is short (`priority_of`)."""
+    reviewed_at: float | None = None
+    """When the controller found the head's Review 1 comment (its clock); within a rank the earlier goes first."""
+
+    @property
+    def order(self) -> tuple[int, float]:
+        """The key of the order in which the heads' queued checks take free room (module docstring, "queued")."""
+        return self.priority, float("inf") if self.reviewed_at is None else self.reviewed_at
+
+    def facts(self) -> dict[str, Any]:
+        """The head as the runner gives it to a check's command (`AGENT_CI_*`, `area.head_env`)."""
+        return {"repo": self.repository.repo, "number": self.number, "sha": self.sha, "base_ref": self.base_ref}
 
     @property
     def done(self) -> bool:
@@ -693,7 +730,17 @@ class Controller:
         if not read:
             return
         # a release rule's head is not held for a Review 1 comment (`attribution.release_attribution`)
-        head = Head(repository, pull.number, pull.head_sha, attribution, definition=raw, reviewed=attribution.release)
+        head = Head(
+            repository,
+            pull.number,
+            pull.head_sha,
+            attribution,
+            definition=raw,
+            reviewed=attribution.release,
+            base_ref=pull.base_ref,
+            priority=priority_of(pull, attribution.release),
+            reviewed_at=self.clock() if attribution.release else None,
+        )
         if raw is None:
             self._store(head)  # nothing to check
             self.log(f"ci.head_without_checks number={pull.number}")
@@ -768,9 +815,10 @@ class Controller:
                 self.log(f"ci.report_dropped number={head.number}")
         self.ending = ending
         fits: dict[str, bool] = {}
-        for head in list(self.heads.values()):
+        # by rank, then by the time of the Review 1 comment (`Head.order`); `sorted` keeps the order of acceptance
+        for head in sorted(self.heads.values(), key=lambda head: head.order):
             if not head.reviewed and any(run.state == "queued" for run in head.runs):
-                head.reviewed = await self._reviewed(head)
+                await self._review(head)
             for run in head.runs:
                 if run.state == "queued" and not head.reviewed:
                     run.want = ("pending", HELD)
@@ -784,6 +832,12 @@ class Controller:
             await self._post(head)
             if head.done:
                 self._drop_archive(head)
+
+    async def _review(self, head: Head) -> None:
+        """Mark the head reviewed, and when, once its Review 1 comment exists (`_reviewed`)."""
+        head.reviewed = await self._reviewed(head)
+        if head.reviewed:
+            head.reviewed_at = self.clock()
 
     async def _reviewed(self, head: Head) -> bool:
         """Whether the defect-free Review 1 comment of the head was posted (ADR-655): the runner's record of this device
@@ -829,6 +883,7 @@ class Controller:
                 owner=head.attribution.owner.body(),
                 archive=head.archive.name,
                 key=f"{head.repository.key}#{head.number}@{head.sha}/{head.version}/{check.name}",
+                head=head.facts(),
                 check={
                     "name": check.name,
                     "command": check.command,

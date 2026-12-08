@@ -28,6 +28,9 @@ from agent_runner.ci.controller import (
     HELD,
     LEFTOVER_KEEP_S,
     LEFTOVER_MAX,
+    PRIORITY_OTHER,
+    PRIORITY_RELEASE,
+    PRIORITY_UNBLOCKS,
     Controller,
     Head,
     Leftover,
@@ -35,6 +38,7 @@ from agent_runner.ci.controller import (
     Run,
     describe,
     main,
+    priority_of,
     serve,
     target_of,
     write_metrics,
@@ -220,6 +224,8 @@ def test_an_agent_pull_request_is_checked_and_its_statuses_follow_the_checks(tmp
         "owner": PR_OWNER.body(),
         "archive": archive.name,
         "key": f"{REPO}#7@{SHA}/{VERSION}/unit",
+        # the head the check's command gets as AGENT_CI_* (ADR-817)
+        "head": {"repo": REPO, "number": 7, "sha": SHA, "base_ref": "develop"},
         "check": {"name": "unit", "command": "pytest", "cwd": ".", "size": "standard", "timeout_seconds": 3600},
     }
     assert [body["size"] for body in link.ops("capacity")] == ["standard", "large"]
@@ -552,6 +558,103 @@ def test_without_capacity_a_check_waits(tmp_path: Path) -> None:
     assert [body["check"]["name"] for body in link.ops("check")] == ["lint", "unit"]
     text = control.metrics.render(list(control.heads.values()), 100.0)
     assert "agent_ci_checks_running 2" in text
+
+
+@pytest.mark.parametrize(
+    ("pull", "release", "rank"),
+    [
+        (Pull(7, SHA, "develop"), True, PRIORITY_RELEASE),
+        (Pull(7, SHA, "develop", title="Unblocks develop: repair the runner tests"), True, PRIORITY_RELEASE),
+        (Pull(7, SHA, "develop", title="Unblocks develop: repair the runner tests"), False, PRIORITY_UNBLOCKS),
+        (Pull(7, SHA, "develop", title="01a25600 - Unblocks develop: platform-runner green"), False, PRIORITY_UNBLOCKS),
+        (Pull(7, SHA, "develop", title="unblocks DEVELOP"), False, PRIORITY_UNBLOCKS),
+        (Pull(7, SHA, "develop", title="x", labels=("bug", "unblocks-develop")), False, PRIORITY_UNBLOCKS),
+        (Pull(7, SHA, "develop", title="Fix: this unblocks develop"), False, PRIORITY_OTHER),
+        (Pull(7, SHA, "develop", title="01a25600 - Unblocks developers"), False, PRIORITY_OTHER),
+        (Pull(7, SHA, "develop", labels=("unblocks",)), False, PRIORITY_OTHER),
+        (Pull(7, SHA, "develop"), False, PRIORITY_OTHER),
+    ],
+)
+def test_the_rank_of_a_head(pull: Pull, release: bool, rank: int) -> None:
+    assert priority_of(pull, release) == rank
+
+
+class ScarceLink(FakeLink):
+    """Room for `room` checks in all (each started check takes one; nothing ends)."""
+
+    def __init__(self, room: int) -> None:
+        super().__init__()
+        self.room = room
+
+    async def call(self, op: str, **body: Any) -> dict[str, Any]:
+        if op == "capacity":
+            self.calls.append((op, body))
+            return {"fits": len(self.ops("check")) < self.room}
+        return await super().call(op, **body)
+
+
+def _scarce(tmp_path: Path, room: int, pulls: list[Pull]) -> tuple[Controller, ScarceLink, FakeGitHub, list[float]]:
+    control, _link, github, clock, _logs = _controller(tmp_path)
+    link = ScarceLink(room)
+    link.pulls = {pull.number: PR_OWNER for pull in pulls}
+    control.link = link
+    github.files["develop"] = json.dumps({"checks": [{"name": "unit", "command": "pytest"}]}).encode()
+    github.open = pulls
+    return control, link, github, clock
+
+
+def _started(link: FakeLink) -> list[int]:
+    return [body["head"]["number"] for body in link.ops("check")]
+
+
+def test_when_room_is_short_a_repair_of_develop_takes_it_first(tmp_path: Path) -> None:
+    """ADR-817: the heads go by rank (`priority_of`), whatever order GitHub lists them in."""
+    pulls = [
+        Pull(3, "3" * 40, "develop", title="Feature three"),
+        Pull(4, "4" * 40, "develop", title="01a25600 - Unblocks develop: green again"),
+        Pull(5, "5" * 40, "develop", title="Feature five", labels=("unblocks-develop",)),
+    ]
+    control, link, _github, _clock = _scarce(tmp_path, 1, pulls)
+    _tick(control)
+    assert _started(link) == [4]
+    link.room = 2
+    _tick(control, poll=False)
+    assert _started(link) == [4, 5]
+    link.room = 3
+    _tick(control, poll=False)
+    assert _started(link) == [4, 5, 3]
+
+
+def test_within_a_rank_the_head_reviewed_first_takes_the_room_first(tmp_path: Path) -> None:
+    pulls = [Pull(3, "3" * 40, "develop"), Pull(4, "4" * 40, "develop")]
+    control, link, _github, clock = _scarce(tmp_path, 0, pulls)
+    link.first = {"3" * 40: False, "4" * 40: True}
+    _tick(control)
+    assert control.heads[(REPO, 4)].reviewed_at == clock[0]
+    assert control.heads[(REPO, 3)].reviewed_at is None
+    clock[0] += 5.0
+    link.first["3" * 40] = True
+    _tick(control, poll=False)
+    assert control.heads[(REPO, 3)].reviewed_at == clock[0]
+    link.room = 1
+    _tick(control, poll=False)
+    assert _started(link) == [4]  # listed second by GitHub, reviewed first
+
+
+def test_ten_pull_requests_pushed_at_once_start_every_check_in_the_first_tick(tmp_path: Path) -> None:
+    """The acceptance case of ADR-817 against the controller: ten reviewed heads with four checks each - the suites of
+    this repository's `.agent/ci.json` - all start in the tick after the poll that found them, as long as the device
+    admits them; nothing waits for another pull request."""
+    pulls = [Pull(number, f"{number:040x}", "develop") for number in range(1, 11)]
+    control, link, github, _clock = _scarce(tmp_path, 1000, pulls)
+    github.files["develop"] = (Path(__file__).resolve().parents[4] / ".agent/ci.json").read_bytes()
+    _tick(control)
+    assert sorted(_started(link)) == sorted([number for number in range(1, 11) for _ in range(4)])
+    assert control.metrics.pickup == [0.0, 40]
+    assert {body["check"]["name"] for body in link.ops("check")} == {"platform", "legacy", "static", "web"}
+    text = control.metrics.render(list(control.heads.values()), 100.0)
+    assert "agent_ci_checks_waiting 0" in text
+    assert "agent_ci_checks_running 40" in text
 
 
 def test_checks_of_one_size_ask_for_capacity_once_and_a_failed_status_is_posted_again(tmp_path: Path) -> None:

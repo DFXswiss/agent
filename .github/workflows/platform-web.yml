@@ -6,6 +6,8 @@
 # platform-web-e2e.yml every night on develop and by hand, never on a pull request or a push. On a pull request the
 # job starts with the step `review 1` (ADR-692): it fails, and with it the job, until the defect-free Review 1 comment
 # of the head exists; platform-review-hold re-runs a held run then.
+# A head the platform CI checks (ADR-817: the `agent/ci` status of the app "agent CI" is on it) runs nothing after that
+# step: its web client checks run there, and the guard's lifecycle waits for `agent/ci`.
 name: platform-web
 
 # A pull request runs it only when it touches what the web client's checks read: the web client, the contracts it
@@ -24,13 +26,14 @@ on:
   push:
     branches: [develop, staging, main]
 
-# actions, pull-requests and issues: the step `review 1` reads whether the release workflow is active, the pull request
-# and its comments
+# actions, pull-requests, issues and statuses: the step `review 1` reads whether the release workflow is active, the pull
+# request, its comments and the head's commit statuses (ADR-817)
 permissions:
   contents: read
   actions: read
   pull-requests: read
   issues: read
+  statuses: read
 
 # one group per workflow and pull request (a push: per branch): a newer head cancels the run of the older one
 concurrency:
@@ -58,6 +61,7 @@ jobs:
             scripts
             src/agent_cli
       - name: review 1
+        id: review
         if: github.event_name == 'pull_request'
         working-directory: .review-hold
         env:
@@ -72,16 +76,24 @@ jobs:
           if [ ! -f scripts/review_hold.py ]; then echo "review 1: the default branch holds no pull request CI"; exit 0; fi
           PYTHONPATH=src python3 -P scripts/review_hold.py gate
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.review.outputs.delegated != 'true'
         with:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.review.outputs.delegated != 'true'
         with:
           node-version-file: web/.nvmrc
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci
+        if: steps.review.outputs.delegated != 'true'
       - run: npm run build:check
+        if: steps.review.outputs.delegated != 'true'
       - run: npm run lint
+        if: steps.review.outputs.delegated != 'true'
       - run: npm run typecheck
+        if: steps.review.outputs.delegated != 'true'
       - run: npm run test:coverage
+        if: steps.review.outputs.delegated != 'true'
       - run: npm run build
+        if: steps.review.outputs.delegated != 'true'

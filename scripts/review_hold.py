@@ -23,11 +23,22 @@ the pull request's author, counted by the guard, that names exactly the head - a
   exists, it re-runs the newest
   completed run of each held workflow for that head whose step `review 1` did not pass. A re-run keeps the
   `pull_request` event, its head, its read-only token and the privileges of the actor who started it, so a fork's code
-  never runs with more.
+  never runs with more. The sweep also cancels the queued and running runs whose head no open pull request has any
+  more (`cancel_stale`, ADR-817): a closed pull request's runs would otherwise still take runners of the organization.
 
 `CONFIG` is the configuration: the copy of this file on the default branch is the one both halves run, so a pull
 request cannot change it for itself. A new head is a new event: its runs wait for its own comment, and the
 concurrency group of each workflow cancels the runs of the older head as before.
+
+**Delegated to the platform CI** (ADR-817): before anything else the gate reads the commit statuses of the head. When
+the newest `agent/ci` status of the head was created by an app `CONFIG.platform_ci` names (the bot account of the app
+"agent CI", spec 16 section 18), the platform's CI controller checks this head in its own VMs - after the same Review 1
+hold - and the guard's lifecycle refuses Ready until that status is `success` (`pr_lifecycle.ci_state`: every commit
+status that is not `success` blocks). The gate then passes with `DELEGATED` and writes `delegated=true` to
+`$GITHUB_OUTPUT`; the workflows skip their suites and their deciding jobs pass without running them, so the head takes
+a few short GitHub jobs instead of up to 27 (ADR-552). A head without such a status - a fork's pull request, one a
+person opened directly on GitHub, or any head while `CONFIG.platform_ci` is empty - is gated and tested on GitHub as
+before. A status another account posted never delegates.
 """
 
 from __future__ import annotations
@@ -61,6 +72,9 @@ RELEASED = "the defect-free Review 1 comment of this head exists"
 OFF = "the default branch holds no pull request CI"
 RELEASE_PULL = "the release pull request is not held"
 NO_RELEASE = "the release workflow is not active, so nothing would start a held run again"
+DELEGATED = "the platform CI checks this head (agent/ci); the guard waits for its status"
+PLATFORM_CONTEXT = "agent/ci"
+"""The aggregate commit status of the platform's CI controller (`agent_runner.ci.aggregate.CONTEXT`)."""
 MAX_ATTEMPTS = 3
 """A run is re-run by the release while its attempt is below this; a gate that keeps failing stays failed."""
 LIST_RUNS = 100
@@ -72,6 +86,7 @@ SWEEP_PULLS = 20
 _REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 _HELD_CONCLUSIONS = ("cancelled", "failure")
+_STALE_STATUSES = ("queued", "in_progress")
 _HELD_STEP = frozenset({"cancelled", "failure", "skipped"})
 """How the step `review 1` of a held pull request run ends: failed, cancelled, or skipped when the checkout of the
 default branch before it failed (on a pull request nothing else skips it)."""
@@ -84,12 +99,17 @@ class HoldError(Exception):
 @dataclass(frozen=True)
 class HoldConfig:
     """Which workflows wait for Review 1, the workflow that releases them, and the release pull requests that never
-    wait (ADR-655 section 4): `release_pairs` names each as (base, head) of this repository's own branches."""
+    wait (ADR-655 section 4): `release_pairs` names each as (base, head) of this repository's own branches.
+    `platform_ci` names the bot accounts (`<slug>[bot]`) of the app "agent CI" whose `agent/ci` status on a head
+    delegates its suites to the platform CI (ADR-817); empty: nothing is delegated."""
 
     enabled: bool
     workflows: tuple[str, ...]
     release_workflow: str
     release_pairs: tuple[tuple[str, str], ...]
+    platform_ci: tuple[str, ...] = ()
+    event_workflow: str = ""
+    """The pull request event signal of the guard (`a38-pr-event.yml`): the sweep cancels its stale runs too."""
 
 
 CONFIG = HoldConfig(
@@ -103,6 +123,7 @@ CONFIG = HoldConfig(
     release_workflow=".github/workflows/platform-review-hold.yml",
     # develop -> staging -> main (ADR-758): each commit of both was reviewed in its own pull request to develop
     release_pairs=(("staging", "develop"), ("main", "staging")),
+    event_workflow=".github/workflows/a38-pr-event.yml",
 )
 
 
@@ -176,14 +197,34 @@ def gate(api: Callable[[], Any], config: HoldConfig, event: PullEvent) -> tuple[
     """Whether the jobs of `event` may start, and why (module docstring). `api` makes the client only when needed."""
     if not config.enabled:
         return True, OFF
+    client: Any = None
+    if config.platform_ci:
+        client = api()
+        if platform_checks(client, event.repo, event.head, config.platform_ci):
+            return True, DELEGATED
     if event.head_repo == event.repo and (event.base_ref, event.head_ref) in config.release_pairs:
         return True, RELEASE_PULL
-    client = api()
+    client = client if client is not None else api()
     if not release_active(client, event.repo, config):
         return True, NO_RELEASE
     if review_1_at(client, repo=event.repo, number=event.number, head=event.head):
         return True, RELEASED
     return False, HELD
+
+
+def platform_checks(api: Any, repo: str, head: str, apps: Sequence[str]) -> bool:
+    """Whether the newest `agent/ci` status of `head` was created by the bot account of an app of `apps` (module
+    docstring, "Delegated to the platform CI"). GitHub lists the statuses of a commit newest first; only the newest of
+    the context counts, so a status another account posted later takes the delegation away instead of granting it."""
+    for item in api.paginate(f"/repos/{repo}/commits/{head}/statuses"):
+        status = _object(item, "commit status")
+        if status.get("context") != PLATFORM_CONTEXT:
+            continue
+        creator = status.get("creator")
+        login = creator.get("login") if isinstance(creator, Mapping) else None
+        kind = creator.get("type") if isinstance(creator, Mapping) else None
+        return kind == "Bot" and isinstance(login, str) and login in apps
+    return False
 
 
 def release_active(api: Any, repo: str, config: HoldConfig) -> bool:
@@ -295,6 +336,52 @@ def _restarted(api: Any, repo: str, run_id: int, attempt: int) -> bool:
     return run.get("status") != "completed" or (type(newer) is int and newer > attempt)
 
 
+def stale_runs(api: Any, config: HoldConfig, repo: str) -> list[int]:
+    """Queued and running `pull_request` runs of the held workflows and of `config.event_workflow` whose head is the
+    head of no open pull request (ADR-817): a closed or merged pull request's runs, which no newer push of the same
+    pull request cancels through the workflow's concurrency group. On 2026-12-08 19 of 58 queued runs belonged to two
+    closed pull requests and had waited 23 hours for one of the organization's 20 runners. A fork's run counts by its
+    head SHA as well; a run of an open pull request's current head is never touched."""
+    heads = {sha for sha, _number, _author in _open_pulls(api, repo)}
+    paths = {*config.workflows, *((config.event_workflow,) if config.event_workflow else ())}
+    found = [
+        run
+        for status in _STALE_STATUSES
+        for run in _runs(api, repo, f"event=pull_request&status={status}")
+        if run.get("path") in paths and run.get("head_sha") not in heads
+    ]
+    return sorted({run["id"] for run in found if type(run.get("id")) is int})
+
+
+def cancel_stale(api: Any, config: HoldConfig, repo: str, *, dry_run: bool = False) -> list[str]:
+    """Cancel the runs of `stale_runs`; one that ended meanwhile (`409`) is no error."""
+    writes: list[str] = []
+    for run_id in stale_runs(api, config, repo):
+        if dry_run:
+            writes.append(f"dry-run:cancel:{run_id}")
+            continue
+        status, _data, _headers = api.request("POST", f"/repos/{repo}/actions/runs/{run_id}/cancel")
+        if status in (202, 409):
+            writes.append(f"cancel:{run_id}" if status == 202 else f"cancel:{run_id}:ended")
+        else:
+            raise HoldError(f"cancel of workflow run {run_id} answered HTTP {status}")
+    return writes
+
+
+def _open_pulls(api: Any, repo: str) -> list[tuple[str, int, int]]:
+    """`(head SHA, number, author ID)` of every open pull request."""
+    found: list[tuple[str, int, int]] = []
+    for item in api.paginate(f"/repos/{repo}/pulls?state=open"):
+        pull = _object(item, "pull request")
+        sha = _object(pull.get("head"), "pull request head").get("sha")
+        number = pull.get("number")
+        user = pull.get("user")
+        author = user.get("id") if isinstance(user, Mapping) else None
+        if isinstance(sha, str) and type(number) is int and type(author) is int:
+            found.append((sha, number, author))
+    return found
+
+
 def sweep_numbers(api: Any, config: HoldConfig, repo: str) -> list[int]:
     """Open pull requests whose current head has a failed or cancelled run of a held workflow among the newest and a
     comment of the author that may be its Review 1 (`_candidate`).
@@ -303,15 +390,7 @@ def sweep_numbers(api: Any, config: HoldConfig, repo: str) -> list[int]:
     Review 1; a reviewed head whose release was missed has older runs. The sweep therefore reads the comments of at
     most `SWEEP_CHECKS` pull requests, those with the newest held runs, and names at most `SWEEP_PULLS` of them that
     have such a comment: every read shares the repository's hourly token quota with the guard."""
-    heads: dict[str, tuple[int, int]] = {}
-    for item in api.paginate(f"/repos/{repo}/pulls?state=open"):
-        pull = _object(item, "pull request")
-        sha = _object(pull.get("head"), "pull request head").get("sha")
-        number = pull.get("number")
-        user = pull.get("user")
-        author = user.get("id") if isinstance(user, Mapping) else None
-        if isinstance(sha, str) and type(number) is int and type(author) is int:
-            heads[sha] = (number, author)
+    heads = {sha: (number, author) for sha, number, author in _open_pulls(api, repo)}
     found = sorted(
         (
             run
@@ -391,6 +470,13 @@ def release(
             writes.extend(release_pull(api, config, repo=repo, number=number, dry_run=dry_run))
         except (HoldError, GuardError) as exc:
             errors.append(f"#{number}: {exc}")
+    inputs = payload.get("inputs")
+    every_open = isinstance(inputs, Mapping) and inputs.get("all_open") in (True, "true")
+    if event_name == "schedule" or (event_name == "workflow_dispatch" and every_open):
+        try:
+            writes.extend(cancel_stale(api, config, repo, dry_run=dry_run))
+        except (HoldError, GuardError) as exc:
+            errors.append(f"stale runs: {exc}")
     return {"ok": not errors, "writes": writes, "errors": errors}
 
 
@@ -430,6 +516,15 @@ def _summary(env: Mapping[str, str], text: str) -> None:
             handle.write(f"### {STEP}\n\n{text}\n")
 
 
+def _output(env: Mapping[str, str], name: str, value: str) -> None:
+    """One output of the gate's step (`$GITHUB_OUTPUT`); the job `review 1` passes it on to the jobs that need it.
+    Without the file (a run outside Actions) the line goes nowhere."""
+    path = env.get("GITHUB_OUTPUT")
+    if path:
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(f"{name}={value}\n")
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -455,6 +550,9 @@ def main(
             passed, reason = gate(lambda: factory(_token(environ)), config, event)
             if passed:
                 print(f"{STEP}: {reason} ({event.head[:12]})")
+                if reason == DELEGATED:
+                    _output(environ, "delegated", "true")
+                    _summary(environ, f"{DELEGATED} (`{event.head}`).")
                 return 0
             print(f"::error title={STEP}::{HELD}")
             _summary(environ, f"{HELD} (`{event.head}`); platform-review-hold starts this run again once it exists.")

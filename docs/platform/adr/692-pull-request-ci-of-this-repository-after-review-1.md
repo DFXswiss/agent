@@ -2,7 +2,9 @@
 
 Status: Accepted (2026-12-07); partly superseded by [ADR-758](758-three-environments-each-follows-its-branch.md)
 (2026-12-07): the release pull requests that are not held are `develop` -> `staging` and `staging` -> `main`, no
-longer `develop` -> `main`, and pushes to `staging` run the suites as well
+longer `develop` -> `main`, and pushes to `staging` run the suites as well; extended by
+[ADR-817](817-ci-never-queues-for-hours.md) (2026-12-08): the gate delegates a head the platform CI checks (built
+switched off), and the release sweep cancels the runs of closed pull requests
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
