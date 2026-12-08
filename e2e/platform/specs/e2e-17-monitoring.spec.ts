@@ -223,7 +223,7 @@ test('@E2E-17 @R-7.1 @R-7.2 @R-7.3 @R-7.4 @R-7.5 @R-7.6 @R-7.7 @R-13.4 @R-15.3 @
     await expect(page).toHaveURL(new RegExp(`/o/${org}/devices$`));
     const deviceItem = page.locator(`[data-testid="devices.item"][data-device="${uuid(device)}"]`);
     await expect(deviceItem.getByTestId('devices.item.online')).toHaveAttribute('data-online', 'true');
-    await expect(deviceItem.getByTestId('devices.item.unreachable')).toHaveCount(0);
+    await expect(deviceItem.getByTestId('devices.item.reachable')).toHaveCount(0);
     // the badge follows the hub's flag (a small device may be low already before the capacity is lowered)
     const lowAtStart = (await deviceOf()).capacity_low;
     await expect(deviceItem.getByTestId('devices.item.capacity-low')).toHaveCount(lowAtStart ? 1 : 0);

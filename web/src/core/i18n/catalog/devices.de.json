@@ -105,7 +105,6 @@
   "network.total": "Netzwerk: ↓ {rx} ↑ {tx} gesamt",
   "uptime": "Läuft seit {value}",
   "pool": "Vorbereitete VMs: {count}",
-  "unreachable": "Nicht erreichbar",
   "state.sync_fatal": "Synchronisation gestoppt",
   "vms.toggle": "VMs Ihrer Workgroups ({count})"
 }

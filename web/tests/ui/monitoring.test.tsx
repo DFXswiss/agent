@@ -256,7 +256,8 @@ describe('monitoring screen', () => {
     await cards();
     const first = within(device(DEV));
     expect(first.getByTestId('devices.item.name')).toHaveTextContent('Device without a name');
-    expect(first.getByTestId('devices.item.unreachable')).toHaveTextContent('Unreachable');
+    expect(first.getByTestId('devices.item.reachable')).toHaveTextContent('Unreachable');
+    expect(first.getByTestId('devices.item.reachable')).toHaveAttribute('data-reachable', 'false');
     expect(first.queryByTestId('devices.item.state')).toBeNull();
     // no uptime in the sample: no sentence for it; the totals of the network without the hub's rates
     expect(first.queryByTestId('devices.item.uptime')).toBeNull();
@@ -272,7 +273,7 @@ describe('monitoring screen', () => {
     expect(second.getByTestId('devices.item.online')).toHaveTextContent('Offline');
     expect(second.getByTestId('devices.item.age')).toHaveTextContent('No data');
     expect(second.queryByTestId('devices.item.state')).toBeNull();
-    expect(second.queryByTestId('devices.item.unreachable')).toBeNull();
+    expect(second.queryByTestId('devices.item.reachable')).toBeNull();
     expect(second.queryByTestId('devices.item.disk')).toBeNull();
     expect(second.queryByTestId('devices.item.network')).toBeNull();
     expect(second.getByTestId('devices.item.pool')).toHaveTextContent('Prepared VMs: 1');
@@ -468,7 +469,7 @@ describe('monitoring screen', () => {
     );
     const first = within(device(DEV));
     expect(first.getByTestId('devices.item.network')).toHaveTextContent('Network: ↓ 1,000 B/s ↑ 500 B/s');
-    expect(first.queryByTestId('devices.item.unreachable')).toBeNull();
+    expect(first.queryByTestId('devices.item.reachable')).toBeNull();
     expect(first.getByTestId('devices.item.uptime')).toHaveTextContent('Running for 1 h');
     fireEvent.click(first.getByTestId('devices.item.vms-toggle'));
     fireEvent.click(within(vm('vm-00000001')).getByTestId('monitoring.vm.sessions-toggle'));

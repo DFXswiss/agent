@@ -106,10 +106,16 @@ export function Charts(props: {
   );
 }
 
-function Reachable(props: { readonly sample: Sampled; readonly prefix: string }) {
+/** The reachability of a sampled entity; `onlyUnreachable` (a device card, where presence already says the device is
+ *  there) shows it only while the entity is not reachable. */
+export function Reachable(props: {
+  readonly sample: Sampled;
+  readonly prefix: string;
+  readonly onlyUnreachable?: boolean;
+}) {
   const { t } = useI18n();
   const reachable = props.sample.latest?.reachable ?? null;
-  if (reachable === null) return null;
+  if (reachable === null || (reachable && props.onlyUnreachable === true)) return null;
   return (
     <span className="text-sm" data-testid={`${props.prefix}.reachable`} data-reachable={String(reachable)}>
       {t(reachable ? 'monitoring.reachable' : 'monitoring.unreachable')}

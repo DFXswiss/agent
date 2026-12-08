@@ -90,7 +90,7 @@ test('shows device, VM and session with units, live values, charts and the capac
   await expect(item.getByTestId('devices.item.memory')).toContainText('memory in use');
   await expect(item.getByTestId('devices.item.disk')).toContainText('200 GiB of 1,000 GiB disk space in use');
   await expect(item.getByTestId('devices.item.uptime')).toContainText('Running for 3 d 4 h');
-  await expect(item.getByTestId('devices.item.unreachable')).toHaveCount(0);
+  await expect(item.getByTestId('devices.item.reachable')).toHaveCount(0);
   await expect(item).toHaveAttribute('data-stale', 'false');
   await expect(item.getByTestId('devices.item.capacity-low')).toHaveCount(0);
   await expect(item.getByTestId('devices.item.age')).toContainText(/Updated \d+ s ago/);

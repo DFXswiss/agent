@@ -18,7 +18,7 @@ import type { RowAttributes } from '../../lists/WindowedList';
 import { Chips } from '../members/Chips';
 import { BUTTON } from '../members/ActionDialog';
 import { Age, Toggle } from '../monitoring/parts';
-import { Charts, useTree } from '../monitoring/rows';
+import { Charts, Reachable, useTree } from '../monitoring/rows';
 import { vmsKey } from '../monitoring/tree';
 import { useUnits } from '../monitoring/units';
 import { Bar, CapacityBars, CapacityLow } from './Capacity';
@@ -159,7 +159,6 @@ export function DeviceCard({ card }: { readonly card: CardRow }) {
   const name = deviceName(t, row);
   const hub = row.hub;
   const wgName = (wg: string) => names.get(wg) ?? t('devices.wg.unnamed');
-  const reachable = monitored?.latest?.reachable ?? null;
   const state = monitored?.latest?.state ?? null;
   const measured = card.stale ? 'text-gray-600' : '';
   return (
@@ -174,11 +173,7 @@ export function DeviceCard({ card }: { readonly card: CardRow }) {
         <span className="text-sm" data-testid="devices.item.online" data-online={String(hub?.online ?? false)}>
           {hub === null ? t('devices.presence.unknown') : hub.online ? t('devices.online') : t('devices.offline')}
         </span>
-        {reachable === false && (
-          <span className="text-sm text-red-900" data-testid="devices.item.unreachable">
-            {t('devices.unreachable')}
-          </span>
-        )}
+        {monitored !== null && <Reachable sample={monitored} prefix="devices.item" onlyUnreachable />}
         {state === 'sync_fatal' && (
           <span
             className="rounded bg-red-100 px-2 text-sm text-red-900"
