@@ -11,9 +11,6 @@ import {
   setSubscriptionMailbox,
   subscriptionDevices,
 } from '../../core/credentials/subscriptions';
-
-/** The failure code of a check without a device because the login program is missing (`noDeviceCause`). */
-const LOGIN_CLI_MISSING = 'login_cli_missing';
 import { type PreparedRequest, requestErrorCode } from '../../core/requests/client';
 import { useI18n } from '../i18n';
 import { BUTTON, PRIMARY } from '../settings/sections/credentials/DevicePicker';
@@ -22,6 +19,9 @@ import { useReason } from '../settings/sections/github/reason';
 import { useAppEnv } from '../shell/context';
 import { EMPTY_MAILBOX, MailboxFields, type MailboxDraft, mailboxOf } from './fields';
 import '../../core/i18n/lazy/subscription-login';
+
+/** The failure code of a check without a device because the login program is missing (`noDeviceCause`). */
+const LOGIN_CLI_MISSING = 'login_cli_missing';
 
 function CheckOutcome({ prepared }: { readonly prepared: PreparedRequest }) {
   const { t } = useI18n();

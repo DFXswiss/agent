@@ -286,6 +286,30 @@ describe('adding several subscriptions', () => {
     expect(none).toHaveAttribute('data-code', 'login_cli_missing');
     expect(none).toHaveTextContent('the login program is missing on the device');
     fireEvent.click(screen.getByTestId('subbatch.close'));
+    // the device that runs logins side by side is offline: no cause to name, the general text
+    features(t, PARALLEL);
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));
+    fireEvent.click(screen.getByTestId('submanage.add-several'));
+    type('subbatch.entry.0.name', 'One');
+    type('subbatch.entry.1.name', 'Two');
+    t.client.on('GET /v1/me/devices', () => ({
+      devices: [
+        {
+          device_id: t.device.id,
+          kind: 'platform',
+          org_id: t.org,
+          wg_ids: [t.wg],
+          online: false,
+          last_seen_at: null,
+          features: PARALLEL,
+        },
+      ],
+    }));
+    fireEvent.click(screen.getByTestId('subbatch.start'));
+    const offline = await screen.findByTestId('subbatch.no-device');
+    expect(offline).toHaveAttribute('data-code', '');
+    expect(offline).toHaveTextContent('No platform device can log in several subscriptions at once right now.');
+    fireEvent.click(screen.getByTestId('subbatch.close'));
     features(t, PARALLEL);
     await act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));
     fireEvent.click(screen.getByTestId('submanage.add-several'));
