@@ -88,6 +88,8 @@ SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
         {"functions", "digest", "smoke_path"},
     ),
     "cloudflare.pages_rollback": ({"project", "deployment_id"}, set()),
+    # ADR-775 (LOKI-01)
+    "loki.query": ({"query"}, {"since_minutes", "start", "end", "limit", "direction", "step"}),
 }
 MANDATORY = [
     "agent.dfx.swiss",

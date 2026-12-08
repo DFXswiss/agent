@@ -48,6 +48,8 @@ const VIEWS: Readonly<Record<string, string>> = {
   SubscriptionRequests: 'src/ui/screens/home/HomeScreen.tsx',
   PeopleView: 'src/ui/screens/home/HomeScreen.tsx',
   TaskModel: 'src/ui/task-tabs/details/DetailsTab.tsx',
+  // ADR-775: the release of a workgroup for production logs and the record of its log queries
+  ProductionLogsSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
 };
 
 /** View components rendered by several modules, with why that is one place. */

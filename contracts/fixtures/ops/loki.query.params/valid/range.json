@@ -1,0 +1,8 @@
+{
+  "query": "sum(rate({app=\"api\"}[1m]))",
+  "start": "2026-12-01T10:00:00.000Z",
+  "end": "2026-12-01T12:00:00.000Z",
+  "limit": 1000,
+  "direction": "forward",
+  "step": 60
+}

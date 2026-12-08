@@ -2508,6 +2508,16 @@ of them (`14-community.md` §4.2).
 - **Background jobs** (§11): catch-up offers the support slots of released workgroups (keys from the verified platform
   log); the owed-rotation job rotates released workgroups the hub lists in `rotation_pending` after a person left.
 
+### 12.8b Production logs (ADR-775, LOKI-01)
+
+- **Workgroup settings, section "Production logs"** (readers of the workgroup; the switch only for admins of the
+  organization): whether the workgroup's sessions may query the production logs through the hub, who released it and
+  since when, whether the platform holds a login at the log store, and the record of the workgroup's log queries newest
+  first - the query text, time range, limit, direction, outcome and number of entries, never a log line
+  (`GET /v1/workgroups/{wg}/logs`, paged with `before`; `PUT /v1/workgroups/{wg}/logs {enabled}`;
+  `web/src/core/wg-settings/productionLogs.ts`). The agent tool does the same with
+  `agent-platform wg logs --wg <id> [--on|--off]`.
+
 ### 12.9 UI health (early warning, ADR-086 §5)
 
 `core/monitoring/longtasks.ts` counts main-thread blocks over 200 ms (`PerformanceObserver('longtask')`; where the

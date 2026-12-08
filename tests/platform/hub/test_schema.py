@@ -593,6 +593,29 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     "github_default": [("scope", T), ("scope_id", U), ("identity_id", U), ("set_by", U), ("set_at", TS)],
     # the workgroups a company GitHub record is enabled for (ADR-113, migration 0060)
     "github_enablement": [("identity_id", U), ("wg_id", U), ("set_by", U), ("set_at", TS)],
+    # production logs (ADR-775, migration 0096_production_logs): the released workgroups and the record of every query
+    # the hub ran for a session (the LogQL text and metadata, never a log line)
+    "logs_release": [("wg_id", U), ("org_id", U), ("set_by", U), ("set_at", TS)],
+    "log_query": [
+        ("operation_id", U),
+        ("attempt", INT),
+        ("org_id", U),
+        ("wg_id", U),
+        ("task_id", U),
+        ("session_id", U),
+        ("owner_id", U),
+        ("triggered_by", U),
+        ("device_id", U),
+        ("logql", T),
+        ("range_start", TS),
+        ("range_end", TS),
+        ("row_limit", INT),
+        ("direction", T),
+        ("outcome", T),
+        ("entries", INT),
+        ("started_at", TS),
+        ("finished_at", TS),
+    ],
     # the public part of a company record that holds a GitHub App (ADR-681, migration 0080_github_app)
     "github_app": [("identity_id", U), ("app_id", BI), ("slug", T), ("set_by", U), ("set_at", TS)],
     # own rights profiles of orgs and workgroups (KOR-51, migration 0036, ADR-094)
@@ -1105,6 +1128,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "credential_notice": ("device_id", "owner_id", "kind"),
     "github_default": ("scope", "scope_id"),
     "github_enablement": ("identity_id", "wg_id"),
+    "log_query": ("operation_id", "attempt"),  # ADR-775
     "agent_profile": ("scope", "scope_id", "name"),
     "task_mode": ("task_id", "mode"),
     "metric_sample": ("entity_kind", "entity_id", "ts"),
@@ -1327,6 +1351,12 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("audit", "(org_id, at) WHERE (org_id IS NOT NULL)"),
         ("audit", "(actor_id, at) WHERE ((actor_id IS NOT NULL) AND (org_id IS NULL))"),
         ("audit", "(agent_id, at) WHERE (agent_id IS NOT NULL)"),
+        # production logs, migration 0096_production_logs (ADR-775)
+        ("logs_release", "(org_id)"),
+        ("log_query", "(wg_id, started_at DESC, operation_id DESC)"),
+        ("log_query", "(owner_id, started_at DESC)"),
+        ("log_query", "(task_id, started_at DESC)"),
+        ("log_query", "(started_at) WHERE (finished_at IS NULL)"),
     ],
 )
 def test_named_indexes(owner: psycopg.Connection[Any], table: str, definition: str) -> None:
@@ -1533,9 +1563,9 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
         granted = _privileges(owner, migrated_db.writer_role, table)
         if table == "schema_version":
             assert granted == {"SELECT"}
-        elif table in ("event_audit_cover", "task_counter", "event_pruned"):
-            # a cursor the audit job moves (ADR-063), the task numbers, never reused (KOR-52), and the counts of the
-            # pruned terminal output (HOT-37): never removed
+        elif table in ("event_audit_cover", "task_counter", "event_pruned", "log_query"):
+            # a cursor the audit job moves (ADR-063), the task numbers, never reused (KOR-52), the counts of the
+            # pruned terminal output (HOT-37) and the record of the log queries (ADR-775): never removed
             assert granted == {"SELECT", "INSERT", "UPDATE"}
         elif table in APPEND_ONLY or table == "market_price":
             # the market prices (ADR-477 section 7) are append-only for the writer by its grant alone: no refuse-change

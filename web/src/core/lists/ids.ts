@@ -38,6 +38,8 @@ export const LIST_IDS = [
   // the support area (ADR-096): the releases of a support person, the tasks of a released workgroup
   'support.releases',
   'support.tasks',
+  // the record of the production log queries of a workgroup (ADR-775 section 3)
+  'wg-settings.logs',
 ] as const;
 
 export type ListId = (typeof LIST_IDS)[number];
