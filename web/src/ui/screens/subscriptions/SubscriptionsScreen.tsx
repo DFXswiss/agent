@@ -134,7 +134,7 @@ function useSubscriptionsPage(rangeId: string | null) {
     if (own !== null) void navigate(loginPath(own));
   }, [own, navigate]);
   return {
-    locked: unlocked ? null : loginTarget(location.pathname, location.search),
+    locked: unlocked ? null : loginTarget(location.pathname, location.search, location.hash),
     rows,
     now,
     fable,

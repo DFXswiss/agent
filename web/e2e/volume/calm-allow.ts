@@ -13,11 +13,9 @@ import { runDir } from './completeness.ts';
 
 /** The work packages of `docs/platform/calm-pages-work-packages.md`. */
 export const WORK_PACKAGES = ['WP-1', 'WP-2', 'WP-3', 'WP-4', 'WP-5', 'WP-6', 'WP-7', 'WP-8'] as const;
-/** The pages converted in the pull request that adds the guard: listed until that conversion is committed. */
-export const IN_THIS_PULL_REQUEST = 'PR-796';
 
 export interface Allowed {
-  readonly wp: (typeof WORK_PACKAGES)[number] | typeof IN_THIS_PULL_REQUEST;
+  readonly wp: (typeof WORK_PACKAGES)[number];
   readonly reason: string;
 }
 

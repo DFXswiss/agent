@@ -159,7 +159,7 @@ export function CommunityScreen() {
     const org = app.landingOrg();
     if (org !== null) app.activate(org);
   }, [app, engine, unlocked]);
-  if (!unlocked) return <Navigate to={loginTarget(location.pathname, location.search)} replace />;
+  if (!unlocked) return <Navigate to={loginTarget(location.pathname, location.search, location.hash)} replace />;
   return (
     <main
       className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4"

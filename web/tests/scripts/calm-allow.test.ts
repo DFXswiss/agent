@@ -16,7 +16,6 @@ import {
   calmFile,
   calmTable,
   findingsOf,
-  IN_THIS_PULL_REQUEST,
   readCalm,
   stalePasses,
   WORK_PACKAGES,
@@ -56,7 +55,7 @@ describe('calm-page allow-list', () => {
   });
 
   it('names a work package and a reason for every entry', () => {
-    const known: readonly string[] = [...WORK_PACKAGES, IN_THIS_PULL_REQUEST];
+    const known: readonly string[] = WORK_PACKAGES;
     for (const [id, entry] of Object.entries(CALM_ALLOW)) {
       expect(known, id).toContain(entry.wp);
       expect(entry.reason.trim().length, id).toBeGreaterThan(10);
@@ -66,9 +65,7 @@ describe('calm-page allow-list', () => {
   // the document comes with the pull request that adds the guard: checked from the moment it exists
   it.runIf(existsSync(PACKAGES))('names only work packages the work-package document describes', () => {
     const text = readFileSync(PACKAGES, 'utf8');
-    const named = [...new Set(Object.values(CALM_ALLOW).map((entry) => entry.wp))].filter(
-      (wp) => wp !== IN_THIS_PULL_REQUEST,
-    );
+    const named = [...new Set(Object.values(CALM_ALLOW).map((entry) => entry.wp))];
     expect(named.filter((wp) => !new RegExp(`\\b${wp}\\b`).test(text))).toEqual([]);
   });
 });

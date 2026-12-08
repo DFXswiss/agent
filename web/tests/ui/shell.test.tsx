@@ -12,7 +12,7 @@ import { blockOrg } from '../../src/core/store/slices/orgs';
 import { boot } from '../../src/ui/app/boot';
 import { useAppEnv } from '../../src/ui/shell/context';
 import { errorCode } from '../../src/ui/shell/errors';
-import { loginTarget, needsUnlock, safeNext } from '../../src/ui/shell/guard';
+import { afterSignIn, loginTarget, needsUnlock, safeNext } from '../../src/ui/shell/guard';
 import { navTarget } from '../../src/ui/shell/Nav';
 import { browserSupported, type SupportScope } from '../../src/ui/shell/support';
 import { FakeAuthenticator } from '../core/account/authenticator';
@@ -82,6 +82,26 @@ describe('helpers', () => {
     expect(safeNext('/\\evil.example')).toBeNull();
     expect(safeNext('https://evil.example')).toBeNull();
     expect(safeNext(null)).toBeNull();
+  });
+
+  it('carries the fragment of a page through the sign-in in the fragment of the login address, never in next', () => {
+    // the search text of a full list holds sealed names: the query (`next`) reaches the hub, a fragment never does
+    expect(loginTarget('/subscriptions/all', '?sort=least-free', '#q=B%C3%BCro')).toBe(
+      '/login?next=%2Fsubscriptions%2Fall%3Fsort%3Dleast-free#q=B%C3%BCro',
+    );
+    expect(loginTarget('/o/x', '', '')).toBe('/login?next=%2Fo%2Fx');
+    // back after the sign-in: the page asked for with its fragment
+    expect(afterSignIn('/subscriptions/all?sort=least-free', '#q=B%C3%BCro', '/app')).toBe(
+      '/subscriptions/all?sort=least-free#q=B%C3%BCro',
+    );
+    expect(afterSignIn('/settings', '', '/app')).toBe('/settings');
+    // a next that names its own fragment keeps it
+    expect(afterSignIn('/subscriptions/access#settings-credentials', '#q=x', '/app')).toBe(
+      '/subscriptions/access#settings-credentials',
+    );
+    // without a usable next the start page, which the fragment does not belong to
+    expect(afterSignIn(null, '#q=x', '/app')).toBe('/app');
+    expect(afterSignIn('//evil.example', '#q=x', '/app')).toBe('/app');
   });
 
   it('maps errors onto catalog codes', () => {

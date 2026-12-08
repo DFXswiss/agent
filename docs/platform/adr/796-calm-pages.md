@@ -177,7 +177,9 @@ the review enforces the others (REVIEW.md "Calm pages").
 paragraph and principle 1). A search text in the query would reach the hub when the address is reloaded or opened
 from a bookmark; the task table keeps its search out of the address for that reason. The search text therefore stands
 in the fragment of the address (`#q=…`), which a browser never sends, and is read from there; sorts and filters with
-closed values or IDs stand in the query. See open decision D-796-4.
+closed values or IDs stand in the query. On the way through the sign-in the fragment of the page is carried as the
+fragment of the login address (`/login?next=<path and query>#q=…`), never inside `next`, and put back after the
+sign-in. See open decision D-796-4.
 
 ### 3. The building blocks
 

@@ -85,12 +85,16 @@ const ACTION = 'inline-flex min-h-11 items-center font-semibold text-blue-800 un
 /** Opens a login of a subscription where it is shown (the full page); without it the line links to it. */
 export type OnLogin = (row: SubscriptionRow) => void;
 
-/** A line that opens and closes: its state, and the props of its button and of what it opens. `held`: a search holds
- *  the line open, so what it finds is seen without a click on every level; its button still closes it. */
-function useOpen(held = false) {
+/** A line that opens and closes: its state, and the props of its button and of what it opens. `query`: the search
+ *  text of the page – a search holds the line open, so what it finds is seen without a click on every level; its
+ *  button still closes it, for that search text only: another text is another search and opens it again. */
+function useOpen(query = '') {
+  const held = query !== '';
   const [chosen, setChosen] = useState(false);
-  // closed by hand while a search holds it open
-  const [shut, setShut] = useState(false);
+  // the search text during which the line was closed by hand
+  const [shutFor, setShutFor] = useState<string | null>(null);
+  const shut = shutFor === query;
+  const setShut = (toggle: (value: boolean) => boolean) => setShutFor(toggle(shut) ? query : null);
   const open = held ? !shut : chosen;
   const id = useId();
   return {
@@ -690,7 +694,7 @@ function TotalLine({
   readonly children: (id: string) => ReactNode;
 }) {
   const { t, age, release, netText } = useTexts();
-  const { open, button, id } = useOpen(shown.query !== '');
+  const { open, button, id } = useOpen(shown.query);
   const held = members(totals, shown);
   const measured = held.some((entry) => entry.account.measuredAt !== null);
   // what the browser knows: how many of them ask their owner to act (a login or a check for humans)

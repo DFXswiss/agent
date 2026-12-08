@@ -15,12 +15,28 @@ export function needsUnlock(pathname: string): boolean {
   return PROTECTED.some((pattern) => pattern.test(pathname));
 }
 
-/** `/login?next=<path>` for the current location. */
-export function loginTarget(pathname: string, search: string): string {
-  return `/login?next=${encodeURIComponent(pathname + search)}`;
+/**
+ * `/login?next=<path>` for the current location. The fragment of the location (`hash`: the search text of a full list,
+ * `#q=…`, which holds sealed names and must never reach the hub – ADR-796, D-796-4; an anchor of a page) is carried
+ * as the fragment of the login address, which a browser never sends, and never inside `next`, which is part of the
+ * query; `afterSignIn` puts it back.
+ */
+export function loginTarget(pathname: string, search: string, hash = ''): string {
+  return `/login?next=${encodeURIComponent(pathname + search)}${hash}`;
 }
 
 /** The `next` of a sign-in if it is a local path (`/x`, never `//host` or a URL), else null. */
 export function safeNext(value: string | null): string | null {
   return value !== null && /^\/(?![/\\])/.test(value) ? value : null;
+}
+
+/**
+ * Where a sign-in leads: the safe `next` with the fragment the login address carried for it (`loginTarget`), or
+ * `start` without a usable `next` – the fragment belongs to the page that was asked for, never to the start page. A
+ * `next` that names a fragment itself keeps its own.
+ */
+export function afterSignIn(next: string | null, hash: string, start: string): string {
+  const path = safeNext(next);
+  if (path === null) return start;
+  return path.includes('#') ? path : `${path}${hash}`;
 }

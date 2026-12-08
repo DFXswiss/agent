@@ -751,6 +751,12 @@ describe('the page', () => {
     await waitFor(() => expect(landing.router.state.location.pathname).toBe('/login'));
     expect(landing.router.state.location.search).toBe('?next=%2Fsubscriptions');
     expect(screen.queryByTestId('subscriptions.page')).toBeNull();
+    cleanup();
+    // the search text of the full list goes through the sign-in in the fragment, never in `next`
+    const searched = mount(t, ALL, '/subscriptions/all?sort=least-free#q=gamma');
+    await waitFor(() => expect(searched.router.state.location.pathname).toBe('/login'));
+    expect(searched.router.state.location.search).toBe('?next=%2Fsubscriptions%2Fall%3Fsort%3Dleast-free');
+    expect(searched.router.state.location.hash).toBe('#q=gamma');
   });
 
   it('tells the hub what only the owner knows and reads the course of the chart with the figures', async () => {
@@ -896,10 +902,20 @@ describe('the page', () => {
     // a level held open still closes by its button
     toggle(category('view'), false);
     expect(category('view')).toHaveAttribute('data-open', 'no');
+    // closed for that search only: another search text opens the level again, so its matches are seen
     fireEvent.change(search, { target: { value: 'DELTA' } });
+    expect(category('view')).toHaveAttribute('data-open', 'yes');
+    expect(shownKeys()).toEqual([id(6)]);
+    // closed and opened again by its button within one search
+    toggle(category('view'), false);
     expect(category('view')).toHaveAttribute('data-open', 'no');
     toggle(category('view'), true);
     expect(shownKeys()).toEqual([id(6)]);
+    // and a third search finds every level open again, whatever was closed before
+    toggle(category('workspace'), false);
+    fireEvent.change(search, { target: { value: 'gamma' } });
+    expect(category('workspace')).toHaveAttribute('data-open', 'yes');
+    expect(shownKeys()).toEqual([id(5)]);
     // without a search the levels are as the person left them: closed
     fireEvent.change(search, { target: { value: '' } });
     expect(router.state.location.hash).toBe('');

@@ -92,7 +92,7 @@ export function Layout() {
     };
   }, [app]);
   if (!unlocked && needsUnlock(location.pathname)) {
-    return <Navigate to={loginTarget(location.pathname, location.search)} replace />;
+    return <Navigate to={loginTarget(location.pathname, location.search, location.hash)} replace />;
   }
   // the public landing page (06-web.md section 2.4a) brings its own header and footer, in the look of dfx.swiss
   if (location.pathname === '/') return <Outlet />;

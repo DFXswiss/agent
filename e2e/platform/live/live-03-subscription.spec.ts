@@ -10,7 +10,7 @@
 // endpoint refuses the token - none (documented in `<iteration>/live/live-03.json`, no failure).
 import { expect, test } from '../fixtures/test.ts';
 import { chooseModelAccess, expectNoCredentialLeak, mainUsage } from '../fixtures/model.ts';
-import { navTo } from '../fixtures/nav.ts';
+import { openAllSubscriptions } from '../fixtures/nav.ts';
 import { home, onboard, platformDevice, poolReady, sendPrompt, uuid } from '../fixtures/platform.ts';
 import { depositCredential, required, writeResult } from './helpers.ts';
 
@@ -77,8 +77,9 @@ test('@LIVE-03 @R-4.2 @R-6.5 @R-14.4 @R-P.6 @R-P.10 @live @needs-vm subscription
     results.usage_endpoint = windows.length > 0 ? 'quotas available' : 'quotas not available';
     results.quota_windows = windows.map((row) => row.window).sort();
     results.bridged_requests = bridged.bridged ?? 0;
-    // the own subscription is a row of the overview "My subscriptions", its windows on the third level (ADR-642)
-    await navTo(page, 'subscriptions');
+    // the own subscription is a row of the overview "My subscriptions"; its windows are on the third level of its
+    // full list (ADR-642, ADR-796)
+    await openAllSubscriptions(page);
     const category = page.getByTestId('subscriptions.section');
     await category.getByTestId('subscriptions.section.toggle').click();
     const account = category.getByTestId('subscriptions.account');

@@ -57,7 +57,7 @@ function useUsagePage(): { readonly locked: string | null; readonly subs: Subscr
   const unlocked = useStore((state) => state.session.phase === 'unlocked', app.store);
   const subs = useSubscriptions();
   const now = useNow(true, TICK_MS);
-  return { locked: unlocked ? null : loginTarget(location.pathname, location.search), subs, now };
+  return { locked: unlocked ? null : loginTarget(location.pathname, location.search, location.hash), subs, now };
 }
 
 export function SubscriptionUsageScreen() {

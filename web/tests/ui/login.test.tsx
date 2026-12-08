@@ -76,6 +76,22 @@ describe('LoginScreen', () => {
     await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${user.org}`));
   });
 
+  it('gives the page it returns to the fragment the login address carried for it', async () => {
+    // a search text of a full list (ADR-796): in the fragment of the login address, never in `next`
+    const { router } = await loginPage({ path: `/login?next=${encodeURIComponent('/settings?tab=x')}#q=abc` });
+    fireEvent.click(screen.getByTestId('login.submit'));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/settings'));
+    expect(router.state.location.search).toBe('?tab=x');
+    expect(router.state.location.hash).toBe('#q=abc');
+  });
+
+  it('drops the fragment when the next target is not used', async () => {
+    const { router, user } = await loginPage({ path: '/login?next=//evil.example#q=abc' });
+    fireEvent.click(screen.getByTestId('login.submit'));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${user.org}`));
+    expect(router.state.location.hash).toBe('');
+  });
+
   it('reports a cancelled gesture and a refused sign-in', async () => {
     const { auth, hub } = await loginPage();
     auth.refuse = 'NotAllowedError';
