@@ -84,10 +84,10 @@ export function deviceLabel(input: string): string | null {
 
 export { type Capacity, type CapacityFigures, type CpuUse, isCapacity, type MemoryUse } from './capacity';
 
-/** The optional details of a capacity report that are present and well-formed, in display order. */
+/** The optional details of a capacity report that are present and well-formed, in display order (the installed memory
+ *  is none: it always stands beside the memory bar, `CapacityBars`, ADR-760). */
 export const DETAIL_FIELDS = [
   'cpus',
-  'memory_total_mib',
   'disk_free_mib',
   'vms_running',
   'sessions_active',
@@ -103,22 +103,16 @@ export type DetailField = (typeof DETAIL_FIELDS)[number];
 
 /** `[field, value]` of every reported detail (malformed values are left out), each only where no bar of the device
  *  card names it (one presentation per piece of information, 06-web.md section 12.3b, ADR-760): the cores only while
- *  there is no CPU bar (the hub's `cpu_use` in cores), the installed memory only without the memory bar (a row with the
- *  hub's `memory_use`, whose bar names it beside itself), the free disk only while there is no disk bar (`diskBar`, the
+ *  there is no CPU bar (the hub's `cpu_use` in cores), the free disk only while there is no disk bar (`diskBar`, the
  *  measured use of the same volume). */
 export function capacityDetails(
-  hub: Pick<HubDevice, 'capacity' | 'cpu_use'> & { readonly memory_use?: HubDevice['memory_use'] },
+  hub: Pick<HubDevice, 'capacity' | 'cpu_use'>,
   diskBar = false,
 ): [DetailField, number][] {
   const record = hub.capacity as unknown as Record<string, unknown>;
   const cpuBar = hub.cpu_use !== null && hub.cpu_use.cores !== null;
-  const installed = record.memory_total_mib;
-  const named = hub.memory_use !== undefined && count(installed);
   const shown = DETAIL_FIELDS.filter(
-    (field) =>
-      !(field === 'cpus' && cpuBar) &&
-      !(field === 'memory_total_mib' && named) &&
-      !(field === 'disk_free_mib' && diskBar),
+    (field) => !(field === 'cpus' && cpuBar) && !(field === 'disk_free_mib' && diskBar),
   );
   return shown.flatMap((field): [DetailField, number][] => (count(record[field]) ? [[field, record[field]]] : []));
 }

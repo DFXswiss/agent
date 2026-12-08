@@ -37,9 +37,9 @@ load), and the details "Memory: 32 GiB" and "Free disk" repeated what the cells 
 2. **What the card shows**, each figure once: name, kind, presence, a stopped synchronisation, "Unreachable", the
    capacity badge with its (i), decertified; last seen, version and the age of the measured values (greyed when stale);
    the memory bar with "32 GiB installed; the bar counts the memory above the reserve the system keeps for itself" beside it (the runner's `memory_total_mib`; the client computes no reserve, E-58), the promise and the queue; the
-   CPU bar; the disk bar ("10 GiB of 100 GiB disk space in use", the measured volume); network, uptime and the prepared
-   VMs as sentences; the capacity details that no bar names (the cores only without a CPU bar, the installed memory only
-   when the memory line cannot name it, the free disk only without a disk bar); whom a platform device serves; the
+   CPU bar; the disk bar ("10 GiB of 100 GiB disk space in use", the measured volume, only with the hub's `disk_share`); network, uptime and the prepared
+   VMs as sentences; the capacity details that no bar names (the cores only without a CPU bar, the free disk only without
+   a disk bar; the installed memory is never a detail, it always stands beside the memory bar); whom a platform device serves; the
    workgroups; "VMs of your workgroups (n)" and "Charts"; the controls of an admin.
 3. **The drill-down.** "VMs of your workgroups (n)" opens the rows of the monitoring tree below the card in the same
    windowed list (ADR-086 §1): the VMs with their resources, memory inside and "Sessions (n of limit)", their sessions

@@ -174,7 +174,6 @@ describe('labels, the command and capacity', () => {
     } as Capacity;
     expect(capacityDetails({ capacity: full, cpu_use: null })).toEqual([
       ['cpus', 8],
-      ['memory_total_mib', 16384],
       ['vms_running', 2],
       ['sessions_active', 3],
       ['sessions_per_vm', 16],
@@ -186,16 +185,11 @@ describe('labels, the command and capacity', () => {
     expect(capacityDetails({ ...percent!, capacity: { ...percent!.capacity, cpus: 4 } })).toEqual([['cpus', 4]]);
   });
 
-  it('leaves out what a bar of the device card names: the installed memory and, with a disk bar, the free disk', () => {
+  it('leaves out what a bar of the device card names: the installed memory always, the free disk with a disk bar', () => {
     const capacity = { ...CAPACITY, memory_total_mib: 32_768, disk_free_mib: 10_240 } as Capacity;
-    const memory = (budget: number) => ({ used_mib: 0, budget_mib: budget, share: 0, short: false, low_below_mib: 0 });
-    // the memory bar names the installed 32 GiB beside itself (ADR-760)
-    expect(capacityDetails({ capacity, cpu_use: null, memory_use: memory(28_672) })).toEqual([
-      ['disk_free_mib', 10_240],
-    ]);
-    expect(capacityDetails({ capacity, cpu_use: null, memory_use: memory(28_672) }, true)).toEqual([]);
-    // without the hub's memory figures there is no memory bar to name it: it stays a detail
-    expect(capacityDetails({ capacity, cpu_use: null }, true)).toEqual([['memory_total_mib', 32_768]]);
+    // the memory bar names the installed 32 GiB beside itself (ADR-760): it is never a detail
+    expect(capacityDetails({ capacity, cpu_use: null })).toEqual([['disk_free_mib', 10_240]]);
+    expect(capacityDetails({ capacity, cpu_use: null }, true)).toEqual([]);
   });
 
   it('chooses the decimals of the hub’s load and bound in cores', () => {

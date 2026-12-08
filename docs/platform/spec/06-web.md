@@ -1762,8 +1762,8 @@ Without a switch by hand the VM stays on its version; a switch continues the ses
   with the words that the bar counts the memory above the reserve the system keeps ("32 GiB installed; the bar counts
   the memory above the reserve the system keeps for itself"; the client computes no reserve, E-58), so the bar's "18 of
   28 GiB" is never read as a second figure of the same memory; the sample's own CPU and memory figures are not shown
-  (the bars carry the hub's, the charts both series), and the details leave out what a bar names (the installed memory,
-  and the free disk while there is a disk bar). R-7.2 stays met on the card: CPU and RAM by their bars, storage by the
+  (the bars carry the hub's, the charts both series), and the details leave out what a bar names (the installed memory is
+  never a detail, it always stands beside the memory bar; the free disk only while there is no disk bar). R-7.2 stays met on the card: CPU and RAM by their bars, storage by the
   disk bar or the free disk, network, runtime as uptime, reachability as presence and "Unreachable", state as presence
   and a stopped synchronisation, free capacity as the rest of the memory bar, the prepared VMs and the capacity badge;
   the history of each in its charts.
@@ -1786,8 +1786,7 @@ Without a switch by hand the VM stays on its version; a switch continues the ses
   not report its cores; a hub that names no reasons is said to be older instead; an (i) still open when a poll ends the
   warning stays and says that the warning has ended); the fleet page (`/platform/fleet`) names the same reasons in its badge, the
   queue there with its number ("VMs waiting for memory: 2", the card has it in its queue line), and the details CPUs
-  (only while there is no CPU bar, which names the cores; §12.3b), memory (only while the memory line cannot name it),
-  free disk (only while there is no disk bar), running
+  (only while there is no CPU bar, which names the cores; §12.3b), free disk (only while there is no disk bar), running
   VMs, active sessions and the limits "sessions per VM" and "VMs" (ADR-075; the VMs themselves with their workgroup and
   "Sessions (3 of 16)", the limit the hub's `session_limit`, are the drill-down of the card, ADR-760); for a platform device the line "Organizations served: 12" and, when it joined this
   organization by itself, "Joined by itself, without an assignment by an admin" (`serves` of the hub's list, ADR-471;

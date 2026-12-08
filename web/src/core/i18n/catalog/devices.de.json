@@ -71,7 +71,6 @@
   "rename.confirm": "Speichern",
   "whole-org": "Ganze Organisation",
   "detail.cpus": "CPUs: {value}",
-  "detail.memory_total_mib": "Arbeitsspeicher: {value} GiB",
   "detail.disk_free_mib": "Freier Speicherplatz: {value} GiB",
   "detail.vms_running": "Laufende VMs: {value}",
   "detail.sessions_active": "Aktive Sessions: {value}",

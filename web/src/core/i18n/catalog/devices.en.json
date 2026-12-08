@@ -71,7 +71,6 @@
   "rename.confirm": "Save",
   "whole-org": "Whole organization",
   "detail.cpus": "CPUs: {value}",
-  "detail.memory_total_mib": "Memory: {value} GiB",
   "detail.disk_free_mib": "Free disk: {value} GiB",
   "detail.vms_running": "Running VMs: {value}",
   "detail.sessions_active": "Active sessions: {value}",
