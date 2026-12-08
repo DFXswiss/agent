@@ -90,9 +90,13 @@ each held workflow whose step `review 1` did not run, below the third attempt) a
 - otherwise, when there is a held run or the event is a review comment, checks the Review 1 comment of the current head
   with the guard's own function; when the guard counts it, it sets the label `CI` and re-runs the held runs.
 
-The sweep reads the newest 100 runs of each held conclusion (`success` - a held run under this ADR -, `failure`,
-`cancelled`), names a pull request with the label `CI` or ready for review without a read, reads the comments of at
-most 40 other pull requests and releases at most 20.
+The sweep reads one page (100) of the newest completed `pull_request` runs of each held workflow, so the runs of other
+workflows never push a held run out of its window (a held run under this ADR ends `success`). For each open pull
+request it takes the newest of those runs per held workflow for the current head and names the pull request only
+when one of them is held (one job-list read each) and its trigger may be met: the label `CI` or ready for review
+without a further read, otherwise a comment of the author that may be its Review 1 (one read). Pull requests with the
+newest runs come first, at most 60 job and comment reads are spent and at most 20 pull requests are named, so a
+labelled pull request whose runs all ran never takes a place.
 
 ### 4. Cancelling
 

@@ -71,16 +71,14 @@ NO_RELEASE = "the release workflow is not active, so nothing would start a held 
 MAX_ATTEMPTS = 3
 """A run is re-run by the release while its attempt is below this; a gate that keeps failing stays failed."""
 LIST_RUNS = 100
-"""One page of workflow runs: the runs of one head, or the newest runs of one conclusion for the sweep."""
-SWEEP_CHECKS = 40
-"""The sweep reads the comments of at most this many pull requests, those with the newest held runs (one read each)."""
+"""One page of workflow runs: the runs of one head, or the newest completed runs of one held workflow for the sweep."""
+SWEEP_READS = 60
+"""The sweep reads at most this many job lists and comment lists (one read each) to confirm a held run and its
+trigger."""
 SWEEP_PULLS = 20
-"""The sweep releases at most this many of them (about ten reads each)."""
+"""The sweep releases at most this many pull requests, each with a confirmed held run (about ten reads each)."""
 _REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _SHA_RE = re.compile(r"^[0-9a-f]{40}$")
-_HELD_CONCLUSIONS = ("success", "failure", "cancelled")
-"""How a held run ends: `success` with its heavy jobs skipped (ADR-823), `failure` when its gate could not decide or
-under the gate before ADR-823, `cancelled` when GitHub cancelled it."""
 _HELD_STEP = frozenset({"cancelled", "failure", "skipped"})
 """How the step `review 1` of a held pull request run ends: skipped when the trigger was not met or the gate could not
 decide (ADR-823), failed or cancelled under the gate before ADR-823."""
@@ -372,15 +370,17 @@ def _restarted(api: Any, repo: str, run_id: int, attempt: int) -> bool:
     return run.get("status") != "completed" or (type(newer) is int and newer > attempt)
 
 
-def sweep_numbers(api: Any, config: HoldConfig, repo: str) -> list[int]:
-    """Open pull requests whose current head has a run of a held workflow among the newest of each held conclusion and
-    whose trigger may be met: the label `CI` or ready for review (from the list, no read), or a comment of the author
-    that may be its Review 1 (`_candidate`, one read).
+def _completed_runs(api: Any, repo: str, path: str) -> list[Mapping[str, Any]]:
+    """The newest completed `pull_request` runs of one held workflow: one page per workflow, so the runs of other
+    workflows never push a held run out of the sweep's window."""
+    name = path.rsplit("/", 1)[-1]
+    query = f"event=pull_request&status=completed&per_page={LIST_RUNS}"
+    data = _object(api.get_json(f"/repos/{repo}/actions/workflows/{name}/runs?{query}"), "workflow run list")
+    return [_object(run, "workflow run") for run in _list(data.get("workflow_runs"), "workflow runs")]
 
-    Every push of a draft without the label leaves a held run, so the newest held runs belong mostly to pull requests
-    still being pushed; a head whose release was missed has older runs. The sweep therefore reads the comments of at
-    most `SWEEP_CHECKS` pull requests and names at most `SWEEP_PULLS`: every read shares the repository's hourly token
-    quota with the guard."""
+
+def _open_heads(api: Any, repo: str) -> dict[str, tuple[int, int, bool]]:
+    """Current head SHA -> (number, author ID, label `CI` or ready) of every readable open pull request."""
     heads: dict[str, tuple[int, int, bool]] = {}
     for item in api.paginate(f"/repos/{repo}/pulls?state=open"):
         pull = _object(item, "pull request")
@@ -390,33 +390,80 @@ def sweep_numbers(api: Any, config: HoldConfig, repo: str) -> list[int]:
         author = user.get("id") if isinstance(user, Mapping) else None
         if isinstance(sha, str) and type(number) is int and type(author) is int:
             heads[sha] = (number, author, bool(triggered(pull)))
-    found = sorted(
-        (
-            run
-            for conclusion in _HELD_CONCLUSIONS
-            for run in _runs(api, repo, f"event=pull_request&status={conclusion}")
-            if run.get("path") in config.workflows and run.get("head_sha") in heads
-        ),
-        key=_run_key,
-        reverse=True,
-    )
-    seen: set[int] = set()
-    checked = 0
-    numbers: list[int] = []
-    for run in found:
-        sha = str(run.get("head_sha"))
-        number, author, released = heads[sha]
-        if number in seen:
+    return heads
+
+
+def _newest_runs(api: Any, config: HoldConfig, repo: str, heads: Mapping[str, object]) -> dict[str, list[Any]]:
+    """Head SHA -> the newest completed run of each held workflow for that head, newest first."""
+    newest: dict[tuple[str, str], Mapping[str, Any]] = {}
+    for path in config.workflows:
+        for run in _completed_runs(api, repo, path):
+            sha = run.get("head_sha")
+            if isinstance(sha, str) and sha in heads:
+                key = (sha, path)
+                if key not in newest or _run_key(run) > _run_key(newest[key]):
+                    newest[key] = run
+    by_head: dict[str, list[Any]] = {}
+    for (sha, _path), run in newest.items():
+        by_head.setdefault(sha, []).append(run)
+    return {sha: sorted(runs, key=_run_key, reverse=True) for sha, runs in by_head.items()}
+
+
+@dataclass
+class _Budget:
+    """The reads the sweep may still spend on job and comment lists (`SWEEP_READS`)."""
+
+    left: int
+
+    def take(self) -> bool:
+        if self.left <= 0:
+            return False
+        self.left -= 1
+        return True
+
+
+def _any_held(api: Any, repo: str, runs: Sequence[Mapping[str, Any]], budget: _Budget) -> bool:
+    """Whether one of the runs, below `MAX_ATTEMPTS`, is held; a job list that cannot be read counts as held, so the
+    release names the error."""
+    for run in runs:
+        run_id, attempt = run.get("id"), run.get("run_attempt")
+        if type(run_id) is not int or type(attempt) is not int or attempt >= MAX_ATTEMPTS:
             continue
-        if len(numbers) >= SWEEP_PULLS:
+        if not budget.take():
+            return False
+        try:
+            if _held(api, repo, run_id):
+                return True
+        except (HoldError, GuardError):
+            return True
+    return False
+
+
+def sweep_numbers(api: Any, config: HoldConfig, repo: str) -> list[int]:
+    """Open pull requests whose current head has a confirmed held run and whose trigger may be met.
+
+    For each open pull request the newest completed run of each held workflow for its current head is taken from one
+    page of each held workflow's completed runs. A pull request is named only when one of those runs is held (`_held`,
+    one read each, below `MAX_ATTEMPTS`) and its trigger may be met: the label `CI` or ready for review (from the list,
+    no read), or a comment of the author that may be its Review 1 (`_candidate`, one read). Pull requests with the
+    newest runs come first; the job and comment reads are bounded by `SWEEP_READS` and the names by `SWEEP_PULLS`, so a
+    pull request whose runs are all released never takes a place: every read shares the repository's hourly token quota
+    with the guard. A read that fails names the pull request, so its release names the error."""
+    heads = _open_heads(api, repo)
+    by_head = _newest_runs(api, config, repo, heads)
+    budget = _Budget(SWEEP_READS)
+    numbers: list[int] = []
+    for sha in sorted(by_head, key=lambda head: _run_key(by_head[head][0]), reverse=True):
+        if len(numbers) >= SWEEP_PULLS or budget.left <= 0:
             break
-        seen.add(number)
+        number, author, released = heads[sha]
+        if not _any_held(api, repo, by_head[sha], budget):
+            continue
         if released:
             numbers.append(number)
             continue
-        if checked >= SWEEP_CHECKS:
-            continue
-        checked += 1
+        if not budget.take():
+            break
         try:
             comments = api.paginate(f"/repos/{repo}/issues/{number}/comments")
         except GuardError:

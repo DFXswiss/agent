@@ -653,14 +653,21 @@ def signal_run(
     }
 
 
-def sweep_github(
-    runs_failed: list[dict[str, Any]],
-    runs_cancelled: list[dict[str, Any]],
-    runs_success: list[dict[str, Any]] | None = None,
-) -> GitHub:
+def completed_route(path: str) -> str:
+    """One page of a held workflow's completed `pull_request` runs, the sweep's only list of runs."""
+    name = path.rsplit("/", 1)[-1]
+    return f"/repos/{REPO}/actions/workflows/{name}/runs?event=pull_request&status=completed&per_page=100"
+
+
+def jobs_route(run_id: int) -> str:
+    return f"/repos/{REPO}/actions/runs/{run_id}/jobs?filter=latest&per_page=100"
+
+
+def sweep_github(runs: dict[str, list[dict[str, Any]]], held: set[int]) -> GitHub:
     """Open pull requests 7 (head HEAD, its Review 1 posted), 8 (head OLD, its Review 1 posted), 11 (head `c...`, no
     comment), 13 (a draft with the label `CI`), 14 (ready for review) and three that cannot be read (a number that is
-    no integer, no head SHA, no author)."""
+    no integer, no head SHA, no author). `runs` are the completed runs of each held workflow; the runs in `held` have
+    their step `review 1` skipped, every other run's passed."""
     github = GitHub()
     github.set(
         f"/repos/{REPO}/pulls?state=open&per_page=100",
@@ -689,61 +696,92 @@ def sweep_github(
     github.set(f"/repos/{REPO}/issues/7/comments?per_page=100", 200, [comment(review_body())])
     github.set(f"/repos/{REPO}/issues/8/comments?per_page=100", 200, [comment(review_body(head=OLD))])
     github.set(f"/repos/{REPO}/issues/11/comments?per_page=100", 200, [comment("LGTM")])
-    for conclusion, runs in (("failure", runs_failed), ("cancelled", runs_cancelled), ("success", runs_success or [])):
-        github.set(
-            f"/repos/{REPO}/actions/runs?event=pull_request&status={conclusion}&per_page=100",
-            200,
-            {"workflow_runs": runs},
-        )
+    for path in hold.CONFIG.workflows:
+        mine = runs.get(path, [])
+        github.set(completed_route(path), 200, {"workflow_runs": mine})
+        for item in mine:
+            github.set(jobs_route(item["id"]), 200, jobs("skipped" if item["id"] in held else "success"))
     return github
 
 
-def test_the_sweep_names_open_pull_requests_whose_held_head_may_have_its_trigger() -> None:
+def test_the_sweep_names_open_pull_requests_with_a_held_run_and_a_trigger_that_may_be_met() -> None:
     github = sweep_github(
-        [
-            run(1, TEST),
-            run(2, ".github/workflows/other.yml", sha=OLD),
-            run(3, STATIC, sha=BASE),  # a light check: never held
-            run(4, WEB, sha="c" * 40),  # pull request 11: held, but no Review 1 comment
-            run(6, RUNNER),  # a second held run of the same head names its pull request once
-            run(7, TEST, sha="d" * 40),  # pull request 12 has no readable author
-            run(8, TEST, sha="e" * 39 + "f"),  # no open pull request has this head
-        ],
-        [run(5, RUNNER, sha=OLD, conclusion="cancelled")],
-        # held under ADR-823: the run succeeded with its heavy jobs skipped; pull request 13 carries the label and 14 is
-        # ready, so neither needs a read of its comments
-        [run(9, TEST, sha=LABELLED_HEAD, conclusion="success"), run(10, WEB, sha=READY_HEAD, conclusion="success")],
+        {
+            TEST: [
+                run(1, TEST, conclusion="success"),  # pull request 7: held, its Review 1 posted
+                run(7, TEST, sha="d" * 40),  # pull request 12 has no readable author
+                run(8, TEST, sha="e" * 39 + "f"),  # no open pull request has this head
+                run(9, TEST, sha=LABELLED_HEAD, conclusion="success"),  # pull request 13: labelled, held
+            ],
+            WEB: [
+                run(4, WEB, sha="c" * 40),  # pull request 11: held, but no Review 1 comment
+                run(10, WEB, sha=READY_HEAD, conclusion="success"),  # pull request 14: ready, held
+            ],
+            RUNNER: [
+                run(5, RUNNER, sha=OLD, conclusion="cancelled"),  # pull request 8: held, its Review 1 posted
+                run(6, RUNNER),  # a second held run of the head of pull request 7 names it once
+            ],
+        },
+        held={1, 4, 5, 6, 7, 8, 9, 10},
     )
     assert hold.sweep_numbers(github.api(), hold.CONFIG, REPO) == [7, 8, 13, 14]
+    # the label and ready need no comment read
     assert not any(f"/issues/{number}/comments" in call for call in github.calls for number in (13, 14))
 
 
-def many_held(count: int, reviewed: set[int]) -> GitHub:
-    """`count` open pull requests 100.. with one held run each, the newest last; those in `reviewed` have their
-    Review 1 posted."""
+def test_the_sweep_names_no_pull_request_whose_newest_runs_are_released() -> None:
+    """A pull request whose newest run of each held workflow ran its jobs is not named, also when it carries the label,
+    and an older held run of the same workflow and head does not count: the newest decides, as in the release."""
+    github = sweep_github(
+        {
+            TEST: [
+                run(2, TEST, sha=LABELLED_HEAD, conclusion="success"),
+                run(1, TEST, sha=LABELLED_HEAD, at=BEFORE),  # held, but older than run 2 (GitHub lists newest first)
+                run(3, TEST, conclusion="success"),  # pull request 7: released
+                run(4, TEST, sha=READY_HEAD, attempt=hold.MAX_ATTEMPTS),  # held at its last attempt: never re-run
+            ]
+        },
+        held={1, 4},
+    )
+    assert hold.sweep_numbers(github.api(), hold.CONFIG, REPO) == []
+    assert not any("/comments" in call for call in github.calls)
+    assert jobs_route(1) not in " ".join(github.calls)
+    assert jobs_route(4) not in " ".join(github.calls)
+
+
+def many_held(
+    count: int, *, reviewed: set[int], labelled: set[int] | None = None, held: set[int] | None = None
+) -> GitHub:
+    """`count` open pull requests 100.. with one completed run of `test` each, the newest last; those in `reviewed`
+    have their Review 1 posted, those in `labelled` carry the label `CI`, and the runs of those in `held` (all by
+    default) are held."""
+    labelled = labelled or set()
     github = GitHub()
     shas = [f"{index + 1:040x}" for index in range(count)]
+    numbers = [100 + index for index in range(count)]
     github.set(
         f"/repos/{REPO}/pulls?state=open&per_page=100",
         200,
-        [{"number": 100 + index, "head": {"sha": sha}, "user": {"id": AUTHOR}} for index, sha in enumerate(shas)],
+        [
+            {
+                "number": number,
+                "head": {"sha": sha},
+                "user": {"id": AUTHOR},
+                "labels": [{"name": "CI"}] if number in labelled else [],
+            }
+            for number, sha in zip(numbers, shas, strict=True)
+        ],
     )
-    for index, sha in enumerate(shas):
-        body = [comment(review_body(head=sha))] if 100 + index in reviewed else []
-        github.set(f"/repos/{REPO}/issues/{100 + index}/comments?per_page=100", 200, body)
-    held = [
-        run(index, TEST, sha=sha, at=f"2026-12-07T10:{index:02d}:00Z", conclusion="success")
-        for index, sha in enumerate(shas)
-    ]
-    github.set(
-        f"/repos/{REPO}/actions/runs?event=pull_request&status=success&per_page=100", 200, {"workflow_runs": held}
-    )
-    for conclusion in ("failure", "cancelled"):
-        github.set(
-            f"/repos/{REPO}/actions/runs?event=pull_request&status={conclusion}&per_page=100",
-            200,
-            {"workflow_runs": []},
-        )
+    runs = []
+    for index, (number, sha) in enumerate(zip(numbers, shas, strict=True)):
+        body = [comment(review_body(head=sha))] if number in reviewed else []
+        github.set(f"/repos/{REPO}/issues/{number}/comments?per_page=100", 200, body)
+        runs.append(run(index, TEST, sha=sha, at=f"2026-12-07T10:{index:02d}:00Z", conclusion="success"))
+        is_held = held is None or number in held
+        github.set(jobs_route(index), 200, jobs("skipped" if is_held else "success"))
+    github.set(completed_route(TEST), 200, {"workflow_runs": runs})
+    for path in (WEB, RUNNER):
+        github.set(completed_route(path), 200, {"workflow_runs": []})
     return github
 
 
@@ -754,27 +792,67 @@ def test_the_sweep_finds_a_reviewed_head_behind_newer_pushes_without_review() ->
     assert hold.sweep_numbers(github.api(), hold.CONFIG, REPO) == [101]
 
 
-def test_the_sweep_releases_at_most_sweep_pulls_and_reads_at_most_sweep_checks() -> None:
-    count = hold.SWEEP_CHECKS + 5
+def test_the_sweep_finds_an_old_held_run_behind_more_labelled_pull_requests_than_it_names() -> None:
+    """Review 2 of #823: more than `SWEEP_PULLS` labelled pull requests whose newest runs ran, and one older labelled
+    pull request whose run is held: only that one is named, and the others take no place."""
+    count = hold.SWEEP_PULLS + 5
+    numbers = set(range(100, 100 + count))
+    github = many_held(count, reviewed=set(), labelled=numbers, held={100})
+    assert hold.sweep_numbers(github.api(), hold.CONFIG, REPO) == [100]
+    assert not any("/comments" in call for call in github.calls)
+
+
+def test_the_sweep_releases_at_most_sweep_pulls_and_reads_at_most_sweep_reads() -> None:
+    count = hold.SWEEP_PULLS + 5
     everyone = many_held(count, reviewed=set(range(100, 100 + count)))
     newest = list(range(100 + count - hold.SWEEP_PULLS, 100 + count))
     assert hold.sweep_numbers(everyone.api(), hold.CONFIG, REPO) == newest
-    oldest_only = many_held(count, reviewed={100})
-    assert hold.sweep_numbers(oldest_only.api(), hold.CONFIG, REPO) == []
-    assert sum("/comments" in call for call in oldest_only.calls) == hold.SWEEP_CHECKS
+    # nobody reviewed: two reads per pull request (its jobs, its comments) until the budget is spent
+    many = hold.SWEEP_READS // 2 + 5
+    nobody = many_held(many, reviewed={100})
+    assert hold.sweep_numbers(nobody.api(), hold.CONFIG, REPO) == []
+    reads = sum("/comments" in call or "/jobs" in call for call in nobody.calls)
+    assert reads == hold.SWEEP_READS
 
 
-def test_the_sweep_names_labelled_pull_requests_beyond_its_comment_reads() -> None:
-    """A pull request with the label `CI` costs the sweep no comment read, so it is named also after the sweep read
-    the comments of `SWEEP_CHECKS` pull requests."""
-    count = hold.SWEEP_CHECKS + 1
-    github = many_held(count, reviewed=set())
-    pulls = github.routes[f"/repos/{REPO}/pulls?state=open&per_page=100"]
-    assert isinstance(pulls, tuple)
-    listed = pulls[1]
-    listed[0]["labels"] = [{"name": "CI"}]  # the oldest held run: reached after every comment read
-    assert hold.sweep_numbers(github.api(), hold.CONFIG, REPO) == [100]
-    assert sum("/comments" in call for call in github.calls) == hold.SWEEP_CHECKS
+def test_the_sweep_stops_between_the_jobs_and_the_comments_when_the_budget_is_spent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(hold, "SWEEP_READS", 1)
+    github = many_held(1, reviewed={100})
+    assert hold.sweep_numbers(github.api(), hold.CONFIG, REPO) == []
+    assert sum("/jobs" in call for call in github.calls) == 1
+    assert not any("/comments" in call for call in github.calls)
+
+
+def test_the_sweep_stops_between_two_runs_of_a_head_when_the_budget_is_spent(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(hold, "SWEEP_READS", 1)
+    github = sweep_github(
+        {TEST: [run(1, TEST, sha=LABELLED_HEAD)], WEB: [run(2, WEB, sha=LABELLED_HEAD, at=BEFORE)]}, held={2}
+    )
+    assert hold.sweep_numbers(github.api(), hold.CONFIG, REPO) == []
+    assert jobs_route(2) not in " ".join(github.calls)
+
+
+def test_the_sweep_skips_runs_it_cannot_identify_and_names_a_pull_request_whose_jobs_it_cannot_read() -> None:
+    github = sweep_github(
+        {
+            TEST: [run(1, TEST) | {"id": "1"}, run(2, TEST, sha=LABELLED_HEAD) | {"run_attempt": None}],
+            WEB: [run(3, WEB, sha=READY_HEAD)],
+        },
+        held=set(),
+    )
+    github.set(jobs_route(3), 403, {"message": "denied"})
+    assert hold.sweep_numbers(github.api(), hold.CONFIG, REPO) == [14]
+
+
+def test_a_sweep_whose_run_list_is_malformed_names_nothing() -> None:
+    github = sweep_github({}, held=set())
+    github.set(completed_route(WEB), 200, {"workflow_runs": None})
+    with pytest.raises(hold.HoldError, match="workflow runs is not a list"):
+        hold.sweep_numbers(github.api(), hold.CONFIG, REPO)
+    github.set(completed_route(WEB), 200, {"workflow_runs": [{"head_sha": None}]})
+    assert hold.sweep_numbers(github.api(), hold.CONFIG, REPO) == []
 
 
 @pytest.mark.parametrize(
@@ -783,7 +861,7 @@ def test_the_sweep_names_labelled_pull_requests_beyond_its_comment_reads() -> No
         ("issue_comment", {"issue": {"number": 7, "pull_request": {}}}, [7]),
         ("issue_comment", {"issue": {"number": 7}}, []),
         ("issue_comment", {"issue": {"number": "7", "pull_request": {}}}, []),
-        # not a trigger of the release workflow (every run would leave a check run on the default branch's tip)
+        # a workflow_run of anything but the signal names nothing
         ("workflow_run", {"workflow_run": run(1, TEST) | {"head_branch": "feature"}}, []),
         ("workflow_dispatch", {"inputs": {"pr": "7"}}, [7]),
         ("workflow_dispatch", {"inputs": {"pr": "0"}}, []),
@@ -809,7 +887,7 @@ def test_the_sweep_names_labelled_pull_requests_beyond_its_comment_reads() -> No
 def test_each_release_event_names_the_pull_requests_it_may_release(
     event_name: str, payload: dict[str, Any], numbers: list[int]
 ) -> None:
-    github = sweep_github([run(1, TEST)], [])
+    github = sweep_github({TEST: [run(1, TEST)]}, held={1})
     found = hold.event_numbers(github.api(), hold.CONFIG, event_name=event_name, payload=payload, repo=REPO)
     assert found == numbers
 
@@ -854,13 +932,13 @@ def test_the_signal_matches_only_readable_open_pull_requests_of_its_head() -> No
 
 
 def test_a_pull_request_whose_comments_the_sweep_cannot_read_is_released_and_names_its_error() -> None:
-    github = sweep_github([run(1, TEST), run(2, TEST, sha=OLD)], [])
+    github = sweep_github({TEST: [run(1, TEST), run(2, TEST, sha=OLD)]}, held={1, 2})
     github.set(f"/repos/{REPO}/issues/8/comments?per_page=100", 403, {"message": "denied"})
     assert hold.sweep_numbers(github.api(), hold.CONFIG, REPO) == [7, 8]
 
 
 def test_one_pull_request_that_fails_does_not_stop_the_others() -> None:
-    github = sweep_github([run(2, TEST), run(3, TEST, sha=OLD)], [])
+    github = sweep_github({TEST: [run(2, TEST), run(3, TEST, sha=OLD)]}, held={2, 3})
     github.set(RUNS, 200, {"workflow_runs": [run(2, TEST)]})
     github.set(f"/repos/{REPO}/issues/{NUMBER}/comments?per_page=100", 200, [comment(review_body())])
     held_jobs(github, 2)
