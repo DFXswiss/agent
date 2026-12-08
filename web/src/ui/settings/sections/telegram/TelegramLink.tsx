@@ -1,6 +1,6 @@
 // "Link a Telegram account": the device request `telegram.link` to the device of the hosted orchestrator's main session
-// (`core/credentials/telegram.ts`). Without a running or paused hosted orchestrator the flow says so and points to the
-// page "Orchestrator". Otherwise it shows the code and the deep link to the bot, and follows the request
+// (`core/credentials/telegram.ts`). Without a hosted orchestrator on a device that is running, connecting or paused
+// (`LINK_PHASES`) the flow says so and points to the page "Orchestrator". Otherwise it shows the code and the deep link to the bot, and follows the request
 // (`useRequestView`, `checkProgress`): the expiry the hub keeps for the request (`expires_at` of its view, once read),
 // `done` (the runner wrote the record with the account; the section reads it again), expired (wrong codes never end the
 // request: the device counts them per Telegram sender) or another failure with its reason.

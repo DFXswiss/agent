@@ -40,7 +40,7 @@
   "accounts.full": "At most {count} accounts can be linked.",
   "link.start": "Link a Telegram account",
   "link.checking": "Looking for your hosted orchestrator…",
-  "link.no-orchestrator": "Linking needs your hosted orchestrator, running or paused. Start it on the page Orchestrator, then link the account here.",
+  "link.no-orchestrator": "Linking needs your hosted orchestrator on an execution device, running, connecting or paused. Start it on the page Orchestrator, then link the account here.",
   "link.open-orchestrator": "Go to the orchestrator",
   "link.code": "Send this code to your bot: /start {code}",
   "link.deep": "Open the bot in Telegram",

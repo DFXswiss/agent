@@ -423,8 +423,9 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The session's device could not reach the hub, the session's VM or its guest; do it again in a moment."
     ),
     ("no_device", "no_orchestrator"): (
-        "Linking a Telegram account needs the hosted orchestrator, running or paused, on an execution device: start it "
-        "on the page Orchestrator (`agent-platform api GET /v1/me/orchestrator` shows its status), then link again."
+        "Linking a Telegram account needs the hosted orchestrator, running, connecting or paused, on an execution "
+        "device: start it on the page Orchestrator (`agent-platform api GET /v1/me/orchestrator` shows its status), "
+        "then link again."
     ),
     ("not_found", "no_telegram_bot"): (
         "No Telegram bot is connected, or the stored one cannot be opened: connect one with `agent-platform telegram "

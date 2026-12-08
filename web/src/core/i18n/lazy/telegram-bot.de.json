@@ -40,7 +40,7 @@
   "accounts.full": "Höchstens {count} Konten können verknüpft werden.",
   "link.start": "Telegram-Konto verknüpfen",
   "link.checking": "Dein Hosted Orchestrator wird gesucht …",
-  "link.no-orchestrator": "Zum Verknüpfen braucht es deinen Hosted Orchestrator, laufend oder pausiert. Starte ihn auf der Seite Orchestrator und verknüpfe das Konto dann hier.",
+  "link.no-orchestrator": "Zum Verknüpfen braucht es deinen Hosted Orchestrator auf einem Ausführungsgerät, laufend, verbindend oder pausiert. Starte ihn auf der Seite Orchestrator und verknüpfe das Konto dann hier.",
   "link.open-orchestrator": "Zum Orchestrator",
   "link.code": "Sende deinem Bot diesen Code: /start {code}",
   "link.deep": "Bot in Telegram öffnen",
