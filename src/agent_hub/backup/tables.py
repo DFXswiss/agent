@@ -112,6 +112,12 @@ HISTORY_EXPORT: Mapping[str, str] = {
     ),
 }
 """The kept old values as they leave the hub: a VM start queue only with the entries of the org's own tasks."""
+CEREMONY_EXPORT: Mapping[str, str] = {
+    "challenge": "decode(repeat('00', 32), 'hex')",
+    "hub_value": "NULL::bytea",
+    "used_at": "COALESCE(used_at, %(now)s)",
+}
+"""A ceremony leaves the hub without its challenge and hub value, and spent (`TableRule("ceremony")`)."""
 PRESENCE_EXPORT: Mapping[str, str] = {"disconnected_at": "COALESCE(disconnected_at, %(now)s)"}
 """A device's last contact leaves the hub as ended at the latest at the export: a restored hub counts the device as
 offline until it connects to the restored hub (as without the row)."""
@@ -153,6 +159,12 @@ RULES: tuple[TableRule, ...] = (
     # access, and a restored hub has no working agent (the user pairs again).
     TableRule("agent", USER_ROWS, columns=AGENT_EXPORT),
     TableRule("request_nonce", ALL_ROWS),
+    # the nonces the replay window took out of the live table (rule E-66): hub-wide like the live rule - a key ID names
+    # a browser session, a device or an agent, whose rows the restore could not map to one file's selection
+    TableRule("request_nonce_removed", ALL_ROWS, append_only=True),
+    # the passkey ceremonies of the org's users without their secrets (rule E-66): no challenge (zeros, the column
+    # needs 32 bytes), no hub value, spent at the export at the latest, so a restored ceremony never completes
+    TableRule("ceremony", USER_ROWS, columns=CEREMONY_EXPORT),
     TableRule("device", "id = ANY(%(devices)s)"),
     TableRule("device_enrollment", DEVICE_ROWS),
     TableRule("invite", "org_id = %(org)s OR scope = 'platform'"),
@@ -319,7 +331,6 @@ RULES: tuple[TableRule, ...] = (
 
 EXCLUDED: Mapping[str, str] = {
     "schema_version": "the target is migrated by `agent-hub migrate`; the header names the applied migrations",
-    "ceremony": "passkey ceremonies live 300 s and are purged after a day; open ceremonies end with the old hub",
     "browser_watch": "runtime state: watch leases end within 30 s and the open streams write them again (KOR-44)",
     "browser_live": "runtime state: the latest live frame of a watched browser, replaced by the next one (KOR-44)",
     "push_key": (

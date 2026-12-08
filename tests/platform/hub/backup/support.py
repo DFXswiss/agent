@@ -799,10 +799,33 @@ class Estate:
                 (device.id, datetime(2026, 8, 13, 12, 0, tzinfo=UTC), device.id),  # a bucket start 100 days back
             ),
             ("DELETE FROM hub.metric_rollup WHERE ts < %s", (now - timedelta(days=90),)),
+            # a nonce that left the replay window (moved to its archive)
+            (
+                "INSERT INTO hub.request_nonce (key_id, nonce, seen_at) VALUES ('platform-root', 'old-nonce', %s)",
+                (now - timedelta(hours=1),),
+            ),
+            ("DELETE FROM hub.request_nonce WHERE nonce = 'old-nonce'", ()),
+            # a ceremony of a user of the org with its secrets (exported without them)
+            (
+                "INSERT INTO hub.ceremony (id, kind, challenge, user_id, hub_value, created_at, expires_at)"
+                " VALUES (%s, 'add_passkey', %s, %s, %s, %s, %s)",
+                (new_id(), bytes([7] * 32), scene.writer.id, bytes([9] * 32), now, now + timedelta(seconds=300)),
+            ),
+            # a notification of the other org for a user of this one, removed: its history belongs to the other org
+            (
+                "INSERT INTO hub.notification (id, recipient_id, kind, org_id, created_at)"
+                " VALUES (%s, %s, 'task.idle', (SELECT id FROM hub.org WHERE id <> %s LIMIT 1), %s)",
+                (OTHER_NOTIFICATION, scene.writer.id, org, now),
+            ),
+            ("DELETE FROM hub.notification WHERE id = %s", (OTHER_NOTIFICATION,)),
         ]
         with self.hub.pool.connection() as connection, connection.transaction():
             for statement, params in statements:
                 connection.execute(statement, params)
+
+
+OTHER_NOTIFICATION = "01930028-0000-7000-8000-0000000000c5"
+"""A removed notification of the other org for the writer (rule E-66: its history is the other org's)."""
 
 
 # --- files -----------------------------------------------------------------------------------------------------------

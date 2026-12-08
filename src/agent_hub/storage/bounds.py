@@ -93,7 +93,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "retention",
             "passkey ceremonies live 300 s, purged after a day; kept in row_history without challenge and hub value",
         ),
-        "request_nonce": ("retention", "request nonces expire with their time window"),
+        "request_nonce": (
+            "retention",
+            "request nonces leave the replay window after 600 s (request_nonce.purge and every insert); live rows move"
+            " to request_nonce_removed",
+        ),
         "browser_live": ("latest", "the newest live frame of a watched browser, replaced by the next"),
         "browser_watch": ("retention", "watch leases end within 30 s"),
         "dedupe_slot": ("retention", "duplicate slots expire with their operation type's window"),

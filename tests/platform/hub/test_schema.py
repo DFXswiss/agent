@@ -1377,7 +1377,10 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("metric_rollup_removed", "(device_id)"),
         ("request_nonce_removed", "(key_id)"),
         # the owner of a removed credential record for the history of its cascade children (`github_app`)
-        ("row_history", "(((row_key ->> 'id'::text))) WHERE ((table_name = 'credential'::text) AND (op = 'delete'::text))"),
+        (
+            "row_history",
+            "(((row_key ->> 'id'::text))) WHERE ((table_name = 'credential'::text) AND (op = 'delete'::text))",
+        ),
     ],
 )
 def test_named_indexes(owner: psycopg.Connection[Any], table: str, definition: str) -> None:

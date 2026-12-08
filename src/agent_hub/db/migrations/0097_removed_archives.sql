@@ -2,8 +2,11 @@
 -- the hub does not delete; pattern A of `agent_hub.storage.history`).
 --
 -- The checkpoints and logs (`context_object`, `context_chunk`), the attachments (`attachment_object`,
--- `attachment_chunk`), the outbox receipts (`outbox_receipt`) and the monitoring series (`metric_sample`,
--- `metric_rollup`) keep their retention jobs: what readers load stays bounded (ADR-111). Each deleted row - by a job,
+-- `attachment_chunk`), the outbox receipts (`outbox_receipt`), the monitoring series (`metric_sample`,
+-- `metric_rollup`) and the request nonces of the signature gate (`request_nonce`: one per signed request, kept only
+-- for the replay window in the live table) keep their retention jobs: what readers load stays bounded (ADR-111). A
+-- replay check reads only the live table, so a moved nonce is never accepted or refused anew. Each deleted row - by a
+-- job,
 -- by the commit of a newer checkpoint, by the previous hub code during a rollout, or by `ON DELETE CASCADE` from its
 -- object or task - is copied by an AFTER DELETE trigger into `hub.<table>_removed`: the live columns with the same
 -- names and types, every one nullable, no foreign key and no check (a row is kept as it was, whatever later rules
@@ -288,3 +291,31 @@ ALTER TABLE hub.metric_rollup_removed ENABLE ALWAYS TRIGGER metric_rollup_remove
 ALTER TABLE hub.metric_rollup_removed ENABLE ALWAYS TRIGGER metric_rollup_removed_no_truncate;
 REVOKE ALL ON hub.metric_rollup_removed FROM PUBLIC;
 GRANT SELECT ON hub.metric_rollup_removed TO {writer};
+
+CREATE TABLE hub.request_nonce_removed (
+  removed_seq bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  removed_at  timestamptz NOT NULL DEFAULT now(),
+  key_id      text        NULL,
+  nonce       text        NULL,
+  seen_at     timestamptz NULL
+);
+CREATE INDEX request_nonce_removed_export ON hub.request_nonce_removed (key_id);
+CREATE FUNCTION hub.request_nonce_removed() RETURNS trigger
+  LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  INSERT INTO hub.request_nonce_removed (key_id, nonce, seen_at)
+    VALUES (OLD.key_id, OLD.nonce, OLD.seen_at);
+  RETURN NULL;
+END
+$$;
+REVOKE ALL ON FUNCTION hub.request_nonce_removed() FROM PUBLIC;
+CREATE TRIGGER request_nonce_removed AFTER DELETE ON hub.request_nonce
+  FOR EACH ROW EXECUTE FUNCTION hub.request_nonce_removed();
+CREATE TRIGGER request_nonce_removed_no_change BEFORE UPDATE OR DELETE ON hub.request_nonce_removed
+  FOR EACH ROW EXECUTE FUNCTION hub.refuse_change();
+CREATE TRIGGER request_nonce_removed_no_truncate BEFORE TRUNCATE ON hub.request_nonce_removed
+  FOR EACH STATEMENT EXECUTE FUNCTION hub.refuse_change();
+ALTER TABLE hub.request_nonce_removed ENABLE ALWAYS TRIGGER request_nonce_removed_no_change;
+ALTER TABLE hub.request_nonce_removed ENABLE ALWAYS TRIGGER request_nonce_removed_no_truncate;
+REVOKE ALL ON hub.request_nonce_removed FROM PUBLIC;
+GRANT SELECT ON hub.request_nonce_removed TO {writer};

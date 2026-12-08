@@ -42,6 +42,7 @@ from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal
 from agent_hub.http.routing import EVENT_BATCH_BYTES, REQUEST_BODY_BYTES, HubRouter
 from tests.platform.hub.conftest import FixedClock, HubHarness, SigningKey, raw_public, start_hub
+from tests.platform.hub.kept import archived
 
 router = HubRouter()
 
@@ -426,6 +427,11 @@ def test_nonces_expire_after_the_window(gate: HubHarness) -> None:
     with gate.pool.connection() as connection:
         rows = connection.execute("SELECT count(*) FROM hub.request_nonce WHERE nonce = %s", (nonce,)).fetchone()
     assert rows == (1,)
+    # rule E-66: the nonce that left the window moved to its archive, which the replay check never reads
+    moved = [row for row in archived(gate.pool, "request_nonce") if row["nonce"] == nonce]
+    assert [(row["key_id"], row["seen_at"] < gate.clock()) for row in moved] == [("platform-root", True)]
+    # a third use within the window is a replay of the live row, as before
+    assert_refused(gate.base.get("/v1/test/anon", headers=again), 401, "nonce_replayed")
 
 
 # Body limits and content coding.

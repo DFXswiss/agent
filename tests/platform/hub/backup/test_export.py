@@ -30,7 +30,7 @@ from agent_hub.backup.tables import (
     export_tables,
     schema_tables,
 )
-from tests.platform.hub.backup.support import CANARIES, Estate, lines, rows_of
+from tests.platform.hub.backup.support import CANARIES, OTHER_NOTIFICATION, Estate, b64, lines, rows_of
 from tests.platform.hub.conftest import HubHarness
 
 
@@ -230,12 +230,35 @@ def test_the_export_holds_no_plaintext(estate: Estate) -> None:
         raw = canary.encode()
         for form in (raw, raw.hex().encode(), base64.b64encode(raw), base64.urlsafe_b64encode(raw).rstrip(b"=")):
             assert form not in data
-    assert '"table":"ceremony"' not in data.decode()
+    # rule E-66: the ceremonies of the org's users leave the hub, but never a challenge or a hub value
+    ceremonies = rows_of(data, "ceremony")
+    assert ceremonies
+    assert {(row["challenge"], row["hub_value"]) for row in ceremonies} == {(b64(bytes(32)), None)}
+    assert all(row["used_at"] is not None for row in ceremonies)
+    for challenge, hub_value in estate.rows("SELECT challenge, hub_value FROM hub.ceremony"):
+        for secret in (bytes(challenge), bytes(hub_value or b"")):
+            if secret:
+                assert b64(secret).encode() not in data
+                assert secret.hex().encode() not in data
     # rule E-66: a device's last contact leaves the hub, ended at the export at the latest (a restored hub counts the
     # device as offline until it connects again)
     presence = rows_of(data, "device_presence")
     assert presence
     assert all(row["disconnected_at"] is not None for row in presence)
+
+
+def test_the_history_of_another_orgs_notification_stays_with_that_org(estate: Estate) -> None:
+    """D1: the writer of this org got a notification of the other org; its kept row is the other org's."""
+
+    def kept(data: bytes) -> list[str]:
+        return [
+            row["row_key"]["id"]
+            for row in rows_of(data, "row_history")
+            if row["table_name"] == "notification" and row["row_key"]["id"] == OTHER_NOTIFICATION
+        ]
+
+    assert kept(estate.export()) == []
+    assert kept(estate.export(estate.other_org)) == [OTHER_NOTIFICATION]
 
 
 def test_an_unknown_org_is_refused(hub: HubHarness) -> None:

@@ -68,7 +68,7 @@ def test_restore_of_every_org_reproduces_every_table(
     files = [estate.export(), estate.export(estate.other_org)]
     count = restored(target, files)
     assert count == len({(item["table"], str(item["row"])) for data in files for item in lines(data)[1:-1]})
-    changed_on_export = {"agent", "device_presence", "device_vm_queue", "row_history"}
+    changed_on_export = {"agent", "ceremony", "device_presence", "device_vm_queue", "row_history"}
     for rule in RULES:
         if rule.table not in changed_on_export:
             assert table_rows(target, rule.table) == table_rows(migrated_db, rule.table), rule.table
@@ -113,7 +113,16 @@ def test_restore_of_every_org_reproduces_every_table(
         source_agents = connection.execute(agents).fetchall()
     assert [row[:2] for row in restored_agents] == [row[:2] for row in source_agents]
     assert {row[2:] for row in restored_agents} == {("revoked", None, estate.hub.clock())}
-    assert table_rows(migrated_db, "ceremony") != []  # excluded tables are not restored
+    # the ceremonies of the org's users come back without their secrets and spent (rule E-66); a ceremony without a
+    # user belongs to no org and stays behind
+    ceremonies = "SELECT id, user_id, challenge, hub_value, used_at IS NOT NULL FROM hub.ceremony ORDER BY id"
+    with target.admin() as connection:
+        restored_ceremonies = connection.execute(ceremonies).fetchall()
+    with migrated_db.admin() as connection:
+        source_ceremonies = [row for row in connection.execute(ceremonies).fetchall() if row[1] is not None]
+    assert [row[:2] for row in restored_ceremonies] == [row[:2] for row in source_ceremonies] != []
+    assert {(bytes(row[2]), row[3], row[4]) for row in restored_ceremonies} == {(bytes(32), None, True)}
+    assert table_rows(target, "request_nonce_removed") == table_rows(migrated_db, "request_nonce_removed") != []
     for table in sorted(set(EXCLUDED) - {"schema_version"}):
         assert table_rows(target, table) == [], table
 
