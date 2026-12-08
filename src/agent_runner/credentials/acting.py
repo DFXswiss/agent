@@ -113,10 +113,14 @@ as well:
 
 Start of a session (ADR-433 section 2): the organization's skill set is read when a session starts or resumes, before
 an instruction of the turn is accepted, so there is no acting user and no operation. `opened_for_start(context,
-owner_id)` opens the session owner's own `github` body for that read: the session is the owner's, the read is a GET of
-exactly the source the organization's admins named for every session of the organization, and its result is that
-skill set, the same for every person who writes in the task. No operation, `github.*` type or instruction of another
-person ever reaches this function; a foreign copy of the operator's token does not open (`shared`).
+owner_id, org_id, wg_id)` opens the session owner's own `github` body for that read: the session is the owner's, the
+read is a GET of exactly the source the organization's admins named for every session of the organization, and its
+result is that skill set, the same for every person who writes in the task. As every use of the owner's own
+connection for a task (KONZEPT E-69 point 1B, ADR-636), it opens only while the owner still writes in the session's
+workgroup (`owner_left`; `not_acting` without a verified log of the organization) and only where the owner released
+it to that workgroup (`not_released`); a copy of the operator's account needs neither (`_exempt`). No operation,
+`github.*` type or instruction of another person ever reaches this function; a foreign copy of the operator's token
+does not open (`shared`).
 """
 
 from __future__ import annotations
@@ -365,6 +369,12 @@ async def _owner_writes(context: Any, operation: Acting) -> bool:
     org_id, wg_id, owner = getattr(operation, "org_id", None), getattr(operation, "wg_id", None), operation.owner_id
     if not isinstance(org_id, str) or not isinstance(wg_id, str) or owner is None:
         return True
+    return await _owner_writes_in(context, org_id, wg_id, owner)
+
+
+async def _owner_writes_in(context: Any, org_id: str, wg_id: str, owner: str) -> bool:
+    """The owner writes in the workgroup by the verified logs (`_owner_writes`, `opened_for_start`);
+    `NOT_ACTING_REASON` without a verified log of the organization on this device."""
     async with store_session(context.pool) as conn:
         book = book_for(context)
         await book.ensure_loaded(conn)
@@ -527,11 +537,17 @@ async def opened_identity(context: Any, operation: Acting, record: Identity) -> 
 
 
 @asynccontextmanager
-async def opened_for_start(context: Any, owner_id: str) -> AsyncIterator[dict[str, Any]]:
-    """The session owner's own `github` body for the start's read of the organization's skills (module docstring)."""
+async def opened_for_start(context: Any, owner_id: str, org_id: str, wg_id: str) -> AsyncIterator[dict[str, Any]]:
+    """The session owner's own `github` body for the start's read of the organization's skills in the session's
+    workgroup, only while the owner writes there and released it to it (module docstring)."""
     async with cache.opened(context, owner_id, "github") as body:
         if operator.foreign_copy(context, owner_id, body.get("token")):
             raise cache.CredentialUnavailable("shared")
+        if body.get("source") != "operator":
+            if not await _owner_writes_in(context, org_id, wg_id, owner_id):
+                raise cache.CredentialUnavailable(OWNER_LEFT_REASON)
+            if not released(body, wg_id):
+                raise cache.CredentialUnavailable(NOT_RELEASED_REASON)
         yield body
 
 

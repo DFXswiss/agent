@@ -186,9 +186,11 @@ Decision for [E-69](../KONZEPT.md#e-69). (Numbered after its pull request, `adr/
   the read without one (`actor_gone`), like the keeper of before. This change makes the watch read as its keeper
   acts, for the writing task owner (ADR-608 section 2 above).
 - #433 (merged first, ADR-433, [E-68](../KONZEPT.md#e-68)) reads the organization's skill set when a session starts,
-  before any turn, with the task owner's own GitHub connection (`credentials.acting.opened_for_start`): a read of the
-  source the organization's admins named, the same for every writer. It is no operation of the task and keeps
-  ADR-433's rule; whether that read too needs the owner's release to the workgroup (point 1B) is open for the owner.
+  before any turn, with the task owner's own GitHub connection (`credentials.acting.opened_for_start`). The read is
+  made for the task's session, and its content reaches every writer of the task, so point 1B holds for it as well:
+  this change makes `opened_for_start` open the owner's record only while the owner writes in the session's workgroup
+  and released it to it (`skills.fetch` passes the session's organization and workgroup; ADR-433 carries the
+  amendment).
 - #566 (merged first) kept the organization level from a support person who instructs a session of a released
   workgroup, by the person of the turn (a known non-member, or an unknown one while released). With E-69 the person
   decides nothing, so this change keeps its protection by the workgroup alone: while the release is active, no turn

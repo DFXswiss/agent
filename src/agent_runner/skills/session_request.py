@@ -143,7 +143,9 @@ async def amend(context: Any, session: LocalSession, request: dict[str, Any]) ->
     if not await current_guest(context.pool, session.vm_id, SKILLS_GUEST):
         await _failed(env, session, found, "guest_outdated", None)
     try:
-        skill_set = await fetch.load(context, str(session.owner_id), found.source, note=env.line)
+        skill_set = await fetch.load(
+            context, str(session.owner_id), found.source, scope=(session.org_id, session.wg_id), note=env.line
+        )
     except fetch.Failed as failure:
         await _failed(env, session, found, failure.code, failure.sha)
     request["harness"]["skills"] = skill_set.body()

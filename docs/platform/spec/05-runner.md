@@ -2066,7 +2066,9 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   organization scopes once more from their start, for the settings an older runner skipped). The request amender `skills.org` (`on_resume`) runs at
   every start and resume: the source of the session's workgroup (its override, else the organization's source; none:
   nothing is added); the guest must have the change `ADR-433-skills`; the source is pinned (`GET /repos/{repo}/commits/{ref}`)
-  with the task owner's own GitHub connection (`credentials.acting.opened_for_start`), the listed skill directories
+  with the task owner's own GitHub connection, only while the owner writes in the session's workgroup and released it
+  to it (`credentials.acting.opened_for_start`, KONZEPT E-69 point 1B; else `github_not_connected`), the listed skill
+  directories
   are read and checked (`agent_runner/skills/manifest.py`) and kept per commit in `<runner home>/skill-sets/`, and
   the set goes as `harness.skills` to the guest, which installs it root-owned and read-only at
   `$CLAUDE_CONFIG_DIR/skills/` and renders the `SKILL.md` of every skill into the harness file under
