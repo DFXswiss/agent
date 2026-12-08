@@ -16,16 +16,19 @@ is `stopping` with reason `device_short` and no person asked to stop it (`PERSON
 to it as today but lists none of them to the device and creates no session for them
 (`agent_hub.tasks.service.add_prompt`); the end creates the next session with all of them. After a person's stop the end
 creates none (`prompts.carry_over`), so a prompt then is not held back: it creates the next main session at once, as
-for every ending session. A new operation of the task's sessions fails its registration call with `503 unavailable`,
+for every ending session. Behind the gate, a new operation of the task's sessions fails its registration call with
+`503 unavailable`,
 `detail.reason` `device_short` and `Retry-After` (`refuse_operation`, called by `agent_hub.operations.register` under
 `AUDIT_LOCK` and the task lock): the transaction rolls back, so no `rejected` operation and no params event is stored,
 the bound never counts it, and the runner registers it again later.
 
 **The gate** (`AGENT_HUB_CAPACITY_MOVE`): only with it on are marks requested (`agent_hub.capacity.rebalance`), listed
-to the device (`listing`, called by `agent_hub.sessions.device_state` behind the gate), prompts held back (`held`) and
-operations refused (`refuse_operation`). With it off an open mark is still settled by the device's answer, cleared by
-`expire` and by the end of the session, whose carry-over completes the move and repeats a cut turn, so switching the
-gate off strands no mark.
+to the device (`listing`, called by `agent_hub.sessions.device_state` behind the gate), prompts held back for an open
+mark (`held`, `held_sql`) and operations refused (`refuse_operation`). With it off an open mark holds nothing back and
+is still settled by the device's answer, cleared by `expire` and by the end of the session; a session `stopping` with
+`device_short` that no person asked to stop still holds its prompts back whatever the gate says, so its end - whose
+carry-over completes the move and repeats a cut turn - creates the next session with them. Switching the gate off
+strands no mark and loses no cut turn.
 
 **The answer** (`settle`, outbox item `session_release`): the first answer of a request is recorded (`release_outcome`),
 also when the mark was already cleared. A `cutting` names the cut turn's prompt, and the hub takes the cut and the
@@ -116,11 +119,20 @@ PERSON_STOP_SQL = (
 )
 """SQL over `hub.session s`: a person asked to stop the session (`session.control` `stop`, the guard of
 `prompts.carry_over`)."""
-HELD_SQL = (
-    f"(({OPEN_SQL} AND s.state NOT IN ('stopping', 'stopped', 'failed'))"
-    f" OR ({STOPPING_SHORT_SQL} AND NOT {PERSON_STOP_SQL}))"
-)
-"""SQL over `hub.session s`: the hub holds back the session's prompts and its task's operations (module docstring)."""
+OPEN_HELD_SQL = f"({OPEN_SQL} AND s.state NOT IN ('stopping', 'stopped', 'failed'))"
+"""SQL over `hub.session s`: the mark is open on a session that has not begun to end (held only behind the gate)."""
+ENDING_HELD_SQL = f"({STOPPING_SHORT_SQL} AND NOT {PERSON_STOP_SQL})"
+"""SQL over `hub.session s`: the device ends the session for a move and no person asked to stop it, so its end
+creates the next session (held whatever the gate says, module docstring)."""
+HELD_SQL = f"({OPEN_HELD_SQL} OR {ENDING_HELD_SQL})"
+"""SQL over `hub.session s`: the hub holds back the session's prompts and, behind the gate, its task's operations
+(module docstring)."""
+
+
+def held_sql(gate: bool) -> str:
+    """SQL over `hub.session s`: the session's prompts are held back now - with the gate on `HELD_SQL`, with it off
+    only `ENDING_HELD_SQL` (module docstring, "The gate")."""
+    return HELD_SQL if gate else ENDING_HELD_SQL
 
 
 @dataclass(frozen=True)
@@ -214,20 +226,18 @@ def listing(connection: Connection, session_ids: list[str]) -> dict[str, dict[st
 
 
 def held(connection: Connection, session_ids: list[str], *, gate: bool) -> set[str]:
-    """The sessions among `session_ids` whose prompts the hub holds back (module docstring); none while the gate is
-    off."""
-    if not gate:
-        return set()
+    """The sessions among `session_ids` whose prompts the hub holds back (module docstring, `held_sql`): with the gate
+    off only a session `stopping` for a move that no person asked to stop, whose end creates the next session."""
     return {
         str(row[0])
         for row in connection.execute(
-            f"SELECT s.id FROM hub.session s WHERE s.id = ANY(%s::uuid[]) AND {HELD_SQL}", (session_ids,)
+            f"SELECT s.id FROM hub.session s WHERE s.id = ANY(%s::uuid[]) AND {held_sql(gate)}", (session_ids,)
         ).fetchall()
     }
 
 
 def moving(connection: Connection, task_id: UUID | str) -> bool:
-    """A session of the task is held (module docstring): the task is moving."""
+    """A session of the task is held as with the gate on (`HELD_SQL`, module docstring): the task is moving."""
     row = connection.execute(
         f"SELECT EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = %s AND {HELD_SQL})", (task_id,)
     ).fetchone()
@@ -236,7 +246,8 @@ def moving(connection: Connection, task_id: UUID | str) -> bool:
 
 def refuse_operation(connection: Connection, task_id: UUID | str, *, gate: bool) -> None:
     """`503 unavailable` (`detail.reason` `device_short`, `Retry-After`) for a new operation while its task moves; the
-    caller holds the audit lock and the task (module docstring). Nothing is refused while the gate is off."""
+    caller holds the audit lock and the task (module docstring). Nothing is refused while the gate is off, also not
+    while a session is `stopping` for a move: only its prompts are held then (`held`)."""
     if gate and moving(connection, task_id):
         raise HubError("unavailable", detail={"reason": REASON}, headers={"Retry-After": str(RETRY_AFTER_SECONDS)})
 

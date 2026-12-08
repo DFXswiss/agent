@@ -106,15 +106,18 @@ class Moves:
         self.desk.online(found, capacity or ROOM)
         return found
 
-    def queue(self, device: Actor, task: str | None = None, *, waited: int = 120, ts: Any = None) -> None:
-        """The device's VM start queue with one work start of `task` (another task's by default) waiting `waited` s."""
-        now = self.now()
+    def queue(
+        self, device: Actor, task: str | None = None, *, waited: int = 120, ts: Any = None, since: Any = None
+    ) -> None:
+        """The device's VM start queue sampled at `ts` (now by default) with one work start of `task` (another task's by
+        default) that had waited `waited` s then; `since` replaces the entry's `since` as stored."""
+        sampled = ts or self.now()
         entry = {
             "kind": "work",
             "task_id": task or new_id(),
             "memory_mib": 4096,
             "cpus": 2,
-            "since": format_time(now - timedelta(seconds=waited)),
+            "since": format_time(sampled - timedelta(seconds=waited)) if since is None else since,
             "reason": "memory",
             "hold": False,
         }
@@ -123,7 +126,7 @@ class Moves:
             " ON CONFLICT (device_id) DO UPDATE SET ts = EXCLUDED.ts, counts = EXCLUDED.counts,"
             " entries = EXCLUDED.entries",
             device.id,
-            ts or now,
+            sampled,
             Jsonb({"session": 0, "work": 1, "ci": 0}),
             Jsonb([entry]),
         )
@@ -420,6 +423,42 @@ def test_a_device_that_is_not_short_keeps_its_tasks(moves: Moves) -> None:
     assert moves.mark(session).requested_at is None
 
 
+def _short_now(moves: Moves) -> tuple[bool, set[str]]:
+    """`room.is_short` and `room.waiting_work` of `S` as the hub reads it now."""
+    with moves.desk.hub.pool.connection() as connection:
+        found = room.device(connection, moves.short.id, moves.now())
+    return room.is_short(found), room.waiting_work(found.queue)
+
+
+def test_a_queue_entry_is_judged_as_the_scheduler_judges_it(moves: Moves) -> None:
+    """Review 2 of ebf0ca3: each entry is judged by the scheduler's `load.waited_long` - aged at the sample's `ts`, not
+    the hub's clock, and an unreadable `since` (an impossible date the outbox body accepts) proves no wait and never
+    raises, so neither the round nor a prompt fails; the other entries are still judged. Entries that are no list prove
+    no wait either."""
+    task, session = moves.task()
+    moves.desk.online(moves.short, SHORT)
+    moves.queue(moves.short, task, since="2026-02-31T00:00:00.000Z")
+    assert _short_now(moves) == (False, set())
+    assert moves.run() == 0
+    moves.prompt(task)
+    assert moves.mark(session).requested_at is None
+    # waited 30 s when the device sampled it 50 s ago: 80 s by the hub's clock, still no slow start
+    moves.queue(moves.short, task, waited=30, ts=moves.now() - timedelta(seconds=50))
+    assert _short_now(moves) == (False, set())
+    broken = {"kind": "work", "task_id": task, "since": "2026-02-31T00:00:00.000Z"}
+    slow = {"kind": "work", "task_id": None, "since": format_time(moves.now() - timedelta(seconds=120))}
+    assert room.slow_work({"stale": False, "ts": format_time(moves.now()), "entries": {"work": [slow]}}) == []
+    moves.desk.execute(
+        "UPDATE hub.device_vm_queue SET ts = %s, entries = %s WHERE device_id = %s",
+        moves.now(),
+        Jsonb([broken, slow]),
+        moves.short.id,
+    )
+    assert _short_now(moves) == (True, set())
+    assert moves.run() == 1  # the round passes the unreadable entry over and asks the idle session
+    assert moves.mark(session).target == moves.room.id
+
+
 def test_no_device_with_room_keeps_the_task(moves: Moves) -> None:
     """The other device is over its bound too, or its free RAM does not cover the task's work VM."""
     _task, session = moves.task()
@@ -476,14 +515,14 @@ def test_starts_in_flight_make_a_device_short(moves: Moves) -> None:
     moves.queue(moves.short)
     with moves.desk.hub.pool.connection() as connection:
         found = room.device(connection, moves.short.id, moves.now())
-    assert (found.starting, room.is_short(found, moves.now())) == (0, False)
+    assert (found.starting, room.is_short(found)) == (0, False)
     assert moves.run() == 0
     moves.desk.offline(moves.room)
     moves.desk.started()
     moves.desk.online(moves.room, ROOM)
     with moves.desk.hub.pool.connection() as connection:
         found = room.device(connection, moves.short.id, moves.now())
-    assert (found.starting, found.candidate().cpu_over, room.is_short(found, moves.now())) == (1, True, True)
+    assert (found.starting, found.candidate().cpu_over, room.is_short(found)) == (1, True, True)
     assert moves.run() == 1
     assert moves.mark(session).requested_at is not None
 
@@ -1432,6 +1471,60 @@ def test_a_waiting_turn_without_an_effect_is_cut_and_repeated_on_the_target(move
     listed = moves.state(moves.room)
     assert listed["failovers"] == [{"session_id": successor, "from_session": session, "cancelled_runs": 0, "cut": True}]
     assert listed["sessions"][0]["resume_from"] == session
+
+
+def _gate_off_while_stopping(moves: Moves, task: str, session: str, cut: str | None) -> tuple[str, str]:
+    """The device begins to end the released session (`stopping`/`device_short`, naming the cut), then the gate goes
+    off, a follow-up arrives and the device ends the session: the follow-up and the next session (main sessions of the
+    task checked on the way)."""
+    extra = {} if cut is None else {"cut": True, "prompt_event_id": cut}
+    seq = moves.outbox.position(moves.short) + 1
+    moves.outbox.statuses(moves.outbox.transition(seq, session, "stopping", marks.REASON, **extra))
+    with moves.gate(False):
+        with moves.desk.hub.pool.connection() as connection:
+            assert marks.held(connection, [session], gate=False) == {session}
+        follow = moves.prompt(task)
+        assert [(row[0], row[1]) for row in moves.mains(task)] == [(session, "stopping")]
+        assert follow not in moves.pending(moves.short)
+        seq = moves.outbox.position(moves.short) + 1
+        statuses = moves.outbox.statuses(moves.outbox.transition(seq, session, "stopped", marks.REASON, **extra))
+        assert [status for _seq, status, _error in statuses] == ["ok"], statuses
+    found = moves.mains(task)
+    assert [(row[1], row[2], row[3]) for row in found] == [
+        ("stopped", moves.short.id, None),
+        ("requested", moves.room.id, session),
+    ]
+    return follow, found[1][0]
+
+
+def test_a_follow_up_while_a_cut_session_stops_with_the_gate_off_still_repeats_the_cut(moves: Moves) -> None:
+    """Review 1 of ebf0ca3: the gate goes off while a cut session is `stopping` with `device_short`. The follow-up is
+    held all the same (the end creates the next session, whatever the gate says): it creates no session of its own,
+    and the end's next session repeats the cut turn before it, continues the cut session and names the move."""
+    task, session, prompt = _cut_scene(moves)
+    assert moves.run() == 1
+    assert moves.answer(session, "cutting")[0][1] == "ok"
+    follow, successor = _gate_off_while_stopping(moves, task, session, prompt)
+    assert [p.event_id for p in moves.routed(task)[successor].pending] == [prompt, follow]
+    row = moves.desk.session(successor)
+    assert (row["failover_of"], row["cut"]) == (session, True)
+    assert [r[3] for r in audit_rows(moves.desk, "task.moved")] == [
+        {"from_device": moves.short.id, "to_device": moves.room.id, "reason": "device_short", "cut": True}
+    ]
+
+
+def test_a_follow_up_while_a_released_session_stops_with_the_gate_off_completes_the_move(moves: Moves) -> None:
+    """The same for a plain release: the end's next session on the target takes the follow-up and names the move."""
+    task, session = moves.task()
+    moves.make_short()
+    assert moves.run() == 1
+    assert moves.answer(session, "releasing")[0][1] == "ok"
+    follow, successor = _gate_off_while_stopping(moves, task, session, None)
+    assert [p.event_id for p in moves.routed(task)[successor].pending] == [follow]
+    assert moves.desk.session(successor)["cut"] is False
+    assert [r[3] for r in audit_rows(moves.desk, "task.moved")] == [
+        {"from_device": moves.short.id, "to_device": moves.room.id, "reason": "device_short", "cut": False}
+    ]
 
 
 def release_history(moves: Moves, session: str) -> list[tuple[Any, ...]]:

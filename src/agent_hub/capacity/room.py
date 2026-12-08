@@ -2,8 +2,9 @@
 process judges alike.
 
 - A device is **short** (`is_short`) while it is over its bound (`over_bound`) and its VM start queue (VM-QUEUE,
-  `hub.device_vm_queue`, `agent_hub.monitoring.vm_queue`, not stale) holds a work start (kind `work`) that waits longer
-  than `SLOW_QUEUE_SECONDS`.
+  `hub.device_vm_queue`, `agent_hub.monitoring.vm_queue`, not stale) holds a work start (kind `work`) that had waited
+  longer than the scheduler's `WORK_WAIT_SECONDS` (`agent_hub.scheduler.core`, the runner's alarm bound) when the
+  device sampled it, judged per entry as the scheduler does (`agent_hub.scheduler.load.waited_long`).
 - A device **has room for a task** (`has_room`) when it is one of the scheduler's candidates for the task without the
   task's device (`agent_hub.scheduler.load.elsewhere`, the candidates `failover.sweep.target` judges; each one is
   tested, in scheduler order), it is at least one headroom step (`CPU_STEP_PCT`) below its CPU bound with its starts
@@ -33,7 +34,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
 
@@ -46,10 +47,6 @@ from agent_hub.scheduler import load
 from agent_hub.scheduler.core import CPU_STEP_PCT, Candidate, Capacity, Placement, ranked
 
 Connection = psycopg.Connection[Any]
-SLOW_QUEUE_SECONDS = 60
-"""A work start that waits this long makes its device short (the runner's alarm `workvm_start_wait`, ADR-631 section
-1)."""
-WORK = "work"
 MIB = 1024 * 1024
 
 
@@ -80,22 +77,25 @@ def over_bound(item: Candidate) -> bool:
     return item.cpu_over or item.capacity.memory_short
 
 
-def slow_work(queue: Mapping[str, Any] | None, now: datetime) -> list[Mapping[str, Any]]:
-    """The work starts of a fresh queue that wait longer than `SLOW_QUEUE_SECONDS` (a stale or missing queue: none)."""
-    if queue is None or queue["stale"]:
+def slow_work(queue: Mapping[str, Any] | None) -> list[Mapping[str, Any]]:
+    """The work starts of a fresh queue that had waited longer than `WORK_WAIT_SECONDS` when the device sampled it,
+    each judged as the scheduler judges it (`agent_hub.scheduler.load.waited_long`: aged at the sample's `ts`, an
+    entry of another shape or with an unreadable `since` proves no wait); a stale or missing queue, or entries that
+    are no list: none. Never raises."""
+    if queue is None or queue["stale"] or not isinstance(queue["entries"], list):
         return []
-    limit = now - timedelta(seconds=SLOW_QUEUE_SECONDS)
-    return [entry for entry in queue["entries"] if entry["kind"] == WORK and parse_time(entry["since"]) < limit]
+    sampled = parse_time(queue["ts"])
+    return [entry for entry in queue["entries"] if load.waited_long(sampled, entry)]
 
 
-def waiting_work(queue: Mapping[str, Any] | None, now: datetime) -> set[str]:
-    """The tasks with a work start that waits longer than `SLOW_QUEUE_SECONDS` (`slow_work`)."""
-    return {str(entry["task_id"]) for entry in slow_work(queue, now) if entry["task_id"] is not None}
+def waiting_work(queue: Mapping[str, Any] | None) -> set[str]:
+    """The tasks with a work start that had waited longer than `WORK_WAIT_SECONDS` (`slow_work`)."""
+    return {str(entry["task_id"]) for entry in slow_work(queue) if entry.get("task_id") is not None}
 
 
-def is_short(device: Device, now: datetime) -> bool:
+def is_short(device: Device) -> bool:
     """The device is short (module docstring)."""
-    return over_bound(device.candidate()) and bool(slow_work(device.queue, now))
+    return over_bound(device.candidate()) and bool(slow_work(device.queue))
 
 
 def has_room(item: Candidate, need_mib: int, booked: int) -> bool:

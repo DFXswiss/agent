@@ -332,8 +332,10 @@ def first_author(connection: Connection, pending: Sequence[Prompt]) -> UUID:
 
 
 def _not_held(gate: bool) -> str:
-    """The condition that leaves out a session held back for a move: only while the gate of ADR-631 is on
-    (`AGENT_HUB_CAPACITY_MOVE`); with the gate off an open mark holds nothing back."""
+    """The condition that leaves out a session held back for a move among sessions that are not `stopping`: an open
+    mark holds it back only while the gate of ADR-631 is on (`AGENT_HUB_CAPACITY_MOVE`); a session `stopping` for a
+    move, held whatever the gate says (`agent_hub.capacity.marks.held_sql`), is left out by the callers' state
+    condition already."""
     return f" AND NOT {HELD_FOR_MOVE}" if gate else ""
 
 

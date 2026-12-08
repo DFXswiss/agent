@@ -83,7 +83,8 @@ def _interrupts(request: StateRequest, sessions: list[dict[str, Any]]) -> None:
 
 def _moves(request: StateRequest, mains: list[dict[str, Any]]) -> set[str]:
     """`release` of each main session the hub asks to release (behind the gate), and the main sessions whose prompts
-    the hub holds back for a move (module docstring)."""
+    the hub holds back for a move (module docstring; with the gate off only one `stopping` for a move,
+    `marks.held`)."""
     ids = [item["session_id"] for item in mains]
     releases = marks.listing(request.connection, ids) if request.config.capacity_move else {}
     for item in mains:

@@ -9,7 +9,8 @@
   - an `idle` or `suspended` one between its turns, unless its task moved within `marks.MOVE_COOLDOWN` (a move only,
     `task.moved_at`; never after `busy` or a timeout; a task with `move_after_turn` does not wait for it), is bound to
     its device or is busy (`marks.bound_to_device`, `marks.busy`);
-  - a `working` one whose task has a work start waiting longer than `room.SLOW_QUEUE_SECONDS` in the device's queue,
+  - a `working` one whose task has a work start that had waited longer than the scheduler's `WORK_WAIT_SECONDS` in
+    the device's queue when it was sampled (`room.waiting_work`),
     with a cut (section 6) when the bound holds (`marks.cut_prompt`) - the cut does not wait for the cooldown -;
     otherwise its task gets the mark `move_after_turn`. A turn whose cut the device refused (`busy`, which sets
     `move_after_turn`) is not asked again (`refused_cut`): it moves after its end, and the round neither holds its
@@ -32,8 +33,9 @@
   watchdog) and at the next follow-up (`agent_hub.sessions.prompts.move_plan`, `task_move_plan`) - compute the
   candidates and their room without a lock (`room.plan`); under the audit lock only the bookings are read again
   (`room.pick`).
-- **The gate**: with `AGENT_HUB_CAPACITY_MOVE` off nothing is asked, held back or refused, and the after-turn path
-  writes nothing; the job still clears the marks nobody answered, so switching the gate off strands no mark.
+- **The gate**: with `AGENT_HUB_CAPACITY_MOVE` off nothing is asked or refused, an open mark holds nothing back, and
+  the after-turn path writes nothing; the job still clears the marks nobody answered, so switching the gate off strands
+  no mark, and a session `stopping` for a move still holds its prompts for the next session (`marks.held`).
 """
 
 from __future__ import annotations
@@ -119,7 +121,7 @@ def _cut(connection: Connection, device: room.Device, pair: tuple[UUID, UUID], n
     task, when the task waits for its move after this turn already (`refused_cut`), or when the bound does not hold -
     then the task gets `move_after_turn`."""
     task_id, session_id = pair
-    if str(task_id) not in room.waiting_work(device.queue, now) or refused_cut(connection, task_id, session_id):
+    if str(task_id) not in room.waiting_work(device.queue) or refused_cut(connection, task_id, session_id):
         return None
     prompt = marks.cut_prompt(connection, task_id, session_id)
     if prompt is None:
@@ -210,7 +212,7 @@ def run(context: Any) -> int:
         return 0
     with transaction(context.pool) as connection:
         now = context.clock()
-        short = [item for item in room.devices(connection, now, online).values() if room.is_short(item, now)]
+        short = [item for item in room.devices(connection, now, online).values() if room.is_short(item)]
         listed = {item.device_id: candidates(connection, item.device_id) for item in short}
     asked = 0
     for device in short:
@@ -249,7 +251,7 @@ def prepare(connection: Connection, config: Any, task_id: UUID, now: datetime) -
     if row is None or row[1] is None or row[2] not in WAITING:
         return None
     source = room.device(connection, row[1], now)
-    if not room.is_short(source, now):
+    if not room.is_short(source):
         return None
     chosen = room.plan(connection, _task(connection, task_id), source, now, config.device_online_seconds)
     return Early(str(row[0]), chosen, now) if chosen.candidates else None
@@ -265,7 +267,8 @@ def on_prompt(
 ) -> bool:
     """After `lock_task` of a prompt to the task's live main session `session` (`SessionRow`): whether the hub holds
     the prompt back - the session is held already, or the prompt asks for its release now (module docstring). With the
-    gate off nothing is held."""
+    gate off no release is asked and only a session `stopping` for a move that no person asked to stop holds it
+    (`marks.held`), so its end creates the next session with it."""
     if marks.held(connection, [str(session.id)], gate=gate):
         return True
     if early is None or early.session_id != str(session.id) or session.state not in WAITING:
@@ -311,7 +314,7 @@ def prepare_after_turn(
     if row is None:
         return None
     source = room.device(connection, row[0], now)
-    if not room.is_short(source, now):
+    if not room.is_short(source):
         return AfterTurn(None, now)
     return AfterTurn(room.plan(connection, TaskRow(*row[1:]), source, now, online), now)
 

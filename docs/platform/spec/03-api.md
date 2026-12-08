@@ -526,7 +526,8 @@ cores and the figures in cores null without the reported `cpus`) and `session_li
 **Short and room (ADR-631 §1).** The scheduler places a *new* session; what a task already has stayed on its device
 until ADR-631. A device is **short** while it is over its bound in ADR-626's terms - its CPU load with its starts in
 flight over the admission's bound (`cpu_over`) or short of memory (`memory_short`) - and its VM start queue (VM-QUEUE,
-`hub.device_vm_queue`, not stale) holds a work start (kind `work`) that waits longer than `SLOW_QUEUE_SECONDS` (60 s);
+`hub.device_vm_queue`, not stale) holds a work start (kind `work`) that had waited longer than `WORK_WAIT_SECONDS`
+(60 s) when the device sampled it, judged per entry as the scheduler judges it (an unreadable entry proves no wait);
 a device **has room for a task** when it is one of this scheduler's candidates for the task's main session (pin, keys
 including the owner's credential key, credit; an organization's own devices only for its tasks; each candidate is
 tested, not only the best), is at least one headroom step (`CPU_STEP_PCT`, 20 points) below its bound with its starts
@@ -551,10 +552,11 @@ The prompt is routed to the main session. Main session `idle` → device deliver
 resumes (`claude --resume`) then delivers (when the session's VM is gone, the runner restores it from its newest
 checkpoint on another VM first); `stopping`/`stopped`/`failed`, or a closed task (reopened) → the hub creates a new
 main session (depth 0, same task) on the scheduler's device, **on any device of the workgroup** - except while a move
-releases the session (its mark is open, or it is `stopping` with `device_short` and no person asked to stop it,
-`session.control` `stop`) and the hub runs with `AGENT_HUB_CAPACITY_MOVE=1`: then the prompt is held back and the session's end creates the next one on the device with
-room (below); after a person's stop the end creates no next session, so the prompt creates the next main session at
-once. That session
+releases the session: its mark is open while the hub runs with `AGENT_HUB_CAPACITY_MOVE=1`, or it is `stopping` with
+`device_short` and no person asked to stop it (`session.control` `stop`), whatever the gate says. Then the prompt is
+held back and the session's end creates the next one on the device with room (below), so a cut turn is repeated also
+after the gate went off; after a person's stop the end creates no next session, so the prompt creates the next main
+session at once. That session
 **continues the same conversation** (ADR-072): its device state names `resume_from` = the task's previous main
 session once it had ended (a session refused for lack of capacity before it worked is skipped) and `context
 {object_id,session_id,created_at,size}` = the task's newest complete context checkpoint, unless a start from that
@@ -591,9 +593,10 @@ are still pending there, the hub creates the next main session at once, placed l
 follow-up's, without a new prompt; after a user's "Stop" or on a closed task they wait for the next follow-up
 (KOR-11).
 
-**A task that moves off a device short of room (ADR-631 §§3, 4; asked, held back and refused only with
-`AGENT_HUB_CAPACITY_MOVE=1`; with the gate off an open mark is still cleared and the end of a session released before
-still completes its move, §4.6.2).** A task whose
+**A task that moves off a device short of room (ADR-631 §§3, 4; asked, refused and held back for an open mark only
+with `AGENT_HUB_CAPACITY_MOVE=1`; with the gate off an open mark is still cleared, a session `stopping` for the move
+still holds its prompts back, and the end of a session released before still completes its move, §4.6.2).** A task
+whose
 device is short (§4.6.2) and whose main session is `idle` or `suspended` - no subagent turn, no open operation, not
 pinned, no dedicated Mac, not the main orchestrator's - while another device has room is released: the job
 `capacity.rebalance` (every 15 s, in turn: never asked first, then asked longest ago, then longest unused; at most `REBALANCE_PER_ROUND` = 2 per short device and round,

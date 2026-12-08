@@ -618,9 +618,10 @@ open, it is recorded here; the sections above stay as accepted.
 1. **The switch.** Everything is behind the hub's `AGENT_HUB_CAPACITY_MOVE`, which stays off until step 5 (#674) is
    merged (decided 2026-12-04). The hub sends `capacity_move` to devices only from then on, so a runner never meets a
    hub that accepts only part of what it sends. Without `capacity_move` no runner changes anything. With the switch
-   off the hub asks for no release, holds no prompt back and refuses no operation, but it still clears an open mark
-   (the job's timeout, the session's end) and completes the move of a session released before, so switching it off
-   strands no mark.
+   off the hub asks for no release, holds no prompt back for an open mark and refuses no operation, but it still clears
+   an open mark (the job's timeout, the session's end), still holds the prompts of a session `stopping` for the move
+   that no person asked to stop, and completes the move of a session released before with them, a cut turn repeated
+   first, so switching it off strands no mark and loses no cut turn.
 2. **Request identity (section 3).** The device item is named `session_release` (outbox item kinds use underscores)
    and carries the device time `at`, like the other session items. The release request carries `requested_at`, the
    hub's time of the request, and `session_release` echoes it, so the device answers every new request and the hub
@@ -698,6 +699,10 @@ open, it is recorded here; the sections above stay as accepted.
       session goes to the end of that order, so two sessions that keep answering `busy` never take both releases of
       every round while another session of the device is never asked.
     - A person's stop ends the hold (section 3 step 1): while the session is `stopping` with `device_short`, the hub
-      holds back its prompts and refuses its task's operations only as long as no person asked to stop it
+      holds back its prompts (whatever the switch says) and, behind the switch, refuses its task's operations only as
+      long as no person asked to stop it
       (`session.control` `stop`). After a person's stop the end creates no next session, so a prompt creates the next
       main session at once and operations are accepted, as for every ending session.
+    - The hub judges a slow work start as the scheduler does (section 1): each entry of the device's queue by the
+      scheduler's `WORK_WAIT_SECONDS` (the runner's `SLOW_QUEUE_SECONDS`, 60 s), aged at the time the device sampled
+      the queue; an entry it cannot read proves no wait and never fails a round, a prompt or the device's push.
