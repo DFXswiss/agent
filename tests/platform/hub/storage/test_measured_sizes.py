@@ -4,10 +4,10 @@
 `workvm.run` 63 MB, `session.hook` 41 MB, `operation.result` 30 MB, `browser.action` 16 MB, `session.output` 10 MB;
 `outbox_receipt` 683 MB (3.6 million), `metric_sample` 484 MB (1.15 million), `audit` 224 MB.
 
-Every sealed byte is random (ciphertext does not compress). The hub is a week old, so the operator runs the cleanup
-with `--closed-days 1` (the runbook). The test prints the sizes before and after (`pytest -s`) and asserts the bounds:
-the terminal recording of ended sessions, the superseded checkpoints, the receipts below the device's position and
-the raw samples older than 7 h are gone; everything that is the tasks' record stays.
+Every sealed byte is random (ciphertext does not compress). The test prints the sizes before and after (`pytest -s`)
+and asserts the bounds: the terminal recording of every session is gone (rule E-46); everything that is the tasks'
+record stays. The checkpoints, receipts and raw samples are no phase of the cleanup any more (rule E-66: their jobs
+move old rows into archives, which frees no space), so the run leaves them as they are.
 """
 
 from __future__ import annotations
@@ -154,7 +154,7 @@ def test_the_production_backlog_at_one_hundredth(store: Store, migrated_db: HubD
     before, kinds_before = _sizes(migrated_db), _kinds(store)
 
     out = io.StringIO()
-    settings = cleanup.Settings(keep=1, closed_days=1, batch=2000, pause_ms=0)
+    settings = cleanup.Settings(batch=2000, pause_ms=0)
     done = cleanup.cleanup(cleanup.Run(store.hub.pool, store.now(), settings, out))
     after, kinds_after = _sizes(migrated_db), _kinds(store)
 
@@ -176,12 +176,8 @@ def test_the_production_backlog_at_one_hundredth(store: Store, migrated_db: HubD
     for kind in KINDS:
         if kind != "session.terminal":
             assert kinds_after[kind] == kinds_before[kind]
-    # one checkpoint per open task, none of the closed ones
-    assert store.count("context_object") == TASKS - 6
-    # receipts: the hour below the position and the position; samples: the last 7 h
-    assert store.count("outbox_receipt") < RECEIPTS / 100, report
-    assert store.count("metric_sample") <= SAMPLES * 7 / 48 + 1
-    assert after["context_chunk"] < before["context_chunk"] / 6
-    assert after["event"] < before["event"] / 2
-    # (the two small tables are bounded by their row counts above: a vacuum beside other test databases of the same
-    # server may keep their dead rows a little longer, so their bytes are reported, not asserted)
+    # rule E-66: the checkpoints, receipts and samples are not the cleanup's (their jobs move them), nothing archived
+    assert store.count("context_object") == TASKS * CHECKPOINTS_PER_TASK
+    assert (store.count("outbox_receipt"), store.count("metric_sample")) == (RECEIPTS, SAMPLES)
+    assert store.count("context_object_removed") == 0
+    assert after["event"] < before["event"] / 2, report

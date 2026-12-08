@@ -16,7 +16,9 @@ The samples of a work VM that did not run (`RAN`) are left out: a bucket with on
 at a time across hub processes), recomputes from the raw rows every bucket touched by a sample received since the
 cursor (minus `LATE_COMMIT_SECONDS` for transactions that committed after a pass read the table), moves the cursor to
 the start of its transaction and prunes raw rows older than 7 h (at most `PRUNE_BATCH` per pass, so a backlog goes in
-short steps) and rollups older than 90 days. Recomputing is
+short steps) and rollups older than 90 days. A pruned row moves to `hub.metric_sample_removed` or
+`hub.metric_rollup_removed` (rule E-66, migration `0097_removed_archives`): the retention bounds what the readers of
+the live tables load, nothing is lost. Recomputing is
 idempotent; after an outage the pass catches up with everything received meanwhile. A bucket that already has a rollup
 is only replaced while all its raw samples are still kept (bucket start within the raw retention): a late sample of an
 older bucket would otherwise replace the complete rollup by one built from that sample alone.
@@ -44,7 +46,7 @@ RAW_RETENTION = timedelta(hours=7)
 """An hour above the longest raw range of the web (6 h, step 60): its window ends up to a step after the browser's
 clock, and the request reaches the hub later - the start must stay within the raw retention by the hub's clock."""
 PRUNE_BATCH = 50_000
-"""Raw rows removed per pass at most (the job runs every 5 minutes; `storage-cleanup` removes a backlog in steps)."""
+"""Raw rows moved to the archive per pass at most (the job runs every 5 minutes, so a backlog goes in steps)."""
 ROLLUP_RETENTION = timedelta(days=90)
 LATE_COMMIT_SECONDS = 300
 
