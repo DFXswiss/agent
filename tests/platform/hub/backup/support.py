@@ -898,7 +898,7 @@ OTHER_NOTIFICATION = "01930028-0000-7000-8000-0000000000c5"
 INVITE_CEREMONY = "01930028-0000-7000-8000-0000000000c6"
 """A ceremony of an invitation of the estate's org, before its user (exported to that org)."""
 LOGIN_CEREMONY = "01930028-0000-7000-8000-0000000000c7"
-"""A login ceremony (no user, no invitation: exported to every org)."""
+"""A login ceremony (no user, pairing or invitation: it belongs to no org and goes into no export)."""
 NONCE_KEYS: dict[str, list[str]] = {}
 """The key IDs of the estate's nonces: `own` (the org's and the hub's) and `foreign` (the other org's)."""
 

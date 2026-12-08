@@ -19,9 +19,12 @@
 -- is read from the old row (the old values belong to its scope then). `credential` names a credential record's owner:
 -- the live record's, else the one the record's own history row names. That row exists before the record's cascade
 -- reaches its children, because the triggers of `hub.credential` run BEFORE the change (they return the row
--- unchanged, so the change itself is the same); `row_history_credential` finds it. A row without an owner ID (an
--- open pairing, a ceremony before its user, a record the history does not know) is kept as `hub`: it belongs to no
--- org, and every export carries it.
+-- unchanged, so the change itself is the same); `row_history_credential` finds it. A row that had no owner yet takes
+-- the new row's (a confirmed pairing belongs to its new user). `agent` names a pairing's agent (its user, else the
+-- session of an orchestrator pairing; live or its kept delete row), `invite` an invitation (its org; a platform
+-- invitation: the hub). `hub` only where the trigger names it (a hub-wide table such as the community); a row
+-- without any owner (an anonymous pairing, a login ceremony, a record the history does not know) is kept as `none`:
+-- it belongs to no org, may carry a network address or another org's IDs, and goes into no export.
 --
 -- `hub.ui_health_daily` (anonymous daily counters, ADR-086 section 5) is no longer purged: the job is gone, and the
 -- trigger `ui_health_daily_kept` turns a delete of the previous hub code into nothing.
@@ -35,7 +38,8 @@ CREATE TABLE hub.row_history (
   op         text        NOT NULL CHECK (op IN ('update', 'delete')),
   row_key    jsonb       NOT NULL,
   old_values jsonb       NOT NULL,
-  sel_kind   text        NOT NULL CHECK (sel_kind IN ('org', 'wg', 'user', 'device', 'task', 'session', 'hub')),
+  sel_kind   text        NOT NULL
+    CHECK (sel_kind IN ('org', 'wg', 'user', 'device', 'task', 'session', 'hub', 'none')),
   sel_id     uuid        NULL,
   changed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   xact       bigint      NOT NULL DEFAULT txid_current()
@@ -70,6 +74,8 @@ DECLARE
   kind     text;
   sel      uuid;
   col      text;
+  base     jsonb;
+  ref      text;
 BEGIN
   IF TG_OP = 'UPDATE' THEN
     SELECT COALESCE(jsonb_object_agg(o.key, o.value), '{{}}'::jsonb) INTO kept FROM jsonb_each(old_row) o
@@ -90,32 +96,56 @@ BEGIN
     END IF;
     RETURN NEW;
   END IF;
-  -- the scope of the old values: the old row's (an update may move the row to another scope)
-  FOR i IN 1 .. cardinality(kinds) LOOP
-    kind := kinds[i];
-    sel := NULLIF(old_row ->> columns[i], '')::uuid;
-    EXIT WHEN sel IS NOT NULL;
+  -- the scope of the old values: the old row's (an update may move the row to another scope); a row that had no
+  -- owner yet takes the new row's (a confirmed pairing belongs to its new user)
+  base := old_row;
+  FOR pass IN 1 .. 2 LOOP
+    FOR i IN 1 .. cardinality(kinds) LOOP
+      kind := kinds[i];
+      ref := NULLIF(base ->> columns[i], '');
+      EXIT WHEN ref IS NOT NULL;
+    END LOOP;
+    EXIT WHEN ref IS NOT NULL OR new_row IS NULL OR kind = 'hub';
+    base := new_row;
   END LOOP;
   IF left(kind, 1) = '=' THEN
-    kind := old_row ->> substr(kind, 2);
+    kind := base ->> substr(kind, 2);
     kind := CASE kind WHEN 'cred' THEN 'owner' WHEN 'platform' THEN 'hub' ELSE kind END;
   END IF;
+  sel := CASE WHEN kind = 'invite' THEN NULL ELSE ref::uuid END;
   IF kind = 'credential' THEN
     -- the owner of a credential record: the live record, else the history row its own delete wrote before
     SELECT CASE c.owner_kind WHEN 'org' THEN 'org' ELSE 'user' END, c.owner_id INTO kind, sel
       FROM hub.credential c WHERE c.id = sel;
     IF NOT FOUND THEN
       SELECT h.sel_kind, h.sel_id INTO kind, sel FROM hub.row_history h
-        WHERE h.table_name = 'credential' AND h.op = 'delete' AND h.row_key ->> 'id' = old_row ->> columns[1]
-        ORDER BY h.changed_at DESC LIMIT 1;  -- none: no owner (below)
+        WHERE h.table_name = 'credential' AND h.op = 'delete' AND h.row_key ->> 'id' = ref
+        ORDER BY h.changed_at DESC LIMIT 1;
     END IF;
   ELSIF kind = 'owner' THEN
     kind := CASE WHEN EXISTS (SELECT 1 FROM hub.org o WHERE o.id = sel) THEN 'org' ELSE 'user' END;
+  ELSIF kind = 'agent' THEN
+    -- a pairing's agent: its user, else the session of an orchestrator pairing; live, else its kept delete row
+    SELECT CASE WHEN a.user_id IS NULL THEN 'session' ELSE 'user' END, COALESCE(a.user_id, a.session_id)
+      INTO kind, sel FROM hub.agent a WHERE a.id = sel;
+    IF NOT FOUND THEN
+      SELECT CASE WHEN h.old_values ->> 'user_id' IS NULL THEN 'session' ELSE 'user' END,
+          COALESCE(h.old_values ->> 'user_id', h.old_values ->> 'session_id')::uuid
+        INTO kind, sel FROM hub.row_history h
+        WHERE h.table_name = 'agent' AND h.op = 'delete' AND h.row_key ->> 'id' = ref
+        ORDER BY h.changed_at DESC LIMIT 1;
+    END IF;
+  ELSIF kind = 'invite' THEN
+    -- an invitation: its org; a platform invitation belongs to the whole hub
+    SELECT CASE WHEN i.org_id IS NULL THEN 'hub' ELSE 'org' END, i.org_id INTO kind, sel
+      FROM hub.invite i WHERE i.id = ref;
   END IF;
-  -- a row without an owner (an open pairing, a ceremony before its user, a record unknown to the history) belongs
-  -- to no org: the whole hub, so every export carries it
-  IF kind = 'hub' OR sel IS NULL THEN
-    kind := 'hub';
+  -- `hub` only where the trigger names it (a hub-wide table, a platform invitation); a row without any owner (an
+  -- anonymous pairing, a login ceremony, a record the history does not know) is kept but goes into no export
+  IF kind = 'hub' THEN
+    sel := NULL;
+  ELSIF sel IS NULL OR kind IS NULL THEN
+    kind := 'none';
     sel := NULL;
   END IF;
   INSERT INTO hub.row_history (table_name, op, row_key, old_values, sel_kind, sel_id)
@@ -141,13 +171,13 @@ CREATE TRIGGER ui_health_daily_kept BEFORE DELETE ON hub.ui_health_daily
 
 -- The triggers of `agent_hub.storage.history.HISTORY`, by table.
 CREATE TRIGGER agent_history AFTER UPDATE OR DELETE ON hub.agent
-  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('user', 'user_id', 'id', 'bundle_ct,user_ct,handover_ct,handover_sig,claim_hash,nonce', 'user_id,kem_pub,sig_pub,state,label_ct,claim_misses,source,source_net,created_at,expires_at,confirmed_at,claimed_at,revoked_at,replaces,remote,own_identity,held_identity,gen,cert,session_id,revoked_reason,device_id,device_sig', '');
+  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('user,session', 'user_id,session_id', 'id', 'bundle_ct,user_ct,handover_ct,handover_sig,claim_hash,nonce', 'user_id,kem_pub,sig_pub,state,label_ct,claim_misses,source,source_net,created_at,expires_at,confirmed_at,claimed_at,revoked_at,replaces,remote,own_identity,held_identity,gen,cert,session_id,revoked_reason,device_id,device_sig', '');
 CREATE TRIGGER agent_profile_history AFTER UPDATE OR DELETE ON hub.agent_profile
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('org', 'org_id', 'scope,scope_id,name', '', '', '');
 CREATE TRIGGER browser_session_history AFTER UPDATE OR DELETE ON hub.browser_session
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('user', 'user_id', 'key_id', '', '', '');
 CREATE TRIGGER ceremony_history AFTER UPDATE OR DELETE ON hub.ceremony
-  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('user', 'user_id', 'id', 'challenge,hub_value', '', '');
+  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('user,agent,invite', 'user_id,pairing_id,invite_id', 'id', 'challenge,hub_value', '', '');
 CREATE TRIGGER charge_pending_history AFTER UPDATE OR DELETE ON hub.charge_pending
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('org', 'org_id', 'charge_id', '', '', '');
 CREATE TRIGGER community_member_history AFTER UPDATE OR DELETE ON hub.community_member

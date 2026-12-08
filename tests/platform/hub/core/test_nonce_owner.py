@@ -38,8 +38,27 @@ def test_every_nonce_names_the_owner_of_its_key(hub: HubHarness) -> None:
     assert found[keys["session"]] == ("user", str(user))
     assert found[keys["agent"]] == ("user", str(user))
     assert found[keys["device"]] == ("device", str(device))
-    for hub_wide in ("root", "unknown_agent", "unknown_session"):
-        assert found[keys[hub_wide]] == ("hub", None), hub_wide
+    assert found[keys["root"]] == ("hub", None)
+    # M2: a key whose owner is unknown goes into no export
+    for unknown in ("unknown_agent", "unknown_session"):
+        assert found[keys[unknown]] == ("none", None), unknown
+    # an orchestrator pairing (no user) belongs to its session; an anonymous pairing to no export
+    session_id = uuid7()
+    orchestrator, anonymous = stored_agent(hub, state="open"), stored_agent(hub, state="open")
+    with hub.pool.connection() as connection:
+        connection.execute(
+            "UPDATE hub.agent SET session_id = %s, device_id = %s, device_sig = %s WHERE id = %s",
+            (session_id, uuid7(), bytes(64), orchestrator.agent_id),
+        )
+    for pairing in (orchestrator, anonymous):
+        assert insert_nonce(hub.pool, pairing.key_id, "n1", now)
+    found = owners(hub)
+    assert found[orchestrator.key_id] == ("session", str(session_id))
+    assert found[anonymous.key_id] == ("none", None)
+    # key IDs are compared in lower case (the gate refuses any other anyway)
+    with hub.pool.connection() as connection:
+        upper = connection.execute("SELECT kind, owner::text FROM hub.nonce_owner(%s)", (agent.key_id.upper(),))
+        assert upper.fetchone() == ("user", str(user))
     # a key whose agent or session is gone is still its user's: the kept delete row of row_history names the user
     with hub.pool.connection() as connection:
         connection.execute("DELETE FROM hub.agent WHERE id = %s", (agent.agent_id,))
@@ -53,7 +72,7 @@ def test_every_nonce_names_the_owner_of_its_key(hub: HubHarness) -> None:
     assert later == [("user", str(user))]
     # the archive keeps the owner with the nonce
     hub.clock.advance(601)
-    assert purge_nonces(hub.pool, hub.clock()) == 8
+    assert purge_nonces(hub.pool, hub.clock()) == 10
     moved = {
         (row["key_id"], row["nonce"]): (row["owner_kind"], row["owner_id"])
         for row in archived(hub.pool, "request_nonce")

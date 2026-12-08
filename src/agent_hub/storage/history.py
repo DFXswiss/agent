@@ -22,12 +22,15 @@ Trigger arguments of `hub.keep_row()` (each a comma-separated list, empty for no
 
 0. the kinds of the selection (`row_history.sel_kind`), one per column of argument 1, the first with a value wins:
    a kind (`org`, `wg`, `user`, `device`, `task`, `session`, `hub`), `=<column>` (the kind is that column's value;
-   `cred` counts as `owner`, `platform` as `hub`), `owner` (`org` when the ID is an org's, else `user`) or
+   `cred` counts as `owner`, `platform` as `hub`), `owner` (`org` when the ID is an org's, else `user`),
    `credential` (the ID is a credential record's: its owner, also when a cascade of the record's delete removed it -
-   then the owner its own history row names, which the record's BEFORE DELETE trigger wrote);
+   then the owner its own history row names, which the record's BEFORE DELETE trigger wrote), `agent` (a pairing's
+   agent: its user, else the session of an orchestrator pairing, live or from its kept delete row) or `invite` (an
+   invitation: its org; a platform invitation: `hub`). `hub` is only what a trigger names (a hub-wide table);
 1. the columns of the selected ID (`row_history.sel_id`; empty for `hub`), read from the old row: the old values
-   belong to the scope the row had; a row whose ID is empty (or whose owner is unknown) is kept as `hub`, so every
-   export carries it;
+   belong to the scope the row had; a row that had no owner yet takes the new row's (a confirmed pairing belongs to
+   its new user); a row without any owner is kept as `none`, which no export selects (it belongs to no org and may
+   carry a network address or another org's IDs: KONZEPT part D, E-66 (f));
 2. the key columns (`row_history.row_key`);
 3. the excluded columns (secrets): never written;
 4. the watched columns: an update writes a row only when one of them changed (empty: every column);
@@ -40,8 +43,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 
-SEL_KINDS = ("org", "wg", "user", "device", "task", "session", "hub")
-"""The kinds a `row_history` row is selected by (export scope, `agent_hub.backup.tables`)."""
+SEL_KINDS = ("org", "wg", "user", "device", "task", "session", "hub", "none")
+"""The kinds a `row_history` row is selected by (export scope, `agent_hub.backup.tables`; `none`: no export)."""
+RESOLVED_KINDS = ("owner", "credential", "agent", "invite")
+"""Kinds the trigger resolves to one of `SEL_KINDS` (module docstring)."""
 
 
 @dataclass(frozen=True)
@@ -201,8 +206,23 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "identity_bundle": (Kept(_user(), ("user_id", "slot"), excluded=("ct",)),),
         "passkey": (Kept(_user(), ("credential_id",), watched=("public_key", "transports", "prf_seen", "removed_at")),),
         "browser_session": (Kept(_user(), ("key_id",)),),
-        "ceremony": (Kept(_user(), ("id",), excluded=("challenge", "hub_value")),),
-        "agent": (Kept(_user(), ("id",), excluded=AGENT_SECRETS, watched=AGENT_WATCHED),),
+        # a ceremony: its user, the user or session of the pairing it confirms, the org of its invitation
+        "ceremony": (
+            Kept(
+                (("user", "user_id"), ("agent", "pairing_id"), ("invite", "invite_id")),
+                ("id",),
+                excluded=("challenge", "hub_value"),
+            ),
+        ),
+        # a pairing: its user, else the session of an orchestrator pairing
+        "agent": (
+            Kept(
+                (("user", "user_id"), ("session", "session_id")),
+                ("id",),
+                excluded=AGENT_SECRETS,
+                watched=AGENT_WATCHED,
+            ),
+        ),
         # a credential key epoch of a user or of an org's company records (`cred` scope of the owner's ID)
         "scope_epoch": (Kept((("owner", "scope_id"),), ("scope", "scope_id", "epoch"), when="OLD.scope = 'cred'"),),
         "key_wrap": (

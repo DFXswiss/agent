@@ -114,18 +114,21 @@ HISTORY_EXPORT: Mapping[str, str] = {
 """The kept old values as they leave the hub: a VM start queue only with the entries of the org's own tasks."""
 NONCE_ROWS = (
     "(owner_kind = 'device' AND owner_id = ANY(%(devices)s)) OR (owner_kind = 'user' AND owner_id = ANY(%(users)s))"
+    " OR (owner_kind = 'session' AND owner_id IN (SELECT id FROM hub.session WHERE org_id = %(org)s))"
     " OR owner_kind = 'hub'"
 )
-"""A request nonce by the owner of its key (`hub.nonce_owner()`): a device, a user (its agents and browser sessions)
-or the hub (the platform root, and a key whose owner was unknown)."""
+"""A request nonce by the owner of its key (`hub.nonce_owner()`): a device, a user (its agents and browser sessions),
+the org of an orchestrator pairing's session, or the hub (the platform root). `none` (a key without an owner) goes
+into no export."""
 CEREMONY_ROWS = (
     "user_id = ANY(%(users)s)"
     " OR (user_id IS NULL AND invite_id IN (SELECT id FROM hub.invite WHERE org_id = %(org)s))"
-    " OR (user_id IS NULL AND (invite_id IS NULL OR NOT (invite_id IN (SELECT id FROM hub.invite WHERE org_id IS NOT"
-    " NULL))))"
+    " OR (user_id IS NULL AND pairing_id IN (SELECT id FROM hub.agent WHERE user_id = ANY(%(users)s)))"
+    " OR (user_id IS NULL AND invite_id IN (SELECT id FROM hub.invite WHERE org_id IS NULL))"
 )
-"""A ceremony by its user; before it has one, by the org of its invitation, else (a login, a platform invitation)
-the whole hub."""
+"""A ceremony by its user; before it has one, by the org of its invitation or the user of the pairing it confirms;
+a ceremony of a platform invitation goes to every export; any other (a login without a pairing, the login of a
+pairing without a user) goes into none: it belongs to no org (KONZEPT part D, E-66 (f))."""
 ZEROS = "decode(repeat('00', 32), 'hex')"
 CEREMONY_EXPORT: Mapping[str, str] = {
     "challenge": ZEROS,
@@ -173,13 +176,14 @@ RULES: tuple[TableRule, ...] = (
     # is exported revoked and without its sealed identity (review L3, decisions KOR-24): an export file never opens an
     # access, and a restored hub has no working agent (the user pairs again).
     TableRule("agent", USER_ROWS, columns=AGENT_EXPORT),
-    # the nonces of the org's devices and of its users' agents and browser sessions, and those of the hub's own keys
+    # the nonces of the org's devices, of its users' agents and browser sessions and of its sessions' orchestrator
+    # pairings, and those of the hub's own keys
     # (the owner the insert stored, 0098_removed_archives), live and those the replay window moved out (rule E-66)
     TableRule("request_nonce", NONCE_ROWS),
     TableRule("request_nonce_removed", NONCE_ROWS, append_only=True),
-    # the passkey ceremonies of the org's users and of its invitations without their secrets (rule E-66): the challenge
-    # as zeros (the column needs 32 bytes), a hub value as zeros where one was set (the recovery readers tell the two
-    # kinds of `recovery` ceremony apart by it), expired at the export at the latest: no restored ceremony completes
+    # the passkey ceremonies of the org's users, invitations and pairings without their secrets (rule E-66): the
+    # challenge as zeros (the column needs 32 bytes), a hub value as zeros where one was set (the recovery readers tell
+    # the two kinds of `recovery` ceremony apart by it), expired at the export at the latest: none completes
     TableRule("ceremony", CEREMONY_ROWS, columns=CEREMONY_EXPORT),
     TableRule("device", "id = ANY(%(devices)s)"),
     TableRule("device_enrollment", DEVICE_ROWS),

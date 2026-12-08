@@ -21,43 +21,55 @@
 -- The previous hub code runs on this schema unchanged; its deletes move the rows the same way.
 
 -- The owner of a request nonce, for the export (`agent_hub.backup.tables`): a key ID names a device (`device.<id>`),
--- an agent (`agent.<id>`, owned by its user) or a browser session (`session.<...>`, owned by its user); every other key
--- (the platform root) belongs to the whole hub. `hub.nonce_owner()` resolves it from the live rows, else from the
--- kept delete rows of `hub.row_history`; the BEFORE INSERT trigger `request_nonce_owner` stores it with every nonce,
--- also one of the previous hub code, while the key's owner certainly exists. No reader of the replay check reads the
--- two columns. The nonces stored before this migration get their owner here.
+-- an agent (`agent.<id>`: its user, else the session of an orchestrator pairing) or a browser session
+-- (`session.<...>`: its user); the platform root belongs to the whole hub. `hub.nonce_owner()` resolves it from the
+-- live rows, else from the kept delete rows of `hub.row_history`; a key whose owner is unknown (an anonymous pairing)
+-- is `none`: kept, in no export. Key IDs are compared in lower case (the gate accepts only lower case anyway,
+-- `agent_hub.auth.keys.KEY_ID_RE`). The BEFORE INSERT trigger `request_nonce_owner` stores the owner with every
+-- nonce, also one of the previous hub code, while the key's owner certainly exists. No reader of the replay check
+-- reads the two columns. The nonces stored before this migration get their owner here.
 
-ALTER TABLE hub.request_nonce ADD COLUMN owner_kind text NULL CHECK (owner_kind IN ('device', 'user', 'hub'));
+ALTER TABLE hub.request_nonce ADD COLUMN owner_kind text NULL
+  CHECK (owner_kind IN ('device', 'user', 'session', 'hub', 'none'));
 ALTER TABLE hub.request_nonce ADD COLUMN owner_id uuid NULL;
 
 CREATE FUNCTION hub.nonce_owner(p_key text, OUT kind text, OUT owner uuid)
   LANGUAGE plpgsql STABLE SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
-  prefix text := split_part(p_key, '.', 1);
-  rest   text := substr(p_key, length(prefix) + 2);
+  lowered text := lower(p_key);
+  prefix  text := split_part(lower(p_key), '.', 1);
+  rest    text := substr(lower(p_key), length(split_part(p_key, '.', 1)) + 2);
 BEGIN
   kind := 'hub';
   owner := NULL;
   IF prefix = 'device' AND rest ~ '^[0-9a-f]{{32}}$' THEN
     kind := 'device';
     owner := rest::uuid;
-  ELSIF prefix = 'agent' AND rest ~ '^[0-9a-f]{{32}}$' THEN
-    SELECT a.user_id INTO owner FROM hub.agent a WHERE a.id = rest::uuid;
-    IF owner IS NULL THEN
-      SELECT (h.old_values ->> 'user_id')::uuid INTO owner FROM hub.row_history h
-        WHERE h.table_name = 'agent' AND h.op = 'delete' AND h.row_key ->> 'id' = rest::uuid::text
-        ORDER BY h.changed_at DESC LIMIT 1;
+  ELSIF prefix = 'agent' THEN
+    kind := 'none';
+    IF rest ~ '^[0-9a-f]{{32}}$' THEN
+      SELECT CASE WHEN a.user_id IS NULL THEN 'session' ELSE 'user' END, COALESCE(a.user_id, a.session_id)
+        INTO kind, owner FROM hub.agent a WHERE a.id = rest::uuid;
+      IF NOT FOUND THEN
+        SELECT CASE WHEN h.old_values ->> 'user_id' IS NULL THEN 'session' ELSE 'user' END,
+            COALESCE(h.old_values ->> 'user_id', h.old_values ->> 'session_id')::uuid
+          INTO kind, owner FROM hub.row_history h
+          WHERE h.table_name = 'agent' AND h.op = 'delete' AND h.row_key ->> 'id' = rest::uuid::text
+          ORDER BY h.changed_at DESC LIMIT 1;
+      END IF;
     END IF;
   ELSIF prefix = 'session' THEN
-    SELECT s.user_id INTO owner FROM hub.browser_session s WHERE s.key_id = p_key;
+    kind := 'user';
+    SELECT s.user_id INTO owner FROM hub.browser_session s WHERE s.key_id = lowered;
     IF owner IS NULL THEN
       SELECT (h.old_values ->> 'user_id')::uuid INTO owner FROM hub.row_history h
-        WHERE h.table_name = 'browser_session' AND h.op = 'delete' AND h.row_key ->> 'key_id' = p_key
+        WHERE h.table_name = 'browser_session' AND h.op = 'delete' AND h.row_key ->> 'key_id' = lowered
         ORDER BY h.changed_at DESC LIMIT 1;
     END IF;
   END IF;
-  IF prefix IN ('agent', 'session') THEN
-    kind := CASE WHEN owner IS NULL THEN 'hub' ELSE 'user' END;
+  IF kind IS NULL OR (kind <> 'hub' AND owner IS NULL) THEN
+    kind := 'none';
+    owner := NULL;
   END IF;
 END
 $$;

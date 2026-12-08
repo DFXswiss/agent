@@ -681,8 +681,16 @@ def test_no_compared_condition_runs_a_subquery_per_row_and_file() -> None:
     # the kept rows of the org's owned devices, tasks and sessions (rule E-66, `HISTORY_ROWS`)
     assert subsets["row_history"] == ["device", "task", "session"]
     # a ceremony before its user by its invitation (R2)
-    assert subsets["ceremony"] == ["invite", "invite"]
-    assert {name for name, tables in subsets.items() if tables} == {"ceremony", "device_response", "row_history"}
+    assert subsets["ceremony"] == ["invite", "agent", "invite"]
+    # a nonce of an orchestrator pairing by the org of its session (M2)
+    assert subsets["request_nonce"] == subsets["request_nonce_removed"] == ["session"]
+    assert {name for name, tables in subsets.items() if tables} == {
+        "ceremony",
+        "device_response",
+        "request_nonce",
+        "request_nonce_removed",
+        "row_history",
+    }
 
 
 def test_the_owner_connection_string_belongs_to_the_same_database(target: HubDatabase) -> None:

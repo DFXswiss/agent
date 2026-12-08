@@ -14,6 +14,7 @@ from __future__ import annotations
 import ast
 import hashlib
 import re
+import secrets
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -25,7 +26,16 @@ from psycopg import sql
 from psycopg.types.json import Jsonb
 
 from agent_hub.storage import history
-from agent_hub.storage.history import ARCHIVED, CLASSES, EXEMPT, HISTORY, KEEP_TABLES, SEL_KINDS, Kept
+from agent_hub.storage.history import (
+    ARCHIVED,
+    CLASSES,
+    EXEMPT,
+    HISTORY,
+    KEEP_TABLES,
+    RESOLVED_KINDS,
+    SEL_KINDS,
+    Kept,
+)
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase, uuid7
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -89,7 +99,11 @@ def test_the_history_triggers_equal_the_catalog(owner: Connection) -> None:
             assert " WHEN " not in definition, definition
         assert kept.columns() <= {column for column, _, _ in _columns(owner, table)}, table
         for sel_kind, _ in kept.sel:
-            assert sel_kind.startswith("=") or sel_kind in {"owner", "credential", *SEL_KINDS}, (table, sel_kind)
+            assert sel_kind.startswith("=") or sel_kind in {*RESOLVED_KINDS, *SEL_KINDS}, (table, sel_kind)
+            assert sel_kind != "none", table  # `none` is the trigger's own result, never a table's choice
+    # `hub` only where a table names it: the hub-wide tables
+    hub_wide = {table for table, found in HISTORY.items() for kept in found for kind, _ in kept.sel if kind == "hub"}
+    assert hub_wide == {"community_member", "community_moderator", "community_request"}
     assert history.trigger_names()["credential"] == ("credential_history_rules", "credential_history")
     # only the credential records run before the change (their cascade children name their owner through them)
     assert {table for table, found in HISTORY.items() for kept in found if kept.timing != "AFTER"} == {"credential"}
@@ -467,8 +481,8 @@ def test_a_github_app_is_selected_by_the_org_of_its_record(writer: Connection) -
 
 
 def test_a_github_app_of_an_unknown_record_is_exported_to_nobody(migrated_db: HubDatabase, writer: Connection) -> None:
-    """A record neither live nor in the history (removed with the triggers off) names no owner: `org` without an ID,
-    which no export selects."""
+    """A record neither live nor in the history (removed with the triggers off) names no owner: `none`, which no
+    export selects."""
     org = _org(writer)
     record = _credential(writer, org, "github", "org")
     writer.execute(
@@ -479,7 +493,7 @@ def test_a_github_app_of_an_unknown_record_is_exported_to_nobody(migrated_db: Hu
         admin.execute("SET session_replication_role = replica")  # neither the cascade nor the history fires
         admin.execute("DELETE FROM hub.credential WHERE id = %s", (record,))
     writer.execute("DELETE FROM hub.github_app")
-    assert [(row[3], row[4]) for row in _history(writer, "github_app")] == [("hub", None)]
+    assert [(row[3], row[4]) for row in _history(writer, "github_app")] == [("none", None)]
 
 
 def test_a_github_app_of_a_users_record_is_the_users(writer: Connection) -> None:
@@ -503,14 +517,96 @@ def test_a_change_of_a_secret_alone_applies_and_keeps_nothing(writer: Connection
     assert _history(writer, "credential") == []
 
 
-def test_a_row_without_an_owner_belongs_to_the_hub(writer: Connection) -> None:
-    """R2: a ceremony before its user (a login) has no owner ID: kept as `hub`, so every export carries it."""
+def test_a_row_without_an_owner_goes_into_no_export(writer: Connection) -> None:
+    """M2: a login ceremony without a user, pairing or invitation has no owner: kept as `none`, which no export
+    selects (it belongs to no org)."""
     writer.execute(
         "INSERT INTO hub.ceremony (id, kind, challenge, created_at, expires_at) VALUES (%s, 'login', %s, %s, %s)",
         (uuid7(), bytes(32), FIXED_NOW, FIXED_NOW + timedelta(seconds=300)),
     )
     writer.execute("DELETE FROM hub.ceremony")
-    assert [(row[3], row[4]) for row in _history(writer, "ceremony")] == [("hub", None)]
+    assert [(row[3], row[4]) for row in _history(writer, "ceremony")] == [("none", None)]
+
+
+def _pairing(connection: Connection, *, session: UUID | None = None, net: str | None = None) -> UUID:
+    """An open agent pairing (no user), of an orchestrator session when `session` is given."""
+    agent = uuid7()
+    connection.execute(
+        "INSERT INTO hub.agent (id, kem_pub, sig_pub, state, source, source_net, created_at, expires_at, remote,"
+        " own_identity, held_identity, session_id, device_id, device_sig) VALUES (%s, %s, %s, 'open', %s, %s, %s, %s,"
+        " false, false, false, %s, %s, %s)",
+        (
+            agent,
+            secrets.token_bytes(32),
+            secrets.token_bytes(32),
+            None if net is None else "browser",
+            net,
+            FIXED_NOW,
+            FIXED_NOW + timedelta(minutes=10),
+            session,
+            None if session is None else uuid7(),
+            None if session is None else bytes(64),
+        ),
+    )
+    return agent
+
+
+def test_pairings_are_kept_by_their_user_or_session_and_else_in_no_export(writer: Connection) -> None:
+    """M2: a confirmed pairing belongs to its new user (the old row has none); an orchestrator pairing to its session;
+    an anonymous pairing (with its network address) to no export."""
+    user = _principal(writer)
+    session = uuid7()
+    confirmed = _pairing(writer, net="203.0.113.7")
+    writer.execute(
+        "UPDATE hub.agent SET state = 'confirmed', user_id = %s, bundle_ct = %s, label_ct = %s, claim_hash = %s,"
+        " confirmed_at = %s, source = NULL, source_net = NULL WHERE id = %s",
+        (user, bytes(48), bytes(48), bytes(32), FIXED_NOW, confirmed),
+    )
+    orchestrator = _pairing(writer, session=session)
+    anonymous = _pairing(writer, net="198.51.100.9")
+    writer.execute("DELETE FROM hub.agent WHERE id = ANY(%s)", ([orchestrator, anonymous],))
+    kept = {row[1]["id"]: row for row in _history(writer, "agent")}
+    assert (kept[str(confirmed)][0], kept[str(confirmed)][3], kept[str(confirmed)][4]) == ("update", "user", user)
+    assert kept[str(confirmed)][2]["source_net"] == "203.0.113.7"
+    assert (kept[str(orchestrator)][3], kept[str(orchestrator)][4]) == ("session", session)
+    assert (kept[str(anonymous)][3], kept[str(anonymous)][4]) == ("none", None)
+
+
+def test_a_ceremony_is_kept_by_its_pairing_or_its_invitation(writer: Connection) -> None:
+    """M2: a ceremony before its user goes with the pairing it confirms (the agent's user, else its session - live or
+    from the agent's kept delete row) or with its invitation (an org's: the org; a platform invitation: the hub)."""
+    org, user, session = _org(writer), _principal(writer), uuid7()
+    paired = _pairing(writer)
+    writer.execute(
+        "UPDATE hub.agent SET state = 'confirmed', user_id = %s, bundle_ct = %s, label_ct = %s, claim_hash = %s,"
+        " confirmed_at = %s WHERE id = %s",
+        (user, bytes(48), bytes(48), bytes(32), FIXED_NOW, paired),
+    )
+    live, gone = _pairing(writer, session=session), _pairing(writer, session=session)
+    writer.execute("DELETE FROM hub.agent WHERE id = %s", (gone,))
+    for invite, scope, org_id in (("org-invite", "org", org), ("platform-invite", "platform", None)):
+        writer.execute(
+            "INSERT INTO hub.invite (id, scope, kind, org_id, created_at, expires_at) VALUES (%s, %s, 'user', %s, %s,"
+            " %s)",
+            (invite, scope, org_id, FIXED_NOW, FIXED_NOW + timedelta(days=1)),
+        )
+    ceremonies = {"paired": (paired, None), "live": (live, None), "gone": (gone, None), "org": (None, "org-invite")}
+    ceremonies["platform"] = (None, "platform-invite")
+    ids = {}
+    for name, (pairing, of_invite) in ceremonies.items():
+        ids[name] = uuid7()
+        writer.execute(
+            "INSERT INTO hub.ceremony (id, kind, challenge, pairing_id, invite_id, created_at, expires_at)"
+            " VALUES (%s, 'login', %s, %s, %s, %s, %s)",
+            (ids[name], bytes(32), pairing, of_invite, FIXED_NOW, FIXED_NOW + timedelta(seconds=300)),
+        )
+    writer.execute("DELETE FROM hub.ceremony")
+    kept = {row[1]["id"]: (row[3], row[4]) for row in _history(writer, "ceremony")}
+    assert kept[str(ids["paired"])] == ("user", user)
+    assert kept[str(ids["live"])] == ("session", session)
+    assert kept[str(ids["gone"])] == ("session", session)
+    assert kept[str(ids["org"])] == ("org", org)
+    assert kept[str(ids["platform"])] == ("hub", None)
 
 
 def test_the_rows_of_a_cascade_are_kept(writer: Connection) -> None:

@@ -75,6 +75,7 @@ def test_restore_of_every_org_reproduces_every_table(
             assert table_rows(target, rule.table) == table_rows(migrated_db, rule.table), rule.table
     # rule E-66: the kept rows come back, the archives with their order of removal ...
     assert table_rows(target, "context_object_removed") != []
+    # (a row of no org, `sel_kind` `none`, stays in the hub database only: KONZEPT part D, E-66 (f))
     plain = "SELECT id, table_name, op, row_key, sel_kind, sel_id, changed_at, xact FROM hub.row_history ORDER BY id"
     with target.admin() as connection:
         restored_history = connection.execute(plain).fetchall()
@@ -83,7 +84,7 @@ def test_restore_of_every_org_reproduces_every_table(
             "SELECT device_id, last_heartbeat_at, disconnected_at FROM hub.device_presence ORDER BY 1"
         ).fetchall()
     with migrated_db.admin() as connection:
-        source_history = connection.execute(plain).fetchall()
+        source_history = connection.execute(plain.replace("ORDER", "WHERE sel_kind <> 'none' ORDER")).fetchall()
         source_queue = connection.execute("SELECT entries, counts FROM hub.device_vm_queue").fetchall()
         source_presence = connection.execute(
             "SELECT device_id, last_heartbeat_at FROM hub.device_presence ORDER BY 1"
@@ -114,11 +115,12 @@ def test_restore_of_every_org_reproduces_every_table(
         source_agents = connection.execute(agents).fetchall()
     assert [row[:2] for row in restored_agents] == [row[:2] for row in source_agents]
     assert {row[2:] for row in restored_agents} == {("revoked", None, estate.hub.clock())}
-    # every ceremony comes back (rule E-66: by its user, its invitation or hub-wide) without its secrets: zeros, a hub
-    # value only where one was set (so the recovery readers classify it as before), `used_at` as it was, and expired
+    # every ceremony of an owner comes back (rule E-66: by its user, its pairing's user or its invitation; one with
+    # none of them in no export) without its secrets: zeros, a hub value only where one was set (so the recovery
+    # readers classify it as before), `used_at` as it was, and expired
     ceremonies = (
         "SELECT id, user_id, invite_id, hub_value IS NULL, used_at, challenge, hub_value, expires_at <= %s"
-        " FROM hub.ceremony ORDER BY id"
+        " FROM hub.ceremony WHERE num_nonnulls(user_id, pairing_id, invite_id) > 0 ORDER BY id"
     )
     after = estate.hub.clock() + timedelta(microseconds=1)
     with target.admin() as connection:
