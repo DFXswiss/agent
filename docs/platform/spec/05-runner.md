@@ -3688,7 +3688,8 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    `failed` with the gap text); its later messages for that chat wait behind it, so the order holds. A fixed text is
    sent once, best effort.
 6. Status: `PUT /v1/device/telegram/{owner}` `{session_id, state, refused, blocked}`, with `ok` also the `bot_id`
-   `getMe` confirmed (`03-api.md` §6.1), when it
+   `getMe` confirmed and the record it checked (`record_id`, `record_version` = `telegram_poll.confirmed_version`;
+   `03-api.md` §6.1), when it
    changed since the last report, once after every start of the daemon and before every poll (item 1; an unchanged
    status writes nothing at the hub), never while `unchecked` (the hub's own state until a device reports, and again
    after a new record version of the same bot); for a
@@ -3699,7 +3700,13 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    owner's question claims a bot for a record not checked yet. A `403` (another session or device, or none) retires the
    owner on this device (item 1); a `404` (no record at the hub) retires nothing. `ok` claims the bot at the hub,
    `token_revoked` and `mismatch` release the claim (ADR-706 §2); a `409 id_conflict` (`bot_in_use`: another user's
-   claim holds the bot) or a `400` (the hub's stored `bot_id` is not the confirmed bot) skips the poll like a `404`.
+   claim holds the bot) or a `400` (the hub's stored `bot_id` is not the confirmed bot) skips the poll like a `404`; a
+   `409 version_conflict` (`record_outdated`: the hub holds a newer version or another record than the one `getMe`
+   checked) ends `served` without retiring the owner, and the next pass checks the newer version the credential
+   refresh brings with `getMe` before it reports `ok` again. When the bridge stops serving an owner (`Bridge.stop`) it
+   forgets the version `getMe` confirmed in memory and the mark of the report after a start, so a later start checks
+   the token with `getMe` again and reports once at its first pass. A mirror pass that runs through resets the
+   mirror's backoff.
 
 The fixed texts (`telegram.texts`) are the only texts the platform itself sends to a chat, each in English, then
 German, in one message, without personal data, a host name or an address: only text messages the user writes reach the

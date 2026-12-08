@@ -229,8 +229,10 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   timeouts – backoff (`unreachable`), a message that cannot be sent stays pending until its draft is gone (§5); a `getMe`
   answer whose ID is not `bot_id` – state `mismatch`.
 - The device reports the state as metadata, when it changed and before every poll (§4): `PUT
-  /v1/device/telegram/{owner}` `{session_id, state, refused, blocked}` (with `ok` the `bot_id` its `getMe` confirmed for the
-  current record version) – only for the newest main session of the
+  /v1/device/telegram/{owner}` `{session_id, state, refused, blocked}` (with `ok` the `bot_id` its `getMe` confirmed and
+  the record it checked, `record_id` and `record_version`: an `ok` of another record or an older version than the stored
+  one is `409 version_conflict` with reason `record_outdated` and writes nothing, so a device that checked an older token
+  never claims the bot for a newer record) – only for the newest main session of the
   user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed), from its device (§10; else `403 device_not_assigned`, the code the link request
   of §3 gets from a device that does not serve); states `ok`, `token_revoked`, `conflict`, `unreachable`,
   `mismatch` (the hub shows `unchecked` until a device reports, and again after each new version of the record with
