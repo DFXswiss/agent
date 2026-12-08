@@ -1059,7 +1059,10 @@ there and never comes to a computer of your user. `subscriptions add` answers th
 user opens it, approves and gives you the code, which you send with `claude login --request <request_id> --code`
 (stdin); with `--automatic` the device signs in through your user's mailbox credential. A new subscription is only
 measured until your user switches it on with `subscriptions use` (organizations by ID; `--pool` for the shared
-pool of DFX); nobody else's session uses it otherwise. The primary one (`own sessions`, written by `claude login` and `claude
+pool of DFX); nobody else's session uses it otherwise. `subscriptions list` also lists, under `shared`, the
+subscriptions of other owners your user's sessions may use, grouped by organization (`org_id`, `org`) with the
+operator's pool last; one another member shared with an organization names its owner (`owner_id`, `owner`: the
+member name in that organization). You cannot change them. The primary one (`own sessions`, written by `claude login` and `claude
 connect`) serves your user's own sessions. `status` per subscription: `logged_in`, `not_logged_in` (then `next` names the login command),
 `relogin` (the device could not renew the login: log it in again, `next`), `not_readable` (the provider refuses to show
 its quota - an older login with a setup token: log it in again, `next`) or `unverifiable`. A login made since KOR-71

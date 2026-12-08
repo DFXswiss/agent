@@ -6,7 +6,8 @@ Status: Accepted (2026-11-25); §3 corrected 2026-11-26 (what is left, all windo
 §3e added 2026-12-04 (the hub computes every figure, the page and the agent tool show the same; §§3b-3d changed
 accordingly; "Sorted by"); amended by ADR-703 (2026-12-03): §1, §3b, §3c and §5 - the page also lists and counts
 the subscriptions of other owners the user's sessions may use, from the hub's new `shared` of the list, counted by
-the hub's summary (§3e); §3d changed 2026-12-07 (the switch is called "Preview")
+the hub's summary (§3e); §3d changed 2026-12-07 (the switch is called "Preview"); amended by ADR-754 (2026-12-07):
+§5 - one shared with an organization names its owner to the organization's members
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
@@ -356,7 +357,8 @@ subscriptions of the operator, records measured by the central executor, and end
    admins and other members see nothing of it here. Amended by [ADR-703](703-subscriptions-my-tasks-may-use.md): the
    caller also sees every subscription of another owner the caller's sessions may use, with its measured use, never
    its owner and nothing of other people's use; the caller's own use and tasks on it are on "Who used how much"
-   (rule E-61).
+   (rule E-61). Amended by [ADR-754](754-the-owner-of-an-organizations-shared-subscription.md): one shared with an
+   organization names its owner, as that organization's member list names the member; the pool's names nobody.
 6. **One presentation, two categories, (i)** (2026-12-02). The page showed every subscription twice – in the levels
    and again in the table. The table is removed (rule 06-web.md §12.3b: every piece of information once on a page);
    what only it showed (status, note, use, listed, plan, changed) is on the third level, "Log in now" in the line of
