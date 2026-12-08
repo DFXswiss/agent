@@ -55,14 +55,14 @@ end tracks them.
 
 | Where (web) | What | Hub data | CLI twin | Target |
 |---|---|---|---|---|
-| `core/sessions/runtime.ts:6`, `ui/screens/task/TaskScreen.tsx:254`, `ui/task-tabs/sessions/SessionsTab.tsx:89` | runtime of a task (created to closed) and a session (first working to end); the hub's consumption defines both differently | task and session rows | `cli/sessions.py:142`, `cli/tasks.py:511` | `runtime_ms` on task and session rows, one definition |
-| `ui/task-tabs/chat/ChatComposer.tsx:25`, `SessionsTab.tsx:82`, `core/sessions/failover.ts:18`, `core/store/slices/tasks.ts:107` | four copies (three different sets) of the "ended" session states decide Stop/End, the runtime, "interrupted" and the stale-row guard | `session_row.state` | `cli/tasks.py:293`, `cli/sessions.py:176` | `running` and `controls` on `session_row` |
-| `core/tasks/details.ts:8` `lastChange` | last change = max(state_at, last_activity_at) | task row | `cli/tasks.py:350` | `last_change_at` on the task row |
-| `core/sessions/failover.ts:29` `deviceFailure` | ignores `interrupted_at` of ended sessions | session row | `cli/tasks.py:304` | hub sends `interrupted_at: null` for ended sessions |
-| `SessionsTab.tsx:150` | is the session's device reachable | `GET /v1/orgs/{org}/devices` | `cli/sessions.py:155` | `device_online` on `session_row` |
-| `core/profiles/profiles.ts:54` `sessionRole` | effective rights profile (own, nearest parent, task) | session rows | no | `effective_profile` on session rows (hub has `hub/profiles/store.py:84` `effective`) |
-| `ui/screens/task/TaskScreen.tsx:85,213`, `TaskFields.tsx:252`, `TaskModes.tsx:60`, `TaskProfile.tsx:54` | which task actions exist (menu, start agent, modes, profile) | task row | no | `actions` on the task row |
-| `core/credentials/switches.ts:69` | newest model switch by scanning org audit rows | `GET /v1/orgs/{org}/audit` | no | `model_switch` on the task read |
+| `core/sessions/runtime.ts:6`, `ui/screens/task/TaskScreen.tsx:254`, `ui/task-tabs/sessions/SessionsTab.tsx:89` | runtime of a task (created to closed) and a session (first working to end); the hub's consumption defines both differently | task and session rows | `cli/sessions.py:142`, `cli/tasks.py:511` | done by #661: the hub serves `runtime_ms` and `runtime_since` on task and session rows, one definition; the web `runtimeSeconds(start,end,running,now)`, `SessionsTab.ENDED_STATES` and the CLI's `runtime_seconds(start,end,running,now)` and `sessions.ENDED_STATES` are removed |
+| `ui/task-tabs/chat/ChatComposer.tsx:25`, `SessionsTab.tsx:82`, `core/sessions/failover.ts:18`, `core/store/slices/tasks.ts:107` | four copies (three different sets) of the "ended" session states decide Stop/End, the runtime, "interrupted" and the stale-row guard | `session_row.state` | `cli/tasks.py:293`, `cli/sessions.py:176` | done by #661: the hub serves `running` and `controls` on `session_row`; `ChatComposer.ENDED`, `failover.ts` `ENDED`, `slices/tasks.ts` `FINAL`, `OrchestratorAction.RUNNING` and the CLI's `tasks.ENDED` are removed |
+| `core/tasks/details.ts:8` `lastChange` | last change = max(state_at, last_activity_at) | task row | `cli/tasks.py:350` | done by #661: the hub serves `last_change_at` on the task row; the web computation and the CLI's `last_change()` are removed |
+| `core/sessions/failover.ts:29` `deviceFailure` | ignores `interrupted_at` of ended sessions | session row | `cli/tasks.py:304` | done by #661: the hub sends `interrupted_at: null` once a session ended; the ended-state filters of web `deviceFailure` and CLI `device_failure` are removed |
+| `SessionsTab.tsx:150` | is the session's device reachable | `GET /v1/orgs/{org}/devices` | `cli/sessions.py:155` | done by #661: `device_online` on `GET /v1/sessions/{session}`; the CLI's `device_reachable()` is removed (the web shows the hub's own `online` of the device list) |
+| `core/profiles/profiles.ts:54` `sessionRole` | effective rights profile (own, nearest parent, task) | session rows | no | done by #661: the hub serves `effective_profile` on session rows (`effective_many`); `sessionRole` is removed |
+| `ui/screens/task/TaskScreen.tsx:85,213`, `TaskFields.tsx:252`, `TaskModes.tsx:60`, `TaskProfile.tsx:54` | which task actions exist (menu, start agent, modes, profile) | task row | no | done by #661: the hub serves `actions` on the task row (no `set_profile` for an analysis or an orchestrator task); the client gates each control with its verified write right and the hub's action |
+| `core/credentials/switches.ts:69` | newest model switch by scanning org audit rows | `GET /v1/orgs/{org}/audit` | no | done by #661: the hub serves `model_switch` on `GET /v1/tasks/{task}`; `loadModelSwitch` and `SWITCH_ACTION` are removed |
 
 ### M3 Usage, consumption, billing and prices
 
@@ -176,7 +176,7 @@ after M1.
 |---|---|---|
 | Abos figures | #637 (task `01a24219-07a5`) | done (with the merge of #637) |
 | M1 Agent state, situation and next step | #644 | done (merged) |
-| M2 Task and session facts | #661 | open; the session check of `hosted.ts` was removed by #649 |
+| M2 Task and session facts | #661 | done by #661; the session check of `hosted.ts` was removed by #649 |
 | M3 Usage, consumption, billing and prices | #645 | open |
 | M4 Subscription status and model access | - | planned after #637 (Abos) and #641 (model choice) |
 | M5 Overview counters across organizations | #662 | open; the subscriptions on "Needs a decision" follow #637 |

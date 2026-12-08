@@ -63,6 +63,17 @@
         }
       ]
     },
+    "model_switch": {
+      "description": "the task's newest model switch (ADR-081 section 5; contracts/changes/TASK-SESSION-FACTS.md), null without one; absent from an older hub",
+      "anyOf": [
+        {
+          "$ref": "objects.json#/$defs/model_switch"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "usage": {
       "$ref": "objects.json#/$defs/task_usage"
     }
