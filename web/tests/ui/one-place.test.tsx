@@ -238,8 +238,8 @@ const SUB_PAGES: Readonly<
 > = {
   '/subscriptions/all': {
     landing: '/subscriptions',
+    // the shared shell around a body of its own: the three levels of `SectionList` (ADR-091 section 3)
     module: 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
-    own: 'the three levels of `SectionList` (ADR-091 section 3): categories, their totals and "Sorted by"',
   },
   '/subscriptions/usage/all': {
     landing: '/subscriptions/usage',

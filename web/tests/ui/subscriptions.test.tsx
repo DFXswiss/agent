@@ -672,7 +672,7 @@ describe('the page', () => {
     cleanup();
     // its full list is a route below it, with the way back
     mount(t, routes as never, '/subscriptions/all');
-    const all = await screen.findByTestId('subscriptions.all.page');
+    const all = await screen.findByTestId('subscriptions.all');
     expect(within(all).getByRole('heading', { level: 1 })).toHaveTextContent('All subscriptions');
     expect(within(all).getByTestId('subscriptions.all.back')).toHaveTextContent('My subscriptions');
     expect(within(all).getByTestId('subscriptions.all.back')).toHaveAttribute('href', '/subscriptions');
@@ -694,7 +694,7 @@ describe('the page', () => {
     expect(await screen.findByTestId('subscriptions.empty')).toBeVisible();
     expect(screen.queryByTestId('subscriptions.loading')).toBeNull();
     expect(screen.queryByTestId('subscriptions.history')).toBeNull();
-    expect(screen.queryByTestId('subscriptions.sort')).toBeNull();
+    expect(screen.queryByTestId('subscriptions.all.sort')).toBeNull();
     // "Add subscription" leads to the page "Manage subscriptions", the one place of its form (ADR-642)
     expect(screen.getByTestId('subscriptions.add')).toHaveAttribute('href', '/subscriptions/manage');
     expect(screen.getByTestId('subscriptions.add')).toHaveTextContent('Add subscription');
@@ -745,7 +745,7 @@ describe('the page', () => {
     const { router } = mount(t, ALL, '/subscriptions/all');
     await waitFor(() => expect(router.state.location.pathname).toBe('/login'));
     expect(router.state.location.search).toBe('?next=%2Fsubscriptions%2Fall');
-    expect(screen.queryByTestId('subscriptions.all.page')).toBeNull();
+    expect(screen.queryByTestId('subscriptions.all')).toBeNull();
     cleanup();
     const landing = mount(t, ALL, '/subscriptions');
     await waitFor(() => expect(landing.router.state.location.pathname).toBe('/login'));
@@ -824,8 +824,10 @@ describe('the page', () => {
     const t = await fullWorld();
     mount(t, ALL, '/subscriptions/all');
     await screen.findAllByTestId('subscriptions.section');
-    const control = screen.getByRole('combobox', { name: 'Sorted by' });
-    expect(control).toBe(screen.getByTestId('subscriptions.sort'));
+    // the full list stands in the shell of every full list (ADR-796): marker, order and search in the address
+    expect(screen.getByRole('main')).toHaveAttribute('data-calm-page', 'full-list');
+    const control = screen.getByRole('combobox', { name: 'Sort by' });
+    expect(control).toBe(screen.getByTestId('subscriptions.all.sort'));
     expect(control).toHaveValue('name');
     expect(
       within(control)
@@ -859,12 +861,57 @@ describe('the page', () => {
     expect(workspace()[0]).toBe(id(2));
     cleanup();
     mount(t, ALL, '/subscriptions/all', 'de');
-    const german = await screen.findByRole('combobox', { name: 'Sortiert nach' });
+    const german = await screen.findByRole('combobox', { name: 'Sortieren nach' });
     expect(
       within(german)
         .getAllByRole('option')
         .map((option) => option.textContent),
     ).toEqual(['alphabetisch', 'am wenigsten frei', 'wieder nutzbar']);
+  });
+
+  it('searches the subscriptions by name: the lines of the second level, never the totals of the hub', async () => {
+    const t = await fullWorld();
+    const { router } = mount(t, ALL, '/subscriptions/all');
+    await screen.findAllByTestId('subscriptions.section');
+    const totals = () =>
+      (['workspace', 'view'] as const).map((name) => [
+        within(category(name)).getByTestId('subscriptions.section.total').textContent,
+        within(category(name)).queryByTestId('subscriptions.section.free')?.textContent ?? null,
+      ]);
+    const before = totals();
+    expect(category('workspace')).toHaveAttribute('data-open', 'no');
+    const search = screen.getByRole('searchbox', { name: 'Search subscriptions' });
+    fireEvent.change(search, { target: { value: 'gamma' } });
+    // in the fragment of the address, which a browser never sends (D-796-4)
+    expect(`${router.state.location.pathname}${router.state.location.hash}`).toBe('/subscriptions/all#q=gamma');
+    // the levels that hold the lines stand open, so what is found is seen without a click on each
+    expect(category('workspace')).toHaveAttribute('data-open', 'yes');
+    expect(category('view')).toHaveAttribute('data-open', 'yes');
+    expect(shownKeys()).toEqual([id(5)]);
+    expect(within(category('view')).getByTestId('subscriptions.accounts.none')).toHaveTextContent(
+      'No entry matches this selection.',
+    );
+    // the totals stay the hub's figures of all their subscriptions
+    expect(totals()).toEqual(before);
+    // a level held open still closes by its button
+    toggle(category('view'), false);
+    expect(category('view')).toHaveAttribute('data-open', 'no');
+    fireEvent.change(search, { target: { value: 'DELTA' } });
+    expect(category('view')).toHaveAttribute('data-open', 'no');
+    toggle(category('view'), true);
+    expect(shownKeys()).toEqual([id(6)]);
+    // without a search the levels are as the person left them: closed
+    fireEvent.change(search, { target: { value: '' } });
+    expect(router.state.location.hash).toBe('');
+    expect(category('workspace')).toHaveAttribute('data-open', 'no');
+    expect(screen.queryAllByTestId('subscriptions.account')).toHaveLength(0);
+    expect(totals()).toEqual(before);
+    cleanup();
+    // a link with a search opens the same view
+    mount(t, ALL, '/subscriptions/all#q=gamma', 'de');
+    await screen.findAllByTestId('subscriptions.section');
+    expect(screen.getByRole('searchbox', { name: 'Abos suchen' })).toHaveValue('gamma');
+    expect(shownKeys()).toEqual([id(5)]);
   });
 
   it('"Fable": every figure, the order and the totals of the variant `fable`', async () => {
@@ -880,7 +927,7 @@ describe('the page', () => {
     mount(t, ALL, '/subscriptions/all');
     await screen.findAllByTestId('subscriptions.section');
     toggle(category('workspace'), true);
-    fireEvent.change(screen.getByTestId('subscriptions.sort'), { target: { value: 'least-free' } });
+    fireEvent.change(screen.getByTestId('subscriptions.all.sort'), { target: { value: 'least-free' } });
     expect(shownKeys()[0]).toBe(id(1));
     expect(within(account(id(2))).getByTestId('subscriptions.account.free')).toHaveTextContent('net 40% free');
     fireEvent.click(screen.getByTestId('subscriptions.fable'));
@@ -1129,27 +1176,40 @@ describe('the page', () => {
         .map((found) => found.dataset.key),
     ).toEqual([id(71), id(70)]);
     expect(within(account(id(1))).getByTestId('subscriptions.account.toggle')).toHaveTextContent('Team');
-    // an organization share: its owner's member name of that organization, its ID beside it
+    // an organization share: its owner's member name of that organization; its ID is not on the page but behind the
+    // copy control beside the name (ADR-796, C9)
     const owned = within(account(id(71)));
     await waitFor(() =>
-      expect(owned.getByTestId('subscriptions.account.toggle')).toHaveTextContent(`Subscription of AdaID: ${id(71)}`),
+      expect(owned.getByTestId('subscriptions.account.toggle')).toHaveTextContent(/^▶Subscription of Ada$/),
     );
+    const copy = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: copy }, configurable: true });
+    fireEvent.click(owned.getByRole('button', { name: 'Copy ID of Subscription of Ada' }));
+    expect(copy).toHaveBeenCalledWith(id(71));
+    expect(await owned.findByText('ID copied')).toBeVisible();
+    expect(screen.getByTestId('subscriptions.sections')).not.toHaveTextContent(id(71));
+    // the accessible name of its bar keeps the ID, so a screen reader tells several shared ones apart
     expect(owned.getByTestId('subscriptions.account.bar')).toHaveAccessibleName(`Subscription of Ada (ID: ${id(71)})`);
-    // its (i) and the (i) of the total name it alike (ADR-754: one name per row on the page)
+    // its (i) and the (i) of the total name it alike (ADR-754: one name per row on the page), without the ID: the
+    // total's line of it hands the ID out by its copy control
     fireEvent.click(owned.getByTestId('subscriptions.account.why'));
-    expect(screen.getByTestId('subscriptions.account.why.sheet')).toHaveTextContent(
-      `Subscription of Ada (ID: ${id(71)})`,
-    );
+    const sheet = screen.getByTestId('subscriptions.account.why.sheet');
+    expect(sheet).toHaveTextContent('Subscription of Ada');
+    expect(sheet).not.toHaveTextContent(id(71));
     fireEvent.click(screen.getByTestId('subscriptions.account.why.close'));
     fireEvent.click(within(workspace).getByTestId('subscriptions.section.why'));
-    expect(screen.getByTestId('subscriptions.section.why.sheet')).toHaveTextContent(
-      `Subscription of Ada (ID: ${id(71)})`,
-    );
+    const total = screen.getByTestId('subscriptions.section.why.sheet');
+    expect(total).toHaveTextContent('Subscription of Ada');
+    expect(total).not.toHaveTextContent(id(71));
+    expect(total).not.toHaveTextContent(id(70));
+    expect(within(total).getByRole('button', { name: 'Copy ID of Subscription of Ada' })).toBeInTheDocument();
+    expect(within(total).getByRole('button', { name: 'Copy ID of Shared subscription' })).toBeInTheDocument();
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
     const pooled = within(account(id(70)));
-    // the operator's pool: a sentence, its ID beside it to tell the shared ones apart (ADR-073), never its owner
-    expect(pooled.getByTestId('subscriptions.account.toggle')).toHaveTextContent(`Shared subscriptionID: ${id(70)}`);
-    // the bar (and the (i) of the total) name it with its whole ID, so several shared ones stay apart
+    // the operator's pool: a sentence, never its owner; its ID behind the copy control (ADR-073, ADR-796)
+    expect(pooled.getByTestId('subscriptions.account.toggle')).toHaveTextContent(/^▶Shared subscription$/);
+    expect(pooled.getByRole('button', { name: 'Copy ID of Shared subscription' })).toBeInTheDocument();
+    // the accessible name of the bar names it with its whole ID, so several shared ones stay apart
     expect(pooled.getByTestId('subscriptions.account.bar')).toHaveAccessibleName(`Shared subscription (ID: ${id(70)})`);
     expect(pooled.getByTestId('subscriptions.account.free')).toHaveTextContent('net 50% free');
     toggle(account(id(70)), true);
@@ -1195,8 +1255,9 @@ describe('the page', () => {
     );
     expect(within(details).getAllByTestId('subscriptions.account')).toHaveLength(2);
     expect(within(account(id(71))).getByTestId('subscriptions.account.toggle')).toHaveTextContent(
-      `Shared subscriptionID: ${id(71)}`,
+      /^▶Shared subscription$/,
     );
+    expect(screen.getByTestId('subscriptions.sections')).not.toHaveTextContent(id(71));
   });
 
   it('shows the page in German', async () => {
@@ -1205,7 +1266,7 @@ describe('the page', () => {
     summary(t, answer(NOW, variant(NOW, [])));
     mount(t, ALL, '/subscriptions/all', 'de');
     expect(await screen.findByTestId('subscriptions.empty')).toBeVisible();
-    expect(screen.getByTestId('subscriptions.all.page')).not.toHaveTextContent('subscriptions.');
+    expect(screen.getByTestId('subscriptions.all')).not.toHaveTextContent('subscriptions.');
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Alle Abos');
     expect(screen.getByTestId('subscriptions.all.back')).toHaveTextContent('Meine Abos');
   });

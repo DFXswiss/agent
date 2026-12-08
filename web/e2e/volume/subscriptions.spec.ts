@@ -21,7 +21,7 @@ test('route:/subscriptions/all', async ({ volume }, info) => {
     id: 'route:/subscriptions/all',
     path: '/subscriptions/all',
     ready: (page) => page.getByTestId('subscriptions.sections'),
-    primary: (page) => page.getByTestId('subscriptions.sort'),
+    primary: (page) => page.getByTestId('subscriptions.all.sort'),
   });
 });
 

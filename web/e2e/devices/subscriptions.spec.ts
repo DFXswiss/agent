@@ -574,7 +574,7 @@ test('the readings show once, in their category on three levels, sorted, with an
   // closed again: the page below starts from its first level
   await account.getByTestId('subscriptions.account.toggle').click();
   await card.getByTestId('subscriptions.section.toggle').click();
-  await expect(page.getByTestId('subscriptions.all.page')).toBeVisible();
+  await expect(page.getByTestId('subscriptions.all')).toBeVisible();
   // the switch "detailed" is gone: the clicks replace it; the table is gone: every subscription is shown once
   await expect(page.getByTestId('subscriptions.detailed')).toHaveCount(0);
   await expect(page.getByTestId('subscriptions.table')).toHaveCount(0);
@@ -602,7 +602,7 @@ test('the readings show once, in their category on three levels, sorted, with an
     '/subscriptions/access#settings-credentials',
   );
   // "Sorted by" (2026-12-04): alphabetical by default, then the hub's order "least free"
-  const sort = page.getByRole('combobox', { name: 'Sorted by' });
+  const sort = page.getByRole('combobox', { name: 'Sort by' });
   await expect(sort).toHaveValue('name');
   await sort.selectOption('least-free');
   await expect(sort).toHaveValue('least-free');
@@ -742,9 +742,11 @@ test('a member sees the subscription another member released for the organizatio
   const shared = group.getByTestId('subscriptions.account');
   await expect(shared).toHaveAttribute('data-key', record);
   await expect(shared.getByTestId('subscriptions.account.shared')).toContainText('Subscription of Owner Example');
-  await expect(shared.getByTestId('subscriptions.account.shared')).toContainText(record);
+  // its ID is not on the page: the copy control beside the name hands it out (ADR-796, C9)
+  await expect(shared.getByTestId('subscriptions.account.shared')).not.toContainText(record);
+  await expect(shared.getByRole('button', { name: 'Copy ID of Subscription of Owner Example' })).toBeVisible();
   // its own name stays sealed: the member never reads it
-  await expect(memberPage.getByTestId('subscriptions.all.page')).not.toContainText('Team seat');
+  await expect(memberPage.getByTestId('subscriptions.all')).not.toContainText('Team seat');
   await shared.getByTestId('subscriptions.account.toggle').click();
   await expect(shared.getByTestId('subscriptions.account.fact.listed')).toHaveText('shared with you');
   await expect(shared.getByTestId('subscriptions.account.manage')).toHaveCount(0);
@@ -764,7 +766,7 @@ test('a member sees the subscription another member released for the organizatio
   await expect(card.getByTestId('subuse.saved')).toBeVisible();
   await memberPage.goto('/subscriptions/all');
   await memberPage.getByTestId('login.submit').click();
-  await expect(memberPage.getByTestId('subscriptions.all.page')).toBeVisible();
+  await expect(memberPage.getByTestId('subscriptions.all')).toBeVisible();
   await expect(memberPage.getByTestId('subscriptions.shared')).toHaveCount(0);
   await expect(memberPage.locator(`[data-key="${record}"]`)).toHaveCount(0);
 });

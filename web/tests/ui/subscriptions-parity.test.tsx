@@ -219,7 +219,7 @@ describe('the page shows the figures of the hub as they are', () => {
     )!;
     fireEvent.click(within(workspace).getByTestId('subscriptions.section.toggle'));
     const order = (choice: string) => {
-      fireEvent.change(screen.getByTestId('subscriptions.sort'), { target: { value: choice } });
+      fireEvent.change(screen.getByTestId('subscriptions.all.sort'), { target: { value: choice } });
       return within(workspace)
         .getAllByTestId('subscriptions.account')
         .map((line) => line.dataset.key);
@@ -268,7 +268,7 @@ describe('the page shows the figures of the hub as they are', () => {
     )!;
     fireEvent.click(within(workspace).getByTestId('subscriptions.section.toggle'));
     const order = (choice: string) => {
-      fireEvent.change(screen.getByTestId('subscriptions.sort'), { target: { value: choice } });
+      fireEvent.change(screen.getByTestId('subscriptions.all.sort'), { target: { value: choice } });
       return within(workspace)
         .getAllByTestId('subscriptions.account')
         .map((line) => line.dataset.key);

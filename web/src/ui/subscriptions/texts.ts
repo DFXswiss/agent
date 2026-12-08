@@ -54,8 +54,8 @@ export function useTexts() {
   // one that does not verify is never named by what it claims (ADR-082 section 9.14); a row of another owner's
   // subscription is a sentence with its whole ID (`names.id.value`, ADR-073), so the (i) of a total and the labels of
   // its bars tell several of them apart: "Subscription of <owner>" for one shared with an organization whose owner the
-  // page names (`OwnerNames`, ADR-754), else "Shared subscription"; its line shows the sentence with the ID as a second
-  // line (`NoName`); `sharedName` names every further subscription of another owner outside this list so (the usage
+  // page names (`OwnerNames`, ADR-754), else "Shared subscription"; its line and the (i) texts show the sentence alone, the ID
+  // behind the copy control (`rowTitle`, `NameWithId`: ADR-796 C9); `sharedName` names every further subscription of another owner outside this list so (the usage
   // overview, the served subscriptions: by its `primary` flag alone, ADR-703 section 6)
   const sharedName = (id: string): string => `${t('subscriptions.shared.name')} (${t('names.id.value', { id })})`;
   /** The sentence of a row of another owner's subscription, without its ID (module comment above). */
@@ -69,6 +69,11 @@ export function useTexts() {
       : row.source === 'shared'
         ? `${sharedText(row)} (${t('names.id.value', { id: row.key })})`
         : (row.name ?? (row.primary ? t('subscriptions.own') : (row.email ?? t('subscriptions.unnamed'))));
+  /** The name of a row as a page shows it (ADR-796, C9: no ID in the visible text): `rowName`, a row of another
+   *  owner's subscription by its sentence alone – its ID is handed out by the copy control beside it (`NameWithId`).
+   *  `rowName` stays the accessible name of its bars, which tells several shared ones apart for a screen reader. */
+  const rowTitle = (row: SubscriptionRow): string =>
+    row.source === 'shared' && !unverifiable(row) ? sharedText(row) : rowName(row);
   /** A share left as text: "82% free". */
   const freeText = (free: number): string => t('subscriptions.free', { p: percent(free) });
   /** The one figure as text: "net 30% free". */
@@ -88,6 +93,7 @@ export function useTexts() {
     age,
     windowName,
     rowName,
+    rowTitle,
     sharedName,
     sharedText,
     freeText,

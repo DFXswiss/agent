@@ -9,8 +9,9 @@
 //   list. Below the list, closed until asked for (`?charts=1`): the course of "net x% free" over time (`FreeChart`,
 //   ADR-091 section 3c: one line per category and provider, with the preview, ADR-091 section 3d) and the token use
 //   per hour as bars over the range of its switch (`HoursChart`, SUB-HOURS).
-// - `/subscriptions/all` (`SubscriptionsAllScreen`), the full list: every subscription once (06-web.md section 12.3b,
-//   2026-12-02), in two categories by its use ("DFX Workspace" – the ones sessions may use – and "View only" –
+// - `/subscriptions/all` (`SubscriptionsAllScreen`), the full list in the shell of every full list (`FullListPage`
+//   with a body of its own: way back, heading, search over the names of the subscriptions and "Sort by" in the
+//   address): every subscription once (06-web.md section 12.3b, 2026-12-02), in two categories by its use ("DFX Workspace" – the ones sessions may use – and "View only" –
 //   "measure only"), each with its own total, in three levels (`SectionList`: the total of the category, a click its
 //   subscriptions, a click on one its windows, its facts – status, note, use, listed, plan, changed – and the way to
 //   the settings). "Sorted by" (2026-12-04: "Wir brauchen einen Filter, also sortiert nach … am wenigsten frei, wieder
@@ -35,9 +36,8 @@
 // subscription" leads to the page "Manage subscriptions", the one place of its form (ADR-642). "Who used how much"
 // (ADR-103) is the page `/subscriptions/usage`, linked below the heading; these pages do not read that overview
 // (`GET /v1/me/subscriptions/usage`), only the hub's hourly sums of the bar chart (`HoursChart`).
-import { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { SORT_KEY } from '../../../core/calm/query';
 import { formatNumber } from '../../../core/i18n';
 import { formatPercent } from '../../../core/monitoring/units';
 import { leastFreeFirst, overviewCounts } from '../../../core/subscriptions/overview-view';
@@ -52,6 +52,7 @@ import {
   type Variant,
 } from '../../../core/subscriptions/summary';
 import { Disclosure } from '../../calm/Disclosure';
+import { FullListPage, type ListView, type SortChoice } from '../../calm/FullListPage';
 import { type Figure, Overview, OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { useQueryParam } from '../../calm/useQuery';
@@ -346,35 +347,21 @@ export function SubscriptionsScreen() {
   );
 }
 
-const isOrder = (value: string): value is SortOrder => (SORT_ORDERS as readonly string[]).includes(value);
+const isOrder = (value: string | null): value is SortOrder =>
+  value !== null && (SORT_ORDERS as readonly string[]).includes(value);
 
-export function SubscriptionsAllScreen() {
+/** The body of the full list for the view of its address: the categories in three levels, or why there are none. */
+function AllBody({ state, view }: { readonly state: PageState; readonly view: ListView }) {
   const { t } = useTexts();
-  // the full list shows no chart: its figures are read without a course
-  const state = useSubscriptionsPage(null);
   const { page, rows, now, fable } = state;
-  // "Sorted by" (2026-12-04): alphabetical by default, the page's order before; in the address (`?sort=`)
-  const [sortValue, setSort] = useQueryParam(SORT_KEY);
-  const order: SortOrder = isOrder(sortValue) ? sortValue : 'name';
-  const sortId = useId();
+  // "Sort by" (2026-12-04): alphabetical by default; the search narrows the subscriptions of the second level
+  const order: SortOrder = isOrder(view.sort) ? view.sort : 'name';
   const shown = useMemo(
-    () => (page === null ? null : { entries: page.entries, order, orders: page.variant.orders }),
-    [page, order],
+    () => (page === null ? null : { entries: page.entries, order, orders: page.variant.orders, query: view.query }),
+    [page, order, view.query],
   );
-  if (state.locked !== null) return <Navigate to={state.locked} replace />;
   return (
-    <main className={MAIN} data-testid="subscriptions.all.page">
-      <header className="flex flex-col gap-1">
-        <Link
-          className={`${LINK} gap-1 text-sm`}
-          to={`/subscriptions${fable ? `?${FABLE_KEY}=1` : ''}`}
-          data-testid="subscriptions.all.back"
-        >
-          <span aria-hidden="true">←</span>
-          {t('subscriptions.title')}
-        </Link>
-        <h1 className="text-2xl font-semibold">{t('subscriptions.all.title')}</h1>
-      </header>
+    <>
       <SubscriptionsLoadState {...state.load} />
       {page !== null && page.entries.size === 0 && (
         <p className="text-gray-700" data-testid="subscriptions.empty">
@@ -383,30 +370,38 @@ export function SubscriptionsAllScreen() {
       )}
       {page !== null && shown !== null && page.entries.size > 0 && (
         <>
-          <div className="flex flex-wrap gap-x-6">
-            <FableSwitch state={state} />
-            <span className="flex min-h-11 items-center gap-2">
-              <label htmlFor={sortId}>{t('subscriptions.sort')}</label>
-              <select
-                id={sortId}
-                className="min-h-11 rounded border border-gray-300 px-2"
-                value={order}
-                onChange={(event) => setSort(event.target.value === 'name' ? null : event.target.value)}
-                data-testid="subscriptions.sort"
-              >
-                {SORT_ORDERS.map((found) => (
-                  <option key={found} value={found}>
-                    {t(`subscriptions.sort.${found}`)}
-                  </option>
-                ))}
-              </select>
-            </span>
-          </div>
           <LoginSection state={state} />
           <SectionList sections={page.variant.sections} shown={shown} now={now} fable={fable} onLogin={state.onLogin} />
         </>
       )}
       {rows !== null && <AddLink />}
-    </main>
+    </>
+  );
+}
+
+export function SubscriptionsAllScreen() {
+  const { t } = useTexts();
+  // the full list shows no chart: its figures are read without a course
+  const state = useSubscriptionsPage(null);
+  const { page, fable } = state;
+  const sorts = useMemo<readonly SortChoice[]>(
+    () => SORT_ORDERS.map((id) => ({ id, label: t(`subscriptions.sort.${id}`) })),
+    [t],
+  );
+  if (state.locked !== null) return <Navigate to={state.locked} replace />;
+  // the search, the order and the switch "Fable" only once there is something to search, order and switch
+  const listed = page !== null && page.entries.size > 0;
+  return (
+    // the shell of every full list (ADR-796: way back, heading, marker, search and order in the address) around a
+    // body of its own – the three levels are no flat list of rows
+    <FullListPage
+      title={t('subscriptions.all.title')}
+      back={{ to: `/subscriptions${fable ? `?${FABLE_KEY}=1` : ''}`, label: t('subscriptions.title') }}
+      search={listed}
+      searchLabel={t('subscriptions.all.search')}
+      {...(listed && { sorts, intro: <FableSwitch state={state} /> })}
+      body={(view) => <AllBody state={state} view={view} />}
+      testId="subscriptions.all"
+    />
   );
 }

@@ -164,7 +164,7 @@ describe('My subscriptions: the landing page', () => {
     expect(screen.getByTestId('subscriptions.page').textContent).not.toMatch(UUID);
     // the three levels, the categories and the orders are the full list
     expect(screen.queryByTestId('subscriptions.sections')).toBeNull();
-    expect(screen.queryByTestId('subscriptions.sort')).toBeNull();
+    expect(screen.queryByTestId('subscriptions.all.sort')).toBeNull();
     expect(screen.queryByTestId('subscriptions.details')).toBeNull();
     const all = screen.getByTestId('subscriptions.overview.show-all');
     expect(all).toHaveTextContent('Show all 13');

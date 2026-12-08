@@ -4,7 +4,9 @@
 // in the shared windowed list (a window, "Load more" only on request), or the empty state. Search, order and filters
 // live in the address (`?sort=`, a key per filter, the search text in the fragment `#q=`, which a browser never sends:
 // D-796-4), so a link leads to the same view. The shell searches, filters
-// and orders the items it is given; the caller renders one row.
+// and orders the items it is given; the caller renders one row. A sub-page whose full list is not one flat list (the
+// three levels of "My subscriptions") gives its own body instead of the rows (`FullListBodyProps`): the shell, the
+// marker and the address state are the same, the body gets the chosen view.
 import '../../core/i18n/lazy/calm';
 import { type ComponentType, type ReactNode, useId, useMemo } from 'react';
 import { Link } from 'react-router-dom';
@@ -16,17 +18,57 @@ import { type RowAttributes, type RowProps, WindowedList } from '../lists/Window
 import { FilterBar, type FilterDef } from './FilterBar';
 import { useQueryParam, useUrlFilters } from './useQuery';
 
-/** An order of the list; the first one is the default and leaves the address as it is. */
-export interface SortDef<T> {
+/** An order to choose from; the first one is the default and leaves the address as it is. */
+export interface SortChoice {
   readonly id: string;
   readonly label: string;
+}
+
+/** An order of the list the shell sorts itself. */
+export interface SortDef<T> extends SortChoice {
   readonly compare: (a: T, b: T) => number;
 }
 
-export interface FullListPageProps<T> {
+/** What every sub-page of this shell has. */
+interface ShellProps {
   readonly title: string;
   /** The landing page this list belongs to. */
   readonly back: { readonly to: string; readonly label: string };
+  /** The accessible name of the search field (default "Search"). */
+  readonly searchLabel?: string;
+  /** The filters (a stable array). */
+  readonly filters?: readonly FilterDef[];
+  /** What the sub-page says about its list as a whole, between the heading and the filters: the scope the list is
+   *  read for (a period switch), the facts of the thing whose items it lists. Never a second list. */
+  readonly intro?: ReactNode;
+  /** Prefix of the test ids: `<testId>.back`, `.title`, `.intro`, `.count`, `.sort`, `.rows`, `.none`. */
+  readonly testId?: string;
+}
+
+/** The view a person chose in the address, as a sub-page with a body of its own gets it. */
+export interface ListView {
+  /** The search text ('' without a search or without a text). */
+  readonly query: string;
+  /** The id of the chosen order, the first one by default; null without orders. */
+  readonly sort: string | null;
+  /** The chosen value per filter key ('' for none). */
+  readonly values: Readonly<Record<string, string>>;
+}
+
+/** A sub-page whose full list is not one flat list of rows (levels that open, groups with their own sums): the shell
+ *  keeps the way back, the heading, the marker of a full-list sub-page, the search, the filters and the order, all in
+ *  the address as on every sub-page, and the caller renders the body for the chosen view – and searches, filters and
+ *  orders what it shows itself. */
+export interface FullListBodyProps extends ShellProps {
+  /** Whether the page has a search field. */
+  readonly search?: boolean;
+  /** The orders to choose from; without them the page has no order control. */
+  readonly sorts?: readonly SortChoice[];
+  /** The body of the page for the chosen view (a stable function). */
+  readonly body: (view: ListView) => ReactNode;
+}
+
+export interface FullListPageProps<T> extends ShellProps {
   /** The id of the list in the closed set `core/lists/ids.ts`. */
   readonly listId: ListId;
   /** Every loaded item, in the default order. */
@@ -38,18 +80,12 @@ export interface FullListPageProps<T> {
   readonly rowAttributes?: (item: T) => RowAttributes;
   /** The text the search matches; without it the page has no search. */
   readonly text?: (item: T) => string;
-  /** The accessible name of the search field (default "Search"). */
-  readonly searchLabel?: string;
   /** The orders to choose from; without them the page has no order control. */
   readonly sorts?: readonly SortDef<T>[];
-  /** The filters (a stable array) and whether an item passes the chosen values. */
-  readonly filters?: readonly FilterDef[];
+  /** Whether an item passes the chosen values of the filters. */
   readonly matches?: (item: T, values: Readonly<Record<string, string>>) => boolean;
   /** Shown instead of the list when there is no item at all. */
   readonly empty: ReactNode;
-  /** What the sub-page says about its list as a whole, between the heading and the filters: the scope the list is
-   *  read for (a period switch), the facts of the thing whose items it lists. Never a second list. */
-  readonly intro?: ReactNode;
   /** False while the items are not read yet (default true): the page then shows `empty` – the caller's loading or
    *  failure state – in place of the number of results, the order and the list, so it never says "0 entries" of a
    *  list it does not know. Heading, introduction and filters stay. */
@@ -61,32 +97,26 @@ export interface FullListPageProps<T> {
   readonly hasMore?: boolean;
   readonly loading?: boolean;
   readonly onLoadMore?: () => void;
-  /** Prefix of the test ids: `<testId>.back`, `.title`, `.intro`, `.count`, `.sort`, `.rows`, `.none`. */
-  readonly testId?: string;
 }
 
 const NO_FILTERS: readonly FilterDef[] = [];
 
-export function FullListPage<T>(props: FullListPageProps<T>) {
-  const { title, back, items, text, sorts, filters = NO_FILTERS, matches, testId = 'calm.list' } = props;
-  const { t, locale } = useI18n();
-  const searched = text !== undefined;
+/** The order the address names among the ones to choose from: the first one by default. */
+function chosen<S extends SortChoice>(sorts: readonly S[] | undefined, value: string): S | undefined {
+  return sorts?.find((found) => found.id === value) ?? sorts?.[0];
+}
+
+export function FullListPage<T = never>(props: FullListPageProps<T> | FullListBodyProps) {
+  const { title, back, filters = NO_FILTERS, testId = 'calm.list' } = props;
+  const { t } = useI18n();
+  const searched = 'body' in props ? props.search === true : props.text !== undefined;
   const keys = useMemo(
     () => [...(searched ? [SEARCH_KEY] : []), ...filters.map((filter) => filter.key)],
     [searched, filters],
   );
   const { values, active, set, reset } = useUrlFilters(keys);
   const [sortValue] = useQueryParam(SORT_KEY);
-  const sort = sorts?.find((found) => found.id === sortValue) ?? sorts?.[0];
-  const query = text === undefined ? '' : values[SEARCH_KEY]!;
-  const shown = useMemo(() => {
-    const found = items.filter(
-      (item) =>
-        (text === undefined || searchMatches(text(item), query, locale)) &&
-        (matches === undefined || matches(item, values)),
-    );
-    return sort === undefined ? found : [...found].sort(sort.compare);
-  }, [items, text, query, locale, matches, values, sort]);
+  const query = searched ? values[SEARCH_KEY]! : '';
   return (
     // the marker tells the calm-page guard that this is a full-list sub-page, which may be long (`e2e/volume/calm.ts`)
     <main
@@ -112,27 +142,80 @@ export function FullListPage<T>(props: FullListPageProps<T>) {
           {props.intro}
         </div>
       )}
-      {(text !== undefined || filters.length > 0) && (
+      {(searched || filters.length > 0) && (
         <FilterBar
-          {...(text !== undefined && { search: { label: props.searchLabel ?? t('calm.list.search') } })}
+          {...(searched && { search: { label: props.searchLabel ?? t('calm.list.search') } })}
           filters={filters}
           values={values}
           onChange={set}
           onReset={reset}
         />
       )}
-      {props.ready === false ? props.empty : <Listed {...props} shown={shown} filtered={active.length > 0} />}
+      {'body' in props ? (
+        <>
+          {props.sorts !== undefined && props.sorts.length > 0 && (
+            <div className="flex min-w-0 justify-end">
+              <SortSelect sorts={props.sorts} testId={testId} />
+            </div>
+          )}
+          {props.body({ query, sort: chosen(props.sorts, sortValue)?.id ?? null, values })}
+        </>
+      ) : props.ready === false ? (
+        props.empty
+      ) : (
+        <Listed {...props} query={query} values={values} filtered={active.length > 0} />
+      )}
     </main>
   );
 }
 
-/** The number of results, the order and the rows of a page whose items are read. */
-function Listed<T>(props: FullListPageProps<T> & { readonly shown: readonly T[]; readonly filtered: boolean }) {
-  const { items, sorts, shown, testId = 'calm.list' } = props;
-  const { t, locale } = useI18n();
+/** The control of the order (`?sort=`; the first order leaves the address as it is), or nothing without orders. */
+function SortSelect({ sorts, testId }: { readonly sorts: readonly SortChoice[] | undefined; readonly testId: string }) {
+  const { t } = useI18n();
   const sortId = useId();
   const [sortValue, setSort] = useQueryParam(SORT_KEY);
-  const sort = sorts?.find((found) => found.id === sortValue) ?? sorts?.[0];
+  const sort = chosen(sorts, sortValue);
+  if (sorts === undefined || sort === undefined) return null;
+  return (
+    <span className="flex min-h-11 min-w-0 items-center gap-2 text-sm">
+      <label htmlFor={sortId}>{t('calm.list.sort')}</label>
+      <select
+        id={sortId}
+        className="min-h-11 min-w-0 rounded border border-gray-300 bg-white px-2"
+        value={sort.id}
+        onChange={(event) => setSort(event.target.value === sorts[0]!.id ? null : event.target.value)}
+        data-testid={`${testId}.sort`}
+      >
+        {sorts.map((found) => (
+          <option key={found.id} value={found.id}>
+            {found.label}
+          </option>
+        ))}
+      </select>
+    </span>
+  );
+}
+
+/** The number of results, the order and the rows of a page whose items are read. */
+function Listed<T>(
+  props: FullListPageProps<T> & {
+    readonly query: string;
+    readonly values: Readonly<Record<string, string>>;
+    readonly filtered: boolean;
+  },
+) {
+  const { items, text, matches, sorts, query, values, testId = 'calm.list' } = props;
+  const { t, locale } = useI18n();
+  const [sortValue] = useQueryParam(SORT_KEY);
+  const sort = chosen(sorts, sortValue);
+  const shown = useMemo(() => {
+    const found = items.filter(
+      (item) =>
+        (text === undefined || searchMatches(text(item), query, locale)) &&
+        (matches === undefined || matches(item, values)),
+    );
+    return sort === undefined ? found : [...found].sort(sort.compare);
+  }, [items, text, query, locale, matches, values, sort]);
   const count = (value: number) => formatNumber(value, locale);
   return (
     <>
@@ -144,24 +227,7 @@ function Listed<T>(props: FullListPageProps<T> & { readonly shown: readonly T[];
               ? t('calm.list.count.one')
               : t('calm.list.count', { count: count(items.length) })}
         </p>
-        {sort !== undefined && (
-          <span className="flex min-h-11 min-w-0 items-center gap-2 text-sm">
-            <label htmlFor={sortId}>{t('calm.list.sort')}</label>
-            <select
-              id={sortId}
-              className="min-h-11 min-w-0 rounded border border-gray-300 bg-white px-2"
-              value={sort.id}
-              onChange={(event) => setSort(event.target.value === sorts![0]!.id ? null : event.target.value)}
-              data-testid={`${testId}.sort`}
-            >
-              {sorts!.map((found) => (
-                <option key={found.id} value={found.id}>
-                  {found.label}
-                </option>
-              ))}
-            </select>
-          </span>
-        )}
+        <SortSelect sorts={sorts} testId={testId} />
       </div>
       <WindowedList<T>
         listId={props.listId}
