@@ -4,12 +4,13 @@ it, `agent_runner.telegram.linking`), the credential kind of the bot record (`BO
 (`LINK_KIND`: the tool, the runner's handler and its expiry), the token pattern and the largest bot ID
 (`TOKEN_PATTERN`, `MAX_BOT_ID`: the runner's client and record check, the tool's body check), the prompt channel's
 name (`CHANNEL`: the tool that writes it, the runner that reads it), the bot's states (`STATES`: the tool's status
-check) and the limit of linked accounts (`MAX_ACCOUNTS`: the runner's record check and link, the tool's body check).
-Copies a module cannot import are compared with them by
+check), the limit of linked accounts (`MAX_ACCOUNTS`: the runner's record check and link, the tool's body check) and
+the window of the counters (`COUNTER_WINDOW_S`: the runner's bridge holds higher counters alone that long, the hub's
+audit of every counter change relies on it). Copies a module cannot import are compared with them by
 `tests/platform/runner/telegram/test_bot.py`: the hub's `State` (`agent_hub.telegram.store`; the hub imports no runner
-code), the state CHECKs of the migrations `0076_telegram` (runner) and `0097_telegram_bot` (hub), the contracts and the
-web client's copies. Only the standard library and `agent_runner.crypto.encoding`, so the tool imports it without the
-runner's database modules."""
+code), the state CHECKs of the migrations `0076_telegram` (runner) and `0097_telegram_bot` (hub), the contracts (also
+the window the status request's description names) and the web client's copies. Only the standard library and
+`agent_runner.crypto.encoding`, so the tool imports it without the runner's database modules."""
 
 from __future__ import annotations
 
@@ -28,12 +29,19 @@ LINK_KIND = "telegram.link"
 """The device request that links a Telegram account (`contracts/requests/telegram.link.request.json`): the runner's
 handler and its expiry, the tool that sends it."""
 MAX_BOT_ID = 2**53 - 1
-"""The largest bot ID (`bot_id`): the contracts' `positive` and the hub's `BotId` (JSON's largest safe integer, 16
-digits)."""
-TOKEN_PATTERN = r"([0-9]{5,16}):[A-Za-z0-9_-]{30,64}"
-"""A bot token (`contracts/credentials/telegram_bot.json`): the bot's numeric ID (group 1, at most the 16 digits of
-`MAX_BOT_ID`; a 16-digit number above it is refused by the value check of each user, `MAX_BOT_ID`), a colon, the
-secret part; unanchored (the users add `^...$` or use `fullmatch`)."""
+"""The largest value of a body's `bot_id` field (the contracts' `positive` and the hub's `BotId`, JSON's largest safe
+integer): the bound of the field's own value check; a `bot_id` equal to its token's prefix is below it anyway
+(`TOKEN_PATTERN`)."""
+TOKEN_PATTERN = r"([0-9]{5,15}):[A-Za-z0-9_-]{30,64}"
+"""A bot token (`contracts/credentials/telegram_bot.json`): the bot's numeric ID (group 1, at most 15 digits, so always
+below `MAX_BOT_ID`: the pattern alone bounds it), a colon, the secret part; unanchored (the users add `^...$` or use
+`fullmatch`)."""
+COUNTER_WINDOW_S = 300
+"""The window of the counters `refused` and `blocked` (ADR-706 section 6; the audit window of repeats, ADR-063): the
+bridge sends higher counters alone at most once per window to the hub and holds them in between
+(`agent_runner.telegram.bridge.outgoing`), so a stranger who writes to the bot adds at most one `telegram.status` row
+per window to the hub's audit, which records every counter change (`agent_hub.telegram.store.report`; the hub names
+this constant, `contracts/api/device-telegram-put.request.json` its value)."""
 STATES = ("unchecked", "ok", "token_revoked", "conflict", "unreachable", "mismatch")
 """The states of a bot (`contracts/api/me-telegram-get.response.json`); every one but `unchecked` is reported by the
 device (`PUT /v1/device/telegram/{owner}`)."""

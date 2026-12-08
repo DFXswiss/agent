@@ -199,7 +199,7 @@ class TelegramHub(CredHub):
     without their session, `bot_id` and record, `sessions` the session, `confirmed` the `bot_id` and `checked_records`
     the record and version of every report (also a refused one); `serving` (when set) the session the hub names - a
     report of another one is `403 device_not_assigned`, a report for an owner without a record (no `bot_ids` entry)
-    `404 not_found`, a report of any state for another record or an older version than the stored one `409
+    `404 not_found`, a report of any state for another record or another version than the stored one `409
     version_conflict`, and an `ok` whose `bot_id` is not the stored one `400 request_invalid`, as the hub's rules
     answer them. The request contract (`device-telegram-put.request.json`, checked first) requires `record_id` and
     `record_version` with every state and `bot_id` with `ok` only."""
@@ -212,7 +212,7 @@ class TelegramHub(CredHub):
     confirmed: list[int | None]
     """The `bot_id` of every report (None without one); an `ok` must name the owner's stored one (`bot_ids`)."""
     checked_records: list[tuple[str | None, int | None]]
-    """The `(record_id, record_version)` of every report; a report of another record or an older version than the
+    """The `(record_id, record_version)` of every report; a report of another record or another version than the
     stored one is `409 version_conflict` (`record_outdated`) whatever its state, as the hub answers it."""
     serving: str | None
 
@@ -244,14 +244,14 @@ class TelegramHub(CredHub):
         return super().route(method, target, body)
 
     def _status_refused(self, owner: str, body: Json) -> tuple[int, dict[str, Any]] | None:
-        """The hub's answer to a status it does not take: of another record or an older version than the stored one,
+        """The hub's answer to a status it does not take: of another record or another version than the stored one,
         whatever its state (`409 version_conflict`), or an `ok` naming another bot than the stored one (`400
         request_invalid` `/bot_id`); without the record (deleted at the hub) `404 not_found`."""
         record = self.records.get((owner, bot.KIND))
         if record is None:
             return 404, {"error": "not_found"}
         stored = record["header"]
-        if body["record_id"] != stored["id"] or body["record_version"] < int(stored["version"]):
+        if (body["record_id"], body["record_version"]) != (stored["id"], int(stored["version"])):
             detail = {"expected": int(stored["version"]), "reason": "record_outdated"}
             return 409, {"error": "version_conflict", "detail": detail}
         if body["state"] == "ok" and body["bot_id"] != self.bot_ids[owner]:

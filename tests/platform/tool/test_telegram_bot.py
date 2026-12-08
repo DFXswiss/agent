@@ -215,8 +215,9 @@ def test_connect_needs_the_notice_and_a_token_and_username_of_the_form(
         (connect(tool, "--confirm-notice", token="not-a-token " + CANARY), "invalid_token"),
         (connect(tool, "--confirm-notice", token="12:" + CANARY + "-0000000"), "invalid_token"),
         (connect(tool, "--confirm-notice", token="99999999999999999999:" + "A" * 30), "invalid_token"),
-        # 17 digits: longer than any bot ID; 16 digits above the largest bot ID (2^53 - 1)
+        # 16 and 17 digits: longer than the pattern's 15 (also 2^53, above the largest safe integer)
         (connect(tool, "--confirm-notice", token="1" * 17 + ":" + "A" * 30), "invalid_token"),
+        (connect(tool, "--confirm-notice", token="1" * 16 + ":" + "A" * 30), "invalid_token"),
         (connect(tool, "--confirm-notice", token=f"{2**53}:" + "A" * 30), "invalid_token"),
         (tool.run("telegram", "connect", "--username", "1bad", "--confirm-notice", stdin=TOKEN), "invalid_username"),
     ]
@@ -635,12 +636,14 @@ def test_the_hosted_orchestrator_runs_none_of_these_commands() -> None:
 
 def test_the_form_helpers() -> None:
     assert telegrambot.parse_token(f"  {TOKEN}\n") == (TOKEN, 123456789)
-    largest = f"{forms.MAX_BOT_ID}:" + "A" * 30  # the largest bot ID, 16 digits
-    assert (forms.MAX_BOT_ID, len(str(forms.MAX_BOT_ID))) == (2**53 - 1, 16)
-    assert telegrambot.parse_token(largest) == (largest, forms.MAX_BOT_ID)
+    longest = int("9" * 15)  # the longest bot ID the pattern takes: 15 digits, always below 2^53 - 1
+    assert longest < forms.MAX_BOT_ID == 2**53 - 1
+    largest = f"{longest}:" + "A" * 30
+    assert telegrambot.parse_token(largest) == (largest, longest)
     body: dict[str, Any] = {"bot_username": None, "accounts": [], "notice_confirmed_at": LINKED_AT}
-    assert credentials.valid_telegram_bot({**body, "token": largest, "bot_id": forms.MAX_BOT_ID})
+    assert credentials.valid_telegram_bot({**body, "token": largest, "bot_id": longest})
     assert not credentials.valid_telegram_bot({**body, "token": f"{2**53}:" + "A" * 30, "bot_id": 2**53})
+    assert not credentials.valid_telegram_bot({**body, "token": largest, "bot_id": forms.MAX_BOT_ID + 1})
     assert telegrambot.parse_username(None) is None
     assert telegrambot.deep_link(None, "ABCDEFGH") is None
     assert telegrambot.deep_link("my_bot", "ABCDEFGH") == "https://t.me/my_bot?start=ABCDEFGH"

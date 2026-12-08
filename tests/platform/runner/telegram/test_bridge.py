@@ -20,7 +20,7 @@ from agent_runner.credentials import cache
 from agent_runner.requests import service
 from agent_runner.sync.backoff import Backoff
 from agent_runner.sync.http import HubTransportError
-from agent_runner.telegram import bot, bridge, inbound, linking, mirror, reconcile, store, tasks, texts
+from agent_runner.telegram import bot, bridge, forms, inbound, linking, mirror, reconcile, store, tasks, texts
 
 from ..credentials.kit import ALICE, BOB, make_record
 from .support import (
@@ -374,6 +374,10 @@ def test_the_status_reaches_the_hub_when_it_changes(store_dsn: str, monkeypatch:
         assert await poll(rig) == 0.0
         # the poller asked before its poll and before the batch (`serving`), with the state `getMe` left: `ok`
         assert rig.hub.statuses == [(ALICE, {"state": "ok", "refused": 0, "blocked": 0})] * 2
+        # the stranger's text raised `refused`: higher counters alone wait for the window (`forms.COUNTER_WINDOW_S`)
+        assert await bridge.report(rig.context, ALICE)
+        assert len(rig.hub.statuses) == 2
+        rig.env.clock.now += forms.COUNTER_WINDOW_S
         assert await bridge.report(rig.context, ALICE)
         assert rig.hub.statuses[2:] == [(ALICE, {"state": "ok", "refused": 1, "blocked": 0})]
         assert await bridge.report(rig.context, ALICE)  # unchanged: not sent again
@@ -384,8 +388,11 @@ def test_the_status_reaches_the_hub_when_it_changes(store_dsn: str, monkeypatch:
         rig.hub.status_refusals = [(404, {"error": "not_found"})]
         async with rig.env.pool.connection() as conn:
             await store.count(conn, ALICE, blocked=1)
-        assert await bridge.report(rig.context, ALICE)
-        assert not (await row(rig)).retired
+        asked = len(rig.hub.sessions)
+        assert await bridge.report(rig.context, ALICE, force=True)  # the counter is held, the status is sent: `404`
+        assert len(rig.hub.sessions) == asked + 1
+        found = await row(rig)
+        assert (found.retired, found.served) == (False, False)
         client = rig.env.sync.client
         original = client.request
         monkeypatch.setattr(client, "request", _unreachable)
@@ -393,6 +400,78 @@ def test_the_status_reaches_the_hub_when_it_changes(store_dsn: str, monkeypatch:
         assert "status_unreachable owner=" in rig.env.log()
         monkeypatch.setattr(client, "request", original)
         await _retire(rig)
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_stranger_who_floods_the_bot_reaches_the_hub_once_per_window(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-706 section 6 with E-66: the hub audits every counter change, so the device sends higher counters alone at
+    most once per `forms.COUNTER_WINDOW_S`. A stranger writes to the bot on every pass (every 5 s, 15 minutes): the
+    statuses before each poll (`serving`) and after each pass (`report`) carry the counters last reported in between,
+    and the counters change at the hub once per window only. A new state and lower counters go out at once."""
+
+    async def body(rig: Rig) -> None:
+        assert forms.COUNTER_WINDOW_S == 300
+        await rig.record()
+        await rig.session()
+        await bridge.targets(rig.context)
+        guest(rig, monkeypatch)
+        assert await poll(rig) == 0.0  # served: `ok` with the counters 0 (the clock of that report starts the window)
+        for update in range(1, 181):
+            rig.env.clock.now += 5
+            rig.bot.updates = [message(update, "x", user=9999, chat=9999)]
+            assert await poll(rig) == 0.0
+            assert await bridge.report(rig.context, ALICE)  # the bridge's report after every pass
+        assert (await row(rig)).refused == 180
+        sent = [status["refused"] for _owner, status in rig.hub.statuses]
+        changes = [count for before, count in zip([None, *sent], sent, strict=False) if count != before]
+        # the first status after each window carries the counters the device held: the pass before its text was handled
+        assert changes == [0, 59, 119, 179]
+        assert {status["blocked"] for _owner, status in rig.hub.statuses} == {0}
+        assert (await row(rig)).reported == ("ok", 179, 0)
+        # a new state sends the counters at once; higher ones alone wait again; lower ones (a reset) go at once
+        async with rig.env.pool.connection() as conn:
+            await store.set_state(conn, ALICE, "unreachable")
+        assert await bridge.report(rig.context, ALICE)
+        assert rig.hub.statuses[-1] == (ALICE, {"state": "unreachable", "refused": 180, "blocked": 0})
+        taken = len(rig.hub.statuses)
+        async with rig.env.pool.connection() as conn:
+            await store.count(conn, ALICE, refused=1)
+        assert await bridge.report(rig.context, ALICE)
+        assert len(rig.hub.statuses) == taken
+        async with rig.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.telegram_poll SET refused = 0 WHERE owner_id = %s", (ALICE,))
+        assert await bridge.report(rig.context, ALICE)
+        assert rig.hub.statuses[-1] == (ALICE, {"state": "unreachable", "refused": 0, "blocked": 0})
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_row_not_served_sends_its_counters_at_once(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`bridge.outgoing`: while the row is not `served` (a new session, record or device - the hub's row may hold other
+    counters) the counters go out at once, also inside the window; a served row holds higher counters alone."""
+
+    async def body(rig: Rig) -> None:
+        await rig.record()
+        await rig.session()
+        await bridge.targets(rig.context)
+        await rig.served()  # reported `ok`, 0, 0
+        await bridge.report(rig.context, ALICE, force=True)
+        async with rig.env.pool.connection() as conn:
+            await store.count(conn, ALICE, refused=2)
+        assert await bridge.report(rig.context, ALICE)  # the first change after a start goes out at once
+        assert rig.hub.statuses[-1] == (ALICE, {"state": "ok", "refused": 2, "blocked": 0})
+        async with rig.env.pool.connection() as conn:
+            await store.count(conn, ALICE, refused=1)
+        assert bridge.outgoing(rig.context, await row(rig)) == ("ok", 2, 0)  # held: inside the window
+        async with rig.env.pool.connection() as conn:
+            await store.unserve(conn, ALICE)
+        assert bridge.outgoing(rig.context, await row(rig)) == ("ok", 3, 0)
+        assert await bridge.report(rig.context, ALICE)
+        assert rig.hub.statuses[-1] == (ALICE, {"state": "ok", "refused": 3, "blocked": 0})
+        assert (await row(rig)).served
 
     run(store_dsn, monkeypatch, body)
 

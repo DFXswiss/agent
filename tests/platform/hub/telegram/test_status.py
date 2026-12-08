@@ -1,7 +1,7 @@
 """ADR-706 section 6: the status of the owner's bot, metadata only. `PUT /v1/device/telegram/{owner}` by the device of
 the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also
 when closed), naming that session and the record version it checked, writes state, counters, `state_at` and the device
-(audit `telegram.status` on a change, higher counters alone once per window, nothing on an unchanged report); with `ok`
+(audit `telegram.status` on every change, also of the counters alone, nothing on an unchanged report); with `ok`
 the `bot_id` the device confirmed, which must be the row's. Another
 device or session and an unknown, malformed or foreign owner are `403 device_not_assigned` alike (also another hosted
 orchestrator row's session on the same device: of rows from before ADR-763 an open one comes first), the serving device
@@ -11,12 +11,13 @@ with the read audit `read.me.telegram`."""
 from __future__ import annotations
 
 import uuid
+from datetime import timedelta
 from typing import get_args
 
-from agent_hub.audit.generic_routes import GENERIC
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.telegram import routes, store
+from agent_runner.telegram import forms
 from agent_runner.telegram import store as runner_store
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.agents.test_orchestrator import execute, insert_session, refused
@@ -53,9 +54,10 @@ def test_the_device_reports_and_the_owner_reads(bot: Bot) -> None:
     assert bot.status("ok", 0, 0).status_code == 200
     assert len(audits(bot)) == 1
     assert bot.stored()[0][5] == first
-    # new counters keep the time of the state; a new state moves it
+    # new counters keep the time of the state and are audited with the ones they replaced; a new state moves it
     assert bot.status("ok", 4, 1).status_code == 200
     assert bot.stored()[0][2:6] == ("ok", 4, 1, first)
+    replaced = {"previous_device_id": bot.device.id, "previous_refused": 0, "previous_blocked": 0}
     bot.hub.clock.advance(5)
     later = bot.hub.clock()
     assert bot.status("token_revoked", 4, 1).status_code == 200
@@ -68,75 +70,74 @@ def test_the_device_reports_and_the_owner_reads(bot: Bot) -> None:
             "blocked": 1,
         }
     }
-    # the counters alone (inside the window of the first row) were stored without a `telegram.status` row; the new
-    # state is audited, without former counters: the report replaced none
+    # the new state is audited without former counters: the report replaced none
     assert [row[5] for row in audits(bot)] == [
         detail,
+        {"state": "ok", "refused": 4, "blocked": 1, "claimed": True, **replaced},
         {"state": "token_revoked", "refused": 4, "blocked": 1, "claimed": False},
     ]
     assert bot.rows("SELECT count(*) > 0 FROM hub.audit WHERE action = 'read.me.telegram'") == [(True,)]
 
 
-def test_a_stranger_who_writes_to_the_bot_adds_no_audit_rows_inside_a_window(bot: Bot) -> None:
-    """ADR-706 section 2: a stranger who writes to the bot raises `refused` on every pass. Higher counters alone inside
-    the window of the device's last `telegram.status` row are stored without a row of their own (the pipeline's windowed
-    `request.write` is their trace, `generic_routes.GENERIC`); a change of the state, the claim or the device is still
-    audited, with the counters it replaced."""
+def test_every_change_of_the_counters_is_audited_with_the_values_it_replaced(bot: Bot) -> None:
+    """E-66: the hub discards no counter value it received. Every report that changes the counters - also higher ones
+    of the same device a second apart, with no window at the hub - is audited as `telegram.status` with the device and
+    the counters it replaced (`previous_*`), and so are a change of the state and another reporting device's first
+    report; an unchanged report writes nothing."""
     bot.created()
     assert bot.status("ok", 0, 0).status_code == 200
     for refused_count in range(1, 21):
         bot.hub.clock.advance(1)
         assert bot.status("ok", refused_count, 0).status_code == 200
     assert bot.stored()[0][2:5] == ("ok", 20, 0)
-    assert results(bot) == ["ok"]
-    assert ("PUT", "/v1/device/telegram/{owner}") in GENERIC
-    written = bot.rows(
-        "SELECT count(*) FROM hub.audit WHERE action = 'request.write' AND detail->>'route' = %s",
-        "/v1/device/telegram/{owner}",
-    )
-    assert written[0][0] <= 1
-    # a new state with new counters is audited once more, with the counters it replaced, and so is another reporting
-    # device's first report
+    counted = {"state": "ok", "blocked": 0, "claimed": True, "previous_device_id": bot.device.id, "previous_blocked": 0}
+    assert [row[5] for row in audits(bot)] == [
+        {"state": "ok", "refused": 0, "blocked": 0, "claimed": True},
+        *({**counted, "refused": count, "previous_refused": count - 1} for count in range(1, 21)),
+    ]
+    bot.hub.clock.advance(1)
+    assert bot.status("ok", 20, 0).status_code == 200  # unchanged: no row
+    assert len(audits(bot)) == 21
+    # a new state with new counters is audited with the counters it replaced, and so is another device's first report
     assert bot.status("unreachable", 21, 0).status_code == 200
-    assert results(bot) == ["ok", "ok"]
     replaced = {"previous_device_id": bot.device.id, "previous_refused": 20, "previous_blocked": 0}
-    assert audits(bot)[1][5] == {"state": "unreachable", "refused": 21, "blocked": 0, "claimed": True, **replaced}
+    assert audits(bot)[21][5] == {"state": "unreachable", "refused": 21, "blocked": 0, "claimed": True, **replaced}
     moved = bot.other_device()
     bot.hub.clock.advance(1)
     insert_session(bot.hub, bot.scene.draft, bot.user, moved, task=bot.scene.task)
     assert bot.status("unreachable", 21, 0, device=moved).status_code == 200
-    assert results(bot) == ["ok", "ok", "ok"]
+    handed = {"previous_device_id": bot.device.id, "previous_refused": 21, "previous_blocked": 0}
+    assert audits(bot)[22][5] == {"state": "unreachable", "refused": 21, "blocked": 0, "claimed": True, **handed}
+    assert results(bot) == ["ok"] * 23
 
 
-def test_a_flood_of_higher_counters_writes_one_row_per_window(bot: Bot) -> None:
-    """E-66 with a bounded audit: a stranger who writes to the bot for a long time raises `refused` every five seconds.
-    The first report after a window (`store.COUNTER_WINDOW`, 300 s) without a `telegram.status` row of the device is
-    audited with the counters it replaced (the last value of the window before), the others inside the window are
-    stored without a row: at most one row per window, and each window's last value is in the audit."""
-    assert store.COUNTER_WINDOW.total_seconds() == 300
+def test_a_device_that_holds_its_counters_adds_one_row_per_window(bot: Bot) -> None:
+    """ADR-706 section 6 with E-66: a stranger who writes to the bot for a long time raises `refused` every five
+    seconds. The device reports before every poll but sends higher counters alone at most once per
+    `forms.COUNTER_WINDOW_S` (300 s; the reports in between repeat the last reported ones and write nothing), so the
+    hub audits one row per window, each with the value the counters had before - every value the hub received."""
+    assert forms.COUNTER_WINDOW_S == 300
     bot.created()
     start = bot.hub.clock()
     assert bot.status("ok", 0, 0).status_code == 200
-    for count in range(1, 181):  # three windows of 60 reports each
+    sent = 0
+    for count in range(1, 181):  # three windows of 60 passes each
         bot.hub.clock.advance(5)
-        assert bot.status("ok", count, 1).status_code == 200
+        if count % 60 == 0:  # the window passed: the device sends the counters it held
+            sent = count
+        assert bot.status("ok", sent, 1 if sent else 0).status_code == 200
     assert bot.stored()[0][2:5] == ("ok", 180, 1)
     rows = bot.rows("SELECT at, detail FROM hub.audit WHERE action = 'telegram.status' ORDER BY seq")
-    assert [row[0] for row in rows] == [start + store.COUNTER_WINDOW * window for window in range(4)]
-    claimed = {"state": "ok", "blocked": 1, "claimed": True, "previous_device_id": bot.device.id, "previous_blocked": 1}
+    window = timedelta(seconds=forms.COUNTER_WINDOW_S)
+    assert [row[0] for row in rows] == [start + window * index for index in range(4)]
+    claimed = {"state": "ok", "blocked": 1, "claimed": True, "previous_device_id": bot.device.id}
     assert [row[1] for row in rows] == [
         {"state": "ok", "refused": 0, "blocked": 0, "claimed": True},
-        *({**claimed, "refused": count, "previous_refused": count - 1} for count in (60, 120, 180)),
+        {**claimed, "refused": 60, "previous_refused": 0, "previous_blocked": 0},
+        {**claimed, "refused": 120, "previous_refused": 60, "previous_blocked": 1},
+        {**claimed, "refused": 180, "previous_refused": 120, "previous_blocked": 1},
     ]
-    # a burst inside the window adds nothing; the first report after the window adds one row with the burst's last value
-    for count in range(181, 281):
-        bot.hub.clock.advance(1)
-        assert bot.status("ok", count, 1).status_code == 200
-    assert len(audits(bot)) == 4
-    bot.hub.clock.advance(200)
-    assert bot.status("ok", 281, 1).status_code == 200
-    assert audits(bot)[4][5] == {**claimed, "refused": 281, "previous_refused": 280}
-    assert results(bot) == ["ok"] * 5
+    assert results(bot) == ["ok"] * 4
 
 
 def test_every_reported_state_is_accepted(bot: Bot) -> None:
@@ -335,64 +336,73 @@ def test_only_the_session_the_hub_names_reports(bot: Bot) -> None:
 def test_another_device_keeps_the_former_counters_in_the_audit(bot: Bot) -> None:
     """E-66: a new reporting device counts afresh, so its report overwrites the former device's counters. The
     `telegram.status` row of that change keeps the former device and its counters (`previous_*`); the row's first
-    report has no former device and carries none, and counter-only reports of one device inside the window of its last
-    row write no row."""
+    report has no former device and carries none, and every counter-only report of one device carries the counters it
+    replaced."""
     bot.created()
     assert bot.status("ok", 0, 0).status_code == 200
-    for count in (3, 17):  # counters alone on the same device: stored, no row
+    for count in (3, 17):  # counters alone on the same device: each audited with the former ones
         bot.hub.clock.advance(1)
         assert bot.status("ok", count, 2).status_code == 200
     first = {"state": "ok", "refused": 0, "blocked": 0, "claimed": True}
-    assert [row[5] for row in audits(bot)] == [first]
+    own = {"state": "ok", "blocked": 2, "claimed": True, "previous_device_id": bot.device.id}
+    assert [row[5] for row in audits(bot)] == [
+        first,
+        {**own, "refused": 3, "previous_refused": 0, "previous_blocked": 0},
+        {**own, "refused": 17, "previous_refused": 3, "previous_blocked": 2},
+    ]
     moved = bot.other_device()
     bot.hub.clock.advance(1)
     insert_session(bot.hub, bot.scene.draft, bot.user, moved, task=bot.scene.task)
     assert bot.status("ok", 0, 0, device=moved).status_code == 200
     assert bot.stored()[0][3:5] == (0, 0)
     handed = {**first, "previous_device_id": bot.device.id, "previous_refused": 17, "previous_blocked": 2}
-    assert audits(bot)[1:] == [("device", moved.id, moved.id, "user", bot.user.id, handed)]
-    # the new device's own counters alone write no row again
+    assert audits(bot)[3:] == [("device", moved.id, moved.id, "user", bot.user.id, handed)]
+    # the new device's own counters alone: audited with the ones they replaced
     bot.hub.clock.advance(1)
     assert bot.status("ok", 1, 0, device=moved).status_code == 200
-    assert len(audits(bot)) == 2
+    counted = {"previous_device_id": moved.id, "previous_refused": 0, "previous_blocked": 0}
+    assert audits(bot)[4][5] == {"state": "ok", "refused": 1, "blocked": 0, "claimed": True, **counted}
     # and a state change on the same device that keeps the counters carries no former device
     assert bot.status("unreachable", 1, 0, device=moved).status_code == 200
-    assert audits(bot)[2][5] == {"state": "unreachable", "refused": 1, "blocked": 0, "claimed": True}
+    assert audits(bot)[5][5] == {"state": "unreachable", "refused": 1, "blocked": 0, "claimed": True}
 
 
 def test_a_reset_of_the_devices_counters_keeps_the_former_ones_in_the_audit(bot: Bot) -> None:
-    """E-66: a device's counters only grow, so a higher count of the same device inside the window of its last row
-    writes no row. A lower `refused` or `blocked` of the same device (a reset of its local store) replaces counts it
-    does not contain: its `telegram.status` row keeps that device and the counters the row held (`previous_*`), also
-    when nothing else changed and inside the window."""
+    """E-66: a lower `refused` or `blocked` of the same device (a reset of its local store) replaces counts it does not
+    contain: its `telegram.status` row keeps that device and the counters the row held (`previous_*`), as a higher
+    count's row does."""
     bot.created()
     assert bot.status("ok", 0, 0).status_code == 200
     first = {"state": "ok", "refused": 0, "blocked": 0, "claimed": True}
     bot.hub.clock.advance(1)
-    assert bot.status("ok", 5, 2).status_code == 200  # higher: stored, no row
-    assert [row[5] for row in audits(bot)] == [first]
+    assert bot.status("ok", 5, 2).status_code == 200  # higher
+    raised = {"state": "ok", "refused": 5, "blocked": 2, "claimed": True}
+    before = {"previous_device_id": bot.device.id, "previous_refused": 0, "previous_blocked": 0}
+    assert [row[5] for row in audits(bot)] == [first, {**raised, **before}]
     bot.hub.clock.advance(1)
     assert bot.status("ok", 1, 2).status_code == 200  # `refused` went down
     assert bot.stored()[0][3:5] == (1, 2)
     reset = {"state": "ok", "refused": 1, "blocked": 2, "claimed": True}
     previous = {"previous_device_id": bot.device.id, "previous_refused": 5, "previous_blocked": 2}
-    assert audits(bot)[1:] == [("device", bot.device.id, bot.device.id, "user", bot.user.id, {**reset, **previous})]
+    assert audits(bot)[2:] == [("device", bot.device.id, bot.device.id, "user", bot.user.id, {**reset, **previous})]
     bot.hub.clock.advance(1)
-    assert bot.status("ok", 3, 2).status_code == 200  # higher again: no row
-    assert len(audits(bot)) == 2
+    assert bot.status("ok", 3, 2).status_code == 200  # higher again
+    again = {"previous_device_id": bot.device.id, "previous_refused": 1, "previous_blocked": 2}
+    assert audits(bot)[3][5] == {"state": "ok", "refused": 3, "blocked": 2, "claimed": True, **again}
     bot.hub.clock.advance(1)
     assert bot.status("ok", 3, 0).status_code == 200  # `blocked` went down
     lowered = {"state": "ok", "refused": 3, "blocked": 0, "claimed": True}
     kept = {"previous_device_id": bot.device.id, "previous_refused": 3, "previous_blocked": 2}
-    assert audits(bot)[2][5] == {**lowered, **kept}
-    assert results(bot) == ["ok", "ok", "ok"]
+    assert audits(bot)[4][5] == {**lowered, **kept}
+    assert results(bot) == ["ok"] * 5
 
 
 def test_every_report_names_the_record_version_it_checked(bot: Bot) -> None:
-    """ADR-706 section 6: every report names the record and version the device checked. An older version than the
-    stored one, or another record, is `409 version_conflict` with reason `record_outdated` and the stored version as
-    `expected`, and writes nothing; the stored version and a newer one are taken. `record_id` and `record_version` come
-    with every state (`400 request_invalid` with their pointers)."""
+    """ADR-706 section 6: every report names the record and version the device checked. Another version than the
+    stored one - an older one, and a newer one too (a device learns versions only from the hub, so a higher one is a
+    former record under an ID written again) - or another record is `409 version_conflict` with reason
+    `record_outdated` and the stored version as `expected`, and writes nothing; only the stored version is taken.
+    `record_id` and `record_version` come with every state (`400 request_invalid` with their pointers)."""
     record = bot.created()
     record_id = record["header"]["id"]
     assert bot.put(bot.record(version=2, record_id=record_id), 1).status_code == 200
@@ -403,18 +413,21 @@ def test_every_report_names_the_record_version_it_checked(bot: Bot) -> None:
     assert (stale.status_code, stale.json()) == (409, outdated)
     other = bot.status("ok", 4, 0, record_id=uuid7(), record_version=2)
     assert (other.status_code, other.json()) == (409, outdated)
+    newer = bot.status("unreachable", 4, 0, record_version=3)
+    assert (newer.status_code, newer.json()) == (409, outdated)
     assert bot.stored() == before
     assert not bot.claimed()
     assert audits(bot) == []  # the record's second version set nothing back: the state was `unchecked` already
-    # the stored version claims the bot; a newer one (the device's own write in flight) is taken as well
+    # the stored version claims the bot
     assert bot.status("ok", 4, 0, record_version=2).status_code == 200
     assert bot.claimed()
-    assert bot.status("ok", 5, 0, record_version=3).status_code == 200
-    assert bot.stored()[0][2:5] == ("ok", 5, 0)
+    assert bot.stored()[0][2:5] == ("ok", 4, 0)
     # a `CK` rotation writes the next version: the device's `ok` of the former one is refused until it checked it
     assert bot.rotate(bot.record(version=2, record_id=record_id)).status_code == 200
+    assert bot.stored_version() == 3
     refused(bot.status("ok", 5, 0, record_version=2), 409, "version_conflict")
     assert bot.status("ok", 5, 0, record_version=3).status_code == 200
+    assert bot.stored()[0][2:5] == ("ok", 5, 0)
     # every state needs both fields
     session = bot.scene.session
     for extra, pointers in (

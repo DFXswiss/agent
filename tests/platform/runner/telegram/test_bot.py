@@ -29,6 +29,7 @@ GOOD = {"user_id": USER, "chat_id": CHAT, "linked_at": LINKED_AT}
         {"bot_id": True},
         {"bot_id": 0},
         {"token": f"{2**53}:FAKE-test-token-not-real-000000000000", "bot_id": 2**53},  # above the largest bot ID
+        {"token": "1" * 16 + ":FAKE-test-token-not-real-000000000000", "bot_id": int("1" * 16)},  # 16 digits
         {"token": "1" * 17 + ":FAKE-test-token-not-real-000000000000", "bot_id": int("1" * 17)},  # 17 digits
         {"accounts": "none"},
         {"accounts": [GOOD] * 11},
@@ -51,8 +52,10 @@ def test_a_body_of_another_form_is_invalid(change: dict[str, Any]) -> None:
 def test_the_metadata_of_a_body() -> None:
     token, bot_id, accounts = bot.checked(bot_body())
     assert (token, bot_id) == (TOKEN, BOT_ID)
-    largest = f"{forms.MAX_BOT_ID}:FAKE-test-token-not-real-000000000000"  # the largest bot ID: 16 digits
-    assert bot.checked({**bot_body(), "token": largest, "bot_id": forms.MAX_BOT_ID})[1] == forms.MAX_BOT_ID
+    longest = int("9" * 15)  # the longest bot ID of the token pattern: 15 digits, below `MAX_BOT_ID`
+    assert longest < forms.MAX_BOT_ID
+    largest = f"{longest}:FAKE-test-token-not-real-000000000000"
+    assert bot.checked({**bot_body(), "token": largest, "bot_id": longest})[1] == longest
     found = bot.Bot(version=1, bot_id=bot_id, accounts=accounts)
     assert found.account(USER) == bot.Account(USER, CHAT, LINKED_AT)
     assert found.account(CHAT + 1) is None
@@ -98,6 +101,19 @@ def test_the_states_and_the_account_limit_are_defined_once() -> None:
     limit = re.search(r"export const MAX_ACCOUNTS = ([0-9]+);", web)
     assert limit is not None
     assert forms.MAX_ACCOUNTS == record["properties"]["accounts"]["maxItems"] == int(limit.group(1))
+    assert record["properties"]["token"]["pattern"] == f"^{forms.TOKEN_PATTERN.replace('(', '').replace(')', '')}$"
+
+
+def test_the_counter_window_is_defined_once() -> None:
+    """`forms.COUNTER_WINDOW_S` is the one window of the counters: the bridge holds higher counters alone that long
+    (`bridge.outgoing`), and the hub, which audits every counter change and imports no runner code, names it with its
+    value in the contracts of the status and of its audit row (the hub's tests use the constant itself)."""
+    root = Path(__file__).resolve().parents[4]
+    named = f"window of {forms.COUNTER_WINDOW_S} s (agent_runner.telegram.forms.COUNTER_WINDOW_S"
+    for contract in ("api/device-telegram-put.request.json", "audit/telegram.status.json"):
+        assert named in json.loads((root / "contracts" / contract).read_text())["description"], contract
+    hub = (root / "src" / "agent_hub" / "telegram" / "store.py").read_text()
+    assert f"`agent_runner.telegram.forms.COUNTER_WINDOW_S` ({forms.COUNTER_WINDOW_S} s" in " ".join(hub.split())
 
 
 DEVIATION = (
@@ -116,7 +132,9 @@ DEVIATION_PLACES = (
     "src/agent_runner/telegram/mirror.py",
     "src/agent_hub/requests/store.py",
     "src/agent_hub/credentials/routes.py",
+    "src/agent_hub/telegram/routes.py",
     "src/agent_hub/db/migrations/0097_telegram_bot.sql",
+    "contracts/changes/ADR-706.md",
 )
 
 

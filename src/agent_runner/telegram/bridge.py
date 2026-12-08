@@ -51,14 +51,18 @@ unconfigured default): it gets no row and no task until the credential refresh b
 
 **Status** (ADR-706 section 6, 05-runner.md section 17.8 item 6, `report`): `{session_id, state, refused, blocked,
 record_id, record_version}` - with every state the record the state belongs to, and with `ok` also the `bot_id` that
-`getMe` confirmed, on which the hub claims the bot (the hub refuses a status of another record or an older version
+`getMe` confirmed, on which the hub claims the bot (the hub refuses a status of another record or another version
 than its own with `409 version_conflict`, and the row stops being `served` until the hub takes a status again) - goes
-to the hub
-(`PUT /v1/device/telegram/{owner}`) when it changed since the last report, once after every start of the daemon and
-before every poll (`serving`) - never while `unchecked`, the hub's own state until a device reports and again after a
-new record version of the same bot, never while the row belongs to another record or version than the cached one
-(`store.Poll.record_id`), `ok` only for the record version `getMe` confirmed (`store.Poll.confirmed_version`), and
-from `report` never for a retired owner (`serving` asks for it); metadata only, never a token or a text.
+to the hub (`PUT /v1/device/telegram/{owner}`) when it changed since the last report, once after every start of the
+daemon and before every poll (`serving`) - never while `unchecked`, the hub's own state until a device reports and
+again after a new record version of the same bot, never while the row belongs to another record or version than the
+cached one (`store.Poll.record_id`), `ok` only for the record version `getMe` confirmed
+(`store.Poll.confirmed_version`), and from `report` never for a retired owner (`serving` asks for it); metadata only,
+never a token or a text. The hub audits every counter change (E-66), so higher counters alone - a stranger who writes
+to the bot raises `refused` on every pass - go out at most once per `forms.COUNTER_WINDOW_S` (`outgoing`): in between,
+every status (also the one of `serving` before each poll) carries the counters last reported, which the hub takes as
+unchanged; a new state, lower counters, a row not `served` (a new session, record or device) and the first report
+after a start send the counters at once.
 """
 
 from __future__ import annotations
@@ -66,7 +70,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 from collections.abc import Awaitable, Callable, Mapping
-from typing import Any
+from typing import Any, cast
 
 from psycopg import AsyncConnection
 
@@ -83,6 +87,7 @@ from agent_runner.sync.runtime import runtime
 from agent_runner.telegram import bot, inbound, mirror, store
 from agent_runner.telegram.bot import Bot, Revoked
 from agent_runner.telegram.client import TelegramClient, TelegramError
+from agent_runner.telegram.forms import COUNTER_WINDOW_S
 
 POLL_TIMEOUT_S = 25
 """Seconds Telegram holds one `getUpdates` open."""
@@ -100,6 +105,9 @@ RETIRING = frozenset({403})
 orchestrator, or when the user has none (`404` - no record at the hub - retires nothing: the next record version is
 reported again)."""
 ATTRIBUTE = "telegram_bridge"
+COUNTED = "telegram_counted"
+"""The attribute of the daemon's context that holds, per owner, when the hub last took higher counters of this device
+(`outgoing`, on the host's monotonic clock)."""
 SENT, REFUSED, UNREACHABLE = "sent", "refused", "unreachable"
 """The outcomes of one status report to the hub (`_send_status`)."""
 
@@ -351,9 +359,42 @@ async def poll_once(context: Any, owner: str, backoff: Backoff, checked: dict[st
         return IDLE_S
 
 
+def _counted(context: Any) -> dict[str, float]:
+    """Per owner the time the hub last took higher counters of this device (`COUNTED`), in this daemon's memory."""
+    found = getattr(context, COUNTED, None)
+    if not isinstance(found, dict):
+        found = {}
+        setattr(context, COUNTED, found)
+    return cast(dict[str, float], found)
+
+
+def outgoing(context: Any, poll: store.Poll) -> tuple[str, int, int]:
+    """The `(state, refused, blocked)` a status of `poll` sends (module docstring, ADR-706 section 6): the row's
+    counters, except that higher counters alone are held - the last reported ones go out instead - while the hub took
+    higher counters of this device less than `COUNTER_WINDOW_S` ago. They go out at once with a new state, with lower
+    counters (another bot, a reset), while the row is not `served` (a new session, record or device: the hub's row may
+    hold other counters), before the row's first report and after a start of the daemon (no time known), so the hub,
+    which audits every counter change (E-66), gets at most one counter-only change per window from a stranger who
+    writes to the bot."""
+    state, refused, blocked = poll.status
+    reported_state, reported_refused, reported_blocked = poll.reported
+    if reported_refused is None or reported_blocked is None:
+        return poll.status
+    last = _counted(context).get(poll.owner_id)
+    held = (
+        poll.served
+        and state == reported_state
+        and reported_refused <= refused
+        and reported_blocked <= blocked
+        and last is not None
+        and context.host.clock() - last < COUNTER_WINDOW_S
+    )
+    return (state, reported_refused, reported_blocked) if held else poll.status
+
+
 async def _send_status(context: Any, sync: Any, poll: store.Poll) -> str:
     """`PUT /v1/device/telegram/{owner}` with the status of `poll` and its session, with every state the record it
-    belongs to (`record_id`, `record_version`: the hub refuses a status of another record or an older version than its
+    belongs to (`record_id`, `record_version`: the hub refuses a status of another record or another version than its
     own, `409 version_conflict`, so a late state of a former token never replaces the `unchecked` of a newer one) and
     with `ok` also the `bot_id` that `getMe` confirmed: `SENT` (the row is `served`), `REFUSED` (the row is no longer
     `served`; a `403` also retires the owner here with the next candidate session) or `UNREACHABLE`.
@@ -361,9 +402,11 @@ async def _send_status(context: Any, sync: Any, poll: store.Poll) -> str:
     The record is the row's (`record_id`, `record_version`): `_reportable` sends only while it is the cached one, and
     `ok` only while `getMe` confirmed that version (`confirmed_version == record_version`); every other state was set
     for the row's record - `set_record` starts each new record at `unchecked`, which is never reported, and a state
-    learned with another record's token is not written to the row (`store.set_state` with `record`)."""
+    learned with another record's token is not written to the row (`store.set_state` with `record`). The counters are
+    the ones `outgoing` lets go out; when the hub took other counters than the reported ones, their time is kept."""
     owner = poll.owner_id
-    state, refused, blocked = poll.status
+    status = outgoing(context, poll)
+    state, refused, blocked = status
     body: dict[str, object] = {
         "session_id": poll.session_id,
         "state": state,
@@ -389,7 +432,9 @@ async def _send_status(context: Any, sync: Any, poll: store.Poll) -> str:
         inbound.log_line(context, f"status_unreachable owner={owner} reason={error.reason}")
         return UNREACHABLE
     async with session(context.pool) as conn:
-        await store.reported(conn, owner, poll.status)
+        await store.reported(conn, owner, status)
+    if (refused, blocked) != poll.reported[1:]:
+        _counted(context)[owner] = context.host.clock()
     return SENT
 
 
@@ -413,10 +458,10 @@ async def _reportable(context: Any, owner: str, *, retired: bool) -> tuple[Any, 
 
 
 async def report(context: Any, owner: str, *, force: bool = False) -> bool:
-    """Tell the hub the status when it changed (or `force`, after a start); module docstring. False only when the hub
-    could not be reached (the report is due again)."""
+    """Tell the hub the status when what `outgoing` sends changed (or `force`, after a start); module docstring. False
+    only when the hub could not be reached (the report is due again)."""
     found = await _reportable(context, owner, retired=False)
-    if found is None or (not force and found[1].reported == found[1].status):
+    if found is None or (not force and found[1].reported == outgoing(context, found[1])):
         return True
     return await _send_status(context, *found) != UNREACHABLE
 

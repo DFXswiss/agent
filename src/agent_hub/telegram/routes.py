@@ -14,25 +14,29 @@ every device for a user without such a session on a device (also an unknown or m
 device_not_assigned` alike (the code of the device request `telegram.link` for a device that does not serve the
 channel), so the route tells no device whether a user has a hosted orchestrator. The serving device of an owner without
 a `telegram_bot` record gets `404 not_found`. Every report names the record (`record_id`, `record_version`) whose token
-the device checked (missing: `400 request_invalid` with its pointer); a report of another record or of an older
+the device checked (missing: `400 request_invalid` with its pointer); a report of another record or of another
 version than the stored one - of any state - is `409 version_conflict` with reason `record_outdated` (the stored
 version as `expected`; nothing written: the device checks the newer version first, so a stale `token_revoked` never
-overwrites the `unchecked` of a new token). With `ok` the device also names the `bot_id` its `getMe` confirmed (`400
+overwrites the `unchecked` of a new token; a device learns a version only from the hub, so a higher one is a former
+record under an ID written again). With `ok` the device also names the `bot_id` its `getMe` confirmed (`400
 request_invalid` `/bot_id` when it is missing, and when it is sent with any other state). A `bot_id` that is not the
 row's is stored as the state `mismatch` (the record's claim on its bot released, `state_at` moved, the counters kept)
 and answered `400 request_invalid` `/bot_id` (the owner's write named another bot than its sealed token's). The report
 also decides the claim (`store.report`: `409 id_conflict` with reason `bot_in_use` when another user's claim holds the
-bot). A change of the state, the claim or the reporting device is audited as `telegram.status` (state, counters and the
-claim afterwards; a stored mismatch with result `rejected`); so is a lower counter of the same device (a reset of its
-local store); higher counters of the same device alone are audited once per window (`store.COUNTER_WINDOW`, 300 s:
-the first such report after a window without a row of that device), the reports inside the window are stored without
-a row of their own (a stranger who writes to the bot raises `refused` on every pass; the pipeline's windowed
-`request.write` is their trace, `agent_hub.audit.generic_routes`). Every audited report that replaces counters or the
-device carries the former device and the counters the row held (`previous_*`), so the counters' values are kept at
-the window's granularity (E-66); an unchanged report - also a repeated mismatch - writes nothing.
+bot). Every change of the state, the claim, the reporting device or the counters is audited as `telegram.status`
+(state, counters and the claim afterwards; a stored mismatch with result `rejected`); one that replaces counters or the
+device carries the former device and the counters the row held (`previous_*`), so every value the counters had at the
+hub stays in the audit (E-66). The device sends higher counters alone at most once per
+`agent_runner.telegram.forms.COUNTER_WINDOW_S` (300 s), so a stranger who writes to the bot adds at most one row per
+window; an unchanged report - also a repeated mismatch - writes nothing.
 `GET /v1/me/telegram` answers `{"telegram": null}` without a record, else `{"telegram": {bot_id, state, state_at,
 refused, blocked}}` (read audit `read.me.telegram`). The routes add no write of the hosted orchestrator's agent
 (`agent_hub.agents.scope.ORCHESTRATION_WRITES`); its reads stay open as for every agent.
+
+The deviation from E-62 / ADR-538 named in ADR-706 (open owner decision): the runner device that serves the hosted
+orchestrator holds the bot token in plaintext, writes new versions of the `telegram_bot` record and handles the
+Telegram chat texts in plaintext; it is to move to the central executor of ADR-538 once it exists, which needs an
+amendment of ADR-538. These routes take the status that device reports.
 """
 
 from __future__ import annotations
@@ -95,8 +99,7 @@ async def put_status(context: Context, principal: ActiveDevice, owner: str, body
         if not outcome.changed:  # also a repeated mismatch: nothing written, nothing audited
             unchanged()
             return not outcome.mismatch
-        if not outcome.audited:  # higher counters alone inside the window: stored, `request.write` is their trace
-            return True
+        # every change is audited, with what it replaced (E-66);
         # a mismatch is stored (state `mismatch`, the claim released) and audited; the report is refused afterwards
         detail = store.audit_detail(connection, owner_id, outcome.previous)
         append_audit(
