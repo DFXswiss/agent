@@ -678,7 +678,9 @@ def test_no_compared_condition_runs_a_subquery_per_row_and_file() -> None:
         assert all("SELECT" not in condition for _table, condition in selected.subsets), rule.table
         subsets[rule.table] = [table for table, _condition in selected.subsets]
     assert subsets["device_response"] == ["device_request"]
-    assert {name for name, tables in subsets.items() if tables} == {"device_response"}
+    # the kept rows of the org's owned devices, tasks and sessions (rule E-66, `HISTORY_ROWS`)
+    assert subsets["row_history"] == ["device", "task", "session"]
+    assert {name for name, tables in subsets.items() if tables} == {"device_response", "row_history"}
 
 
 def test_the_owner_connection_string_belongs_to_the_same_database(target: HubDatabase) -> None:

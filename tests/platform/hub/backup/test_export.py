@@ -230,7 +230,12 @@ def test_the_export_holds_no_plaintext(estate: Estate) -> None:
         raw = canary.encode()
         for form in (raw, raw.hex().encode(), base64.b64encode(raw), base64.urlsafe_b64encode(raw).rstrip(b"=")):
             assert form not in data
-    assert all(table not in data.decode() for table in ('"table":"ceremony"', '"table":"device_presence"'))
+    assert '"table":"ceremony"' not in data.decode()
+    # rule E-66: a device's last contact leaves the hub, ended at the export at the latest (a restored hub counts the
+    # device as offline until it connects again)
+    presence = rows_of(data, "device_presence")
+    assert presence
+    assert all(row["disconnected_at"] is not None for row in presence)
 
 
 def test_an_unknown_org_is_refused(hub: HubHarness) -> None:

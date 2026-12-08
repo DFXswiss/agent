@@ -18,7 +18,7 @@ import secrets
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -124,6 +124,7 @@ class Estate:
         estate = cls(hub, scene, board, platform, enrolled.device_id, task, session)
         estate._events()
         estate._rows()
+        estate._kept()
         with hub.pool.connection() as connection:
             summarise(connection, hub.clock())  # the audit job's summary of the session's events (ADR-063)
         assert terminal.prune_all(hub.pool, hub.clock()).events == 2
@@ -721,6 +722,83 @@ class Estate:
                 " ON CONFLICT (device_id) DO UPDATE SET last_origin_seq = 1",
                 (device.id,),
             ),
+        ]
+        with self.hub.pool.connection() as connection, connection.transaction():
+            for statement, params in statements:
+                connection.execute(statement, params)
+
+    def _kept(self) -> None:
+        """Rule E-66: rows the hub removed or replaced (its archives and its row history), the last contact of the
+        devices, the VM start queue of a device the org owns and the UI counters."""
+        scene, now = self.scene, self.hub.clock()
+        device, org, wg = scene.device, scene.org, scene.wg
+        removed_object, removed_attachment = new_id(), new_id()
+        other_task = new_id()
+        queue = [
+            {"kind": "work", "task_id": self.task, "memory_mib": 2048, "cpus": 2, "since": format_time(now)},
+            {"kind": "work", "task_id": other_task, "memory_mib": 2048, "cpus": 2, "since": format_time(now)},
+            {"kind": "work", "task_id": None, "memory_mib": 2048, "cpus": None, "since": format_time(now)},
+        ]
+        statements: list[tuple[str, tuple[object, ...]]] = [
+            ("UPDATE hub.device SET owner_org = %s WHERE id = %s", (org, device.id)),
+            (
+                "INSERT INTO hub.device_vm_queue (device_id, ts, counts, entries) VALUES (%s, %s, %s, %s)",
+                (device.id, now, Jsonb({"work": 3}), Jsonb(queue)),
+            ),
+            # the next sample replaces the queue: the old one is kept in row_history
+            (
+                "UPDATE hub.device_vm_queue SET counts = %s, entries = %s, ts = ts + interval '1 s'",
+                (Jsonb({"work": 2}), Jsonb(queue[:2])),
+            ),
+            (
+                "INSERT INTO hub.device_presence (device_id, hub_instance, connected_at, last_heartbeat_at)"
+                " VALUES (%s, 'hub-a', %s, %s) ON CONFLICT (device_id) DO NOTHING",
+                (device.id, now, now),
+            ),
+            (
+                "INSERT INTO hub.ui_health_daily (day, version, view, reports, blocks, blocked_ms, max_bucket)"
+                " VALUES (%s, '0.1.0', 'home', 1, 1, 300, 1)",
+                (date(2026, 11, 21),),
+            ),
+            # a checkpoint, an attachment, a receipt and the monitoring rows the retention took (moved to archives)
+            (
+                "INSERT INTO hub.context_object (id, org_id, wg_id, task_id, session_id, author_id, state, chunks,"
+                " size, created_at, updated_at) VALUES (%s, %s, %s, %s, %s, %s, 'uploading', 1, 40, %s, %s)",
+                (removed_object, org, wg, self.task, self.session, device.id, now, now),
+            ),
+            (
+                "INSERT INTO hub.context_chunk (object_id, chunk_index, ct, sha256) VALUES (%s, 0, %s, %s)",
+                (removed_object, bytes(40), hashlib.sha256(bytes(40)).digest()),
+            ),
+            ("DELETE FROM hub.context_object WHERE id = %s", (removed_object,)),
+            (
+                "INSERT INTO hub.attachment_object (id, org_id, wg_id, author_id, state, chunks, size, created_at,"
+                " updated_at) VALUES (%s, %s, %s, %s, 'uploading', 1, 40, %s, %s)",
+                (removed_attachment, org, wg, scene.writer.id, now, now),
+            ),
+            (
+                "INSERT INTO hub.attachment_chunk (object_id, chunk_index, ct, sha256) VALUES (%s, 0, %s, %s)",
+                (removed_attachment, bytes(40), hashlib.sha256(bytes(40)).digest()),
+            ),
+            ("DELETE FROM hub.attachment_object WHERE id = %s", (removed_attachment,)),
+            (
+                "INSERT INTO hub.outbox_receipt (device_id, origin_seq, item_kind, item_sha256, status, received_at)"
+                " VALUES (%s, 2, 'event', %s, 'ok', %s)",
+                (device.id, hashlib.sha256(b"old").digest(), now),
+            ),
+            ("DELETE FROM hub.outbox_receipt WHERE origin_seq = 2", ()),
+            (
+                "INSERT INTO hub.metric_sample (entity_kind, entity_id, ts, device_id, reachable, state, received_at)"
+                " VALUES ('device', %s, %s, %s, true, 'active', %s)",
+                (device.id, now - timedelta(days=1), device.id, now),
+            ),
+            ("DELETE FROM hub.metric_sample WHERE ts < %s", (now - timedelta(hours=7),)),
+            (
+                "INSERT INTO hub.metric_rollup (entity_kind, entity_id, ts, device_id, samples, reachable, state)"
+                " VALUES ('device', %s, %s, %s, 1, true, 'active')",
+                (device.id, datetime(2026, 8, 13, 12, 0, tzinfo=UTC), device.id),  # a bucket start 100 days back
+            ),
+            ("DELETE FROM hub.metric_rollup WHERE ts < %s", (now - timedelta(days=90),)),
         ]
         with self.hub.pool.connection() as connection, connection.transaction():
             for statement, params in statements:

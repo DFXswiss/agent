@@ -12,6 +12,7 @@ import pytest
 from agent_hub.backup import rebuild
 from agent_hub.config import HubConfig
 from agent_hub.platform.projections import rebuild as rebuild_platform
+from agent_hub.storage.history import KEEP_TABLES
 from tests.platform.hub.backup.support import Estate
 from tests.platform.hub.backup.support import table_rows as table_rows_text
 from tests.platform.hub.conftest import HubDatabase
@@ -43,8 +44,13 @@ def test_rebuild_equals_incremental_for_every_projection(estate: Estate) -> None
     result = run(estate, check=True)
     assert result.differences == ()
     assert result.report(check=True)["ok"] is True
+    kept = estate.rows("SELECT count(*) FROM hub.row_history")
     repaired = run(estate, check=False)
     assert repaired.differences == ()
+    # rule E-66: a rebuild only replaces projections with the same rows, so it keeps nothing and archives nothing
+    assert estate.rows("SELECT count(*) FROM hub.row_history") == kept
+    # the keep tables are append-only exports: the rebuild neither locks nor compares them (the writer may only read)
+    assert set(KEEP_TABLES).isdisjoint(rebuild_tables(estate))
 
 
 def _delete(table: str, where: str = "TRUE") -> DamageFn:

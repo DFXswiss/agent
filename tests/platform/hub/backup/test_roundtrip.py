@@ -68,9 +68,43 @@ def test_restore_of_every_org_reproduces_every_table(
     files = [estate.export(), estate.export(estate.other_org)]
     count = restored(target, files)
     assert count == len({(item["table"], str(item["row"])) for data in files for item in lines(data)[1:-1]})
+    changed_on_export = {"agent", "device_presence", "device_vm_queue", "row_history"}
     for rule in RULES:
-        if rule.table != "agent":
+        if rule.table not in changed_on_export:
             assert table_rows(target, rule.table) == table_rows(migrated_db, rule.table), rule.table
+    # rule E-66: the kept rows come back, the archives with their order of removal ...
+    assert table_rows(target, "context_object_removed") != []
+    plain = "SELECT id, table_name, op, row_key, sel_kind, sel_id, changed_at, xact FROM hub.row_history ORDER BY id"
+    with target.admin() as connection:
+        restored_history = connection.execute(plain).fetchall()
+        restored_queue = connection.execute("SELECT entries, counts FROM hub.device_vm_queue").fetchall()
+        presence = connection.execute(
+            "SELECT device_id, last_heartbeat_at, disconnected_at FROM hub.device_presence ORDER BY 1"
+        ).fetchall()
+    with migrated_db.admin() as connection:
+        source_history = connection.execute(plain).fetchall()
+        source_queue = connection.execute("SELECT entries, counts FROM hub.device_vm_queue").fetchall()
+        source_presence = connection.execute(
+            "SELECT device_id, last_heartbeat_at FROM hub.device_presence ORDER BY 1"
+        ).fetchall()
+    assert restored_history == source_history != []
+    # ... a VM start queue only with the entries of the org's own tasks (the old queue in the history alike) ...
+    [(entries, counts)] = restored_queue
+    assert [entry["task_id"] for entry in entries] == [estate.task]
+    assert counts == source_queue[0][1]
+    kept_queue = "SELECT old_values -> 'entries' FROM hub.row_history WHERE table_name = 'device_vm_queue'"
+    with target.admin() as connection:
+        assert [[e["task_id"] for e in row[0]] for row in connection.execute(kept_queue)] == [[estate.task]]
+    with migrated_db.admin() as connection:
+        assert [len(row[0]) for row in connection.execute(kept_queue)] == [3]
+    # ... and every device's last contact, ended at the export at the latest
+    assert [row[:2] for row in presence] == source_presence
+    assert all(row[2] is not None for row in presence)
+    # the restore added no history of its own and the archives number on after the restored rows
+    with target.connect(target.writer_role, autocommit=True) as connection:
+        connection.execute("DELETE FROM hub.outbox_receipt")
+        numbers = connection.execute("SELECT removed_seq FROM hub.outbox_receipt_removed ORDER BY 1").fetchall()
+    assert len(numbers) == len({number for (number,) in numbers}) >= 2
     # agents are restored revoked and without their sealed identity (decisions KOR-24 item 16)
     agents = "SELECT id, user_id, state, bundle_ct, revoked_at FROM hub.agent ORDER BY id"
     with target.admin() as connection:

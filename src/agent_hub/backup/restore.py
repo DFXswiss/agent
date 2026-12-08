@@ -880,19 +880,38 @@ def _check_empty(connection: Connection) -> None:
             raise RestoreFailed("not_empty")
 
 
+def identity_columns(connection: Connection, name: str) -> list[str]:
+    """The columns of a hub table the database numbers itself (`GENERATED ALWAYS AS IDENTITY`: the order of removal of
+    an archive, rule E-66)."""
+    rows = connection.execute(
+        "SELECT attname::text FROM pg_catalog.pg_attribute WHERE attrelid = %s::regclass AND attidentity = 'a'"
+        " ORDER BY attnum",
+        (f"hub.{name}",),
+    ).fetchall()
+    return [str(row[0]) for row in rows]
+
+
 def insert(connection: Connection, tables: Mapping[str, Table]) -> int:
     """Insert the merged rows in the order of `RULES`, each table in primary-key order, inside the database; the
-    number of rows."""
+    number of rows. A numbered column keeps the exported numbers, and its sequence continues after the highest."""
     count = 0
     for rule in RULES:
         table = tables[rule.table]
         if rule.seeded:  # the seeded rows give way to exported ones, if the files hold any
             connection.execute(f"DELETE FROM hub.{table.name} WHERE EXISTS (SELECT 1 FROM {staging_name(table.name)})")
         columns = ", ".join(_quoted(name) for name in table.names)
+        numbered = identity_columns(connection, table.name)
+        overriding = " OVERRIDING SYSTEM VALUE" if numbered else ""
         cursor = connection.execute(
-            f"INSERT INTO hub.{table.name} ({columns}) SELECT {columns} FROM ({merged_sql(table)}) m"
+            f"INSERT INTO hub.{table.name} ({columns}){overriding} SELECT {columns} FROM ({merged_sql(table)}) m"
         )
         count += max(cursor.rowcount, 0)
+        for column in numbered:
+            connection.execute(
+                f"SELECT pg_catalog.setval(pg_catalog.pg_get_serial_sequence(%s, %s), m) FROM"
+                f" (SELECT max({_quoted(column)}) AS m FROM hub.{table.name}) AS highest WHERE m IS NOT NULL",
+                (f"hub.{table.name}", column),
+            )
     return count
 
 
