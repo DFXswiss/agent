@@ -157,7 +157,7 @@ stays) and `interruption_ended_at` (its device was back before a move; interrupt
 `failover_of` (the lost session a successor continues), `redeliver_event_id` (the prompt a lost session hands to its
 successor again), `restore_object` (the checkpoint pinned for a successor).
 
-A task that moves off a device short of room (ADR-631, hub migration `0091_task_move_marks`; written only while the hub
+A task that moves off a device short of room (ADR-631, hub migration `0092_task_move_marks`; written only while the hub
 runs with `AGENT_HUB_CAPACITY_MOVE=1`, off until implementation step 5 is merged): on the main session the hub asks to
 release, the mark `release_requested` - `session.release_requested_at` (hub time of the request; not a state, the
 session keeps its state) and `release_closed_at` (cleared again on `busy`, without an answer within `RELEASE_TIMEOUT`,
