@@ -586,7 +586,10 @@ class GitHubClient:
         repo = quota.repo_of(relative)
         if write:
             self.cache.written(repo)  # no answer of the repository kept before this write is fresh any more
-            quota.wrote()  # the step's further reads finish it in the write lane (ADR-798, Review 2)
+        if write and (repo is not None or url is not None):
+            # a write that changes something at GitHub (a repository, a GraphQL mutation; not an App token's mint):
+            # the step's further reads finish it in the write lane (ADR-798, Review 2)
+            quota.wrote()
         key, fixed = self._cache_key(method, target, params)
         cached = None if key is None else self.cache.get(key)
         if cached is not None and cached.etag is None:

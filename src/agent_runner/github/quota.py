@@ -158,7 +158,8 @@ def token_key(token: str | None) -> str:
 
 def lane_of(method: str, kind: str) -> str:
     """The lane of a request (module docstring, "Budget scheduler"): `write` for every write method and for every
-    request of a step that already sent a write (`Note.wrote`: the verification reads after a push, for example),
+    request of a step that already sent a write to a repository or a GraphQL mutation (`Note.wrote`, set by the client;
+    the verification reads after a push, for example - not after the mint of an App token),
     `background` for the work of `BACKGROUND_KINDS`, else `read` (a step a person waits for)."""
     note = NOTE.get()
     if method.upper() in WRITES or (note is not None and note.wrote):

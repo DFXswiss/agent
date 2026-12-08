@@ -95,6 +95,34 @@ def test_a_push_verifies_its_commits_below_the_read_floor(github: GitHub) -> Non
     run(body)
 
 
+def test_only_a_write_that_changes_github_marks_the_step() -> None:
+    """Review 2 of ADR-798: the mint of an App installation token is a `POST` too, but a read-only step that mints one
+    keeps the read lane; a write to a repository and a GraphQL mutation mark the step."""
+
+    async def body() -> None:
+        async def handle(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(201, json={"data": {}, "token": "t"})
+
+        settings = writing_settings(handle)
+        seen: list[bool] = []
+        for method, path, url in (
+            ("POST", "/app/installations/31/access_tokens", None),
+            ("POST", f"/repos/{REPO}/issues/1/comments", None),
+            ("POST", "", "https://api.example/graphql"),
+        ):
+            note = quota.Note()
+            token = quota.NOTE.set(note)
+            try:
+                async with settings.client(TOKEN, "a") as client:
+                    await client.request(method, path, body={"body": "Fine."}, url=url)
+            finally:
+                quota.NOTE.reset(token)
+            seen.append(note.wrote)
+        assert seen == [False, True, True]
+
+    run(body)
+
+
 def test_writes_always_go_background_keeps_the_last_30_percent_reads_the_last_5() -> None:
     now = 100.0
     assert budget(1).hold("write", "s", now) is None
