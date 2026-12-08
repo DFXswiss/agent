@@ -1647,6 +1647,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["epoch", "outcome"],
     },
+    "pr.conflict": {
+        "properties": {
+            "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "event": [{"type": "string", "enum": ["detected", "told", "started"]}],
+        },
+        "required": ["epoch", "event"],
+    },
     "pr.involved": {
         "properties": {
             "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
@@ -1690,6 +1697,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.context.chunk": {"properties": {}, "required": []},
     "read.device.context": {"properties": {}, "required": []},
     "read.device.pr_link": {"properties": {}, "required": []},
+    "read.device.pr_watch": {"properties": {}, "required": []},
     "read.device.credential": {"properties": {}, "required": []},
     "read.device.github_identities": {"properties": {}, "required": []},
     "read.device.github_identity": {"properties": {}, "required": []},

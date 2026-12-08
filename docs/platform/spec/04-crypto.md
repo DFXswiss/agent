@@ -96,6 +96,8 @@ their vectors: [key model](../key-model.md)** (§11).
 | `k_frame` **(new, KOR-44)** | `HKDF(ikm=WK_e, salt=frame.salt (32 B random per frame), info=P‖"browser-frame\0"‖browser_id)`: the key of one live frame of a browser session (§4.13) |
 | `k_log` **(new, KOR-43)** | `HKDF(ikm=WK_e, salt=manifest.salt (32 B random per object), info=P‖"run-log\0"‖object_id)`: the key of one log of a test run or work VM job (§4.12) |
 | `k_body` **(new, KOR-48)** | `HKDF(ikm=WK_e, info=P‖"pr-link-body")`: the AES-256-GCM key of sealed pull-request link bodies (§4.11a) |
+| `k_conflict` **(new, ADR-608)** | `HKDF(ikm=WK_e, info=P‖"pr-notice-key")`: the HMAC key of the conflict key of a linked pull request (§4.11b) |
+| `k_notice` **(new, ADR-608)** | `HKDF(ikm=WK_e, info=P‖"pr-notice-body")`: the AES-256-GCM key of a sealed conflict notice (§4.11b) |
 | `k_att` **(new, ATT-01)** | `HKDF(ikm=WK_e, salt=salt (32 B random per object), info=P‖"attachment\0"‖object_id)`: the key of one attachment of a prompt (§4.14) |
 | storage key **(new)** | `HKDF(ikm=device_sig_seed, info=P‖"runner-storage")` |
 | `PK_e` **(new, ADR-470)** | `HKDF(ikm=root_seed, info=P‖"platform-key\0"‖ascii(e))`: the platform key of epoch e, derived by the operator CLI from the 32-byte Ed25519 seed of the platform root |
@@ -186,10 +188,10 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
 | `settings.workgroup` | wg | user | wg write |
 | `rules.org` (`wg`, `task`, `session`, `ref` empty; the rules of the organization, ADR-478 §2) | org | user | org admin |
 | `rules.workgroup` (`wg` = `scope_id`; `task`, `session`, `ref` empty; the rules of the workgroup, ADR-478 §2) | wg | user | wg write |
-| `task.meta` | wg | user or device | user: wg write; device: assigned to wg (only as result of `task.set_title`, or of `person.request` for the task it captures, ADR-351) |
-| `task.fields` (`task` set, `session` and `ref` empty; the custom field values and labels of a task, ADR-455 §2) | wg | user | wg write |
-| `task.agent_name` (`task` set; the name of the task's main agent, ADR-095) | wg | user | wg write |
-| `prompt` | wg | user | wg write |
+| `task.meta` | wg | user or device | user: wg write; device: assigned to wg (only as result of `task.set_title`, or of `person.request` for the task it captures, ADR-351); at the hub also: `task` names a task of the event's workgroup, for a task created in the same request the workgroup it is created in, while no stored event of another workgroup names that task ID (`header_invalid`) |
+| `task.fields` (`task` set, `session` and `ref` empty; the custom field values and labels of a task, ADR-455 §2) | wg | user | wg write; at the hub also: `task` names a task of the event's workgroup (`header_invalid`) |
+| `task.agent_name` (`task` set; the name of the task's main agent, ADR-095) | wg | user | wg write; at the hub also: `task` names a task of the event's workgroup (`header_invalid`) |
+| `prompt` | wg | user | wg write; at the hub also: `task` names a task of the event's workgroup, for a task created in the same request the workgroup it is created in, while no stored event of another workgroup names that task ID (`header_invalid`) |
 | `session.input` (`task` and `session` set, `ref` empty; a text message of the starter of a local session, ADR-308; removed by ADR-484: readers still check stored ones, the hub takes no new one) | wg | user | wg write |
 | `session.output`, `session.tool`, `session.hook`, `session.file`, `session.terminal`, `session.status` | wg | device | assigned to wg, and the session runs on this device |
 | `session.output`, `session.tool`, `session.status` of a local session (its text log, written by its starter's agent on the starter's own computer, which is no device; ADR-308 second revision) | wg | user (an agent: as its user) | `local_session_starter`: wg write; readers still check stored ones; since ADR-484 the hub names no starter, so E7 refuses a new one |
@@ -464,6 +466,29 @@ who asked); a reader opens them the same way. Implementations: `seal_pr_link`/`o
 its runner copy; `open_pr_link_body` also answers `adopted`), `sealPrLink`/`openPrLink` of
 `web/src/core/crypto/context.ts`; vectors `pr_link_bodies` (the third body is adopted) and the `pr_body_*` negatives
 (`pr_body_adopted_false`, `pr_body_adopted_other_task` among them) of `contracts/vectors/context.json`.
+
+### 4.11b Conflict key and sealed conflict notice of a link **(new, ADR-608)**
+
+The central conflict watch keeps the merge state of a link at the hub without the pull request, its base or its head,
+and relays a conflict notice to the device of a task's next session (`agent_runner.crypto.prnotice`):
+
+- one key per purpose of the link's epoch, as the tag and the body of section 4.11a:
+  `k_conflict = HKDF(WK_e, info=P‖"pr-notice-key")` and `k_notice = HKDF(WK_e, info=P‖"pr-notice-body")`;
+- `conflict_key = b64u(HMAC-SHA256(k_conflict, canonical({"base": base_sha, "head": head_sha, "tag": tag})))` (43
+  characters; SHAs of 40 or 64 lower-case hex digits): equal keys are the same conflict state of the same link;
+- `sealed = b64u(nonce12‖AES-256-GCM(k_notice, padded, AAD))` with the plaintext, the body JSON of section 1
+  `{"actor": actor, "key": conflict_key, "text": text}` (UTF-8: the text names paths and branches of any character and
+  has line breaks; `actor` the UUID of the person the notice's turn acts for, or null; `text` 1 to 12000 characters; the
+  body JSON at most 16384 bytes) padded with zero bytes to 16384 bytes, and
+  `AAD = P‖"pr-notice\0"‖wg_id‖"\0"‖epoch‖"\0"‖tag‖"\0"‖task_id` (epoch in decimal).
+
+A reader opens it with the row's workgroup, epoch, tag and task and compares the key with the row's `conflict_key`.
+Refused: another length or malformed b64u (`header_invalid`), a body that does not open (`decrypt_failed`), a padding
+or plaintext that is not exactly that body JSON (`header_invalid`). The format is runner-only, like the storage key
+of section 3: only devices derive both keys, the hub keeps them opaque and the web never reads them, so it has no
+reference in `agent_hub/crypto` and no shared vectors; its vectors are
+`tests/platform/runner/crypto/data/prnotice.json` (decisions/CRY-03.md). The hub can move a notice to no other link or
+task and cannot choose the person a session acts for.
 
 ### 4.12 Log of a test run or work VM job **(new, KOR-43)**
 
@@ -1072,7 +1097,9 @@ the scope at receipt (hub), with one exception: the previous epoch is accepted f
 when the author is entitled to the new epoch as well (in-flight outbox items, open browser tabs); a removed
 author is never covered by the grace period – readers accept any epoch they hold a key for; E7 for device-authored session kinds
 the session belongs to the author device (hub), and for `ci.check` the binding of its run to the author device and task
-(hub, §4.3, ADR-691); E8 sizes: `ct` ≤ 256 KiB decoded (terminal chunks ≤ 64 KiB);
+(hub, §4.3, ADR-691), and for `prompt`, `task.meta`, `task.fields` and `task.agent_name` that `task` names a task of
+the event's workgroup (`scope_id`) - for a task created in the same request the workgroup it is created in, while no
+stored event of another workgroup names that task ID (hub, §4.3, `header_invalid`); E8 sizes: `ct` ≤ 256 KiB decoded (terminal chunks ≤ 64 KiB);
 E9 `id` unique (same `id` + identical bytes → idempotent success; different bytes → `event_conflict`).
 The author's keys and `platform_seq` at `lh` must be the ones it has in the current state of the log (every checker,
 `author_not_writer`): a device that rejoined with new keys (§4.7) or was assigned again under a later certification
@@ -1102,6 +1129,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
 | Personal rules per workgroup (ADR-478 §3): the number of a user's `personal_rules` records, which one is the general record, and for every other one the workgroup it is for (`personal_rules_use`, the plaintext mirror the owner's client sends; audit `wg_id`) – which workgroups of a user have rules of their own, never their text; the rules of an organization and of a workgroup are events whose kind (`rules.org`, `rules.workgroup`) and header the hub sees like every event's | one record per user and workgroup, the device read of a workgroup's record |
 | User settings (model access preference, model choice, locale) | session start |
 | Admission (ADR-060): `user_certify` entries, the identity proof of a platform registration, the capabilities a device announced (`device.features`), which account looked up which identity or account code (read log); the hardware name a device's runner proposes for it (`device.name_hint`: a Mac's model and chip, a Linux computer's maker and model, else its host name – never the label, which stays sealed in `device.profile`) | direct admission without consent steps; the name of a device without a label |
+| Conflict watch of pull-request links (ADR-608): per link (opaque tag, epoch) the merge state the device last read (`clean`, `conflict`, `checking`, `merged`, `closed`), when it was read (`checked_at`) and reported (`polled_at`), since when the link has been in a conflict (`conflict_since`), the opaque conflict key (an HMAC under `k_conflict`, §4.11b; never a SHA), the key, time and session a session was told of (`told_*`), and at most one conflict notice sealed under `k_notice` of fixed length with its task (`hub.pr_link_notice`, §4.11b); in `GET /v1/device/pr-watch` the link's origin and the state of the task's newest main session; the audits `pr.conflict {epoch, event}` and `read.device.pr_watch`; never repository, number, branch, path or text | the order of the assignment, `pr list`/`pr show` without a device read (except `pr show` of a kept conflict), once per conflict, the notice for a session that ended (relayed to the task's next session) |
 | Context checkpoints (ADR-072): object, task, session, author device and workgroup IDs, epoch, chunk count, sizes, digest and chunk hashes, the manifest (salt, times), upload and commit times; pull-request links: opaque tag, epoch, task and session or the user who linked it (KOR-48), when, and the sealed body of fixed length (§4.11a); per operation that touched a pull request the same tag with the task, session, role and time, per person who asked a task the same with the user (ADR-650); restore outcomes (`context_restore`, `context_reason`: restored, workspace partial/omitted, fallback reason) | storage, quotas, pruning, the newest checkpoint for a restore, PR → task lookup, the notice on the task |
 | Attachments of prompts (ADR-109): object, workgroup, organization and uploading user IDs, chunk count, sizes, chunk hashes and the digest, upload and commit times; never the file name, the media type, the content or which prompt names the object | storage, quotas, removal of abandoned uploads |
 | Agents of a user (`11-agent-access.md` §2): agent ID, public keys, state, times, claim hash, the source address of an open pairing (≤ 70 min), which login confirmed which pairing, which actions were taken by an agent (`agent_id` of audit rows), whether a pairing is a remote one and its nonce; the sealed identity, the sealed label and the sealed handover of a remote pairing are ciphertexts the hub cannot open | delegated agent access (ADR-056, ADR-067) |

@@ -430,6 +430,10 @@
       "group": "pr"
     },
     {
+      "action": "pr.conflict",
+      "group": "pr"
+    },
+    {
       "action": "attachment.stored",
       "group": "attachment"
     },
@@ -863,6 +867,10 @@
     },
     {
       "action": "read.device.pr_link",
+      "group": "read"
+    },
+    {
+      "action": "read.device.pr_watch",
       "group": "read"
     },
     {

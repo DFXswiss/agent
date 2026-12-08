@@ -440,6 +440,29 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("outcome_at", TS),
         ("outcome_seen_at", TS),
     ],
+    # ADR-608, migration 0093_pr_watch: the merge state of a link and the conflict notice that waits for a session
+    "pr_link_watch": [
+        ("wg_id", U),
+        ("epoch", INT),
+        ("tag", T),
+        ("state", T),
+        ("conflict_key", T),
+        ("checked_at", TS),
+        ("polled_at", TS),
+        ("conflict_since", TS),
+        ("told_key", T),
+        ("told_at", TS),
+        ("told_session_id", U),
+    ],
+    "pr_link_notice": [
+        ("wg_id", U),
+        ("epoch", INT),
+        ("tag", T),
+        ("task_id", U),
+        ("conflict_key", T),
+        ("sealed", T),
+        ("created_at", TS),
+    ],
     # ADR-650, migration 0081_pr_involvement: who took part in a pull request
     "pr_involvement": [
         ("id", U),
@@ -649,7 +672,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("oom_kills", BI),
         ("mem_state", T),
         ("mem_alarms", A),
-        # the CPU health measured inside the guest (CPU-HEALTH, migration 0093_cpu_health)
+        # the CPU health measured inside the guest (CPU-HEALTH, migration 0094_cpu_health)
         ("cpu_busy_ratio", R),
         ("cpu_job_busy_ratio", R),
         ("cpu_psi_some_avg10", R),
@@ -657,7 +680,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("load1", R),
         ("cpu_probe", T),
     ],
-    # the memory and CPU timeline of one ended job of a work VM (JOB-TIMELINE, migration 0093_cpu_health)
+    # the memory and CPU timeline of one ended job of a work VM (JOB-TIMELINE, migration 0094_cpu_health)
     "job_memory": [
         ("device_id", U),
         ("job_id", T),
@@ -863,7 +886,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("uptime_seconds", BI),
         ("reachable", BOOL),
         ("state", T),
-        # CPU-HEALTH (migration 0093_cpu_health)
+        # CPU-HEALTH (migration 0094_cpu_health)
         ("cpu_busy_ratio_avg", R),
         ("cpu_busy_ratio_max", R),
         ("cpu_job_busy_ratio_avg", R),
@@ -873,7 +896,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("load1_avg", R),
         ("load1_max", R),
         ("cpu_psi_some_total_usec", BI),
-        # the memory inside a VM or work VM as series (migration 0093_cpu_health)
+        # the memory inside a VM or work VM as series (migration 0094_cpu_health)
         ("guest_mem_total_bytes_avg", BI),
         ("guest_mem_total_bytes_max", BI),
         ("guest_mem_available_bytes_avg", BI),
@@ -1150,6 +1173,8 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "context_chunk": ("object_id", "chunk_index"),
     "attachment_chunk": ("object_id", "chunk_index"),
     "pr_link": ("wg_id", "epoch", "tag"),
+    "pr_link_watch": ("wg_id", "epoch", "tag"),  # ADR-608
+    "pr_link_notice": ("wg_id", "epoch", "tag"),  # ADR-608
     "pr_involvement": ("id",),  # ADR-650
     "ui_health_daily": ("day", "version", "view"),
     "outbox_receipt": ("device_id", "origin_seq"),
@@ -1319,7 +1344,7 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("subscription_account", "(account_ref)"),  # HOT-39, migration 0047
         ("subscription_account", "(owner_id)"),
         ("subscription_need", "(owner_id)"),  # SUB-NEED, migration 0052
-        ("job_memory", "(job_id)"),  # JOB-TIMELINE, migration 0093_cpu_health
+        ("job_memory", "(job_id)"),  # JOB-TIMELINE, migration 0094_cpu_health
         ("job_memory", "(run_id) WHERE (run_id IS NOT NULL)"),
         ("job_memory", "(ended_at)"),
         ("subscription_usage", "(user_id, slot)"),  # KOR-75, migration 0042 (ADR-103)
@@ -1334,6 +1359,7 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("push_subscription", "(user_id, created_at)"),  # migration 0067 (ADR-456)
         ("pr_link", '(wg_id, created_at DESC, epoch DESC, tag COLLATE "C" DESC)'),
         ("pr_link", "(session_id)"),  # spec 16 section 18.6, migration 0079_pr_link_session
+        ("pr_link_notice", "(task_id)"),  # ADR-608, migration 0093_pr_watch
         ("pr_involvement", "(wg_id, epoch, tag, at, id)"),  # ADR-650, migration 0081_pr_involvement
         ("pr_involvement", "(task_id)"),
         ("task", "(org_id, owner_id, last_activity_at DESC, id DESC) WHERE (state <> 'closed'::text)"),  # KOR-52
@@ -1485,7 +1511,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
         ("push_subscription", "service", ["apple", "google", "mozilla", "microsoft"]),  # migration 0067 (ADR-456)
         ("push_subscription", "lang", ["de", "en"]),
         ("metric_sample", "entity_kind", ["device", "vm", "session", "workvm"]),
-        ("metric_sample", "cpu_probe", ["ok", "unavailable"]),  # CPU-HEALTH, migration 0093_cpu_health
+        ("metric_sample", "cpu_probe", ["ok", "unavailable"]),  # CPU-HEALTH, migration 0094_cpu_health
         ("usage_counter", "cost_basis", ["provider", "list_price", "subscription_equivalent"]),
         (
             "audit",

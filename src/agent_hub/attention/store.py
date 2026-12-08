@@ -127,7 +127,8 @@ _INPUTS = (
     " THEN COALESCE((SELECT max(i.at) FROM hub.session_transition i WHERE i.session_id = m.id AND i.state = 'idle'"
     " AND i.seq < (SELECT max(w.seq) FROM hub.session_transition w WHERE w.session_id = m.id AND w.state = 'working')),"
     " TIMESTAMPTZ '0001-01-01 00:00:00+00') END,"
-    " (SELECT max(e.received_at) FROM hub.event e WHERE e.task_id = t.id AND e.kind = 'prompt'),"
+    " (SELECT max(e.received_at) FROM hub.event e WHERE e.task_id = t.id AND e.scope_id = t.wg_id"
+    " AND e.kind = 'prompt'),"
     " s.main_working, s.subagent_working, s.subagents_total, s.subagents_active,"
     " EXISTS (SELECT 1 FROM hub.operation o WHERE o.task_id = t.id AND o.state = ANY(%(running)s)),"
     # an active device of the workgroup, or one given to the whole organization (KOR-41, `org_device`)

@@ -270,7 +270,7 @@ def _profile_snapshot(
 ) -> Jsonb | None:
     """The task's profile snapshot at its creation: an analysis's (ADR-097); for a hosted orchestrator of the user
     (ADR-320) the built-in `orchestrator`, after its checks (never captured or an analysis, `400 request_invalid`; only
-    in the user's private organization, any number per user, `hosted.check_new`) and with its row (`hosted.mark`,
+    in the user's private organization, exactly one per user, `hosted.check_new`) and with its row (`hosted.mark`,
     checked against the task at the commit); else none."""
     if orchestrator:
         if new.captured or checked is not None:
@@ -340,9 +340,10 @@ def create_task(
     `placement.AUTOMATIC`), `author` the
     author of the events (the user's own-identity agent, ADR-082; default the user), `analysis` the request's
     analysis (ADR-097), `modes` the working modes the creating person chooses and `principal` the request's principal
-    (ADR-098 section 3, `agent_hub.modes.choice`), `ticket` its ticket fields (ADR-107), `orchestrator` one more
-    hosted orchestrator of the user (ADR-320: only in the user's private organization, any number per user, ADR-432
-    section 7, with the built-in profile `orchestrator`; never captured or an analysis).
+    (ADR-098 section 3, `agent_hub.modes.choice`), `ticket` its ticket fields (ADR-107), `orchestrator` the user's
+    hosted orchestrator (ADR-320: only in the user's private organization, exactly one per user, ADR-763: `409
+    orchestrator_unavailable` with reason `exists` for a second one; with the built-in profile `orchestrator`; never
+    captured or an analysis).
     `events` holds the `task.meta` and the `prompt`, or only the
     `task.meta` of a captured task: no session, no scheduler decision, state `idle`, status `todo`. `start` (KONZEPT
     E-56, ADR-544: the window of the agent tool) takes only the `task.meta` and starts the main session all the same,
@@ -393,7 +394,12 @@ def create_task(
             context, connection, user=user, wg_id=wg_id, requested=requested, now=now, captured=captured
         )
         stored = append_events(
-            connection, list(events), author or str(user), now=now, root_key=context.config.platform_root_key
+            connection,
+            list(events),
+            author or str(user),
+            now=now,
+            root_key=context.config.platform_root_key,
+            created_tasks={str(task_id): str(wg_id)},
         )
         if any(item.replayed for item in stored):
             if not all(item.replayed for item in stored):
@@ -500,15 +506,16 @@ def task_for_write(connection: Connection, user: UUID, task_id: UUID) -> TaskRow
 def _prompt_time(connection: Connection, context: HubContext, task_id: UUID) -> datetime:
     """Serialise the follow-up prompts of one task and give the receipt time (A-09).
 
-    A transaction-level advisory lock per task is taken before any other lock (only `add_prompt` takes it, so it
-    cannot invert the lock order of the tasks area), and the hub time is read only after it, always later than the
-    newest main session (by one tick of PostgreSQL's microsecond resolution at least, so the order of the sessions
-    never depends on their IDs). A prompt is thus never received before a main session that a concurrent follow-up
-    created first, and it belongs to the session it was routed to (`agent_hub.sessions.prompts`). The one main session
-    created outside this lock - by `prompts.carry_over` when the device ends a session (it holds the task lock, which
-    is taken after this one, so it cannot take this lock without inverting the order) - can be created after this
-    time was read; the prompt then belongs to the ended session and is carried over to that new one, so it is still
-    delivered once and in order (only a replay of the request answers the ended session's ID)."""
+    A transaction-level advisory lock per task is taken before any other lock (`add_prompt`, the withdrawal of a
+    prompt in `agent_hub.tasks.queue` and the conflict watch's report in `agent_hub.contexts.watch` take it, each
+    before any other lock, so it cannot invert the lock order of the tasks area), and the hub time is read only after
+    it, always later than the newest main session (by one tick of PostgreSQL's microsecond resolution at least, so the
+    order of the sessions never depends on their IDs). A prompt is thus never received before a main session that a
+    concurrent follow-up created first, and it belongs to the session it was routed to (`agent_hub.sessions.prompts`).
+    The one main session created outside this lock - by `prompts.carry_over` when the device ends a session (it holds
+    the task lock, which is taken after this one, so it cannot take this lock without inverting the order) - can be
+    created after this time was read; the prompt then belongs to the ended session and is carried over to that new
+    one, so it is still delivered once and in order (only a replay of the request answers the ended session's ID)."""
     connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (PROMPT_LOCK, str(task_id)))
     newest = cast(
         tuple[datetime | None],
