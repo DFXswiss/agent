@@ -18,8 +18,9 @@ head itself) and hands the check over here:
   `ci.checks`; `agent_hub.handover.target`: the room is computed before the global audit lock, the bookings read again
   under it) and the answer names it (`target`);
   otherwise the object is released (`agent_hub.handover.runs.release`) and the answer is `target: null` - the check
-  waits for the device's own VM as today. The same `handover_id` again answers the same (`409 id_conflict` for other
-  content).
+  waits for the device's own VM as today. The same `handover_id` again answers a booked one the same (`409
+  id_conflict` for other content); after `target: null` no row exists and the object is released, so a repeat is
+  refused with `400 request_invalid` at `/object_id`.
 - **The target** finds the check in `ci_handovers` of its device state (`listing`) while it is `booked` or `running`,
   reads the object (`agent_hub.handover.runs.readable`), runs the check like a local one, stores the log for the
   owner's task and reports (`report`, `POST /v1/device/ci-handovers/{handover}/report`): `running` once its VM is

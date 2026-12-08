@@ -24,18 +24,16 @@ keeps every one). One listed open whose key no `check` asks for `UNASKED_S` is c
 controller dropped the key). Each lost send restarts the entry's clock (`Kept.at`); only a device state received
 `KEPT_S` after the last lost send that does not list it drops it (`_list_kept`: the hub lists a booking for at least
 `KEPT_S` from its commit, so it was never booked) - never the clock alone - and its size then no longer `fits`. Else the
-source gives up on
-a kept handover only when the hub refuses the repeat with a `4xx` (the first send may have booked it: recorded as
-handed away - `outgoing`, `fresh` - and cancelled, `superseded`, sent again like every cancel until the hub took it; a
-`404` answers that the hub never booked it, and the record goes) or answers it with `target: null` (nothing booked).
-`pending` lives in memory only: after a restart
-of the runner a booking whose answer was lost is not known here (as D-14). A check `gone` with `started_at` (the
-target lost it in a restart after it started) and a handover the hub no longer lists answer `None` (`not_found`), as
-a check this runner lost in a restart does: the controller marks the status `error` (decision D-14 stays open). One
-`gone` without `started_at` never ran there (`never_ran`: no CI area there, a booking the hub expired, or a copy the
-target cannot read now - `restore_failed`, `context_unavailable`): the area takes it back and keeps it queued at the
-controller until its own admission would start its VM (`agent_runner.ci.area.Area.result`). The controller sets the
-commit status itself, as for every check.
+source gives up on a kept handover only when the hub refuses the repeat with a `4xx` (the first send may have booked it:
+recorded as handed away - `outgoing`, `fresh` - and cancelled, `superseded`, sent again like every cancel until the hub
+took it; a `404` answers that the hub never booked it, and the record goes) or answers it with `target: null` (nothing
+booked). `pending` lives in memory only: after a restart of the runner a booking whose answer was lost is not known here
+(as D-14). A check `gone` with `started_at` (the target lost it in a restart after it started) and a handover the hub no
+longer lists answer `None` (`not_found`), as a check this runner lost in a restart does: the controller marks the status
+`error` (decision D-14 stays open). One `gone` without `started_at` never ran there (`never_ran`: no CI area there, a
+booking the hub expired, or a copy the target cannot read now - `restore_failed`, `context_unavailable`): the area takes
+it back and keeps it queued at the controller until its own admission would start its VM
+(`agent_runner.ci.area.Area.result`). The controller sets the commit status itself, as for every check.
 
 **Target** (`reconcile`, every reconcile of the device state): each check of `ci_handovers` this runner does not run yet
 is fetched (`objects.fetch`), unpacked into the scratch directory and run by the area like a local check (`Area.take`),
@@ -389,7 +387,7 @@ class CiHandover:
                     cancels.append(handover)
             elif kept.listed:
                 del self.pending[key]
-                self.line(f"kept_dropped handover_id={handover} reason=forgotten")
+                self.line(f"kept_dropped handover_id={handover} reason=delisted")
             elif now - kept.at >= self.kept_s:
                 del self.pending[key]
                 self.line(f"kept_dropped handover_id={handover} reason=unlisted")

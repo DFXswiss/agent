@@ -509,8 +509,8 @@ def test_a_kept_handover_the_hub_lists_is_joined_in_any_state_and_an_unlisted_on
 ) -> None:
     """L-1: a kept handover holds its check's size (`waiting`: the area's capacity probe answers fits for it). Once the
     hub lists it in `ci_handovers_out` it was booked: the next `hand` of its key joins it without a request, in any
-    state - one listed ended answers the target's result. A listed one the hub no longer lists goes (it forgot it); a
-    listing without an unlisted one changes nothing."""
+    state - one listed ended answers the target's result. A listed one the hub no longer lists goes (the hub lists a
+    check only until an hour after its end); a listing without an unlisted one changes nothing."""
 
     async def body(env: Any) -> None:
         ck, owner = await setup(env)
@@ -526,12 +526,12 @@ def test_a_kept_handover_the_hub_lists_is_joined_in_any_state_and_an_unlisted_on
         assert handover.waiting("standard")
         assert handover.waiting("large")
         assert not handover.waiting("small")
-        kept, forgotten = str(sent[0]["handover_id"]), str(sent[1]["handover_id"])
+        kept, delisted = str(sent[0]["handover_id"]), str(sent[1]["handover_id"])
         listed = {"handover_id": kept, "target_id": TARGET, "state": "running", "result": None}
         await handover.reconcile({**MOVE, "ci_handovers_out": []}, Area())  # not listed: kept as it was
         assert handover.unanswered(KEY)
         assert not handover.pending[KEY].listed
-        gone = {**listed, "handover_id": forgotten, "state": "gone"}
+        gone = {**listed, "handover_id": delisted, "state": "gone"}
         await handover.reconcile({**MOVE, "ci_handovers_out": [listed, gone]}, Area())
         assert handover.pending[KEY].listed
         assert handover.pending[other].listed  # listed gone: still joined by its key (`never_ran` or `not_found`)
@@ -552,7 +552,7 @@ def test_a_kept_handover_the_hub_lists_is_joined_in_any_state_and_an_unlisted_on
         assert handover.answer(again) == result  # the target's result, no second run
         assert len(sent) == 3
         assert any(line.endswith(f"joined handover_id={kept}") for line in ck.lines)
-        assert any(line.endswith(f"kept_dropped handover_id={forgotten} reason=forgotten") for line in ck.lines)
+        assert any(line.endswith(f"kept_dropped handover_id={delisted} reason=delisted") for line in ck.lines)
 
     run(rig, body)
 
@@ -691,7 +691,7 @@ def test_a_failed_cancel_is_sent_again_until_the_hub_took_it(rig: Rig) -> None:
         handover.cancels[handed] = "closed"
         await handover.reconcile({"ci_handovers_out": [{**out, "state": "ended"}]}, Area())  # ended: dropped
         handover.cancels[handed] = "closed"
-        await handover.reconcile({"ci_handovers_out": []}, Area())  # forgotten: dropped
+        await handover.reconcile({"ci_handovers_out": []}, Area())  # no longer listed: dropped
         assert handover.cancels == {}
         assert ck.hub.targets.count(("POST", cancel)) == 3
 
