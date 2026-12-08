@@ -256,19 +256,20 @@ def test_a_wait_of_telegram_pauses_the_whole_bot(store_dsn: str, monkeypatch: py
         assert await mirror.mirror_once(rig.context, ALICE, 30.0, 2.0) == 4.0
         assert len(rig.bot.sent) == sent
         rig.env.clock.now += 4
-        # a `429` of a fixed text: the batch ends before its next update, and the mirror waits
+        # a `429` of a fixed text: its update is kept `held` (no text lost to the pause), the batch ends there without
+        # moving the offset (so nothing is confirmed at Telegram), and the mirror waits
         rig.bot.scripted["sendMessage"] = [refusal(429, retry_after=6)]
         rig.bot.updates = [voice(2), voice(3)]
-        assert await poll(rig, checked=checked) == 6.0
-        assert await rig.rows("SELECT update_id, state FROM runner.telegram_update") == [(2, store.ANSWERED)]
-        assert (await row(rig)).update_offset == 3
-        assert "acknowledge_failed owner=" in rig.env.log()  # the confirmation waits for the pause as well
+        assert await poll(rig, checked=checked) == bridge.HOLD_S
+        assert await rig.rows("SELECT update_id, state FROM runner.telegram_update") == [(2, store.HELD)]
+        assert (await row(rig)).update_offset == 2
         assert await mirror.mirror_once(rig.context, ALICE, 30.0, 2.0) == 6.0
         assert len(rig.bot.sent) == sent
         rig.env.clock.now += 6
+        # after the pause the kept update gets its text, then the next one, then the mirror goes on
         assert await poll(rig, checked=checked) == 0.0
         assert await mirror.mirror_once(rig.context, ALICE, 30.0, 2.0) == 2.0
-        assert rig.bot.sent[sent:] == [(CHAT, texts.TEXT_ONLY), (CHAT, "second")]
+        assert rig.bot.sent[sent:] == [(CHAT, texts.TEXT_ONLY), (CHAT, texts.TEXT_ONLY), (CHAT, "second")]
         assert TOKEN not in rig.env.log()
 
     run(store_dsn, monkeypatch, body)
