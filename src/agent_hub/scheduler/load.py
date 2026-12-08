@@ -2,12 +2,14 @@
 
 Candidates are the devices assigned to the workgroup (`wg_device` without `unassigned_seq`: explicit assignments and
 assignments through the organization) that are active members of its org and whose `device.state` is `active`; a
-device is online while its `device_presence.last_heartbeat_at` is less than `AGENT_HUB_DEVICE_ONLINE_SECONDS` before
-the hub clock (the presence rule of HUB-07) and no platform operator closed it for new sessions
-(`device.placement_paused_at`, read here on every placement; ADR-075 addendum 11: a closed device counts exactly as
-an offline one, also as a chosen device). The workgroup's VMs on a device come from `hub.vm` (rows reported by the
-runner; every state but `deleted`: `running`, `stopped`, any other counts as `other`), each with its occupying
-sessions (`hub.session` with that `vm_id` in a state of `OCCUPYING`); the sessions of the workgroup placed on the
+device is online while its `device_presence` row belongs to a connection that has not ended (`disconnected_at` NULL)
+and its `last_heartbeat_at` is less than `AGENT_HUB_DEVICE_ONLINE_SECONDS` before the hub clock (the presence rule of
+HUB-07, `agent_hub.stream.presence`; the row of an ended connection stays with the last contact time) and no
+platform operator closed it for new sessions (`device.placement_paused_at`, read here on every placement; ADR-075
+addendum 11: a closed device counts exactly as an offline one, also as a chosen device). The workgroup's VMs on a
+device come from `hub.vm` (rows reported by the runner; every state but `deleted`: `running`, `stopped`, any other
+counts as `other`), each with its occupying sessions (`hub.session` with that `vm_id` in a state of `OCCUPYING`);
+the sessions of the workgroup placed on the
 device without a VM yet are its *pending* sessions. A device assigned only through the organization (`org_device`, no
 explicit assignment batch delivered its keys) needs the wraps of the workgroup's and the org's current keys for itself
 (`key_wrap`) and, for a task, of its owner's current credential key (`with_owner`), else it counts with `keys`
@@ -33,9 +35,10 @@ longer a live VM there counts as not chosen. Without any candidate the decision 
 
 Inbox (05-runner.md section 2.3): a device whose last pull in the runner's form did not drain the workgroup's scope
 (`device_presence.inbox_drained`, written by `agent_hub.device.pull.record_drained`; NULL after a connect until the
-next pull) counts with `Candidate.catching_up`. The choice uses what the device already sends: the cursors of its
-pull, with the hub's answer telling whether events were left behind. A comparison of the cursor with the scope head
-would not do, because the pull leaves out watched kinds and the epochs the device never held.
+next pull, and void while the connection has ended) counts with `Candidate.catching_up`. The choice uses what the
+device already sends: the cursors of its pull, with the hub's answer telling whether events were left behind. A
+comparison of the cursor with the scope head would not do, because the pull leaves out watched kinds and the epochs
+the device never held.
 
 Starts in flight (ADR-626): the sessions of every workgroup placed on a device in a state of `STARTING` count as
 `Candidate.starting`, whose CPU the device's reported load does not hold yet - except a main session that started
@@ -196,7 +199,8 @@ def _rows(connection: Connection, wg_id: UUID | str, now: datetime, online_secon
     return connection.execute(
         # a device a platform operator closed for new sessions counts as offline (`placement_paused_at`, ADR-075
         # addendum 11)
-        "SELECT d.id, d.capacity, p.last_heartbeat_at > %s AND d.placement_paused_at IS NULL,"
+        "SELECT d.id, d.capacity, p.disconnected_at IS NULL AND p.last_heartbeat_at > %s"
+        " AND d.placement_paused_at IS NULL,"
         " EXISTS (SELECT 1 FROM hub.session r WHERE r.device_id = d.id AND r.state = 'failed'"
         " AND r.state_reason = 'capacity_exhausted' AND r.ended_at >= CASE WHEN p.last_heartbeat_at > p.connected_at"
         " THEN p.last_heartbeat_at ELSE p.connected_at - make_interval(secs => %s) END),"
@@ -212,7 +216,8 @@ def _rows(connection: Connection, wg_id: UUID | str, now: datetime, online_secon
         " AND e.scope_id = a.wg_id))"
         " AND EXISTS (SELECT 1 FROM hub.key_wrap k WHERE k.scope = 'org' AND k.scope_id = w.org_id"
         " AND k.recipient_id = d.id AND k.epoch = (SELECT max(e.epoch) FROM hub.scope_epoch e WHERE e.scope = 'org'"
-        " AND e.scope_id = w.org_id)), d.kind, w.org_id, COALESCE(a.wg_id = ANY(p.inbox_drained), false)"
+        " AND e.scope_id = w.org_id)), d.kind, w.org_id,"
+        " COALESCE(p.disconnected_at IS NULL AND a.wg_id = ANY(p.inbox_drained), false)"
         " FROM hub.wg_device a JOIN hub.wg w ON w.id = a.wg_id"
         " JOIN hub.org_member m ON m.org_id = w.org_id AND m.principal_id = a.device_id AND m.removed_seq IS NULL"
         " JOIN hub.device d ON d.id = a.device_id AND d.state = 'active'"

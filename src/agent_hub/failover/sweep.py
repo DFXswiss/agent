@@ -1,6 +1,7 @@
 """Device failure: interrupted sessions and their move to another device (ADR-087; 03-api.md section 4.6.5).
 
-A device has **failed** while it is offline (no fresh `device_presence` row) and `device.offline_since` lies
+A device has **failed** while it is offline (no `device_presence` row of a connection that has not ended with a fresh
+heartbeat, `agent_hub.stream.presence`) and `device.offline_since` lies
 `AGENT_HUB_DEVICE_FAILOVER_SECONDS` or more back (`agent_hub.stream.presence` sets it). `sweep(context)` runs every
 15 s in every hub process (job `failover.sweep`):
 
@@ -90,8 +91,8 @@ def failed_devices(
     that is connecting (its connect holds the row) counts as not failed in this transaction."""
     found = connection.execute(
         "SELECT d.id, d.kind, d.owner_org, d.offline_since FROM hub.device d WHERE d.offline_since <= %s"
-        " AND NOT EXISTS (SELECT 1 FROM hub.device_presence p WHERE p.device_id = d.id AND p.last_heartbeat_at > %s)"
-        + (" ORDER BY d.id FOR UPDATE OF d SKIP LOCKED" if lock else ""),
+        " AND NOT EXISTS (SELECT 1 FROM hub.device_presence p WHERE p.device_id = d.id AND p.disconnected_at IS NULL"
+        " AND p.last_heartbeat_at > %s)" + (" ORDER BY d.id FOR UPDATE OF d SKIP LOCKED" if lock else ""),
         (now - timedelta(seconds=failover_seconds), load.online_after(now, online_seconds)),
     ).fetchall()
     return {str(row[0]): Failed(str(row[0]), row[1], None if row[2] is None else str(row[2]), row[3]) for row in found}
@@ -305,7 +306,8 @@ def resume(connection: Connection, task_id: UUID, now: datetime, online: int, ef
     found = connection.execute(
         f"SELECT s.id, s.device_id FROM hub.session s WHERE s.task_id = %s AND {INTERRUPTED_SQL}"
         " AND s.state NOT IN ('stopped', 'failed') AND EXISTS (SELECT 1 FROM hub.device_presence p"
-        " WHERE p.device_id = s.device_id AND p.last_heartbeat_at > %s) ORDER BY s.id FOR UPDATE OF s SKIP LOCKED",
+        " WHERE p.device_id = s.device_id AND p.disconnected_at IS NULL AND p.last_heartbeat_at > %s)"
+        " ORDER BY s.id FOR UPDATE OF s SKIP LOCKED",
         (task_id, load.online_after(now, online)),
     ).fetchall()
     back = [(UUID(str(row[0])), row[1]) for row in found]
@@ -343,7 +345,8 @@ def sweep(context: Any) -> int:
         back = _tasks(
             connection,
             "SELECT DISTINCT s.task_id FROM hub.session s JOIN hub.device_presence p ON p.device_id = s.device_id"
-            f" WHERE {INTERRUPTED_SQL} AND s.state NOT IN ('stopped', 'failed') AND p.last_heartbeat_at > %s"
+            f" WHERE {INTERRUPTED_SQL} AND s.state NOT IN ('stopped', 'failed') AND p.disconnected_at IS NULL"
+            " AND p.last_heartbeat_at > %s"
             " ORDER BY s.task_id",
             (load.online_after(now, online),),
         )

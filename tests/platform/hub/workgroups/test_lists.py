@@ -149,6 +149,9 @@ def test_candidates_are_ordered_by_availability(world: World, fleet: Fleet) -> N
     tie_more_memory = platform_ready(fleet, desk, 3)
     tie_less_memory = platform_ready(fleet, desk, 3, used=1000)
     offline = platform_ready(fleet, desk, 8, online=False)
+    # its connection ended within the online window of its last heartbeat: offline, the stored time stays
+    ended = platform_ready(fleet, desk, 9)
+    desk.offline(ended[0])
     pending = fleet.platform_device()[0]
     desk.execute("UPDATE hub.device SET certified_seq = NULL WHERE id = %s", pending.id)
     founder = draft.founder.browser
@@ -158,6 +161,7 @@ def test_candidates_are_ordered_by_availability(world: World, fleet: Fleet) -> N
         tie_more_memory[0].id,
         tie_less_memory[0].id,
         low[0].id,
+        ended[0].id,
         offline[0].id,
     ]
     first = body["candidates"][0]
@@ -166,6 +170,22 @@ def test_candidates_are_ordered_by_availability(world: World, fleet: Fleet) -> N
     assert (first["online"], first["capacity_low"], first["capacity_reasons"]) == (True, False, [])
     assert (body["candidates"][3]["capacity_low"], body["candidates"][3]["capacity_reasons"]) == (True, ["slots"])
     assert body["candidates"][4]["online"] is False
+
+
+def test_a_candidate_whose_connection_ended_is_offline(world: World, fleet: Fleet) -> None:
+    """The hub keeps the presence row of an ended connection (`agent_hub.stream.presence`): its heartbeat is still
+    within the online window, yet the candidate is offline and comes after an online one with fewer free slots."""
+    draft = world.private_org()
+    desk = Desk.build(world)
+    ended = platform_ready(fleet, desk, 8)
+    online = platform_ready(fleet, desk, 1)
+    desk.offline(ended[0])
+    body = draft.founder.browser.get(f"/v1/workgroups/{draft.default_wg}/device-candidates").json()
+    found = {item["device_id"]: item for item in body["candidates"]}
+    assert (found[ended[0].id]["online"], found[online[0].id]["online"]) == (False, True)
+    assert [item["device_id"] for item in body["candidates"]].index(online[0].id) < [
+        item["device_id"] for item in body["candidates"]
+    ].index(ended[0].id)
 
 
 M6 = json.loads(

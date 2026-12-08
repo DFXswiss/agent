@@ -181,7 +181,12 @@ def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg
         # tgtype bits: 1 row, 2 before, 8 delete, 16 update, 32 truncate.
         expected.append((table, f"{table}_no_change", "A", 1 | 2 | 8 | 16, "refuse_change"))
         expected.append((table, f"{table}_no_truncate", "A", 2 | 32, "refuse_change"))
-    # the only other triggers number tasks and subagents before an insert (KOR-52, migration 0037; 4 = insert)
+    # the other triggers: the guard of the kept presence rows before every update and delete, also against the
+    # previous hub code (migration 0095_device_presence_kept);
+    expected.append(("device_presence", "device_presence_kept", "O", 1 | 2 | 8 | 16, "device_presence_kept"))
+    # and after a delete, which writes the deleted row back as ended (0 = after)
+    expected.append(("device_presence", "device_presence_kept_after", "O", 1 | 8, "device_presence_kept"))
+    # the numbering of tasks and subagents before an insert (KOR-52, migration 0037; 4 = insert)
     expected.append(("session", "session_agent_path", "O", 1 | 2 | 4, "session_agent_path"))
     expected.append(("task", "task_number", "O", 1 | 2 | 4, "task_number"))
     # and closed ⇔ completed of the ticket status before every insert and update (KOR-77, migration 0044)

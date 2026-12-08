@@ -93,7 +93,8 @@ _WATCHED = (
     f"SELECT s.id, s.task_id, s.state, {SINCE_SQL}, s.depth FROM hub.session s WHERE (s.state = ANY(%s)"
     f" OR (s.state = ANY(%s) AND s.depth = 0 AND NOT {_HOLDS} AND {SINCE_SQL} <= %s))"
     f" AND s.device_id IS NOT NULL AND NOT {INTERRUPTED_SQL}"
-    " AND EXISTS (SELECT 1 FROM hub.device_presence p WHERE p.device_id = s.device_id AND p.last_heartbeat_at > %s)"
+    " AND EXISTS (SELECT 1 FROM hub.device_presence p WHERE p.device_id = s.device_id AND p.disconnected_at IS NULL"
+    " AND p.last_heartbeat_at > %s)"
     " ORDER BY s.created_at, s.id"
 )
 
