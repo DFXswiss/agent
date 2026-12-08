@@ -23,7 +23,6 @@ import psycopg.errors
 import pytest
 
 from agent_hub.credentials import records
-from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.telegram import store
 from tests.platform.hub.agents.test_orchestrator import execute
@@ -103,16 +102,9 @@ def test_no_exception_of_the_telegram_code_holds_a_canary(
         store.report(connection, other_id, uuid.UUID(other.device.id), store.Report("ok", 0, 0), other.hub.clock())
 
     def stray_row(connection: Connection) -> None:
-        # a further record of the owner (a copy of the stored row, so every column check holds, as a non-primary
-        # record of a kind that allows several) whose mirror row breaks `owner_id UNIQUE`, not the bot's constraint
-        stray = uuid7()
-        connection.execute(
-            "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-            " created_at, is_primary) SELECT %s, owner_id, 'github', version, epoch, header_text, ct, sig, updated_at,"
-            " created_at, false FROM hub.credential WHERE id = %s",
-            (stray, record_id),
-        )
-        store.mirror(connection, uuid.UUID(stray), owner_id, BOT_ID + 7)
+        # the owner's mirror row under the record ID of another owner's row breaks `credential_id` unique (among the
+        # rows not removed), not the bot's constraint
+        store.mirror(connection, uuid.UUID(unclaimed["header"]["id"]), owner_id, BOT_ID + 7, bot.hub.clock())
 
     cases: dict[str, tuple[Callable[[Connection], None], type[BaseException], str | None, object]] = {
         "bot_in_use": (lambda c: _put(c, other, taken, 1, BOT_ID), HubError, "id_conflict", {"reason": "bot_in_use"}),

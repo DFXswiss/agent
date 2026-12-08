@@ -137,8 +137,8 @@ def test_only_the_device_of_the_hosted_orchestrator_reports(world: World, fleet:
 def test_ok_names_the_bot_the_device_confirmed(world: World, fleet: Fleet, bot: Bot) -> None:
     """Defect 4 of Review 1: with `ok` the device names the `bot_id` its `getMe` confirmed. Without it the report is
     `400 request_invalid` `/bot_id`. A user who stored a record whose sealed token is its own bot A with the plaintext
-    `bot_id` V of another person's bot gets `ok` with A from its device: refused, and the row's claim on V released,
-    so V stays free for its owner; the state and the counters stay as they were."""
+    `bot_id` V of another person's bot gets `ok` with A from its device: refused, stored as the state `mismatch` with
+    the row's claim on V released (so V stays free for its owner), `state_at` moved and the counters kept."""
     record = bot.created()
     response = bot.client().put(
         f"/v1/device/telegram/{bot.user.id}",
@@ -161,14 +161,16 @@ def test_ok_names_the_bot_the_device_confirmed(world: World, fleet: Fleet, bot: 
     mismatch = bot.status("ok", 3, 0, bot_id=BOT_ID + 1)
     assert (mismatch.status_code, mismatch.json()["detail"]) == (400, {"pointers": ["/bot_id"]})
     assert not bot.claimed()
-    assert bot.stored() == [(record["header"]["id"], BOT_ID, "ok", 0, 0, bot.stored()[0][5], bot.device.id)]
-    # the released claim is audited (result `rejected`), with the state and counters as they stay
-    released = {"state": "ok", "refused": 0, "blocked": 0, "claimed": False}
+    assert bot.stored() == [(record["header"]["id"], BOT_ID, "mismatch", 0, 0, bot.hub.clock(), bot.device.id)]
+    # the stored mismatch is audited (result `rejected`), with the counters as they stay
+    released = {"state": "mismatch", "refused": 0, "blocked": 0, "claimed": False}
     assert [row[5] for row in audits(bot)][1:] == [released]
     assert results(bot) == ["ok", "rejected"]
-    # a correct `ok` after the mismatch claims again (state and counters unchanged: the claim alone is a change)
+    # a correct `ok` after the mismatch claims again
+    bot.hub.clock.advance(1)
     assert bot.status("ok").status_code == 200
     assert bot.claimed()
+    assert bot.stored()[0][2] == "ok"
     assert results(bot) == ["ok", "rejected", "ok"]
     # a further mismatch releases it once more; the owner of V stores and claims it now
     assert bot.status("ok", bot_id=BOT_ID + 1).status_code == 400
@@ -177,6 +179,26 @@ def test_ok_names_the_bot_the_device_confirmed(world: World, fleet: Fleet, bot: 
     assert owner_of_v.put(owner_of_v.record(), 0).status_code == 200
     assert owner_of_v.status("ok").status_code == 200
     assert owner_of_v.claimed()
+
+
+def test_a_first_report_naming_another_bot(bot: Bot) -> None:
+    """Defects 2 and 3 of Review 1: the very first report of a new record is an `ok` that names another bot. It is
+    stored as `mismatch` (from `unchecked`: `state_at` set, nothing claimed) and audited once with result `rejected`;
+    the same mismatch again changes nothing and is neither written nor audited, and is refused again."""
+    record = bot.created()
+    first = bot.hub.clock()
+    response = bot.status("ok", 2, 1, bot_id=BOT_ID + 1)
+    assert (response.status_code, response.json()["detail"]) == (400, {"pointers": ["/bot_id"]})
+    assert bot.stored() == [(record["header"]["id"], BOT_ID, "mismatch", 0, 0, first, bot.device.id)]
+    assert not bot.claimed()
+    assert [row[5] for row in audits(bot)] == [{"state": "mismatch", "refused": 0, "blocked": 0, "claimed": False}]
+    assert results(bot) == ["rejected"]
+    assert bot.me()["telegram"]["state"] == "mismatch"
+    bot.hub.clock.advance(5)
+    again = bot.status("ok", 2, 1, bot_id=BOT_ID + 1)
+    assert (again.status_code, again.json()["detail"]) == (400, {"pointers": ["/bot_id"]})
+    assert bot.stored()[0][5] == first
+    assert results(bot) == ["rejected"]
 
 
 def test_an_owner_without_a_record_has_no_status(bot: Bot) -> None:

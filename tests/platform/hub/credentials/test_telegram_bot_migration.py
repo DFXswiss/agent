@@ -45,7 +45,7 @@ def _record(writer: psycopg.Connection[Any], record_id: str, owner: str, *, prim
 
 def _use(writer: psycopg.Connection[Any], record_id: str, owner: str, bot_id: int) -> None:
     writer.execute(
-        "INSERT INTO hub.telegram_bot_use (credential_id, owner_id, bot_id) VALUES (%s, %s, %s)",
+        "INSERT INTO hub.telegram_bot_use (id, credential_id, owner_id, bot_id) VALUES (gen_random_uuid(), %s, %s, %s)",
         (record_id, owner, bot_id),
     )
 
@@ -128,6 +128,9 @@ def test_one_bot_per_user_and_one_user_per_bot(writer: psycopg.Connection[Any]) 
     # the same user with a second row is refused
     with pytest.raises(psycopg.errors.UniqueViolation, match="telegram_bot_use_owner_id_key"):
         _use(writer, BOB_BOT, ALICE, BOT_ID + 1)
+    # a record has one row that is not removed
+    with pytest.raises(psycopg.errors.UniqueViolation, match="telegram_bot_use_credential_id_key"):
+        _use(writer, ALICE_BOT, BOB, BOT_ID + 1)
     # an unclaimed row blocks nobody: another user may name the same bot
     _use(writer, BOB_BOT, BOB, BOT_ID)
     claim = "UPDATE hub.telegram_bot_use SET claimed = true WHERE owner_id = %s"
@@ -182,6 +185,17 @@ def test_a_row_is_never_deleted_but_marked_removed(writer: psycopg.Connection[An
     # the user's next record gets a row of its own, the bot may be claimed again
     _record(writer, ALICE_SECOND, ALICE)
     _use(writer, ALICE_SECOND, ALICE, BOT_ID)
-    writer.execute("UPDATE hub.telegram_bot_use SET claimed = true WHERE credential_id = %s", (ALICE_SECOND,))
-    rows = "SELECT credential_id::text, claimed, removed_at FROM hub.telegram_bot_use ORDER BY credential_id"
-    assert writer.execute(rows).fetchall() == [(ALICE_BOT, False, AT), (ALICE_SECOND, True, None)]
+    # the removed row's record ID may get a new row as well (the old one stays)
+    writer.execute("UPDATE hub.telegram_bot_use SET removed_at = %s WHERE credential_id = %s", (AT, ALICE_SECOND))
+    _use(writer, ALICE_SECOND, ALICE, BOT_ID)
+    claim = "UPDATE hub.telegram_bot_use SET claimed = true WHERE credential_id = %s AND removed_at IS NULL"
+    writer.execute(claim, (ALICE_SECOND,))
+    rows = (
+        "SELECT credential_id::text, claimed, removed_at FROM hub.telegram_bot_use"
+        " ORDER BY credential_id, removed_at NULLS LAST"
+    )
+    assert writer.execute(rows).fetchall() == [
+        (ALICE_BOT, False, AT),
+        (ALICE_SECOND, False, AT),
+        (ALICE_SECOND, True, None),
+    ]

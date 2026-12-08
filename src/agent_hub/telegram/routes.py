@@ -14,11 +14,12 @@ every device for a user without such a session on a device (also an unknown or m
 device_not_assigned` alike (the code of the device request `telegram.link` for a device that does not serve the
 channel), so the route tells no device whether a user has a hosted orchestrator. The serving device of an owner without
 a `telegram_bot` record gets `404 not_found`. With `ok` the device names the `bot_id` its `getMe` confirmed (`400
-request_invalid` `/bot_id` without it, and with any other state); one that is not the row's releases the record's claim
-on its bot and is `400 request_invalid` `/bot_id` (the owner's write named another bot than its sealed token's). The
-report also decides the claim (`store.report`: `409 id_conflict` with reason `bot_in_use` when another user's claim
-holds the bot). A change is audited as `telegram.status` (state, counters and the claim afterwards; a mismatch that
-released the claim with result `rejected`); an unchanged report writes nothing. `GET /v1/me/telegram` answers
+request_invalid` `/bot_id` without it, and with any other state); one that is not the row's is stored as the state
+`mismatch` (the record's claim on its bot released, `state_at` moved, the counters kept) and answered `400
+request_invalid` `/bot_id` (the owner's write named another bot than its sealed token's). The report also decides the
+claim (`store.report`: `409 id_conflict` with reason `bot_in_use` when another user's claim holds the bot). A change is
+audited as `telegram.status` (state, counters and the claim afterwards; a stored mismatch with result `rejected`); an
+unchanged report - also a repeated mismatch - writes nothing and is not audited. `GET /v1/me/telegram` answers
 `{"telegram": null}` without a record, else `{"telegram": {bot_id, state, state_at, refused, blocked}}` (read audit
 `read.me.telegram`). The routes add no write of the hosted orchestrator's agent
 (`agent_hub.agents.scope.ORCHESTRATION_WRITES`); its reads stay open as for every agent.
@@ -72,19 +73,19 @@ async def put_status(context: Context, principal: ActiveDevice, owner: str, body
         serving = None if owner_id is None else hosted.newest_main(connection, owner_id)
         if owner_id is None or serving != (body.session_id, device):
             raise HubError(NOT_SERVING)
-        changed = store.report(connection, owner_id, device, found, now)
-        if changed is None:
+        outcome = store.report(connection, owner_id, device, found, now)
+        if outcome is None:
             raise HubError("not_found")
-        if not changed:
+        if not outcome.changed:  # also a repeated mismatch: nothing written, nothing audited
             unchanged()
-            return True
-        # a mismatch only released the claim (committed with its audit row); the report is refused afterwards
-        mismatch = changed == store.MISMATCH
-        stored = store.status(connection, owner_id) or {}  # the row as it stands now (a mismatch kept its state)
+            return not outcome.mismatch
+        # a mismatch is stored (state `mismatch`, the claim released) and audited; the report is refused afterwards
+        stored = store.status(connection, owner_id)
+        assert stored is not None  # the row `report` just changed
         detail = {
-            "state": stored.get("state"),
-            "refused": stored.get("refused"),
-            "blocked": stored.get("blocked"),
+            "state": stored["state"],
+            "refused": stored["refused"],
+            "blocked": stored["blocked"],
             "claimed": store.claimed(connection, owner_id),
         }
         append_audit(
@@ -94,14 +95,14 @@ async def put_status(context: Context, principal: ActiveDevice, owner: str, body
                 actor_kind="device",
                 actor_id=device,
                 action="telegram.status",
-                result="rejected" if mismatch else "ok",
+                result="rejected" if outcome.mismatch else "ok",
                 device_id=device,
                 target_kind="user",
                 target_id=str(owner_id),
                 detail=detail,
             ),
         )
-        return not mismatch
+        return not outcome.mismatch
 
     if not await in_transaction(context, work):
         raise HubError("request_invalid", detail=BOT_POINTER)

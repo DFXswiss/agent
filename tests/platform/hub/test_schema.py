@@ -764,6 +764,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     # the bot of a telegram_bot record as its owner's client names it, and the bot's state as the device of the owner's
     # hosted orchestrator reports it (migration 0096_telegram_bot, ADR-706)
     "telegram_bot_use": [
+        ("id", U),
         ("credential_id", U),
         ("owner_id", U),
         ("bot_id", BI),
@@ -1284,6 +1285,7 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         # one bot per user among the rows not removed (migration 0096_telegram_bot, ADR-706, E-66; one user per claimed
         # bot: `test_partial_unique`)
         ("telegram_bot_use", "owner_id) WHERE (removed_at IS NULL"),
+        ("telegram_bot_use", "credential_id) WHERE (removed_at IS NULL"),
     ],
 )
 def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns: str) -> None:

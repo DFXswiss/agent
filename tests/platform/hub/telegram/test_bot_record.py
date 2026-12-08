@@ -1,11 +1,12 @@
 """U-HUB-telegram (I2): the user's `telegram_bot` record carries the plaintext `bot_id`, mirrored in
-`hub.telegram_bot_use` in the record's transaction - required for this kind and refused for every other kind
-(`400 request_invalid`, pointer `/bot_id`), inserted on create, unchanged on an update with the same `bot_id`, replaced
-(status reset) by another one; a bot another user claims (its device reported `ok`) is `409 id_conflict` with reason
-`bot_in_use`, for a write and for a device's claim, decided by the partial unique index (also for two concurrent
-claims); a bot ID named without its token blocks nobody, and `token_revoked` or `mismatch` releases a claim; a device
-answering `telegram.link` names the stored `bot_id` unchanged; `DELETE` keeps the row, marked `removed_at` and
-unclaimed (E-66), and the next record gets a row of its own; a `CK` rotation keeps it."""
+`hub.telegram_bot_use` in the record's transaction - required for this kind and refused for every other kind (`400
+request_invalid`, pointer `/bot_id`), inserted on create, unchanged on an update with the same `bot_id`; another one
+marks the old row `removed_at` with the status it had and inserts a new one (E-66: nothing is overwritten); a bot
+another user claims (its device reported `ok`) is `409 id_conflict` with reason `bot_in_use`, for a write and for a
+device's claim, decided by the partial unique index (also for two concurrent claims); a bot ID named without its
+token blocks nobody, and `token_revoked` or `mismatch` releases a claim; a device answering `telegram.link` names the
+stored `bot_id` unchanged; `DELETE` keeps the row, marked `removed_at` and unclaimed (E-66), and the next record gets
+a row of its own; a `CK` rotation keeps it."""
 
 from __future__ import annotations
 
@@ -49,10 +50,18 @@ def test_the_bot_id_is_mirrored_with_the_record(bot: Bot) -> None:
     # the same bytes again are a repeat; under another bot they are refused and change nothing
     assert bot.put(second, 1).json() == {"version": 2}
     invalid(bot.put(second, 1, bot_id=BOT_ID + 1, extensions=NO_CONTRACT))
-    # another bot replaces the row, and the status of the old bot does not apply to it
+    # another bot gets a new row (the status of the old bot does not apply to it); the old row stays with its status,
+    # removed and unclaimed (E-66)
+    execute(bot.hub, "UPDATE hub.telegram_bot_use SET claimed = true WHERE owner_id = %s", bot.user.id)
     third = bot.record(version=3, record_id=record_id, sealed=body(987654321, token="987654321:" + "F" * 35))
     assert bot.put(third, 2, bot_id=987654321).json() == {"version": 3}
     assert bot.stored() == [(record_id, 987654321, "unchecked", 0, 0, None, None)]
+    [(old_id, old_bot, old_claimed, old_removed)] = bot.removed()
+    assert (old_id, old_bot, old_claimed) == (record_id, BOT_ID, False)
+    assert old_removed is not None
+    assert bot.rows(
+        "SELECT state, refused FROM hub.telegram_bot_use WHERE owner_id = %s AND removed_at IS NOT NULL", bot.user.id
+    ) == [("ok", 3)]
     [detail] = bot.rows(
         "SELECT detail FROM hub.audit WHERE action = 'credential.put' AND target_id = %s ORDER BY seq DESC LIMIT 1",
         record_id,
@@ -185,18 +194,15 @@ def test_another_unique_violation_is_not_a_bot_in_use(bot: Bot) -> None:
     record = bot.created()
     with bot.hub.pool.connection() as connection, connection.transaction(force_rollback=True):
         stray = uuid7()
-        # any other record of the owner: a copy of the stored row (so every column check holds) as a non-primary
-        # record of a kind that allows several (`credential_primary_check`); only the mirror row it gets matters here
+        # a row of another owner under a record ID (no foreign key: only the mirror row matters here)
         connection.execute(
-            "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-            " created_at, is_primary) SELECT %s, owner_id, 'github', version, epoch, header_text, ct, sig, updated_at,"
-            " created_at, false FROM hub.credential WHERE id = %s",
-            (stray, record["header"]["id"]),
+            "INSERT INTO hub.telegram_bot_use (id, credential_id, owner_id, bot_id) VALUES (%s, %s, %s, 41)",
+            (uuid7(), stray, uuid7()),
         )
-        # a second mirror row of the same owner with another bot breaks `owner_id UNIQUE`, not the bot's constraint
+        # the owner's mirror row for that record ID breaks `credential_id` unique, not the bot's constraint
         with pytest.raises(psycopg.errors.UniqueViolation) as raised:
-            store.mirror(connection, uuid.UUID(stray), uuid.UUID(bot.user.id), 42)
-        assert raised.value.diag.constraint_name == "telegram_bot_use_owner_id_key"
+            store.mirror(connection, uuid.UUID(stray), uuid.UUID(bot.user.id), 42, bot.hub.clock())
+        assert raised.value.diag.constraint_name == "telegram_bot_use_credential_id_key"
         assert raised.value.diag.constraint_name != store.BOT_CONSTRAINT
     assert [row[0] for row in bot.stored()] == [record["header"]["id"]]
 
@@ -288,14 +294,15 @@ def test_deleting_a_record_of_another_kind_leaves_the_mirror_alone(bot: Bot) -> 
     assert bot.removed() == []
 
 
-def test_a_removed_row_of_the_same_record_is_taken_back(bot: Bot) -> None:
-    """A write that names the record ID of a removed row takes that row back with a fresh state (never a second row
-    of one record)."""
+def test_a_removed_record_id_gets_a_new_row(bot: Bot) -> None:
+    """A write that names the record ID of a removed row gets a new row with a fresh state; the removed row stays as
+    it was (E-66: a row is never taken back or overwritten)."""
     record = bot.created()
     record_id = record["header"]["id"]
     with bot.hub.pool.connection() as connection:
         store.remove(connection, uuid.UUID(record_id), bot.hub.clock())
         assert store.stored_bot(connection, uuid.UUID(record_id)) is None
-        store.mirror(connection, uuid.UUID(record_id), uuid.UUID(bot.user.id), BOT_ID)
+        store.mirror(connection, uuid.UUID(record_id), uuid.UUID(bot.user.id), BOT_ID, bot.hub.clock())
     assert bot.stored() == [(record_id, BOT_ID, "unchecked", 0, 0, None, None)]
-    assert bot.removed() == []
+    # the removed row stays as it was beside the new one (E-66)
+    assert [row[:3] for row in bot.removed()] == [(record_id, BOT_ID, False)]

@@ -41,10 +41,13 @@ with the version that names it (removed by a version without it, gone with the r
 **Telegram bot.** A write of the user's `telegram_bot` record names the bot's numeric ID (`bot_id`, the prefix of the
 sealed token) in plaintext; it is required for this kind and refused for every other kind (`request_invalid`, pointer
 `/bot_id`). `put_record` keeps it in the mirror `hub.telegram_bot_use` in the record's transaction
-(`agent_hub.telegram.store.mirror`: one bot per user and one user per bot, `409 id_conflict` with reason
-`bot_in_use`); a repeat of the stored bytes under another `bot_id` is `request_invalid` (pointer `/bot_id`).
+(`agent_hub.telegram.store.mirror`: one bot per user and one user per claimed bot, `409 id_conflict` with reason
+`bot_in_use`; another bot marks the old mirror row `removed_at` and inserts a new one); a repeat of the stored bytes
+under another `bot_id` is `request_invalid` (pointer `/bot_id`).
 
-`delete_record` removes the row (hard delete: nothing of the record remains; the audit keeps kind and version). `rotate`
+`delete_record` removes the credential row by the existing path (a hard delete: the audit keeps kind and version); the
+mirror row of a `telegram_bot` record stays, marked `removed_at` and unclaimed (`telegram.store.remove`: the hub never
+deletes that row, E-66). `rotate`
 applies a `CK` rotation atomically: the new epoch (current + 1, else `409 version_conflict`), its wraps (W3 of
 `agent_hub.wraps.rules`, including the owner's self-wrap) and every stored record re-encrypted under the new epoch by
 the owner (same IDs and kinds, `version` + 1; a missing, extra or stale record is `409 version_conflict`). The rotation
@@ -441,7 +444,7 @@ def put_record(
         record_id = stored.id
         _update(connection, record_id, header, content, now)
     if bot_id is not None:
-        telegram.mirror(connection, record_id, owner, bot_id)
+        telegram.mirror(connection, record_id, owner, bot_id, now)
     version = cast(int, header["version"])
     _put_audit(connection, author, user, record_id=record_id, version=version, now=now, kind=kind)
     devices = notices.note_change(connection, owner, [kind], now, root_key=root_key, except_device=author.device_id)

@@ -560,9 +560,9 @@ class Estate:
             ),
             (
                 # a bot the serving device confirmed: `ok` claims it (`telegram.store.report`)
-                "INSERT INTO hub.telegram_bot_use (credential_id, owner_id, bot_id, state, refused, blocked, state_at,"
-                " device_id, claimed) VALUES (%s, %s, 123456789, 'ok', 2, 1, %s, %s, true)",
-                (self.bot, writer.id, now, device.id),
+                "INSERT INTO hub.telegram_bot_use (id, credential_id, owner_id, bot_id, state, refused, blocked,"
+                " state_at, device_id, claimed) VALUES (%s, %s, %s, 123456789, 'ok', 2, 1, %s, %s, true)",
+                (new_id(), self.bot, writer.id, now, device.id),
             ),
             # a browser of the writer that gets push notifications (ADR-456)
             (
