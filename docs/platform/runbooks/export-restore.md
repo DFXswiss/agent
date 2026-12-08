@@ -25,7 +25,9 @@ with the same care and the same access as a database backup.
 Since rule [E-66](../KONZEPT.md#e-66) (the hub does not delete, `02-data-model.md` §2.10) an export also carries:
 
 - the last contact of the org's devices (`device_presence`, exported as ended at the export at the latest, so a
-  restored hub counts the device as offline until it connects again) and the newest VM start queue
+  restored hub counts the device as offline until it connects again; without the workgroups its last pull drained,
+  `inbox_drained`, live and in its kept rows, as a platform device drains other orgs' workgroups and the column is
+  read only while a connection lasts) and the newest VM start queue
   (`device_vm_queue`) only of the devices the organization owns, with only the entries that name its own tasks;
 - the anonymous UI health counters (`ui_health_daily`, hub-wide, complete in every export);
 - the kept rows of `row_history` selected like the live rows they were (the org, its workgroups, users, devices,

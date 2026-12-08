@@ -425,7 +425,7 @@ turns a delete of the previous hub code into nothing.
 | `seeded` | a migration seeds it; the restore replaces the seeded row | `metric_rollup_cursor`, `prompt_steps_by_time`, `market_price` |
 | `cursor` | a position | `event_audit_cover`, `scope_head`, `device_stream`, `task_counter` |
 | `additive` | an update only adds | `usage_daily`, `usage_model_counter`, `reservation_counter`, `metric_total`, `charge_daily`, `charge_person_daily` (every charge is in `charge`), `credit_account` (every booking is in `credit_entry`), `ui_health_daily` |
-| `kept` | the hub never deletes or overwrites the row | `task`, `operation`, `session_ping`, `device_request`, `device_response`, `device_enrollment`, `context_start_failure`, `community_epoch`, `community_wrap`, `community_reject`, `platform_key`, `platform_key_wrap`, `support_access` |
+| `kept` | the hub never deletes or overwrites the row | `task`, `operation`, `session_ping`, `device_request`, `device_response`, `device_enrollment`, `context_start_failure`, `community_epoch`, `community_wrap`, `community_reject`, `platform_key`, `platform_key_wrap`, `support_access`, `task_pin` (an unpin sets `unpinned_at`, pinning again adds a row; not append-only, `0096_task_pins`) |
 
 Every other table is append-only ([AO]). The catalog test `tests/platform/hub/storage/test_history.py` compares
 `HISTORY`, `ARCHIVED`, `EXEMPT` and the append-only tables with the migrated schema and its triggers, and its static
@@ -440,7 +440,10 @@ seeded rows) and the one-time data changes of the past migrations 0022, 0054, 00
 **Export** (`agent_hub.backup.tables`): every keep table is in the backup; `request_nonce` and
 `request_nonce_removed` by the owner of their key (`NONCE_ROWS`); `ceremony` for the org's users (without a user:
 its pairing's user or session, the org of its invitation, a platform invitation's hub-wide, else no export) without its
-secrets (zero challenge, zero placeholder `hub_value`, `expires_at` at most the export time). A `row_history` row
+secrets (zero challenge, zero placeholder `hub_value`, `expires_at` at most the export time); `device_presence` ended at the export at the latest and without
+`inbox_drained` (NULL; a platform device's drained workgroups belong to several orgs, its row is in each of their
+exports, the restore compares them, and the column is read only while a connection lasts), its kept rows without that
+key in `old_values`. A `row_history` row
 takes its owner from the old row, else from the new one (a confirmed pairing belongs to its new user); `hub` only
 where the trigger names a hub-wide table; a row without any owner is stored with kind `none` and goes into no export
 (KONZEPT part D, E-66 (f)). `row_history` rows go to the export of the
