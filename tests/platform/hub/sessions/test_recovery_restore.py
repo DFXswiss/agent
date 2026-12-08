@@ -8,7 +8,7 @@ The incident: four starts of a task in a row restored the same checkpoint, on tw
 from __future__ import annotations
 
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pydantic
 import pytest
@@ -81,27 +81,33 @@ def working_task(desk: Desk) -> tuple[str, str, str]:
     return task, first, checkpoint
 
 
-def test_the_session_after_one_served_across_families_starts_a_new_conversation(desk: Desk) -> None:
+def test_no_checkpoint_of_a_session_served_across_families_is_offered_again(desk: Desk) -> None:
     """ADR-791: a main session that failed `model_not_allowed` carries a model of the other provider family in its
-    conversation. The task's next main session (a person's prompt; no automatic attempt) is not offered the task's
-    checkpoint and gets `context_refused`, so it starts a new conversation on its own binding; the session after that
-    one is offered the checkpoint again."""
+    conversation. No main session is offered its checkpoint any more: the next one (a person's prompt; no automatic
+    attempt) gets `context_refused` with the reason `model_family`, and so does the one after it when that one ended
+    without a checkpoint of its own; a later checkpoint of a later session is offered as usual."""
     task, first = desk.started()
     desk.walk(first, "vm_assigning", "prompt_delivering", "working")
     checkpoint = context_object(desk, task, first)
     desk.walk(first, "idle")
     desk.transition(first, "failed", "model_not_allowed", model_access="subscription")
+    refused = {"object_id": checkpoint, "reason": start_failures.MODEL_FAMILY}
     desk.hub.clock.advance(1)
     online(desk)
     second = desk.prompt(desk.scene.writer, task).json()["session_id"]
     found = entry(desk, second)
     assert "context" not in found
-    assert found["context_refused"] == {"object_id": checkpoint}
+    assert found["context_refused"] == refused
     assert failures(desk, task) == []
     desk.transition(second, "stopped", device=placed(desk, second))
     desk.hub.clock.advance(1)
     third = desk.prompt(desk.scene.writer, task).json()["session_id"]
-    assert entry(desk, third)["context"]["object_id"] == checkpoint
+    assert entry(desk, third)["context_refused"] == refused
+    desk.walk(third, "vm_assigning", "prompt_delivering", "working", device=placed(desk, third))
+    later = context_object(desk, task, third)
+    assert entry(desk, third)["context"]["object_id"] == later
+    with desk.hub.pool.connection() as connection:
+        assert not start_failures.crossed(connection, str(uuid4()))  # an unknown session
 
 
 def test_a_checkpoint_whose_start_failed_is_left_out_and_retired_after_two(desk: Desk) -> None:

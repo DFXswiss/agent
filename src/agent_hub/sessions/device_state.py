@@ -21,7 +21,9 @@
     on whatever VM or device it starts the session (03-api.md section 4.6.3, ADR-072 sections 5 and 7). Old runners
     ignore the field; without it a new runner reports the emergency path. A checkpoint whose restored start failed
     (`agent_hub.contexts.start_failures`) is not offered to the next main session and never after two such failures:
-    the entry names `context_refused {object_id}` instead, on whichever device the session starts.
+    the entry names `context_refused {object_id}` instead, on whichever device the session starts; a checkpoint of a
+    session that failed `model_not_allowed` is offered to none (`context_refused {object_id, reason: "model_family"}`,
+    ADR-791).
 - per session, only when set: the chosen VM of its task (`vm_id_pref`, ADR-075 section 6, while it is a live VM of the
   workgroup on this device; a subagent has none) and `task_closed: true` while its task is closed (the runner deletes
   the task's work VMs at once, ADR-080 section 5). `vm_new_allowed` is no longer sent: no fixed number of VMs per
@@ -117,7 +119,7 @@ def _entry(request: StateRequest, row: tuple[Any, ...]) -> dict[str, Any]:
         if checkpoint is not None:
             item["context"] = checkpoint
         elif refused is not None:
-            item["context_refused"] = {"object_id": refused}
+            item["context_refused"] = refused
     return item
 
 

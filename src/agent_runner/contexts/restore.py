@@ -77,7 +77,9 @@ decisions/KOR-33.md, review KOR-33 nos. 1, 3, 6, 10, 16-18, 20 and 22). Replaces
 Any failure takes the emergency path (`fallback`): the earlier `RESTART_LINE` (read the task's messages) and the audit
 row `session.context_fallback {reason}` - `context_missing`, `context_invalid`, `context_unavailable` (hub or cache
 not reachable, key of the epoch missing), `version_incompatible`, `restore_failed` (the guest refused the stage or an
-earlier start from this checkpoint failed). Never silent.
+earlier start from this checkpoint failed), `model_family_changed` (the hub's `context_refused` names the reason
+`model_family`: the checkpoint's session was served across provider families, ADR-791 - the session starts a new
+conversation at once, without any cached checkpoint of itself or its source, `MODEL_FAMILY_LINE`). Never silent.
 """
 
 from __future__ import annotations
@@ -121,8 +123,25 @@ RESTORED = "session.context_restored"
 FALLBACK = "session.context_fallback"
 STATE_TARGET = "/v1/device/state"
 REASONS = frozenset(
-    {"context_missing", "context_invalid", "context_unavailable", "version_incompatible", "restore_failed"}
+    {
+        "context_missing",
+        "context_invalid",
+        "context_unavailable",
+        "version_incompatible",
+        "restore_failed",
+        "model_family_changed",
+    }
 )
+MODEL_FAMILY = "model_family"
+"""`context_refused.reason` (ADR-791): the checkpoint belongs to a session that was served across provider families."""
+MODEL_FAMILY_CHANGED = "model_family_changed"
+"""The fallback reason of a session that starts without such a checkpoint, nor any cached one of its source."""
+MODEL_FAMILY_LINE = (
+    "- The earlier session of this task ran on a model of another provider family and was ended for it, so this"
+    " session starts a new conversation on its own model: your workspace is empty. When the task has a branch or pull"
+    " request, check it out (github.checkout) and continue from there and from the task's messages."
+)
+"""The harness line of the emergency path `model_family_changed`, after `RESTART_LINE`."""
 OMITTED_KINDS = "protected names such as .git or AGENTS.md, links leaving the workspace, special or unreadable files"
 STALE_TEXT = (
     " The final checkpoint of the session before was not available in time: its last steps may be missing from this"
@@ -372,9 +391,12 @@ class Restorer:
             # the hub refused the checkpoint after a failed start from it (on any device): no wait, no checkpoint the
             # hub holds (it offered its newest, so every other one is older) and no older one - only a cached
             # checkpoint of this session or of its source the hub does not hold (upload pending or refused), newer
-            # than the refused one when this device has that one as well
-            env.line(f"restore_skipped session_id={session.id} object_id={refused} reason=start_failed_at_hub")
-            found = await self.candidates(session, source, None)
+            # than the refused one when this device has that one as well. A checkpoint of a session served across
+            # provider families (ADR-791) leaves not even those: the source is the session that crossed
+            crossed = refused_reason(entry) == MODEL_FAMILY
+            why = MODEL_FAMILY if crossed else "start_failed_at_hub"
+            env.line(f"restore_skipped session_id={session.id} object_id={refused} reason={why}")
+            found = [] if crossed else await self.candidates(session, source, None)
             floor = max((item.key for item in found if item.object_id == refused), default=None)
             chosen = choose(
                 [
@@ -387,7 +409,7 @@ class Restorer:
                 ]
             )
             if chosen is None:
-                return await self.fallback(session, request, "restore_failed")
+                return await self.fallback(session, request, MODEL_FAMILY_CHANGED if crossed else "restore_failed")
             ref = None
         else:
             # a failed device uploads no final checkpoint; a session whose turn was cut for a move does (ADR-631)
@@ -453,6 +475,8 @@ class Restorer:
         self._add_line(request, RESTART_LINE.format(task_id=session.task_id))
         if reason == "restore_failed":
             self._add_line(request, RESTORE_FAILED_LINE)
+        elif reason == MODEL_FAMILY_CHANGED:
+            self._add_line(request, MODEL_FAMILY_LINE)
         body = audit_body(
             action=FALLBACK, result="failed", task_id=session.task_id, session_id=session.id, detail={"reason": reason}
         )
@@ -754,6 +778,14 @@ def refused_object(entry: Mapping[str, Any] | None) -> str | None:
         return wire.uuid_text(value, "sessions")
     except wire.ResponseInvalid:
         return None
+
+
+def refused_reason(entry: Mapping[str, Any] | None) -> str | None:
+    """The desired entry's `context_refused.reason` (ADR-791: `MODEL_FAMILY`), None when absent (a refusal after a
+    failed start, or an older hub) or of another value."""
+    found = None if entry is None else entry.get("context_refused")
+    value = found.get("reason") if isinstance(found, Mapping) else None
+    return MODEL_FAMILY if value == MODEL_FAMILY else None
 
 
 def _source(session: LocalSession, entry: Mapping[str, Any] | None) -> str | None:

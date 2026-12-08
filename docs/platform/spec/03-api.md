@@ -567,7 +567,8 @@ restored` on the session row, with `context_reason` `workspace_partial`/`workspa
 back only partly or not at all (too large). **Only** when no checkpoint can be used does the session start a new
 conversation whose harness tells it to read the chat history with `get_task_messages` - the reported emergency path:
 audit `session.context_fallback {reason}` (`context_missing`, `context_invalid`, `context_unavailable`,
-`version_incompatible`, `restore_failed`), `context_restore = fallback` with that reason, the log metric
+`version_incompatible`, `restore_failed`, `model_family_changed` - a checkpoint of a session served across provider
+families, refused with `context_refused.reason` `model_family`, ADR-791), `context_restore = fallback` with that reason, the log metric
 `agent_hub_session_context_total{result,reason}` and a notice on the task (`06-web.md` §4.4). Never silent.
 
 Prompts a main session did not deliver before it ended `stopping`/`stopped` are carried over to the next main

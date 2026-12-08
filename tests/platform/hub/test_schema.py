@@ -1379,6 +1379,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "context_unavailable",
                 "version_incompatible",
                 "restore_failed",
+                "model_family_changed",  # ADR-791
                 "workspace_partial",
                 "workspace_omitted",
                 "golden_switch",  # KOR-70 (ADR-093 section 4)

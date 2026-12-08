@@ -3618,13 +3618,14 @@
     },
     "context_fallback_reason": {
       "type": "string",
-      "description": "why a session continued with a new conversation instead of restoring its checkpoint (ADR-072 section 7)",
+      "description": "why a session continued with a new conversation instead of restoring its checkpoint (ADR-072 section 7; model_family_changed: the checkpoint's session was served across provider families, ADR-791)",
       "enum": [
         "context_missing",
         "context_invalid",
         "context_unavailable",
         "version_incompatible",
-        "restore_failed"
+        "restore_failed",
+        "model_family_changed"
       ]
     },
     "context_reason": {
@@ -3636,6 +3637,7 @@
         "context_unavailable",
         "version_incompatible",
         "restore_failed",
+        "model_family_changed",
         "workspace_partial",
         "workspace_omitted",
         "golden_switch"

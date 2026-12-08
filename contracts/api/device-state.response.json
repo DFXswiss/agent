@@ -162,10 +162,17 @@
               },
               "context_refused": {
                 "type": "object",
-                "description": "instead of context: the checkpoint this main session must not restore, because the start of the task's previous main session from it failed or two starts from it failed (agent_hub.contexts.start_failures); the runner takes the emergency path restore_failed at once. Absent from an older hub",
+                "description": "instead of context: the checkpoint this main session must not restore, because the start of the task's previous main session from it failed or two starts from it failed (agent_hub.contexts.start_failures); the runner takes the emergency path restore_failed at once. With reason model_family (ADR-791): the checkpoint's own session failed model_not_allowed, its conversation carries a model of another provider family; the runner starts a new conversation at once without any cached checkpoint (emergency path model_family_changed). Absent from an older hub",
                 "properties": {
                   "object_id": {
                     "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "enum": [
+                      "model_family"
+                    ],
+                    "description": "ADR-791: why the checkpoint is refused when it is not a failed start (absent: a failed start)"
                   }
                 },
                 "required": [

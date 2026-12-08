@@ -1842,7 +1842,8 @@ null only for such a session resolved before the label was stored. Deltas of dif
   (`context_incomplete`): never sealed at the export, `context_invalid` (emergency path) at a restore. Audit
   `session.context_restored {object_id, workspace, stale}` once the guest reports `agent_starting`;
   otherwise `RESTART_LINE` and audit `session.context_fallback {reason}` (`context_missing`, `context_invalid`,
-  `context_unavailable`, `version_incompatible`, `restore_failed`). A start from a checkpoint that failed
+  `context_unavailable`, `version_incompatible`, `restore_failed`, `model_family_changed`: `context_refused` with the
+  reason `model_family`, ADR-791 - no checkpoint at all, not even a cached one). A start from a checkpoint that failed
   (`agent_start_failed` or `sandbox_failed` before the restored agent ran - also when the guest refused the request
   itself, which writes no journal record) marks the checkpoint: the next start of the task on this device goes without
   it (`restore_failed`, with the line to check out the task's branch and the web's sentence at the task), and after two
@@ -2131,8 +2132,10 @@ other family (refused at the resolution), a binding of another family than the s
 gateway for a model of the other family (`model.usage`) - fails `model_not_allowed` and its guest session is stopped,
 also while it is `suspended` (`model.gateways.misbound`, run before every renewal); a model of its own family that
 this device's catalog does not list is a required model without an access, not such a case. A prompt then starts the
-task again in a new session with its own binding, which gets `context_refused` for the task's checkpoint
-(`agent_hub.contexts.start_failures`) and so starts a new conversation that reads the task's messages.
+task again in a new session with its own binding: no checkpoint of the crossed session is offered (`context_refused`
+with the reason `model_family`, `agent_hub.contexts.start_failures.crossed`), and the runner starts a new conversation
+at once without any cached checkpoint either, reporting the fallback reason `model_family_changed`
+(`contexts.restore`).
 
 ### 10.2 Gateway (`/model/…` in `agent-guest-api`)
 

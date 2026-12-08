@@ -2092,6 +2092,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "context_unavailable",
                         "version_incompatible",
                         "restore_failed",
+                        "model_family_changed",
                     ],
                 }
             ]

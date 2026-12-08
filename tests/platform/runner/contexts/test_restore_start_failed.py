@@ -246,6 +246,33 @@ def test_a_refused_checkpoint_leaves_a_pending_one_of_the_source_in_place(rig: R
     run(rig, body)
 
 
+def test_a_checkpoint_of_a_session_served_across_families_is_never_restored(rig: Rig) -> None:
+    """ADR-791: the hub refuses the checkpoint with the reason `model_family` (its own session failed
+    `model_not_allowed`). Unlike a failed start, not even a pending cached checkpoint of the source is restored - the
+    source is the session that crossed families: a new conversation at once, with its own sentence and reason."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        sid = await ck.pk.add_session(state="idle")
+        await sealed(env, ck, sid)  # a pending checkpoint of the source the hub does not hold
+        refused = forge(ck)
+        entry = {"resume_from": sid, "context_refused": {"object_id": refused, "reason": restore_module.MODEL_FAMILY}}
+        ck.pk.kit.session_env.desired = {"sessions": [{**wire(desired(2)), **entry}]}
+        sleeps = len(env.clock.sleeps)
+        request = await start(ck)
+        assert "restore" not in request
+        assert request["harness"]["context_markdown"].endswith(restore_module.MODEL_FAMILY_LINE)
+        assert len(env.clock.sleeps) == sleeps
+        assert await fallback_reasons(ck) == [restore_module.MODEL_FAMILY_CHANGED]
+        assert any(f"object_id={refused} reason=model_family" in line for line in ck.lines)
+        # another reason, or none, is a failed start's refusal
+        assert restore_module.refused_reason({"context_refused": {"object_id": refused, "reason": "x"}}) is None
+        assert restore_module.refused_reason({"context_refused": "x"}) is None
+        assert restore_module.refused_reason(None) is None
+
+    run(rig, body)
+
+
 def test_a_refused_checkpoint_is_replaced_by_no_checkpoint_the_hub_holds_and_no_older_one(rig: Rig) -> None:
     """`context_refused`: a cached checkpoint of the source that the hub holds is older than the refused one (the hub
     offered its newest), and so is a pending one older than the refused one in the cache - neither is restored."""

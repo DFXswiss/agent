@@ -1,4 +1,4 @@
--- 0096_session_model_binding: the model and provider family a session is bound to (ADR-791; 02-data-model.md
+-- 0097_session_model_binding: the model and provider family a session is bound to (ADR-791; 02-data-model.md
 -- section 2.4).
 --
 -- `bound_family` is the provider family that may serve the session: `claude` (the owner's own subscription or API key,
@@ -13,7 +13,11 @@
 -- an access of the other) therefore carries a binding to a model of the other family; the runner ends it with
 -- `model_not_allowed` (ADR-791 section 5). Ended sessions keep NULL: what they ran on is history.
 --
--- Additive: the previous hub code starts on this schema and ignores the new columns.
+-- `session.context_reason` gains the fallback reason `model_family_changed`: the successor of such a session starts a
+-- new conversation, because the checkpoint's conversation carries the other family's model.
+--
+-- Additive: the previous hub code starts on this schema and ignores the new columns; the relaxed checks admit every
+-- existing row.
 
 ALTER TABLE hub.session
   ADD COLUMN bound_family text NULL CHECK (bound_family IN ('claude', 'openrouter')),
@@ -38,3 +42,15 @@ $$;
 
 CREATE TRIGGER session_binding_fixed BEFORE UPDATE OF bound_family, bound_model_id ON hub.session
   FOR EACH ROW EXECUTE FUNCTION hub.session_binding_fixed();
+
+ALTER TABLE hub.session DROP CONSTRAINT session_context_reason_check;
+ALTER TABLE hub.session ADD CONSTRAINT session_context_reason_check CHECK (context_reason IN (
+  'context_missing', 'context_invalid', 'context_unavailable', 'version_incompatible', 'restore_failed',
+  'model_family_changed', 'workspace_partial', 'workspace_omitted', 'golden_switch'));
+ALTER TABLE hub.session DROP CONSTRAINT session_context_reason;
+ALTER TABLE hub.session ADD CONSTRAINT session_context_reason CHECK (CASE context_restore
+  WHEN 'fallback' THEN context_reason IS NOT NULL AND context_reason IN (
+    'context_missing', 'context_invalid', 'context_unavailable', 'version_incompatible', 'restore_failed',
+    'model_family_changed')
+  WHEN 'restored' THEN context_reason IS NULL OR context_reason IN ('workspace_partial', 'workspace_omitted', 'golden_switch')
+  ELSE context_reason IS NULL END);

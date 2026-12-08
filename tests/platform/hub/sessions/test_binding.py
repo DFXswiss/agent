@@ -1,7 +1,8 @@
 """U-HUB-tasks (ADR-791): the model binding of a session - bound once by its first transition that reports a model
 access, never changed afterwards (also refused by the database), named on the session row and handed to the device in
 `GET /v1/device/state`, also to a successor after a device failure or a failed attempt; the failure reason
-`model_not_allowed` ends the task without an automatic next attempt; migration 0096 binds the live sessions."""
+`model_not_allowed` ends the task without an automatic next attempt; migration `0097_session_model_binding` binds
+the live sessions and admits the context reason `model_family_changed`."""
 
 from __future__ import annotations
 
@@ -151,13 +152,13 @@ def _session(writer: psycopg.Connection[Any], state_: str, access: str | None, m
     return found
 
 
-def test_0096_binds_the_live_sessions_to_what_they_reported(hub_db: HubDatabase, tmp_path: Path) -> None:
+def test_0097_binds_the_live_sessions_to_what_they_reported(hub_db: HubDatabase, tmp_path: Path) -> None:
     """A live session is bound to its access's family and its model - a session served across families before
     (a model of DFX access next to the access `subscription`) is bound so that the runner ends it; an ended session
     and one that reported no access keep no binding; a malformed model binds the family only."""
     previous = tmp_path / "previous"
     previous.mkdir()
-    names = sorted(path.name for path in MIGRATIONS.glob("*.sql") if path.name < "0096")
+    names = sorted(path.name for path in MIGRATIONS.glob("*.sql") if path.name < "0097_session_model_binding")
     for name in names:
         shutil.copy(MIGRATIONS / name, previous / name)
     assert run_migrate(hub_db.migrate_env(), directory=previous) == (f"applied {len(names)}", 0)
@@ -180,3 +181,9 @@ def test_0096_binds_the_live_sessions_to_what_they_reported(hub_db: HubDatabase,
         ended: (None, None),
         unreported: (None, None),
     }
+    # the new fallback reason is a fallback reason only
+    change = "UPDATE hub.session SET context_restore = %s, context_reason = 'model_family_changed' WHERE id = %s"
+    with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
+        writer.execute(change, ("fallback", default))
+        with pytest.raises(psycopg.errors.CheckViolation):
+            writer.execute(change, ("restored", platform))

@@ -41,7 +41,7 @@ every prompt. The chain in the code (develop at 861a62dd):
 2. **The binding.** The first resolution of a session binds it to the family of the access it chose and to the model
    it chose (none: the family's default, Claude Code's own model): `runner.session.bound_family`/`bound_model_id`
    (runner migration `0076_session_model_binding`). The hub binds the session from its first transition that reports a
-   model access (`hub.session.bound_family`/`bound_model_id`, hub migration `0096_session_model_binding`); the trigger
+   model access (`hub.session.bound_family`/`bound_model_id`, hub migration `0097_session_model_binding`); the trigger
    `session_binding_fixed` refuses every change. A subagent is a session of its own: it gets its own binding at its own
    first resolution (its own `model_id` or its parent's preferences, as before).
 3. **Kept for the lifetime.** `GET /v1/device/state` names `binding {family, model_id}` for a bound session, and for a
@@ -60,14 +60,16 @@ every prompt. The chain in the code (develop at 861a62dd):
    the resolution), a binding of another family than the session's access, or a `400` of its gateway for a model of the
    other family (`model.usage`). A model of the session's own family that a device's catalog does not list (a catalog
    of another release) is no such case: it stays a required model that waits or fails `model_access_unavailable`, and
-   its refusal is left as it is. The successor of such a session (the task's next main session after a prompt) does not
-   restore its checkpoint (`agent_hub.contexts.start_failures.refused`, `context_refused`): it starts a new
-   conversation on its own binding and reads the task's messages, since the old conversation carries the other
-   family's model.
+   its refusal is left as it is. No checkpoint of such a session is offered again (`agent_hub.contexts.start_failures.
+   crossed`): the entry names `context_refused {object_id, reason: "model_family"}`, and the runner starts a new
+   conversation at once, without any cached checkpoint of the session or its source either, and reports the fallback
+   reason `model_family_changed` (its own sentence in the web, not that of a failed restore); the new session reads the
+   task's messages, since the old conversation carries the other family's model. A later checkpoint of a later session
+   is offered as usual.
    The runner checks this before every renewal of a running session and for every `suspended` one
    (`model.gateways.misbound`). The hub gives such a failure no automatic next attempt (`agent_hub.sessions.recovery`):
    a prompt starts the task again in a new session with its own binding.
-6. **Sessions that were mis-bound before.** Migration `0096_session_model_binding` binds every live session to the
+6. **Sessions that were mis-bound before.** Migration `0097_session_model_binding` binds every live session to the
    family of the access it reported and the model it reported. A session that already ran across families (a model of
    DFX access next to the access `subscription`) is so bound to a family that does not serve its model, and the runner
    ends it with `model_not_allowed` at its next renewal or check, also while it is paused: its owner sees a failed
