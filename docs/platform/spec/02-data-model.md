@@ -380,8 +380,10 @@ placed on another device, with the state the hub lists for it, one small row per
 `remote_child_event` – the verified `session.output`, `session.hook` and instruction marks (`session.status`) of such
 a child, kept sealed as received and dropped a day after the child ended, `child_params` – on the child's device the
 verified `operation.params` events of `subagent.request`/`subagent.instruct` of other devices, kept sealed as received
-for a day, never while the hub still lists the instruction; HOT-28 (migration 0040): `platform_prompt`
-– the continuation prompts the runner wrote itself for an interrupted turn with the acting user of that turn, the
+for a day, never while the hub still lists the instruction, and `subagent_instruction.requested_model` – on the child's
+device the `model_id` of such a child's `subagent.request`, kept with its first instruction (no operation row of the
+request is there), so a resumed child keeps its requested model and its model family's week counts (HOT-31);
+HOT-28 (migration 0040): `platform_prompt` – the continuation prompts the runner wrote itself for an interrupted turn with the acting user of that turn, the
 cause (`credit`, `model`) and when the guest accepted it, no text, and `actor_id` on `credit_pause` and `model_pause`
 – the acting user of the turn a pause interrupted; KOR-70: `golden_switch` – a workgroup VM
 replaced by one of a newer golden while sessions on it were paused, `golden_switch_hold` – since when a cause holds

@@ -19,8 +19,10 @@ import pytest
 from agent_guest.schema import SchemaSet
 from agent_runner.crypto.ids import uuid7
 from agent_runner.inbox.dispatch import VerifiedEvent
+from agent_runner.model import gateways
 from agent_runner.operations import register
 from agent_runner.operations.extensions import OperationFailed
+from agent_runner.prompts.resume import Resumer, desired_of
 from agent_runner.sessions.desired import Desired
 from agent_runner.subagents import consumers, instructions, remote, store, turns
 from agent_runner.subagents.controller import SETTLE_MAX_S, SETTLE_S
@@ -1118,6 +1120,50 @@ def test_a_child_placed_here_runs_on_the_listed_model_unless_it_requested_one(
         await found.service.idle()
         (created,) = [value for name, value in found.guest.calls if name == "create_session"]
         assert created["model"]["model_id"] == expected
+
+    run(rig, body)
+
+
+def test_a_resumed_child_placed_here_keeps_its_requested_model(rig: Rig) -> None:
+    """HOT-31, ADR-641 section 6 for a child whose parent runs on another device: this device has no operation row of
+    the request, so the start keeps its `model_id` with the first instruction (`instructions.requested_model`); a
+    resume keeps it as a required model and its family's week counts, as for a local child (`test_start`)."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        flash, plain = uuid7(), uuid7()
+        state(found)
+        for child, params in (
+            (flash, {"purpose": PURPOSE, "prompt": PROMPT, "model_id": FLASH}),
+            (plain, {"purpose": PURPOSE, "prompt": PROMPT}),
+        ):
+            request = uuid7()
+            event = await events.params(request, "subagent.request", params, parent=ELSEWHERE_PARENT)
+            item = main_desired(
+                1,
+                session_id=child,
+                parent_session_id=ELSEWHERE_PARENT,
+                depth=1,
+                model_access_pref="platform",
+                model_id_pref=PRO,
+            )
+            found.controller.remote.place(item, [remote.ChildPrompt(request, event, None)], known=False)
+            await asyncio.wait([found.controller.remote.placing[child]])
+            await found.service.idle()
+        senv = found.ops.kit.session_env
+        async with env.pool.connection() as conn:
+            assert await instructions.requested_model(conn, flash) == FLASH
+            assert await instructions.requested_model(conn, plain) is None
+        resumer = Resumer(senv)
+        kept = await resumer._child_model(desired_of(senv, await found.stored(flash)))
+        assert (kept.model_id_pref, kept.model_required) == (FLASH, True)
+        unchanged = desired_of(senv, await found.stored(plain))
+        assert await resumer._child_model(unchanged) == unchanged
+        flash_row = await found.stored(flash)
+        assert flash_row.model_id == FLASH
+        assert await gateways.required_week(senv, flash_row) == FLASH
+        assert await gateways.required_week(senv, await found.stored(plain)) is None  # the parent's model: not required
 
     run(rig, body)
 

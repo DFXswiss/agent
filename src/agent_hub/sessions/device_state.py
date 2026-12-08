@@ -9,7 +9,8 @@
   only on an access whose catalog allows it), else - for a child whose parent runs on another device - the model its
   parent runs on (`hub.session.model_id`, as the parent's device reported it), as a local child takes its parent's
   model (`agent_runner.subagents.controller.child_desired`, ADR-631 section 7; not required, and a `model_id` of its
-  `subagent.request` still wins on its device), else the owner's default model. A main session names
+  `subagent.request` still wins on its device, also after a resume), else the owner's default model. A main session
+  names
   - `resume_from`: the task's previous main session when it had ended (`stopped`/`failed`) by the time the new one
     was created, **on any device** (a session still `stopping` is never resumed from); a session a device refused
     for lack of capacity before it ever worked ran no agent and is skipped: the session before it counts (KOR-14);

@@ -11,7 +11,10 @@
 --
 -- On the child's device: `runner.child_params`, the verified `operation.params` events of `subagent.request` and
 -- `subagent.instruct` operations of other devices, kept as received, from which a child placed here takes its
--- instructions once the hub lists them (`child_prompts`).
+-- instructions once the hub lists them (`child_prompts`). `runner.subagent_instruction.requested_model`: the `model_id`
+-- the `subagent.request` of such a child named, kept with its first instruction, because this device has no operation
+-- row of its parent's request (`subagents.instructions.requested_model`): a resumed child keeps its requested model and
+-- its model family's week counts (HOT-31, ADR-641 section 6), as for a local child. NULL for every other row.
 --
 -- `runner.outbox` accepts the item `child_prompt` since `0073_child_prompt_item`.
 CREATE TABLE runner.remote_child (
@@ -50,3 +53,5 @@ CREATE TABLE runner.child_params (
     sealed jsonb NOT NULL,
     kept_at timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE runner.subagent_instruction ADD COLUMN requested_model text;

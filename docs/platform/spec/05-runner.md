@@ -3304,7 +3304,10 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   (a turn is closed before its ping, so a daemon that stopped between the two sent none). The child's device starts a child listed with `parent_elsewhere` from its listed
   request, on the model a local child takes (above): the `model_id` of its request, required, else the task's model
   (its entry's `model_id_pref` with `model_required`), else its parent's, which the hub lists as its `model_id_pref`
-  (the model the parent's device reported for the parent, `agent_hub.sessions.device_state`), and hands over its listed instructions one per turn with the parent's sender line, each read from the parent's
+  (the model the parent's device reported for the parent, `agent_hub.sessions.device_state`); it keeps the `model_id`
+  of the request with the child's first instruction (`runner.subagent_instruction.requested_model`: that device has
+  no operation row of the request), so the resumed child keeps its requested model and its model family's week counts
+  (HOT-31, ADR-641 §6) as a local child's, and hands over its listed instructions one per turn with the parent's sender line, each read from the parent's
   `operation.params` and answered with step `accepted`; an instruction it can never hand over - the hand-over fails for
   good, for example the child ended (`not_found`) or its guest refused the prompt (`upstream_error`), or its
   `operation.params` are not on that device within the bounds of a missing request above (`timeout`) - it answers once

@@ -87,22 +87,28 @@ async def add(
     actor_id: str | None,
     created_at: datetime,
     delivered_at: datetime | None = None,
+    requested_model: str | None = None,
 ) -> None:
-    """Record an instruction once (a repeated call keeps the first row)."""
+    """Record an instruction once (a repeated call keeps the first row); `requested_model` is the `model_id` of the
+    request of a child whose parent runs on another device (`remote.Remote._start`, `0076_remote_children`)."""
     await conn.execute(
         "INSERT INTO runner.subagent_instruction (operation_id, child_session_id, parent_session_id, actor_id,"
-        " created_at, delivered_at) VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (operation_id) DO NOTHING",
-        (operation_id, child_id, parent_id, actor_id, created_at, delivered_at),
+        " created_at, delivered_at, requested_model) VALUES (%s, %s, %s, %s, %s, %s, %s)"
+        " ON CONFLICT (operation_id) DO NOTHING",
+        (operation_id, child_id, parent_id, actor_id, created_at, delivered_at, requested_model),
     )
 
 
 async def requested_model(conn: AsyncConnection[Any], child_id: str) -> str | None:
     """The `model_id` the `subagent.request` that started the child asked for, None without one (or when the
-    operation row is gone)."""
+    operation row is gone): its operation's parameter on the parent's device, or the `requested_model` kept with the
+    first instruction of a child placed here for a parent on another device, which has no operation row here (ADR-631
+    section 7, HOT-31)."""
     cursor = await conn.execute(
-        "SELECT o.params->>'model_id' FROM runner.subagent_instruction i"
-        " JOIN runner.operation o ON o.id = i.operation_id"
-        " WHERE i.child_session_id = %s AND o.type = 'subagent.request' ORDER BY i.created_at LIMIT 1",
+        "SELECT COALESCE(o.params->>'model_id', i.requested_model) FROM runner.subagent_instruction i"
+        " LEFT JOIN runner.operation o ON o.id = i.operation_id"
+        " WHERE i.child_session_id = %s AND (o.type = 'subagent.request' OR i.requested_model IS NOT NULL)"
+        " ORDER BY i.created_at LIMIT 1",
         (child_id,),
     )
     row = await cursor.fetchone()

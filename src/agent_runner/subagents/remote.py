@@ -842,8 +842,9 @@ class Remote:
         self._forget(item.session_id)
         desired = item
         model = found.get("model_id")
-        if isinstance(model, str) and model:
-            desired = replace(item, model_id_pref=model, model_required=True)
+        requested = model if isinstance(model, str) and model else None
+        if requested is not None:
+            desired = replace(item, model_id_pref=requested, model_required=True)
         self.c.specs[item.session_id] = ChildSpec(
             operation_id=first.operation_id,
             parent_id=parent_id,
@@ -862,6 +863,7 @@ class Remote:
                 actor_id=first.triggered_by,
                 created_at=at,
                 delivered_at=at,
+                requested_model=requested,  # no operation row of the request here: a resume and the week read it
             )
         try:
             # a start already scheduled is the same start; an ended one has left no task
