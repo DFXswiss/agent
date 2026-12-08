@@ -5,7 +5,7 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
 
 - [KONZEPT](../KONZEPT.md): [Idee 39](../KONZEPT.md#k-idee-39), [Idee 40](../KONZEPT.md#k-idee-40), [Idee 43](../KONZEPT.md#k-idee-43), [Idee 44](../KONZEPT.md#k-idee-44), [§16](../KONZEPT.md#k-16)
 - Deviates from DESIGN.md: no
-- Summary: The original session continues: encrypted context checkpoints of transcript and workspace at the hub (zero-knowledge, chunked, quotas), restore with `claude --resume` of the same conversation on any VM or device (on another device only for a checkpoint within `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB by default since the ADR-111 addendum of 2026-12-08; a larger one stays on its device), the fresh session only as a reported emergency path, PR → task as an opaque tag
+- Summary: The original session continues: encrypted context checkpoints of transcript and workspace at the hub (zero-knowledge, chunked, quotas), restore with `claude --resume` of the same conversation on any VM or device (on another device only for a final checkpoint within the limit: a final checkpoint above `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB by default since the ADR-111 addendum of 2026-12-08, stays on the old device; the session then continues from the newest checkpoint the hub holds, an earlier one, so the work after it is lost, or, without one, by the reported emergency path), the fresh session only as a reported emergency path, PR → task as an opaque tag
 
 ## Context
 - [Idea 40](../KONZEPT.md#k-idee-40): on a later change request the platform finds the earlier task/session and restores
@@ -268,10 +268,12 @@ drop unknown entry types silently). A 62 MB transcript resumed in 2.8 s, one com
 compacted transcripts resume across VMs. Damaged lines are never reported. Details: `decisions/KOR-33.md`.
 
 ## Consequences
-- Idea 40/43.4/39/§16 hold after stop, failure, VM deletion, more than seven days and on another VM or device (there
-  only for a checkpoint within `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB by default since the ADR-111 addendum of
-  2026-12-08; a larger one stays on its device), and after close within `AGENT_HUB_CONTEXT_CLOSED_DAYS` (default 30
-  days, ADR-111 §1).
+- Idea 40/43.4/39/§16 hold after stop, failure, VM deletion, more than seven days and on another VM or device (on
+  another device only for a final checkpoint within the limit: a final checkpoint above
+  `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB by default since the ADR-111 addendum of 2026-12-08, stays on the old
+  device; the session then continues from the newest checkpoint the hub holds, an earlier one, so the work after it is
+  lost, or, without one, by the reported emergency path), and after close within `AGENT_HUB_CONTEXT_CLOSED_DAYS`
+  (default 30 days, ADR-111 §1).
 - The hub stores opaque objects (checkpoints up to 32 MiB by default, logs up to 8 GiB); quotas and the cascade bound
   them.
 - The transcript format is internal to Claude Code and may change; the version rule and the reported fallback keep
