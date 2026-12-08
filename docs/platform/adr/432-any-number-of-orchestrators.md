@@ -5,7 +5,9 @@ Status: Accepted (2026-12-02, decision of the owner, [E-63](../KONZEPT.md#e-63))
 the previous one, ADR-082 §1 (L5 "the user has no active agent"), §2 (the replacement in the confirmation batches) and
 §4 (the replacement by a new pairing as a revocation), [ADR-056](056-delegated-agent-access.md) §4a (one main
 orchestrator, `agent_one_per_user`) and [ADR-320](320-hosted-orchestrator.md) §1 ("Exactly one per user"; built in a
-second step, §7).
+second step, §7). §7 superseded by [ADR-763](763-one-hosted-orchestrator-per-user.md) (2026-12-07, decision of the
+owner): the orchestrator hosted at `/orchestrator` is exactly one per user and always the same one; §1-§6 and §8-§9
+stay.
 
 - [KONZEPT](../KONZEPT.md): [Idee 34](../KONZEPT.md#k-idee-34), [A3](../KONZEPT.md#a-3), [E-04](../KONZEPT.md#e-04), [E-63](../KONZEPT.md#e-63)
 - Deviates from DESIGN.md: no
@@ -111,6 +113,12 @@ not by "the" orchestrator). The re-sign of ADR-082 §9.5 runs only after an expl
   touches the user's other agents.
 
 ### 7. Several hosted orchestrators
+**Superseded by [ADR-763](763-one-hosted-orchestrator-per-user.md) (2026-12-07):** the owner decided that there is
+exactly one hosted orchestrator per user at `/orchestrator`, always the same one; the hub refuses a second one
+(`409 orchestrator_unavailable`, reason `exists`), the page opens the one instead of a list, and closing it ends its
+session while the task stays the user's hosted orchestrator. The table and the migration below stay; the text is kept
+as the record of what was built.
+
 "Orchestrator" in the web lists the person's orchestrators on the platform (create a new one, open, close) instead of
 opening exactly one; the hosted orchestrators are kept by task, not by user. Built in a second step after
 §1-§6, which end the outages; built as follows:

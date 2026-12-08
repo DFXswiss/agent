@@ -237,15 +237,17 @@ added to §11 and the contracts with their packages: `login_failed`, `handle_inv
 
 Task rows carry `analysis` (`{scope,since,until}` of an analysis task, null otherwise; ADR-097 §1).
 
-`POST /v1/tasks` takes `orchestrator: true` for one more hosted orchestrator of the user (ADR-320, ADR-432 §7,
-11-agent-access.md §11a): only in the user's private organization (`409 orchestrator_unavailable`, `not_private`), any
-number per user, never captured or with `analysis` (`400 request_invalid` `/orchestrator`); the
-task gets the built-in profile `orchestrator`, which is never changed.
-`GET /v1/me/orchestrator` (`user`) answers `{orchestrators: [{task_id, number, org_id, wg_id, task_state, created_at,
-session, agent, status}], orchestrator: null | <the first of orchestrators>, truncated?: true}`: the user's hosted
-orchestrators whose task is not closed, newest first, at most 100 (`truncated` when there are more); `number` is the
-smallest number no other open one of the user held at its creation; `agent` carries `last_used_at`; `status` is the
-state the hub computes (`{phase, step, since, reason, until, resumable, prompt_waiting}`, ADR-320 §1a).
+`POST /v1/tasks` takes `orchestrator: true` for the user's hosted orchestrator (ADR-320, ADR-763,
+11-agent-access.md §11a): only in the user's private organization (`409 orchestrator_unavailable`, `not_private`),
+exactly one per user (`409 orchestrator_unavailable`, `exists`, while the user has one, whatever the state of its task;
+the creations of one user are serialised), never captured or with `analysis` (`400 request_invalid` `/orchestrator`);
+the task gets the built-in profile `orchestrator`, which is never changed.
+`GET /v1/me/orchestrator` (`user`) answers `{orchestrator: null | {task_id, number, org_id, wg_id, task_state,
+created_at, session, agent, status}, orchestrators: [...]}`: `orchestrator` is the user's hosted orchestrator, also
+when its task is closed; `orchestrators` holds the same entry while its task is not closed, else nothing (for the web
+client of ADR-432 §7 during a rollout); `number` is 1 for one created since ADR-763 (an older one keeps its number); `agent` carries `last_used_at`; `status` is the state the hub
+computes (`{phase, step, since, reason, until, resumable, prompt_waiting}`, ADR-320 §1a; `closed` is `resumable`: a
+prompt reopens the task).
 
 **Captured tasks (KOR-77, ADR-107, E-41).** `POST /v1/tasks` with `events:[task.meta]` alone captures a task without
 an agent: no session and no scheduler decision, state `idle`, answer `session: null`, audit `task.create` with
@@ -1577,7 +1579,7 @@ of `agent_core.passkey.errors` (`client_data_invalid`, `challenge_mismatch`, `or
 `nonce_replayed`, `session_expired`, `unauthorized`. 403: `forbidden`, `last_admin`, `last_passkey`,
 `device_not_assigned`. 404: `not_found`, `invite_unknown`. 409: `id_conflict`, `event_conflict`, `seq_conflict`,
 `version_conflict`, `origin_seq_gap`, `origin_seq_conflict`, `no_device` (no longer answered, ADR-075), `already_assigned`, `rotation_required`, `placement_invalid` (a chosen VM that is no live VM, or a chosen device closed for new sessions). 403 also: `placement_forbidden`.
-410: `invite_expired`. 413: `size_exceeded`, `quota_exceeded` (a context checkpoint over its quota, `detail.quota`, ADR-072 §6). 429: `rate_limited`. 503: `unavailable` (with `detail.reason` `device_short` and `Retry-After` for an operation registration while its task moves, ADR-631, §8.3). Additional: `platform_invite_required` (403), `platform_access_denied` (403), `no_device_available` (409), `invite_registered` (409, invitation already bound to another user), and every code of `04-crypto.md` §8 (e.g. `author_not_writer`, `invite_not_in_log`) with status 400 unless listed above. Delegated agent access (`11-agent-access.md` §4): `pairing_unknown` (404), `pairing_gesture_required` (403), `claim_invalid` (401); pairing from another computer (§5.4 there, ADR-072): `handover_required` (400), `handover_unexpected` (400). Own identity of the agent (ADR-082): `client_outdated` (409, the old confirmation form from a browser), `agent_batches_incomplete` (409, `detail.orgs` or the `CK` epoch in `detail.expected`), `agent_gen_mismatch` (409, the generation to sign in `detail.expected`); the orchestrator on platform hardware (ADR-082 §6): `orchestrator_unavailable` (409, `detail.reason` one of `not_main`, `analysis` (a session of an analysis task, ADR-097 §2), `not_private`, `not_platform`, `not_running`, `not_requested`); `forbidden` (403) with `detail.reason` `analysis` when the profile of an analysis task would be widened or cleared (ADR-097 §2). Client-only codes (never sent by the hub): `login_automation_failed`, `prf_missing`, `log_rollback`, `log_fork`, `platform_root_mismatch`, `pairing_mismatch`.
+410: `invite_expired`. 413: `size_exceeded`, `quota_exceeded` (a context checkpoint over its quota, `detail.quota`, ADR-072 §6). 429: `rate_limited`. 503: `unavailable` (with `detail.reason` `device_short` and `Retry-After` for an operation registration while its task moves, ADR-631, §8.3). Additional: `platform_invite_required` (403), `platform_access_denied` (403), `no_device_available` (409), `invite_registered` (409, invitation already bound to another user), and every code of `04-crypto.md` §8 (e.g. `author_not_writer`, `invite_not_in_log`) with status 400 unless listed above. Delegated agent access (`11-agent-access.md` §4): `pairing_unknown` (404), `pairing_gesture_required` (403), `claim_invalid` (401); pairing from another computer (§5.4 there, ADR-072): `handover_required` (400), `handover_unexpected` (400). Own identity of the agent (ADR-082): `client_outdated` (409, the old confirmation form from a browser), `agent_batches_incomplete` (409, `detail.orgs` or the `CK` epoch in `detail.expected`), `agent_gen_mismatch` (409, the generation to sign in `detail.expected`); the orchestrator on platform hardware (ADR-082 §6): `orchestrator_unavailable` (409, `detail.reason` one of `not_main`, `analysis` (a session of an analysis task, ADR-097 §2), `not_private`, `not_platform`, `not_running`, `not_requested`, `exists` (`POST /v1/tasks` with `orchestrator: true` while the user has a hosted orchestrator, ADR-763)); `forbidden` (403) with `detail.reason` `analysis` when the profile of an analysis task would be widened or cleared (ADR-097 §2). Client-only codes (never sent by the hub): `login_automation_failed`, `prf_missing`, `log_rollback`, `log_fork`, `platform_root_mismatch`, `pairing_mismatch`.
 All enumerations of this section are closed lists in `contracts/enums/` (`error-codes.json`, `operation-error-codes.json`, `session-failure-reasons.json`); every document and implementation references them.
 Operation codes (in operation results): `unknown_type`, `params_invalid`, `repo_not_allowed`,
 `repo_not_accessible`, `branch_protected`, `branch_exists`, `non_fast_forward`, `path_invalid`, `secret_detected`,
