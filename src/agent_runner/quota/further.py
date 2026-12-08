@@ -13,7 +13,10 @@ device state carries `subscriptions.api >= 1` (an older hub would refuse the ite
   endpoint refused is not polled again for `UNAVAILABLE_S` unless its version changed (a new login); a record whose
   version changed since its last measurement (a new login by hand or by the platform, a renewal, a re-seal) is measured
   at the next tick, so a need reported for the former version is withdrawn at once and not after `POLL_S`; the wait
-  after a `429` holds for a new version as well (the next measurement after it ends);
+  after a `429` holds for a new version as well (the next measurement after it ends); when that early reading of a
+  new version fails for a passing reason (a transport error or timeout, a status other than 200, 401, 403 and 429,
+  an invalid document or one without windows), it is tried again after `EARLY_RETRY_S` (30, 60, 120, 240 s), not
+  after `POLL_S`, until it settles (a reading, `401`/`403`, `429`) or the tries are used up;
 - **how**: as for the primary record (`Authorization: Bearer`, `anthropic-beta: oauth-2025-04-20`, 8 s, no redirects),
   the token decrypted for this request only and never logged; a record without a token (not logged in) or that does
   not open is skipped and logged by ID;
@@ -73,6 +76,9 @@ from agent_runner.sync.runtime import runtime
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 RETRY_S = {unattended.HUMAN_CHECK: 6 * 3600.0, unattended.LOGIN_FAILED: 3600.0, unattended.MAILBOX_MISSING: 3600.0}
 """Blocker of a failed own login -> seconds until the platform tries again (a check for humans waits for its owner)."""
+EARLY_RETRY_S = (30.0, 60.0, 120.0, 240.0)
+"""Seconds until the next try after each passing failure of the early reading of a new record version (together less
+than `POLL_S`); after the last one the record waits for its round."""
 
 
 def api(desired: Mapping[str, Any] | None) -> bool:
@@ -123,6 +129,8 @@ class FurtherPoller:
     """Record ID -> the end of the wait after its last `429` (a newer version waits for it as well)."""
     unopened: dict[str, int] = field(default_factory=dict)
     """Record ID -> the version that last did not open (`subscription_unusable` is logged once per version)."""
+    early: dict[str, tuple[int, int]] = field(default_factory=dict)
+    """Record ID -> (a new version whose early reading has not settled yet, its passing failures so far)."""
     login: Any = unattended.login
     """The platform's own login (`login.unattended.login`; tests replace it)."""
 
@@ -197,6 +205,7 @@ class FurtherPoller:
             self.polled,
             self.limited,
             self.unopened,
+            self.early,
         )
         for per_record in kept:
             for record_id in [name for name in per_record if name not in seen]:
@@ -318,13 +327,31 @@ class FurtherPoller:
             return None
         self.polled[item.id] = item.version
         if not isinstance(token, str) or not token:
+            self.early.pop(item.id, None)  # settled: a record without token is not read
             self.line(f"subscription_logged_out id={item.id}")
             return None
         return token
 
+    def again(self, item: subscriptions.Subscription, state: OwnerState, now: float) -> None:
+        """After a passing failure: the early reading of a new version is tried again after `EARLY_RETRY_S`, bounded
+        (module docstring); any other reading waits for its round (`POLL_S`)."""
+        known = self.early.get(item.id)
+        if known is None:
+            return
+        failures = known[1]
+        if failures >= len(EARLY_RETRY_S):
+            del self.early[item.id]
+            self.line(f"early_read_failed id={item.id} tries={failures + 1}")
+            return
+        self.early[item.id] = (item.version, failures + 1)
+        state.next_at = now + EARLY_RETRY_S[failures]
+        self.line(f"early_read_again id={item.id} after={EARLY_RETRY_S[failures]:.0f}")
+
     async def poll(self, item: subscriptions.Subscription, state: OwnerState, now: float) -> None:
         state.next_at = now + POLL_S
         state.unavailable_version = None
+        if self.polled.get(item.id, item.version) != item.version:
+            self.early[item.id] = (item.version, 0)  # the early reading of a new version (module docstring)
         token = await self._token(item)
         if token is None:
             return
@@ -334,6 +361,7 @@ class FurtherPoller:
                 response = await client.get(self.url, headers=headers)
         except httpx.HTTPError as exc:
             self.line(f"poll_failed id={item.id} error={type(exc).__name__}")
+            self.again(item, state, now)
             return
         finally:
             headers.clear()
@@ -361,28 +389,34 @@ class FurtherPoller:
             state.next_at = now  # measured again at the next tick, with the new token
             return
         if status in (401, 403):
+            self.early.pop(item.id, None)  # settled: the token is refused
             state.unavailable_version = item.version
             state.unavailable_until = now + UNAVAILABLE_S
             self.line(f"quota_unavailable id={item.id} status={status}")
             await self.enqueue(await self.with_need(item, {**base, "unavailable": True}, now, refused=True))
             return
         if status == 429:
+            self.early.pop(item.id, None)  # settled: the wait after a `429` decides the next reading
             state.next_at = now + max(retry_after(response.headers.get("retry-after"), now), RATE_LIMIT_MIN_S)
             self.limited[item.id] = state.next_at
             self.line(f"rate_limited id={item.id}")
             return
         if status != 200:
             self.line(f"poll_failed id={item.id} status={status}")
+            self.again(item, state, now)
             return
         try:
             windows = windows_snapshot(response.json())
         except (UsageInvalid, ValueError) as exc:
             detail = exc.field if isinstance(exc, UsageInvalid) else "json"
             self.line(f"usage_invalid id={item.id} field={detail}")
+            self.again(item, state, now)
             return
         if not windows:
             self.line(f"no_windows id={item.id}")
+            self.again(item, state, now)
             return
+        self.early.pop(item.id, None)  # settled: a reading
         reading: dict[str, Any] = {**base, "windows": windows}
         known = self.refs.get(item.id)
         if known is not None and known[0] == item.version and account.api(self.desired):

@@ -7,11 +7,14 @@ Anyone else is `403 forbidden`. Every read is recorded by the pipeline (`read.pl
 
 **Operational data only.** IDs, kinds, states, sizes, presence, versions, samples and counts. Names of orgs,
 workgroups, members and device labels are sealed and stay with the clients (the web shows a name only where the admin
-decrypts it itself); `name_hint` is the hardware name the runner proposed. No task ID, no title, no text of any org.
+decrypts it itself); `name_hint` is the hardware name the runner proposed. No task ID, no title, no text of any org;
+the only text is the reason a platform operator wrote for the `pause` of a device.
 
 - `devices`: every device that is not `removed`, platform and org devices of every org, newest enrolment first, at
   most `DEVICES_MAX` (`devices_truncated: true` when cut): kind, state, `owner_org` (an org device's org), `org_ids`
-  (the orgs it is an active member of), presence (`online`, `last_seen_at`), `agent_version`, the capacity fields of
+  (the orgs it is an active member of), presence (`online`, `last_seen_at`), `agent_version`, `pause` (null, or
+  since when, which platform operator and why the device is closed for new sessions: `agent_hub.platform.pause`;
+  `online` stays the presence, the scheduler counts a closed device as offline), the capacity fields of
   the device lists (`agent_hub.scheduler.core.Capacity.fields`, `capacity_low` with `capacity_reasons`; the `cpus` of
   `capacity` is the number of CPUs), `name_hint` (absent while none is known), the newest device sample (`latest`) and
   `stale` (no sample or older than 60 s, `agent_hub.monitoring.read`), `cpu_share` (`cpu_ratio` of that sample over
@@ -77,11 +80,12 @@ STOPPED = frozenset({"stopping", "stopped", "deleting"})
 """The VM states of the group `stopped`."""
 
 
-def is_admin(connection: Connection, user: UUID) -> bool:
-    """The user holds a platform role of `ADMIN_ROLES` (granted and not revoked in the platform log)."""
+def is_admin(connection: Connection, user: UUID, roles: tuple[str, ...] = ADMIN_ROLES) -> bool:
+    """The user holds a platform role of `roles` (granted and not revoked in the platform log; by default
+    `ADMIN_ROLES`, `platform:admin`)."""
     row = connection.execute(
         "SELECT 1 FROM hub.platform_role WHERE user_id = %s AND role = ANY(%s) AND revoked_seq IS NULL LIMIT 1",
-        (user, list(ADMIN_ROLES)),
+        (user, list(roles)),
     ).fetchone()
     return row is not None
 
@@ -97,7 +101,8 @@ def _devices(connection: Connection, now: datetime, online_seconds: int) -> tupl
         connection.execute(
             "SELECT d.id, d.kind, d.state, d.owner_org, p.last_heartbeat_at, d.agent_version, d.capacity, d.name_hint,"
             " ARRAY(SELECT m.org_id FROM hub.org_member m WHERE m.principal_id = d.id AND m.kind = 'device'"
-            " AND m.removed_seq IS NULL ORDER BY m.org_id LIMIT %s)"
+            " AND m.removed_seq IS NULL ORDER BY m.org_id LIMIT %s),"
+            " d.placement_paused_at, d.placement_paused_by, d.placement_pause_reason"
             " FROM hub.device d LEFT JOIN hub.device_presence p ON p.device_id = d.id WHERE d.state <> 'removed'"
             " ORDER BY d.enrolled_at DESC, d.id DESC LIMIT %s",
             (ORG_IDS_MAX + 1, DEVICES_MAX + 1),
@@ -122,6 +127,7 @@ def _devices(connection: Connection, now: datetime, online_seconds: int) -> tupl
                 "online": seen is not None and seen > online,
                 "last_seen_at": None if seen is None else format_time(seen),
                 "agent_version": row[5],
+                "pause": pause_json(row[9], row[10], row[11]),
                 **capacity.fields(),
                 **({} if row[7] is None else {"name_hint": row[7]}),
                 "latest": sample,
@@ -130,6 +136,15 @@ def _devices(connection: Connection, now: datetime, online_seconds: int) -> tupl
             }
         )
     return devices, more
+
+
+def pause_json(at: datetime | None, by: UUID | None, reason: str | None) -> dict[str, Any] | None:
+    """The `pause` of a device (`agent_hub.platform.pause`): since when, which platform operator and why it is closed
+    for new sessions; None while it is open (the three columns are set together, migration
+    `0091_device_placement_pause`)."""
+    if at is None:
+        return None
+    return {"at": format_time(at), "by": str(by), "reason": reason}
 
 
 def cpu_share(sample: dict[str, Any] | None, capacity: Capacity) -> float | None:

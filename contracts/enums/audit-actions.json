@@ -326,6 +326,14 @@
       "group": "device"
     },
     {
+      "action": "device.pause",
+      "group": "device"
+    },
+    {
+      "action": "device.resume",
+      "group": "device"
+    },
+    {
       "action": "whiteboard.notify",
       "group": "whiteboard"
     },
