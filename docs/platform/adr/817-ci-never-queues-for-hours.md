@@ -53,7 +53,7 @@ same 20.
 | Direction | Effect on the limit | Verdict |
 |---|---|---|
 | (a) Self-hosted GitHub runners in disposable VMs on the platform's devices (`actions/scaleset`, JIT, `runs-on: [self-hosted, …]`) | Removes it for the jobs moved | Rejected. GitHub advises against self-hosted runners for public repositories; a fork's pull request can name any label in its own workflow file, so only GitHub's approval of fork runs would keep fork code off the hardware, and the stale-approval and `head_ref` pitfalls of `docs/a38-guard.md` apply. Spec 16 section 18.3 removed exactly this machinery (listener, JIT, runner in the image) on 2026-11-30 („Actions müssen vollständig über agent laufen, zwingend! kein Github!!!"). |
-| (b) The platform's own CI: the CI controller (spec 16 section 18) runs `.agent/ci.json` in fresh CI VMs and reports the commit status `agent/ci` | Removes it for every pull request a session of the platform created - all of this repository's pull requests in practice | **Chosen.** Built and tested for months for private repositories; no GitHub runner and no GitHub Actions at all; serves only pull requests a session of the platform created (D-12), never one a person opened; holds every check until the defect-free Review 1 comment (ADR-655); billed and audited per task (D-13). |
+| (b) The platform's own CI: the CI controller (spec 16 section 18) runs `.agent/ci.json` in fresh CI VMs and reports the commit status `agent/ci` | Removes it for every pull request a session of the platform created - all of this repository's pull requests in practice | **Chosen.** Built and tested for private repositories (spec 16 sections 17 and 18, stages R2 to R4); no GitHub runner and no GitHub Actions at all; serves only pull requests a session of the platform created (D-12), never one a person opened; holds every check until the defect-free Review 1 comment (ADR-655); billed and audited per task (D-13). |
 | (c) Do less on GitHub: narrower selection, cancel superseded runs, no full suite before Review 1, one summary check | Shares the limit better | Already built (ADR-552 path filters and scope jobs, #621 `plan`, ADR-692 the Review 1 hold, concurrency groups, `combine` and `pytest` as the summary checks). Kept; one gap closed (section 4). It cannot remove a limit whose demand is larger than the supply. |
 | (d) Priority on GitHub | None | GitHub has no job priority; the only lever is fewer jobs. Priority is built where the platform schedules (section 3). |
 | (e) A paid plan or larger runners | Raises it | Excluded by the team rule. |
@@ -63,15 +63,19 @@ same 20.
 1. **`.agent/ci.json`** (read by the controller on the base branch, so it takes effect once merged): four checks, each
    `python3 -I scripts/agent_ci_check.py <suite>` - `platform` (size `xlarge`, 16 CPUs: the shards, the Linux guest
    tests and `combine` with the coverage gate in one VM), `legacy` (`large`), `static` and `web`.
-2. **`scripts/agent_ci_check.py`** runs each suite as its workflow does, in the CI VM as root with the head's archive
-   and no credential (the repository is public): it rebuilds the git history the archive leaves out (a partial fetch
-   of the head and the base branch from the public repository, `git reset` of the index only), skips a suite its
+2. **`scripts/agent_ci_check.py`** runs each suite with the steps, options and gates of its workflow, in the CI VM as
+   root with the head's archive and no credential (the repository is public): it rebuilds the git history the archive
+   leaves out (a partial fetch of the head and the base branch from the public repository, `git reset` of the index
+   only) and merges the base into the head, since GitHub tests a pull request's merge (`refs/pull/<n>/merge`; a head
+   that does not merge fails the check). For Markdown files alone it runs the selection of `scripts/ci_plan.py` instead
+   of the `docs` job of `platform-runner.yml`, which holds every test that job runs. It skips a suite its
    workflow would not run for the change (the path filters of `platform-static.yml` and `platform-web.yml`, the scope
    rule of `test.yml`, the selection of `scripts/ci_plan.py`; a test keeps them equal to the workflows), installs what
    GitHub's image has and the CI image lacks (PostgreSQL 16, Node.js of `web/.nvmrc`, Rust for the OPAQUE binding,
    Chromium) and runs the tests as an account `ci` (PostgreSQL's `initdb` refuses root; the Linux guest tests run as
    root, as the guest workflow runs them with `sudo`). Tried in a work VM as the controller runs it: the `static`
-   suite passed in 2 min 8 s on 8 CPUs; the platform suite's setup took 161 s, its PostgreSQL 2 s, and three targeted
+   suite passed in 2 min 8 s on 8 CPUs, and from GitHub's archive of this pull request's head, merged with that day's
+   `develop`, in 1 min 21 s on 4 CPUs; the platform suite's setup took 161 s, its PostgreSQL 2 s, and three targeted
    test files then ran as `ci` (90 passed; the one failure was a defect of this change that the run found, fixed in
    the same change).
 3. **The head as data** (`agent_runner.ci.area.head_env`): the controller names the head it checks with every `check`
@@ -80,14 +84,16 @@ same 20.
    value. Names and numbers only, no credential, so rule E-62 is kept: the runner device holds, opens and uses nothing
    new. An older controller names none; an older runner ignores the key.
 4. **Delegation** (`scripts/review_hold.py gate`, the step `review 1` that every suite already starts with, from the
-   default branch's sources), for a head of this repository's own branches only: when the newest `agent/ci` status of
+   default branch's sources), for a head of this repository's own branches only (a fork's head is tested on GitHub
+   whatever statuses it carries; the controller does serve a pull request a session opened from its account's fork,
+   D-12): when the newest `agent/ci` status of
    the head was created by the bot account of the app "agent CI" that `CONFIG.platform_ci` names, the gate decides by
    its state. `success` - the platform's suites passed - passes the gate with `delegated` (written to its output); the
    workflows then skip their shards, guest, docs and `timing` jobs and their install steps, and their deciding jobs
    (`pytest`, `combine`, `static`, `web`) pass with "The platform CI passed this head". Any other state (`pending`,
    `failure`, `error`) fails the gate like a held run, so no required check of the head is green before the platform
-   passed it. A head without that status - every fork's head, one a person opened directly on GitHub, every head while
-   `CONFIG.platform_ci` is empty - is gated and tested on GitHub exactly as before.
+   passed it. A head without that status - one a person opened directly on GitHub, every head while
+   `CONFIG.platform_ci` is empty - is gated and tested on GitHub exactly as before, like every fork's head.
 5. **The release.** `platform-review-hold.yml` re-runs the held runs of a delegated head once the app's `agent/ci` of
    the head is `success`: on that status (`status` event, a job only for context `agent/ci` and state `success`) and in
    the sweep twice an hour. While the status is not `success` it re-runs nothing, so no attempt is spent on a run that
@@ -126,8 +132,8 @@ of the measurement and takes effect with the merge.
 
 The controller already writes `agent_ci_checks_waiting` and `agent_ci_oldest_waiting_seconds`
 (`agent_ci.prom`). `deploy/monitoring/agent_monitoring/actions_queue.py` reads the queued and running runs of the
-configured public repositories from GitHub every few minutes (no token needed; one or two reads per repository and
-state) and writes `agent_ci_github_actions_runs{repo,workflow,status}` and
+configured public repositories from GitHub every few minutes (no token needed; at most three reads per repository and
+state, `PAGES`) and writes `agent_ci_github_actions_runs{repo,workflow,status}` and
 `agent_ci_github_actions_oldest_queued_seconds{repo,workflow}` into a textfile. `alerting/ci-queue.yaml` has four
 rules: `ci-github-actions-queue-wait` when a run of a watched repository has waited more than 15 minutes for 5
 minutes, `ci-platform-checks-wait` when a check of the platform CI has waited more than 15 minutes for room,
@@ -167,7 +173,10 @@ needs a new push).
   the device admits them (`tests/platform/runner/ci/test_controller.py`: ten reviewed heads with the four checks of
   `.agent/ci.json` all start in the first tick). The room is the pool's: one `platform` check takes 16 CPUs and 32 GiB,
   so ten at once need the pool, not one device; the admission queues the rest and the alert of section 5 names a wait
-  over 15 minutes. How long the platform suite takes in a 16-CPU CI VM is to be measured on the first real runs.
+  over 15 minutes. The platform's own start queue counts as well: on 2026-12-08 at 19:37 a work VM of this task waited
+  at place 9 of its device's start queue (40 starts in the 21 minutes before, about five minutes of wait). How long
+  the platform suite takes in a 16-CPU CI VM, and how long its checks wait for a VM, is to be measured on the first
+  real runs.
 - Fork pull requests keep running on GitHub-hosted runners with the read-only token, after the guard's approval of
   held runs, and are never delegated. A pull request a person opens - from a fork or from a branch of this repository -
   never runs on the platform's hardware (D-12: the controller serves only pull requests a session of the platform

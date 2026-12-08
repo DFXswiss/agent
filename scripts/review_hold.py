@@ -43,10 +43,11 @@ controller checks this head in its own VMs, after the same Review 1 hold:
 
 So the evidence of a delegated head stays the check runs of the gate, which only the default branch's code decides: a
 status another account posts (a person with write access, a workflow) never delegates and never releases, and the
-newest status of the context counts, so posting one after the app's takes the delegation away. A head without such a
-status - one a person opened directly on GitHub, every fork's head (also one a session opened from its account's fork),
-or any head while `CONFIG.platform_ci` is empty - is gated and tested on GitHub as before. A delegated head takes a few
-short GitHub jobs per run instead of up to 27 (ADR-552).
+newest status of the context counts, so posting one after the app's takes the delegation away. Every fork's head is
+gated and tested on GitHub as before, whatever statuses it carries, because the gate delegates only heads of this
+repository's own branches (the controller does serve a pull request a session opened from its account's fork, spec 16
+D-12); so is a head without the app's status (one a person opened directly on GitHub) and every head while
+`CONFIG.platform_ci` is empty. A delegated head takes a few short GitHub jobs per run instead of up to 27 (ADR-552).
 """
 
 from __future__ import annotations
@@ -379,7 +380,14 @@ def stale_runs(api: Any, config: HoldConfig, repo: str) -> list[int]:
         if run.get("path") in paths
     ]
     heads = {pull.sha for pull in _open_pulls(api, repo, strict=True)}
-    return sorted({run["id"] for run in listed if run.get("head_sha") not in heads and type(run.get("id")) is int})
+    # a run whose head or ID cannot be read is left alone: it could be an open pull request's current head
+    return sorted(
+        {
+            run["id"]
+            for run in listed
+            if isinstance(run.get("head_sha"), str) and run["head_sha"] not in heads and type(run.get("id")) is int
+        }
+    )
 
 
 def cancel_stale(api: Any, config: HoldConfig, repo: str, *, dry_run: bool = False) -> list[str]:

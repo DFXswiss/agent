@@ -673,6 +673,8 @@ def test_the_sweep_cancels_the_runs_of_heads_no_open_pull_request_has() -> None:
                 run(33, TEST, sha=HEAD, status="queued"),  # pull request 7's current head
                 run(34, ".github/workflows/a38-guard.yml", sha=closed, status="queued"),
                 {"id": "35", "path": TEST, "head_sha": closed},  # no readable ID
+                {"id": 37, "path": TEST, "head_sha": None},  # no readable head: it could be an open one's
+                {"id": 38, "path": TEST},
             ]
         },
     )

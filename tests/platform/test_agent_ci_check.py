@@ -178,6 +178,7 @@ def test_a_suite_with_nothing_to_check_passes_at_once(root: Path) -> None:
         "git remote",
         f"git fetch {SHA[:12]} and develop",
         "git reset (index only)",
+        "merge develop into the head, as GitHub tests it",
     ]
 
 
@@ -194,6 +195,19 @@ def test_the_history_of_the_head_and_its_base_is_fetched_from_the_public_reposit
         ["git", "remote", "add", "origin", "https://github.com/DFXswiss/agent.git"],
         ["git", "fetch", "-q", "--filter=blob:none", "origin", SHA, "+refs/heads/develop:refs/remotes/origin/develop"],
         ["git", "reset", "-q", SHA],
+        # what GitHub tests: the merge of the head into its base (refs/pull/<n>/merge)
+        [
+            "git",
+            "-c",
+            "user.name=agent-ci",
+            "-c",
+            "user.email=agent-ci@localhost",
+            "merge",
+            "-q",
+            "--no-ff",
+            "--no-edit",
+            "origin/develop",
+        ],
     ]
     assert ci.scope(recorder.steps, head) == ["src/agent_runner/x.py"]
     assert recorder.read_calls == [

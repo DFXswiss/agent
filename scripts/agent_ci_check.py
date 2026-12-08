@@ -5,13 +5,17 @@
 The CI controller (spec 16 section 18.1) runs it as root in a fresh CI VM, in `/workspace`, which holds the head's
 files from GitHub's archive (no `.git`), with the head it checks as `AGENT_CI_REPOSITORY`, `AGENT_CI_PULL_REQUEST`,
 `AGENT_CI_HEAD_SHA` and `AGENT_CI_BASE_REF` (`agent_runner.ci.area.head_env`). The VM holds no credential, and this
-script needs none: the repository is public. It runs each suite as its GitHub workflow does, so a head the platform
-CI checks is tested exactly as GitHub would test it:
+script needs none: the repository is public. It runs each suite with the steps, options and gates of its GitHub
+workflow, on what GitHub tests too - the merge of the head into its base. One difference: for a change of Markdown
+files alone `platform-runner.yml` runs its `docs` job, while this runs the selection of `scripts/ci_plan.py`, which
+holds every test that job runs (all `tests/platform/test_*.py`).
 
 1. **History** (`history`): many tests compare with the target branch (`test_legacy_untouched`, `test_hygiene`,
    `scripts/ci_plan.py`). The script makes `/workspace` a git checkout of the head without touching a file: `git
    init`, a partial fetch (`--filter=blob:none`: commits and trees, blobs on demand) of the head and of the base branch
-   as `origin/<base>` from the public repository, and `git reset` to the head, which sets the index only.
+   as `origin/<base>` from the public repository, and `git reset` to the head, which sets the index only. Then it
+   merges the base into the head (`git merge --no-ff`), as GitHub checks out `refs/pull/<n>/merge` for a pull
+   request's run; a change that does not merge fails the check there.
 2. **Scope** (`scope`): the files the pull request changes since its merge base. A suite whose GitHub workflow would
    not run for them passes at once, naming why: `static` and `web` by the `paths` of `platform-static.yml` and
    `platform-web.yml` (`STATIC_PATHS`, `WEB_PATHS`), `legacy` by the rule of the job `scope` of `test.yml`
@@ -209,6 +213,21 @@ def history(steps: Steps, head: Head) -> None:
         what=f"git fetch {head.sha[:12]} and {head.base}",
     )
     steps(["git", "reset", "-q", head.sha], what="git reset (index only)")
+    steps(
+        [
+            "git",
+            "-c",
+            "user.name=agent-ci",
+            "-c",
+            "user.email=agent-ci@localhost",
+            "merge",
+            "-q",
+            "--no-ff",
+            "--no-edit",
+            f"origin/{head.base}",
+        ],
+        what=f"merge {head.base} into the head, as GitHub tests it",
+    )
 
 
 def scope(steps: Steps, head: Head) -> list[str]:
