@@ -47,6 +47,23 @@ export const vitestCoverage: CoverageReportOptions = {
  */
 export const isBrowserGated = (path: string): boolean => isAppSource(path) && !path.startsWith('src/core/');
 
+/**
+ * `src/ui/**` stays in the merge for its lines, but its branches count from Vitest alone (decision WEB-03 18d): the
+ * bundler's reprint gives the browser data extra branch ranges there as well, which no test can reach, and Vitest's
+ * thresholds hold the branches of `src/ui/**` at 100 % (`vitest.config.ts`).
+ */
+export const isUnitBranched = (path: string): boolean => isAppSource(path) && path.startsWith('src/ui/');
+
+/** The Vitest data of `src/ui/**` alone: the branch source of those files in the gate. */
+export const uiUnitCoverage: CoverageReportOptions = {
+  ...common,
+  name: 'web ui branches (Vitest)',
+  inputDir: [VITEST_RAW],
+  outputDir: `${COVERAGE_DIR}/ui-unit`,
+  reports: [],
+  sourceFilter: (path: string) => isUnitBranched(sourcePath(path)),
+};
+
 export const e2eCoverage: CoverageReportOptions = {
   ...common,
   name: 'web browser coverage (Playwright)',

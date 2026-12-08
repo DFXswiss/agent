@@ -1,7 +1,7 @@
 # ADR-019: Web stack, CSP and reproducible build
 
 Status: Accepted (2026-11-21); amended 2026-12-04 by ADR-563 §11.2 (`'wasm-unsafe-eval'` in `script-src` for the
-OPAQUE module) and 2026-12-08 by #789 (unit coverage of `ui/`); see the amendments below
+OPAQUE module) and 2026-12-08 by #789 (unit coverage of `ui/`, its branches counted from Vitest alone); see the amendments below
 
 - [KONZEPT](../KONZEPT.md): §5, §6
 - Deviates from DESIGN.md: no
@@ -32,8 +32,9 @@ OPAQUE module) and 2026-12-08 by #789 (unit coverage of `ui/`); see the amendmen
   with AUTH-02, together with the first use of the module.
 
 ## Amendment 2026-12-08 (#789)
-- Coverage: Vitest alone 100 % for `ui/` as well (the thresholds of `web/vitest.config.ts`); the merged gate of
-  Vitest and Playwright over all of `web/src` is unchanged.
+- Coverage: Vitest alone 100 % for `ui/` as well (the thresholds of `web/vitest.config.ts`). The merged gate of
+  Vitest and Playwright keeps 100 % lines over `web/src` outside `core/`; the branches of `ui/` count from Vitest
+  alone, as those of `core/` (decision WEB-03 18d).
 
 ## Consequences
 - Node is needed for build and test only, not at runtime.
