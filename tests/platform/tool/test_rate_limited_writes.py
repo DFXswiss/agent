@@ -307,7 +307,8 @@ def test_a_capture_whose_send_may_have_taken_effect_names_its_task_and_capture_w
 ) -> None:
     """`task capture` in the incident's case: the first send takes effect, its answer is lost and every send again is
     refused for the rate. The failure names the task; the same command with `--id` answers that task (`existing`)
-    instead of capturing a second one. A verified refusal names nothing, and a malformed `--id` is refused."""
+    instead of capturing a second one, and a topic of `--new-topic` is named too, so the repetition writes no second
+    one. A verified refusal names nothing, and a malformed `--id` is refused."""
     wg = default_wg(hub, account)
     handle = hub.handle
     sends: list[str] = []
@@ -331,12 +332,25 @@ def test_a_capture_whose_send_may_have_taken_effect_names_its_task_and_capture_w
     again = tool.run("task", "capture", "--wg", wg, "--title", "Look at it", "--id", task)[1]
     assert (again["task_id"], again["existing"], again["wg_id"]) == (task, True, wg), again
     assert list(hub.tasks) == [task]
+    # with `--new-topic` the topic is written before the task: the failure names it, and the repetition with
+    # `--topic` leaves one topic and one task
+    sends.clear()
+    with monkeypatch.context() as patched:
+        patched.setattr(hub, "handle", lost)
+        topical = tool.run("task", "capture", "--wg", wg, "--title", "Pay", "--new-topic", "Payments")[1]
+    assert (topical["hub_error"], len(hub.tasks)) == ("rate_limited", 2), topical
+    other_task, topic = topical["task_id"], topical["topic_id"]
+    repeated = tool.run("task", "capture", "--wg", wg, "--title", "Pay", "--id", other_task, "--topic", topic)[1]
+    assert (repeated["task_id"], repeated["existing"]) == (other_task, True), repeated
+    topics = tool.run("topic", "list", "--org", again["org_id"])[1]["topics"]
+    assert topics == [{"topic_id": topic, "name": "Payments"}]
+    assert sorted(hub.tasks) == sorted([task, other_task])
     hub.hooks[("POST", "/v1/tasks")] = refused(1, (403, {"error": "forbidden"}))
     plain = tool.run("task", "capture", "--wg", wg, "--title", "Other")[1]
     assert (plain["hub_error"], "task_id" in plain) == ("forbidden", False)
     malformed = tool.run("task", "capture", "--wg", wg, "--title", "Other", "--id", "x")[1]
     assert malformed["error"] == "invalid_argument"
-    assert list(hub.tasks) == [task]
+    assert sorted(hub.tasks) == sorted([task, other_task])
 
 
 def test_a_malformed_task_id_is_refused_before_anything_is_written(tool: Tool, hub: HubFake, account: User) -> None:

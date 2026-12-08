@@ -99,8 +99,8 @@ The hub allows an agent 600 requests a minute, all commands of this computer tog
 about 60 a minute). The tool waits out a refusal for the rate (`429 rate_limited`, up to 30 s per request) and sends
 the request again; only after that does a command fail with `hub_error` `rate_limited`. `task create`, `task capture`,
 `subscriptions add` and `subscriptions login` say so when they fail after they already did something, or may have (a
-write whose answer was lost): `task_id` (repeat with `--id <task_id>`), `subscription_id`, `request_id`, and `resume`,
-the command that goes on. Go on with that, do not run the command again as it was, or you create a second task or
+write whose answer was lost): `task_id` (repeat with `--id <task_id>`), `topic_id` (the topic of `--new-topic`:
+repeat with `--topic <topic_id>` instead), `subscription_id`, `request_id`, and `resume`, the command that goes on. Go on with that, do not run the command again as it was, or you create a second task or
 subscription. After a failed `task prompt` read `task show` first: a repetition may post the prompt twice.
 
 The tool has a virtual environment of its own and only `agent-platform` is linked: the package also contains other
