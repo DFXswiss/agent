@@ -121,7 +121,7 @@ from agent_runner.crypto import context as crypto
 from agent_runner.crypto import prnotice
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.errors import RunnerError
-from agent_runner.github import keeper, merge_base, ops, pulls, quota, snapshot
+from agent_runner.github import keeper, merge_base, ops, pullbatch, pulls, quota, snapshot
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.guestlink.errors import GuestError
 from agent_runner.operations.extensions import CheckFailed, OperationFailed
@@ -1207,7 +1207,11 @@ async def run_once(deliverer: Any) -> int:
                 deliverer, link, None if link.local_only else relayable.get((link.wg_id, link.epoch, link.tag))
             )
 
-    items = [item for item in await asyncio.gather(*(bounded(link) for link in links)) if item is not None]
+    batch = pullbatch.Batch()  # one GraphQL query per repository and key for the round's reads (ADR-809 section 3)
+    for link in links:
+        batch.want(link.repo, link.number)
+    with pullbatch.running(batch):
+        items = [item for item in await asyncio.gather(*(bounded(link) for link in links)) if item is not None]
     items += [item for item in map(_unread, unopened) if item is not None]
     if items:
         await report(deliverer, items)

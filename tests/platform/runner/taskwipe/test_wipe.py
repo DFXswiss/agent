@@ -211,6 +211,7 @@ NOT_PER_TASK = {
     "outbox_held": "sealed items waiting for a newer key epoch (pushed and pruned by the retention)",
     "read_refetch": "the scopes a wiped task's reads ask the hub for again, by a digest of the task ID (`refetch.tag`)",
     "scope_key": "the keys of organizations, workgroups and persons",
+    "skill_settings": "the skill source settings of an organization or workgroup (ADR-433)",
     "subscription_cache": "subscription records",
     "subscription_renewal": "renewed subscription tokens owed to the hub",
     "usage_pending": "usage owed to the hub: a precondition of the wipe (`usage`), never deleted before it is written",

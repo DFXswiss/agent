@@ -28,7 +28,8 @@
         "device_failed",
         "limit_reached",
         "vm_set_aside",
-        "quota_wait"
+        "quota_wait",
+        "skills_unavailable"
       ]
     },
     {

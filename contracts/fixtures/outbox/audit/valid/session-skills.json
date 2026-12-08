@@ -1,0 +1,16 @@
+{
+  "action": "session.skills",
+  "result": "failed",
+  "task_id": "01a1ee56-5e00-7004-8f1b-340691d99f04",
+  "session_id": "01a1ee56-5e00-7003-8f1b-340691d99f03",
+  "target_kind": "session",
+  "target_id": "01a1ee56-5e00-7003-8f1b-340691d99f03",
+  "detail": {
+    "outcome": "failed",
+    "origin": "org",
+    "sha": null,
+    "setting": "01a23652-0000-7000-8000-000000000433",
+    "skills": 0,
+    "error": "source_unreachable"
+  }
+}

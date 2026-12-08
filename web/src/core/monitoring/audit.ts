@@ -306,6 +306,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'session.requested',
   'session.resuming',
   'session.sandbox_ready',
+  'session.skills',
   'session.stopped',
   'session.stopping',
   'session.suspended',

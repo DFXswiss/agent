@@ -461,6 +461,8 @@ TABLES = {
     # 0055 (ADR-113): the workgroups each company GitHub record is enabled for, and whether a hub sent them
     "github_enablement": ["identity_id", "wg_id"],
     "github_enablement_known": ["id"],
+    # 0076_skill_settings (ADR-433): the newest settings.skills event per organization and target
+    "skill_settings": ["org_id", "target_id", "event_id", "scope_seq", "author_sig", "sealed"],
     # 0026 (KOR-46, ADR-083): withdrawals this device carried out and reported
     "prompt_withdrawal": ["event_id", "withdrawn_at"],
     # 0029 (KOR-35, ADR-086): usage deltas of a session merged over 10 s
@@ -550,12 +552,12 @@ TABLES = {
     "task_mode": ["task_id", "mode", "version", "chosen_by", "way", "changed_at", "driver"],
     "mode_driver": ["task_id", "mode", "step", "counters", "next_at", "updated_at", "wake_ref"],
     "mode_rate": ["identity", "window_start", "used"],
-    # 0076_task_wipe (ADR-776): the closed tasks whose traces the device has not wiped yet
+    # 0077_task_wipe (ADR-776): the closed tasks whose traces the device has not wiped yet
     "task_wipe": ["task_id", "closed_at", "state", "reason", "attempts", "next_at", "learned"],
     # and the tasks that used each kept GitHub archive and blob (the wipe removes the ones only its task used)
     "github_archive_use": ["name", "task_id"],
     "context_blob_use": ["sha", "task_id"],
-    # 0077_read_refetch (ADR-776): the scopes a wiped task's reads ask the hub for again
+    # 0078_read_refetch (ADR-776): the scopes a wiped task's reads ask the hub for again
     "read_refetch": ["scope_id", "task_tag", "from_seq", "upto_seq", "title_seq", "agent_name_seq"],
     "read_refetch_withdrawn": ["event_tag"],
     "schema_version": ["version", "name", "checksum", "applied_at"],
@@ -646,6 +648,27 @@ def test_the_wrapper_migration_drops_platform_keys_without_a_wrapper(runner_dsn:
             "SELECT epoch, source, wrapped_by FROM runner.scope_key WHERE scope_id = %s", (owner,)
         ).fetchall()
     assert rows == [(2, "wrap", None)]
+
+
+def test_the_skill_settings_migration_pulls_the_org_scopes_again(runner_dsn: str, tmp_path: Path) -> None:
+    """`0076_skill_settings` (ADR-433 section 1): an older runner moved its cursor past `settings.skills` events it had
+    no consumer for; the org scopes start again from 0, a workgroup scope keeps its cursor."""
+    early = tmp_path / "early"
+    early.mkdir()
+    for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
+        if path.name < "0066_":
+            (early / path.name).write_bytes(path.read_bytes())
+    migrate(runner_dsn, early)
+    org, wg = uid(), uid()
+    with psycopg.connect(runner_dsn, autocommit=True) as conn:
+        conn.execute("INSERT INTO runner.log_head VALUES (%s, 0, 'hash')", (org,))
+        conn.execute("INSERT INTO runner.inbox_cursor VALUES (%s, 41), (%s, 17)", (org, wg))
+    migrate(runner_dsn)
+    with psycopg.connect(runner_dsn) as conn:
+        rows: dict[str, int] = dict(
+            conn.execute("SELECT scope_id::text, scope_seq FROM runner.inbox_cursor").fetchall()
+        )
+    assert rows == {org: 0, wg: 17}
 
 
 def test_mig01_constraints_with_fixtures(runner_dsn: str) -> None:

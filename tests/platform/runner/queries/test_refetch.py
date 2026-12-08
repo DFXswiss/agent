@@ -248,13 +248,13 @@ def test_the_hub_is_asked_page_by_page_up_to_the_mark(rig: Rig, monkeypatch: pyt
         k.env.world.pull_page = 1
         found = await refetch.fetch(context, org_id=ORG, scope_id=WG, task_id=TASK, kinds=kinds)
         assert [row.scope_seq for row in found] == [1, 4]
-        assert len(refetches(k)) == 5  # one event a page, up to the mark
+        assert len(refetches(k)) == 4  # one event a page, up to the mark (the hub leaves out other kinds)
         # the hub still has more after `PAGES_MAX` pages: the read is refused, never answered with a part of the chat
         monkeypatch.setattr(refetch, "PAGES_MAX", 1)
         with pytest.raises(ReadRefused) as refused:
             await refetch.fetch(context, org_id=ORG, scope_id=WG, task_id=TASK, kinds=kinds)
         assert refused.value is device_api.HUB_UNAVAILABLE
-        assert len(refetches(k)) == 6
+        assert len(refetches(k)) == 5
         assert f"runner.queries refetch_cut scope={WG} pages=1\n" in k.env.log()
         monkeypatch.setattr(refetch, "PAGES_MAX", 1000)
         # a hub that answers only what was not asked (another scope, an old position) ends the read

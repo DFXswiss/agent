@@ -50,6 +50,8 @@ const VIEWS: Readonly<Record<string, string>> = {
   // who started whom (ADR-715): the start tree of the organization (one task's is its tab "Sessions")
   StartsScreen: 'src/ui/screens/starts/routes.tsx',
   TaskModel: 'src/ui/task-tabs/details/DetailsTab.tsx',
+  TaskBoard: 'src/ui/screens/tasks/TaskTable.tsx',
+  TaskBoardCard: 'src/ui/screens/tasks/TaskTable.tsx',
 };
 
 /** View components rendered by several modules, with why that is one place. */
@@ -65,8 +67,8 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
   AttentionGroup: {
     modules: ['src/ui/screens/home/HomeScreen.tsx', 'src/ui/screens/tasks/OverviewScreen.tsx'],
     reason:
-      'the list of a group of open tasks: on Home by its situation (HOT-53), on "All tasks" the filter by the ' +
-      "hub's three groups (ADR-108) – two classifications, each shown once",
+      'Home lists open tasks by situation (HOT-53); "All tasks" offers the situation filter and, in board mode, the ' +
+      "hub's attention.overview columns (ADR-108, E-58) – each classification shown once",
   },
   AuditView: {
     modules: ['src/ui/screens/audit/AuditScreen.tsx', 'src/ui/task-tabs/audit/AuditTab.tsx'],
@@ -111,7 +113,7 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
     ],
     reason: 'the chart building block (it shows the series it is given)',
   },
-  ToggleGroup: { modules: [], reason: 'the switch building block between two views of a page (it shows no data)' },
+  ToggleGroup: { modules: [], reason: 'the switch building block between the views of a page (it shows no data)' },
   WindowedList: { modules: [], reason: 'the list building block of every list (ADR-086 section 1)' },
 };
 
@@ -219,6 +221,10 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   ],
   '/settings/connections': ['src/ui/screens/home/Actions.tsx'],
   '/o/:org/billing': ['src/ui/shell/header/billing.tsx', 'src/ui/subscriptions/UsageOverview.tsx'],
+  // the notification skills.failed leads to the organization's skill source (ADR-433 section 6)
+  '/o/:org/skills': ['src/ui/screens/notifications/useOpen.ts'],
+  // the starts of the organization skills are the audit's session.skills rows (ADR-433 section 6)
+  '/o/:org/audit': ['src/ui/settings/sections/org-skills/index.tsx'],
   '?tab=pulls': ['src/ui/screens/home/PullLine.tsx', 'src/ui/task-tabs/details/DetailsTab.tsx'],
   '?tab=charges': ['src/ui/task-tabs/details/DetailsTab.tsx'],
   '?tab=consumption': ['src/ui/task-tabs/details/DetailsTab.tsx'],

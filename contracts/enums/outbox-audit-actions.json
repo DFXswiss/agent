@@ -35,6 +35,7 @@
     "ci.job",
     "session.pr_missing",
     "runner.task_wiped",
-    "cloudflare.pages"
+    "cloudflare.pages",
+    "session.skills"
   ]
 }
