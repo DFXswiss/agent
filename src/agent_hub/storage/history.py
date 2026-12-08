@@ -136,6 +136,8 @@ DEVICE_WATCHED = (
     "placement_pause_reason",
 )
 """Every column of `device` but its key and `updated_at`/`enrolled_at`."""
+PLATFORM_LOG_COLUMNS = frozenset({"kem_pub", "sig_pub", "state", "certified_seq"})
+"""What the platform log decides of a platform device (`agent_hub.platform.projection`)."""
 SESSION_PLACEMENT = (
     "device_id",
     "vm_id",
@@ -228,7 +230,18 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "dfx_issuer": (Kept(DEVICE, ("device_id",)),),
         "dfx_key": (Kept(ORG, ("request_id",), excluded=("envelope",)),),
         # --- devices, VMs, placement ---
-        "device": (Kept((("device", "id"),), ("id",), watched=DEVICE_WATCHED),),
+        "device": (
+            Kept((("device", "id"),), ("id",), watched=DEVICE_WATCHED, when="OLD.kind <> 'platform'"),
+            # a platform device's keys, state and certification are a projection of the platform log
+            # (platform/projection.py), which keeps them; a rebuild replays them without a history row
+            Kept(
+                (("device", "id"),),
+                ("id",),
+                watched=tuple(name for name in DEVICE_WATCHED if name not in PLATFORM_LOG_COLUMNS),
+                when="OLD.kind = 'platform'",
+                suffix="history_platform",
+            ),
+        ),
         "vm": (Kept((("wg", "wg_id"), ("device", "device_id")), ("id",)),),
         "session": (Kept((("session", "id"),), ("id",), watched=SESSION_PLACEMENT),),
         "wg_placement": (Kept(WG, ("wg_id",)),),

@@ -136,7 +136,11 @@ CREATE TRIGGER credential_history AFTER UPDATE OR DELETE ON hub.credential
 CREATE TRIGGER credential_notice_history AFTER UPDATE OR DELETE ON hub.credential_notice
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('owner', 'owner_id', 'device_id,owner_id,kind', '', '', '');
 CREATE TRIGGER device_history AFTER UPDATE OR DELETE ON hub.device
-  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('device', 'id', 'id', '', 'kind,kem_pub,sig_pub,owner_org,state,certified_seq,agent_version,os,arch,capacity,features,offline_since,name_hint,placement_paused_at,placement_paused_by,placement_pause_reason', '');
+  FOR EACH ROW
+  WHEN (OLD.kind <> 'platform') EXECUTE FUNCTION hub.keep_row('device', 'id', 'id', '', 'kind,kem_pub,sig_pub,owner_org,state,certified_seq,agent_version,os,arch,capacity,features,offline_since,name_hint,placement_paused_at,placement_paused_by,placement_pause_reason', '');
+CREATE TRIGGER device_history_platform AFTER UPDATE OR DELETE ON hub.device
+  FOR EACH ROW
+  WHEN (OLD.kind = 'platform') EXECUTE FUNCTION hub.keep_row('device', 'id', 'id', '', 'kind,owner_org,agent_version,os,arch,capacity,features,offline_since,name_hint,placement_paused_at,placement_paused_by,placement_pause_reason', '');
 CREATE TRIGGER device_presence_history AFTER UPDATE ON hub.device_presence
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('device', 'device_id', 'device_id', '', 'hub_instance,connected_at,inbox_drained,disconnected_at', '');
 CREATE TRIGGER device_vm_queue_history AFTER UPDATE OR DELETE ON hub.device_vm_queue
