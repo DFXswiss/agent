@@ -73,6 +73,7 @@ class ApplyingHelper(FakeHelper):
         return await super().__call__(vm, argv, stdin=stdin, timeout=timeout, limit=limit, out=out)
 
 
+@pytest.mark.timing  # it bounds the longest stall of the event loop (loopprobe.BOUND_S), which coverage tracing slows
 def test_a_push_of_a_large_workspace_leaves_the_event_loop_responsive(
     runner_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

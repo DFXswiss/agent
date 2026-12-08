@@ -174,6 +174,8 @@ def account(real: RealHub) -> tuple[dict[str, str], Tool]:
         "<invitation link>": str(second["invite_link"]),
         "<your user's name>": "Ada",
         "<name>": "Carol",
+        # a model the hub's catalog offers (contracts/model-catalog.example.json): an unknown one is `model_unknown`
+        "<model_id>": "claude-opus-5-5",
         "<mode>": "test",  # a working mode (ADR-098); the real hub of the test offers no test mode: refused 404
         "$KEY": "sk-test-" + "k" * 20,
         "$PASSWORD": "example-password",

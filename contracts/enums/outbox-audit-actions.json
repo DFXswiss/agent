@@ -34,7 +34,7 @@
     "session.continued",
     "ci.job",
     "session.pr_missing",
-    "cloudflare.pages",
-    "session.skills"
+    "session.skills",
+    "cloudflare.pages"
   ]
 }

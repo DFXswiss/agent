@@ -1512,6 +1512,6 @@ def register(tree: Tree) -> None:
         "remove a subscription and its readings",
         writes=True,
         example="agent-platform subscriptions remove --id <subscription_id>",
-        words="entfernen löschen remove delete",
+        words="abo entfernen löschen remove delete subscription",
     )
     sub.add_argument("--id", required=True)

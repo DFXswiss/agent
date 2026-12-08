@@ -1000,7 +1000,7 @@ def register(tree: Tree) -> None:
         _install,
         "put the DFX Cloud Task program on the desktop and register the handler of the web's tmux button",
         writes=True,
-        example="agent-platform window install",
+        example="agent-platform window install [--org <org_id>]",
         words="schreibtischprogramm desktopprogramm installieren install icon " + WORDS,
         then="a double click on DFX Cloud Task",
     )
@@ -1012,7 +1012,7 @@ def register(tree: Tree) -> None:
         _new,
         "a new task on the platform, its session opened in this terminal (tmux over SSH)",
         writes=True,
-        example="agent-platform window new",
+        example="agent-platform window new [--wg <wg_id>]",
         words="cloudtask cloudaufgabe neu terminal " + WORDS,
         then="agent-platform window open <task_id>",
     )
