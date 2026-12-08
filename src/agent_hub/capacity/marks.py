@@ -26,6 +26,10 @@ open mark: the held-back prompts are listed to the device again (hint `reconcile
 accepted again and the task stays; a `busy` to a cut sets `move_after_turn`, so the task moves right after its turn.
 `releasing` and `cutting` keep the mark until the end.
 
+**The history** (KONZEPT E-66, the hub does not delete): the `release_*` columns hold only the newest request, which
+the next request of the session replaces. Every request, answer, cut and clearing is kept for good as a row of
+`hub.session_release` [AO] with the mark as it is after the change (`prompts.release_history`).
+
 **What keeps a task on its device** (sections 2 and 5, as far as the hub knows it): `bound_to_device` (pinned, a
 dedicated Mac, the main orchestrator's session) and `busy` (a subagent's turn runs, a child of the task on another
 device works, has a running job or a routed instruction not yet accepted - `remote_child_busy` -, an operation is
@@ -152,17 +156,21 @@ def request(
         " release_cut = %s, release_event_id = %s, release_outcome = NULL, release_need_mib = %s WHERE id = %s",
         (now, target, prompt_event_id is not None, prompt_event_id, need_mib, session_id),
     )
+    prompts.release_history(connection, session_id, "requested", now)
     connection.execute("UPDATE hub.task SET move_after_turn = NULL WHERE id = %s", (task_id,))
     effects.hint(device_id, RECONCILE_HINT, {})
 
 
 def close(connection: Connection, session_id: UUID | str, now: datetime) -> bool:
-    """Clear an open mark; whether one was open."""
+    """Clear an open mark, kept in the history (`prompts.release_history`); whether one was open."""
     found = connection.execute(
         "UPDATE hub.session s SET release_closed_at = %s WHERE s.id = %s AND " + OPEN_SQL + " RETURNING s.id",
         (now, session_id),
     ).fetchone()
-    return found is not None
+    if found is None:
+        return False
+    prompts.release_history(connection, session_id, "closed", now)
+    return True
 
 
 def listing(connection: Connection, session_ids: list[str]) -> dict[str, dict[str, Any]]:
@@ -231,9 +239,10 @@ def settle(item: ItemContext, body: SessionReleaseBody) -> None:
         return
     if body.prompt_event_id is not None:
         # the cut and its prompt come from the device's answer, not from the mark (ADR-631 section 3 step 4)
-        prompts.record_cut(item.connection, session_id, body.prompt_event_id)
+        prompts.record_cut(item.connection, session_id, body.prompt_event_id, item.now, kind="answered")
     else:
         item.connection.execute("UPDATE hub.session SET release_outcome = %s WHERE id = %s", (body.outcome, session_id))
+        prompts.release_history(item.connection, session_id, "answered", item.now)
     if body.outcome != "busy" or not close(item.connection, session_id, item.now):
         return
     if found.cut:

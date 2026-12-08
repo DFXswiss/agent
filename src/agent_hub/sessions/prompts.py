@@ -388,17 +388,42 @@ class Released:
     cut_prompt: str | None
 
 
-def record_cut(connection: Connection, session_id: UUID | str, prompt_event_id: str) -> None:
+RELEASE_HISTORY_SQL = (
+    "INSERT INTO hub.session_release (session_id, seq, kind, at, requested_at, target, cut, event_id, need_mib,"
+    " outcome, closed_at) SELECT s.id, COALESCE((SELECT max(r.seq) FROM hub.session_release r"
+    " WHERE r.session_id = s.id), 0) + 1, %s, %s, s.release_requested_at, s.release_target, s.release_cut,"
+    " s.release_event_id, s.release_need_mib, s.release_outcome, s.release_closed_at FROM hub.session s"
+    " WHERE s.id = %s AND s.release_requested_at IS NOT NULL"
+)
+
+
+def release_history(connection: Connection, session_id: UUID | str, kind: str, now: datetime) -> None:
+    """Keep the session's release mark as it is after a change for good (KONZEPT E-66): one row of
+    `hub.session_release` [AO] with the next `seq` of the session and the hub time `now`. `kind` names the change:
+    `requested` (`agent_hub.capacity.marks.request`), `answered` (the device's `session_release`, `marks.settle`),
+    `cut` (the device's cut, `record_cut`) or `closed` (the mark cleared: `marks.close`, `released`). The `release_*`
+    columns of the session row hold only the newest request, which the next one replaces; the caller holds the session
+    row."""
+    connection.execute(RELEASE_HISTORY_SQL, (kind, now, session_id))
+
+
+def record_cut(
+    connection: Connection, session_id: UUID | str, prompt_event_id: str, now: datetime, *, kind: str = "cut"
+) -> None:
     """The device cut the session's waiting turn (ADR-631 section 6 step 3): its answer `cutting`, its
     `stopping`/`device_short` transition and its `stopped`/`device_short` end name the turn's prompt. The hub takes
     `cut` and the prompt from there, not from its own mark (`release_outcome` `cutting`, `release_cut`,
     `release_event_id`), also after its timeout cleared the mark; `released` and `carry_over` read them at the end. A
-    session the hub never asked to release keeps no mark."""
-    connection.execute(
+    session the hub never asked to release keeps no mark. A change is kept in the history (`release_history`, `kind`
+    `answered` for the answer `cutting`, else `cut`); a repetition that changes nothing writes no row."""
+    changed = connection.execute(
         "UPDATE hub.session SET release_outcome = 'cutting', release_cut = true, release_event_id = %s"
-        " WHERE id = %s AND release_requested_at IS NOT NULL",
-        (prompt_event_id, session_id),
-    )
+        " WHERE id = %s AND release_requested_at IS NOT NULL AND (release_outcome IS DISTINCT FROM 'cutting'"
+        " OR release_event_id IS DISTINCT FROM %s) RETURNING id",
+        (prompt_event_id, session_id, prompt_event_id),
+    ).fetchone()
+    if changed is not None:
+        release_history(connection, session_id, kind, now)
 
 
 def released(connection: Connection, session_id: UUID | str, now: datetime) -> Released | None:
@@ -419,6 +444,7 @@ def released(connection: Connection, session_id: UUID | str, now: datetime) -> R
         return None
     if marked:
         connection.execute("UPDATE hub.session SET release_closed_at = %s WHERE id = %s", (now, session_id))
+        release_history(connection, session_id, "closed", now)
     return Released(
         str(device_id),
         str(target) if marked and target is not None else None,

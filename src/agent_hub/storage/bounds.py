@@ -199,6 +199,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "platform_entry": ("record", "the platform log (append-only)"),
         "task_transition": ("record", "the state changes of a task"),
         "session_transition": ("record", "the state changes of a session"),
+        "session_release": ("record", "every release request of a main session and its answer (ADR-631)"),
         "operation_transition": ("record", "the state changes of an operation"),
         "usage_daily": ("record", "usage per org and day"),
         "price_list": ("record", "the price lists (append-only)"),

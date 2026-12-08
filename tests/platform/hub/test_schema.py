@@ -498,6 +498,20 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("received_at", TS),
         ("reported_by", U),
     ],
+    # ADR-631, migration 0096_task_move_marks: every release request and its answer, kept for good (E-66)
+    "session_release": [
+        ("session_id", U),
+        ("seq", INT),
+        ("kind", T),
+        ("at", TS),
+        ("requested_at", TS),
+        ("target", U),
+        ("cut", BOOL),
+        ("event_id", U),
+        ("need_mib", INT),
+        ("outcome", T),
+        ("closed_at", TS),
+    ],
     "vm": [
         ("id", T),
         ("device_id", U),
@@ -1084,6 +1098,7 @@ APPEND_ONLY = (
     "event",
     "task_transition",
     "session_transition",
+    "session_release",  # ADR-631, migration 0096_task_move_marks (E-66)
     "operation_transition",
     "audit",
     "audit_checkpoint",
@@ -1110,6 +1125,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "event": ("scope_id", "scope_seq"),
     "task_transition": ("task_id", "seq"),
     "session_transition": ("session_id", "seq"),
+    "session_release": ("session_id", "seq"),
     "operation_transition": ("operation_id", "seq"),
     "dedupe_slot": ("wg_id", "epoch", "tag"),
     "device_response": ("request_id", "seq"),
@@ -1381,6 +1397,8 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
         ("task", "urgency", ["low", "normal", "high", "urgent"]),
         ("session", "model_access", ["subscription", "api_key", "platform"]),
         ("session", "release_outcome", ["releasing", "cutting", "busy"]),  # ADR-631, migration 0096_task_move_marks
+        ("session_release", "kind", ["requested", "answered", "cut", "closed"]),  # ADR-631, 0096_task_move_marks
+        ("session_release", "outcome", ["releasing", "cutting", "busy"]),
         # the rule that ties the two columns names the reasons as well (test_context_reasons_equal_the_contract)
         (
             "session",

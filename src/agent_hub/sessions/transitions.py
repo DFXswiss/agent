@@ -346,7 +346,7 @@ def apply(
         return _rewait(connection, task, session, checked, wait=wait, at=at, received_at=received_at, actor=actor)
     applied = Applied(changed=True, state=state)
     if cut_prompt is not None:
-        prompts.record_cut(connection, session.id, cut_prompt)
+        prompts.record_cut(connection, session.id, cut_prompt, received_at)
     if state == FAILED:
         # before the failure is stored and the next attempt exists: the checkpoint this failed start had restored
         start_failures.record(connection, session.id, checked, restored_object, received_at)

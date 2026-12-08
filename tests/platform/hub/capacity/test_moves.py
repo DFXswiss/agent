@@ -1404,6 +1404,54 @@ def test_a_waiting_turn_without_an_effect_is_cut_and_repeated_on_the_target(move
     assert listed["sessions"][0]["resume_from"] == session
 
 
+def release_history(moves: Moves, session: str) -> list[tuple[Any, ...]]:
+    """`(seq, kind, requested_at, outcome, event_id, closed)` of the session's rows of `hub.session_release`."""
+    return [
+        tuple(row)
+        for row in moves.desk.rows(
+            "SELECT seq, kind, requested_at, outcome, event_id::text, closed_at IS NOT NULL FROM hub.session_release"
+            " WHERE session_id = %s ORDER BY seq",
+            session,
+        )
+    ]
+
+
+def test_a_second_request_keeps_the_answer_to_the_first(moves: Moves) -> None:
+    """KONZEPT E-66: the `release_*` columns hold only the newest request, so the next request of the session replaces
+    the device's `busy` to the one before; the history keeps both requests, the answer and the clearing for good."""
+    _task, session = moves.task()
+    moves.make_short()
+    assert moves.run() == 1
+    first = moves.mark(session).requested_at
+    moves.answer(session, "busy")
+    moves.desk.hub.clock.advance(20)
+    moves.make_short()
+    assert moves.run() == 1
+    second = moves.mark(session)
+    assert (second.outcome, second.requested_at == first) == (None, False)
+    assert release_history(moves, session) == [
+        (1, "requested", first, None, None, False),
+        (2, "answered", first, "busy", None, False),
+        (3, "closed", first, "busy", None, True),
+        (4, "requested", second.requested_at, None, None, False),
+    ]
+
+
+def test_the_history_keeps_the_cut_and_its_prompt(moves: Moves) -> None:
+    """The answer `cutting` with the cut turn's prompt is kept with the request; the `stopping` and `stopped` that name
+    the same prompt again add nothing, and the end clears the mark."""
+    _task, session, prompt = _cut_scene(moves)
+    assert moves.run() == 1
+    requested = moves.mark(session).requested_at
+    moves.answer(session, "cutting")
+    moves.end(session, cut=prompt)
+    assert release_history(moves, session) == [
+        (1, "requested", requested, None, prompt, False),
+        (2, "answered", requested, "cutting", prompt, False),
+        (3, "closed", requested, "cutting", prompt, True),
+    ]
+
+
 def test_a_cut_does_not_wait_for_the_cooldown(moves: Moves) -> None:
     task, session, _prompt = _cut_scene(moves)
     moves.desk.execute("UPDATE hub.task SET moved_at = %s WHERE id = %s", moves.now(), task)
