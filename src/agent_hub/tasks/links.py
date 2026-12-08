@@ -69,8 +69,8 @@ def _task_row(connection: Connection, task_id: UUID) -> TaskRow | None:
     return None if row is None else TaskRow(*row)
 
 
-def _readable(connection: Connection, user: UUID, task_id: UUID) -> TaskRow:
-    """The task if the user reads it (`404 not_found` otherwise)."""
+def readable_task(connection: Connection, user: UUID, task_id: UUID) -> TaskRow:
+    """The task if the user reads it (`404 not_found` otherwise, also for an unknown task; the pins of ADR-715 too)."""
     task = _task_row(connection, task_id)
     if task is None or not rights.can(connection, user, rights.TASK_READ, wg_id=task.wg_id):
         raise HubError("not_found")
@@ -117,7 +117,7 @@ def create(
         raise HubError("request_invalid", detail={"pointers": ["/to_task_id"]})
     now = context.clock()
     with context.pool.connection() as connection, connection.transaction():
-        task = _readable(connection, user, task_id)
+        task = readable_task(connection, user, task_id)
         other = _task_row(connection, to_task_id)
         if (
             other is None
@@ -207,7 +207,7 @@ def delete(context: HubContext, user: UUID, task_id: UUID, link_id: UUID) -> dic
         ).fetchone()
         if stored is None or task_id not in (stored[2], stored[3]):
             raise HubError("not_found")
-        _readable(connection, user, task_id)
+        readable_task(connection, user, task_id)
         tasks = cast(tuple[TaskRow, TaskRow], tuple(_task_row(connection, stored[index]) for index in (2, 3)))
         if not any(rights.can(connection, user, rights.TASK_WRITE, wg_id=task.wg_id) for task in tasks):
             raise HubError("forbidden")
@@ -217,7 +217,7 @@ def delete(context: HubContext, user: UUID, task_id: UUID, link_id: UUID) -> dic
 
 def list_links(connection: Connection, user: UUID, task_id: UUID) -> dict[str, Any]:
     """`GET /v1/tasks/{task}/links` (module docstring)."""
-    _readable(connection, user, task_id)
+    readable_task(connection, user, task_id)
     others = connection.execute(
         "SELECT DISTINCT t.wg_id FROM hub.task_link l JOIN hub.task t"
         " ON t.id = CASE WHEN l.from_task_id = %s THEN l.to_task_id ELSE l.from_task_id END"

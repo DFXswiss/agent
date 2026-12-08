@@ -39,6 +39,7 @@ BEGIN
   RETURN NEW;
 END
 $$;
+REVOKE ALL ON FUNCTION hub.session_binding_fixed() FROM PUBLIC;
 
 CREATE TRIGGER session_binding_fixed BEFORE UPDATE OF bound_family, bound_model_id ON hub.session
   FOR EACH ROW EXECUTE FUNCTION hub.session_binding_fixed();

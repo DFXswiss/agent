@@ -325,6 +325,16 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("created_by", U),
         ("created_at", TS),
     ],
+    # the tasks a person pinned to the top of "Who started whom" (ADR-715, migration 0096_task_pins): IDs and the
+    # times; an unpin ends the row, the hub does not delete it (E-66)
+    "task_pin": [
+        ("id", U),
+        ("user_id", U),
+        ("task_id", U),
+        ("org_id", U),
+        ("pinned_at", TS),
+        ("unpinned_at", TS),
+    ],
     # KOR-39, migration 0011 (ADR-076): the attention record of a task, a projection
     "task_attention": [
         ("task_id", U),
@@ -390,6 +400,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("draft_missing_since", TS),  # DRAFT-PR, migration 0066_pr_missing: the "no PR" mark of the session's task
         ("github_wait_until", TS),  # HOT-52, migration 0074 (ADR-370)
         ("github_wait_at", TS),
+        ("bound_family", T),  # ADR-791, migration 0097_session_model_binding: the session's provider family
+        ("bound_model_id", T),  # and its model, both fixed for its lifetime
     ],
     # 2.4.2 context checkpoints and pull-request links (KOR-33, ADR-072)
     "context_object": [
@@ -1207,13 +1219,15 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
     # the append-only guard, the numbering triggers of the main agents (KOR-52, migration 0037) and the status rule of
     # the ticket fields (KOR-77, migration 0044), and the one way terminal output leaves the event table (HOT-37,
     # migration 0051), prepared the same for the browser's pictures (HOT-37, migration 0051), and the guard of the kept
-    # presence rows, also against the previous hub code (migration 0095_device_presence_kept)
+    # presence rows, also against the previous hub code (migration 0095_device_presence_kept), and the guard of a
+    # session's model binding (ADR-791, migration 0097_session_model_binding)
     assert functions == [
         ("device_presence_kept",),
         ("prune_browser",),
         ("prune_terminal",),
         ("refuse_change",),
         ("session_agent_path",),
+        ("session_binding_fixed",),
         ("task_number",),
         ("task_status",),
     ]
@@ -1267,6 +1281,7 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         ("push_subscription", "endpoint"),  # migration 0067 (ADR-456)
         ("agent", "user_id, gen) WHERE (gen IS NOT NULL"),  # ADR-432, migration 0087_agents_alongside
         ("personal_rules_use", "owner_id, wg_id"),  # migration 0075_personal_rules_per_workgroup (ADR-478)
+        ("task_pin", "user_id, task_id) WHERE (unpinned_at IS NULL"),  # one open pin, ADR-715, 0096_task_pins
     ],
 )
 def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns: str) -> None:
@@ -1326,6 +1341,9 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("task_link", "(LEAST(from_task_id, to_task_id), GREATEST(from_task_id, to_task_id), kind)"),
         ("task_link", "(from_task_id)"),
         ("task_link", "(to_task_id)"),
+        # ADR-715, migration 0096_task_pins: the open pins of a person in an organization, and the pins of a task
+        ("task_pin", "(user_id, org_id, pinned_at DESC) WHERE (unpinned_at IS NULL)"),
+        ("task_pin", "(task_id)"),
         # the time window of the audit lists, migration 0084_audit_time_window (rule E-58)
         ("audit", "(org_id, at) WHERE (org_id IS NOT NULL)"),
         ("audit", "(actor_id, at) WHERE ((actor_id IS NOT NULL) AND (org_id IS NULL))"),
@@ -1545,6 +1563,9 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # the market prices (ADR-477 section 7) are append-only for the writer by its grant alone: no refuse-change
             # trigger, since a restore replaces the seeded rows (`agent_hub.backup.restore.insert`)
             assert granted == {"SELECT", "INSERT"}, table
+        elif table == "task_pin":
+            # a pin is ended, never deleted (E-66; ADR-715, migration 0096_task_pins)
+            assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         elif table == "task_link":
             # a link is created or deleted, never changed (ADR-455 section 4, migration 0082_task_links)
             assert granted == {"SELECT", "INSERT", "DELETE"}, table
@@ -1575,6 +1596,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "prune_terminal",
         "prune_browser",
         "device_presence_kept",
+        "session_binding_fixed",
     )
     for function in functions:
         function_acl = owner.execute("SELECT proacl::text FROM pg_proc WHERE proname = %s", (function,)).fetchone()
