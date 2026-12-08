@@ -268,9 +268,12 @@ drop unknown entry types silently). A 62 MB transcript resumed in 2.8 s, one com
 compacted transcripts resume across VMs. Damaged lines are never reported. Details: `decisions/KOR-33.md`.
 
 ## Consequences
-- Idea 40/43.4/39/§16 hold after stop, failure, VM deletion, more than seven days and on another VM or device, and
-  after close within `AGENT_HUB_CONTEXT_CLOSED_DAYS` (default 30 days, ADR-111 §1).
-- The hub stores large opaque objects (MB to GB per task); quotas and the cascade bound it.
+- Idea 40/43.4/39/§16 hold after stop, failure, VM deletion, more than seven days and on another VM or device (there
+  only for a checkpoint within `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB by default since the ADR-111 addendum of
+  2026-12-08; a larger one stays on its device), and after close within `AGENT_HUB_CONTEXT_CLOSED_DAYS` (default 30
+  days, ADR-111 §1).
+- The hub stores opaque objects (checkpoints up to 32 MiB by default, logs up to 8 GiB); quotas and the cascade bound
+  them.
 - The transcript format is internal to Claude Code and may change; the version rule and the reported fallback keep
   a broken format visible instead of losing the task.
 - The `RESTART_LINE` path of RUN-05 stays only as the reported emergency path.
