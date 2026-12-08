@@ -11,9 +11,11 @@ prompt_event_id?}` with the session (`listing`). A request starts no cooldown: o
 written by `carry_over`), never `busy` or a timeout.
 
 **Held back** (`held`, `moving`): while the mark is open on a session that has not begun to end, and while the session
-is `stopping` with reason `device_short`, the hub routes new prompts to it as today but lists none of them to the
-device and creates no session for them (`agent_hub.tasks.service.add_prompt`); the end creates the next session with
-all of them. A new operation of the task's sessions fails its registration call with `503 unavailable`,
+is `stopping` with reason `device_short` and no person asked to stop it (`PERSON_STOP_SQL`), the hub routes new prompts
+to it as today but lists none of them to the device and creates no session for them
+(`agent_hub.tasks.service.add_prompt`); the end creates the next session with all of them. After a person's stop the end
+creates none (`prompts.carry_over`), so a prompt then is not held back: it creates the next main session at once, as
+for every ending session. A new operation of the task's sessions fails its registration call with `503 unavailable`,
 `detail.reason` `device_short` and `Retry-After` (`refuse_operation`, called by `agent_hub.operations.register` under
 `AUDIT_LOCK` and the task lock): the transaction rolls back, so no `rejected` operation and no params event is stored,
 the bound never counts it, and the runner registers it again later.
@@ -101,7 +103,16 @@ OPEN_SQL = "(s.release_requested_at IS NOT NULL AND s.release_closed_at IS NULL)
 """SQL over `hub.session s`: the mark is open."""
 STOPPING_SHORT_SQL = f"(s.state = 'stopping' AND s.state_reason = '{REASON}')"
 """SQL over `hub.session s`: the device ends the session for a move."""
-HELD_SQL = f"(({OPEN_SQL} AND s.state NOT IN ('stopping', 'stopped', 'failed')) OR {STOPPING_SHORT_SQL})"
+PERSON_STOP_SQL = (
+    "EXISTS (SELECT 1 FROM hub.audit a WHERE a.session_id = s.id AND a.action = 'session.control'"
+    " AND a.detail->>'action' = 'stop')"
+)
+"""SQL over `hub.session s`: a person asked to stop the session (`session.control` `stop`, the guard of
+`prompts.carry_over`)."""
+HELD_SQL = (
+    f"(({OPEN_SQL} AND s.state NOT IN ('stopping', 'stopped', 'failed'))"
+    f" OR ({STOPPING_SHORT_SQL} AND NOT {PERSON_STOP_SQL}))"
+)
 """SQL over `hub.session s`: the hub holds back the session's prompts and its task's operations (module docstring)."""
 
 

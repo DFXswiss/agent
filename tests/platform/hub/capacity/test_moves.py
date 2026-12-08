@@ -1029,6 +1029,36 @@ def test_a_session_stopped_by_a_person_during_a_release_creates_no_next_session(
     assert not moves.mark(session).open
 
 
+def test_a_prompt_after_a_persons_stop_while_stopping_for_the_move_gets_a_session(moves: Moves) -> None:
+    """Review 2 of d4ce156: a person stops the session while the device ends it for the move (`stopping` with
+    `device_short`). Its end creates no next session after a person's stop (`prompts.carry_over`), so a prompt then is
+    not held back: like for every ending session it creates the next main session at once, which takes it, and the
+    end creates no further one."""
+    task, session = moves.task()
+    moves.make_short()
+    assert moves.run() == 1
+    moves.answer(session, "releasing")
+    seq = moves.outbox.position(moves.short) + 1
+    moves.outbox.statuses(moves.outbox.transition(seq, session, "stopping", marks.REASON))
+    response = moves.desk.scene.writer.browser.post(f"/v1/sessions/{session}/control", json={"action": "stop"})
+    assert response.status_code == 200, response.text
+    assert moves.desk.rows("SELECT state, state_reason FROM hub.session WHERE id = %s", session) == [
+        ("stopping", marks.REASON)
+    ]
+    with moves.desk.hub.pool.connection() as connection:
+        assert marks.held(connection, [session], gate=True) == set()
+        assert not marks.moving(connection, task)
+    follow = moves.prompt(task)
+    found = moves.mains(task)
+    assert [row[1] for row in found] == ["stopping", "requested"]
+    successor = found[1][0]
+    seq = moves.outbox.position(moves.short) + 1
+    moves.outbox.statuses(moves.outbox.transition(seq, session, "stopped", marks.REASON))
+    assert [(row[0], row[1]) for row in moves.mains(task)] == [(session, "stopped"), (successor, "requested")]
+    assert [p.event_id for p in moves.routed(task)[successor].pending] == [follow]
+    assert moves.desk.task(task)["state"] != "idle"
+
+
 def test_the_watchdogs_stalled_end_clears_the_mark_and_creates_the_next_session(moves: Moves) -> None:
     task, session = moves.task()
     moves.make_short()

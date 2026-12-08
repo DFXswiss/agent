@@ -180,7 +180,7 @@ which the device ends a released session `stopping` and `stopped` is the session
 (`contracts/enums/session-failure-reasons.json`), the reason of the request and of the audit row `task.moved` is
 `contracts/common.json#/$defs/move_reason`. The `release_*` columns hold only the newest request of the session, which
 the next request replaces; every request, answer, cut and clearing is kept for good in `session_release` [AO] (KONZEPT
-E-66, the hub does not delete; table below), and `moved_from` restricts the delete of the session it names (`ON DELETE
+E-66, the hub does not delete; table above), and `moved_from` restricts the delete of the session it names (`ON DELETE
 RESTRICT`). A test run handed to a device with room (ADR-631 §8) is booked on the
 operation row (`operation.handed_to`, `handed_object`, `handed_mib`) and a handed CI check in `hub.ci_handover` (the
 migration `handed_runs`, implementation step 5); a child placed on another device keeps its instructions in
