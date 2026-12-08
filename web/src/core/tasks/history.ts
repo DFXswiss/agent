@@ -26,8 +26,9 @@ import { isRecord } from '../registry';
 import type { EventEntry } from '../store/slices/events';
 import { memoize } from '../store/selectors';
 import type { ScopeEvents } from '../store/slices/events';
+import { show } from '../store/focus';
 import { setPage } from '../store/slices/pages';
-import type { StoreState } from '../store/store';
+import type { Store, StoreState } from '../store/store';
 import { TITLE_KIND } from './directory';
 import { type FieldValue, parseSet, setComplete, TASK_FIELDS_KIND, type TaskFieldSet } from './fields';
 import { type LinkChoice, linkSide, LINK_KINDS, type LinkKind } from './links';
@@ -53,6 +54,33 @@ export const HISTORY_KINDS = [TITLE_KIND, TASK_FIELDS_KIND] as const;
  */
 export const historyKey = (wg: string, task: string, kind: string): string =>
   pagesKey({ org: '', scope: wg, query: { kinds: [kind], task } });
+
+/**
+ * The shown tab's paged lists of the task's history events (`historyKey`): created and registered by key while the tab
+ * is shown (`core/store/focus.ts`; by key only, the task's bulk events stay skipped); the returned function ends the
+ * registrations and removes the lists. Only the tab creates them: `loadHistory` records its reads into lists that
+ * exist, so a reading that ends after the tab closed leaves none behind.
+ */
+export function showHistory(store: Store, wg: string, task: string): () => void {
+  const keys = HISTORY_KINDS.map((kind) => historyKey(wg, task, kind));
+  HISTORY_KINDS.forEach((kind, index) =>
+    setPage(store, keys[index]!, {
+      status: 'ready',
+      code: null,
+      before: null,
+      list: { scope: wg, query: { kinds: [kind], task } },
+    }),
+  );
+  const releases = keys.map((key) => show(store, { scope: wg, key }));
+  return () => {
+    for (const release of releases) release();
+    store.update('pages', (pages) => {
+      const rest = { ...pages };
+      for (const key of keys) delete rest[key];
+      return rest;
+    });
+  };
+}
 
 export type HistoryValue =
   | { readonly type: 'none' }
@@ -432,14 +460,10 @@ export async function loadHistory(
   const unverifiedEvents: UnverifiedEvent[] = [];
   const readKind = async (kind: string) => {
     const key = historyKey(wg, task, kind);
-    // the read is a paged list from the start of its first page on: the event store keeps its events while the tab
-    // shows them, and raises its boundary when it still drops one (no silent gap, ADR-086 section 1)
-    setPage(context.store, key, {
-      status: 'ready',
-      code: null,
-      before: null,
-      list: { scope: wg, query: { kinds: [kind], task } },
-    });
+    // the read is the shown tab's paged list (`showHistory`) from the start of its first page on: the event store keeps
+    // its events, and raises its boundary when it still drops one (no silent gap, ADR-086 section 1); without a shown
+    // tab there is no list, and none is created
+    if (context.store.getState().pages[key] !== undefined) setPage(context.store, key, { before: null });
     let before: number | null = NEWEST;
     let count = 0;
     for (let page = 0; page < EVENT_PAGES && before !== null; page += 1) {
