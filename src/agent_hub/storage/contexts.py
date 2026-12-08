@@ -2,11 +2,10 @@
 
 The commit of a checkpoint deletes what it supersedes (`agent_hub.contexts.store.commit`). Two things are left here:
 
-- **Closed tasks** (`closed`, `retention`). A task closed `AGENT_HUB_CONTEXT_CLOSED_DAYS` (default 7, ADR-111
-  addendum 2026-12-07) days ago loses its checkpoints; its logs (the full outputs of test runs and work VM jobs,
-  ADR-080; since HOT-37 part 2) go `LOG_CLOSED_DAYS` (30) days after closing, as before the addendum. A prompt to it
-  later starts the documented emergency path (`context_missing`: the new session reads the task's messages, ADR-072
-  section 7) instead of the original conversation. The job `storage.context_retention` deletes them.
+- **Closed tasks** (`closed`). A task closed `AGENT_HUB_CONTEXT_CLOSED_DAYS` (default 30) days ago loses its
+  checkpoints and its logs (the full outputs of test runs and work VM jobs, ADR-080; since HOT-37 part 2). A prompt
+  to it later starts the documented emergency path (`context_missing`: the new session reads the task's messages,
+  ADR-072 section 7) instead of the original conversation. The job `storage.context_retention` deletes them.
 - **Superseded checkpoints** of the stored backlog (`superseded`): what the commit rule deletes - the complete
   checkpoints of a task beyond `AGENT_HUB_CONTEXT_KEEP` - unless a successor still waits to restore it
   (`agent_hub.contexts.store.UNPINNED`). The commits keep the rule; the cleanup (`agent_hub.storage.cleanup`) applies
@@ -23,7 +22,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -46,25 +45,12 @@ class Rule:
     params: Mapping[str, Any] = field(default_factory=dict)
 
 
-LOG_CLOSED_DAYS = 30
-"""Days a closed task keeps its logs (HOT-37 part 2; unchanged by the addendum of 2026-12-07)."""
-
-
-def closed(cutoff: datetime, kind: str) -> Rule:
-    """Objects of `kind` (`context` or `log`; complete or uploading) of tasks closed before `cutoff`."""
+def closed(cutoff: datetime) -> Rule:
+    """Checkpoints and logs (complete or uploading) of tasks closed before `cutoff`."""
     return Rule(
-        "o.kind = %(kind)s AND EXISTS (SELECT 1 FROM hub.task t WHERE t.id = o.task_id AND t.state = 'closed'"
+        "EXISTS (SELECT 1 FROM hub.task t WHERE t.id = o.task_id AND t.state = 'closed'"
         " AND t.closed_at < %(cutoff)s FOR SHARE)",
-        {"cutoff": cutoff, "kind": kind},
-    )
-
-
-def retention(now: datetime, closed_days: int) -> tuple[Rule, Rule]:
-    """The rules for closed tasks at `now` (module docstring): checkpoints after `closed_days`, logs after
-    `LOG_CLOSED_DAYS`."""
-    return (
-        closed(now - timedelta(days=closed_days), "context"),
-        closed(now - timedelta(days=LOG_CLOSED_DAYS), "log"),
+        {"cutoff": cutoff},
     )
 
 

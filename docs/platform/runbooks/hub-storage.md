@@ -8,7 +8,7 @@ Commands run on the hub device with the hub's environment (`AGENT_HUB_*`), like 
 
 | Data | Bound | Where |
 |---|---|---|
-| Context checkpoints | the transcript, a git reference and only what git does not hold, never `bundles/`; at most `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` (500 MiB) each; `AGENT_HUB_CONTEXT_KEEP` (1) per task; a closed task's after `AGENT_HUB_CONTEXT_CLOSED_DAYS` (7) days, its logs after 30 days | the runner before sealing; the chunk upload; the commit; job `storage.context_retention` (hourly) |
+| Context checkpoints | the transcript, a git reference and only what git does not hold, never `bundles/`; at most `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` (500 MiB) each; `AGENT_HUB_CONTEXT_KEEP` (1) per task; a closed task's (and its logs) after `AGENT_HUB_CONTEXT_CLOSED_DAYS` (30) days | the runner before sealing; the chunk upload; the commit; job `storage.context_retention` (hourly) |
 | Terminal recording (`session.terminal`) | none (rule E-46): the hub refuses the kind; every stored event goes | `storage-cleanup --phase terminal` once (section 3), `hub.prune_terminal` |
 | Tool, file and run events | `input`, `result_summary`, `patch` at most 8192 characters; `workvm.run` output head and tail (8192), the whole output in its log | the runner before sealing |
 | Outbox receipts | an hour, below the device's position | job `outbox.prune_receipts` (10 min) |
@@ -92,7 +92,7 @@ AGENT_HUB_OWNER_DATABASE=… agent-hub storage-reclaim --plain          # withou
   PostgreSQL, not in it: mount any directory of the database's file system read-only into the hub's container (for
   example the parent of the data directory) and name that mount. Without the setting the three lines are left out.
 - Alert `agent-hub-data-volume-warning` (warning, 10 min): above 80 % used. Look at `agent_hub_table_bytes`; the usual
-  cause is `context_chunk`. The job `storage.context_retention` removes the checkpoints of tasks closed 7 days ago;
+  cause is `context_chunk`. The job `storage.context_retention` removes the checkpoints of tasks closed 30 days ago;
   `agent-hub storage-cleanup --phase contexts --closed-days 1` frees sooner (section 3).
 - Alert `agent-hub-data-volume-critical` (critical, 5 min): above 90 % used. PostgreSQL stops at 100 %. Free space now:
   the cleanup above, docker build caches of the host, or grow the volume. Deleted rows are reused by the tables, the

@@ -124,8 +124,8 @@ DEFAULT_CONTEXT_MAX_OBJECT_BYTES = 500 * MIB
 DEFAULT_CONTEXT_KEEP = 1
 """Only the newest complete checkpoint of a task is needed to continue it (HOT-37, ADR-111 section 1)."""
 MAX_CONTEXT_KEEP = 1000
-DEFAULT_CONTEXT_CLOSED_DAYS = 7
-"""Days a closed task keeps its checkpoint (ADR-111 addendum 2026-12-07; its logs keep 30 days)."""
+DEFAULT_CONTEXT_CLOSED_DAYS = 30
+"""Days a closed task keeps its checkpoint (ADR-111 section 1)."""
 MAX_CONTEXT_CLOSED_DAYS = 3650
 DEFAULT_CONTEXT_ORG_BYTES = 200 * GIB
 DEFAULT_LOG_KEEP = 500

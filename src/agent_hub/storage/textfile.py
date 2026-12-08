@@ -25,7 +25,7 @@ bound shows up here first.
 **The data volume** (ADR-111 addendum 2026-12-07: on that day the database's disk ran full and PostgreSQL stopped).
 `AGENT_HUB_DATA_VOLUME_DIR` names a directory on the file system that holds the database (a read-only mount of it in
 the hub's container is enough); `statvfs` of it gives size and free space. The rules `agent-hub-data-volume-warning`
-(used ratio at least 0.8 for 10 minutes) and `agent-hub-data-volume-critical` (at least 0.9 for 5 minutes) fire before
+(used ratio above 0.8 for 10 minutes) and `agent-hub-data-volume-critical` (above 0.9 for 5 minutes) fire before
 it is full. A directory that cannot be measured (gone, unmounted) leaves the three lines out, so the textfile of the
 other metrics still arrives; the absent series is no alert of its own.
 """

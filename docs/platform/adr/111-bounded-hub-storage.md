@@ -1,7 +1,7 @@
 # ADR-111: A checkpoint holds only what git does not hold
 
-Status: Accepted (2026-11-30); addendum 2026-12-07 (retention 7 days, 500 MiB per checkpoint, no Git bundles, data
-volume alert)
+Status: Accepted (2026-11-30); addendum 2026-12-07 (500 MiB per checkpoint, no Git bundles, data volume alert,
+autovacuum)
 
 - [KONZEPT](../KONZEPT.md): –
 - Deviates from DESIGN.md: no
@@ -61,7 +61,7 @@ the database.**
   successor after a device failure (`session.restore_object`, ADR-087 §3) is never pruned before that successor has completed one of its
   own.
 - **Closed tasks.** A closed task is not continued unless someone reopens it with a prompt. Its checkpoints are deleted
-  `AGENT_HUB_CONTEXT_CLOSED_DAYS` (default **30**; **7** since the addendum of 2026-12-07) days after closing (job `storage.context_retention`, hourly, one
+  `AGENT_HUB_CONTEXT_CLOSED_DAYS` (default **30**) days after closing (job `storage.context_retention`, hourly, one
   object per transaction; the delete repeats the condition in the same statement, so a task reopened meanwhile keeps
   them). Reason: a follow-up of a closed task - a review comment, a failed release - comes within
   days; four weeks cover a review cycle and a release with margin, and with the reference the checkpoints of that
@@ -155,7 +155,7 @@ the audit (224 MB), going down as the open tasks take new checkpoints; growth fr
 
 ## Consequences
 - The checkpoint tables stop growing with the size of the repositories; they grow with the work done in the sessions
-  and give the checkpoints of closed tasks back after 30 days (7 since the addendum of 2026-12-07). Existing full checkpoints are replaced by small ones as
+  and give the checkpoints of closed tasks back after 30 days. Existing full checkpoints are replaced by small ones as
   the tasks go on (one per task since part 2) or go with the cleanup.
 - No terminal recording is available any more (E-46); the session's conversation and tool calls are. The deletion
   cannot be undone except from a backup taken before it. New hub migration 0051 (`hub.event_pruned`, `hub.prune_terminal`); new setting
@@ -170,18 +170,17 @@ the audit (224 MB), going down as the open tasks take new checkpoints; growth fr
 On 7 December the data disk of the hub (100 GiB) ran full and PostgreSQL stopped. Almost all of it was
 `hub.context_chunk`: 55 GB with its TOAST table for 35 GB of live checkpoints. New checkpoint bytes went from below
 1 GB a day (24 to 30 November) to 7.9 GB on 3 December and 11 GB by 14:00 UTC on 7 December; 651 closed tasks held
-24 GB, and single checkpoints reached 1.3 GB. The owner decided:
+24 GB, and single checkpoints reached 1.3 GB. The measures below bound what the hub receives and watch its disk; none
+of them makes the hub delete anything it does not delete today ([KONZEPT E-66](../KONZEPT.md#e-66), the same day: the
+hub does not delete). A shorter retention of closed tasks (7 instead of 30 days) and removing a refused upload at the
+refusal instead of after 6 hours were proposed and are left out: both would delete more, and E-66 leaves the
+existing deletion points to the owner ([Offene Abweichungen](../KONZEPT.md#d-offen)).
 
-1. **Retention of closed tasks: 7 days.** `AGENT_HUB_CONTEXT_CLOSED_DAYS` defaults to **7** (was 30). Closing cannot
-   be undone; a prompt to a closed task within the window still continues the original conversation, after it the
-   new main session takes `context_missing` (section 1). Only the checkpoints (`kind = 'context'`) follow the setting:
-   the logs of a closed task keep the 30 days of HOT-37 part 2 (`agent_hub.storage.contexts.LOG_CLOSED_DAYS`), events,
-   audit and everything else are untouched. The job `storage.context_retention` (hourly, one object per transaction,
-   at most 500 objects per rule and pass) removes the backlog after the deployment by itself; no migration deletes.
+1. **Retention of closed tasks: unchanged.** `AGENT_HUB_CONTEXT_CLOSED_DAYS` keeps its default of 30 days (section 1).
 2. **At most 500 MiB per checkpoint.** `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` defaults to **500 MiB** (was 8 GiB). The
-   hub refuses the chunk that would cross it (`413 quota_exceeded`, `detail.quota {scope: "object", limit, used}`) and,
-   in the transaction of the audit row `session.context_refused`, removes what the upload stored before - a refused
-   upload never holds the disk for the 6 hours until `contexts.expire`. The runner ends the object `refused` (log line
+   hub refuses the chunk that would cross it (`413 quota_exceeded`, `detail.quota {scope: "object", limit, used}`) and
+   writes the audit row `session.context_refused`; what the upload stored before goes, as for every interrupted
+   upload, after 6 hours without a chunk (`contexts.expire`). The runner ends the object `refused` (log line
    `upload_refused code=quota_exceeded scope=object limit=… size=…`; the session's checkpoint is not saved at the hub,
    the device keeps its local copy) and keeps the limit: a later object above it is refused on the device before a
    chunk is sent (`local=1`). The hub cannot refuse before the first chunk: it learns the size only at the commit.

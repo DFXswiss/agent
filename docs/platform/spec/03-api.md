@@ -37,7 +37,7 @@ this document for semantics. Both implementations validate inbound messages agai
 in the hub process), `SIGNING_KEY` (Ed25519 seed hex), `HUB_KEY_ID`, `PLATFORM_ROOT_KEY` (b64u), `HOST`, `PORT`
 (default 8788), `STATIC_DIR` (default package `static/`), `DEVICE_ONLINE_SECONDS` (30), `PLATFORM_BUDGET_USD_PER_ORG_DAY`
 (empty = unlimited), `MODEL_CATALOG` (path of the model catalog file, same format as the runner's, source of `/v1/config.models`),
-`CONTEXT_MAX_OBJECT_BYTES` (500 MiB per context checkpoint or log, ADR-111 addendum 2026-12-07; 8 GiB before), `CONTEXT_KEEP` (1 complete checkpoint per task since HOT-37, 1–1000), `CONTEXT_CLOSED_DAYS` (7, ADR-111 addendum 2026-12-07; the logs of a closed task keep 30 days),
+`CONTEXT_MAX_OBJECT_BYTES` (500 MiB per context checkpoint or log, ADR-111 addendum 2026-12-07; 8 GiB before), `CONTEXT_KEEP` (1 complete checkpoint per task since HOT-37, 1–1000), `CONTEXT_CLOSED_DAYS` (30, ADR-111),
 `TEXTFILE_DIR` (absolute path of the node_exporter textfile directory for `agent_hub.prom`; unset: no file; ADR-111 §4),
 `DATA_VOLUME_DIR` (absolute path of an existing directory on the database's file system; unset: its size and free space are not measured; ADR-111 addendum 2026-12-07),
 `CONTEXT_ORG_BYTES` (200 GiB of checkpoints per organisation; all three ADR-072 §6, 1 to 2^53−1 bytes). `HUB_KEY_ID` MUST match `[a-z0-9-]{1,64}` (required by the reused `HubSigner`). Tests: `AGENT_HUB_TEST_POSTGRES`.
@@ -1621,6 +1621,6 @@ same pair and kind under another link ID).
 | Session idle → suspend | 30 min (config `AGENT_RUNNER_SESSION_IDLE_SECONDS`) |
 | VM idle → stop | 30 min (config `AGENT_RUNNER_VM_IDLE_SECONDS`) |
 | Subagents | settings of the hub, 0 = no limit (ADR-088 §2): `AGENT_HUB_SUBAGENT_MAX_DEPTH` (default 5), `…_MAX_RUNNING` per task (50; children not ended and not suspended), `…_MAX_TOTAL` per task (0), `…_MAX_RUNTIME_SECONDS` per child (0); published in `/v1/config` `limits` and the device state section `limits` |
-| Context checkpoints (ADR-072 §6) | chunk ≤ 2 MiB of compressed plaintext (sealed + 28 B); per checkpoint 500 MiB (8 GiB before the ADR-111 addendum of 2026-12-07; a refused upload is removed at once), kept 1 per task (HOT-37), 200 GiB per organisation (config `AGENT_HUB_CONTEXT_*`); an upload without a new chunk for 6 h is removed (job `contexts.expire`, every 10 min) |
+| Context checkpoints (ADR-072 §6) | chunk ≤ 2 MiB of compressed plaintext (sealed + 28 B); per checkpoint 500 MiB (8 GiB before the ADR-111 addendum of 2026-12-07), kept 1 per task (HOT-37), 200 GiB per organisation (config `AGENT_HUB_CONTEXT_*`); an upload without a new chunk for 6 h is removed (job `contexts.expire`, every 10 min) |
 | List reads (ADR-086 §2) | pages: events and logs ≤ 1000 (default 200), lists ≤ 200 (default 50); hard caps without paging: whiteboard history 10 000 events, invitations 1 000, device lists 10 000, the log of `GET /v1/platform/enrollments` 10 000 entries, monitoring overview 2 000 sessions; UI health read 10 000 rows |
 | UI health report | body ≤ 8 KiB, ≤ 64 views; per view `count` ≤ 100 000, `blocked_ms` ≤ 3 600 000, `max_bucket` ≤ 6; versions other than the hub's own count as `other`; kept 90 days; anonymous rate limit |

@@ -49,9 +49,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "context_object": (
             "retention",
             "AGENT_HUB_CONTEXT_KEEP (1) per task at the commit; at most AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES (500 MiB)"
-            " each, a refused upload removed at once; checkpoints of closed tasks after AGENT_HUB_CONTEXT_CLOSED_DAYS"
-            " (7), their logs after 30 days (storage.context_retention); logs AGENT_HUB_LOG_KEEP per task; uploads"
-            " without a chunk for 6 h (contexts.expire)",
+            " each; closed tasks after AGENT_HUB_CONTEXT_CLOSED_DAYS (30) (storage.context_retention); logs"
+            " AGENT_HUB_LOG_KEEP per task; uploads without a chunk for 6 h, also a refused one (contexts.expire)",
         ),
         "context_chunk": ("retention", "the chunks of context_object (cascade)"),
         "context_start_failure": (

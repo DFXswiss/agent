@@ -47,7 +47,7 @@ def test_complete_configuration() -> None:
     assert config.context_keep == 1  # only the newest checkpoint (HOT-37, ADR-111 section 1)
     assert config.context_org_bytes == 200 * 1024**3
     # the storage bounds (HOT-37, ADR-111; addendum 2026-12-07)
-    assert config.context_closed_days == 7
+    assert config.context_closed_days == 30
     assert config.data_volume_dir is None
     assert config.log_keep == 500
     assert config.log_org_bytes == 100 * 1024**3
