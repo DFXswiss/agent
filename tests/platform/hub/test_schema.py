@@ -1267,6 +1267,7 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         ("push_subscription", "endpoint"),  # migration 0067 (ADR-456)
         ("agent", "user_id, gen) WHERE (gen IS NOT NULL"),  # ADR-432, migration 0087_agents_alongside
         ("personal_rules_use", "owner_id, wg_id"),  # migration 0075_personal_rules_per_workgroup (ADR-478)
+        ("hosted_orchestrator_task", "user_id"),  # ADR-763, migration 0096_hosted_orchestrator_one_per_user
     ],
 )
 def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns: str) -> None:

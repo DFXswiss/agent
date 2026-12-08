@@ -39,8 +39,21 @@ state of its task, also a closed one - the answer is `409 orchestrator_unavailab
 check runs under the user's advisory lock (`store.lock_user`, held to the commit), so of concurrent creations exactly
 one commits and every other one sees its row and is refused. A repetition of the creating request (same `task_id`, same
 events) still answers it with `replayed: true`. Every caller goes through this route - the web page, the agent tool
-(`agent-platform api POST /v1/tasks`) and any other client - so the rule holds for all of them. No migration: users
-who got several before keep their rows (§4), so no unique index on `user_id` is possible yet.
+(`agent-platform api POST /v1/tasks`) and any other client - so the rule holds for all of them.
+
+The database holds the rule as well (§2a): `hub.hosted_orchestrator_task` has a unique index on `user_id` (migration
+`0096_hosted_orchestrator_one_per_user`), and `hosted.mark` writes the row with `ON CONFLICT (user_id) DO NOTHING`
+and answers a row of the user that is there already - whichever path wrote it - with the same `409
+orchestrator_unavailable` (`exists`), writing nothing in either table. The lock stays: it also covers a row only the
+table of 0053 names, and it keeps the refusal ahead of the task's insert.
+
+### 2a. The unique index (added 2026-12-08)
+The pull request of this decision left the index as a later step for when every user has at most one row (§4).
+Measured read-only on production on 2026-12-08: 4 rows of 4 users, no user with more than one, so no clean-up was
+needed. Migration `0096_hosted_orchestrator_one_per_user` first counts the users with more than one row and raises
+when there is one: the run of `agent-hub migrate` ends with `failed migrate`, its transaction applies nothing and the
+deploy stops, instead of skipping the index or choosing rows itself (KONZEPT E-66; §4 leaves such rows to the owner).
+Only then it creates `hosted_orchestrator_task_one_per_user`. The index of 0088 on `(user_id, created_at DESC)` stays.
 
 ### 3. `/orchestrator` gets or creates it and opens it
 - **`GET /v1/me/orchestrator`**: `orchestrator` names the user's hosted orchestrator, also when its task is closed
@@ -53,7 +66,7 @@ who got several before keep their rows (§4), so no unique index on `user_id` is
   continue it when it is resumable, approve its session in the background (ADR-320 §2) and open its task on "Claude
   Code". The texts in German and English say "your orchestrator" in the singular.
 
-### 4. Users who already have several (open, the owner decides)
+### 4. Users who already have several (the owner decides; none on production, §2a)
 Nothing is closed or deleted automatically. Until the owner decides, the hub names one of them - the newest whose task
 is not closed, else the newest (`hosted.THE_ONE_ORDER`) - on the page and in `GET /v1/me/orchestrator`; the others
 stay ordinary tasks of the user with the fixed profile `orchestrator`, their sessions and agents unchanged and their
@@ -62,7 +75,9 @@ named above, close the task of every other open one with the normal close (its s
 `session_ended`), keep all rows, then add a unique index on `hub.hosted_orchestrator_task (user_id)` in a later
 migration once every user has at most one row (which means deleting the rows of the closed extra tasks, or marking the
 one with a flag). The number of affected users is `SELECT count(*) FROM (SELECT user_id FROM
-hub.hosted_orchestrator_task GROUP BY user_id HAVING count(*) > 1) s`; it was not measured on production.
+hub.hosted_orchestrator_task GROUP BY user_id HAVING count(*) > 1) s`; measured on production on 2026-12-08 it was 0,
+and the unique index of §2a now keeps it 0. A user can still have two through a row only the table of 0053 names
+(`hosted_rows`, written by hub code before 0088 during a rollout); for them the order above still decides.
 
 ### 5. What "close" means for the one
 Closing its task (`POST /v1/tasks/{task}/close`, on the task page or by another orchestrator of the person) ends its
@@ -77,8 +92,9 @@ the rule of `agent_hub.agents.hosted.status` before this decision ("`closed`: it
 new one"); ADR-320 §1a now counts a closed one as `resumable`.
 
 ## Consequences
-- Hub: `agents/hosted.py` (`check_new`, `mark` with number 1, `view` of the one, `status` of a closed one resumable).
-  No migration; the table of 0053 keeps naming the one for the previous hub code.
+- Hub: `agents/hosted.py` (`check_new`, `mark` with number 1 and `exists` on a conflict of the unique index, `view` of
+  the one, `status` of a closed one resumable); migration `0096_hosted_orchestrator_one_per_user` (§2a); the table of
+  0053 keeps naming the one for the previous hub code.
 - Contracts (`contracts/changes/ADR-763.md`): reason `exists` of `orchestrator_unavailable`; the descriptions of
   `orchestrator` in `POST /v1/tasks` and of `GET /v1/me/orchestrator`; fixture `valid/closed.json`.
 - Web: `core/agents/hosted.ts` (get or create, `exists` reads again, a closed one is continued), the page without list,
