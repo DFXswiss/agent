@@ -40,6 +40,9 @@ The same file exists in `agent-core` and `agent`. Evidence: `docs/platform/accep
    notification center, and a toast shifts the page by its height for 6 s. The rotation and credential toasts
    (`rotation-toast.tsx`, `credentials.tsx`) stay fixed at the bottom right on phones: rare, right-aligned, low
    (left for ACC-FINAL).
+
+   **Superseded 2026-12-07:** this paragraph remains the M3 history. Notices now use their own row below the exactly
+   64 px action bar; the bar never grows. See 06-web.md §12.1 and `web/e2e/notifications.spec.ts`.
 7. **Flaky tests F3, F4, F5, F8 (AUD-02 §6).** F4 and F5 were product races in the guest and are fixed with a test
    that fails without the fix: a suspended run whose pane end the watcher saw only after the resume failed the resumed
    session (`agent_guest/sessions.py`); the control process installed its signal handlers only after its socket

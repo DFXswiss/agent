@@ -151,7 +151,7 @@ const byColumn =
 const BODY_CHECKS: Readonly<Record<string, Check>> = {
   name: line(100),
   shared: (value) => typeof value === 'boolean',
-  mode: oneOf(['list', 'table']),
+  mode: oneOf(['list', 'table', 'board']),
   columns: (value) =>
     Array.isArray(value) &&
     value.length <= COLUMNS_MAX &&
