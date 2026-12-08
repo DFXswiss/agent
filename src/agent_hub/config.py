@@ -305,7 +305,9 @@ class HubConfig:
     """`AGENT_HUB_MODES_TEST` (`1`): the hub offers the catalogue's test modes (KOR-75; E2E and development only)."""
     capacity_move: bool = False
     """`AGENT_HUB_CAPACITY_MOVE` (`1`): the gate of ADR-631 - the hub sends `capacity_move`, lists release requests to
-    the devices and runs the moves of `agent_hub.capacity` (default `0`: none of it)."""
+    the devices and asks for the moves of `agent_hub.capacity` (default `0`: no release is asked, no prompt held back
+    and no operation refused; an open mark is still cleared - the job's `marks.expire`, the end's carry-over, which
+    completes the move of a session released before - so switching the gate off strands no mark)."""
 
     def signer(self) -> HubSigner:
         """The hub's response and checkpoint signer (reused `agent_core.signing.HubSigner`)."""

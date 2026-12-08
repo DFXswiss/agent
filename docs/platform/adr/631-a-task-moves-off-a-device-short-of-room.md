@@ -617,7 +617,10 @@ open, it is recorded here; the sections above stay as accepted.
 
 1. **The switch.** Everything is behind the hub's `AGENT_HUB_CAPACITY_MOVE`, which stays off until step 5 (#674) is
    merged (decided 2026-12-04). The hub sends `capacity_move` to devices only from then on, so a runner never meets a
-   hub that accepts only part of what it sends. Without `capacity_move` no runner changes anything.
+   hub that accepts only part of what it sends. Without `capacity_move` no runner changes anything. With the switch
+   off the hub asks for no release, holds no prompt back and refuses no operation, but it still clears an open mark
+   (the job's timeout, the session's end) and completes the move of a session released before, so switching it off
+   strands no mark.
 2. **Request identity (section 3).** The device item is named `session_release` (outbox item kinds use underscores)
    and carries the device time `at`, like the other session items. The release request carries `requested_at`, the
    hub's time of the request, and `session_release` echoes it, so the device answers every new request and the hub

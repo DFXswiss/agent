@@ -38,8 +38,9 @@ the session start a new conversation, and the runner reports that. Replays answe
 **A task that moves** (ADR-631 sections 3 and 4, `agent_hub.capacity`): behind the gate `AGENT_HUB_CAPACITY_MOVE`, the
 room of a task whose main session waits (`idle`, `suspended`) on a short device is computed before `append_events`
 (`rebalance.prepare`), and after `lock_task` the prompt asks the device to release the session (`rebalance.on_prompt`,
-which re-reads only the bookings). While a main session is released (its mark is open, or it is `stopping` with
-`device_short` and no person asked to stop it, `session.control` `stop`) a prompt is stored and routed to it as always,
+which re-reads only the bookings). While the gate is on and a main session is released (its mark is open, or it is
+`stopping` with `device_short` and no person asked to stop it, `session.control` `stop`) a prompt is stored and routed
+to it as always,
 but the hub sends no hint and creates no session: the session's end creates the next one, which takes it. After a
 person's stop the end creates no next session, so a prompt creates the next main session at once.
 

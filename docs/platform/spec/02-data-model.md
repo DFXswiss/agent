@@ -161,12 +161,15 @@ stays) and `interruption_ended_at` (its device was back before a move; interrupt
 `failover_of` (the lost session a successor continues), `redeliver_event_id` (the prompt a lost session hands to its
 successor again), `restore_object` (the checkpoint pinned for a successor).
 
-A task that moves off a device short of room (ADR-631, hub migration `0097_task_move_marks`; written only while the hub
-runs with `AGENT_HUB_CAPACITY_MOVE=1`, off until implementation step 5 is merged): on the main session the hub asks to
-release, the mark `release_requested` - `session.release_requested_at` (hub time of the request; not a state, the
-session keeps its state) and `release_closed_at` (cleared again on `busy`, without an answer within `RELEASE_TIMEOUT`,
-or at the end of the session; the mark is open while the first is set and the second is not), `release_target` (the
-device with room the hub chose, `ON DELETE RESTRICT`), `release_cut` (the request cuts a turn that waits for a work VM,
+A task that moves off a device short of room (ADR-631, hub migration `0097_task_move_marks`; a mark is set only while
+the hub runs with `AGENT_HUB_CAPACITY_MOVE=1`, off until implementation step 5 is merged; with the gate off an open
+mark is still cleared - by the job's `marks.expire` and at the end of the session, whose carry-over completes the move
+of a session released before - and kept in `session_release`, so switching the gate off strands no mark): on the main
+session the hub asks to release, the mark `release_requested` - `session.release_requested_at` (hub time of the
+request; not a state, the session keeps its state) and `release_closed_at` (cleared again on `busy`, without an
+answer within `RELEASE_TIMEOUT`, or at the end of the session; the mark is open while the first is set and the second
+is not), `release_target` (the device with room the hub chose, `ON DELETE RESTRICT`), `release_cut` (the request
+cuts a turn that waits for a work VM,
 ADR-631 §6) with `release_event_id` (the queue prompt of that turn, set exactly with a cut; CHECK
 `session_release_mark`), `release_outcome` (`releasing`, `cutting` or `busy`, the device's outbox item
 `session_release`) and `release_need_mib` (integer ≥ 0: the task's need at the request - its work VMs and its starts

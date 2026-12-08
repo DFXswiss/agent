@@ -542,7 +542,8 @@ processes never count the same room twice. With these terms the hub moves a task
 (§4.6.3, §4.6.5), places a new subagent on a device with room when its parent's device has none (§8.3,
 `child_elsewhere`) and hands a `test.run` or a CI check to a device with room (`13-work-vm.md` §12.2a). All of it
 only while the hub runs with `AGENT_HUB_CAPACITY_MOVE=1` (default off, until implementation step 5 of ADR-631 is
-merged).
+merged); with the gate off an open release mark is still cleared (the job `capacity.rebalance`, the session's end)
+and the end of a session released before still completes its move, so switching the gate off strands no mark.
 
 #### 4.6.3 Follow-up prompts
 
