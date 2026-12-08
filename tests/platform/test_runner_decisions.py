@@ -552,7 +552,11 @@ def test_the_allow_list_rules_find_every_break(tmp_path: Path) -> None:
     documents: dict[str, dict[str, object]] = {
         "not-decisions": {"names": {"m": {"A_S": "transport", "B_S": "WV-01"}}},
         "stays": {"names": {"m": {"C_S": "WV-02", "D_S": "WV-01"}}, "settings": {"HOME": "WV-02"}},
-        "WP-01": {"ceiling": 3, "names": {"m": {"E_S": "WV-01", "F_S": "WV-04"}}, "settings": {"VM_CPUS": "WV-03"}},
+        "WP-01": {
+            "ceiling": 4,
+            "names": {"m": {"E_S": "WV-01", "F_S": "WV-04"}, "agent_runner.config": {"G_S": "WV-04"}},
+            "settings": {"VM_CPUS": "WV-03"},
+        },
         "WP-09": {"ceiling": 0},
         "WP-00": {"ceiling": 2, "settings": {"VM_DISK_GIB": "WV-04", "VM_IDLE_SECONDS": "WV-02"}},
         "WP-02": {"ceiling": 2, "settings": {"VM_PREFIX": "WV-01"}, "names": {"agent_runner.config": {"A_S": "WV-04"}}},
@@ -562,13 +566,14 @@ def test_the_allow_list_rules_find_every_break(tmp_path: Path) -> None:
         "not-decisions: WV-01 is no reason",
         "stays: WV-01 is no item that stays",
         "WP-01: WV-04 is no moved or removed item of WP-01",
+        "WP-01: setting of WV-04 belongs to no file of WP-01",
         "WP-00: setting of WV-02 belongs to no file of WP-00",
         "WP-02: setting of WV-01 belongs to no file of WP-02",
     ]
     del documents["WP-02"]
     assert "WP-02.json missing" in file_problems(documents, items, packages)
-    documents["WP-01"]["ceiling"] = 4
-    assert "WP-01: 3 entries, ceiling 4" in file_problems(documents, items, packages)
+    documents["WP-01"]["ceiling"] = 5
+    assert "WP-01: 4 entries, ceiling 5" in file_problems(documents, items, packages)
     listed, twice = merged({"a": {"names": {"m": {"A_S": "x"}}}, "b": {"names": {"m": {"A_S": "y"}}, "settings": {}}})
     assert twice == ["m:A_S in a and b"]
     assert listed == {"m": {"A_S": "y"}}
