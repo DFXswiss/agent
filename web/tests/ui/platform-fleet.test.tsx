@@ -255,7 +255,7 @@ describe('platform overview of devices and VMs', () => {
     expect(within(other).getByTestId('platform-fleet.device.online')).toHaveTextContent('Offline');
     expect(within(other).queryByTestId('platform-fleet.device.reachable')).toBeNull();
     expect(within(other).getByTestId('platform-fleet.device.capacity-low')).toBeVisible();
-    expect(within(other).getByTestId('platform-fleet.device.last-seen')).toHaveTextContent('Never connected');
+    expect(within(other).getByTestId('platform-fleet.device.last-seen')).toHaveTextContent('Never seen');
     expect(within(other).getByTestId('platform-fleet.device.cpu')).toHaveTextContent('– of 24 cores');
     expect(within(other).getByTestId('platform-fleet.device.orgs')).toHaveTextContent('Belongs to');
     expect(within(other).getByTestId('platform-fleet.org')).toHaveTextContent('Private – Grace Hopper');
@@ -264,7 +264,7 @@ describe('platform overview of devices and VMs', () => {
     expect(reads.filter((target) => target.includes('/tasks'))).toEqual([]);
   });
 
-  it('shows an offline device with the last contact time the hub kept, never "Never connected"', async () => {
+  it('shows an offline device with the last contact time the hub kept, never "Never seen"', async () => {
     const w = await orgWorld();
     role(w, 'operator');
     w.client.on('GET /v1/platform/fleet', () => ({
@@ -278,7 +278,7 @@ describe('platform overview of devices and VMs', () => {
     expect(within(device).getByTestId('platform-fleet.device.online')).toHaveTextContent('Offline');
     const seen = within(device).getByTestId('platform-fleet.device.last-seen');
     expect(seen).toHaveTextContent('Last seen');
-    expect(seen).not.toHaveTextContent('Never connected');
+    expect(seen).not.toHaveTextContent('Never seen');
   });
 
   it('shows a device without its cores and with an unreachable newest sample', async () => {
