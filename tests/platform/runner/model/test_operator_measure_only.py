@@ -72,7 +72,8 @@ def test_a_used_up_measure_only_entry_is_no_release_to_wait_for(monkeypatch: pyt
 
 def test_a_session_bound_to_a_measure_only_entry_is_moved_or_kept_waiting(monkeypatch: pytest.MonkeyPatch) -> None:
     """A binding that names a measured entry (a use switched to "measure only" while the session ran) never gets its
-    token: the session moves to an entry its organization may use, or keeps what it has until one is free."""
+    token: the session moves to an entry its organization may use; without one the release has ended (ADR-788 section
+    4) and the access is withdrawn - the gateway never keeps the measured entry's token."""
     pool = shared_pool()
     add_shared(pool, NAME)
     bound: list[tuple[str, str]] = []
@@ -97,19 +98,19 @@ def test_a_session_bound_to_a_measure_only_entry_is_moved_or_kept_waiting(monkey
     env = SimpleNamespace(context=context, catalog=None, log=lambda text: context.log.write(text + "\n"))
     # no model of its own: no week of a required model counts (`gateways.required_week`)
     session = SimpleNamespace(id="s1", org_id=ORG, owner_id=ALICE, model_id=None)
-    # nothing the organization may use: revoked, no token
+    # nothing the organization may use: the release ended, no token
     target = asyncio.run(gateways.operator_target(cast(Any, env), cast(Any, session), NAME))
-    assert target is None
-    assert "operator_access_revoked session_id=s1" in context.log.getvalue()
+    assert target == gateways.ENDED
+    assert f"shared_release_ended session_id=s1 file={NAME}" in context.log.getvalue()
     # another entry the organization may use: the session moves there
     add_shared(pool, "sub-org", orgs=(ORG,))
     target = asyncio.run(gateways.operator_target(cast(Any, env), cast(Any, session), NAME))
     assert target is not None
     assert bound == [("s1", "sub-org")]
     assert f"operator_file_switched session_id=s1 from={NAME} to=sub-org" in context.log.getvalue()
-    # that entry used up as well: the session keeps what it has, the measured entry is never its fallback
+    # that entry used up as well: the measured entry is never its fallback, and its token is not kept either
     pool.exhausted = lambda name: name == "sub-org"
-    assert asyncio.run(gateways.operator_target(cast(Any, env), cast(Any, session), NAME)) == gateways.KEEP
+    assert asyncio.run(gateways.operator_target(cast(Any, env), cast(Any, session), NAME)) == gateways.ENDED
     assert bound == [("s1", "sub-org")]
     assert len(delivered) == 1
 
@@ -160,7 +161,7 @@ def test_a_start_a_probe_and_a_subagent_never_get_the_measure_only_subscription(
         hub = SubscriptionHub(env.hub).install()
         measured = hub.add(subscription_body(token=MEASURED_TOKEN, name="Viewed", use=MEASURE), owner=ALICE)
         shared = hub.add(subscription_body(token=ORG_TOKEN, use={"pool": False, "orgs": [KIT_ORG]}), owner=ALICE)
-        rows = [{"subscription_id": record, "owner_id": ALICE} for record in (measured, shared)]
+        rows = [{"subscription_id": record, "owner_id": ALICE, "orgs": [KIT_ORG]} for record in (measured, shared)]
         # no own subscription of the owner, no platform after a used-up pool: the operator's pool decides alone
         listed = state(
             *(entry(n, to_platform=False) for n in (1, 2, 4, 5)),

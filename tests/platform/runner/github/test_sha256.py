@@ -239,8 +239,9 @@ class BlobStore:
 
 
 def test_a_replayed_text_merge_is_checked_in_the_repository_s_format() -> None:
-    """`rebase._merged` checks GitHub's blob against the SHA-256 of the merged text: a 40-digit answer is
-    `tree_mismatch`, whatever length GitHub chose."""
+    """`rebase._merged` names the merged text by its SHA-256 (the text goes inline into the tree, ADR-809); when GitHub
+    refuses the text inline, it goes as a blob, and a 40-digit answer for it is `tree_mismatch`, whatever length GitHub
+    chose - before any commit is written."""
 
     def blob256(data: bytes) -> str:
         return gitobj.blob_sha(data, gitobj.SHA256)
@@ -252,14 +253,28 @@ def test_a_replayed_text_merge_is_checked_in_the_repository_s_format() -> None:
     def files(text: bytes) -> dict[str, tuple[str, str]]:
         return {"f": ("100644", blob256(text))}
 
-    async def merged(answer: Callable[[bytes], str]) -> Any:
-        reads = rebase._Reads(cast(Any, BlobStore(contents, answer)), REPO)
-        return await rebase._merged(reads, labels, files(base), files(ours), files(theirs), fmt=gitobj.SHA256)
+    reads = rebase._Reads(cast(Any, BlobStore(contents, gitobj.blob_sha)), REPO)
+    run = asyncio.run(rebase._merged(reads, labels, files(base), files(ours), files(theirs), fmt=gitobj.SHA256))
+    result, conflicts, texts = run
+    merged = b"ONE\n2\n3\n4\nFIVE\n"
+    assert (result["f"][1], conflicts, texts) == (blob256(merged), [], {blob256(merged): merged})
 
-    result, conflicts = asyncio.run(merged(blob256))
-    assert (result["f"][1], conflicts) == (blob256(b"ONE\n2\n3\n4\nFIVE\n"), [])
+    class InlineRefused(BlobStore):
+        """GitHub refuses the tree with a text inline and stores the text's blob under a 40-digit SHA."""
+
+        async def request(self, method: str, path: str, body: Any = None, **kw: Any) -> Any:
+            if path.endswith("/git/trees"):
+                raise GitHubError("unprocessable", status=422)
+            return await super().request(method, path, body, **kw)
+
+    entries = [{"path": "f", "mode": "100644", "type": "blob", "sha": blob256(merged)}]
+
+    async def read(sha: str) -> bytes:
+        return texts[sha]
+
+    client = cast(Any, InlineRefused(contents, gitobj.blob_sha))
     with pytest.raises(OperationFailed) as failed:
-        asyncio.run(merged(gitobj.blob_sha))
+        asyncio.run(commit.upload_tree(client, REPO, "t" * 64, entries, new=texts, read=read, tree_sha="u" * 64))
     assert failed.value.code == "tree_mismatch"
 
 

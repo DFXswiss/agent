@@ -272,6 +272,46 @@ def test_the_organisation_quota_counts_each_kind_on_its_own(checkpoints: Checkpo
     assert checkpoints.put(checkpoint.object_id, 0, session, context_chunk).status_code == 200
 
 
+def test_a_log_is_not_held_to_the_object_limit_of_a_checkpoint(checkpoints: Checkpoints) -> None:
+    """ADR-111 addendum 2026-12-08: the 32 MiB bound a checkpoint only; a log keeps the object limit it had before
+    (`AGENT_HUB_LOG_MAX_OBJECT_BYTES`, 8 GiB by default)."""
+    desk = checkpoints.outbox.desk
+    config = desk.hub.config
+    assert (config.context_max_object_bytes, config.log_max_object_bytes) == (32 * 1024**2, 8 * 1024**3)
+    task, session = checkpoints.outbox.session()
+    log = checkpoints.seal_log(task, session, b"x" * (runlog.CHUNK_BYTES + 1))
+    first, second = log.chunks
+    assert checkpoints.put(log.object_id, 0, session, first, kind="log").status_code == 200
+    beyond = 64 * 1024**2  # as if the chunks before had brought the log past the 32 MiB of a checkpoint
+    desk.execute("UPDATE hub.context_object SET size = %s WHERE id = %s", beyond, log.object_id)
+    assert error(checkpoints.put(log.object_id, 1, session, second, kind="log")) == (200, {"replayed": False})
+    assert desk.rows("SELECT size FROM hub.context_object WHERE id = %s", log.object_id) == [(beyond + len(second),)]
+    assert audit_rows(desk, "session.context_refused") == []
+
+
+def test_a_log_above_its_own_object_limit_is_refused(checkpoints: Checkpoints, limits: Limits) -> None:
+    """The log's limit applies - not that of a checkpoint - and the refusal names it; the refusal deletes nothing,
+    the refused log upload stays until `contexts.expire`."""
+    desk = checkpoints.outbox.desk
+    task, session = checkpoints.outbox.session()
+    log = checkpoints.seal_log(task, session, b"x" * (runlog.CHUNK_BYTES + 1))
+    first, second = log.chunks
+    limit = len(first) + len(second) - 1
+    limits(log_max_object_bytes=limit, context_max_object_bytes=limit + 1)  # a checkpoint of this size would fit
+    assert checkpoints.put(log.object_id, 0, session, first, kind="log").status_code == 200
+    refused = checkpoints.put(log.object_id, 1, session, second, kind="log")
+    quota = {"scope": "object", "limit": limit, "used": len(first)}
+    assert error(refused) == (413, {"error": "quota_exceeded", "detail": {"quota": quota}})
+    detail = {**quota, "reason": "quota_exceeded", "requested": len(second)}
+    device = UUID(checkpoints.outbox.device.id)
+    assert audit_rows(desk, "session.context_refused") == [("device", device, log.object_id, detail)]
+    assert kinds(checkpoints) == {str(log.object_id): "log"}  # not removed at the refusal
+    limits(log_max_object_bytes=limit + 1, context_max_object_bytes=limit)
+    for index, chunk in enumerate(log.chunks):
+        assert checkpoints.put(log.object_id, index, session, chunk, kind="log").status_code == 200
+    assert checkpoints.commit(log).status_code == 200
+
+
 # --- commit -----------------------------------------------------------------------------------------------------------
 
 

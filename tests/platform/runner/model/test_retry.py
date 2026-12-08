@@ -1,8 +1,9 @@
 """U-RUN-model retry (FIX-02): a turn Claude Code ended with a retryable `StopFailure` (`rate_limit`, `overloaded`,
-`server_error`) is continued by the platform after a backoff, at most three times, with the platform's sender line and
-the person of the interrupted turn; a person's prompt, a normal turn end, another error, a pause, an ended session
-or a subagent leave it alone. Real session starts against the fake guest over a real store; the deliverer of the
-prompt area holds the session locks."""
+`server_error`) is continued by the platform after a backoff - three times, a rate limit for as long as a
+subscription's limit lasts -, with the platform's sender line and the person of the interrupted turn, for main
+sessions and subagents; a person's prompt, a normal turn end, another error or an ended session leave it alone, a
+credit or model pause keeps it due, and a turn another continuation took on is not continued again. Real session
+starts against the fake guest over a real store; the deliverer of the prompt area holds the session locks."""
 
 from __future__ import annotations
 
@@ -17,13 +18,14 @@ import pytest
 from agent_runner.billing import pause as credit
 from agent_runner.credentials import acting
 from agent_runner.guestlink.errors import GuestUnreachable
-from agent_runner.model import retry
+from agent_runner.model import limits, retry
 from agent_runner.model import session_state as model_state
 from agent_runner.prompts import speaker
 from agent_runner.prompts.resume import RESUMED, RETRY
 from agent_runner.registry import ROOT_PACKAGE
 from agent_runner.sessions import records
 from agent_runner.sessions.extensions import state_observers
+from agent_runner.subagents import instructions
 
 from ..sessions.kit import session_id
 from .fallback_kit import T0, FKit, fallback_kit
@@ -150,37 +152,233 @@ def test_a_normal_end_another_error_or_a_person_drops_the_retry(store_dsn: str, 
     run(store_dsn, body)
 
 
-def test_other_states_and_subagents_are_left_alone(store_dsn: str) -> None:
+def test_other_states_are_left_alone(store_dsn: str) -> None:
     async def body(found: FKit) -> None:
         sid = await started(found)
         await failed(found, sid)
         await observe(found, sid, {"state": "working", "at": "x"})
         assert await row(found, sid) is not None
-        child = await started(found, 2)
+
+    run(store_dsn, body)
+
+
+async def child_of(found: FKit, n: int = 2, state_: str = "idle") -> str:
+    child = await started(found, n, state_=state_)
+    async with found.env.pool.connection() as conn:
+        await conn.execute("UPDATE runner.session SET depth = 1 WHERE id = %s", (child,))
+    return child
+
+
+async def waits(found: FKit) -> list[tuple[str, str | None]]:
+    return [(body["session_id"], body["wait_until"]) for body in await found.kit.of_kind("session_wait")]
+
+
+def test_a_rate_limited_turn_keeps_waiting_for_capacity_beyond_the_backoff(store_dsn: str) -> None:
+    """A subscription's five-hour or weekly limit outlasts the three continuations of the backoff (about 14 minutes):
+    before the fix the third refusal left the task idle for good. A rate limit is tried again every
+    `limits.PROBE_S` until `LIMIT_ATTEMPTS`; another retryable error still ends after three."""
+
+    async def body(found: FKit) -> None:
+        sid = await started(found)
+        for _attempt, delay in enumerate(retry.BACKOFF_S):
+            await failed(found, sid)
+            found.wall.now += delay
+            await retry.run_once(found.deliverer)
+        await failed(found, sid)  # the fourth refusal: the limit still holds
+        assert (await row(found, sid) or ())[1:3] == (3, at(found.wall.now + limits.PROBE_S))
+        assert "retry_exhausted" not in found.log()
+        found.wall.now += limits.PROBE_S
+        await retry.run_once(found.deliverer)
+        assert found.guest.texts() == [retry.CONTINUATION] * 4
+        assert f"runner.model retry_continued session_id={sid} attempt=4 actor=yes" in found.log()
+        # the longest wait ends: the platform gives up
         async with found.env.pool.connection() as conn:
-            await conn.execute("UPDATE runner.session SET depth = 1 WHERE id = %s", (child,))
+            await conn.execute(
+                "UPDATE runner.turn_retry SET attempts = %s WHERE session_id = %s", (retry.LIMIT_ATTEMPTS, sid)
+            )
+        await failed(found, sid)
+        assert await row(found, sid) is None
+        assert f"retry_exhausted session_id={sid} stop_error=rate_limit attempts={retry.LIMIT_ATTEMPTS}" in found.log()
+
+    run(store_dsn, body)
+
+
+def test_the_backoff_of_each_error() -> None:
+    assert [retry.backoff("rate_limit", n) for n in range(4)] == [*retry.BACKOFF_S, limits.PROBE_S]
+    assert retry.backoff("rate_limit", retry.LIMIT_ATTEMPTS - 1) == limits.PROBE_S
+    assert retry.backoff("rate_limit", retry.LIMIT_ATTEMPTS) is None
+    assert retry.backoff("overloaded", retry.MAX_ATTEMPTS) is None
+    total = sum(retry.BACKOFF_S) + (retry.LIMIT_ATTEMPTS - retry.MAX_ATTEMPTS) * limits.PROBE_S
+    assert retry.LIMIT_WAIT_S <= total < retry.LIMIT_WAIT_S + limits.PROBE_S
+
+
+def test_a_credit_or_model_pause_keeps_the_retry_due_and_it_continues_the_session_afterwards(
+    store_dsn: str, monkeypatch: Any
+) -> None:
+    """Before the fix a pause dropped the row ("that pause continues the turn itself"), but a credit or model pause of
+    an idle session leaves it suspended: the turn was never continued. The row stays due while the pause holds and
+    continues the session once it no longer does; the retry reports no wait to the hub (a wait there means the
+    session holds its prompts, which a retry does not)."""
+
+    async def body(found: FKit) -> None:
+        sid = await started(found)
+        await failed(found, sid)
+        found.wall.now = T0 + 60
+        held = [True]
+        monkeypatch.setattr(credit, "deferred", lambda _env, _session: held[0])
+        await retry.run_once(found.deliverer)
+        assert found.guest.texts() == []
+        assert (await row(found, sid) or ())[3] is None  # still due
+        held[0] = False
+        await retry.run_once(found.deliverer)
+        assert found.guest.texts() == [retry.CONTINUATION]
+        assert await waits(found) == []
+
+    run(store_dsn, body)
+
+
+def test_a_turn_another_continuation_took_on_is_not_continued_again(store_dsn: str) -> None:
+    async def body(found: FKit) -> None:
+        sid = await started(found)
+        await failed(found, sid)
+        found.wall.now = T0 + 60
+        async with found.env.pool.connection() as conn:
+            await retry.handed_over(conn, sid, at(T0 + 30))
+            await retry.handed_over(conn, sid, at(T0 + 50))  # handed over once: the time stays
+            assert not await retry.waiting(conn, sid)
+        await retry.run_once(found.deliverer)
+        assert found.guest.texts() == []
+        assert await row(found, sid) == ("rate_limit", 0, at(T0 + 60), at(T0 + 30))
+        await failed(found, sid)  # that turn was refused as well: due again
+        assert (await row(found, sid) or ())[3] is None
+
+    run(store_dsn, body)
+
+
+def test_a_row_handed_over_after_this_run_listed_it_is_not_continued(store_dsn: str) -> None:
+    """Review 1 of head 21a1605: the run lists the due row, then waits for the session's lock while another
+    continuation (model pause, renewal, credit) takes the turn on and marks the row handed over; under the lock the
+    row is read again and nothing is handed over a second time."""
+
+    async def body(found: FKit) -> None:
+        sid = await started(found)
+        await failed(found, sid)
+        found.wall.now = T0 + 60
+        async with found.env.pool.connection() as conn:  # the other continuation, after this run listed the row
+            await retry.handed_over(conn, sid, at(T0 + 60))
+        async with found.deliverer.lock(sid):
+            await retry._continue(found.deliverer, sid)
+        assert found.guest.texts() == []
+        assert await row(found, sid) == ("rate_limit", 0, at(T0 + 60), at(T0 + 60))
+
+    run(store_dsn, body)
+
+
+def test_a_subagents_turn_is_continued_too_and_ends_when_the_retry_is_given_up(store_dsn: str) -> None:
+    """Reviewer subagents failed on the rate limit and had to be started again: a child's turn is continued like a
+    main session's, and when the platform gives up the child's instruction turn ends, so the child fails as before
+    (`subagents.turns`)."""
+
+    async def body(found: FKit) -> None:
+        child = await child_of(found)
         await failed(found, child)
+        assert await row(found, child) == ("rate_limit", 0, at(T0 + 60), None)
+        found.wall.now = T0 + 60
+        await retry.run_once(found.deliverer)
+        assert found.guest.texts() == [retry.CONTINUATION]
+        await found.state(child, "idle")
+        async with found.env.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE runner.turn_retry SET attempts = %s WHERE session_id = %s", (retry.LIMIT_ATTEMPTS, child)
+            )
+        ended: list[str] = []
+
+        async def turn_ended(_conn: Any, child_id: str, _at: datetime) -> None:
+            ended.append(child_id)
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(instructions, "turn_ended", turn_ended)
+            await failed(found, child)
+            assert ended == [child]
+            # a main session's give-up ends no instruction
+            sid = await started(found, 3)
+            async with found.env.pool.connection() as conn:
+                await conn.execute(
+                    "UPDATE runner.turn_retry SET attempts = %s WHERE session_id = %s", (retry.MAX_ATTEMPTS, sid)
+                )
+            await failed(found, sid, "server_error")
+            assert ended == [child]
         assert await row(found, child) is None
 
     run(store_dsn, body)
 
 
-@pytest.mark.parametrize("case", ["working", "stopped", "person", "paused"])
-def test_a_due_retry_is_dropped_when_the_session_moved_on(store_dsn: str, case: str, monkeypatch: Any) -> None:
+def test_a_suspended_subagent_is_left_to_its_own_area(store_dsn: str, monkeypatch: Any) -> None:
+    async def body(found: FKit) -> None:
+        child = await child_of(found, state_="suspended")
+        await failed(found, child)
+        found.wall.now = T0 + 60
+        resume = AsyncMock(return_value=RESUMED)
+        monkeypatch.setattr(found.deliverer.resumer, "resume", resume)
+        await retry.run_once(found.deliverer)
+        assert found.guest.texts() == []
+        assert resume.await_count == 0
+        assert (await row(found, child) or ())[3] is None  # still due
+
+    run(store_dsn, body)
+
+
+def test_the_continuation_align_and_waiting_helpers(store_dsn: str) -> None:
+    async def body(found: FKit) -> None:
+        sid = await started(found)
+        async with found.env.pool.connection() as conn:
+            assert not await retry.waiting(conn, sid)
+            assert not await retry.is_continuation(conn, sid, retry.prompt_id(sid, at(T0)))
+            await retry.align(conn, sid, T0 + 3600)  # no row: nothing
+        await failed(found, sid)
+        async with found.env.pool.connection() as conn:
+            assert await retry.waiting(conn, sid)
+            assert await retry.is_continuation(conn, sid, retry.prompt_id(sid, at(T0)))
+            assert not await retry.is_continuation(conn, sid, "01a21df5-0000-7000-8000-000000000001")
+            assert not await retry.is_continuation(conn, sid, None)
+            await retry.align(conn, sid, T0 + 3600)
+        assert (await row(found, sid) or ())[2] == at(T0 + 3600)
+        async with found.env.pool.connection() as conn:
+            await retry.align(conn, sid, T0 + 30)  # a release before the backoff: the backoff
+        assert (await row(found, sid) or ())[2] == at(T0 + 60)
+        async with found.env.pool.connection() as conn:
+            await retry.align(conn, sid, T0 + 3600)
+            await retry.align(conn, sid, None)  # the access is free again: back to the backoff
+        assert (await row(found, sid) or ())[2] == at(T0 + 60)
+        found.wall.now = T0 + 60
+        await retry.run_once(found.deliverer)
+        async with found.env.pool.connection() as conn:
+            assert not await retry.waiting(conn, sid)  # continued
+            await retry.align(conn, sid, T0 + 7200)  # a continued row is not moved
+        assert (await row(found, sid) or ())[2] == at(T0 + 60)
+
+    run(store_dsn, body)
+
+
+def test_which_errors_are_retried() -> None:
+    assert [retry.retryable(error) for error in ("rate_limit", "overloaded", "server_error")] == [True] * 3
+    assert [retry.retryable(error) for error in ("unknown", None, 429, ["rate_limit"])] == [False] * 4
+
+
+@pytest.mark.parametrize("case", ["working", "stopped", "person"])
+def test_a_due_retry_is_dropped_when_the_session_moved_on(store_dsn: str, case: str) -> None:
     async def body(found: FKit) -> None:
         sid = await started(found)
         await failed(found, sid)
         found.wall.now = T0 + 60
         if case in ("working", "stopped"):
             await found.state(sid, case)
-        elif case == "person":
+        else:
             async with found.env.pool.connection() as conn:
                 await conn.execute(
                     "INSERT INTO runner.prompt_delivery (event_id, session_id, state) VALUES (%s, %s, 'pending')",
                     ("01a21df5-0000-7000-8000-0000000000aa", sid),
                 )
-        else:
-            monkeypatch.setattr(credit, "deferred", lambda _env, _session: True)
         await retry.run_once(found.deliverer)
         assert found.guest.texts() == []
         assert await row(found, sid) is None

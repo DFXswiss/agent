@@ -556,6 +556,9 @@ class Repo:
     parent: Repo | None = None
     """The repository this one is a fork of (HOT-33); a fork shares its parent's object store, like GitHub's network."""
     allow_forking: bool = True
+    pushed: int | None = None
+    """When a branch or tag of the repository last moved (``pushed_at``; None: since its creation). GitHub changes the
+    repository's answer with every push, so its ``ETag`` changes too (ADR-798)."""
 
     def verification(self, sha: str) -> Verification:
         return self.verifications.get(sha, UNSIGNED)
