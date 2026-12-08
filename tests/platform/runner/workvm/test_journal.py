@@ -22,6 +22,7 @@ from agent_runner.guestlink.client import JournalRecord
 from agent_runner.guestlink.errors import GuestError
 from agent_runner.mac.manager import NO_STOCK
 from agent_runner.sessions.journal import JournalRecordInvalid
+from agent_runner.sessions.moving import MOVING
 from agent_runner.sessions.records import LocalSession
 from agent_runner.vm.records import VmRow
 from agent_runner.workvm import journal
@@ -32,6 +33,7 @@ ROOT = Path(__file__).resolve().parents[4]
 PENDING = "0192f3a4-5b6c-7d8e-9f01-23456789abcd"
 JOB = "j-0123456789ab"
 SESSION_A = "0192f3a4-0000-7000-8000-00000000000a"
+TASK = "0192f3a4-0000-7000-8000-0000000000aa"
 SESSION_B = "0192f3a4-0000-7000-8000-00000000000b"
 Json = dict[str, Any]
 
@@ -41,7 +43,7 @@ def pending(n: int) -> str:
 
 
 def session(session_id: str = SESSION_A) -> LocalSession:
-    return cast(LocalSession, SimpleNamespace(id=session_id, parent_id=None, depth=0))
+    return cast(LocalSession, SimpleNamespace(id=session_id, task_id=TASK, parent_id=None, depth=0))
 
 
 VM = cast(VmRow, SimpleNamespace(id="vm-0a1b2c3d"))
@@ -399,6 +401,9 @@ class FakeEnv:
     def log(self, line: str) -> None:
         self.lines.append(line)
 
+    def wall(self) -> float:
+        return 1_000.0
+
 
 @dataclass
 class FakeWorkVms:
@@ -741,6 +746,7 @@ def test_handler_answers_the_call_of_an_own_session(monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr(journal, "workvms_for", lambda context: workvms)
     # the profile check itself: tests/platform/runner/profiles
     monkeypatch.setattr(journal, "profile_check", SimpleNamespace(tool=_no_profile))
+    monkeypatch.setattr(journal, "session_moving", _not_moving)  # the store read itself: tests/platform/runner/prompts
     env = FakeEnv()
     target = FakeJournal(env, session())
     entry = record(body("workvm_output", {"job_id": JOB}))
@@ -776,6 +782,7 @@ def test_handler_gives_the_profile_check_the_machine_target_only(
 
     monkeypatch.setattr(journal, "workvms_for", lambda context: FakeWorkVms())
     monkeypatch.setattr(journal, "profile_check", SimpleNamespace(tool=check))
+    monkeypatch.setattr(journal, "session_moving", _not_moving)
     env = FakeEnv()
 
     async def run() -> None:
@@ -802,3 +809,31 @@ def test_handler_refuses_an_invalid_body(monkeypatch: pytest.MonkeyPatch) -> Non
     target = FakeJournal(FakeEnv(), session())
     with pytest.raises(JournalRecordInvalid):
         asyncio.run(journal.workvm_call(target, cast(Any, None), record(body("workvm_exec", {}))))
+
+
+async def _not_moving(_conn: Any, _session_id: str) -> bool:
+    return False
+
+
+def test_handler_refuses_the_call_of_a_task_whose_main_session_is_stopping(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-631, review 2: a call of a session that is, or whose main session is, released or cut here and stored
+    `stopping` (`moving.session_moving`, which a restart of the daemon keeps) is answered `unavailable` with `MOVING`;
+    nothing reaches the work VMs."""
+    workvms = FakeWorkVms()
+    monkeypatch.setattr(journal, "workvms_for", lambda context: workvms)
+    monkeypatch.setattr(journal, "profile_check", SimpleNamespace(tool=_no_profile))
+
+    async def ending(_conn: Any, session_id: str) -> bool:
+        return session_id == SESSION_A
+
+    monkeypatch.setattr(journal, "session_moving", ending)
+    env = FakeEnv()
+    target = FakeJournal(env, session())
+
+    async def run() -> None:
+        await journal.HANDLERS[journal.KIND](target, cast(Any, None), record(body("workvm_output", {"job_id": JOB})))
+        await settle(journal.calls_for(env.context))
+
+    asyncio.run(run())
+    assert workvms.calls == []
+    assert env.answers == [(PENDING, {"status": "error", "error": {"error": "unavailable", "message": MOVING}})]
