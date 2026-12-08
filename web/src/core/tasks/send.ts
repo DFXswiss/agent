@@ -6,7 +6,8 @@
 //    identity chosen for the task goes along as `github_identity` (ADR-078 section 3; without it: automatic). An
 //    analysis task (ADR-097, `core/analysis/`) brings its fixed `title` instead of the derived one and its plaintext
 //    `analysis` (scope and period) for the body. The working modes the person chose go along as `modes` (ADR-098
-//    section 3); the field is left out when none was chosen.
+//    section 3); the field is left out when none was chosen. A model chosen for the task goes along as `model_id`
+//    (ADR-641 section 1; without it: the person's default, `settings.model_id`).
 // 2. `ensureDevice` (step 1 of the first-task flow): if the workgroup has no assigned device, an admin of an org with
 //    platform access (ADR-026; in a private org the single member is the admin) assigns the first platform candidate
 //    that the verified platform log certifies with the same keys (`GET …/device-candidates`, compiled root key): one
@@ -192,6 +193,8 @@ export interface PreparedTask {
     readonly modes?: readonly string[];
     /** The user's hosted orchestrator (ADR-320, `core/agents/hosted.ts`); absent for every other task. */
     readonly orchestrator?: boolean;
+    /** The model chosen for the task (ADR-641 section 1); absent for the person's default. */
+    readonly model_id?: string;
   };
 }
 
@@ -212,6 +215,7 @@ export async function prepareTask(
     readonly title?: string;
     readonly analysis?: TaskAnalysis;
     readonly modes?: readonly string[];
+    readonly modelId?: string;
   },
 ): Promise<PreparedTask> {
   const { userId, log } = writer(context.store, input.org);
@@ -246,6 +250,7 @@ export async function prepareTask(
       ...(input.githubIdentity !== undefined && { github_identity: input.githubIdentity }),
       ...(input.analysis !== undefined && { analysis: input.analysis }),
       ...(input.modes !== undefined && input.modes.length > 0 && { modes: [...input.modes] }),
+      ...(input.modelId !== undefined && { model_id: input.modelId }),
     },
   };
 }

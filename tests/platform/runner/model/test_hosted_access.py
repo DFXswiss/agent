@@ -26,7 +26,7 @@ from agent_runner.profiles import state as profiles
 
 from ..sessions.kit import ORG, OWNER, desired, session_id
 from .fallback_kit import AT, HOUR, FKit, entry, state
-from .kit import TOKEN
+from .kit import FLASH, OPUS, TOKEN
 from .test_fallback import controls, mark, run, running, transitions
 from .test_operator import token
 
@@ -114,6 +114,28 @@ def test_the_hosted_orchestrator_starts_on_the_pool_not_on_the_own_subscription(
         )
         found.set_desired({**state(entry(1)), "billing": {**credit, "orgs": {POOL_ORG: {"exhausted": True}}}})
         assert billing_pause.deferred(found.kit.session_env, stored) is False
+
+    run(store_dsn, tmp_path, body, desired_state=state(entry(1)))
+
+
+def test_a_required_model_the_pool_does_not_serve_gives_the_orchestrator_no_access(
+    store_dsn: str, tmp_path: Path
+) -> None:
+    """ADR-641 section 2: the task's model is never replaced by another. The hosted orchestrator walks only the pool, so
+    a required model the subscription catalog does not allow leaves it without an access; one it allows takes the
+    pool as before."""
+
+    async def body(found: FKit) -> None:
+        await setup(found)
+        senv = found.kit.session_env
+        other = await access.walk(senv, desired(model_id_pref=FLASH, model_required=True), probe=True)
+        assert (other.found, other.fitting, other.releases) == (None, [], [])
+        assert found.pool.bindings == {}
+        # as a preference only (the person's default) the pool still takes the session, on its own default model
+        assert (await access.walk(senv, desired(model_id_pref=FLASH), probe=True)).fitting == [access.OPERATOR]
+        served = await access.walk(senv, desired(model_id_pref=OPUS, model_required=True), probe=True)
+        assert served.fitting == [access.OPERATOR]
+        assert served.found is not None
 
     run(store_dsn, tmp_path, body, desired_state=state(entry(1)))
 

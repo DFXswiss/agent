@@ -458,6 +458,7 @@ def cmd_task_create(account: Account, args: argparse.Namespace, context: Context
         auto=args.auto,
         github_identity=args.github_identity,
         modes=args.mode,
+        model_id=args.model,
     )
 
 
@@ -489,7 +490,8 @@ def cmd_task_edit(account: Account, args: argparse.Namespace, context: Context) 
 
 
 def cmd_task_start(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
-    return tickets.task_start(account, args.task, None if args.text is None else text_argument(args, context))
+    text = None if args.text is None else text_argument(args, context)
+    return tickets.task_start(account, args.task, text, args.model)
 
 
 def cmd_task_replies(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
@@ -547,6 +549,7 @@ def writing(work: Work) -> Handler:
 
 
 MESSAGE_HELP = "a personal message shown where the request is approved (one line, up to 500 characters), or - for stdin"
+MODEL_HELP = "the task's model, a model ID of `agent-platform models` (default: the model of your settings)"
 
 
 def _account_commands(tree: Tree) -> None:
@@ -747,6 +750,7 @@ def _task_commands(tree: Tree) -> None:
         action="append",
         help="a working mode to switch on with the task (`modes list`), repeatable; none by default (no settings yet)",
     )
+    sub.add_argument("--model", help=MODEL_HELP)
     sub = tree.add(
         group,
         "prompt",
@@ -919,6 +923,7 @@ def _ticket_commands(tree: Tree, group: Any) -> None:
     )
     sub.add_argument("--task", required=True)
     sub.add_argument("--text", help="the first prompt instead of title and description, or - to read it from stdin")
+    sub.add_argument("--model", help=MODEL_HELP)
     sub = tree.add(
         group,
         "replies",
