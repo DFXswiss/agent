@@ -134,7 +134,10 @@ subscriptions of the operator, records measured by the central executor, and end
      headline) orders the subscriptions of a list alphabetically, by their figure or by when they are usable again.
      Nothing missing is shown as 0 %. A
      measurement older than 60 minutes is marked old; the headline is old when one of the readings it counts is. Times
-     to the reset read as the local dashboard's (`5 d 19 h`, `3 h 12 min`, `4 min`, `<1 min`, due); ages as
+     to the reset read as every calm page writes them (`untilLabel` of `web/src/core/calm/time.ts`, ADR-796): `in 5
+     days 19 hr`, `in 3 hr 12 min`, `in 4 min`, `now` once reached (a span under a minute rounds up to `1 min`), and
+     `due` for a window whose reset has passed; until ADR-796 they read as the local dashboard's (`5 d 19 h`, `3 h 12
+     min`, `4 min`, `<1 min`, due); ages as
      `N s/min/h/d ago`; a release time as the time of day, with the date when it is not today.
    - History (2026-11-26): the headline was first the week of the most-used account and the windows the highest use
      across the accounts – with nine subscriptions it read 99 % while about a fifth of the weekly quota was left. Then
