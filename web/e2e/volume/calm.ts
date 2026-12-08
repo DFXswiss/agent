@@ -1,0 +1,245 @@
+// The calm-page guard (ADR-796) of the volume gate: every view opened by its route is checked under the large data
+// set, right after it is ready and before anything is expanded, at the desktop size and at the phone size - in both
+// volume projects, because `measure` (`budget.ts`) calls `calmCheck` for every id that starts with `route:`:
+//
+// - C2 height: `document.documentElement.scrollHeight` at most 1385 px (desktop) and 2532 px (phone);
+// - C3 rows: no list inside `main` with more than 10 rendered, visible direct items (`ul`, `ol`, `tbody`,
+//   `[role=list]`, `[role=rowgroup]`, `[data-calm-list]`; the rows of the shared `WindowedList` count by `data-shown`);
+// - C12 overflow: the document never scrolls sideways (`horizontalOverflow` of `helpers/layout-checks.ts`), and no box
+//   inside `main` holds more than it shows sideways, except `pre`, `.xterm`, Markdown and `[data-scroll-ok]`; a line cut
+//   with an ellipsis is a visible cut, not a hidden one, and does not count;
+// - C7 no milliseconds, C8 no raw state word as the whole text of an element, C9 no UUID (full or shortened) in the
+//   visible text of `main` (a collapsed disclosure and `title` attributes are not visible text).
+//
+// Like `layout-checks.ts`, each check returns readable problems instead of failing, so one run lists every problem of
+// every route. The figures of each view go to `test-results/.volume/calm.jsonl`; the allow-list and the verdict over a
+// run are in `calm-allow.ts`.
+import { appendFileSync, mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+import type { Page, TestInfo } from '@playwright/test';
+import { WEB_DIR } from '../fixtures/env.ts';
+import { horizontalOverflow } from '../helpers/layout-checks.ts';
+import { CALM_ALLOW, type CalmFigures, calmFailures, calmFile, type CalmRecord, type CalmSize } from './calm-allow.ts';
+
+/** The viewport of each size and its largest document height (C2). */
+export const CALM: Readonly<
+  Record<CalmSize, { readonly width: number; readonly height: number; readonly max: number }>
+> = {
+  desktop: { width: 1470, height: 923, max: 1385 },
+  phone: { width: 390, height: 844, max: 2532 },
+};
+/** The most rows a list of a landing page shows (C3). */
+export const MAX_ROWS = 10;
+/** Boxes that may scroll sideways (C12): code, the terminal, Markdown and what a screen marks on purpose. */
+const SCROLL_OK = 'pre, .xterm, [data-testid="markdown"], [data-scroll-ok]';
+/** State words of the hub that a page must translate (C8). */
+const RAW_STATES = [
+  'running',
+  'pool',
+  'active',
+  'stopped',
+  'stopping',
+  'starting',
+  'pending',
+  'failed',
+  'succeeded',
+  'queued',
+  'idle',
+  'working',
+  'closed',
+  'error',
+  'unknown',
+  'parked',
+  'ready',
+];
+/** How many places one problem names at most. */
+const SAMPLES = 5;
+/** How long the whole check of one view may take on an answering page (a frozen page is `measure`'s finding). */
+const CHECK_MS = 60_000;
+
+interface Raw {
+  readonly height: number;
+  readonly rows: number;
+  readonly list: string | null;
+  /** Lists over the bound: `<name> shows <n> rows`. */
+  readonly long: string[];
+  readonly boxes: string[];
+  readonly milliseconds: string[];
+  readonly states: string[];
+  readonly uuids: string[];
+}
+
+/** Reads the page as it is now (runs in the page: no reference to anything outside). */
+function read(input: { scrollOk: string; states: string[]; maxRows: number; samples: number }): Raw {
+  const main = document.querySelector<HTMLElement>('main') ?? document.body;
+  const seen = new Map<Element, boolean>();
+  const shown = (element: Element): boolean => {
+    let known = seen.get(element);
+    if (known === undefined) {
+      const box = element.getBoundingClientRect();
+      known =
+        element.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && box.width > 1 && box.height > 1;
+      seen.set(element, known);
+    }
+    return known;
+  };
+  const nameOf = (element: Element): string => {
+    const own = (element as HTMLElement).dataset.testid ?? (element as HTMLElement).dataset.list;
+    if (own) return own;
+    const near = element.parentElement?.closest<HTMLElement>('[data-testid]')?.dataset.testid;
+    return `${element.tagName.toLowerCase()}${near ? ` in ${near}` : ''}`;
+  };
+  // C3: the direct items of every list that are rendered and visible (an item without a box of its own counts by its
+  // first child); the shared windowed list also by the rows it says it shows
+  let rows = 0;
+  let list: string | null = null;
+  const long: string[] = [];
+  const lists = main.querySelectorAll<HTMLElement>('ul, ol, tbody, [role="list"], [role="rowgroup"], [data-calm-list]');
+  for (const element of lists) {
+    if (!shown(element)) continue;
+    const direct = [...element.children].filter(
+      (item) => shown(item) || (item.firstElementChild !== null && shown(item.firstElementChild)),
+    ).length;
+    const count = Math.max(direct, Number(element.dataset.shown) || 0);
+    if (count > rows) [rows, list] = [count, nameOf(element)];
+    if (count > input.maxRows) long.push(`${nameOf(element)} shows ${count} rows`);
+  }
+  // C12: boxes that hold more than they show sideways (the innermost ones)
+  const wide: HTMLElement[] = [];
+  for (const element of [main, ...main.querySelectorAll<HTMLElement>('*')]) {
+    if (element.scrollWidth <= element.clientWidth + 1 || element.closest(input.scrollOk)) continue;
+    const style = getComputedStyle(element);
+    if (!['auto', 'scroll', 'hidden', 'clip'].includes(style.overflowX)) continue;
+    if (style.overflowX !== 'auto' && style.overflowX !== 'scroll' && style.textOverflow === 'ellipsis') continue;
+    if (shown(element)) wide.push(element);
+  }
+  const boxes = wide
+    .filter((element) => !wide.some((other) => other !== element && element.contains(other)))
+    .map((element) => `${nameOf(element)} (${element.scrollWidth} px in ${element.clientWidth} px)`);
+  // C7-C9: the visible text of `main`, text node by text node
+  const milliseconds: string[] = [];
+  const states: string[] = [];
+  const uuids: string[] = [];
+  const time = /\b\d{1,2}:\d{2}:\d{2}[.,]\d{3}\b|\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[.,]\d{3}/;
+  const uuid = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\b[0-9a-f]{8}-(?:…|\.\.\.)/;
+  const walker = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    const text = (node.nodeValue ?? '').trim();
+    const parent = node.parentElement;
+    if (text === '' || parent === null || parent.closest('script, style, noscript, template, textarea, option'))
+      continue;
+    if (!shown(parent)) continue;
+    const where = nameOf(parent);
+    const found = time.exec(text);
+    if (found) milliseconds.push(`"${found[0]}" (${where})`);
+    if (input.states.includes(text) && (parent.textContent ?? '').trim() === text) states.push(`"${text}" (${where})`);
+    const id = uuid.exec(text);
+    if (id) uuids.push(`"${id[0]}" (${where})`);
+  }
+  const some = (items: string[]): string[] =>
+    items.length > input.samples ? [...items.slice(0, input.samples), `… ${items.length - input.samples} more`] : items;
+  return {
+    height: document.documentElement.scrollHeight,
+    rows,
+    list,
+    long: some(long),
+    boxes: some(boxes),
+    milliseconds: some(milliseconds),
+    states: some(states),
+    uuids: some(uuids),
+  };
+}
+
+/** The readable problems of what a page showed at `size` (C2, C3, C12, C7, C8, C9; `sideways`: the document's
+ *  `horizontalOverflow`). */
+export function problemsOf(size: CalmSize, raw: Raw, sideways: readonly string[] | null): string[] {
+  const { width, height, max } = CALM[size];
+  return [
+    ...(raw.height > max ? [`C2 height ${raw.height} px > ${max} at ${width} × ${height}`] : []),
+    ...raw.long.map((item) => `C3 list ${item} > ${MAX_ROWS}`),
+    ...(sideways === null ? [] : [`C12 the document scrolls sideways at ${width} px: ${sideways.join(', ')}`]),
+    ...raw.boxes.map((item) => `C12 box scrolls sideways: ${item}`),
+    ...raw.milliseconds.map((item) => `C7 milliseconds ${item}`),
+    ...raw.states.map((item) => `C8 raw state ${item}`),
+    ...raw.uuids.map((item) => `C9 UUID ${item}`),
+  ];
+}
+
+/** Two painted frames: the page has answered a change of the viewport (as `settled` of `layout-checks.ts`). */
+async function settled(page: Page): Promise<void> {
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(null)))),
+  );
+}
+
+/** The figures of the page at one size (the viewport stays at that size). */
+async function figuresAt(page: Page, size: CalmSize): Promise<CalmFigures> {
+  await page.setViewportSize({ width: CALM[size].width, height: CALM[size].height });
+  await settled(page);
+  const raw = await page.evaluate(read, {
+    scrollOk: SCROLL_OK,
+    states: RAW_STATES,
+    maxRows: MAX_ROWS,
+    samples: SAMPLES,
+  });
+  const sideways = await horizontalOverflow(page);
+  return {
+    height: raw.height,
+    rows: raw.rows,
+    list: raw.list,
+    overflow: [...(sideways ?? []), ...raw.boxes],
+    findings: problemsOf(size, raw, sideways),
+  };
+}
+
+/** The figures of a view that could not be read, with the reason as its finding. */
+const unread = (reason: string): CalmFigures => ({ height: 0, rows: 0, list: null, overflow: [], findings: [reason] });
+
+/**
+ * Checks the view `id` as the page shows it now at both sizes (the project's own viewport is restored after), appends
+ * its record to the run's `calm.jsonl` and returns what fails its test: every finding of a route that is not
+ * allow-listed (`calm-allow.ts`), nothing for an allow-listed one. A page that does not answer within `CHECK_MS` is
+ * recorded with that as its finding.
+ */
+export async function calmCheck(page: Page, info: Pick<TestInfo, 'project'>, id: string): Promise<string[]> {
+  const own = page.viewportSize();
+  const sizes: Partial<Record<CalmSize, CalmFigures>> = {};
+  const both = async () => {
+    sizes.desktop = await figuresAt(page, 'desktop');
+    sizes.phone = await figuresAt(page, 'phone');
+    if (own) {
+      await page.setViewportSize(own);
+      await settled(page);
+    }
+  };
+  let timer: NodeJS.Timeout | undefined;
+  const failed = await Promise.race([
+    both().then(
+      () => null,
+      (error: unknown) => `calm check failed: ${String(error).split('\n')[0]}`,
+    ),
+    new Promise<string>((resolve) => {
+      timer = setTimeout(() => resolve(`calm check did not finish within ${CHECK_MS / 1000} s`), CHECK_MS);
+    }),
+  ]);
+  clearTimeout(timer);
+  // a check that ended early leaves the viewport of the size it was at: put the project's own back (best effort)
+  if (failed !== null && own) void page.setViewportSize(own).catch(() => undefined);
+  const record: CalmRecord = {
+    project: info.project.name,
+    id,
+    desktop: sizes.desktop ?? unread(failed ?? 'not checked'),
+    phone: sizes.phone ?? unread(failed ?? 'not checked'),
+    allowed: CALM_ALLOW[id]?.wp ?? null,
+  };
+  const file = calmFile(WEB_DIR);
+  mkdirSync(dirname(file), { recursive: true });
+  appendFileSync(file, `${JSON.stringify(record)}\n`);
+  const figures = (size: CalmSize) => `${size} ${record[size].height} px, ${record[size].rows} rows`;
+  const found = record.desktop.findings.length + record.phone.findings.length;
+  console.log(
+    `ADR-796 ${record.project} ${id}: ${figures('desktop')}; ${figures('phone')}; ${found} findings` +
+      (record.allowed === null ? '' : ` (allowed: ${record.allowed})`),
+  );
+  return calmFailures(record);
+}
