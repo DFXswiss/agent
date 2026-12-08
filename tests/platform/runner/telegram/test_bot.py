@@ -9,9 +9,9 @@ from typing import Any
 
 import pytest
 
-from agent_runner.credentials.cache import CredentialUnavailable
 from agent_hub.telegram import store as hub_store
 from agent_platform import credentials
+from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.telegram import bot, forms
 
 from ..credentials.kit import ALICE
@@ -79,5 +79,5 @@ def test_the_states_and_the_account_limit_are_defined_once() -> None:
     status = json.loads((contracts / "api" / "me-telegram-get.response.json").read_text())
     record = json.loads((contracts / "credentials" / "telegram_bot.json").read_text())
     assert forms.STATES == hub_store.STATES == tuple(status["$defs"]["telegram"]["properties"]["state"]["enum"])
-    assert forms.MAX_ACCOUNTS == bot.MAX_ACCOUNTS == credentials.MAX_TELEGRAM_ACCOUNTS
-    assert forms.MAX_ACCOUNTS == record["properties"]["accounts"]["maxItems"]
+    assert forms.MAX_ACCOUNTS == credentials.MAX_TELEGRAM_ACCOUNTS
+    assert record["properties"]["accounts"]["maxItems"] == forms.MAX_ACCOUNTS

@@ -24,7 +24,7 @@ learns the code itself.
 
 `add_account` writes as the device answering the request (`PUT /v1/device/credentials/{owner}/telegram_bot`): the
 current record is read and verified (`credentials.cache.fetch`), the account is added to its body (a known `user_id`
-gets the new chat; at most `bot.MAX_ACCOUNTS`; `bot_id`, token and every other field unchanged), sealed under the
+gets the new chat; at most `MAX_ACCOUNTS`; `bot_id`, token and every other field unchanged), sealed under the
 newest `CK` epoch at version + 1 with `expected_version` (`{record, expected_version, request_id, bot_id}`: the opened
 body's `bot_id`, which the hub requires equal to the stored one of `hub.telegram_bot_use`, 03-api.md section 6.1). A
 `version_conflict` reads the record again and adds the account to the new body (never a body of an older version); a
@@ -55,7 +55,7 @@ from agent_runner.sessions.records import time_text
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import runtime
 from agent_runner.telegram import bot, store
-from agent_runner.telegram.forms import code_hash
+from agent_runner.telegram.forms import MAX_ACCOUNTS, code_hash
 
 KIND = "telegram.link"
 COMMAND = "/start"
@@ -204,9 +204,9 @@ async def on_start(
 
 def with_account(body: dict[str, Any], accounts: tuple[bot.Account, ...], account: bot.Account) -> dict[str, Any]:
     """The body with `account` added (a known user gets the new chat); `LinkFailed("quota_exceeded")` beyond
-    `bot.MAX_ACCOUNTS`."""
+    `MAX_ACCOUNTS`."""
     kept = [found for found in accounts if found.user_id != account.user_id]
-    if len(kept) >= bot.MAX_ACCOUNTS:
+    if len(kept) >= MAX_ACCOUNTS:
         raise LinkFailed("quota_exceeded")
     listed = [{"user_id": a.user_id, "chat_id": a.chat_id, "linked_at": a.linked_at} for a in (*kept, account)]
     return {**body, "accounts": listed}
@@ -232,8 +232,8 @@ async def _prepared(
 ) -> tuple[int, str, bytes, int]:
     """`(version, record ID, plaintext of the next body, bot_id)` of the owner's current record; the `bot_id` of the
     opened body, which the hub requires unchanged with the write (`require_stored`). A record of another bot than
-    `expected` (the bot that received the `/start`; the owner stored a new bot meanwhile) is `LinkFailed("bot_changed")`:
-    the account was never seen by that bot."""
+    `expected` (the bot that received the `/start`; the owner stored a new bot meanwhile) is
+    `LinkFailed("bot_changed")`: that bot never saw the account."""
     try:
         record = await cache.fetch(context, owner, bot.KIND)
     except HubRefusal as refusal:

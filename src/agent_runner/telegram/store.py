@@ -11,8 +11,6 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
-from agent_runner.telegram.forms import STATES
-
 STOPPED = frozenset({"token_revoked", "mismatch"})
 """States that end polling and sending until the owner's record changes."""
 HELD, DELIVERING, ACCEPTED, UNCERTAIN, REFUSED, ANSWERED = (
