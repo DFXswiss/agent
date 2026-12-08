@@ -154,7 +154,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("connected_at", TS),
         ("last_heartbeat_at", TS),
         ("inbox_drained", A),  # migration 0063_device_pull_epochs: the scopes the device's last pull drained
-        ("disconnected_at", TS),  # migration 0092_device_presence_kept: when the row's connection ended
+        ("disconnected_at", TS),  # migration 0093_device_presence_kept: when the row's connection ended
     ],
     # the newest VM start queue of a device (VM-QUEUE, migration 0068_device_vm_queue, 02-data-model.md section 2.8)
     "device_vm_queue": [("device_id", U), ("ts", TS), ("counts", J), ("entries", J)],
@@ -1181,7 +1181,7 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
     # the append-only guard, the numbering triggers of the main agents (KOR-52, migration 0037) and the status rule of
     # the ticket fields (KOR-77, migration 0044), and the one way terminal output leaves the event table (HOT-37,
     # migration 0051), prepared the same for the browser's pictures (HOT-37, migration 0051), and the guard of the kept
-    # presence rows, also against the previous hub code (migration 0092_device_presence_kept)
+    # presence rows, also against the previous hub code (migration 0093_device_presence_kept)
     assert functions == [
         ("device_presence_kept",),
         ("prune_browser",),

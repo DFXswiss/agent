@@ -36,7 +36,7 @@ ADR-080 (test runs), ADR-083 (ordered prompt queue) and ADR-049 (the hub's next 
   `AGENT_HUB_DEVICE_ONLINE_SECONDS`; a smaller value stops the hub at start, fail-closed like every setting). A short
   network wobble or a runner restart (seconds to a minute) never triggers anything.
 - `hub.device.offline_since` (migration `0031_device_failure`): set to the hub time when the device goes offline (its
-  presence row ends by a disconnect or by the expiry job - since migration 0092_device_presence_kept the row stays with
+  presence row ends by a disconnect or by the expiry job - since migration 0093_device_presence_kept the row stays with
   `disconnected_at` set; only when it is not set yet), cleared when it
   connects. A device without presence row at migration time gets the migration time. Only hub times are used, never a
   device clock; a hub outage does not age devices (the expiry after a hub restart writes the restart time, and devices

@@ -85,7 +85,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "device_stream": ("latest", "one row per device: its outbox position"),
         "device_presence": (
             "latest",
-            "one row per device with a stored contact (since 0092_device_presence_kept): its newest connection and"
+            "one row per device with a stored contact (since 0093_device_presence_kept): its newest connection and"
             " last contact time, never deleted",
         ),
         "device_vm_queue": ("latest", "one row per device: its newest VM start queue (at most 100 entries)"),
