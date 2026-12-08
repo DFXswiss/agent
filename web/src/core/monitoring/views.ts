@@ -50,6 +50,7 @@ export const VIEW_PATTERNS = {
     '/subscriptions/manage/all',
     '/subscriptions/access',
     '/o/:org/billing',
+    '/o/:org/skills',
   ],
   'platform-invites': ['/platform/invites'],
   'platform-fleet': ['/platform/fleet', '/platform/fleet/all', '/platform/fleet/:device'],

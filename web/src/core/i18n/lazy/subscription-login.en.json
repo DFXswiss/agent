@@ -5,6 +5,7 @@
   "note": "Note (what it is for)",
   "starting": "Preparing the login on a platform device…",
   "no-device": "No platform device can log a subscription in right now. Try again later.",
+  "login-cli-missing": "No platform device can log a subscription in now: the login program is missing on the device. An operator installs it there (the next release of the device does it); then try again.",
   "failed": "The login could not start: {reason}",
   "retry": "Try again",
   "close": "Close",

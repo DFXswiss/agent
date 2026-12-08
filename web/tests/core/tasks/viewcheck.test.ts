@@ -71,7 +71,8 @@ describe('the body of a saved view', () => {
     expect(problem({ name: 'a\nb' })).toBe('name');
     expect(problem({ name: 'x'.repeat(101) })).toBe('name');
     expect(problem({ shared: 'yes' })).toBe('shared');
-    expect(problem({ mode: 'board' })).toBe('mode');
+    expect(problem({ mode: 'board' })).toBeNull();
+    expect(problem({ mode: 'kanban' })).toBe('mode');
     expect(problem({ columns: 'title' })).toBe('columns');
     expect(problem({ columns: ['title', 'title'] })).toBe('columns');
     expect(problem({ columns: ['field:f1'] })).toBe('columns');

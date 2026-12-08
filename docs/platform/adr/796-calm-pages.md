@@ -2,11 +2,11 @@
 
 Status: Accepted (2026-12-08)
 
-- [KONZEPT](../KONZEPT.md): [E-67](../KONZEPT.md#e-67)
+- [KONZEPT](../KONZEPT.md): [E-69](../KONZEPT.md#e-69)
 - Deviates from DESIGN.md: no
 - Summary: A page of the web client opens with a compact overview that answers its main question: at most six figures, then lists of at most ten items, within one and a half screens on a desktop and three on a phone. A full list exists only on request, on a sub-page with its own address, search, sort and discreet filters. Nothing is removed: details, IDs and commands move behind a disclosure, a sub-page or a copy control. Fourteen measurable criteria (C1–C14) define it; shared building blocks in `web/src/ui/calm/` implement it; a guard in the volume suite enforces six of the criteria on every route, with an allow-list that only shrinks. Four pages are converted here, every other route is planned in eight work packages.
 
-The owner, 2026-12-08 (quoted in [E-67](../KONZEPT.md#e-67)): "Jede Seite soll grundsätzlich, wenn man sie aufruft, nur
+The owner, 2026-12-08 (quoted in [E-69](../KONZEPT.md#e-69)): "Jede Seite soll grundsätzlich, wenn man sie aufruft, nur
 Daten zeigen, die leicht verständlich, übersichtlich, professionell dargestellt sind. Alles, was nicht diesem Grundsatz
 entspricht, wie zum Beispiel lange Listen, in denen man scrollen muss, sind als Bug zu bewerten. […] Alle
 Informationen sollen enthalten bleiben. […] Nicht die Funktion ändern, nicht den Inhalt ändern, aber die Art, wie es
@@ -311,11 +311,11 @@ The time formats of the protocols (header times with milliseconds, `agent-reques
 - The guard needs the large data set and both sizes for every route, so the volume suite grows by one pass per route
   and size.
 - Until WP-1 … WP-8 are merged the allow-list names the routes that still break the rule; the rule is "partly built"
-  ([E-67](../KONZEPT.md#e-67)).
+  ([E-69](../KONZEPT.md#e-69)).
 - Times lose precision on the surface. Where the order within a second matters (chat, operations), the order of the
   rows carries it, and the opened technical detail still shows milliseconds.
-- The pull request #704 rebuilds the task dashboard in the "DFX Work" design; this change leaves the task pages
-  untouched, and WP-1 applies the criteria on top of #704 once it is merged.
+- The pull request #704 (merged on 2026-12-08) rebuilt the task dashboard in the "DFX Work" design; this change leaves
+  the task pages untouched, and WP-1 applies the criteria on top of #704.
 
 ## Open decisions of the owner
 

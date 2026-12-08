@@ -109,45 +109,52 @@ test.describe('on a phone', () => {
 
   test('bell, toast and center work at phone size @R-12.8', async ({ page, baseURL, newContext }) => {
     const { org, bob } = await team(page, () => newContext(pixel7), baseURL!);
-    // the smallest screen of 06-web.md section 1.4, where the header wraps into two rows
+    // the smallest screen of 06-web.md section 1.4, including the separate notice row below the action bar
     await bob.page.setViewportSize({ width: 360, height: 640 });
-    // Read in one frame (the header items load and may wrap at any time): the space between the lowest header item in
-    // the flow that is not the toast list and the header's bottom edge, and the height of the toast, if any.
+    // Read the fixed-height action bar and its separate notice row in one frame.
     const layout = () =>
       bob.page.evaluate(() => {
-        const header = document.querySelector('[data-testid="shell.header"]')!;
-        const list = header.querySelector('[data-testid="bell.toasts"]');
-        let lowest = 0;
-        for (const child of Array.from(header.children))
-          if (child !== list && !['fixed', 'absolute'].includes(getComputedStyle(child).position))
-            lowest = Math.max(lowest, child.getBoundingClientRect().bottom);
-        const toast = list?.querySelector('[data-testid="bell.toast"]')?.getBoundingClientRect();
-        return { below: header.getBoundingClientRect().bottom - lowest, toast: toast?.height ?? 0 };
+        const bar = document.querySelector('[data-testid="shell.header"]')!.getBoundingClientRect();
+        const notices = document.querySelector('[data-testid="shell.header.notices"]')!.getBoundingClientRect();
+        const toast = document.querySelector('[data-testid="bell.toast"]')?.getBoundingClientRect();
+        return {
+          barBottom: bar.bottom,
+          noticeHeight: notices.height,
+          noticeTop: notices.top,
+          toast:
+            toast === undefined
+              ? null
+              : { top: toast.top, right: toast.right, bottom: toast.bottom, left: toast.left, height: toast.height },
+        };
       });
-    // the empty live region adds no row: below the lowest header item there is only the padding and the border
-    expect((await layout()).below).toBeLessThanOrEqual(9);
+    // the empty live region adds no row below the 64 px action bar
+    expect((await layout()).noticeHeight).toBe(0);
     await write(page, org, 'Phone ping', true);
     await expect(bob.page.getByTestId('bell.badge')).toHaveText('1');
-    // the toast covers nothing: neither the header's controls nor the bottom of the screen, where the bottom bar and
-    // a page's last actions (the chat composer's Send) are; it is the header's last row while it is shown
+    // the toast covers nothing: neither the header's controls nor the bottom navigation
     const toast = bob.page.getByTestId('bell.toast');
     // measured once the text is final (the names come in after the neutral fallback, the toast may change its height)
     await expect(bob.page.getByTestId('bell.toast.open')).toHaveText(ORG_TEXT);
-    const box = (await toast.boundingBox())!;
-    expect(box.y + box.height).toBeLessThanOrEqual(640 / 2);
-    // in the flow, however many rows the header wraps into: the toast is a row of its own below every header item
     const shown = await layout();
-    expect(shown.toast).toBeGreaterThan(0);
-    expect(shown.below).toBeGreaterThanOrEqual(shown.toast);
+    expect(shown.toast).not.toBeNull();
+    expect(shown.noticeHeight).toBeGreaterThanOrEqual(shown.toast!.height);
+    expect(shown.noticeTop).toBeGreaterThanOrEqual(shown.barBottom);
+    expect(shown.noticeTop).toBeLessThanOrEqual(shown.barBottom + 1);
+    expect(shown.toast!.top).toBeGreaterThanOrEqual(shown.barBottom);
+    expect(shown.toast!.bottom).toBeLessThanOrEqual(640 / 2);
     for (const id of ['shell.brand', 'bell.link', 'shell.settings', 'shell.bottom']) {
       const other = (await bob.page.getByTestId(id).boundingBox())!;
-      const apart = box.y + box.height <= other.y || other.y + other.height <= box.y;
+      const apart =
+        shown.toast!.right <= other.x ||
+        other.x + other.width <= shown.toast!.left ||
+        shown.toast!.bottom <= other.y ||
+        other.y + other.height <= shown.toast!.top;
       expect(apart, `toast overlaps ${id}`).toBe(true);
     }
     await bob.page.getByTestId('bell.toast.close').click();
     await expect(toast).toHaveCount(0);
-    // without a toast the header has no extra row again
-    expect((await layout()).below).toBeLessThanOrEqual(9);
+    // without a toast the separate notice row has no height again
+    expect((await layout()).noticeHeight).toBe(0);
     await bob.page.getByTestId('bell.link').click();
     await expect(bob.page.getByTestId('notifications.item')).toHaveCount(1);
     expect(bob.page.viewportSize()!.width).toBeLessThan(500);

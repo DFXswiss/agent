@@ -1975,7 +1975,53 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 <a id="e-67"></a>
 
-### E-67 – Ruhige Seiten: jede Seite öffnet mit einer kompakten Übersicht, die ganze Liste nur auf Wunsch auf einer Unterseite
+### E-67 – Der Hub speichert, was er braucht, nichts doppelt, und löscht nichts
+
+- **Datum:** 2026-12-08
+- **Regel:** Der Hub speichert alles, was er für seine Arbeit braucht, und nichts, was er dafür nicht braucht: nichts,
+  was GitHub hält, nichts doppelt, keine Kopien von Dateien (die `file-history` von Claude Code). Ein Kontext-Checkpoint
+  ist höchstens 32 MiB gross; ein grösserer wird abgelehnt und bleibt auf seinem Runner-Gerät. Protokolle behalten
+  ihre eigene Grenze. Der Hub löscht nichts: [E-66](#e-66) gilt, und von E-66 wird hier nichts entschieden. Code, der
+  Daten löscht, wird nicht gebaut; Müll räumt der Betrieb von Hand auf.
+- **Wortlaut:** „Alles, was der Hub macht, muss grundsätzlich gespeichert werden … Aber nichts soll doppelt
+  gespeichert werden. Wenn etwas auf GitHub ist, muss es nicht bei uns in der Datenbank sein. Wenn etwas schon in der
+  Datenbank ist, muss es nicht nochmal gespeichert werden. Alles soll gespeichert werden. Nichts soll doppelt
+  gespeichert sein.“ – und auf die Frage, ob der Hub die Checkpoints einer abgeschlossenen Aufgabe sofort löschen
+  soll: „wir löschen nichts!“ – präzisiert: „Manuelles Löschen zum Aufräumen ist erlaubt. Der Code selber, der löscht
+  nichts. Wir bauen keinen Code, der Dinge löscht. Wenn du mal aufräumen musst, weil da Müll rumliegt, dann mach das.“
+- **Bezug:** [E-66](#e-66) bleibt unverändert, ebenso ihre offenen Abweichungen ([Offene Abweichungen](#d-offen)).
+  Folgt der Regel „nur, was git nicht hält“ vom 30. November ([ADR-111](adr/111-bounded-hub-storage.md)). Gemessene
+  Ursache: Kontext-Checkpoints waren 78 von 99 GB der Hub-Datenbank, der grösste (1585 MiB) zu 95 % Claude Codes
+  `file-history` (Kopien der Dateien vor jeder Bearbeitung).
+- **Umsetzung:** [ADR-111](adr/111-bounded-hub-storage.md), Nachtrag 2026-12-08: der Gast exportiert `file-history`
+  nicht mehr, und der Runner lässt sie aus dem Archiv eines älteren Gasts weg; ein Checkpoint ist höchstens 32 MiB
+  gross (`AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`), ein grösserer wird mit `413 quota_exceeded` abgelehnt und bleibt auf
+  seinem Runner-Gerät – die Ablehnung löscht nichts; ein Protokoll behält seine eigene Grenze wie bisher
+  (`AGENT_HUB_LOG_MAX_OBJECT_BYTES`, 8 GiB).
+
+<a id="e-68"></a>
+
+### E-68 – Entwickelt wird nur auf agent.dfx.swiss: die Regeln und das Wissen des Teams sind in jeder Session
+
+- **Datum:** 2026-12-02
+- **Regel:** Alle Mitarbeitenden entwickeln ausschließlich auf agent.dfx.swiss, nie lokal. Die Regeln und das Wissen,
+  die ein Team heute als Claude-Code-Skills in einem eigenen Repository pflegt, gelten deshalb in jeder Session der
+  Plattform, ohne dass eine Person sie in Prompts kopiert: Ein Administrator der Organization nennt die Quelle der
+  Skills (für die ganze Organization, wahlweise abweichend für eine Workgroup), und jede Session – Hauptagent,
+  Subagent, neu gestartete Session – erhält den vollständigen Satz auf einen Commit festgelegt und unveränderbar. Eine
+  Quelle, die nicht gelesen werden kann, fällt laut auf; eine Session startet nie still ohne die Skills. Ohne
+  Einstellung eines Administrators gibt es keine Skills, die Plattform setzt keine Quelle voraus.
+- **Wortlaut:** „All DFX employees shall develop exclusively on agent.dfx.swiss, never locally.“ (Entscheid des
+  Auftraggebers vom 2026-12-02, im Auftrag des Tasks wiedergegeben)
+- **Bezug:** verallgemeinert [E-32](#e-32) („nichts läuft lokal“) auf die Regeln und das Wissen eines Teams; ergänzt
+  das standardisierte Harness ([§10 Punkt 1](#k-10-b1)) und die persönlichen Regeln (E-48); die Quelle liegt zentral
+  und versiegelt wie alle Einstellungen ([E-50](#e-50)); die Vertraulichkeit folgt [§5 Punkt 2](#k-5-b2) und
+  [§5 Punkt 4](#k-5-b4).
+- **Umsetzung:** gebaut – [ADR-433](adr/433-organization-skill-sets.md).
+
+<a id="e-69"></a>
+
+### E-69 – Ruhige Seiten: jede Seite öffnet mit einer kompakten Übersicht, die ganze Liste nur auf Wunsch auf einer Unterseite
 
 - **Datum:** 2026-12-08
 - **Regel:** Jede Seite der Web-App zeigt beim Aufruf nur, was leicht verständlich, übersichtlich und professionell
@@ -2000,11 +2046,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Aktuell wird man auch bei der Filterauswahl […] komplett erschlagen von Möglichkeiten. […] Nicht die Funktion
   ändern, nicht den Inhalt ändern, aber die Art, wie es dargestellt wird, das muss ganz anders sein. Das muss richtig
   professionell sein, so dass man gerne auf der Plattform ist.“
-- **Bezug:** ergänzt [E-61](#e-61): E-61 legt fest, wo eine Ansicht steht (genau einmal, an einem Ort), E-67, wie viel
+- **Bezug:** ergänzt [E-61](#e-61): E-61 legt fest, wo eine Ansicht steht (genau einmal, an einem Ort), E-69, wie viel
   davon eine Seite beim Aufruf zeigt. Die Unterseite ist der eine Ort der ganzen Liste; die aufgerufene Seite zeigt die
   Übersichtsebene derselben Darstellung (Summe und erste Einträge), was
   [spec/06-web.md §12.3b](spec/06-web.md#123b-one-presentation-per-piece-of-information) als Ebene einer Darstellung
-  schon erlaubt – keine zweite Darstellung. E-61 verbot seiner Aufräumarbeit, das Design zu ändern; E-67 ist jünger und
+  schon erlaubt – keine zweite Darstellung. E-61 verbot seiner Aufräumarbeit, das Design zu ändern; E-69 ist jünger und
   verlangt eine andere Darstellung. Farben, Schriften und Bausteine des Designs „DFX Work“
   ([spec/06-web.md §12.3a](spec/06-web.md#123a-visual-design-dfx-work)) und der Navigationsbaum aus E-61 bleiben.
   **Ändert** die Zeitangabe in [spec/06-web.md §12.4](spec/06-web.md#124-lists-and-time): Ereigniszeiten stehen ohne
@@ -2169,7 +2215,7 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
   device“ und „runner device“).
 - In Teil B sind interne Namen in den Zitaten von [E-06](#e-06), [E-10](#e-10) und [E-14](#e-14) gekürzt; im Zitat
   der Entscheide von [E-55](#e-55) die Namen von Repositories anderer Produkte.
-- Das Zitat von [E-67](#e-67) ist ein Auszug aus einer längeren gesprochenen Anweisung; jede Auslassung ist mit „[…]“
+- Das Zitat von [E-69](#e-69) ist ein Auszug aus einer längeren gesprochenen Anweisung; jede Auslassung ist mit „[…]“
   gekennzeichnet.
 
 <a id="d-offen"></a>
@@ -2199,5 +2245,5 @@ Stand 2026-12-04. Was hier steht, widerspricht dem gebauten Stand noch und wird 
 | [E-62](#e-62) Ein Runner ist nur Hardware | Der Runner-Dienst auf jedem Plattform-Gerät hält den Plattform-Schlüssel und die `CK` aller Personen, öffnet jede Zugangsdaten-Aufzeichnung, gibt Modell-Zugangsdaten im Klartext an das Gateway der VM, meldet Claude-Abos an (Setup-Token über Claude Code auf dem Gerät, Postfach-Automation mit Chromium), erneuert und misst sie, führt jede GitHub-, Postfach- und `dfx.debug`-Operation mit Zugangsdaten aus und liest Dateien des Betreibers (`OPERATOR_SUBSCRIPTION_DIR`, `OPERATOR_GITHUB_TOKEN_FILE`, `OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE`); auf einem Mac-Controller ruft er mit dem Konnektor `MAC_MDM_COMMAND` die Programmierschnittstelle des MDM mit dem Zugang des Betreibers auf; der CI-Controller `agent-ci` eines Pool-Geräts hält den privaten Schlüssel der GitHub App „agent CI“ und ruft GitHub damit auf; er hält die Schlüssel der Organisationen und öffnet damit Prompts und Sitzungsdaten, die er nur weiterleiten soll; auch ohne diese Schlüssel liest er in seinem Prozess, was seine Sitzungen durch ihn schicken: die Antworten der Lese-Werkzeuge der Plattform, Parameter und Ergebnisse der Operationen, die er auf seinen VMs ausführt (`workvm.*`, `test.run`, `browser.*` mit dem dort getippten Text, auch Passwörtern, und den Aufzeichnungen `browser.action` und `browser.state`, dem Live-Bild des Browsers und dem Bildschirm von `vnc.open` der Art `session`, `subagent.*`), den Text der Aufgaben-Operationen sowie von `review.verdict` und `security.report`, die Protokolle der Testläufe und Work-VM-Jobs, den gespiegelten Workspace und, auf einem dedizierten Mac, Befehle, Ausgabe und Workspace von `mac.*` und dessen Bildschirm | [ADR-538](adr/538-a-runner-is-only-hardware.md), Pakete P1–P7 (P7 erst mit seinen letzten Schritten, §4a und §7); dedizierte Macs: eigener Schritt nach P7, den der Auftraggeber bestellt (§4a) |
 | [E-62](#e-62) Geräte einer Organisation | Ausnahme bis zum Entscheid: Geräte einer Organisation (eigene Hardware eines Kunden, auch der eigene Mac von [ADR-074](adr/074-own-device-without-terminal.md)) behalten auch nach P6 die `cred`-Schlüssel, die sie mit der Zustimmung von [ADR-060](adr/060-direct-admission-of-existing-accounts.md) bekommen, die Zugangsdaten-Funktionen, die sie heute ausführen, und die Programme dafür ([ADR-538](adr/538-a-runner-is-only-hardware.md) §6) | Entscheid D-538-1 des Auftraggebers ([ADR-538](adr/538-a-runner-is-only-hardware.md) §9), dann Paket |
 | [E-66](#e-66) Der Hub löscht nicht | Der Hub löscht an diesen Stellen Daten, die er bekommen hat, oder ersetzt sie durch neuere (Stand 2026-12-07): Fristen und Aufräumjobs – Kontext-Checkpoints und Protokollobjekte (`storage.context_retention`, `contexts/store.py`, `agent-hub storage-cleanup`), abgebrochene Uploads (`contexts.expire`, `attachments/store.py`), Outbox-Quittungen (`outbox.prune_receipts`), Rohmesswerte und Rollups (`monitoring/rollup.py`), Abo- und Token-Verläufe (`subscriptions.prune_history`), Zeremonien (`auth.ceremony_purge`), Anfrage-Nonces (`http/nonces.py`), Browser-Beobachtung und Live-Bild (`stream/browser.py`), UI-Zähler (`telemetry/store.py`), offene Kopplungen von Agenten (`agents/store.py`), nicht abgeschlossene Registrierungen mit allem Gespeicherten (`auth.orphan_registrations`), gelesene Zugangsdaten-Hinweise (`credentials.prune_notices`); das Entfernen gespeicherter `session.terminal`- und vorbereitet `browser.action`-Ereignisse ([ADR-111](adr/111-bounded-hub-storage.md), [E-46](#e-46)); Tabellen der Art `latest` in `src/agent_hub/storage/bounds.py`, deren Zeile die neuere ersetzt (Quota- und Abo-Lesungen, VM-Startwarteschlange, `device.capacity`, `device.features`, `device_presence`: ein Verbinden ersetzt `hub_instance`, `connected_at` und `inbox_drained` der vorigen Verbindung) oder die beim Zustellen, Buchen oder Lesen gehen (`session_ping`, `charge_pending`, `dfx_key_cost`, `quota_snapshot`, `quota_unreadable`, `subscription_need`); Zeilen, die eine Person oder ein Gerät entfernt (Passkeys, Bundles, Agenten, Zugangsdaten und ihre Nutzung, GitHub-Vorgaben, Profile, Push-Abos, Aufgaben-Links, Pull-Request-Links, Support-Freigaben, Moderatoren, Beitrittsanfragen, DFX-Aussteller, Platzierung, Duplikat-Slots); Projektionen, die aus den signierten Logs neu aufgebaut werden (`orgs/projection.py`, `platform/projections.py`, `whiteboards/projection.py`); der Restore, der Zeilen durch die exportierten ersetzt (`backup/restore.py`); und der Export, der die Tabellen von `EXCLUDED` in `backup/tables.py` nicht mitnimmt (darunter `device_presence` mit der letzten Kontaktzeit, so dass ein Restore sie verliert); dazu (zweite Durchsicht, Stand 2026-12-08): Überschreiben ohne Verlauf – mehrere Lesungen im selben 5-Minuten-Fenster (`subscriptions/history.py`), `device.name_hint`, die VM-Zeile (`outbox/handlers_vm.py`), die Platzierung einer Session (`sessions/lifecycle.py`), Einstellungen und Definitionen per `ON CONFLICT … DO UPDATE`; Zurücksetzen auf NULL – `device.offline_since`, Herkunft einer Kopplung (`agent.source`, `source_net`), Inhalt gelöschter Community-Nachrichten und Stummschaltungen (`community/store.py`), voriger Besitzer eines Pull-Request-Links und sein Hinweisstand (`contexts/store.py`, `contexts/watch.py`), Grund und Treiberzustand eines Arbeitsmodus (`modes/store.py`), ein erledigter VM-Wechselwunsch (`vmswitch/service.py`), versiegeltes Schlüsselmaterial (Einladungspakete, DFX-Schlüssel, Agenten-Bundles, Schlüssel-Wraps, Identitäts-Bundles); Kaskaden über `ON DELETE CASCADE` (das Löschen eines Zugangs nimmt auch `subscription_usage` und den Abo-Verlauf mit; Kaskaden von `pr_link`, `principal`, `device` und `task`); einmalige Datenänderungen in Migrationen (0022, 0054, 0065, 0076, 0089, 0092); eingehende Daten, die der Hub gar nicht speichert (abgewiesene `session.terminal`-Ereignisse, Zwischenbilder des Live-Browsers im Speicher) | Entscheid des Auftraggebers je Stelle, dann Paket |
-| [E-67](#e-67) Ruhige Seiten | Ausser den vier umgebauten Seiten (`/subscriptions`, `/subscriptions/usage`, `/subscriptions/manage`, `/platform/fleet`) ist keine Route der Web-App an den Kriterien C1–C14 umgebaut. Neun Routen bestehen die Prüfung der Kriterien C2, C3, C7, C8, C9 und C12 schon heute (`*`, `/app`, `/login`, `/invite`, `/recover`, `/connect`, `/o/:org/workgroups`, `/settings/preferences`, `/settings/connections`); ihre übrigen Kriterien gehören zu ihren Arbeitspaketen. Bei den anderen (Stand 2026-12-08, gemessen mit einer grossen echten Organisation bei 1470 × 923 px): Seiten sind beim Aufruf viele Bildschirmhöhen lang (Pull Requests 15, Einträge ohne Gerät im Monitoring 13, Audit 11, Konto und Sicherheit 9, Session 8,5, Task-Tabelle 7, Start 5,8, Benachrichtigungen 4,2, Workgroup-Einstellungen 3,5); die Task-Tabelle beginnt unter 16 Zählern und 11 Auswahlfeldern; Zeiten stehen mit Millisekunden; Zustände, Operationstypen und Audit-Aktionen stehen als roher Code; IDs stehen statt Namen; ein Befehl ist an mehreren Stellen der einzige Weg; Anrede, Begriffe und Schreibweise wechseln. Jede Route, die die Prüfung noch nicht besteht, steht in der Ausnahmeliste `web/e2e/volume/calm-allow.ts` mit ihrem Arbeitspaket; eine Route, die sie besteht, steht nicht darin (sonst schlägt der Lauf fehl), und die Liste wird nur kürzer. Die Telefongrösse und die drei Support-Seiten sind im Browser noch nicht angesehen | Arbeitspakete WP-1 … WP-8 in [calm-pages-work-packages.md](calm-pages-work-packages.md) (WP-1 nach dem Umbau der Task-Übersicht im Design „DFX Work“); für Anrede und Begriffe (WP-7, WP-8) vorher die Entscheide D-796-1 und D-796-2 des Auftraggebers ([ADR-796](adr/796-calm-pages.md)) |
+| [E-69](#e-69) Ruhige Seiten | Ausser den vier umgebauten Seiten (`/subscriptions`, `/subscriptions/usage`, `/subscriptions/manage`, `/platform/fleet`) ist keine Route der Web-App an den Kriterien C1–C14 umgebaut. Neun Routen bestehen die Prüfung der Kriterien C2, C3, C7, C8, C9 und C12 schon heute (`*`, `/app`, `/login`, `/invite`, `/recover`, `/connect`, `/o/:org/workgroups`, `/settings/preferences`, `/settings/connections`); ihre übrigen Kriterien gehören zu ihren Arbeitspaketen. Bei den anderen (Stand 2026-12-08, gemessen mit einer grossen echten Organisation bei 1470 × 923 px): Seiten sind beim Aufruf viele Bildschirmhöhen lang (Pull Requests 15, Einträge ohne Gerät im Monitoring 13, Audit 11, Konto und Sicherheit 9, Session 8,5, Task-Tabelle 7, Start 5,8, Benachrichtigungen 4,2, Workgroup-Einstellungen 3,5); die Task-Tabelle beginnt unter 16 Zählern und 11 Auswahlfeldern; Zeiten stehen mit Millisekunden; Zustände, Operationstypen und Audit-Aktionen stehen als roher Code; IDs stehen statt Namen; ein Befehl ist an mehreren Stellen der einzige Weg; Anrede, Begriffe und Schreibweise wechseln. Jede Route, die die Prüfung noch nicht besteht, steht in der Ausnahmeliste `web/e2e/volume/calm-allow.ts` mit ihrem Arbeitspaket; eine Route, die sie besteht, steht nicht darin (sonst schlägt der Lauf fehl), und die Liste wird nur kürzer. Die Telefongrösse und die drei Support-Seiten sind im Browser noch nicht angesehen | Arbeitspakete WP-1 … WP-8 in [calm-pages-work-packages.md](calm-pages-work-packages.md) (WP-1 nach dem Umbau der Task-Übersicht im Design „DFX Work“); für Anrede und Begriffe (WP-7, WP-8) vorher die Entscheide D-796-1 und D-796-2 des Auftraggebers ([ADR-796](adr/796-calm-pages.md)) |
 | Ideen 27–47, §16 | Stand je Idee in [spec/01-requirements.md](spec/01-requirements.md) Block R-16 | dort genannt |

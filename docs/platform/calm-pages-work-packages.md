@@ -1,6 +1,6 @@
 # Calm pages: the routes still to convert and their work packages
 
-Rule [E-67](KONZEPT.md#e-67), [ADR-796](adr/796-calm-pages.md), criteria C1–C14 in
+Rule [E-69](KONZEPT.md#e-69), [ADR-796](adr/796-calm-pages.md), criteria C1–C14 in
 [spec/06-web.md §12.3c](spec/06-web.md#123c-calm-pages). ADR-796 converts four pages (`/subscriptions`,
 `/subscriptions/usage`, `/subscriptions/manage`, `/platform/fleet`, with their sub-pages). This document lists every
 other route of the web client: what is wrong with it today, what it should look like, and the work package that
@@ -24,8 +24,8 @@ listed as sub-views of their route.
 
 ## 2. Rules for every package
 
-1. **Start:** after the pull request of ADR-796 (#796) is merged. From then on WP-1 … WP-7 can run in parallel; WP-1
-   additionally waits for #704, WP-7 and WP-8 for the decisions D-796-1 and D-796-2 (section 11).
+1. **Start:** after the pull request of ADR-796 (#796) is merged. From then on WP-1 … WP-7 can run in parallel (#704,
+   which WP-1 builds on, is merged); WP-7 and WP-8 wait for the decisions D-796-1 and D-796-2 (section 11).
 2. **Files:** a package changes only the files named in its section. The packages share no file except the four
    append-or-remove files of section 10.
 3. **Building blocks:** pages are built from `web/src/ui/calm/`. A package that needs a building block to do more
@@ -43,8 +43,9 @@ listed as sub-views of their route.
 
 Routes: `/o/:org`, `/o/:org/tasks`, `/o/:org/w/:wg`.
 
-Pull request #704 rebuilds the task board, the task list and the phone bar in the "DFX Work" design. WP-1 does not
-start from today's screens: it applies the criteria to what #704 leaves, and measures again first.
+Pull request #704 (merged on 2026-12-08, after the measurements below) rebuilt the task board, the task list and the
+phone bar in the "DFX Work" design. WP-1 does not start from the screens that were measured: it applies the criteria
+to what #704 left, and measures again first.
 
 ### `/o/:org` – home of an organization
 
@@ -96,7 +97,7 @@ start from today's screens: it applies the criteria to what #704 leaves, and mea
   `overview.spec.ts`, `tasks.spec.ts` and the unit tests of these screens under `web/tests/`.
 - **Acceptance:** section 2 point 5; in addition the first task row of each of the three routes is visible without
   scrolling at the desktop size, and no row shows its title twice.
-- **Depends on:** #796 merged and #704 merged. WP-2 uses `lazy/tasks` and `lazy/ticketing` but does not change them.
+- **Depends on:** #796 merged (#704 is merged). WP-2 uses `lazy/tasks` and `lazy/ticketing` but does not change them.
 
 ## 4. WP-2 – A task and a session
 
@@ -221,6 +222,10 @@ Routes: `/o/:org/members`, `/o/:org/workgroups`, `/o/:org/devices`, `/o/:org/git
   capacity figure, ten with "Show all {n}"; the figures and the VMs of a device behind a disclosure, VM identifiers
   behind the copy control; adding a device opens with a sentence and the download, the command collapsed below (C11,
   D-796-5); "Unpair" in the separated group.
+- **Changed after the measurement:** [ADR-760](adr/760-one-presentation-of-a-device.md) (#760) made this page the one
+  place of a device: its card (`DeviceCard.tsx`) now also carries what only the monitoring page showed (disk, network,
+  uptime, prepared VMs, the VMs with their sessions and work VMs, the charts) and states memory against one total. The
+  package measures again first; the target stays, with that content behind the device's disclosure.
 
 ### `/o/:org/github`
 
@@ -285,6 +290,10 @@ Routes: `/o/:org/monitoring`, `/o/:org/monitoring/unassigned`, `/o/:org/audit`.
 - **Target:** a summary (devices, online, VMs, sessions, capacity warnings), one row per device with its state in
   one word, ten with "Show all {n}"; VMs, sessions and charts of a device stay collapsed, charts with the period
   choice labelled; errors as sentences.
+- **Changed after the measurement:** since [ADR-760](adr/760-one-presentation-of-a-device.md) (#760) this page no
+  longer lists the devices: it keeps its warnings, the link to the unassigned entries and a link to the page
+  "Devices", where the rows per device of the target above now belong (WP-3). The package measures again first and
+  applies the target to what the page still shows.
 
 ### `/o/:org/monitoring/unassigned`
 
@@ -559,7 +568,7 @@ packages change one file:
 |---|---|
 | WP-1 | `web/src/ui/screens/home/AttentionItem.tsx`, `web/src/ui/screens/tasks/TaskItem.tsx`, `web/src/ui/screens/tasks/TableView.tsx`, `web/e2e/devices/ticketing.spec.ts` |
 | WP-2 | `web/src/ui/screens/starts/StartsScreen.tsx`, `web/src/ui/task-tabs/chat/EventTime.tsx`, `web/src/ui/task-tabs/terminal/look.tsx`, `web/src/ui/task-tabs/history/HistoryTab.tsx`, `web/src/ui/task-tabs/operations/OperationsTab.tsx`, `web/src/ui/task-tabs/consumption/ConsumptionTab.tsx`, `web/src/ui/task-tabs/details/DetailsTab.tsx`, `web/src/ui/screens/task/DeviceFailureNotice.tsx`, `web/src/ui/countdown/parts.tsx`, `web/src/ui/claude-items/mac.state.tsx`, `web/src/ui/claude-items/parts/Hook.tsx`, `web/src/ui/browser/BrowserTab.tsx`, `web/src/ui/browser/ClaudeState.tsx`, `web/tests/ui/claude-look.test.tsx`, `e2e/platform/specs/e2e-29-smartphone.spec.ts` |
-| WP-3 | `web/src/ui/screens/members/OpenInvites.tsx`, `web/src/ui/screens/members/InviteSection.tsx`, `web/src/ui/screens/workgroups/WorkgroupsScreen.tsx`, `web/src/ui/screens/devices/DevicesScreen.tsx`, `web/src/ui/screens/devices/AddDevice.tsx`, `web/src/ui/screens/wg-settings/SupportSection.tsx`, `web/src/ui/settings/sections/billing/index.tsx` |
+| WP-3 | `web/src/ui/screens/members/OpenInvites.tsx`, `web/src/ui/screens/members/InviteSection.tsx`, `web/src/ui/screens/workgroups/WorkgroupsScreen.tsx`, `web/src/ui/screens/devices/DeviceCard.tsx`, `web/src/ui/screens/devices/AddDevice.tsx`, `web/src/ui/screens/wg-settings/SupportSection.tsx`, `web/src/ui/settings/sections/billing/index.tsx` |
 | WP-4 | `web/src/ui/screens/audit/AuditView.tsx`, `web/e2e/audit.spec.ts`, `web/src/ui/charts/DataTable.tsx`, `web/src/ui/screens/monitoring/units.ts` |
 | WP-5 | `web/src/ui/settings/sections/passkeys/PasskeyList.tsx`, `web/src/ui/settings/sections/passkeys/ThisBrowser.tsx`, `web/src/ui/settings/sections/agents/index.tsx`, `web/src/ui/settings/sections/agents/SecurityActivity.tsx`, `web/src/ui/settings/sections/credentials/CredentialList.tsx`, `web/src/ui/screens/platform-invites/PlatformInvitesScreen.tsx` |
 | WP-6 | `web/src/ui/whiteboard/Time.tsx`, `web/src/ui/whiteboard/History.tsx`, `web/src/ui/screens/notifications/NotificationsScreen.tsx`, `web/src/ui/screens/orchestrator/OrchestratorScreen.tsx`, `web/src/ui/screens/support/SupportScreen.tsx`, `web/src/ui/pulls/Involved.tsx` (the directory `web/src/ui/pulls/` belongs to WP-6) |
@@ -580,7 +589,7 @@ packages change one file:
 
 | Package | Routes | Waits for | Parallel with |
 |---|---|---|---|
-| WP-1 | `/o/:org`, `/o/:org/tasks`, `/o/:org/w/:wg` | #796, #704 | WP-2 … WP-7 |
+| WP-1 | `/o/:org`, `/o/:org/tasks`, `/o/:org/w/:wg` | #796 (#704 is merged) | WP-2 … WP-7 |
 | WP-2 | `/o/:org/t/:task` (12 tabs), `/o/:org/s/:session` (3 tabs), `/o/:org/starts` | #796 | WP-1, WP-3 … WP-7 |
 | WP-3 | `/o/:org/members`, `/o/:org/workgroups`, `/o/:org/devices`, `/o/:org/github`, `/o/:org/billing`, `/o/:org/w/:wg/settings` | #796 | the other page packages |
 | WP-4 | `/o/:org/monitoring`, `/o/:org/monitoring/unassigned`, `/o/:org/audit` | #796 | the other page packages |
@@ -591,5 +600,5 @@ packages change one file:
 | converted in #796 | `/subscriptions`, `/subscriptions/usage`, `/subscriptions/manage`, `/platform/fleet` and their sub-pages | – | – |
 
 Every route of `web/src/ui/screens/*/routes.tsx` is in exactly one row. When the last entry leaves
-`web/e2e/volume/calm-allow.ts`, the open deviation of [E-67](KONZEPT.md#e-67) in
+`web/e2e/volume/calm-allow.ts`, the open deviation of [E-69](KONZEPT.md#e-69) in
 [KONZEPT part D](KONZEPT.md#d-offen) is removed and the rule is set to "gebaut".

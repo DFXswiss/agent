@@ -208,7 +208,8 @@ test('the token use per hour: a bar per hour below "net free", its value under t
     // the uPlot chart: the newest bar under the mouse and on the keyboard, with its hour and its exact value
     const canvas = hours.getByTestId('monitoring.chart.canvas');
     const over = canvas.locator('.u-over');
-    // the charts stand below the list (ADR-796): the mouse reaches only what is in the window
+    // the charts stand below the list (ADR-796) and this one below the course, under the fold of the desktop
+    // viewport: the mouse reaches only what is shown
     await over.scrollIntoViewIfNeeded();
     const box = (await over.boundingBox())!;
     const tooltip = hours.getByTestId('monitoring.chart.tooltip');

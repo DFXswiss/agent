@@ -1,13 +1,15 @@
-// The monitoring tree as flat rows (06-web.md section 9.1, ADR-086 section 1): device → VM → session → work VM
+// The monitoring tree as flat rows (06-web.md sections 7.3 and 9.1, ADR-086 section 1): VM → session → work VM
 // (KOR-29) in today's order, the children of a node only while it is open (the work VMs of a session whenever the
-// session is shown). The entries not assigned to a listed device or VM (VMs of an unlisted device, sessions without a
-// known VM – mostly paused sessions and sessions being continued) are a part of their own, shown on the subpage
-// `/o/:org/monitoring/unassigned` and only counted on the monitoring page (by the hub). Each row carries everything it
-// renders (names, title, open flags, staleness), so a memoized row re-renders only when its own content changed; the
-// age of a value is the only thing that changes every second and is counted by the row's time cell itself.
+// session is shown). A device itself is no row of this module: it is the one device card of the page "Devices"
+// (`devices/DeviceCard.tsx`, ADR-760), and `deviceChildren` gives the rows of its VMs while its card is open. The
+// entries not assigned to a listed device or VM (VMs of an unlisted device, sessions without a known VM – mostly paused
+// sessions and sessions being continued) are a part of their own, shown on the subpage `/o/:org/monitoring/unassigned`
+// (`unassignedRows`) and only counted on the monitoring page (by the hub). Each row carries everything it renders
+// (names, title, open flags, staleness), so a memoized row re-renders only when its own content changed; the age of a
+// value is the only thing that changes every second and is counted by the row's time cell itself.
 import {
+  type DeviceNode,
   freshness,
-  type MonitoredDevice,
   type MonitoredSession,
   type MonitoredVm,
   type MonitoredWorkvm,
@@ -22,22 +24,14 @@ interface Base {
   readonly level: number;
 }
 
-export interface DeviceRow extends Base {
-  readonly kind: 'device';
-  readonly item: MonitoredDevice;
-  readonly label: string | null;
-  readonly count: number;
-  readonly open: boolean;
-  readonly charts: boolean;
-  readonly stale: boolean;
-}
-
 export interface VmRow extends Base {
   readonly kind: 'vm';
   readonly item: MonitoredVm;
   /** Name of the VM's workgroup; null when it has none or the name is not known. */
   readonly wgName: string | null;
   readonly count: number;
+  /** The hub's limit of sessions per VM of its device (`session_limit`); null without one or without a device. */
+  readonly limit: number | null;
   readonly open: boolean;
   readonly charts: boolean;
   readonly stale: boolean;
@@ -69,13 +63,7 @@ export interface NoneRow extends Base {
   readonly id: string;
 }
 
-export type TreeRow = DeviceRow | VmRow | SessionRow | WorkvmRow | NoneRow;
-
-/**
- * The part of the tree a page shows: `assigned` the devices with their VMs and sessions (`/o/:org/monitoring`),
- * `unassigned` the entries not assigned to a listed device or VM (`/o/:org/monitoring/unassigned`).
- */
-export type TreePart = 'assigned' | 'unassigned';
+export type TreeRow = VmRow | SessionRow | WorkvmRow | NoneRow;
 
 export interface TreeInput {
   readonly tree: Tree;
@@ -83,8 +71,6 @@ export interface TreeInput {
   readonly workvms: readonly MonitoredWorkvm[];
   /** Keys of the open drill-downs and chart panels (`vmsKey`, `sessionsKey`, `chartsKey`). */
   readonly opened: ReadonlySet<string>;
-  /** Device ID → label. */
-  readonly labels: ReadonlyMap<string, string>;
   /** Workgroup ID → name. */
   readonly workgroups: ReadonlyMap<string, string>;
   /** Task ID → verified title. */
@@ -96,11 +82,22 @@ export const vmsKey = (device: string): string => `vms ${device}`;
 export const sessionsKey = (vm: string): string => `sessions ${vm}`;
 export const chartsKey = (kind: 'device' | 'vm' | 'session' | 'workvm', id: string): string => `charts ${kind} ${id}`;
 
-export function treeRows(input: TreeInput, part: TreePart): TreeRow[] {
-  const { tree, opened, now } = input;
+/** Whether an entity's newest value is stale at the input's time. */
+export const staleAt = (item: Sampled, now: number): boolean => freshness(item, now).stale;
+
+/** The rows below the nodes of one build: `vm` and `session` append a node with its open children to `rows`. */
+export interface Builder {
+  readonly rows: TreeRow[];
+  readonly vm: (node: VmNode, level: number, limit: number | null) => void;
+  readonly session: (item: MonitoredSession, level: number) => void;
+}
+
+/** A builder of rows over `input`; the work VMs are grouped once per builder, in the overview's order (never a scan
+ *  per session). */
+export function treeBuilder(input: TreeInput): Builder {
+  const { opened, now } = input;
   const rows: TreeRow[] = [];
-  const stale = (item: Sampled) => freshness(item, now).stale;
-  // the work VMs grouped once per build, in the overview's order (never a scan per session)
+  const stale = (item: Sampled) => staleAt(item, now);
   const workvms = new Map<string, MonitoredWorkvm[]>();
   for (const item of input.workvms) {
     const list = workvms.get(item.session_id);
@@ -129,7 +126,7 @@ export function treeRows(input: TreeInput, part: TreePart): TreeRow[] {
         stale: stale(child),
       });
   };
-  const vm = (node: VmNode, level: number) => {
+  const vm = (node: VmNode, level: number, limit: number | null) => {
     const item = node.vm;
     const open = opened.has(sessionsKey(item.vm_id));
     rows.push({
@@ -139,6 +136,7 @@ export function treeRows(input: TreeInput, part: TreePart): TreeRow[] {
       item,
       wgName: item.wg_id === null ? null : (input.workgroups.get(item.wg_id) ?? null),
       count: node.sessions.length,
+      limit,
       open,
       charts: opened.has(chartsKey('vm', item.vm_id)),
       stale: stale(item),
@@ -148,31 +146,23 @@ export function treeRows(input: TreeInput, part: TreePart): TreeRow[] {
       rows.push({ kind: 'none', key: `ns ${item.vm_id}`, level: level + 1, of: 'vm', id: item.vm_id });
     for (const child of node.sessions) session(child, level + 1);
   };
-  if (part === 'unassigned') {
-    for (const node of tree.vms) vm(node, 0);
-    for (const item of tree.sessions) session(item, 0);
-    return rows;
-  }
-  for (const node of tree.devices) {
-    const item = node.device;
-    const open = opened.has(vmsKey(item.device_id));
-    rows.push({
-      kind: 'device',
-      key: `d ${item.device_id}`,
-      level: 0,
-      item,
-      label: input.labels.get(item.device_id) ?? null,
-      count: node.vms.length,
-      open,
-      charts: opened.has(chartsKey('device', item.device_id)),
-      stale: stale(item),
-    });
-    if (!open) continue;
-    if (node.vms.length === 0)
-      rows.push({ kind: 'none', key: `nv ${item.device_id}`, level: 1, of: 'device', id: item.device_id });
-    for (const child of node.vms) vm(child, 1);
-  }
-  return rows;
+  return { rows, vm, session };
+}
+
+/** The entries not assigned to a listed device or VM (`/o/:org/monitoring/unassigned`): VMs of an unlisted device,
+ *  then sessions without a known VM. */
+export function unassignedRows(input: TreeInput): TreeRow[] {
+  const build = treeBuilder(input);
+  for (const node of input.tree.vms) build.vm(node, 0, null);
+  for (const item of input.tree.sessions) build.session(item, 0);
+  return build.rows;
+}
+
+/** The rows below the open card of a device (level 1 on): its VMs with their open children, "No VMs" without one. */
+export function deviceChildren(build: Builder, node: DeviceNode): void {
+  const id = node.device.device_id;
+  if (node.vms.length === 0) build.rows.push({ kind: 'none', key: `nv ${id}`, level: 1, of: 'device', id });
+  for (const child of node.vms) build.vm(child, 1, node.device.session_limit);
 }
 
 export const rowKey = (row: TreeRow): string => row.key;

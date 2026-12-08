@@ -158,13 +158,17 @@ also opens that page of the chosen one.
 
 ### 6. Kept, with the reason
 
-- Devices and Monitoring: the page Devices manages the devices (assignment, labels, kind, unpairing) and shows the
-  capacity check by which a device starts new VMs, with its rule; Monitoring shows the measured time series of devices,
-  VMs and sessions with their charts. Different things of the same devices.
+- (Withdrawn by [ADR-760](760-one-presentation-of-a-device.md), 2026-12-07: a device is shown once, as its card on the
+  page "Devices", which also holds its measured values, its VMs and its charts; the monitoring page keeps its warnings
+  and links there.) Formerly: Devices and Monitoring: the page Devices manages the devices (assignment, labels, kind,
+  unpairing) and shows the capacity check by which a device starts new VMs, with its rule; Monitoring shows the
+  measured time series of devices, VMs and sessions with their charts. Different things of the same devices.
 - The platform overview of devices and VMs (`/platform/fleet`): every device of the platform for platform admins – a
   different scope than an organization's monitoring.
-- Home and "All tasks": Home lists the open tasks by situation (HOT-53, the user's next step); "All tasks" is the table
-  of every task with its filters, and its filter by the hub's three groups (ADR-108) – each classification once.
+- Home and "All tasks": Home lists the open tasks by situation (HOT-53, the user's next step); "All tasks" is the one
+  view of every task, with one List | Table | Board switch (ADR-455 section 5), its situation filter, and its board of
+  the hub's `attention.overview` columns (ADR-108) – each classification once. A task's facts remain on its one
+  Details tab; the board has no preview.
 - "Needs a decision" on Home lists the subscriptions that wait for their owner (2026-12-01) as requests, each linking to
   its login on the overview.
 - The tabs "Chat" and "Claude Code" draw the conversation of a task in the two looks the owner chose

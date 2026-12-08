@@ -73,7 +73,7 @@ queue of session starts and resumes (HOT-42, `sessions.gate`, once the session s
 GitHub's quota (HOT-52, `github.quota`, once the daemon made a GitHub request):
 `agent_runner_github_requests_total{type,endpoint,outcome}` (`type`: the operation type, `keeper`, `outcomes` or
 `other`; `endpoint`: method and path with names, numbers and SHAs replaced; `outcome`: `counted`, `not_modified`,
-`cached`, and since ADR-798 `fresh` and `coalesced`),
+`cached`, since ADR-798 `fresh` and `coalesced`, since ADR-809 `batched`),
 `agent_runner_github_session_requests_total{session}` (counted requests) and, per `account` (`account:<GitHub account
 ID>`) and `resource` (`core`, `graphql`, ...), `agent_runner_github_rate_limit`, `agent_runner_github_rate_remaining`
 and `agent_runner_github_rate_reset_timestamp_seconds`.
@@ -366,7 +366,8 @@ def _github(snapshot: Snapshot) -> list[Metric]:
     requests = Metric(
         "agent_runner_github_requests_total",
         "counter",
-        "GitHub requests by type of work, endpoint and outcome (counted, not_modified, cached, fresh, coalesced).",
+        "GitHub requests by type of work, endpoint and outcome"
+        " (counted, not_modified, cached, fresh, coalesced, batched).",
     )
     sessions = Metric(
         "agent_runner_github_session_requests_total", "counter", "GitHub requests counted against a quota per session."
