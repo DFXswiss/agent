@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-30; §3 by the owner's decision of 2026-12-01; §1 model access and §1a by the owner's
 decision of 2026-12-04, see "Change of 2026-12-04"; its chat is also mirrored to the user's linked Telegram
-chats since ADR-706, see §3). §1 ("exactly one" and the replacement of another orchestrator)
+chats since ADR-706, see §3, pending the owner's E-57 decision). §1 ("exactly one" and the replacement of another orchestrator)
 superseded by [ADR-432](432-any-number-of-orchestrators.md) (2026-12-02); "exactly one per user" of the hosted
 orchestrator itself restored by [ADR-763](763-one-hosted-orchestrator-per-user.md) (2026-12-07, decision of the owner).
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §4 - from P4 the orchestrator's state is sealed between the guest and the central executor and the runner carries only ciphertext; a runner device of the platform no longer seals or opens it under `CK` (§2); devices of an organization keep this decision until D-538-1 (§6).
@@ -147,7 +147,8 @@ guest, not of the model) – an instruction of its user like any other, marked a
 section changes: no operation, no tool, no route and no command of the model is added; the orchestrator cannot send
 to Telegram itself, and connecting a bot or linking an account is its user's step in the web. That the runner of its
 device opens the bot token and handles the texts in plaintext is the deviation from E-62 / ADR-538 named in ADR-706
-("Deviation from E-62 / ADR-538 (open owner decision)").
+("Deviation from E-62 / ADR-538 (open owner decision)"). Whether this channel agrees with E-57 (content-free messages
+to persons outside the platform) is pending the owner's E-57 decision (ADR-706, KONZEPT part D).
 
 The mode routes judge the orchestrator's agent as every agent inside a platform session
 ([ADR-098](098-working-modes.md) §3): switching off is open, switching on only for a mode its own task passes on

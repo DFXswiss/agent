@@ -397,12 +397,13 @@ mirror reads the assistant texts from the session's drafts in `sync.outbox` and 
 executor of ADR-538 has no code and no host yet (D-538-2 is open), so the bridge has nowhere else to run today.
 
 - Target: the bridge and the device request `telegram.link` are to move to the central executor of ADR-538 once it
-  exists; the runner then holds no token. When the runner carries the texts only as ciphertext (sealed between the
-  central executor and the guest's boot key) is settled by the amendment of ADR-538 (ADR-538 §4a does it for the
-  session content its P7 lists, D-538-3 open); until then the runner holds these texts like any session content it
-  carries. ADR-538 does not list them
-  yet (its packages name `github.*`, `mail.find`, `dfx.debug` and the device requests of its own list, not Telegram),
-  so that move needs an amendment of ADR-538 by the owner's decision; this ADR does not amend ADR-538.
+  exists; the runner then holds no token. The session texts the runner reads here (the prompt it hands the guest, the
+  assistant texts the mirror reads from `sync.outbox`) are already covered by ADR-538 §4a and its package P7: after P7
+  the runner process reads or seals no session content, and the list of §4a is an inventory, not a definition (who
+  seals them then is open decision D-538-3); until P7 the runner holds these texts like any session content it
+  carries. Only the move of the bridge and of the token is not in ADR-538 (its packages name `github.*`, `mail.find`,
+  `dfx.debug` and the device requests of its own list, not Telegram): that move needs an amendment of ADR-538 by the
+  owner's decision; this ADR does not amend ADR-538.
 - Until the owner decides, this is an open deviation, not a granted exception. The options before the owner: A - grant
   a named, open deviation for the Telegram bridge until the central executor exists; B - hold back polling, sending
   and linking until the central executor exists and ship only the parts without the token.
