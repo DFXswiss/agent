@@ -672,18 +672,25 @@ open, it is recorded here; the sections above stay as accepted.
    later session, or when the follow-up runs on another device, no note is shown.
 8. **Migrations.** Until IDs replace numbers (ADR-504), the later merge of the stack renumbers a migration that
    collides (decided 2026-12-05 by the person instructing the task).
-9. **What counts as a move, the booked need and a refused cut (sections 1, 3, 4 and 6; review of #672).**
-   - Only the release itself makes a session a released one: an open mark, the device's answer `releasing` or
-     `cutting`, or its `stopping` or `stopped` with `device_short`. The `device_short` of the first transition of a
-     next session a move created never does, so a failed start, a later end or a follow-up after a normal end of the
-     moved session creates and places its next session as after any other end and writes no further `task.moved`.
-   - The mark stores the task's need at the request (its work VMs and its waiting starts). It stays booked on the
-     target while the mark is open and for the next session until that session has a VM, so the start that caused a
-     cut stays booked after the device withdrew it (section 6 step 3).
-   - After the device answered `busy` to a cut, the job does not ask for a cut of that turn again: the task moves
-     right after the turn (section 6 step 5), and no further request holds its prompts, refuses its operations or
-     uses one of the round's releases.
-   - The job asks the sessions of a short device in turn (section 4): never asked first, then the one asked longest
-     ago, and only then the longest unused. An answer `busy` between turns (or no answer) sets no cooldown, but the
-     session goes to the end of that order, so two sessions that keep answering `busy` never take both releases of
-     every round while another session of the device is never asked.
+9. **The device's bound of a cut is wider (section 6 steps 2 and 3, added 2026-12-07).** Besides the operations
+   recorded since the turn began, the device keeps the turn for every open operation of the task (`received`,
+   `accepted`, `executing`) whose class is not `read`, whatever its age - for example a `browser.open` of an earlier
+   turn whose start is granted during the decision -, and for every browser action of the task in flight from its
+   leaving check to its end, whatever call or operation it belongs to. The executing `workvm.request` or
+   `browser.open` whose own start waits in the queue and the operations the gate refused stay aside. The device then
+   answers `busy`; a cut is never taken where the text above would have refused it.
+10. **What counts as a move, the booked need and a refused cut (sections 1, 3, 4 and 6; review of #672).**
+    - Only the release itself makes a session a released one: an open mark, the device's answer `releasing` or
+      `cutting`, or its `stopping` or `stopped` with `device_short`. The `device_short` of the first transition of a
+      next session a move created never does, so a failed start, a later end or a follow-up after a normal end of the
+      moved session creates and places its next session as after any other end and writes no further `task.moved`.
+    - The mark stores the task's need at the request (its work VMs and its waiting starts). It stays booked on the
+      target while the mark is open and for the next session until that session has a VM, so the start that caused a
+      cut stays booked after the device withdrew it (section 6 step 3).
+    - After the device answered `busy` to a cut, the job does not ask for a cut of that turn again: the task moves
+      right after the turn (section 6 step 5), and no further request holds its prompts, refuses its operations or
+      uses one of the round's releases.
+    - The job asks the sessions of a short device in turn (section 4): never asked first, then the one asked longest
+      ago, and only then the longest unused. An answer `busy` between turns (or no answer) sets no cooldown, but the
+      session goes to the end of that order, so two sessions that keep answering `busy` never take both releases of
+      every round while another session of the device is never asked.

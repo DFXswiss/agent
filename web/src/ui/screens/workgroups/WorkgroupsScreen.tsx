@@ -11,20 +11,8 @@
 // administration rights).
 import { type ReactNode, useId, useMemo, useState } from 'react';
 import { actionErrorCode } from '../../../core/org/batch';
-import {
-  type Placement,
-  setWorkgroupPlacement,
-  validChoice,
-  type WorkgroupDevices,
-} from '../../../core/tasks/placement';
-import {
-  type OutdatedVm,
-  outdatedVms,
-  requestVmSwitch,
-  shortId,
-  switchStatus,
-  withoutState,
-} from '../../../core/tasks/vmswitch';
+import { type Placement, setWorkgroupPlacement, type WorkgroupDevices } from '../../../core/tasks/placement';
+import { type OutdatedVm, outdatedVms, requestVmSwitch, shortId } from '../../../core/tasks/vmswitch';
 import { formatEventTime, localTimeZone } from '../../../core/i18n';
 import { useNow } from '../../countdown/useNow';
 import { PlacementSelect, useWorkgroupDevices } from '../../composer/DeviceChoice';
@@ -325,7 +313,8 @@ function PlacementDialog(props: {
   const [perTask, setPerTask] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState<string | null>(null);
-  const value = picked?.value ?? (devices === null ? null : validChoice(devices.devices, devices.placement));
+  // a picked "Automatic" (null) stands: only without a pick the hub's effective default is preselected
+  const value = picked !== null ? picked.value : (devices?.effective ?? null);
   const vmPerTask = perTask ?? devices?.vmPerTask ?? false;
   const save = async () => {
     setBusy(true);
@@ -395,7 +384,7 @@ function PlacementDialog(props: {
 function PlacementLine({ org, devices }: { readonly org: string; readonly devices: WorkgroupDevices }) {
   const { t } = useI18n();
   const name = useDeviceNames([org]);
-  const placement = validChoice(devices.devices, devices.placement);
+  const placement = devices.effective;
   const hint = devices.devices.find((item) => item.device_id === placement?.device_id)?.name_hint;
   const text =
     placement === null
@@ -415,7 +404,7 @@ function PlacementLine({ org, devices }: { readonly org: string; readonly device
 function WithoutStateList({ upgrade }: { readonly upgrade: OutdatedVm['upgrade'] }) {
   const { t, locale } = useI18n();
   const now = useNow(false);
-  const items = withoutState(upgrade);
+  const items = upgrade.without_state;
   if (items.length === 0) return null;
   const time = (text: string) => formatEventTime(Date.parse(text), { locale, timeZone: localTimeZone(), now });
   return (
@@ -453,7 +442,7 @@ function VmSwitchList(props: {
   return (
     <ul className="flex flex-col gap-2 text-sm" data-testid="workgroups.vm-switch">
       {vms.map((vm) => {
-        const status = switchStatus(vm.upgrade);
+        const status = vm.upgrade.status;
         const at = requested[vm.vm_id];
         return (
           <li

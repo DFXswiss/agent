@@ -16,9 +16,11 @@
 //   only it knows of the own records (which do not verify, which it could not load, the keys of their sealed names) and
 //   shows the figures as they are. A token file's row comes from its entry in that answer (`operatorRow`).
 // - `shared` of the same answer (ADR-703, `sharedRows`): every subscription of another owner the user's sessions may
-//   use (the operator's pool, an organization's share), never named by its owner. The hub counts them in "DFX
-//   Workspace" like the own ones (the headline, "usable now"); the page lists them apart ("Used by your tasks,
-//   owned by others"), and the user's own use of them and tasks on them are on "Who used how much" (rule E-61).
+//   use (the operator's pool, an organization's share); one shared with an organization names its owner by ID
+//   (ADR-754), the pool's names nobody. The hub counts them in "DFX Workspace" like the own ones (the headline, "usable
+//   now"), each once; the page lists them apart ("Used by your tasks, owned by others"), grouped by the organization
+//   they are usable through (`sharedGroups`), and the user's own use of them and tasks on them are on "Who used how
+//   much" (rule E-61).
 //
 // What stays here: loading and opening the records, their status and need, the way to a login, the time to a reset,
 // the age of a read and the colour of a share left (30 % left or less amber, 10 % or less red, `freeLevel`). Nothing
@@ -105,6 +107,9 @@ export interface SharedUse {
   /** The hub listed only the most recently changed of them (`shared_truncated`, its bound; ADR-086 section 2): the
    *  user's sessions may use more than the page counts. */
   readonly truncated: boolean;
+  /** The owner's user ID of one shared with an organization (`owner_id`, ADR-754): the page names the owner as that
+   *  organization's member list does; null for one of the operator's pool and from an older hub. */
+  readonly owner: string | null;
 }
 
 export interface SubscriptionRow {
@@ -220,10 +225,19 @@ function parseUse(value: unknown): Use | null {
   return { pool: value.pool, orgs: value.orgs.filter((org): org is string => typeof org === 'string') };
 }
 
+/** The owner of a shared row as the hub names it (`owner_id`, ADR-754): a user ID beside an organization, null for
+ *  none (the pool, an older hub); undefined for a malformed one (an owner that is no text, or one without an
+ *  organization), which leaves the item out. */
+function sharedOwner(value: unknown, use: Use): string | null | undefined {
+  if (value === undefined || value === null) return null;
+  return typeof value === 'string' && use.orgs.length > 0 ? value : undefined;
+}
+
 /**
  * The rows of `shared` of `GET /v1/me/subscriptions` (ADR-703): every subscription of another owner the user's
- * sessions may use – the operator's pool, an organization's share. No name, address or owner: the page names them by a
- * sentence with their ID beside it (ADR-073); their use is `via` (the hub counts them in "DFX Workspace", never
+ * sessions may use – the operator's pool, an organization's share. No name or address: the page names them by a
+ * sentence with their ID beside it (ADR-073), one shared with an organization by its owner's member name of that
+ * organization (`shared.owner`, ADR-754); their use is `via` (the hub counts them in "DFX Workspace", never
  * "view only"); the reading (without its device) as for an own record – their figures are the hub's (`summary.ts`) –;
  * `shared` whether the hub's bound left some out. The hub's `mine` and `tasks` are not read: the user's own use and
  * tasks are on "Who used how much" (rule E-61). An older hub sends none; a malformed item and a repeated ID are left
@@ -236,6 +250,8 @@ export function sharedRows(body: unknown): SubscriptionRow[] {
   return body.shared.flatMap((item): SubscriptionRow[] => {
     const use = isRecord(item) ? parseUse(item.via) : null;
     if (!isRecord(item) || typeof item.id !== 'string' || seen.has(item.id) || use === null) return [];
+    const owner = sharedOwner(item.owner_id, use);
+    if (owner === undefined) return [];
     seen.add(item.id);
     return [
       {
@@ -254,10 +270,29 @@ export function sharedRows(body: unknown): SubscriptionRow[] {
         changedAt: null,
         need: null,
         mailbox: false,
-        shared: { truncated },
+        shared: { truncated, owner },
       },
     ];
   });
+}
+
+/** The organization a shared row is listed under (ADR-754): the first of the organizations its use names (by ID), null
+ *  when only the operator's pool makes it usable – the rule of the agent tool (`shared_org` of
+ *  `agent_platform/subscriptions.py`), so page and tool group alike. */
+export function sharedOrg(row: SubscriptionRow): string | null {
+  const orgs = row.use === null || row.use === 'own' ? [] : [...row.use.orgs].sort();
+  return orgs[0] ?? null;
+}
+
+/** The shared rows of a list by the organization they are usable through (`sharedOrg`): one group per organization,
+ *  ordered by organization ID, then the operator's pool (`org` null); each row once, in the order given. */
+export function sharedGroups(
+  rows: readonly SubscriptionRow[],
+): { readonly org: string | null; readonly rows: readonly SubscriptionRow[] }[] {
+  const groups = new Map<string | null, SubscriptionRow[]>();
+  for (const row of rows) groups.set(sharedOrg(row), [...(groups.get(sharedOrg(row)) ?? []), row]);
+  const orgs = [...groups.keys()].filter((org): org is string => org !== null).sort();
+  return [...orgs, ...(groups.has(null) ? [null] : [])].map((org) => ({ org, rows: groups.get(org)! }));
 }
 
 /** What the opened body says: name, note, address, token or none, use (lenient: a field it cannot read is null). */
@@ -557,7 +592,13 @@ export async function loadSubscriptions(context: LoadContext): Promise<Subscript
       }
     }
   }
-  return [...rows.sort(byName), ...sharedRows(body)];
+  const shared = sharedRows(body);
+  // the page names the organization and the owner of a shared one from that organization's verified log and names
+  // (ADR-754): its log is read like the logs of the own records' organizations above
+  const orgs = new Set(shared.flatMap((row) => sharedOrg(row) ?? []));
+  for (const org of orgs)
+    if (context.store.getState().orgs.byId[org]?.log == null) await context.refreshLog(org).catch(() => false);
+  return [...rows.sort(byName), ...shared];
 }
 
 /** The subscriptions that ask their owner to act ("Needs your decision" of the home page), the longest waiting
