@@ -363,8 +363,8 @@ Step 2 – voice messages (transcribed) and files from Telegram, answers still t
 E-62 and [ADR-538](538-a-runner-is-only-hardware.md) make a runner only hardware: credentials of users are opened and
 used only by the central executor, never on a runner device. The Telegram bridge of this ADR does not follow that yet:
 it opens the `telegram_bot` record, calls the Bot API with its token and seals and writes record versions on the runner
-device that serves the hosted orchestrator (`src/agent_runner/telegram/bot.py` `opened`, `bridge.py` `_checked_bot`
-and the poller, `linking.py` `add_account`), and it handles the texts in plaintext there: it hands the guest the
+device that serves the hosted orchestrator (`src/agent_runner/telegram/bot.py` `opened`, `client.py` (every Bot API
+call with the token), `bridge.py` `_checked_bot` and the poller, `linking.py` `add_account`), and it handles the texts in plaintext there: it hands the guest the
 Telegram text of a linked account (`inbound.py` `_hand_over`, `POST /v1/sessions/{id}/orchestrator/telegram`), and the
 mirror reads the assistant texts from the session's drafts in `sync.outbox` and sends them (`mirror.py`). The central
 executor of ADR-538 has no code and no host yet (D-538-2 is open), so the bridge has nowhere else to run today.
