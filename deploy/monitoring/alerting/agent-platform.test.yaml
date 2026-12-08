@@ -518,8 +518,9 @@ tests:
 
   # Hub unreachable for a lane of the hub client (c92f3ca0): no `for`, the runner counts the seconds itself. The
   # control lane of test-device fails from minute 1.25 (its age grows by 15 s per sample), is at 585 s at minute 11
-  # and at 645 s at minute 12; its bulk lane never fails, and healed-device's control lane fails for 5 minutes and then is
-  # rebuilt (its age goes back to 0): neither fires, also at minute 20.
+  # and at 645 s at minute 12 (a rebuild that does not help leaves the age running); its bulk lane never fails, and
+  # healed-device's control lane fails for 5 minutes and then gets answers again (its age goes back to 0): neither
+  # fires, also at minute 20.
   - interval: 15s
     input_series:
       - series: 'agent_runner_hub_unreachable_seconds{server="test-device", lane="control"}'

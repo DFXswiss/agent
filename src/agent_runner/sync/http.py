@@ -41,14 +41,17 @@ over an hour):
   `CONTROL_DEADLINE_S` (`control`) or `BULK_DEADLINE_S` (`bulk`) as `hub_unreachable` with cause `DeadlineExceeded`.
   Ending it cancels the request; httpcore closes such a connection and gives its place in the pool back (checked with
   httpcore 1.0.9), so no connection is held longer than the deadline.
-- **Self-healing.** Each lane counts the `hub_unreachable` failures in a row since its last verified answer. Once a
-  lane has failed `HEAL_FAILURES` times in a row for at least `HEAL_AFTER_S`, the client probes the hub on a fresh
-  connection of its own (`PROBE_TARGET`, signed and verified like every request, `PROBE_DEADLINE_S`; any verified
-  answer, also a refusal, means the hub answers), at most once per `PROBE_EVERY_S` and lane. When the probe gets an
-  answer the lane's pool is the fault: the client builds the lane's pool anew, closes the old one (its requests in
-  flight end as `hub_unreachable`, cause `ClientRebuilt`) and reports the event `rebuilt`; when the probe fails too the
-  hub or the network is the fault and it reports `probe_failed` (nothing is rebuilt). `on_event` receives the events
-  (`HubEvent`; the daemon logs them and records the rebuild, `sync.runtime`).
+- **Self-healing.** Each lane counts the `hub_unreachable` failures in a row since its last verified answer; a lane
+  without a failure for `QUIET_S` starts anew (an idle lane's old failure is no outage). Once a lane has failed
+  `HEAL_FAILURES` times in a row for at least `HEAL_AFTER_S`, the client probes the hub on a fresh connection of its
+  own (`PROBE_TARGET`, signed and verified like every request, `PROBE_DEADLINE_S`; any verified answer, also a
+  refusal, means the hub answers), at most once per `PROBE_EVERY_S` and lane. When the probe gets an answer the lane's
+  pool is the fault: the client builds the lane's pool anew, closes the old one (its requests in flight end as
+  `hub_unreachable`; a send that still finds it closed has cause `ClientRebuilt`) and reports the event `rebuilt`; when
+  the probe fails too the hub or the network is the fault and it reports `probe_failed` (nothing is rebuilt). A
+  rebuild does not end the failures in a row - only an answer does -, so a lane that a rebuild did not help keeps
+  counting and is rebuilt again a minute later. `on_event` receives the events (`HubEvent`; the daemon logs them and
+  records the rebuild, `sync.runtime`).
 - **Figures.** `stats()` names per lane the requests in flight, the connection bound, the failures in a row, the
   seconds since the first of them, and the counts of pool timeouts, deadlines and rebuilds (metrics
   `agent_runner_hub_*`, 08-monitoring.md section 3; alert `agent-runner-hub-unreachable`).
@@ -113,6 +116,9 @@ BULK_DEADLINE_S = 300.0
 HEAL_FAILURES = 10
 HEAL_AFTER_S = 60.0
 """A lane is probed after this many `hub_unreachable` failures in a row that began at least this long ago."""
+QUIET_S = 120.0
+"""Failures in a row end when the lane had none for this long: a lane that is not used (the `bulk` lane at night)
+says nothing about the hub, so one old failure never counts as a long outage."""
 PROBE_EVERY_S = 60.0
 PROBE_TARGET = "/v1/device/state"
 PROBE_DEADLINE_S = 15.0
@@ -237,7 +243,8 @@ class LaneStats:
     max_connections: int
     failure_streak: int
     unreachable_s: float
-    """Seconds since the first `hub_unreachable` failure in a row, 0 while the lane's last request got an answer."""
+    """Seconds since the first `hub_unreachable` failure in a row, 0 after a verified answer or `QUIET_S` without a
+    failure."""
     pool_timeouts: int
     deadlines: int
     rebuilds: int
@@ -252,7 +259,10 @@ class _Lane:
         self.deadline = deadline
         self.in_flight = 0
         self.streak = 0
-        self.since: float | None = None
+        self.since = 0.0
+        """Clock time of the first failure in a row (valid while `last` is set)."""
+        self.last: float | None = None
+        """Clock time of the latest failure in a row; None after a verified answer."""
         self.cause = ""
         self.pool_timeouts = 0
         self.deadlines = 0
@@ -261,8 +271,13 @@ class _Lane:
         self.healing = False
 
     def answered(self) -> None:
+        """A verified answer (or a quiet time, `QUIET_S`): the failures in a row end."""
         self.streak = 0
-        self.since = None
+        self.last = None
+
+    def quiet(self, now: float) -> bool:
+        """Whether the lane has no current failures in a row (none, or none within `QUIET_S`)."""
+        return self.last is None or now - self.last > QUIET_S
 
 
 class _Borrowed(httpx.AsyncBaseTransport):
@@ -459,6 +474,7 @@ class HubClient:
         self._probe_deadline_s = probe_deadline_s
         self._clock = clock
         self._on_event = on_event
+        self._retiring: set[asyncio.Future[None]] = set()
         limits = {CONTROL: CONTROL_DEADLINE_S, BULK: BULK_DEADLINE_S, **(deadlines or {})}
         self._lanes = {name: _Lane(name, self._new_client(name), limits[name]) for name in LANES}
 
@@ -493,8 +509,8 @@ class HubClient:
                 lane=lane.name,
                 in_flight=lane.in_flight,
                 max_connections=LANE_CONNECTIONS[lane.name],
-                failure_streak=lane.streak,
-                unreachable_s=0.0 if lane.since is None else round(max(now - lane.since, 0.0), 3),
+                failure_streak=0 if lane.quiet(now) else lane.streak,
+                unreachable_s=0.0 if lane.quiet(now) else round(max(now - lane.since, 0.0), 3),
                 pool_timeouts=lane.pool_timeouts,
                 deadlines=lane.deadlines,
                 rebuilds=lane.rebuilds,
@@ -503,6 +519,8 @@ class HubClient:
         )
 
     async def aclose(self) -> None:
+        if self._retiring:  # an old pool still closing and its report (`_heal`)
+            await asyncio.gather(*self._retiring, return_exceptions=True)
         for lane in self._lanes.values():
             await lane.client.aclose()
         if self._transport is not None:
@@ -625,27 +643,33 @@ class HubClient:
         if failed.reason != "hub_unreachable":
             return
         now = self._clock()
-        lane.streak += 1
-        if lane.since is None:
+        if lane.quiet(now):  # the first failure in a row, or the first after a quiet time (`QUIET_S`)
+            lane.answered()
             lane.since = now
-        since: float = lane.since
+        lane.last = now
+        lane.streak += 1
         lane.cause = failed.cause or "unknown"
         if (
             lane.healing
             or lane.streak < self._heal_failures
-            or now - since < self._heal_after_s
+            or now - lane.since < self._heal_after_s
             or now < lane.probe_due
         ):
             return
         lane.healing = True
         lane.probe_due = now + self._probe_every_s
         try:
-            await self._heal(lane, now - since)
+            await self._heal(lane, now - lane.since)
         finally:
             lane.healing = False
 
     async def _heal(self, lane: _Lane, seconds: float) -> None:
-        """Probe the hub on a fresh connection; build the lane's pool anew when it answers (module docstring)."""
+        """Probe the hub on a fresh connection; build the lane's pool anew when it answers (module docstring).
+
+        A rebuild does not end the lane's failures in a row: only a verified answer of a lane request does, so a lane
+        whose new pools fail as well keeps counting its time (alert `agent-runner-hub-unreachable`) and is rebuilt
+        again after `PROBE_EVERY_S`. Closing the old pool and reporting the event run in a task of the client that a
+        cancelled request (a hedged push's slower copy, the daemon's shutdown) does not end; `aclose` waits for it."""
         failures, cause = lane.streak, lane.cause
         refused = await self._probe()
         if refused is not None:
@@ -654,9 +678,15 @@ class HubClient:
         old = lane.client
         lane.client = self._new_client(lane.name)
         lane.rebuilds += 1
-        lane.answered()
+        retire = asyncio.ensure_future(self._retire(old, HubEvent("rebuilt", lane.name, failures, seconds, cause)))
+        self._retiring.add(retire)
+        retire.add_done_callback(self._retiring.discard)
+        await asyncio.shield(retire)
+
+    async def _retire(self, old: httpx.AsyncClient, event: HubEvent) -> None:
+        """Close the replaced pool (its requests in flight end) and report the rebuild."""
         await self._close_quietly(old)
-        await self._report(HubEvent("rebuilt", lane.name, failures, seconds, cause))
+        await self._report(event)
 
     async def _probe(self) -> str | None:
         """None when the hub gave a verified answer (also a refusal) to `GET PROBE_TARGET` on a connection of its own

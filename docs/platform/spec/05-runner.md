@@ -340,7 +340,9 @@ Triggers: every WebSocket hint, every 30 s, after reconnect. Steps (each idempot
   300 s `bulk`; cause `DeadlineExceeded`). A lane that failed `hub_unreachable` 10 times in a row for at least 60 s
   probes the hub on a fresh connection (`GET /v1/device/state`, signed and verified, at most once a minute): when the
   hub answers, the lane's pool is built anew (`runner.alert hub_client_rebuilt`, audit `runner.alert`
-  `hub_client_rebuilt`); when it does not, `runner.sync hub_probe_failed` and nothing changes. Metrics
+  `hub_client_rebuilt`; closing the old pool and the report survive a cancelled request); when it does not,
+  `runner.sync hub_probe_failed` and nothing changes. Only a verified answer ends the failures in a row, not a
+  rebuild; 2 minutes without a failure end them too (an idle lane). Metrics
   `agent_runner_hub_*{lane}` and the alert `agent-runner-hub-unreachable` (08-monitoring.md §3, §5).
 - Outbox per `03-api.md` §6.1: items written in the same local transaction as the state change they describe;
   pushed in batches (≤ 500 items / 4 MiB) whenever non-empty: at once when no push started within the last 100 ms, else 100 ms after the start of the previous push (start to start; items written while a push is on the way leave together with the next one), never two batches at once (device rate budget `03-api.md` §1 and §6.1, ADR-048); a push still unanswered after three times the median time to an answer of the last 16 answered pushes, at least 150 ms, is sent once more with the same body and a new signature on another connection, the first answer counts and the other request is cancelled; at most one copy per 2 s and none for a batch above 256 KiB (hedged push, ADR-050, log `push_hedged after_ms=…`). Outbox content is kept as plaintext encrypted with

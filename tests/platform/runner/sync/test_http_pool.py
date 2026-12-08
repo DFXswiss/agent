@@ -411,6 +411,104 @@ def test_a_rebuild_without_a_listener_or_with_a_failing_one_changes_nothing_else
     run(body)
 
 
+def test_a_rebuild_that_does_not_help_keeps_counting_and_rebuilds_once_a_minute() -> None:
+    """Only an answer ends the failures in a row: a lane whose new pools fail as well passes the alert's 600 s and is
+    rebuilt once per `PROBE_EVERY_S`, each time with the time since its first failure."""
+    key = Ed25519PrivateKey.generate()
+    clock = Clock()
+    events: list[HubEvent] = []
+
+    async def record(event: HubEvent) -> None:
+        events.append(event)
+
+    async def body() -> None:
+        client = client_for(
+            "http://hub.test",
+            key,
+            transport=pool_full_but_probe_answered(key),
+            heal_failures=1,
+            heal_after_s=0.0,
+            clock=clock,
+            on_event=record,
+        )
+        try:
+            for _ in range(25):  # a failure every 30 s from 100 to 820
+                with pytest.raises(HubTransportError):
+                    await client.request("GET", "/v1/device/inbox")
+                clock.now += 30.0
+            control = stats(client, CONTROL)
+            assert (control.rebuilds, control.failure_streak, control.unreachable_s) == (13, 25, 750.0)
+            assert {event.kind for event in events} == {"rebuilt"}
+            assert [event.seconds for event in events][-2:] == [660.0, 720.0]
+        finally:
+            await client.aclose()
+
+    run(body)
+
+
+def test_an_idle_lane_with_an_old_failure_is_no_outage() -> None:
+    """One failure and then no request for longer than `QUIET_S` (the bulk lane at night): the figures are 0, and the
+    next failure starts a new count."""
+    clock = Clock()
+
+    def down(_request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("connection refused")
+
+    async def body() -> None:
+        key = Ed25519PrivateKey.generate()
+        client = client_for("http://hub.test", key, transport=httpx.MockTransport(down), clock=clock)
+        try:
+            with pytest.raises(HubTransportError):
+                await client.request("PUT", "/v1/device/contexts/o1/chunks/0", {"ct": ""})
+            clock.now += 60.0
+            assert (stats(client, BULK).failure_streak, stats(client, BULK).unreachable_s) == (1, 60.0)
+            clock.now += http.QUIET_S
+            assert (stats(client, BULK).failure_streak, stats(client, BULK).unreachable_s) == (0, 0.0)
+            with pytest.raises(HubTransportError):
+                await client.request("PUT", "/v1/device/contexts/o1/chunks/0", {"ct": ""})
+            clock.now += 30.0
+            assert (stats(client, BULK).failure_streak, stats(client, BULK).unreachable_s) == (1, 30.0)
+        finally:
+            await client.aclose()
+
+    run(body)
+
+
+def test_a_cancelled_request_still_closes_the_old_pool_and_reports_the_rebuild() -> None:
+    """The request that healed the lane is cancelled while the rebuild is reported (a hedged push's slower copy, the
+    daemon's shutdown): the report still arrives, and `aclose` waits for it."""
+    key = Ed25519PrivateKey.generate()
+    entered, gate = asyncio.Event(), asyncio.Event()
+    events: list[HubEvent] = []
+
+    async def slow(event: HubEvent) -> None:
+        entered.set()
+        await gate.wait()
+        events.append(event)
+
+    async def body() -> None:
+        client = client_for(
+            "http://hub.test",
+            key,
+            transport=pool_full_but_probe_answered(key),
+            heal_failures=1,
+            heal_after_s=0.0,
+            on_event=slow,
+        )
+        healing = asyncio.create_task(client.request("GET", "/v1/device/inbox"))
+        await entered.wait()
+        healing.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await healing
+        assert events == []
+        assert stats(client, CONTROL).rebuilds == 1
+        asyncio.get_running_loop().call_later(0.05, gate.set)
+        await client.aclose()
+        assert [event.kind for event in events] == ["rebuilt"]
+
+    run(body)
+
+
 def test_a_verified_refusal_ends_the_failures_in_a_row() -> None:
     """The hub answered: a verified refusal (and every other verified answer) ends the lane's failures in a row."""
     key = Ed25519PrivateKey.generate()

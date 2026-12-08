@@ -375,7 +375,7 @@ def _hub(snapshot: Snapshot) -> list[Metric]:
     streak = _gauge("agent_runner_hub_failure_streak", "Hub requests of the lane that failed hub_unreachable in a row.")
     unreachable = _gauge(
         "agent_runner_hub_unreachable_seconds",
-        "Seconds since the first of the lane's hub_unreachable failures in a row (0 while it gets answers).",
+        "Seconds since the lane's first hub_unreachable failure in a row (0 after an answer or 2 quiet minutes).",
     )
     timeouts = Metric(
         "agent_runner_hub_pool_timeouts_total", "counter", "Hub requests that got no connection of the lane in time."
