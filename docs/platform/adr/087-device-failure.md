@@ -14,8 +14,11 @@ interrupt cloud sessions but must not prevent resuming the synchronised context)
 [E-02](../KONZEPT.md#e-02) (say clearly instead of failing), [E-04](../KONZEPT.md#e-04) (everything through the
 interfaces and `agent-platform`), [E-05](../KONZEPT.md#e-05) (what is missing is pushed, not explained),
 [E-11](../KONZEPT.md#e-11) and [E-19](../KONZEPT.md#e-19) (exclude the class of error: a lost device never holds a
-task). Builds on ADR-072 (context checkpoints and restore on any VM and device), ADR-075 (resource choice),
-ADR-080 (test runs), ADR-083 (ordered prompt queue) and ADR-049 (the hub's next attempt after a refusal).
+task). Builds on ADR-072 (context checkpoints and restore on any VM and device; since the ADR-111 addendum of 2026-12-08
+a checkpoint above `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB by default, stays on its device, so after a device
+failure on another device the session continues from the newest checkpoint the hub holds (an earlier one, so the work
+after it is lost) or, without one, by the reported emergency path), ADR-075 (resource choice), ADR-080 (test runs),
+ADR-083 (ordered prompt queue) and ADR-049 (the hub's next attempt after a refusal).
 
 ## Context
 - A device is **online** while its heartbeats arrive (`AGENT_HUB_DEVICE_ONLINE_SECONDS`, 30 s); the job

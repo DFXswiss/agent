@@ -38,6 +38,7 @@ EXCEPTIONS = {
     "claude service install": "installs a login item of this computer (test_claude)",
     "claude service remove": "removes the login item of this computer (test_claude)",
     "claude watch": "runs until it is stopped (test_claude)",
+    "window log": "follows the task live until its window closes (test_window, test_window_realhub)",
     "claude login": "starts the Claude Code login, which a person approves in the browser (test_claude)",
     "claude setup-token": "starts `claude setup-token`, which a person approves in the browser (test_claude)",
     "community serve": "a server on stdin and stdout for a chat program (test_community)",
@@ -195,6 +196,8 @@ def account(real: RealHub) -> tuple[dict[str, str], Tool]:
         "<run_id>": "tr-" + "0" * 12,
         "<browser_id>": "br-" + "0" * 12,
         "<vm_id>": "vm-" + "0" * 8,  # an unknown VM: refused on the merits (KOR-70)
+        "<account id>": "0123456789abcdef" * 2,  # a Cloudflare account: 32 hex digits (ADR-524)
+        "<project>": "docs-site",  # a Cloudflare Pages project name
         "https://agent.dfx.swiss": real.origin,
     }, ada
 
