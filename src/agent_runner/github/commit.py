@@ -113,7 +113,7 @@ texts.
 from __future__ import annotations
 
 import base64
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
@@ -806,23 +806,30 @@ async def _tree(
     return ops.obj(answer.data).get("sha")
 
 
-async def _upload(github: GitHubClient, repo: str, data: Mapping[str, Any], scratch: Any, *, tree_sha: str) -> None:
-    """The new files and the tree of a commit (module docstring, "Executor"): texts inline in the tree up to
-    `INLINE_BYTES`, decided per path, every other file a blob; the tree built again from blobs when GitHub refuses the
-    tree with inline texts or builds another one; `tree_mismatch` when it still differs."""
-    entries: list[dict[str, Any]] = list(data.get("entries", []))
-    upload = data.get("upload")
+async def upload_tree(
+    github: GitHubClient,
+    repo: str,
+    base: str,
+    entries: Sequence[Mapping[str, Any]],
+    *,
+    new: Collection[str],
+    read: Callable[[str], Awaitable[bytes]],
+    tree_sha: str,
+) -> bool:
+    """`POST /git/trees` on `base` with `entries`, whose blobs named in `new` GitHub does not hold yet (ADR-798 section
+    2; the keeper's merge commit and `github.rebase` since ADR-809 section 2): every such text (`inline_text`) goes
+    inline into the tree, up to `INLINE_BYTES` together and decided per path; every other one is posted as a blob
+    first, each content once (`read` gives the bytes of a blob SHA). When GitHub refuses the tree with inline texts (a
+    retryable failure aside) or builds another one than `tree_sha`, the texts are posted as blobs and the tree is built
+    again from the SHAs. Whether GitHub's tree is `tree_sha` in the end; a write of N texts costs one request."""
     inline: dict[str, str] = {}
     posted: set[str] = set()
     room = INLINE_BYTES
     for entry in entries:
         sha = entry["sha"]
-        if sha is None or (upload is not None and sha not in upload):
+        if sha is None or sha not in new:
             continue
-        try:
-            content = await bulkio.run(snapshot.read_blob, scratch, sha)
-        except snapshot.SnapshotInvalid:
-            raise OperationFailed("not_found", message=SNAPSHOT_MISSING) from None
+        content = await read(sha)
         text = inline_text(content)
         if text is not None and len(content) <= room:  # inline in the tree: no request of its own (ADR-798)
             inline[entry["path"]] = text
@@ -831,7 +838,7 @@ async def _upload(github: GitHubClient, repo: str, data: Mapping[str, Any], scra
             await _blob(github, repo, sha, content)
             posted.add(sha)
     try:
-        made = await _tree(github, repo, data["parent_tree"], entries, inline)
+        made = await _tree(github, repo, base, entries, inline)
     except GitHubError as error:
         if not inline or error.retryable:
             raise
@@ -842,8 +849,25 @@ async def _upload(github: GitHubClient, repo: str, data: Mapping[str, Any], scra
             if entry["path"] in inline and entry["sha"] not in posted:
                 await _blob(github, repo, entry["sha"], inline[entry["path"]].encode("utf-8"))
                 posted.add(entry["sha"])
-        made = await _tree(github, repo, data["parent_tree"], entries, {})
-    if made != tree_sha:
+        made = await _tree(github, repo, base, entries, {})
+    return made == tree_sha
+
+
+async def _upload(github: GitHubClient, repo: str, data: Mapping[str, Any], scratch: Any, *, tree_sha: str) -> None:
+    """The new files and the tree of a commit (module docstring, "Executor"): `upload_tree` with the snapshot's files
+    (`upload` of a merge names the ones GitHub does not hold); `tree_mismatch` when GitHub's tree still differs."""
+    entries: list[dict[str, Any]] = list(data.get("entries", []))
+    upload = data.get("upload")
+    new = {entry["sha"] for entry in entries if entry["sha"] is not None and (upload is None or entry["sha"] in upload)}
+
+    async def read(sha: str) -> bytes:
+        try:
+            content: bytes = await bulkio.run(snapshot.read_blob, scratch, sha)
+        except snapshot.SnapshotInvalid:
+            raise OperationFailed("not_found", message=SNAPSHOT_MISSING) from None
+        return content
+
+    if not await upload_tree(github, repo, data["parent_tree"], entries, new=new, read=read, tree_sha=tree_sha):
         raise OperationFailed("tree_mismatch", message="GitHub built another tree than the snapshot.")
 
 

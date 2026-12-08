@@ -925,6 +925,9 @@
    "MAX_PULLS": "page",
    "TITLE_MAX": "size"
   },
+  "src/agent_runner/github/pullbatch.py": {
+   "MAX_PULLS": "answer"
+  },
   "src/agent_runner/github/pulls.py": {
    "MAX_COMMENTS": "page",
    "MAX_FILES": "page",
