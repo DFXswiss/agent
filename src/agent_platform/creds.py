@@ -615,7 +615,7 @@ def register(tree: Tree) -> None:
         "deploy (cloudflare.pages_deploy) and roll back only those projects, only in the workgroups it is released to",
         writes=True,
         example="printf '%s' \"$CLOUDFLARE_API_TOKEN\" | agent-platform credentials set-cloudflare-pages --account "
-        "<account id> --project <name> --release <wg_id>",
+        "<account id> --project <project> --release <wg_id>",
         words="cloudflare pages ausliefern deploy deployment token release app veröffentlichen rollback wrangler",
     )
     sub.add_argument("--account", required=True, help="the 32-digit ID of the Cloudflare account")

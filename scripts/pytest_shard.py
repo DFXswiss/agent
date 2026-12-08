@@ -1,15 +1,33 @@
 """One shard of a pytest suite per CI job (ADR-552): GitHub Actions runs the suites of this public repository, every
 job under 10 minutes, so a suite runs as a matrix of shards.
 
-Load it with `-p pytest_shard` (`scripts/` on `PYTHONPATH`) and set `PYTEST_SHARD=<index>/<count>` (1-based): the run
-keeps the tests of every test file whose stable hash (CRC-32 of its path) falls on that shard, so the shards of one
-matrix are disjoint and together the whole suite, on every runner and every xdist worker alike. The other tests are
-reported as deselected. Without the variable every test runs; an invalid value stops the run.
+Load it with `-p pytest_shard` (`scripts/` on `PYTHONPATH`) and set `PYTEST_SHARD=<index>/<count>` (1-based): every
+test file goes whole to one shard (module fixtures stay in one job), and the run keeps the tests of the files on its
+shard. The other tests are reported as deselected. Without the variable every test runs; an invalid value stops the
+run.
+
+The files are dealt out by their measured seconds, not by their number: the shards of a matrix would otherwise hold
+about as many files each but very different amounts of work (on 8 December the twelve shards of a push to `develop`,
+dealt by a hash of the path, held between 674 and 1,701 measured worker-seconds of `tests/platform`, and six of them
+ran out of time on GitHub's runners). `assign` sorts the collected test files by their seconds in `SECONDS_FILE`
+(`DEFAULT_SECONDS` for a file it does not name, for example a new one), the longest first and ties by path, and gives
+each to the shard with the fewest seconds so far (ties: the lowest index). It reads nothing but the collected paths
+and the committed table, so every runner and every xdist worker of a matrix computes the same assignment: the shards
+are disjoint and together the whole suite. A pull request that runs only some targets deals those files out over its
+own shard count.
+
+`SECONDS_FILE` (`tests/platform/shard_seconds.json`) holds `{"files": {<test file>: <seconds>}}`: the seconds a whole
+run of `tests/platform` measured per file under coverage, as the shards run it (the paths as pytest names them under
+`-c tests/platform/pytest.ini`), in the format of the report below, so a new measurement replaces it as it is. Only the
+proportions matter for the assignment.
+A suite whose files it does not name (the legacy suite of `test.yml`) gets the default for every file and so the same
+number of files per shard, give or take one.
 
 With `PYTEST_SHARD_REPORT=<file>`, the controlling process (not an xdist worker) writes the seconds each test file of
 the run took (setup, call and teardown of its tests, summed over the workers) as `{"shard": "<index>/<count>",
 "files": {...}}` to that file, rewritten whenever the next report belongs to another test file (and at the end), so a
-job that runs out of time still leaves what it measured: the measurement the shard count is chosen by.
+job that runs out of time still leaves what it measured: the measurement the table is renewed from. The report is a
+run artifact (`.gitignore`), never part of the change under test.
 """
 
 from __future__ import annotations
@@ -17,17 +35,22 @@ from __future__ import annotations
 import json
 import os
 import re
-import zlib
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
 VARIABLE = "PYTEST_SHARD"
 REPORT_VARIABLE = "PYTEST_SHARD_REPORT"
+SECONDS_FILE = Path(__file__).resolve().parents[1] / "tests" / "platform" / "shard_seconds.json"
+DEFAULT_SECONDS = 12.0
+"""The seconds of a test file `SECONDS_FILE` does not name: above the mean of the measured files (11.2 s; median 4.1 s),
+so a few new files do not crowd one shard before the table is renewed."""
 _SPEC_RE = re.compile(r"^([1-9][0-9]{0,2})/([1-9][0-9]{0,2})$")
 
 
 class ShardError(ValueError):
-    """`PYTEST_SHARD` is not `<index>/<count>` with 1 <= index <= count <= 999."""
+    """`PYTEST_SHARD` is not `<index>/<count>` with 1 <= index <= count <= 999, or `SECONDS_FILE` is not a table of
+    seconds per test file."""
 
 
 def parse(value: str) -> tuple[int, int]:
@@ -41,9 +64,29 @@ def parse(value: str) -> tuple[int, int]:
     return index, count
 
 
-def shard_of(path: str, count: int) -> int:
-    """The 1-based shard of the test file `path` among `count` shards."""
-    return zlib.crc32(path.encode()) % count + 1
+def load_seconds(path: Path = SECONDS_FILE) -> dict[str, float]:
+    """The measured seconds per test file of `path`; a missing or malformed table stops the run."""
+    try:
+        files = json.loads(path.read_text(encoding="utf-8"))["files"]
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise ShardError(f"{path}: no table of seconds per test file ({error})") from error
+    if not isinstance(files, dict) or not all(
+        isinstance(name, str) and isinstance(seconds, (int, float)) and not isinstance(seconds, bool) and seconds >= 0
+        for name, seconds in files.items()
+    ):
+        raise ShardError(f"{path}: files must map test files to seconds >= 0")
+    return {name: float(seconds) for name, seconds in files.items()}
+
+
+def assign(paths: Iterable[str], count: int, seconds: Mapping[str, float]) -> dict[str, int]:
+    """{test file: its 1-based shard among `count`}: the longest first, each to the shard with the fewest seconds."""
+    loads = [0.0] * count
+    shards: dict[str, int] = {}
+    for path in sorted(set(paths), key=lambda name: (-seconds.get(name, DEFAULT_SECONDS), name)):
+        index = min(range(count), key=lambda shard: (loads[shard], shard))
+        shards[path] = index + 1
+        loads[index] += seconds.get(path, DEFAULT_SECONDS)
+    return shards
 
 
 def pytest_collection_modifyitems(config: Any, items: list[Any]) -> None:
@@ -51,11 +94,11 @@ def pytest_collection_modifyitems(config: Any, items: list[Any]) -> None:
     if not value:
         return
     index, count = parse(value)
+    shards = assign((item.nodeid.split("::", 1)[0] for item in items), count, load_seconds(SECONDS_FILE))
     kept: list[Any] = []
     dropped: list[Any] = []
     for item in items:
-        path = item.nodeid.split("::", 1)[0]
-        (kept if shard_of(path, count) == index else dropped).append(item)
+        (kept if shards[item.nodeid.split("::", 1)[0]] == index else dropped).append(item)
     items[:] = kept
     if dropped:
         config.hook.pytest_deselected(items=dropped)

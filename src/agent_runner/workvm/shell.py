@@ -15,7 +15,8 @@ done and the work VM task never fails on it again and again), everything else as
 Every `limactl` and `sudo` here starts through `agent_runner.spawner` (`posix_spawn`, never a `fork` of the runner).
 `VmShell` runs a command inside a work VM (`limactl shell`) with bounded output, optional stdin (bytes or a file) and
 optional output into a file; the file is read and written in the threads of `bulkio` (HOT-49), never in the event
-loop's thread.
+loop's thread. Output beyond the bound kills the command, and what it wrote before it died is read and dropped up to
+the end of its output, so the call ends with the kill and not with its time limit.
 """
 
 from __future__ import annotations
@@ -189,6 +190,12 @@ class VmShell:
                     await sink.write(chunk)
                 else:
                     kept += chunk
+        if truncated:
+            # the rest is read and dropped up to the end of the output: a transport that buffered more than the
+            # stream's limit before the limit was found (a busy loop) has paused reading and would never see the end,
+            # and `wait` waits for it (asyncio ends a process only once its pipes are closed)
+            while await process.stdout.read(CHUNK):
+                pass
         returncode = await process.wait()
         await feeder
         return ShellResult(returncode, bytes(kept), truncated)

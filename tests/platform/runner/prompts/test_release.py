@@ -90,7 +90,7 @@ class R:
         assert isinstance(self.pk.guest, ReleaseGuest)
         return self.pk.guest
 
-    async def local(self, sid: str = MAIN) -> records.LocalSession:
+    async def local_session(self, sid: str = MAIN) -> records.LocalSession:
         return await self.pk.session(sid)
 
     async def child(self, sid: str = CHILD, state: str = "idle", *, task: str = TASK, parent: str = MAIN) -> str:
@@ -151,7 +151,7 @@ class R:
             await asyncio.Event().wait()
 
         self.vms.deps.sleep = hold
-        local = await self.local(sid)
+        local = await self.local_session(sid)
         with manager.for_operation(operation) if operation is not None else contextlib.nullcontext():
             waiting = asyncio.ensure_future(self.vms.request(local, {}))
         await asyncio.wait_for(polled.wait(), 5)
@@ -288,7 +288,7 @@ def test_after_releasing_a_prompt_routed_late_and_a_terminal_start_no_turn(
         await asyncio.wait_for(delivering[0], 5)
         assert await r.answers() == [(MAIN, RELEASING)]
         assert r.guest.sent() == []
-        assert (await r.local()).state in ("stopping", "stopped")
+        assert (await r.local_session()).state in ("stopping", "stopped")
         assert "stopping" not in PANE_STATES
 
     go(rig, tmp_path, body)
@@ -419,7 +419,7 @@ def test_a_held_lock_or_a_start_in_flight_is_busy_at_once_and_never_waited_for(r
 
     async def body(r: R) -> None:
         await r.child(state="idle")
-        vm = (await r.vms.request(await r.local(), {}))["workvm_id"]
+        vm = (await r.vms.request(await r.local_session(), {}))["workvm_id"]
         found = []
         for lock in (r.pk.deliverer.lock(MAIN), r.turns.lock(CHILD), r.vms.vm_lock(vm)):
             async with lock:
@@ -478,7 +478,7 @@ def test_a_turn_that_waits_for_its_work_vm_is_cut(rig: Rig, tmp_path: Path) -> N
             left = await leave(*args, **named)
             seen.append(
                 (
-                    (await r.local()).state,
+                    (await r.local_session()).state,
                     set(r.moves.gated),
                     len(r.vms.queue),
                     ("control", (MAIN, "interrupt")) in r.guest.calls,
@@ -523,7 +523,7 @@ def test_a_turn_that_waits_for_its_work_vm_is_cut(rig: Rig, tmp_path: Path) -> N
         assert r.moves.closed(TASK, MAIN)
         assert r.moves.refuses(str(uuid.uuid4()), MAIN)
         assert r.moves.gated == set()
-        session = await r.local()
+        session = await r.local_session()
         task = r.calls.spawn(
             r.pk.kit.session_env, await r.pk.vm(), session, pending_id=str(uuid.uuid4()), tool="workvm_exec",
             arguments={"command": "true"},
@@ -651,7 +651,7 @@ def test_a_turn_that_is_not_free_to_cut_is_busy_and_the_gate_opens_again(  # noq
         assert r.why() == [expected]
         assert r.moves.gated == set()
         assert not r.moves.closed(TASK, MAIN)
-        assert (await r.local()).state == ("idle" if case == "not_working" else "working")
+        assert (await r.local_session()).state == ("idle" if case == "not_working" else "working")
         if waiting is not None:
             assert not waiting.done()
             waiting.cancel()
@@ -673,7 +673,7 @@ def test_a_cut_is_busy_with_a_follow_up_a_job_or_a_call_that_reached_a_vm(
         await r.occupy()
         prompt = await r.turn()
         await r.child(state="idle")
-        child = await r.local(CHILD)
+        child = await r.local_session(CHILD)
         if case in ("open_row", "handed"):
             second = add_prompt(r.env, 2, "p2")
             await pull(r.env)
@@ -685,9 +685,9 @@ def test_a_cut_is_busy_with_a_follow_up_a_job_or_a_call_that_reached_a_vm(
             r.world.helper.jobs["j-000000000001"] = Job(command="sleep 600")
         else:
             r.world.scripts["true"] = (b"", "exited", 0)
-            await r.vms.request(await r.local(), {})
+            await r.vms.request(await r.local_session(), {})
             call = r.calls.spawn(
-                r.pk.kit.session_env, await r.pk.vm(), await r.local(), pending_id=str(uuid.uuid4()),
+                r.pk.kit.session_env, await r.pk.vm(), await r.local_session(), pending_id=str(uuid.uuid4()),
                 tool="workvm_exec", arguments={"command": "true", "sync": "none"},
             )  # fmt: skip
             assert call is not None
@@ -738,9 +738,9 @@ def test_a_cut_is_busy_after_a_browse_a_kill_or_a_browser_action_that_reached_it
             r.world.helper.jobs["j-000000000001"] = Job(command="sleep 600")
             arguments = {"job_id": "j-000000000001"}
         if tool != "browser_snapshot":
-            await r.vms.request(await r.local(), {})  # the task VM takes the second slot
+            await r.vms.request(await r.local_session(), {})  # the task VM takes the second slot
         call = calls.spawn(
-            r.pk.kit.session_env, await r.pk.vm(), await r.local(), pending_id=str(uuid.uuid4()), tool=tool,
+            r.pk.kit.session_env, await r.pk.vm(), await r.local_session(), pending_id=str(uuid.uuid4()), tool=tool,
             arguments=arguments,
         )  # fmt: skip
         assert call is not None
@@ -840,7 +840,7 @@ def test_a_turn_whose_only_call_was_answered_starting_is_cut_and_its_implicit_st
 
         r.vms.deps.sleep = hold
         call = r.calls.spawn(
-            r.pk.kit.session_env, await r.pk.vm(), await r.local(), pending_id=str(uuid.uuid4()),
+            r.pk.kit.session_env, await r.pk.vm(), await r.local_session(), pending_id=str(uuid.uuid4()),
             tool="workvm_exec", arguments={"command": "true", "wait_seconds": 0},
         )  # fmt: skip
         assert call is not None
@@ -883,7 +883,7 @@ def test_a_start_whose_slot_comes_free_during_the_cut_stays_held_and_is_cancelle
 
         r.vms.deps.sleep = hold
         call = r.calls.spawn(
-            r.pk.kit.session_env, await r.pk.vm(), await r.local(), pending_id=str(uuid.uuid4()),
+            r.pk.kit.session_env, await r.pk.vm(), await r.local_session(), pending_id=str(uuid.uuid4()),
             tool="workvm_exec", arguments={"command": "true", "wait_seconds": 0},
         )  # fmt: skip
         assert call is not None
@@ -1015,7 +1015,7 @@ def test_a_browser_open_whose_own_start_does_not_wait_keeps_the_turn(
         browsers = Browsers(
             workvms=r.vms, settings=BrowserSettings(), clock=BrowserClock(), live=cast(Any, BrowserLive())
         )
-        local = await r.local()
+        local = await r.local_session()
 
         def opening(operation: str, params: dict[str, Any]) -> OperationContext:
             return OperationContext(
@@ -1049,7 +1049,7 @@ class LateNavigation:
 
     r: R
     browsers: Browsers
-    local: records.LocalSession
+    local_session: records.LocalSession
     checked: asyncio.Event = field(default_factory=asyncio.Event)
     at_vm: asyncio.Event = field(default_factory=asyncio.Event)
     done: asyncio.Event = field(default_factory=asyncio.Event)
@@ -1059,7 +1059,7 @@ class LateNavigation:
         browsers = Browsers(
             workvms=r.vms, settings=BrowserSettings(), clock=BrowserClock(), live=cast(Any, BrowserLive())
         )
-        late = cls(r, browsers, await r.local())
+        late = cls(r, browsers, await r.local_session())
         await browsers.open(late.context(str(uuid.uuid4()), {}))  # its browser VM runs
         real_seq, real_perform, real_fresh = browser_rows.next_seq, browsers._perform, r.releaser._fresh
 
@@ -1084,7 +1084,7 @@ class LateNavigation:
 
     def context(self, operation: str, params: dict[str, Any]) -> OperationContext:
         return OperationContext(
-            context=self.r.env.context, operation=cast(Any, SimpleNamespace(id=operation)), session=self.local,
+            context=self.r.env.context, operation=cast(Any, SimpleNamespace(id=operation)), session=self.local_session,
             params=params, data={}, attempt=1, env=self.r.pk.kit.session_env,
         )  # fmt: skip
 
@@ -1163,7 +1163,7 @@ def test_a_browser_action_under_way_when_the_gate_closes_completes_after_a_busy_
         )
         calls = r.calls  # the decision's own calls (`Calls.running`)
         calls.browsers = browsers
-        local = await r.local()
+        local = await r.local_session()
         opening =OperationContext(
             context=r.env.context, operation=cast(Any, SimpleNamespace(id=str(uuid.uuid4()))), session=local,
             params={}, data={}, attempt=1, env=r.pk.kit.session_env,
@@ -1242,7 +1242,7 @@ class SlowLook:
 
     async def start(self, kind: str) -> asyncio.Future[Any]:
         """The main session's `browser.open {url}` or `workvm.request` of the turn, whose look is under way."""
-        local = await self.r.local()
+        local = await self.r.local_session()
         operation = await insert_operation(self.r, kind, "executing")
         if kind == "browser.open":
             browsers = Browsers(
@@ -1360,7 +1360,7 @@ def test_a_failing_answer_leaves_no_stopping_and_no_mark(
         monkeypatch.setattr(outbox, "enqueue", failing)
         with pytest.raises(RuntimeError):
             await r.ask(cut=cut, prompt=prompt)
-        assert (await r.local()).state == ("working" if cut else "idle")
+        assert (await r.local_session()).state == ("working" if cut else "idle")
         assert await r.pk.kit.transitions(MAIN) == before
         assert (await marks(r), r.moves.leaving, r.moves.gated, await r.answers()) == ([], {}, set(), [])
         assert not r.pk.deliverer.lock(MAIN).locked()
@@ -1401,7 +1401,7 @@ def test_a_turn_accepted_after_the_checks_is_never_stopped(rig: Rig, tmp_path: P
         await asyncio.wait_for(r.ask(cut=cut, prompt=prompt), 5)
         assert (await r.answers(), r.why()) == ([(MAIN, BUSY)], ["state"])
         assert (r.moves.leaving, r.moves.ends, r.moves.gated, await marks(r)) == ({}, {}, set(), [])
-        assert (await r.local()).state == "working"
+        assert (await r.local_session()).state == "working"
         if waiting is not None:
             assert not waiting.done()
             waiting.cancel()
@@ -1439,7 +1439,7 @@ def test_a_call_and_an_operation_that_begin_during_the_decision_are_refused_by_t
         arrived: list[Any] = []
 
         async def arrive(conn: Any) -> set[str]:
-            session = await r.local()
+            session = await r.local_session()
             arrived.append(
                 r.calls.spawn(
                     r.pk.kit.session_env,
@@ -1475,7 +1475,7 @@ def test_the_guests_report_of_the_end_names_the_move_when_it_comes_first(rig: Ri
     async def body(r: R) -> None:
         prompt = await r.turn()
         ends: dict[str, object] = {"cut": True, "prompt_event_id": prompt} if cut else {}
-        local = await r.local()
+        local = await r.local_session()
         answer = r.releaser._body(local, CUTTING, requested_at=ASKED, prompt_event_id=prompt)
         left = await r.releaser._leave(
             local, [], answer, ends, states=frozenset({"working"}), turn=r.moves.turns.get(MAIN)
@@ -1605,7 +1605,7 @@ def test_after_a_restart_between_the_cut_and_the_interrupt_no_call_or_operation_
         r.releaser._leave = restart_after_cutting  # type: ignore[method-assign]
         r.releaser.end = never_ends  # the end and the interrupt do not come before the restart
         await r.ask(cut=True, prompt=prompt)
-        assert (await r.local()).state == "stopping"
+        assert (await r.local_session()).state == "stopping"
         fresh = moving.moves_of(r.env.context)
         assert (fresh.gated, fresh.leaving) == (set(), {})
         assert await journal_call(r, "workvm_exec", {"command": "true"}) == {
@@ -1822,7 +1822,7 @@ def test_the_jobs_are_read_before_the_locks_and_a_slow_answer_is_busy(
     it was asked."""
 
     async def body(r: R) -> None:
-        await r.vms.request(await r.local(), {})
+        await r.vms.request(await r.local_session(), {})
         held: list[bool] = []
 
         async def slow(_vms: Any) -> bool:
@@ -1871,7 +1871,7 @@ def test_the_cut_of_a_turn_ends_even_without_a_withdrawn_request_leaving_in_time
         await r.releaser.settle()
         assert await r.answers() == [(MAIN, CUTTING)]
         assert r.vms.queue[0].withdrawn
-        assert (await r.local()).state == "stopped"
+        assert (await r.local_session()).state == "stopped"
 
     go(rig, tmp_path, body)
 
@@ -1884,7 +1884,7 @@ def test_an_end_that_fails_leaves_the_session_stopping_and_is_logged(rig: Rig, t
         r.releaser.end = broken
         await r.ask()
         await r.releaser.settle()
-        assert (await r.local()).state == "stopping"
+        assert (await r.local_session()).state == "stopping"
         assert any(line.endswith(f"release_end_failed session_id={MAIN} error=RuntimeError") for line in r.pk.lines)
 
     go(rig, tmp_path, body)
