@@ -286,6 +286,7 @@ def test_only_a_failure_the_hub_did_not_decide_may_have_taken_effect() -> None:
     assert not taken(PlatformError("hub_refused", hub_error="forbidden", status=403))
     assert not taken(PlatformError("agent_revoked"))
     assert not taken(PlatformError("not_paired", hub_error="key_unknown"))
+    assert not taken(PlatformError("invalid_argument", reason="topic_invalid"))  # refused before any send
 
 
 def test_a_login_the_hub_refused_for_the_key_names_no_request(tool: Tool, hub: HubFake, account: User) -> None:
