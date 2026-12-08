@@ -284,8 +284,9 @@ operator needs one of an organization account.)
   1000) keys in total, those being revoked included until they are deleted, by the issuer or at the provider
   (further requests are refused), and at
   most `AGENT_RUNNER_DFX_KEY_MAX_USD_PER_DAY` (default 500) of room granted to all its keys together per UTC day (a new
-  key's limit and every raise above the highest limit counted for the key count, kept in the runner's store across
-  restarts; beyond it a request gets no key and limits stay where they are until the next day). An exhausted
+  key's limit and every raise above the highest limit counted for the key count, a lowered key raised back counts
+  nothing; the day's sum is kept in the runner's store across restarts, the highest limit of a key per daemon, so after
+  a restart a raise counts above the key's limit at the provider; beyond it a request gets no key and limits stay where they are until the next day). An exhausted
   organization gets `disabled: true` (switched off at the provider); a device that leaves the organization or is
   removed gets `revoke: true` (the key is deleted, the hub drops the envelope).
 - **Controlled stop on own hardware**: the credit pause of ADR-062 §6 now also acts on an org device for every
