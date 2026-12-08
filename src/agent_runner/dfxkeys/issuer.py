@@ -57,8 +57,8 @@ knows none of the items and lists no requests).
   A new key counts its limit with its row; a raise counts before the change, only above the highest limit this
   daemon counted for the key, its limit at creation included (a key never spends more than its highest limit, so a
   lower limit, a raise back to it and a repeated raise count nothing). That highest limit is known per daemon: after a
-  restart a raise counts above the key's limit at the provider. When the room of the day is used up, a new request is refused (`day_limit`) and the limits stay where
-  they are until the next day (logged once per day, `day_limit day=<day>`); a raise takes only what is left. A record
+  restart a raise counts above the key's limit at the provider. When the room of the day is used up, a new request is
+  refused (`day_limit`) and the limits stay where they are until the next day (logged once per day, `day_limit day=<day>`); a raise takes only what is left. A record
   this code did not write grants nothing until it is removed.
 
 Log lines `runner.dfxkeys ...` carry IDs, key references (the provider's key hash, not a secret), closed reasons and
