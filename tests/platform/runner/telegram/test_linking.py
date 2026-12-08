@@ -8,6 +8,7 @@ owner) and opened again with the owner's `CK`, independently of the code under t
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -244,10 +245,10 @@ def test_without_an_open_request_nothing_is_linked(store_dsn: str, monkeypatch: 
         assert service is not None
         service.listed([])
         service.listed([])  # twice not listed: abandoned
-        for _ in range(50):
+        for _ in range(500):  # the handler may be cancelled inside its record check (a database query): up to 5 s
             if ALICE not in linking.links(rig.context):
                 break
-            await asyncio.sleep(0)
+            await asyncio.sleep(0.01)
         assert ALICE not in linking.links(rig.context)
         rig.bot.updates = [
             message(1, f"/start {CODE}", user=NEW_USER, chat=NEW_USER),
@@ -488,17 +489,35 @@ def test_an_uncached_record_or_an_unsure_hub_keeps_the_request_open(
     """Only the hub's `404` proves that the owner has no record: a record the device has not cached yet is read and
     the request stays open; an unreachable hub or a refusal proves no absence and keeps it open as well."""
 
+    async def checked(done: Callable[[], Awaitable[bool]]) -> None:
+        """Wait for the request's record check (a fetch through the hub double: up to 5 s)."""
+        for _ in range(500):
+            if await done():
+                return
+            await asyncio.sleep(0.01)
+        raise AssertionError("the record check did not end")
+
     async def body(rig: Rig) -> None:
         rig.hub.records[(ALICE, bot.KIND)] = make_record(bot_body(), kind=bot.KIND, version=1)
         rig.hub.bot_ids[ALICE] = bot_body()["bot_id"]
         request_id = await open_link(rig)
         assert ALICE in linking.links(rig.context)
-        assert await bot.version(rig.context, ALICE) == 1  # read into the cache by the request's check
+
+        async def cached() -> bool:
+            return await bot.version(rig.context, ALICE) == 1  # read into the cache by the request's check
+
+        await checked(cached)
         assert rig.hub.bodies(request_id) == []
         async with rig.env.pool.connection() as conn:
             await conn.execute("DELETE FROM runner.credential_cache")
         rig.hub.get_refusals = [(503, {"error": "unavailable"})]
         request_id = await open_link(rig)
+
+        async def refused() -> bool:
+            return rig.hub.get_refusals == []  # the check met the refusal
+
+        await checked(refused)
+        await asyncio.sleep(0.05)
         assert linking.links(rig.context)[ALICE].flow.id == request_id
         assert rig.hub.bodies(request_id) == []
         assert await linking.on_start(rig.context, ALICE, f"/start {CODE}", NEW_USER, NEW_USER) == linking.LINKED
