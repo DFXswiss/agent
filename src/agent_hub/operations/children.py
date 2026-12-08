@@ -14,9 +14,11 @@ child in `sessions`) and the task derivation (`refresh_task` as the device: the 
 frame). The child's
 `github_identity` is the one the registration names, else the parent session's (ADR-078 section 3); its `triggered_by`
 is the operation's (ADR-083 section 2); its `agent_profile` the resolved snapshot of the profile the request named
-(ADR-094 section 1; NULL: the child works with its parent's rights). The model of the child is chosen by the runner
-(the parent's access kind, or the `model_id` the runner allowed). The caller holds the task row (lock order of
-`agent_hub.sessions.taskstate`).
+(ADR-094 section 1; NULL: the child works with its parent's rights). The hub decides the model access of the child in
+the same transaction (`agent_hub.models.access.decide_placed`, ADR-818 section 1: the access order, the decision log
+and the log line `access.chosen`); until the runner obeys that order (ADR-818 section 14, step 3) the model of the
+child is still chosen by the runner (the parent's access kind, or the `model_id` the runner allowed). The caller holds
+the task row (lock order of `agent_hub.sessions.taskstate`).
 """
 
 from __future__ import annotations
@@ -30,6 +32,7 @@ import psycopg
 
 from agent_hub.audit.agents import agent_kind
 from agent_hub.crypto.ids import uuid7
+from agent_hub.models import access
 from agent_hub.profiles.model import Profile
 from agent_hub.profiles.store import snapshot
 from agent_hub.sessions import rows
@@ -111,6 +114,8 @@ def create_child(
         target=("session", child),
         on_behalf_of=triggered_by,
     )
+    # the hub decides the model access of the child it creates (ADR-818 section 1)
+    access.decide_placed(connection, child, now, trigger=access.CHILD)
     effects.hint(parent.device_id, START_HINT, {"session_id": str(child)})
     effects.org_frame(task.org_id, "session", rows.session_frame(connection, child))
     refresh_task(connection, task, now, Actor("device", parent.device_id), effects)

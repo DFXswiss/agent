@@ -420,6 +420,11 @@ the hub's log line `scheduler.placed session= device= level= new_vm= cpu=<report
 memory_free_mib= passed_over=<device>:<key>,…` (`<starts_pct>`: the percentage points the starts in flight add,
 `starting`: their number, `memory_free_mib`: the free host RAM the order uses, the reported `memory_free_mib` less
 `memory_queued_mib`) naming, for every other usable device, the first key it lost on (INFO on the logger `agent_hub.scheduler`, which the hub's log configuration writes to stderr).
+In the same transaction the hub decides the model access of the session it places, and of every child session it
+creates (ADR-818 §1, §8; `agent_hub.models.access`): the access order in `hub.session_access`, the decision with every
+candidate in `hub.access_decision` and, on the same logger, the log line `access.chosen session= device= trigger=
+seq= kind= source= key= wait= reason= applied= candidates=<key>=<rank>|unmeasured|<reason>,…`. Until a runner obeys
+the order (ADR-818 §14, step 3) it is recorded as not applied and changes no session.
 Estimates: (1) 2500 ms, (2) 6500 ms, (3) with `pool_ready > 0` 3000 ms else 8000 ms.
 No candidate: task stays `scheduling` with reason `device_offline` or `capacity_exhausted`; the hub re-runs the
 scheduler when a device of the workgroup connects, reports capacity or is opened again by a platform operator, and

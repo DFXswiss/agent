@@ -498,6 +498,35 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("received_at", TS),
         ("reported_by", U),
     ],
+    # the model access the hub decided for a session (ADR-818, migration 0097_access_decisions): its current order,
+    # and the append-only log of the decisions with their candidates; IDs, keys, figures and times
+    "session_access": [
+        ("session_id", U),
+        ("seq", INT),
+        ("kind", T),
+        ("source", T),
+        ("key", T),
+        ("wait", J),
+        ("cause", J),
+        ("applied", BOOL),
+        ("decided_at", TS),
+    ],
+    "access_decision": [
+        ("id", U),
+        ("session_id", U),
+        ("seq", INT),
+        ("org_id", U),
+        ("device_id", U),
+        ("trigger", T),
+        ("kind", T),
+        ("source", T),
+        ("chosen", T),
+        ("wait", J),
+        ("reason", T),
+        ("candidates", J),
+        ("applied", BOOL),
+        ("decided_at", TS),
+    ],
     "vm": [
         ("id", T),
         ("device_id", U),
@@ -1278,6 +1307,7 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         ("agent", "user_id, gen) WHERE (gen IS NOT NULL"),  # ADR-432, migration 0087_agents_alongside
         ("personal_rules_use", "owner_id, wg_id"),  # migration 0075_personal_rules_per_workgroup (ADR-478)
         ("task_pin", "user_id, task_id) WHERE (unpinned_at IS NULL"),  # one open pin, ADR-715, 0096_task_pins
+        ("access_decision", "session_id, seq"),  # one decision per order, ADR-818, 0097_access_decisions
     ],
 )
 def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns: str) -> None:
@@ -1340,6 +1370,10 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         # ADR-715, migration 0096_task_pins: the open pins of a person in an organization, and the pins of a task
         ("task_pin", "(user_id, org_id, pinned_at DESC) WHERE (unpinned_at IS NULL)"),
         ("task_pin", "(task_id)"),
+        # ADR-818, migration 0097_access_decisions: the placements on a subscription, and the decisions of an
+        # organization by time
+        ("session_access", "(key) WHERE ((key IS NOT NULL) AND applied)"),
+        ("access_decision", "(org_id, decided_at)"),
         # the time window of the audit lists, migration 0084_audit_time_window (rule E-58)
         ("audit", "(org_id, at) WHERE (org_id IS NOT NULL)"),
         ("audit", "(actor_id, at) WHERE ((actor_id IS NOT NULL) AND (org_id IS NULL))"),
@@ -1554,12 +1588,14 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # a cursor the audit job moves (ADR-063), the task numbers, never reused (KOR-52), and the counts of the
             # pruned terminal output (HOT-37): never removed
             assert granted == {"SELECT", "INSERT", "UPDATE"}
-        elif table in APPEND_ONLY or table == "market_price":
+        elif table in APPEND_ONLY or table in ("market_price", "access_decision"):
             # the market prices (ADR-477 section 7) are append-only for the writer by its grant alone: no refuse-change
-            # trigger, since a restore replaces the seeded rows (`agent_hub.backup.restore.insert`)
+            # trigger, since a restore replaces the seeded rows (`agent_hub.backup.restore.insert`); so is the log of
+            # the decisions of a session's model access (E-66; ADR-818 section 8, migration 0097_access_decisions)
             assert granted == {"SELECT", "INSERT"}, table
-        elif table == "task_pin":
-            # a pin is ended, never deleted (E-66; ADR-715, migration 0096_task_pins)
+        elif table in ("task_pin", "session_access"):
+            # a pin is ended, never deleted (E-66; ADR-715, migration 0096_task_pins); the current access order of a
+            # session is replaced by its newest one, never deleted (ADR-818, migration 0097_access_decisions)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         elif table == "task_link":
             # a link is created or deleted, never changed (ADR-455 section 4, migration 0082_task_links)

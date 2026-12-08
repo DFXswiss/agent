@@ -124,7 +124,9 @@ The figure is not changed by this decision. A formula of its own for the choice 
   figure.
 - **Simultaneous starts.** The hub takes one transaction-scoped advisory lock (`pg_advisory_xact_lock`, the pattern of
   `agent_hub.agents.store`) around reading the candidates, choosing and recording the placement. A second start waits
-  for the first and then counts it. No network call and no file work happens under the lock.
+  for the first and then counts it. No network call and no file work happens under the lock. It is always taken
+  after the lock of the audit chain (`agent_hub.audit.chain.AUDIT_LOCK`): the transactions that place a session
+  write audit rows before and after the decision, so without one order two placements could wait for each other.
 - **No figure.** A candidate without a figure (no reading yet, an unreadable reading) is eligible, but ranks after
   every candidate with a figure. Among candidates without a figure the one with the fewest live sessions the hub
   placed on it comes first, so a burst does not go to one of them alone.
@@ -293,8 +295,14 @@ Each is applied in its simplest reading until the owner decides otherwise.
 
 ### 14. Implementation steps
 
-1. Hub: `decide`, its tables and the log; no behaviour of a runner changes.
-2. Observations and `hub.access_limit`; the model picker on the shared implementation.
+1. Hub: `decide`, its tables and the log; no behaviour of a runner changes. The model picker takes the order of the
+   kinds and the crossing rules from the same implementation (`access.plan`, `access.barred`). Every order is
+   recorded as not applied, so none counts as a placement yet (section 7). The limits of step 2 reach the choice as
+   an input (`marks`) that no caller fills yet: until then a token file's block, deferral and exhaustion come from its
+   device's snapshot, and the reasons `refuses_model` and `runner_refused` are never given. The callers of the
+   placement get no configuration: `decide_placed` reads what `agent_hub.scheduler.settings` bound (the platform root
+   key and the model catalog).
+2. Observations and `hub.access_limit`; the states of the model picker on the central limits.
 3. Protocol: the access order, `child_access`, the feature, `subscriptions.api` 6; the runner obeys and checks.
 4. Moves, waits and pauses decided centrally.
 5. The runner's logic removed, the architecture test, the rule for an old hub.

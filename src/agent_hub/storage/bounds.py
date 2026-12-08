@@ -109,6 +109,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row per task of a hosted orchestrator (ADR-432 section 7; one per user since ADR-763),"
             " removed with its task (cascade)",
         ),
+        "session_access": ("latest", "one row per session: its current model access order (ADR-818)"),
         "usage_counter": ("latest", "one row per session: its usage totals"),
         "usage_model_counter": ("latest", "one row per session and model: its usage totals (ADR-477)"),
         "metric_total": ("latest", "one row per session and work VM: its folded CPU and memory totals (ADR-477)"),
@@ -201,6 +202,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "task_transition": ("record", "the state changes of a task"),
         "session_transition": ("record", "the state changes of a session"),
         "operation_transition": ("record", "the state changes of an operation"),
+        "access_decision": (
+            "record",
+            "one per decision of a session's model access, with its candidates; never deleted (E-66, ADR-818)",
+        ),
         "usage_daily": ("record", "usage per org and day"),
         "price_list": ("record", "the price lists (append-only)"),
         "market_price": ("record", "the market prices of the USD equivalent (append-only, ADR-477 section 7)"),

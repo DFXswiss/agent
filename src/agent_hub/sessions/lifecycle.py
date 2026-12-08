@@ -6,7 +6,9 @@ the audit row `session.requested`, then `place` applies the scheduler's
 decision: with a device it sets `device_id`, `estimate_ms` and `placed_at` (the hub time of the placement, from which
 the watchdog measures a placed `requested` session, `agent_hub.failover.watchdog`), records the hint
 `session.start {session_id}` for that device and writes the placement log line `scheduler.placed session= device=`
-with the scheduler's reasons (`Placement.detail`, ADR-626); without one the session waits (`device_id` NULL) and
+with the scheduler's reasons (`Placement.detail`, ADR-626), and the hub decides the model access of the placed session
+in the same transaction (`agent_hub.models.access.decide_placed`, ADR-818 section 1: the access order, the decision
+log and the log line `access.chosen`); without one the session waits (`device_id` NULL) and
 the task stays `scheduling` with the scheduler's reason. Both end with the `session` frame and the task derivation.
 The frame of a newly created main session also carries the task's `task_usage`
 (`agent_hub.consumption.totals.usage_totals`): the context share is the newest main session's, unknown until its
@@ -24,6 +26,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.consumption.totals import usage_totals
+from agent_hub.models import access
 from agent_hub.scheduler.core import Decision, Placement
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
@@ -58,6 +61,8 @@ def place(
         )
         effects.hint(decision.device_id, START_HINT, {"session_id": str(session_id)})
         LOG.info("scheduler.placed session=%s device=%s %s", session_id, decision.device_id, decision.detail)
+        # the hub decides the model access of the session it places (ADR-818 section 1)
+        access.decide_placed(connection, session_id, now, trigger=access.START)
     else:
         reason = decision.reason
     frame = rows.session_frame(connection, session_id)

@@ -24,11 +24,11 @@
   * `api_key` (the caller's own primary `anthropic_api_key` record; never limited): `not_offered` or `no_access`;
   * `platform` (`quotas.platform_available`): `not_offered` or `no_access`.
   The caller's access preference (`user_settings.model_access`, the person's default) decides which accesses a task
-  of the caller walks, as the runner does (`agent_runner.model.selection.order` with `access.plan`; `PREFERRED`):
+  of the caller walks, by the hub's own decision (`agent_hub.models.access.plan`, ADR-818 section 2; `PREFERRED`):
   `auto` all four, `subscription` the own subscription and the organization's pool, `api_key` and `platform` only
   themselves. An access outside the preference that would offer the model now or once its quota is free is
   `not_preferred` instead: the setting bars it, and a task on the model would fail `model_access_unavailable`.
-  The crossing rules of the runner (`agent_runner.model.access._steps`, ADR-081 section 1) apply as well (`_crossing`):
+  The crossing rules of that decision (`agent_hub.models.access.barred`, ADR-081 section 1) apply as well (`_crossing`):
   while the caller has an own access the preference walks (the own subscription record that is no duplicate, or the
   own API key), the DFX accesses (`operator`, `platform`) serve only with the setting `fallback_own_to_dfx`; after a
   pool whose quota for the model is used up, `platform` serves only with `fallback_operator_to_platform`. Such an
@@ -61,7 +61,7 @@ from agent_hub.config import ModelCatalog
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.errors import HubError
 from agent_hub.log.platform import PlatformState
-from agent_hub.models import quotas
+from agent_hub.models import access, quotas
 from agent_hub.models.allowed import check, require_feature
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
@@ -73,12 +73,7 @@ from agent_hub.tasks.service import task_for_write
 
 Connection = psycopg.Connection[Any]
 ACCESSES = ("subscription", "operator", "api_key", "platform")
-CATALOG_KIND = {
-    "subscription": "subscription",
-    "operator": "subscription",
-    "api_key": "api_key",
-    "platform": "platform",
-}
+CATALOG_KIND = access.KIND_OF
 """The catalog's access kind of each access of the list (the operator's subscriptions are subscriptions)."""
 AVAILABLE = "available"
 NOT_OFFERED = "not_offered"
@@ -152,15 +147,6 @@ def _release(found: datetime | None, now: datetime) -> datetime | None:
     return None if found is None or found <= now else found
 
 
-def _record(connection: Connection, user: UUID, kind: str) -> bool:
-    return (
-        connection.execute(
-            "SELECT 1 FROM hub.credential WHERE owner_id = %s AND kind = %s AND is_primary", (user, kind)
-        ).fetchone()
-        is not None
-    )
-
-
 def _own(connection: Connection, user: UUID, model: str, now: datetime, held: bool) -> dict[str, Any]:
     if not held:
         return _entry("subscription", available=False, reason=NO_ACCESS)
@@ -215,14 +201,9 @@ def shared_with(connection: Connection, org: UUID, platform: PlatformState | Non
     ]
 
 
-PREFERRED = {
-    "auto": frozenset(ACCESSES),
-    "subscription": frozenset({"subscription", "operator"}),
-    "api_key": frozenset({"api_key"}),
-    "platform": frozenset({"platform"}),
-}
-"""The accesses a task walks per access preference (module docstring; the runner's `selection.order` and
-`access.plan`)."""
+PREFERRED = {preference: frozenset(access.plan(preference)) for preference in access.PREFERENCES}
+"""The accesses a task walks per access preference (module docstring): the steps of the hub's own decision
+(`agent_hub.models.access.plan`, ADR-818 section 2), so the list and the decision have one source."""
 
 
 def _preferred(entry: dict[str, Any], walked: frozenset[str]) -> dict[str, Any]:
@@ -233,15 +214,13 @@ def _preferred(entry: dict[str, Any], walked: frozenset[str]) -> dict[str, Any]:
 
 
 def _crossing(found: list[dict[str, Any]], walked: frozenset[str], accesses: dict[str, Any]) -> list[dict[str, Any]]:
-    """The runner's crossing rules (module docstring): a DFX access the fallback settings bar is `dfx_setting`."""
-    own = any(kind in walked and accesses[kind] for kind in ("subscription", "api_key"))
+    """The crossing rules (module docstring), by the implementation of the hub's own decision
+    (`agent_hub.models.access.barred`, ADR-818 section 2): a DFX access the fallback settings bar is `dfx_setting`."""
+    own = any(kind in walked and accesses[kind] for kind in access.OWN_STEPS)
     pool = next(entry for entry in found if entry["kind"] == "operator")
     pool_used_up = "operator" in walked and pool["reason"] == QUOTA
-    barred = set()
-    if own and not accesses["own_to_dfx"]:
-        barred = {"operator", "platform"}
-    elif pool_used_up and not accesses["operator_to_platform"]:
-        barred = {"platform"}
+    settings = access.Settings(accesses["own_to_dfx"], accesses["operator_to_platform"])
+    barred = access.barred(settings, own=own, pool_used_up=pool_used_up)
     return [
         _entry(entry["kind"], available=False, reason=DFX_SETTING)
         if entry["kind"] in barred and (entry["available"] or entry["reason"] == QUOTA)
@@ -319,10 +298,10 @@ def org_models(
         "own_to_dfx": False if settings is None else settings[2],
         "operator_to_platform": True if settings is None else settings[3],
         "user": user,
-        "subscription": _record(connection, user, "claude_subscription")
+        "subscription": access.has_record(connection, user, "claude_subscription")
         and user not in duplicate_owners(connection, [user]),
         "operator": pool if granted or shared else None,
-        "api_key": _record(connection, user, "anthropic_api_key"),
+        "api_key": access.has_record(connection, user, "anthropic_api_key"),
         "platform": quotas.platform_available(connection, org, now, window),
     }
     return {

@@ -248,6 +248,10 @@ session_ping: notifications | id:uuid session_id:uuid kind:code level:code ref:c
   delivered_at:time
 session_transition: tasks | session_id:uuid seq:number state:code reason:code at:time received_at:time
   reported_by:uuid
+session_access: tasks | session_id:uuid seq:number kind:code source:code key:code wait:json cause:json applied:flag
+  decided_at:time
+access_decision: tasks | id:uuid session_id:uuid seq:number org_id:uuid device_id:uuid trigger:code kind:code
+  source:code chosen:code wait:json reason:code candidates:json applied:flag decided_at:time
 task: tasks | id:uuid org_id:uuid wg_id:uuid owner_id:uuid state:code state_reason:code created_at:time
   state_at:time last_activity_at:time closed_at:time placement_device_id:uuid placement_vm_id:code
   github_identity:uuid model_consent:flag agent_profile:json@profiles analysis:json

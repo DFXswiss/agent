@@ -268,6 +268,19 @@ class Estate:
                 (self.session, now, now, device.id),
             ),
             (
+                # the model access the hub decided for the session, and its decision (ADR-818)
+                "INSERT INTO hub.session_access (session_id, seq, kind, source, key, wait, cause, applied, decided_at)"
+                " VALUES (%s, 1, 'subscription', 'file', 'operator:max-01', NULL, '{\"trigger\": \"start\"}', false,"
+                " %s)",
+                (self.session, now),
+            ),
+            (
+                "INSERT INTO hub.access_decision (id, session_id, seq, org_id, device_id, trigger, kind, source,"
+                " chosen, wait, reason, candidates, applied, decided_at) VALUES (%s, %s, 1, %s, %s, 'start',"
+                " 'subscription', 'file', 'operator:max-01', NULL, NULL, '[]', false, %s)",
+                (new_id(), self.session, org, device.id, now),
+            ),
+            (
                 "INSERT INTO hub.vm (id, device_id, wg_id, state, golden_version, cpus, memory_mib, disk_gib,"
                 " created_at, state_at) VALUES ('vm-0000000a', %s, %s, 'running', 'g1', 2, 4096, 20, %s, %s),"
                 " ('vm-0000000b', %s, NULL, 'pool', 'g1', 2, 4096, 20, %s, %s)",

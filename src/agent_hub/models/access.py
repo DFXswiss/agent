@@ -1,0 +1,750 @@
+"""The hub decides the model access of a session (KONZEPT E-67, ADR-818 sections 1 to 4 and 8).
+
+`decide(connection, session_id, now, trigger=..., catalog=..., root_key=...)` answers, in the caller's transaction,
+which model access a session placed on a device runs on - the **kind** and, within the organization's subscriptions,
+**which one** -, keeps the answer as the session's current access order (`hub.session_access`), appends the decision
+with every candidate to the log (`hub.access_decision`, never deleted, E-66) and writes the log line `access.chosen`
+(the logger of `scheduler.placed`). `decide_placed` is the same for the callers that get no configuration - the
+placement of a main session (`agent_hub.sessions.lifecycle.place`) and the creation of a child session
+(`agent_hub.operations.children.create_child`) -, with what `agent_hub.scheduler.settings` bound.
+
+**Built so far (ADR-818 section 14, step 1).** The order is computed and recorded, but no runner obeys it yet (the
+protocol is step 3): every order is recorded as not applied (`applied` false), and an order that is not applied is no
+placement and counts for no later choice (ADR-818 section 7). The limits the hub will keep itself (`hub.access_limit`,
+step 2) reach the choice as `marks` - access key to exclusion reason -, which no caller fills yet; a token file's
+block, deferral and exhaustion come from its device's snapshot until then. The model of a child session is the task's
+or the owner's (the model a subagent asks for is known to the runner alone until step 3), and the budget of the
+organization's DFX access is still refused by the runner.
+
+**The order between the kinds** (ADR-818 section 2; moved from `agent_runner.model.access.plan`, `_steps` and
+`selection.order`, unchanged): `plan(preference)` - `auto` walks the own subscription, the own API key, the
+organization's subscriptions (`operator`) and DFX access (`platform`), `subscription` the own subscription and the
+organization's subscriptions, `api_key` and `platform` only themselves - and `walk`, which takes the first step with a
+free access:
+
+- an own step whose record the owner does not have is skipped; so is the own subscription of an owner whose account
+  is already a subscription of one of the owner's organizations (`duplicate`, HOT-39). With an own record the owner
+  **belongs to `own`**: a DFX step (`operator`, `platform`) is then taken only with the owner's setting
+  `fallback_own_to_dfx` or the task's consent (`Settings.crossing`), and `platform` after used-up subscriptions of the
+  organization only with `fallback_operator_to_platform` (`barred`, the one implementation of the crossing rules: the
+  model picker `agent_hub.models.choice` calls it as well);
+- a session with a required model (the task's model, ADR-641 section 2) takes only steps whose catalog allows it
+  (`Reader.serves`) and counts, on the own subscription, the week of its model's family (ADR-641 section 6);
+- an own record the session's device cannot open (no `CK`) is not usable now: tried again after `RECHECK`;
+- the hosted orchestrator (ADR-320) walks only the subscriptions of an organization of its owner (`pool_org`,
+  `pooled`): never an own access and never DFX access.
+
+Nothing free is left (`order_of`): with a release time among the skipped accesses the session **waits**
+(`wait_until` = the earliest release, `dfx_choice` = a DFX access is barred only by the crossing rule, never while the
+organization's credit is used up) - a main session on the skipped access with the earliest release, a child session
+not at all (`model_quota_exhausted`); without a release time, or when only an own record that does not open could be
+waited for, the session gets no access (`model_access_unavailable`).
+
+**Within the organization's subscriptions the most free quota wins** (ADR-818 sections 3 and 4; `candidates`,
+`choose`). Candidates are the further subscriptions the one rule releases for the organization
+(`agent_hub.subscriptions.shared.released_in`) and, when the verified platform log grants the organization the
+operator's subscriptions, the token files the session's device reports (`hub.operator_quota`). Each excluded one keeps
+its reason: `not_eligible` (the device may not open the owner's records), `token` (the device cannot read the file,
+or a file the session ran on is gone), `blocked` and `deferred` (the device's state of a file), `used_up`
+(`quotas.subscription_state` with the family of the session's model names a release), `not_released` (a subscription
+the session ran on that the rule no longer releases), and `refuses_model` and `runner_refused` from `marks`. Among
+the rest the highest **rank** wins: the free figure of "My subscriptions" (`summary.account_free`, the Fable variant
+for a Fable model) less `START_SHARE` points for each other session placed on it - on any device - after the
+`fetched_at` of the reading the figure comes from. A candidate without a figure ranks after every one with a figure,
+the one with the fewest live sessions placed on it first; ties go by key. The same label on several devices is one
+subscription (`operator:<label>`; the newest reading wins, `summary.newest_files`). One transaction-scoped advisory
+lock (`ACCESS_LOCK`) is held from reading the candidates to the commit that records the placement, so a second start
+waits for the first and counts it; no network call and no file work happens under it. It is always taken after the
+lock of the audit chain (`agent_hub.audit.chain.AUDIT_LOCK`), which the placing transactions hold for their audit
+rows, so the order of the two never differs between two transactions.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+import psycopg
+from psycopg.types.json import Jsonb
+
+from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.billing import credit
+from agent_hub.config import ModelCatalog
+from agent_hub.credentials.eligibility import is_eligible
+from agent_hub.crypto.encoding import format_time, parse_time
+from agent_hub.crypto.ids import uuid7
+from agent_hub.log.platform import PlatformState
+from agent_hub.models import dfx, quotas
+from agent_hub.orgs.logs import platform_state
+from agent_hub.profiles.model import ORCHESTRATOR
+from agent_hub.profiles.store import effective
+from agent_hub.scheduler import settings as bound
+from agent_hub.subscriptions import summary
+from agent_hub.subscriptions.accounts import duplicate_owners
+from agent_hub.subscriptions.shared import Shared, released_in
+from agent_hub.subscriptions.store import reading_of
+
+Connection = psycopg.Connection[Any]
+LOG = logging.getLogger("agent_hub.scheduler")
+"""The logger of the placement log (`agent_hub.cli.PLACEMENT_LOGGER`): `access.chosen` stands next to
+`scheduler.placed`."""
+
+KINDS = ("subscription", "api_key", "platform")
+"""The access kinds of the contracts, in the order `auto` tries them."""
+PREFERENCES = ("auto", *KINDS)
+OPERATOR = "operator"
+"""The step of the organization's subscriptions in the walk (its access kind is `subscription`)."""
+OWN_STEPS = ("subscription", "api_key")
+DFX_STEPS = frozenset({OPERATOR, "platform"})
+KIND_OF = {"subscription": "subscription", "api_key": "api_key", OPERATOR: "subscription", "platform": "platform"}
+"""The access kind of each step (the catalog's, and the order's `kind`)."""
+CREDENTIAL = {"subscription": "claude_subscription", "api_key": "anthropic_api_key"}
+"""The credential kind of the owner's own record of each own step."""
+
+OWN, SHARED, FILE = "own", "shared", "file"
+MISSING, UNUSABLE, FREE, USED_UP = "missing", "unusable", "free", "used_up"
+NOT_ELIGIBLE, NOT_RELEASED, TOKEN, BLOCKED, DEFERRED = "not_eligible", "not_released", "token", "blocked", "deferred"
+REFUSES_MODEL, RUNNER_REFUSED = "refuses_model", "runner_refused"
+REASONS = (USED_UP, BLOCKED, DEFERRED, REFUSES_MODEL, TOKEN, NOT_RELEASED, NOT_ELIGIBLE, RUNNER_REFUSED)
+"""Why a candidate is excluded (ADR-818 section 3)."""
+FILE_STATES = {"ignored": TOKEN, "blocked": BLOCKED}
+"""The reason of a token file by the state its device reports (`agent_runner.model.operator.STATES`)."""
+UNAVAILABLE = "model_access_unavailable"
+QUOTA = "model_quota_exhausted"
+START, CHILD = "start", "child"
+"""The triggers of a decision so far: the placement of a main session and the creation of a child session."""
+
+START_SHARE = 10.0
+"""Points of the free figure one session placed on a subscription after its reading is expected to draw before the
+next reading (ADR-818 section 4; measured for ADR-081 section 3)."""
+RECHECK = timedelta(seconds=300)
+"""An own record the device cannot open is tried again after this time (the runner's `limits.RECHECK_S`)."""
+ACCESS_LOCK = 742180111
+"""The advisory lock around reading the candidates, choosing and recording the placement (ADR-818 section 4)."""
+
+
+# --- the order between the kinds ---
+
+
+@dataclass(frozen=True)
+class Settings:
+    """The owner's crossing rules and the task's consent to DFX access (ADR-081 sections 1 and 5)."""
+
+    own_to_dfx: bool = False
+    operator_to_platform: bool = True
+    consent: bool = False
+
+    @property
+    def crossing(self) -> bool:
+        """A step from the owner's own access to a DFX access is allowed (the setting or the task's consent)."""
+        return self.own_to_dfx or self.consent
+
+
+def plan(preference: str) -> tuple[str, ...]:
+    """The steps an access preference walks, in their order (module docstring); none for an unknown preference."""
+    if preference not in PREFERENCES:
+        return ()
+    steps = list(KINDS if preference == "auto" else (preference,))
+    if "subscription" in steps:
+        steps.insert(steps.index("platform") if "platform" in steps else len(steps), OPERATOR)
+    return tuple(steps)
+
+
+def barred(settings: Settings, *, own: bool, pool_used_up: bool) -> frozenset[str]:
+    """The DFX steps the crossing rules bar (module docstring): both for an owner who belongs to `own` without
+    `Settings.crossing`, `platform` after used-up subscriptions of the organization without `operator_to_platform`."""
+    if own and not settings.crossing:
+        return DFX_STEPS
+    if pool_used_up and not settings.operator_to_platform:
+        return frozenset({"platform"})
+    return frozenset()
+
+
+@dataclass(frozen=True)
+class Step:
+    """What the hub knows of the access of one step: `missing` (none), `unusable` (an own record the device cannot
+    open, tried again at `until`), `free`, or `used_up` until `until`. `source` and `key` name the access an order for
+    it carries (none for an own access and DFX access), `offered` a DFX access that would serve now."""
+
+    state: str
+    source: str | None = None
+    key: str | None = None
+    until: datetime | None = None
+    offered: bool = False
+
+
+@dataclass
+class Outcome:
+    """What the walk found: a free access, or the skipped accesses with their release time (and the access a waiting
+    session starts on; none for a record that does not open), and whether a DFX access is barred only by the crossing
+    rule."""
+
+    found: tuple[str, Step] | None = None
+    releases: list[tuple[datetime, str, Step | None]] = field(default_factory=list)
+    choice: bool = False
+
+
+Look = Callable[[str], Step]
+Serves = Callable[[str], bool]
+
+
+def _take(out: Outcome, step: str, found: Step) -> bool:
+    """Put the access of one step into the outcome; True when it is used up."""
+    if found.state == FREE:
+        out.found = (step, found)
+    elif found.until is not None:
+        out.releases.append((found.until, step, found if found.state == USED_UP else None))
+    return found.state == USED_UP
+
+
+def walk(preference: str, settings: Settings, serves: Serves, look: Look, *, duplicate: bool = False) -> Outcome:
+    """The steps of the preference in order until one has a free access (module docstring). `serves(step)`: the
+    step's catalog allows the session's model; `look(step)`: its access; `duplicate`: the owner's own subscription
+    is already a subscription of one of the owner's organizations."""
+    out = Outcome()
+    own = pool_used_up = False
+    for step in plan(preference):
+        if step in OWN_STEPS:
+            if step == "subscription" and duplicate:
+                continue  # it serves from the organization's subscriptions (HOT-39)
+            found = look(step)
+            if found.state == MISSING:
+                continue
+            own = True  # the owner belongs to `own` even when the required model needs another access
+            if serves(step):
+                _take(out, step, found)
+        elif not serves(step):
+            continue
+        elif step in barred(settings, own=own, pool_used_up=pool_used_up):
+            # barred by the owner's own access: the session may be offered the choice of a DFX access
+            out.choice = out.choice or (own and not settings.crossing and look(step).offered)
+            continue
+        else:
+            used_up = _take(out, step, look(step))
+            pool_used_up = pool_used_up or (step == OPERATOR and used_up)
+        if out.found is not None:
+            break
+    return out
+
+
+def pooled(serves: Serves, look: Look) -> Outcome:
+    """The whole walk of the hosted orchestrator: the subscriptions of an organization of its owner, never the
+    owner's own access and never DFX access (ADR-320); without an access when their catalog does not allow a required
+    model."""
+    out = Outcome()
+    if serves(OPERATOR):
+        _take(out, OPERATOR, look(OPERATOR))
+    return out
+
+
+@dataclass(frozen=True)
+class Order:
+    """The access a session runs on (ADR-818 section 5): `kind` with `source` (`own`, `shared`, `file`; none for DFX
+    access) and `key` (the record ID of a further subscription, `operator:<label>` of a token file), with `wait_until`
+    and `dfx_choice` when it waits on a used-up access; without a kind the session gets no access, for `reason`."""
+
+    kind: str | None = None
+    source: str | None = None
+    key: str | None = None
+    wait_until: datetime | None = None
+    dfx_choice: bool = False
+    reason: str | None = None
+
+    def wait(self) -> dict[str, Any] | None:
+        """`wait` of the order: `{until, dfx_choice}`, None when the session does not wait."""
+        if self.wait_until is None:
+            return None
+        return {"until": format_time(self.wait_until), "dfx_choice": self.dfx_choice}
+
+
+def order_of(out: Outcome, *, depth: int, credit_exhausted: bool) -> Order:
+    """The order a walk's outcome means for a session of `depth` (module docstring)."""
+    if out.found is not None:
+        step, found = out.found
+        return Order(KIND_OF[step], OWN if step in OWN_STEPS else found.source, found.key)
+    if not out.releases:
+        return Order(reason=UNAVAILABLE)
+    until = min(when for when, _step, _found in out.releases)
+    choice = out.choice and not credit_exhausted
+    if depth > 0:
+        return Order(wait_until=until, dfx_choice=choice, reason=QUOTA)
+    # the skipped access with the earliest release a session can start on, the first of the walk on a tie
+    startable = [(when, index) for index, (when, _step, found) in enumerate(out.releases) if found is not None]
+    if not startable:
+        return Order(wait_until=until, dfx_choice=choice, reason=UNAVAILABLE)
+    _when, step, held = out.releases[min(startable)[1]]
+    assert held is not None  # only a startable release was taken
+    return Order(KIND_OF[step], OWN if step in OWN_STEPS else held.source, held.key, until, choice)
+
+
+# --- within the organization's subscriptions ---
+
+
+@dataclass(frozen=True)
+class Scope:
+    """Whose candidates are asked: the session, the organization whose subscriptions serve it, its device, the
+    verified platform state (a platform device's only), the family of its model and the hub time."""
+
+    session: UUID
+    org: UUID
+    device: UUID
+    platform: PlatformState | None
+    family: str | None
+    now: datetime
+
+
+@dataclass(frozen=True)
+class Draft:
+    """A candidate before the placements on it are counted: its row of "My subscriptions" (None for one that is gone),
+    the reason it is excluded and the release of a used-up one."""
+
+    key: str
+    source: str
+    row: summary.Row | None
+    reason: str | None
+    until: datetime | None = None
+
+
+@dataclass(frozen=True)
+class Candidate:
+    """One subscription a session of the organization could run on (module docstring): `reason` None for an eligible
+    one, `free` its figure of "My subscriptions" measured at `measured_at` (None: no figure), `placements` the other
+    sessions placed on it since that reading (without a figure: the live ones), `until` the release of a used-up
+    one."""
+
+    key: str
+    source: str
+    reason: str | None
+    free: float | None = None
+    measured_at: datetime | None = None
+    placements: int = 0
+    until: datetime | None = None
+
+    @property
+    def rank(self) -> float | None:
+        """The free figure less `START_SHARE` points per placement since its reading; None without a figure."""
+        return None if self.free is None else self.free - START_SHARE * self.placements
+
+    def as_json(self) -> dict[str, Any]:
+        """The candidate as the decision log keeps it."""
+        return {
+            "key": self.key,
+            "source": self.source,
+            "eligible": self.reason is None,
+            "reason": self.reason,
+            "free": self.free,
+            "measured_at": None if self.measured_at is None else format_time(self.measured_at),
+            "placements": self.placements,
+            "rank": self.rank,
+            "until": None if self.until is None else format_time(self.until),
+        }
+
+
+def _order(candidate: Candidate) -> tuple[int, float, str]:
+    """The order of the eligible candidates: with a figure by rank descending, then those without one by the fewest
+    live placements; ties by key."""
+    rank = candidate.rank
+    return (1, float(candidate.placements), candidate.key) if rank is None else (0, -rank, candidate.key)
+
+
+def choose(candidates: Iterable[Candidate]) -> Candidate | None:
+    """The eligible candidate with the most free quota (module docstring), None without one."""
+    return min((candidate for candidate in candidates if candidate.reason is None), key=_order, default=None)
+
+
+def _figure(row: summary.Row | None, fable: bool, now: datetime) -> tuple[float | None, datetime | None]:
+    """The free figure of a row as "My subscriptions" shows it (`fable`: the Fable variant) and the time of the
+    reading behind it; none without a figure or a reading."""
+    if row is None:
+        return None, None
+    shown = summary.for_fable([row], fable)[0]
+    figure = summary.account_free(shown, summary.ms_of(now))
+    if figure is None or shown.reading is None:
+        return None, None
+    return figure.free, summary.EPOCH + timedelta(milliseconds=shown.reading.at)
+
+
+def _shared(connection: Connection, scope: Scope) -> list[Draft]:
+    """The further subscriptions the one rule releases for the organization (ADR-788)."""
+    releases = released_in(connection, [str(scope.org)], scope.platform)
+    usable = [Shared(release.id, release.owner, bool(release.pooled), release.named) for release in releases]
+    found = []
+    for release, row in zip(releases, summary.shared_rows(connection, usable, scope.now), strict=True):
+        reading = reading_of(connection, release.id, release.owner, False)
+        windows = [] if reading is None else reading["windows"]
+        until = quotas.subscription_state(windows, scope.now, family=scope.family)
+        reason = None if until is None else USED_UP
+        if not is_eligible(connection, scope.device, release.owner):
+            reason = NOT_ELIGIBLE
+        found.append(Draft(str(release.id), SHARED, row, reason, until))
+    return found
+
+
+def _readings(entries: Iterable[dict[str, Any]], now: datetime) -> list[dict[str, Any]]:
+    """Token files as `summary.newest_files` and `summary.file_row` read them, each with its windows."""
+    return [{**quotas.operator_entry(entry, now), "windows": entry["windows"]} for entry in entries]
+
+
+def _files(connection: Connection, scope: Scope) -> list[Draft]:
+    """The token files the session's device reports, when the verified platform log grants the organization the
+    operator's subscriptions; each with the newest reading of its label on any device of the organization."""
+    if scope.platform is None or not scope.platform.operator_subscribed(str(scope.org)):
+        return []
+    row = connection.execute("SELECT snapshot FROM hub.operator_quota WHERE device_id = %s", (scope.device,)).fetchone()
+    own = [] if row is None else sorted(row[0], key=lambda entry: str(entry["name"]))
+    listed = (_readings(own, scope.now), _readings(quotas.operator_files(connection, scope.org), scope.now))
+    newest = {entry["label"]: entry for entry in summary.newest_files(listed)}
+    found = []
+    for entry in own:
+        read = newest[entry["name"]]
+        limit = None if read["until"] is None else parse_time(read["until"])
+        until = quotas.subscription_state(
+            read["windows"], scope.now, limited=read["state"] == "exhausted", until=limit, family=scope.family
+        )
+        reason = FILE_STATES.get(entry["state"]) or (
+            USED_UP if until is not None else DEFERRED if entry["state"] == DEFERRED else None
+        )
+        found.append(Draft(f"{OPERATOR}:{entry['name']}", FILE, summary.file_row(read), reason, until))
+    return found
+
+
+def _former(connection: Connection, scope: Scope, known: set[str]) -> list[Draft]:
+    """The subscription the session's current order names when it is no candidate any more: a further subscription
+    the rule no longer releases, or a token file its device no longer reports."""
+    row = connection.execute(
+        "SELECT source, key FROM hub.session_access WHERE session_id = %s AND key IS NOT NULL", (scope.session,)
+    ).fetchone()
+    if row is None or row[1] in known:
+        return []
+    return [Draft(row[1], row[0], None, NOT_RELEASED if row[0] == SHARED else TOKEN)]
+
+
+PLACED = (
+    "SELECT a.key, a.decided_at, s.state NOT IN ('stopped', 'failed') FROM hub.session_access a"
+    " JOIN hub.session s ON s.id = a.session_id WHERE a.applied AND a.key = ANY(%s) AND a.session_id <> %s"
+)
+"""The other sessions placed on some subscriptions: the time of the placement and whether the session lives."""
+
+
+def _count(placed: Sequence[tuple[datetime, bool]], measured_at: datetime | None) -> int:
+    """The placements that count for a candidate: those after its reading, without a reading the live ones."""
+    if measured_at is None:
+        return sum(1 for _at, live in placed if live)
+    return sum(1 for at, _live in placed if at > measured_at)
+
+
+def candidates(connection: Connection, scope: Scope, marks: Mapping[str, str]) -> list[Candidate]:
+    """Every candidate of a session with its reason, figure, counted placements and release, by key (module
+    docstring). `marks`: access key to the reason the hub's limits exclude it for."""
+    drafts = [*_shared(connection, scope), *_files(connection, scope)]
+    drafts += _former(connection, scope, {draft.key for draft in drafts})
+    placed: dict[str, list[tuple[datetime, bool]]] = {}
+    for key, at, live in connection.execute(PLACED, ([draft.key for draft in drafts], scope.session)).fetchall():
+        placed.setdefault(key, []).append((at, bool(live)))
+    found = []
+    for draft in drafts:
+        free, measured_at = _figure(draft.row, scope.family == quotas.FABLE, scope.now)
+        found.append(
+            Candidate(
+                draft.key,
+                draft.source,
+                draft.reason or marks.get(draft.key),
+                free,
+                measured_at,
+                _count(placed.get(draft.key, ()), measured_at),
+                draft.until if draft.until is not None and draft.until > scope.now else None,
+            )
+        )
+    return sorted(found, key=lambda candidate: candidate.key)
+
+
+def pool(connection: Connection, scope: Scope, marks: Mapping[str, str]) -> tuple[Step, list[Candidate]]:
+    """The step of the organization's subscriptions under the advisory lock (module docstring): the chosen candidate,
+    else the used-up one with the earliest known release, else none; and every candidate for the log. The lock of the
+    audit chain is taken first: the transactions that place a session write audit rows before and after the decision,
+    so the two locks are taken in one order everywhere and no two placements can wait for each other."""
+    connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+    connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (ACCESS_LOCK,))
+    found = candidates(connection, scope, marks)
+    chosen = choose(found)
+    if chosen is not None:
+        return Step(FREE, chosen.source, chosen.key, offered=True), found
+    waiting = [(item.until, item.key) for item in found if item.reason == USED_UP and item.until is not None]
+    if not waiting:
+        return Step(MISSING), found
+    until, key = min(waiting)
+    first = next(item for item in found if item.key == key)
+    return Step(USED_UP, first.source, first.key, until), found
+
+
+# --- what the hub knows of a session ---
+
+
+@dataclass(frozen=True)
+class Facts:
+    """A placed session as far as its access depends on it (the columns of `sessions` in `GET /v1/device/state`)."""
+
+    session: UUID
+    org: UUID
+    owner: UUID
+    device: UUID
+    depth: int
+    preference: str
+    model: str | None
+    required: bool
+    settings: Settings
+    platform_device: bool
+    platform: PlatformState | None
+    now: datetime
+
+
+SESSION = (
+    "SELECT s.org_id, s.owner_id, s.device_id, s.depth, COALESCE(u.model_access, 'auto'),"
+    " COALESCE(t.model_id, u.model_id), t.model_id IS NOT NULL, COALESCE(u.fallback_own_to_dfx, false),"
+    " COALESCE(u.fallback_operator_to_platform, true), t.model_consent, d.kind = 'platform'"
+    " FROM hub.session s JOIN hub.task t ON t.id = s.task_id JOIN hub.device d ON d.id = s.device_id"
+    " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id WHERE s.id = %s"
+)
+
+
+def facts_of(connection: Connection, session_id: UUID | str, now: datetime, root_key: bytes) -> Facts | None:
+    """The facts of a session that is placed on a device, None for any other."""
+    row = connection.execute(SESSION, (session_id,)).fetchone()
+    if row is None:
+        return None
+    # the operator's subscriptions reach platform devices only (`agent_hub.subscriptions.device_state`)
+    platform = platform_state(connection, root_key) if row[10] else None
+    return Facts(
+        session=UUID(str(session_id)),
+        org=row[0],
+        owner=row[1],
+        device=row[2],
+        depth=row[3],
+        preference=row[4],
+        model=row[5],
+        required=bool(row[6]),
+        settings=Settings(own_to_dfx=row[7], operator_to_platform=row[8], consent=row[9]),
+        platform_device=bool(row[10]),
+        platform=platform,
+        now=now,
+    )
+
+
+def has_record(connection: Connection, owner: UUID, kind: str) -> bool:
+    """The owner has an own (primary) record of the credential kind."""
+    row = connection.execute(
+        "SELECT 1 FROM hub.credential WHERE owner_id = %s AND kind = %s AND is_primary", (owner, kind)
+    ).fetchone()
+    return row is not None
+
+
+def own_step(connection: Connection, facts: Facts, step: str) -> Step:
+    """The owner's own access of a step (module docstring): the subscription is used up by the rule of "My
+    subscriptions" with its latest limit, for a required model with the week of its family; an API key never is."""
+    if not has_record(connection, facts.owner, CREDENTIAL[step]):
+        return Step(MISSING)
+    if not is_eligible(connection, facts.device, facts.owner):
+        return Step(UNUSABLE, until=facts.now + RECHECK)
+    if step == "api_key":
+        return Step(FREE)
+    reading = reading_of(connection, facts.owner, facts.owner, True)
+    windows = [] if reading is None else reading["windows"]
+    week = quotas.model_family(facts.model) if facts.required and facts.model is not None else None
+    until = quotas.own_release(connection, facts.owner, windows, facts.now, family=week)
+    return Step(FREE) if until is None else Step(USED_UP, until=until)
+
+
+def platform_step(connection: Connection, facts: Facts) -> Step:
+    """DFX access on the session's device: the platform key of a platform device, or a live per-device DFX key of the
+    organization on an org device (ADR-081 section 7)."""
+    held = facts.platform_device or any(key["org_id"] == str(facts.org) for key in dfx.held(connection, facts.device))
+    return Step(FREE, offered=True) if held else Step(MISSING)
+
+
+ORCHESTRATOR_ORG = (
+    "SELECT o.private AND EXISTS (SELECT 1 FROM hub.org_member m WHERE m.org_id = o.id AND m.principal_id = %(owner)s"
+    " AND m.kind = 'user' AND m.removed_seq IS NULL) AND (SELECT count(*) FROM hub.org_member m"
+    " WHERE m.org_id = o.id AND m.kind = 'user' AND m.removed_seq IS NULL) = 1 FROM hub.org o WHERE o.id = %(org)s"
+)
+"""The session's organization is the private organization of its owner, the owner its only active user member."""
+OWNER_ORGS = (
+    "SELECT m.org_id FROM hub.org_member m JOIN hub.org_member d ON d.org_id = m.org_id"
+    " AND d.principal_id = %(device)s AND d.removed_seq IS NULL WHERE m.principal_id = %(owner)s AND m.kind = 'user'"
+    " AND m.removed_seq IS NULL AND m.org_id <> %(org)s ORDER BY m.org_id"
+)
+"""The other organizations the owner is an active user member of in which the device acts, by ID."""
+
+
+def _served(connection: Connection, facts: Facts, org: UUID) -> bool:
+    """The organization has subscriptions for a session on the device: the operator's by the verified platform log,
+    or a further subscription released for it that the device may open."""
+    if facts.platform is not None and facts.platform.operator_subscribed(str(org)):
+        return True
+    releases = released_in(connection, [str(org)], facts.platform)
+    return any(is_eligible(connection, facts.device, release.owner) for release in releases)
+
+
+def pool_org(connection: Connection, facts: Facts) -> UUID | None:
+    """The organization whose subscriptions serve the hosted orchestrator (ADR-320; moved from
+    `agent_runner.model.hosted.pool_org_of`): for a main session whose effective rights profile is the built-in
+    `orchestrator` (no operation type) in the private organization of its owner, the first organization by ID the
+    owner is an active user member of, in which the device acts and that has subscriptions for it; None for every
+    other session."""
+    if facts.depth != 0:
+        return None
+    profile = effective(connection, facts.session)
+    if profile is None or profile.name != ORCHESTRATOR or profile.operations:
+        return None
+    names = {"owner": facts.owner, "org": facts.org, "device": facts.device}
+    private = connection.execute(ORCHESTRATOR_ORG, names).fetchone()
+    if private is None or not private[0]:
+        return None
+    for (org,) in connection.execute(OWNER_ORGS, names).fetchall():
+        if _served(connection, facts, org):
+            return UUID(str(org))
+    return None
+
+
+@dataclass
+class Reader:
+    """The accesses of a session's steps as the hub knows them, read when the walk asks; `org` is the organization
+    whose subscriptions serve it, `candidates` those of the step of the organization's subscriptions once it was
+    asked."""
+
+    connection: Connection
+    facts: Facts
+    catalog: ModelCatalog
+    org: UUID
+    marks: Mapping[str, str]
+    candidates: list[Candidate] = field(default_factory=list)
+
+    def serves(self, step: str) -> bool:
+        """The catalog allows the session's model for the step's access kind: always, unless the model is required."""
+        return not self.facts.required or self.facts.model in self.catalog.allowed[KIND_OF[step]]
+
+    def family(self) -> str | None:
+        """The family of the model the session runs on a subscription: the model it prefers when the catalog allows
+        it there, else the subscription's default, which has none."""
+        model = self.facts.model
+        return (
+            quotas.model_family(model) if model is not None and model in self.catalog.allowed["subscription"] else None
+        )
+
+    def look(self, step: str) -> Step:
+        if step in OWN_STEPS:
+            return own_step(self.connection, self.facts, step)
+        if step == "platform":
+            return platform_step(self.connection, self.facts)
+        facts = self.facts
+        scope = Scope(facts.session, self.org, facts.device, facts.platform, self.family(), facts.now)
+        found, self.candidates = pool(self.connection, scope, self.marks)
+        return found
+
+
+# --- the decision ---
+
+RECORD = (
+    "INSERT INTO hub.session_access AS a (session_id, seq, kind, source, key, wait, cause, applied, decided_at)"
+    " VALUES (%(session)s, 1, %(kind)s, %(source)s, %(key)s, %(wait)s, %(cause)s, %(applied)s, %(at)s)"
+    " ON CONFLICT (session_id) DO UPDATE SET seq = a.seq + 1, kind = EXCLUDED.kind, source = EXCLUDED.source,"
+    " key = EXCLUDED.key, wait = EXCLUDED.wait, cause = EXCLUDED.cause, applied = EXCLUDED.applied,"
+    " decided_at = EXCLUDED.decided_at RETURNING a.seq"
+)
+LOGGED = (
+    "INSERT INTO hub.access_decision (id, session_id, seq, org_id, device_id, trigger, kind, source, chosen, wait,"
+    " reason, candidates, applied, decided_at) VALUES (%(id)s, %(session)s, %(seq)s, %(org)s, %(device)s,"
+    " %(trigger)s, %(kind)s, %(source)s, %(key)s, %(wait)s, %(reason)s, %(candidates)s, %(applied)s, %(at)s)"
+)
+
+
+def _text(candidate: Candidate) -> str:
+    """A candidate in the log line: `<key>=<rank>`, `<key>=unmeasured` or `<key>=<reason>`."""
+    rank = candidate.rank
+    return f"{candidate.key}={candidate.reason or ('unmeasured' if rank is None else format(rank, '.1f'))}"
+
+
+def record(
+    connection: Connection, facts: Facts, order: Order, found: Sequence[Candidate], *, trigger: str, applied: bool
+) -> int:
+    """Keep the order as the session's current one, append the decision with its candidates to the log and write the
+    log line `access.chosen`; the order's `seq`. An order without a kind is never a placement."""
+    wait = order.wait()
+    values = {
+        "session": facts.session,
+        "org": facts.org,
+        "device": facts.device,
+        "trigger": trigger,
+        "kind": order.kind,
+        "source": order.source,
+        "key": order.key,
+        "wait": None if wait is None else Jsonb(wait),
+        "cause": Jsonb({"trigger": trigger, "reason": order.reason}),
+        "reason": order.reason,
+        "candidates": Jsonb([candidate.as_json() for candidate in found]),
+        "applied": applied and order.kind is not None,
+        "at": facts.now,
+    }
+    row = connection.execute(RECORD, values).fetchone()
+    assert row is not None  # the upsert returns its row
+    seq = int(row[0])
+    connection.execute(LOGGED, {**values, "id": uuid7(int(facts.now.timestamp() * 1000)), "seq": seq})
+    LOG.info(
+        "access.chosen session=%s device=%s trigger=%s seq=%d kind=%s source=%s key=%s wait=%s reason=%s applied=%s"
+        " candidates=%s",
+        facts.session,
+        facts.device,
+        trigger,
+        seq,
+        order.kind or "-",
+        order.source or "-",
+        order.key or "-",
+        "-" if order.wait_until is None else format_time(order.wait_until),
+        order.reason or "-",
+        "yes" if values["applied"] else "no",
+        ",".join(_text(candidate) for candidate in found) or "-",
+    )
+    return seq
+
+
+def decide(
+    connection: Connection,
+    session_id: UUID | str,
+    now: datetime,
+    *,
+    trigger: str,
+    catalog: ModelCatalog,
+    root_key: bytes,
+    applied: bool = False,
+    marks: Mapping[str, str] | None = None,
+) -> Order | None:
+    """Decide and record the model access of a session placed on a device (module docstring); None for a session
+    that is not placed. `applied`: a runner carries the order out, so it counts as a placement; `marks`: the access
+    keys the hub's limits exclude, with their reason."""
+    facts = facts_of(connection, session_id, now, root_key)
+    if facts is None:
+        return None
+    hosted = pool_org(connection, facts)
+    reader = Reader(connection, facts, catalog, hosted or facts.org, marks or {})
+    if hosted is not None:
+        out = pooled(reader.serves, reader.look)
+    else:
+        duplicate = facts.owner in duplicate_owners(connection, [facts.owner])
+        out = walk(facts.preference, facts.settings, reader.serves, reader.look, duplicate=duplicate)
+    exhausted = out.choice and credit.exhausted(connection, facts.org, now)
+    order = order_of(out, depth=facts.depth, credit_exhausted=exhausted)
+    record(connection, facts, order, reader.candidates, trigger=trigger, applied=applied)
+    return order
+
+
+def decide_placed(connection: Connection, session_id: UUID | str, now: datetime, *, trigger: str) -> Order | None:
+    """`decide` for the callers that get no configuration, with what `agent_hub.scheduler.settings` bound; before
+    the first binding no decision is made and the log line `access.undecided` says so."""
+    known = bound.access()
+    if known is None:
+        LOG.warning("access.undecided session=%s trigger=%s reason=unbound", session_id, trigger)
+        return None
+    return decide(connection, session_id, now, trigger=trigger, catalog=known.catalog, root_key=known.root_key)

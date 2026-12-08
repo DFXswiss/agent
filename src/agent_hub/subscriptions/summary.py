@@ -1027,11 +1027,13 @@ def _records(connection: Connection, user: UUID, query: Query, now: datetime) ->
     return rows
 
 
-def _shared(connection: Connection, usable: Sequence[Shared], now: datetime) -> list[Row]:
+def shared_rows(connection: Connection, usable: Sequence[Shared], now: datetime) -> list[Row]:
     """The rows of the subscriptions of other owners the caller's sessions may use (ADR-703, `usable_by`): each by
     its ID, in "DFX Workspace" (its use is never "measure only"), with its newest reading and the hub's states by
     the rule of a further subscription, as `shared` of `GET /v1/me/subscriptions` names them; never a name (it
-    stays sealed for everybody but the owner)."""
+    stays sealed for everybody but the owner). Also the rows the hub ranks the further subscriptions of an
+    organization by when it decides the model access of a session (`agent_hub.models.access`, ADR-818 section 3):
+    one figure for the page and for the choice."""
     rows = []
     for shared in usable:
         reading = stored_reading(connection, shared.id, shared.owner, False)
@@ -1209,7 +1211,7 @@ def read(connection: Connection, user: UUID, query: Query, platform: PlatformSta
     orgs = _granted(connection, user, platform)
     usable = usable_by(connection, user, platform)
     rows = subscription_rows(
-        _records(connection, user, query, now), _files(connection, orgs, now), _shared(connection, usable, now)
+        _records(connection, user, query, now), _files(connection, orgs, now), shared_rows(connection, usable, now)
     )
     if query.span is None:
         return Inputs(rows)

@@ -155,6 +155,10 @@ RULES: tuple[TableRule, ...] = (
     TableRule("task_pin", ORG_ROWS),
     TableRule("session", ORG_ROWS),
     TableRule("session_transition", SESSION_ROWS, append_only=True),
+    # the model access the hub decided for the org's sessions (ADR-818): the current order of each session and the
+    # append-only log of the decisions with their candidates; no foreign key, by their session and organization
+    TableRule("session_access", SESSION_ROWS),
+    TableRule("access_decision", ORG_ROWS, append_only=True),
     TableRule("vm", "wg_id = ANY(%(wgs)s) OR (wg_id IS NULL AND device_id = ANY(%(devices)s))"),
     TableRule("operation", ORG_ROWS),
     TableRule("operation_transition", OPERATION_ROWS, append_only=True),
