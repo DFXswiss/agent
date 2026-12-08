@@ -49,6 +49,7 @@ import {
   isTaskRow,
   isTransition,
   putLaunch,
+  putModelSwitch,
   putSession,
   putTasks,
   type TaskRow,
@@ -511,6 +512,8 @@ export async function loadTask(context: TasksContext, task: string): Promise<Tas
   // an answer after a sign-out writes nothing into the next user's store (KOR-11: reloads run after every reconnect)
   if (context.store.generation !== generation) return body.task;
   putTasks(context.store, [body.task]);
+  // the task's newest model switch (an older hub names none; `core/credentials/switches.ts` checks its form)
+  putModelSwitch(context.store, body.task.task_id, body.model_switch ?? null);
   // a malformed record, or one of another task, is ignored (never half-applied)
   if (isAttentionRow(body.attention) && body.attention.task_id === body.task.task_id) {
     putAttention(context.store, body.task.org_id, body.attention);

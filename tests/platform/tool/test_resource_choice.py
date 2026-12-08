@@ -357,7 +357,7 @@ def test_task_create_with_placement_and_show(tool: Tool, hub: HubFake, account: 
     ]
     shown = tool.run("task", "show", "--task", task)[1]
     assert (shown["waiting"], shown["next"]) == (None, None)
-    assert shown["main_session"] == {"session_id": session, "state": "working", "device_id": device,
+    assert shown["main_session"] == {"session_id": session, "state": "working", "running": True, "device_id": device,
                                      "vm_id": "vm-0000000b"}  # fmt: skip
     hub.tasks[task]["sessions"] = None
     assert tool.run("task", "show", "--task", task)[1]["main_session"] is None
@@ -386,7 +386,8 @@ def test_task_show_prints_a_device_failure(tool: Tool, hub: HubFake, account: Us
         "text": f"interrupted since {since}: the device failed; the task continues on another device as soon as one"
         " is free, or there once the device is back",
     }
-    # an ended session is no longer interrupted; malformed values count as missing
+    # an ended session is no longer interrupted: the hub sends `interrupted_at` null (the fake as the hub); malformed
+    # values count as missing
     assert show(interrupted_at=since, state="stopped")["device_failure"] is None
     assert show(interrupted_at="yesterday", failover_of="x")["device_failure"] is None
     assert show(interrupted_at=7, failover_of=7)["device_failure"] is None
@@ -446,10 +447,11 @@ def test_task_show_names_the_agent_state_and_the_last_change(tool: Tool, hub: Hu
     assert waiting["waiting_action"] == "assign"
     assert show(None, state="working", state_reason=None, waiting_action=None)["waiting_action"] is None
     early, late = "2026-11-21T12:00:00.000Z", "2026-11-21T12:00:05.000Z"
+    # the hub's `last_change_at` (the fake computes it with the hub's rule); a missing or malformed one is none
     assert show(last_activity_at=early, state_at=late)["last_change"] == late
     assert show(last_activity_at=late, state_at=early)["last_change"] == late
-    assert show(last_activity_at="yesterday", state_at=early)["last_change"] == early
     assert show(last_activity_at=None, state_at=7)["last_change"] is None
+    assert show(last_change_at="yesterday")["last_change"] is None
 
 
 # --- diagnose ---
