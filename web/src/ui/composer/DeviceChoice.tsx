@@ -101,15 +101,20 @@ export function PlacementSelect({ org, devices, value, onChange, testId, disable
   );
 }
 
-/** The composer's choice: preselected with the workgroup default; `null` = automatic. */
+/**
+ * The composer's choice: preselected with the workgroup default; `null` = automatic. `picked`: the person changed the
+ * choice in this workgroup (until then the preselection is only the hub's default shown).
+ */
 export function useDeviceChoice(wg: string): {
   readonly devices: WorkgroupDevices | null;
   readonly choice: Placement | null;
+  readonly picked: boolean;
   readonly setChoice: (placement: Placement | null) => void;
 } {
   const devices = useWorkgroupDevices(wg);
   const [picked, setPicked] = useState<{ wg: string; placement: Placement | null } | null>(null);
   const preselected = devices?.effective ?? null;
-  const choice = picked?.wg === wg ? picked.placement : preselected;
-  return { devices, choice, setChoice: (placement) => setPicked({ wg, placement }) };
+  const own = picked?.wg === wg;
+  const choice = own ? picked.placement : preselected;
+  return { devices, choice, picked: own, setChoice: (placement) => setPicked({ wg, placement }) };
 }

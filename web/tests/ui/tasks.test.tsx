@@ -233,6 +233,34 @@ describe('composer', () => {
     expect(screen.getByTestId('home.vm')).toHaveValue('any');
   });
 
+  it('sends no placement for an untouched preselected default, so the hub applies it (ADR-075 addendum 11)', async () => {
+    const t = await taskWorld();
+    const d1 = '0190f000-0000-7000-8000-0000000000d1';
+    // the default's device may be closed for new sessions: named anew the hub refuses it, left out the task waits
+    t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({
+      devices: [{ device_id: d1, kind: 'platform', online: true, vms: [] }],
+      placement: { device_id: d1, vm_id: null },
+      effective_placement: { device_id: d1, vm_id: null },
+      default_stale: false,
+    }));
+    t.client.on('POST /v1/tasks', (body) => created(t, body));
+    const router = mount(t, [{ path: '/', element: <Composer org={t.org} wg={t.wg} /> }], '/');
+    await waitFor(() => expect(screen.getByTestId('home.device')).toHaveValue(d1));
+    fireEvent.change(screen.getByTestId('composer.prompt'), { target: { value: 'Hello' } });
+    fireEvent.click(screen.getByTestId('composer.send'));
+    await waitFor(() => expect(router.state.location.pathname).toMatch(/\/t\//));
+    expect(t.client.of('POST /v1/tasks')[0]!.body).not.toHaveProperty('placement');
+    // the same device picked by the person is a choice of its own and goes with the request
+    await act(() => router.navigate('/'));
+    await waitFor(() => expect(screen.getByTestId('home.device')).toHaveValue(d1));
+    fireEvent.change(screen.getByTestId('home.device'), { target: { value: 'auto' } });
+    fireEvent.change(screen.getByTestId('home.device'), { target: { value: d1 } });
+    fireEvent.change(screen.getByTestId('composer.prompt'), { target: { value: 'Again' } });
+    fireEvent.click(screen.getByTestId('composer.send'));
+    await waitFor(() => expect(t.client.of('POST /v1/tasks')).toHaveLength(2));
+    expect(t.client.of('POST /v1/tasks')[1]!.body).toMatchObject({ placement: { device_id: d1 } });
+  });
+
   it('prepares a new request when the prompt changed, shows the countdown while sending, says Offline offline', async () => {
     const t = await taskWorld();
     let release: () => void = () => undefined;

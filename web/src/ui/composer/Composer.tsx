@@ -11,7 +11,8 @@
 // there never sends the task. The device choice (ADR-075 section 6) goes into the request as `placement`;
 // "Automatic" goes as `placement: "automatic"`, so no workgroup default applies (one request, no follow-up). The hub
 // delivers this client itself (11-agent-access.md section 12), so it serves `effective_placement` and takes that name.
-// Where the choice is not shown (the devices are not read, or the workgroup has none) no field is sent.
+// Where the choice is not shown (the devices are not read, or the workgroup has none) no field is sent, and neither
+// while the person leaves a preselected device (the workgroup default) untouched: the hub applies its default itself.
 // When the user may choose a GitHub identity (ADR-078 section 3: own accounts, company accounts of the
 // organization enabled for the workgroup, ADR-113), a choice "GitHub account" goes with the task (`github_identity`;
 // default automatic).
@@ -77,11 +78,13 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
   const [modes, setModes] = useState<readonly string[]>([]);
   const directory = useDirectory(org, false);
   const prepared = useRef<PreparedTask | null>(null);
-  const { devices, choice, setChoice } = useDeviceChoice(wg);
+  const { devices, choice, picked, setChoice } = useDeviceChoice(wg);
   // the choice is shown once the devices are read and there is one; its "Automatic" is named in the request, so no
-  // default - also a stale one that holds again by the time of sending - applies; not shown, no field is sent
+  // default - also a stale one that holds again by the time of sending - applies; not shown, no field is sent. A device
+  // the person left preselected is the hub's default: no field is sent, so the hub applies its default when the task
+  // arrives (also one on a device closed for new sessions since, which waits as offline, ADR-075 addendum 11)
   const offered = devices !== null && devices.devices.length > 0;
-  const placement = choice ?? (offered ? AUTOMATIC_PLACEMENT : null);
+  const placement = !picked && choice !== null ? null : (choice ?? (offered ? AUTOMATIC_PLACEMENT : null));
   const field = useRef<HTMLTextAreaElement>(null);
   // stays above the on-screen keyboard while typing (06-web.md section 12.1)
   const form = useRef<HTMLFormElement>(null);

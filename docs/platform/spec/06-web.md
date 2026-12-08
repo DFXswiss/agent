@@ -725,8 +725,11 @@ with its suggestions open (at the top of the situation view, §4.0; with tasks t
 - **Device choice** (ADR-075 §6): a compact selector "Device: Automatic" listing the devices assigned to the chosen
   workgroup and, per device, "Any VM" and its live VMs with their sessions ("vm-1a2b3c4d · 3 of 16 sessions");
   preselected with the workgroup's default as the hub applies it (`effective_placement` of `GET /v1/workgroups/{wg}`;
-  the client never checks a stored default itself, KONZEPT E-58). The choice goes into `POST /v1/tasks` as
-  `placement`; "Automatic" as `placement: "automatic"`, so a workgroup default does not apply (one request).
+  the client never checks a stored default itself, KONZEPT E-58). A device the person chose goes into
+  `POST /v1/tasks` as `placement`; "Automatic" as `placement: "automatic"`, so a workgroup default does not apply (one
+  request). A preselected default device the person left untouched sends no `placement`: the hub applies its default
+  itself, also one on a device closed for new sessions since, which waits as offline (ADR-075 addendum 11) instead of
+  the `409 placement_invalid` of a new choice.
 
 Every send creates a task (KONZEPT §2), even for a short knowledge question.
 
