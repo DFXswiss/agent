@@ -349,6 +349,9 @@ class Pull:
     base_ref: str
     base_sha: str
     merge_base_sha: str
+    reported_base: str = ""
+    """The `base.sha` of GitHub's answer (`read`): the base commit GitHub last computed the pull request against, which
+    lags behind the tip until GitHub recomputed (c92f3ca0); empty where unknown."""
 
 
 @dataclass
@@ -487,7 +490,7 @@ async def read(client: GitHubClient, repo: str, number: int, *, forks: bool = Fa
         common = await merge_base._merge_base(client, repo, tip, ref["sha"])
     except CheckFailed:
         return None
-    return Pull(ref["ref"], ref["sha"], str(base_ref), tip, common)
+    return Pull(ref["ref"], ref["sha"], str(base_ref), tip, common, str(base.get("sha") or ""))
 
 
 async def compute(context: Any, client: GitHubClient, repo: str, pull: Pull, head: Files, *, scratch: Path) -> Computed:

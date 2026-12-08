@@ -355,9 +355,12 @@ def test_a_conflict_github_computed_against_an_older_base_tip_is_checking(
         assert (hub.reports[-1]["state"], len(files.prompts)) == ("conflict", 1)
         await taken(r)
         advance(github, "main", {APP: "x = 2\n"})  # the base takes the branch's line: it merges cleanly now
-        github.faults({"route": PULL_ROUTE, "kind": "mergeable_stale", "times": 1})
-        await watch.run_once(deliverer)
-        assert (hub.reports[-1]["state"], hub.reports[-1]["conflict_key"]) == ("checking", None)
+        # GitHub stays at the older tip for two ticks (two reads each: the state, the pull request the merge reads):
+        # the second tick is no second report of a conflict on this tip - its answer names the older base
+        github.faults({"route": PULL_ROUTE, "kind": "mergeable_stale", "times": 4})
+        for _ in range(2):
+            await watch.run_once(deliverer)
+            assert (hub.reports[-1]["state"], hub.reports[-1]["conflict_key"]) == ("checking", None)
         assert len(files.prompts) == 1
         assert len(await rows(r)) == 1  # only the row of the older tip
         await watch.run_once(deliverer)

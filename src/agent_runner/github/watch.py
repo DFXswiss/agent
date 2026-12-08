@@ -54,9 +54,10 @@ differently on the same tip was never told.
    notice the keeper has not handed over yet while the keeper's round will hand it (it goes first; the round reports
    `checking`); for a session the keeper does not tell, the conflict replaces such a row. A merge that needs more
    file contents than the keeper reads (`too_many_blobs`), a tree GitHub lists only truncated (`size_exceeded`), and
-   a conflict GitHub reports in two rounds on the same base tip and head although the keeper's merge finds none (a
-   rename on both sides, which that merge does not detect; one round of disagreement is GitHub's older base and is
-   reported `checking`) are told without their file list (`UNNAMED`).
+   a conflict GitHub reports in two rounds on the same base tip and head, computed against that tip (the `base.sha` of
+   its answer), although the keeper's merge finds none (a rename on both sides, which that merge does not detect; one
+   round of disagreement, and every answer of an older base, is GitHub's older base and is reported `checking`,
+   c92f3ca0) are told without their file list (`UNNAMED`).
 4. **Delivery** of a row that was not told, by the state of the session:
    - `idle`, `suspended`: the keeper's round that follows hands it over (`keeper._settled`), exactly as its own notices;
      the watch hands it over itself (`_hand`, resumed when suspended) where the keeper does not: a pull request the task
@@ -502,7 +503,9 @@ async def _paths(
     told yet. `[UNNAMED]` when the merge
     cannot name the files here: it needs more file contents than the keeper reads (`too_many_blobs`), GitHub truncates
     a tree listing (`size_exceeded` of `merge_base.tree_files`), or GitHub still reports the conflict on the same base
-    tip and head in the next round although the merge finds none (a conflict the keeper's merge does not see, such as
+    tip and head in the next round, computed against that tip (the `base.sha` of its answer, `keeper.Pull.
+    reported_base`; an answer of an older base never counts, c92f3ca0), although the merge finds none (a conflict the
+    keeper's merge does not see, such as
     a rename on both sides, which it has no detection of) - the conflict GitHub reports is told, `github.merge_base`
     names the files."""
     pull = read if read is not None else await keeper.read(client, item.repo, item.number, forks=True)
@@ -531,8 +534,10 @@ async def _paths(
         return sorted(found.conflicts)
     # the keeper's round (`read`) neither records nor counts a disagreement: only the watch counts GitHub's reports
     state = (pull.base_sha, pull.head_sha)
-    if read is None and unconfirmed.get(item.key()) == state:
-        return [UNNAMED]  # GitHub reported the conflict a second time on this tip and head: it is one
+    if read is None and unconfirmed.get(item.key()) == state and pull.reported_base == pull.base_sha:
+        # GitHub reported the conflict a second time on this tip and head, computed against this very tip: it is one;
+        # an answer of an older base (its `base.sha`) stays a disagreement however often it comes (c92f3ca0)
+        return [UNNAMED]
     if read is None:
         unconfirmed[item.key()] = state
     return None
