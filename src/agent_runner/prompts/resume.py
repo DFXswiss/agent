@@ -145,6 +145,19 @@ def desired_of(env: SessionEnv, session: LocalSession) -> Desired:
     )
 
 
+async def child_model(env: SessionEnv, desired: Desired) -> Desired:
+    """`desired` (of `desired_of`) for a start or resume of its session: a child that asked for a model at its start
+    keeps it as a required model (the hub's entry names the task's model or the owner's default, never the child's own;
+    HOT-31; ADR-641 section 2). One that asked for none, and a main session, keep what `desired_of` found: the task's
+    model as a required model or the owner's default. The resume (`Resumer`) and the startguard's new start of a stalled
+    session (`startguard.reconcile`) both take it."""
+    if desired.depth == 0:
+        return desired
+    async with env.transaction() as conn:
+        model = await instructions.requested_model(conn, desired.session_id)
+    return desired if not model else replace(desired, model_id_pref=model, model_required=True)
+
+
 class Resumer:
     def __init__(self, env: SessionEnv) -> None:
         self.env = env
@@ -277,14 +290,7 @@ class Resumer:
         return RESUMED
 
     async def _child_model(self, desired: Desired) -> Desired:
-        """A child that asked for a model at its start keeps it as a required model (the hub's entry names the task's
-        model or the owner's default, never the child's own; HOT-31). One that asked for none keeps what `desired_of`
-        found: the task's model as a required model (ADR-641 section 2) or the owner's default."""
-        if desired.depth == 0:
-            return desired
-        async with self.env.transaction() as conn:
-            model = await instructions.requested_model(conn, desired.session_id)
-        return desired if not model else replace(desired, model_id_pref=model, model_required=True)
+        return await child_model(self.env, desired)
 
     async def _place(self, session: LocalSession, desired: Desired) -> VmRow:
         """Step 2: the VM the session resumes on (module docstring); `vm_full` when it must wait for room."""

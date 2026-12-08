@@ -13,6 +13,7 @@ from agent_runner.crypto.ids import uuid7
 from agent_runner.model import gateways
 from agent_runner.prompts.resume import Resumer, desired_of
 from agent_runner.sessions import records
+from agent_runner.startguard import reconcile
 from agent_runner.vm import tasks as vm_tasks
 from agent_runner.vm.room import Room
 
@@ -223,6 +224,38 @@ def test_a_resumed_child_keeps_its_requested_model(rig: Rig) -> None:
         other = "claude-fable-5-2" if main_row.model_id != "claude-fable-5-2" else "claude-opus-5-5"
         senv.desired = {"sessions": [wire(replace(main, model_id_pref=other, model_required=True))]}
         assert await gateways.required_week(senv, main_row) is None
+
+    run(rig, body)
+
+
+def test_a_stalled_child_is_started_again_on_its_requested_model(rig: Rig) -> None:
+    """ADR-641 section 2, second review of #641: the startguard sets the stalled start of a child up again
+    (`startguard.reconcile._start_again`). A child that asked for a model of its own starts again on it, as a required
+    model, although its parent's entry requires the task's model; a child that asked for none takes the task's model."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent = await found.parent()
+        flash, plain = uuid7(), uuid7()
+        requested = "deepseek/deepseek-v4.1-flash-1017"
+        assert (await found.subagent(parent, child=flash, model_id=requested)).state == "succeeded"
+        assert (await found.subagent(parent, child=plain)).state == "succeeded"
+        senv = found.ops.kit.session_env
+        main = desired_of(senv, await found.stored(parent))
+        task = "claude-fable-5-2"
+        senv.desired = {"sessions": [wire(replace(main, model_id_pref=task, model_required=True))]}
+        setattr(env.context, reconcile.CONTROLLER, SimpleNamespace(specs={flash: object(), plain: object()}))
+        service = found.service
+        restarts: list[tuple[str, str | None, bool]] = []
+
+        async def restart(session: records.LocalSession, desired: Any) -> bool:
+            restarts.append((session.id, desired.model_id_pref, desired.model_required))
+            return True
+
+        service.starter = SimpleNamespace(restart=restart)
+        for child in (flash, plain):
+            await reconcile._start_again(env.context, service, await found.stored(child))
+        assert restarts == [(flash, requested, True), (plain, task, True)]
 
     run(rig, body)
 

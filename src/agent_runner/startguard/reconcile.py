@@ -38,7 +38,7 @@ import asyncio
 from dataclasses import dataclass
 from typing import Any
 
-from agent_runner.prompts.resume import desired_of
+from agent_runner.prompts.resume import child_model, desired_of
 from agent_runner.reconcile.engine import Run
 from agent_runner.registry import ReconcileStep
 from agent_runner.sessions import records
@@ -154,7 +154,8 @@ async def _start_again(context: Any, service: SessionService, session: LocalSess
         env.line(f"start_restart_failed session_id={current.id} code=subagent_not_requested")
         await _end(context, env, session.id, REASON, None)
         return
-    if not await service.starter.restart(current, desired_of(env, current)):
+    # a child that asked for a model of its own starts on it again, never on the task's model (ADR-641 section 2)
+    if not await service.starter.restart(current, await child_model(env, desired_of(env, current))):
         await _end(context, env, session.id, _reason(current), None)
 
 
