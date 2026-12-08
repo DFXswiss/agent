@@ -62,15 +62,22 @@ function useTime(): (ms: number) => string {
   return (ms) => formatEventTime(ms, { locale, timeZone, now });
 }
 
-/** The notice, its confirmation and the token form (module comment). */
-function ConnectForm({ onConnected }: { readonly onConnected: () => void }) {
+/** The notice, its confirmation and the token form (module comment); `username` prefills the bot's username of the
+ *  stored record when the same bot is connected again. */
+function ConnectForm({
+  onConnected,
+  username: stored = null,
+}: {
+  readonly onConnected: () => void;
+  readonly username?: string | null;
+}) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const reason = useReason();
   const [understood, setUnderstood] = useState(false);
   const [confirmedAt, setConfirmedAt] = useState<number | null>(null);
   const [token, setToken] = useState('');
-  const [username, setUsername] = useState('');
+  const [username, setUsername] = useState(stored ?? '');
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   if (confirmedAt === null)
@@ -432,7 +439,7 @@ export function TelegramView() {
           </div>
           <p className="font-medium">{t('telegram-bot.status.title')}</p>
           <StatusLine status={status} />
-          {reconnects(status) && <ConnectForm onConnected={reload} />}
+          {reconnects(status) && <ConnectForm onConnected={reload} username={record.botUsername} />}
           <Accounts record={record} onChanged={reload} />
           <Disconnect onDone={reload} />
         </>

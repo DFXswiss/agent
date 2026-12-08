@@ -463,6 +463,8 @@ describe('TelegramView', () => {
       });
       expect(await screen.findByTestId('telegram.account.42')).toBeVisible();
       await confirmNotice();
+      // the same bot: its username from the stored record is filled in
+      expect(screen.getByTestId('telegram.username')).toHaveValue('fake_test_bot');
       fireEvent.change(screen.getByTestId('telegram.token'), { target: { value: renewed } });
       fireEvent.click(screen.getByTestId('telegram.connect'));
       // the hub sets a new version of the same bot `unchecked` (the hub's rule, `telegram.store.mirror`, kept by the
