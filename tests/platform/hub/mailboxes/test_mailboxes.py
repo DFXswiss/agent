@@ -14,6 +14,7 @@ from agent_hub.credentials import records
 from agent_hub.crypto.ids import uuid7
 from agent_hub.mailboxes import store
 from tests.platform.hub.credentials.support import Desk, Json
+from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import Actor
 
 KIND = "mailbox"
@@ -85,6 +86,15 @@ def test_other_peoples_records_are_not_found_and_delete_removes_mirror_and_recor
     assert writer.browser.get("/v1/me/mailboxes").json() == {"mailboxes": []}
     assert _mirror(desk, record_id) == []
     assert [row[5]["kind"] for row in desk.audit("credential.delete")] == [KIND]
+    # rule E-66: the release is kept in row_history (by its owner); the lists no longer name it
+    [(op, key, old, kind, sel)] = history(desk.hub.pool, "mailbox_use", "delete")
+    assert (op, key, old["wgs"], kind, sel) == (
+        "delete",
+        {"credential_id": record_id},
+        [desk.scene.wg],
+        "user",
+        writer.id,
+    )
 
 
 def test_the_number_of_mailboxes_is_bounded(desk: Desk) -> None:

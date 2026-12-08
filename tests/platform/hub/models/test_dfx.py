@@ -106,6 +106,13 @@ def test_a_device_that_leaves_is_revoked_and_its_final_spend_closes_the_key(
     assert _hinted(published) == {keys.device.id, issuer.id}
     envelope, _booked, revoked, closed = keys.key()
     assert (envelope, revoked is not None, closed) == (None, True, None)
+    # rule E-66: the revocation is kept in row_history (by the org) without the envelope it cleared
+    kept = history(keys.hub.pool, "dfx_key")
+    revocation = [row for row in kept if "revoked_at" in row[2]]
+    assert [(row[0], row[2], row[3], row[4]) for row in revocation] == [
+        ("update", {"revoked_at": None}, "org", keys.org)
+    ]
+    assert all("envelope" not in row[2] for row in kept)
     assert keys.listed() == [
         {
             "key_ref": "dfx-key-0001",

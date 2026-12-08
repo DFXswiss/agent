@@ -11,6 +11,7 @@ from uuid import UUID
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.subscriptions import store
+from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.usage.support import Meter, window
 
@@ -81,6 +82,10 @@ def test_a_reading_of_a_further_subscription_is_kept_per_record(meter: Meter) ->
     assert _listed(writer)[first]["windows"] == [window("seven_day", 12.5)]  # type: ignore[index]
     assert _reading(meter, writer, first, window("five_hour", 3), fetched=meter.time(-1)) == ("ok", None)
     assert _listed(writer)[first]["windows"] == [window("five_hour", 3)]  # type: ignore[index]
+    # rule E-66: the replaced reading is kept in row_history (by its owner); the list shows the newest
+    [(op, key, old, kind, sel)] = history(meter.hub.pool, "subscription_quota")
+    assert (op, key, kind, sel) == ("update", {"credential_id": first}, "user", writer.id)
+    assert [entry["window"] for entry in old["windows"]] == ["seven_day"]
     # the reading goes with its record
     meter.execute("DELETE FROM hub.credential WHERE id = %s", first)
     assert meter.rows("SELECT count(*) FROM hub.subscription_quota WHERE credential_id = %s", first) == [(0,)]

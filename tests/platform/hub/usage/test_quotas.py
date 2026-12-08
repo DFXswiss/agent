@@ -12,6 +12,7 @@ from agent_hub.credentials.eligibility import eligible_device_ids
 from agent_hub.stream.presence import online_devices
 from agent_hub.usage import polling
 from tests.platform.hub.conftest import contracts_registry
+from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import audit_rows
 from tests.platform.hub.usage.support import Meter, window
@@ -209,6 +210,10 @@ def test_an_unavailable_quota_drops_the_older_windows_of_the_owner(meter: Meter)
         ("five_hour", 20.0)
     ]
     assert meter.rows("SELECT count(*) FROM hub.quota_unreadable WHERE owner_id = %s", writer) == [(0,)]
+    # rule E-66: the cleared marker is kept in row_history (by its owner); the web reads "readable" again
+    [(op, key, _old, kind, sel)] = history(meter.hub.pool, "quota_unreadable")
+    assert (op, key, kind, sel) == ("delete", {"owner_id": writer}, "user", writer)
+    assert meter.scene.writer.browser.get("/v1/me/quotas").json()["unreadable"] is None
     # a late report of a refusal older than that read leaves no marker
     late = {"owner_id": writer, "unavailable": True, "fetched_at": meter.time(0)}
     assert meter.status("quota", late, meter.low) == ("ok", None)

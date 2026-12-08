@@ -8,6 +8,7 @@ from __future__ import annotations
 from typing import Any
 
 from agent_hub.subscriptions import need
+from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.usage.support import Meter, window
 from tests.platform.hub.usage.test_subscription_quotas import _further
@@ -60,6 +61,16 @@ def test_a_need_is_kept_named_with_since_and_notified_once_per_new_blocker(meter
     body = {**meter.quota_body(writer.id, window("seven_day", 3), fetched=meter.time(-1)), "subscription_id": record}
     assert meter.status("quota", body, meter.low) == ("ok", None)
     assert _needs(writer)[record] is None
+    # rule E-66: the cleared need is kept in row_history (by its owner)
+    [(op, key, old, kind, sel)] = history(meter.hub.pool, "subscription_need", "delete")
+    assert (op, key, old["cause"], old["blocker"], kind, sel) == (
+        "delete",
+        {"credential_id": record},
+        "token_expired",
+        "human_check",
+        "user",
+        writer.id,
+    )
     # the need goes with its record
     assert _unavailable(meter, writer, meter.time(0), check, subscription_id=record) == ("ok", None)
     meter.execute("DELETE FROM hub.credential WHERE id = %s", record)
