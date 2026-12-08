@@ -100,3 +100,6 @@ AGENT_HUB_OWNER_DATABASE=… agent-hub storage-reclaim --plain          # withou
 - The checkpoint tables are vacuumed early (migration `0097_context_chunk_autovacuum`). Whether autovacuum keeps up:
   `SELECT relname, n_dead_tup, last_autovacuum FROM pg_stat_all_tables WHERE relid IN ('hub.context_chunk'::regclass,
   (SELECT reltoastrelid FROM pg_class WHERE oid = 'hub.context_chunk'::regclass));`
+- `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` (500 MiB) bounds one checkpoint. A runner that was refused once keeps that limit
+  and refuses larger objects on the device (log line `upload_refused … local=1`) until it restarts: after raising the
+  limit at the hub, restart the runners, or their larger checkpoints stay local.
