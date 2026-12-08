@@ -494,12 +494,16 @@ cores and the figures in cores null without the reported `cpus`) and `session_li
 `sessions_per_vm`, null without a limit).
 
 **Short and room (ADR-631 §1).** The scheduler places a *new* session; what a task already has stayed on its device
-until ADR-631. A device is **short** while its capacity warning is on and its VM start queue (VM-QUEUE,
-`hub.device_vm_queue`, not stale) holds a work start (kind `work`) that waits longer than `SLOW_QUEUE_SECONDS` (60 s);
+until ADR-631. A device is **short** while it is over its bound in ADR-626's terms - its CPU load with its starts in
+flight over the admission's bound (`cpu_over`) or short of memory (`memory_short`) - and its fresh VM start queue
+(VM-QUEUE, `hub.device_vm_queue`) held a start that had waited longer than `WORK_WAIT_SECONDS` (60 s) when the device
+sampled it: a work start (kind `work`), and for a CI check also a CI start (kinds `work` and `ci`);
 a device **has room for a task** when it is one of this scheduler's candidates for the task's main session (pin, keys
 including the owner's credential key, credit; an organization's own devices only for its tasks; each candidate is
-tested, not only the best), its capacity warning is off and its `memory_free_mib` covers the task's work VMs at their
-sizes (the newest `mem_limit_bytes` samples) plus everything **booked** there: every open `release_requested` mark
+tested, not only the best), is at least one headroom step (`CPU_STEP_PCT`, 20 points) below its bound with its starts
+in flight, is not short of memory, and its free RAM covers the task's work VMs at their sizes (the newest
+`mem_limit_bytes` samples) plus everything **booked** there; a runner without a reported CPU load has headroom 0 and
+so never has room. Booked is every open `release_requested` mark
 whose target it is, every main session a move created there without a VM yet, every child placed there whose start
 its device has not reported, every handed test run and CI check that has not started or started less than 15 s
 before the device's last heartbeat or connect (before, its VM is in no capacity sample). The room is computed before
@@ -508,7 +512,7 @@ processes never count the same room twice. With these terms the hub moves a task
 (§4.6.3, §4.6.5), places a new subagent on a device with room when its parent's device has none (§8.3,
 `child_elsewhere`) and hands a `test.run` or a CI check to a device with room (`13-work-vm.md` §12.2a). All of it
 only while the hub runs with `AGENT_HUB_CAPACITY_MOVE=1` (default off, until implementation step 5 of ADR-631 is
-merged); until ADR-626 is merged the terms are today's `capacity_low` and free RAM, behind one function.
+merged).
 
 #### 4.6.3 Follow-up prompts
 
