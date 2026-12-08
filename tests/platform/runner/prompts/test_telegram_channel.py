@@ -1,7 +1,7 @@
 """U-RUN-prompts: a prompt whose verified body says `"channel": "telegram"` (a text the user sent over Telegram to the
 hosted orchestrator, signed by its agent; `agent_platform.telegramprompt`) is opened and delivered like any prompt,
-and its sender line names Telegram (`speaker.VIA_TELEGRAM`) instead of the agent; a body with any other channel is no
-prompt body."""
+and its sender line names Telegram (`speaker.VIA_TELEGRAM`) instead of the agent; a body with any other channel, also
+`null`, is no prompt body, and one without the key is the web chat."""
 
 from __future__ import annotations
 
@@ -26,10 +26,17 @@ ALICE, BOB = pid("alice"), pid("bob")
 TEXT = "Please look at the failing build."
 
 
+ABSENT = object()
+"""A body without the key `channel` (the web chat)."""
+
+
 def channel_prompt(env: Any, seq: int, label: str, channel: object = "telegram") -> str:
-    """A prompt of alice at `seq` whose body names `channel`, as the orchestrator's agent seals it."""
+    """A prompt of alice at `seq` whose body names `channel` (no key for `ABSENT`), as the orchestrator's agent seals
+    it."""
     org = env.world.orgs[ORG]
-    body = {"attachments": [], "text": TEXT, "channel": channel}
+    body: dict[str, object] = {"attachments": [], "text": TEXT}
+    if channel is not ABSENT:
+        body["channel"] = channel
     sealed = seal(org, "alice", "prompt", label=label, task=TASK, body=body)
     env.world.add_event(WG, seq, sealed)
     return str(sealed["header"]["id"])
@@ -94,7 +101,8 @@ def test_the_body_channel_is_opened_with_the_prompt(rig: Rig) -> None:
         sms = channel_prompt(env, 2, "sms", "sms")
         number = channel_prompt(env, 3, "num", 5)
         listed = channel_prompt(env, 4, "list", ["telegram"])
-        plain = channel_prompt(env, 5, "none", None)
+        null = channel_prompt(env, 5, "null", None)
+        plain = channel_prompt(env, 6, "none", ABSENT)
         await pull(env)
         async with env.pool.connection() as conn:
             key = env.sync.storage_key
@@ -105,8 +113,10 @@ def test_the_body_channel_is_opened_with_the_prompt(rig: Rig) -> None:
                 return await verify.open_prompt(conn, key, stored)
 
             assert await opened(telegram) == verify.Opened(text=TEXT, attachments=(), channel="telegram")
-            assert (await opened(plain)).channel is None
-            for event_id in (sms, number, listed):
+            # no key is the web chat; a `null` is refused like every value outside `CHANNELS`
+            # (`prompt/invalid/channel-null.json`)
+            assert await opened(plain) == verify.Opened(text=TEXT, attachments=(), channel=None)
+            for event_id in (sms, number, listed, null):
                 with pytest.raises(verify.PromptRefused) as refused:
                     await opened(event_id)
                 assert refused.value.code == verify.UNREADABLE

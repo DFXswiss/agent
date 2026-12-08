@@ -117,8 +117,10 @@ async def open_prompt(conn: AsyncConnection[Any], storage_key: bytes, prompt: St
         refs = check_refs(cast(dict[str, object], body).get("attachments", []))
     except CryptoError:
         raise PromptRefused(UNREADABLE) from None
-    given = cast(dict[str, object], body).get("channel")
-    channel = given if isinstance(given, str) and given in CHANNELS else None
-    if given is not None and channel is None:
+    fields = cast(dict[str, object], body)
+    channel = fields.get("channel")
+    # an absent key is the web chat; a present one names a known channel (`prompt/invalid/channel-null.json`: also not
+    # `null`)
+    if "channel" in fields and not (isinstance(channel, str) and channel in CHANNELS):
         raise PromptRefused(UNREADABLE)
-    return Opened(text=text, attachments=tuple(refs), channel=channel)
+    return Opened(text=text, attachments=tuple(refs), channel=cast(str | None, channel))
