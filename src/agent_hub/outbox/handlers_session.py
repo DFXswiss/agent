@@ -42,12 +42,13 @@ def prepare(push: PushContext, items: Sequence[RawItem]) -> None:
     an earlier item of the same push may hold the audit lock already; the push's own row of `hub.device_stream` is
     locked by then): the rooms its session transitions need (module
     docstring), by kind and session in `push.rooms`. Only for sessions of the pushing device; an item whose body is
-    not a transition is left to its handler's check."""
+    not a transition - also a `session_id` or `state` that is no string, which the body is not checked for yet - is
+    skipped here and left to its handler's check (`request_invalid` for that item only)."""
     for raw in items:
         if raw.item_kind != "session_transition":
             continue
         given, state = raw.body.get("session_id"), raw.body.get("state")
-        if not isinstance(given, str) or (state != "idle" and state not in FINAL):
+        if not isinstance(given, str) or not isinstance(state, str) or (state != "idle" and state not in FINAL):
             continue
         try:
             session_id = str(UUID(given))
