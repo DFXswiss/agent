@@ -180,7 +180,10 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
 - The runner records each update by its ID and state only (`held`, `delivering`, `accepted`, `uncertain`, `refused`,
   `answered`) and confirms its `getUpdates` offset only once it is settled – for a prompt, after the hub accepted it.
   An update that waits for the orchestrator (`held`: a resume, a start, a guest not ready yet) stops the batch and is
-  offered again a few seconds later; after 60 passes the chat gets the fixed text that the message was not delivered.
+  offered again a few seconds later; after 60 passes (about five minutes) the chat gets the fixed text that the message
+  was not delivered. That hold is the serving device's: while the newest main session of the orchestrator has no
+  device, no device serves the bot, nothing polls and Telegram itself keeps the update (at most 24 hours, Telegram's
+  own limit) until a device serves it again.
   An unknown outcome (a timeout, a lost answer, the guest's `503 unavailable`, or an update found `delivering` after
   a restart) is handed over again with the same event ID: the hub refuses a repeat (`prompt_taken`), so the text
   arrives at most once (but for the residual risk above); after 60 such passes the runner settles it `uncertain` and sends the fixed text that the

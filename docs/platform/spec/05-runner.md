@@ -3662,9 +3662,11 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      an unknown outcome (`unknown` on its row, also one found `delivering`), it is never answered "not running" or
      "not delivered": an ended or not relaying session, `not_orchestrator` and `request_invalid` settle it `uncertain`
      with the fixed "may not have arrived" text and nothing else; an account no longer linked settles it `uncertain`
-     with no text, never counted `refused`. An update `held` for 60 passes gets the fixed "not delivered" text, or,
-     once any hand-over had an unknown outcome, `uncertain` with the fixed text that the message may not have
-     arrived and should be checked in the web.
+     with no text, never counted `refused`. An update `held` for 60 passes (`inbound.MAX_HOLDS` x `bridge.HOLD_S`,
+     about five minutes) gets the fixed "not delivered" text, or, once any hand-over had an unknown outcome,
+     `uncertain` with the fixed text that the message may not have arrived and should be checked in the web. The hold
+     is the serving device's: while the newest main session has no device, no device serves the owner, nothing polls
+     and Telegram keeps the update (at most 24 hours, Telegram's own limit) until a device serves it again.
 4. Mirror (`telegram.mirror`, a pass every 2 s): every assistant text message of the served main session
    (`session.output` with text; tool calls and tool results are other kinds and never mirrored) goes at least once to every
    linked chat, in order - the answers to web prompts and the texts the orchestrator writes by itself as well. A chat
