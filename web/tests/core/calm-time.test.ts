@@ -1,8 +1,9 @@
 // U-WEB-calm-time (ADR-796, 06-web.md section 12.4): the times of calm pages – relative labels by locale, the exact
-// local time, the log time without milliseconds and the time left until a reset.
+// local time, the log time without milliseconds and the time left until a reset, as a span and as its label.
 import { describe, expect, it } from 'vitest';
-import { durationUntil, exactTime, logTime, relativeTime, spanText } from '../../src/core/calm/time';
-import type { Locale } from '../../src/core/i18n';
+import { durationUntil, exactTime, logTime, relativeTime, spanText, untilLabel } from '../../src/core/calm/time';
+import { createI18n, type Locale } from '../../src/core/i18n';
+import '../../src/core/i18n/lazy/calm';
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -121,5 +122,16 @@ describe('durationUntil', () => {
     expect(durationUntil(NOW + 1, { locale: 'en', now: NOW })).toBe('1 min');
     expect(durationUntil(NOW, { locale: 'de', now: NOW })).toBeNull();
     expect(durationUntil(NOW - HOUR, { locale: 'de', now: NOW })).toBeNull();
+  });
+});
+
+describe('untilLabel', () => {
+  it('is "in" and the time left in the words of the catalog, "now" once the time is reached', () => {
+    const label = (locale: Locale, at: number) => untilLabel(at, { locale, now: NOW }, createI18n(locale).t);
+    expect(label('de', NOW + 2 * HOUR + 14 * MINUTE)).toBe('in 2 Std. 14 Min.');
+    expect(label('en', NOW + 3 * DAY)).toBe('in 3 days');
+    expect(label('en', NOW + 1)).toBe('in 1 min');
+    expect(label('de', NOW)).toBe('jetzt');
+    expect(label('en', NOW - HOUR)).toBe('now');
   });
 });

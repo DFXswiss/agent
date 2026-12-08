@@ -81,10 +81,15 @@ of a link or of a bookmark. A **sub-page** is a route below a landing page that 
 64"); it may be as long as its list.
 
 **Relation to [E-61](../KONZEPT.md#e-61) (one place per view).** The sub-page is the one place of the full list. The
-landing page shows the overview level of the same presentation: a total, and the first items in the page's main order,
-each with its name, its state and at most one figure. §12.3b already allows the levels of one presentation ("a total, a
-click its items, a click an item's details"; a level summarises the level it opens). The other fields of an item stand
-on the sub-page or in the item's detail, not on the overview, so no field is rendered twice. A sub-page is a route:
+landing page shows a level of the same presentation: a total, and the first rows of the full list, at most ten, in the
+page's main order. A row of the overview is the row of the full list, with the same fields (a device with its state,
+its VMs, its notice and CPU and memory as bars; a subscription of "Who used how much" with its bar, its reset and its
+top three people); where the full list has levels of its own ("My subscriptions", ADR-091 §3) it is the line of one
+item of them (name, state, "net free", reset). §12.3b already allows the levels of one presentation ("a total, a click
+its items, a click an item's details"; a level summarises the level it opens): the overview is the beginning of the
+list, not a second form of it, and the list in full – every row, with the search, the sort and the filters – exists
+only on the sub-page. No field is rendered twice on one page; what a row does not show stands in the item's detail or
+on the item's own sub-page. A sub-page is a route:
 `web/tests/ui/one-place.test.tsx` gets it as the place of its list in the same change, as REVIEW.md asks for every new
 view. E-61 forbade its own clean-up to change the design; this rule is younger and asks for a different presentation.
 The design language itself stays: colours, fonts, radii and the components of "DFX Work"
@@ -223,7 +228,7 @@ blocks and pages.
 | `/subscriptions/usage` | 52 screens; every subscription with its sessions open; tables wider than their frame; unused subscriptions first; the rest of a session list only by a command | the figures the hub's answer gives (subscriptions, in use, unused; no "full" count, which the hub does not deliver: C14), then the fullest ten with who filled them; the full list and the sessions of a subscription on sub-pages; each breakdown behind a disclosure; a control instead of the command |
 | `/subscriptions/manage` | 19 screens, 380 buttons, no search, "Remove" beside the harmless actions, one heading for all | a summary by state (the subscriptions per status), the ten that need attention first, the full list on a sub-page with search and filters; one action group per subscription with "Remove" apart |
 | `/subscriptions` | the subscriptions below two charts and a table; decimal point in percentages; six periods without a label | usable or not and what is left first; charts and formulas behind a disclosure; `?login=` still opens the login |
-| `/platform/fleet` | 68 screens, no control, raw states, IDs between names | one row per device with its state in words and its number of VMs; the VMs of a device on a sub-page; IDs behind the copy control |
+| `/platform/fleet` | 68 screens, no control, raw states, IDs between names | one row per device with its state in words, its number of VMs, its notice and CPU and memory as bars; the VMs of a device on a sub-page; IDs behind the copy control |
 
 The routes of their sub-pages follow `<landing>/<name>`; the change that builds a sub-page names it and adds it to
 06-web.md §2.4, to the hub's list of web routes and to `web/tests/ui/one-place.test.tsx`. The sub-pages built here:

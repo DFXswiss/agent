@@ -515,14 +515,15 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
   );
 }
 
-/** What the hub cut: it lists the newest devices only, not every VM, or did not describe every organization. */
-function Truncated({ fleet }: { readonly fleet: Fleet }) {
+/** What the hub cut: it lists the newest devices only, not every VM, or did not describe every organization. The page
+ *  of one device (`devices` false) says only what its own lists miss: VMs and organizations. */
+function Truncated({ fleet, devices = true }: { readonly fleet: Fleet; readonly devices?: boolean }) {
   const { t } = useI18n();
   const units = useUnits();
   const shown = fleet.devices.length;
   return (
     <>
-      {fleet.devices_truncated === true && (
+      {devices && fleet.devices_truncated === true && (
         <p className="rounded bg-gray-100 p-3 text-gray-800" data-testid="platform-fleet.devices-truncated">
           {shown === 1
             ? t('platform-fleet.devices-truncated.one')
@@ -901,6 +902,9 @@ function DeviceDetail({
   ];
   return (
     <>
+      {/* the VMs and the organizations the hub cut are listed only here: its notes stand above them, as above the
+          devices of the landing page and of the full list */}
+      <Truncated fleet={fleet} devices={false} />
       <section
         className="flex min-w-0 flex-col gap-3"
         data-testid="platform-fleet.device"

@@ -9,7 +9,7 @@
 // time twice a minute.
 import '../../core/i18n/lazy/calm';
 import { useId, useState } from 'react';
-import { durationUntil, exactTime, logTime, relativeTime } from '../../core/calm/time';
+import { exactTime, logTime, relativeTime, untilLabel } from '../../core/calm/time';
 import { formatTime } from '../../core/encoding/time';
 import { localTimeZone } from '../../core/i18n';
 import { useNow } from '../countdown/useNow';
@@ -48,7 +48,6 @@ export function TimeLabel({
   const exactId = useId();
   const options = { locale, timeZone, now: now ?? clock };
   const iso = formatTime(at);
-  const left = variant === 'until' ? durationUntil(at, options) : null;
   const text =
     variant === 'log'
       ? logTime(at, options)
@@ -56,9 +55,7 @@ export function TimeLabel({
         ? exactTime(at, options)
         : variant === 'relative'
           ? relativeTime(at, options)
-          : left === null
-            ? t('calm.time.now')
-            : t('calm.time.in', { duration: left });
+          : untilLabel(at, options, t);
   if (plain || variant === 'log' || variant === 'exact') {
     return (
       <time dateTime={iso} className="whitespace-nowrap tabular-nums" data-testid={testId} data-variant={variant}>

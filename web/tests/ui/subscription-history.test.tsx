@@ -283,12 +283,12 @@ describe('the course of "net free"', () => {
     expect(marks.map((mark) => mark.getAttribute('data-mark'))).toEqual(['50', '75', '100']);
     expect(marks[0]).toHaveTextContent('50% freealready now');
     // the time to it from the page's clock, as the page writes a release
-    expect(marks[1]).toHaveTextContent(/^75% freefrom .+ \(in 3 h 0 min\)$/);
-    expect(marks[2]).toHaveTextContent(/^100% freefrom .+ \(in 3 h 0 min\)$/);
+    expect(marks[1]).toHaveTextContent(/^75% freefrom .+ \(in 3 hr\)$/);
+    expect(marks[2]).toHaveTextContent(/^100% freefrom .+ \(in 3 hr\)$/);
     // "Fable" of the page: the preview of what is left for Fable
     fireEvent.click(screen.getByTestId('subscriptions.fable'));
     expect(within(section_).getAllByTestId('subscriptions.preview.mark')[0]).toHaveTextContent(
-      /^50% freefrom .+ \(in 3 h 0 min\)$/,
+      /^50% freefrom .+ \(in 3 hr\)$/,
     );
     expect(within(section_).getAllByTestId('monitoring.chart.table.row')[2]).toHaveTextContent(/· now15%$/);
     // off: the chart is the course alone, "now" at its right end, without the sentence and the milestones
@@ -335,7 +335,7 @@ describe('the course of "net free"', () => {
     expect(query.get('ahead')).toBe(String(seconds));
     // the milestones keep the next 7 days (the hub's `preview`), whatever the range: both marks in 3 hours
     const marks = within(section_).getAllByTestId('subscriptions.preview.mark');
-    expect(marks[2]).toHaveTextContent(/^100% freefrom .+ \(in 3 h 0 min\)$/);
+    expect(marks[2]).toHaveTextContent(/^100% freefrom .+ \(in 3 hr\)$/);
   });
 
   it('gives the chart no new data on a tick of the clock while the preview is off', async () => {
@@ -406,7 +406,7 @@ describe('the course of "net free"', () => {
     const marks = screen.getAllByTestId('subscriptions.preview.mark');
     // from the page's clock, 10 minutes after the start of the preview
     // percentages follow the locale: German sets a space before the sign
-    expect(marks[0]).toHaveTextContent(/^50 % freiab .+ \(in 6 T 23 h\)$/);
+    expect(marks[0]).toHaveTextContent(/^50 % freiab .+ \(in 6 Tg\. 23 Std\.\)$/);
     expect(marks[1]).toHaveTextContent('75 % freinicht innerhalb von 7 Tagen');
     expect(screen.getByTestId('subscriptions.preview.milestones')).toHaveTextContent(
       'Wann wieder frei – ohne weiteren Verbrauch',

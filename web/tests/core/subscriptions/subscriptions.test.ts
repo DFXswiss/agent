@@ -30,7 +30,6 @@ import {
   sharedGroups,
   sharedOrg,
   sharedRows,
-  untilParts,
 } from '../../../src/core/subscriptions/subscriptions';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../credentials/world';
 import { actor, idOf, seed } from '../log/world';
@@ -684,14 +683,8 @@ describe('names, colours, times and token files', () => {
     expect([100, 30.1, 30, 10.1, 10, 0].map(freeLevel)).toEqual(['ok', 'ok', 'warn', 'warn', 'low', 'low']);
   });
 
-  it('writes the time to a reset and the age of a read', () => {
+  it('writes the age of a read', () => {
     const now = ms(AT);
-    expect(untilParts(now - 1000, now)).toEqual({ kind: 'due', a: 0, b: 0 });
-    expect(untilParts(now, now)).toEqual({ kind: 'due', a: 0, b: 0 });
-    expect(untilParts(now + 30_000, now)).toEqual({ kind: 'soon', a: 0, b: 0 });
-    expect(untilParts(now + 5 * 60_000, now)).toEqual({ kind: 'min', a: 5, b: 0 });
-    expect(untilParts(now + 125 * 60_000, now)).toEqual({ kind: 'h', a: 2, b: 5 });
-    expect(untilParts(now + 27 * 3600_000, now)).toEqual({ kind: 'd', a: 1, b: 3 });
     expect(ageParts(now + 5000, now)).toEqual({ unit: 's', value: 0 });
     expect(ageParts(now - 30_000, now)).toEqual({ unit: 's', value: 30 });
     expect(ageParts(now - 5 * 60_000, now)).toEqual({ unit: 'min', value: 5 });

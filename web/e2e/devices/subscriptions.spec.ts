@@ -300,10 +300,10 @@ test('"net free" over time stands at the top: a line per category and provider, 
   );
   const line = history.getByTestId('subscriptions.preview.line');
   await expect(line).toHaveAttribute('data-line', 'workspace:claude');
-  await expect(line.locator('[data-mark="50"]')).toHaveText(/^50% freefrom .+ \(in [23] h \d+ min\)$/);
+  await expect(line.locator('[data-mark="50"]')).toHaveText(/^50% freefrom .+ \(in [23] hr( \d+ min)?\)$/);
   for (const mark of ['75', '100'])
     await expect(line.locator(`[data-mark="${mark}"]`)).toHaveText(
-      new RegExp(`^${mark}% freefrom .+ \\(in [56] d \\d+ h\\)$`),
+      new RegExp(`^${mark}% freefrom .+ \\(in [56] days( \\d+ hr)?\\)$`),
     );
   const phone = info.project.name.startsWith('mobile');
   if (phone) {
@@ -559,7 +559,7 @@ test('the readings show once, in their category on three levels, sorted, with an
   await expect(account).toHaveAttribute('data-usable', 'yes');
   await expect(account.getByTestId('subscriptions.account.state')).toHaveText('usable');
   await expect(account.getByTestId('subscriptions.account.when')).toContainText(
-    /^resets .+ \(in (5 d 23 h|6 d 0 h)\)$/,
+    /^resets .+ \(in (5 days 23 hr|6 days)\)$/,
   );
   await expect(account.getByTestId('subscriptions.account.free')).toHaveText('net 10.6% free');
   await expect(account.getByTestId('subscriptions.account.window')).toHaveCount(0);
@@ -570,7 +570,7 @@ test('the readings show once, in their category on three levels, sorted, with an
   await expect(windows.nth(0)).toHaveAttribute('data-window', 'five_hour');
   await expect(windows.nth(0).getByTestId('subscriptions.account.window.free')).toHaveText('59% free');
   await expect(windows.nth(0).getByTestId('subscriptions.account.reset')).toContainText(
-    /^resets .+ \(in 3 h 1[12] min\)$/,
+    /^resets .+ \(in 3 hr 1[123] min\)$/,
   );
   await expect(windows.nth(1)).toHaveAttribute('data-window', 'seven_day');
   await expect(windows.nth(1).getByTestId('subscriptions.account.window.free')).toHaveText('18% free');
@@ -649,7 +649,7 @@ test('the readings show once, in their category on three levels, sorted, with an
   await expect(used).toHaveAttribute('data-usable', 'no');
   await expect(used.getByTestId('subscriptions.account.state')).toHaveText('not usable');
   await expect(used.getByTestId('subscriptions.account.when')).toContainText(
-    /^usable again .+ \(in 1 h (29|30|31) min\)$/,
+    /^usable again .+ \(in 1 hr (29|30|31) min\)$/,
   );
   await expect(used.getByTestId('subscriptions.account.free')).toHaveText('net 0% free');
   await expect(used.getByTestId('subscriptions.account.bar')).toHaveAttribute('data-level', 'low');
@@ -672,7 +672,7 @@ test('the readings show once, in their category on three levels, sorted, with an
   await page.getByTestId('subscriptions.section.toggle').click();
   await expect(used).toHaveAttribute('data-usable', 'no');
   await expect(used.getByTestId('subscriptions.account.when')).toContainText(
-    /^usable again .+ \(in (4 h 59|5 h 0|5 h 1) min\)$/,
+    /^usable again .+ \(in (4 hr 59 min|5 hr|5 hr 1 min)\)$/,
   );
   await expect(used.getByTestId('subscriptions.account.free')).toHaveText('net 0% free');
   await used.getByTestId('subscriptions.account.toggle').click();

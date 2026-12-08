@@ -2,6 +2,7 @@
 // ago", "yesterday", by locale through `Intl.RelativeTimeFormat`) with the exact local date and time on demand, a log
 // the absolute `HH:MM:SS` (the date in front when it is not today), and a reset the time left ("2 hr 14 min"). Only
 // formatting: every time is Unix milliseconds, the zone and the clock come from the caller.
+import type { I18n } from '../i18n';
 import { formatEventTime, type TimeOptions } from '../i18n/format';
 import type { Locale } from '../i18n/locale';
 
@@ -113,4 +114,14 @@ export function spanText(ms: number, locale: Locale): string {
 /** The time left until `epochMs` ("2 hr 14 min"), null once it is reached. */
 export function durationUntil(epochMs: number, { locale, now }: Pick<TimeOptions, 'locale' | 'now'>): string | null {
   return epochMs <= now ? null : spanText(epochMs - now, locale);
+}
+
+/**
+ * The time to `epochMs` in the words of the catalog `calm` ("in 2 hr 14 min", "now" once it is reached): the one
+ * wording of the time to a reset, for the time label and for a sentence that names the time beside it. The caller
+ * loads the catalog (`core/i18n/lazy/calm`).
+ */
+export function untilLabel(epochMs: number, options: Pick<TimeOptions, 'locale' | 'now'>, t: I18n['t']): string {
+  const left = durationUntil(epochMs, options);
+  return left === null ? t('calm.time.now') : t('calm.time.in', { duration: left });
 }

@@ -362,7 +362,7 @@ describe('one figure per subscription, as the hub gives it', () => {
     const provider = await screen.findByTestId('subscriptions.section');
     expect(within(provider).getByTestId('subscriptions.section.usable')).toHaveTextContent('usable now: 1 of 3');
     expect(within(provider).getByTestId('subscriptions.section.release')).toHaveTextContent(
-      `next release ${clockAt(FIVE_DONE)} (in 1 h 30 min)`,
+      `next release ${clockAt(FIVE_DONE)} (in 1 hr 30 min)`,
     );
     expect(within(provider).getByTestId('subscriptions.section.free')).toHaveTextContent('net 24% free');
     expect(within(provider).queryByTestId('subscriptions.section.asking')).toBeNull();
@@ -372,17 +372,18 @@ describe('one figure per subscription, as the hub gives it', () => {
       'no',
       'yes',
       'not usable',
-      `usable again ${clockAt(FIVE_DONE)} (in 1 h 30 min)`,
+      // the time to it as the landing page's time label writes it (`untilLabel`): one wording of one instant
+      `usable again ${clockAt(FIVE_DONE)} (in 1 hr 30 min)`,
       'net 0% free',
       '0',
       'low',
     ]);
-    expect(shown(id(2))[3]).toBe(`usable again ${clockAt(WEEK_DONE)} (in 2 d 0 h)`);
+    expect(shown(id(2))[3]).toBe(`usable again ${clockAt(WEEK_DONE)} (in 2 days)`);
     expect(shown(id(3))).toEqual([
       'yes',
       'no',
       'usable',
-      `resets ${clockAt(NOW + 3 * DAY)} (in 3 d 0 h)`,
+      `resets ${clockAt(NOW + 3 * DAY)} (in 3 days)`,
       'net 72% free',
       '72',
       'ok',
@@ -395,7 +396,7 @@ describe('one figure per subscription, as the hub gives it', () => {
     const provider = await screen.findByTestId('subscriptions.section');
     expect(within(provider).getByTestId('subscriptions.section.usable')).toHaveTextContent('jetzt nutzbar: 1 von 3');
     expect(within(provider).getByTestId('subscriptions.section.release')).toHaveTextContent(
-      `nächste Freigabe ${clockAt(FIVE_DONE, 'de')} (in 1 h 30 min)`,
+      `nächste Freigabe ${clockAt(FIVE_DONE, 'de')} (in 1 Std. 30 Min.)`,
     );
     expect(within(provider).getByTestId('subscriptions.section.total')).toHaveTextContent('3 Abos');
     // percentages as the locale writes them (ADR-796): a no-break space before the sign
@@ -404,7 +405,7 @@ describe('one figure per subscription, as the hub gives it', () => {
     await screen.findByTestId('subscriptions.section.details');
     expect(shown(id(1)).slice(2, 5)).toEqual([
       'nicht nutzbar',
-      `wieder nutzbar ${clockAt(FIVE_DONE, 'de')} (in 1 h 30 min)`,
+      `wieder nutzbar ${clockAt(FIVE_DONE, 'de')} (in 1 Std. 30 Min.)`,
       'netto 0 % frei',
     ]);
   });
@@ -470,7 +471,7 @@ describe('one figure per subscription, as the hub gives it', () => {
     await waitFor(() => expect(screen.getAllByTestId('subscriptions.section.details')).toHaveLength(2));
     expect(within(account(id(2))).queryByTestId('subscriptions.account.state')).toBeNull();
     expect(within(account(id(2))).getByTestId('subscriptions.account.when')).toHaveTextContent(
-      `resets ${clockAt(NOW + H)} (in 1 h 0 min)`,
+      `resets ${clockAt(NOW + H)} (in 1 hr)`,
     );
     expect(within(account(id(2))).getByTestId('subscriptions.account.summary')).toHaveClass('bg-gray-100');
     expect(within(account(id(3))).getByTestId('subscriptions.account.when')).toHaveTextContent(/^$/);
@@ -659,7 +660,7 @@ describe('the page', () => {
     const look = within(account(id(4)));
     expect(account(id(4)).dataset.usable).toBe('view-only');
     expect(look.queryByTestId('subscriptions.account.state')).toBeNull();
-    expect(look.getByTestId('subscriptions.account.when')).toHaveTextContent(`resets ${clockAt(later)} (in 4 d 0 h)`);
+    expect(look.getByTestId('subscriptions.account.when')).toHaveTextContent(`resets ${clockAt(later)} (in 4 days)`);
     expect(look.getByTestId('subscriptions.account.free')).toHaveTextContent('net 100% free');
   });
 
@@ -1786,7 +1787,7 @@ describe('the (i) of every figure (2026-12-02), with the numbers of the hub', ()
     const ada = explain(within(account(id(1))).getByTestId('subscriptions.account.why'));
     expect(within(ada).getByTestId('subscriptions.why.exhausted')).toBeVisible();
     expect(within(ada).getByTestId('subscriptions.why.release')).toHaveTextContent(
-      `usable again ${clockAt(NOW + H)} (in 1 h 0 min)`,
+      `usable again ${clockAt(NOW + H)} (in 1 hr)`,
     );
     expect(ada).toHaveTextContent('Measured windows:');
     expect(within(ada).queryByTestId('subscriptions.why.formula')).toBeNull();

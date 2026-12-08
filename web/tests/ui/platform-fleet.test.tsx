@@ -508,6 +508,9 @@ describe('platform overview: one device', () => {
     ).toBeInTheDocument();
     // the hub cut the orgs this device serves: the list says so
     expect(within(studio).getByTestId('platform-fleet.device.orgs-truncated')).toHaveTextContent('and more');
+    // the hub cut neither its VMs nor the descriptions of the organizations: no note
+    expect(screen.queryByTestId('platform-fleet.vms-truncated')).toBeNull();
+    expect(screen.queryByTestId('platform-fleet.orgs-truncated')).toBeNull();
     const groups = screen.getAllByTestId('platform-fleet.group');
     expect(groups.map((node) => [node.dataset.group, node.dataset.count, node.dataset.attention])).toEqual([
       ['agent', '2', 'true'],
@@ -637,6 +640,24 @@ describe('platform overview: one device', () => {
     expect(within(group('agent')).getAllByTestId('platform-fleet.vm')).toHaveLength(1);
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search VMs' }), { target: { value: 'reserve' } });
     expect(within(group('pool')).getAllByTestId('platform-fleet.vm')).toHaveLength(1);
+  });
+
+  it('says above the device which VMs and organizations the hub cut, never which devices', async () => {
+    const w = await adminWorld();
+    // the VMs and the organizations a cut concerns are listed only on this page: it says so, as the lists of the
+    // devices do
+    w.client.on(GET, () => fleetBody(w, { devices_truncated: true, vms_truncated: true, orgs_truncated: true }));
+    mount(w, at, `/platform/fleet/${DEVICE}`);
+    const studio = await screen.findByTestId('platform-fleet.device');
+    const vms = screen.getByTestId('platform-fleet.vms-truncated');
+    const orgs = screen.getByTestId('platform-fleet.orgs-truncated');
+    expect(vms).toHaveTextContent(/^The hub did not send every VM\.$/);
+    expect(orgs).toHaveTextContent('without a readable name');
+    // the notes stand above the values and the groups they explain
+    for (const note of [vms, orgs])
+      expect(note.compareDocumentPosition(studio) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // the cut of the device list is a note of the lists of devices, not of one device
+    expect(screen.queryByTestId('platform-fleet.devices-truncated')).toBeNull();
   });
 
   it('shows the first VMs of a group and more on request; a state it does not know in words', async () => {

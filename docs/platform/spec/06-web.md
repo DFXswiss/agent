@@ -460,7 +460,9 @@ overview with the list of its chosen tile, the composer, the subscriptions.
      "measure only" – is not counted; never the product of window totals: 5 h 100 % × week 0 % and 5 h 0 % × week 100 %
      total 0 %); unreadable subscriptions are left out, and those that need their owner are named with their number
      ("action needed: 1") –, "usable now: X
-     of N" and, when one waits for a known one, the next release ("next release 14:05 (in 1 h 30 min)"). A
+     of N" and, when one waits for a known one, the next release ("next release 14:05 (in 1 hr 30 min)"; the time to it in
+     the wording of every calm page, `untilLabel` of `core/calm/time.ts`, the one the landing page's time label uses:
+     the two largest units by locale, "in 3 days", "in 1 Std. 30 Min.", "now" once it is reached). A
      subscription only to look at (the hub's category `view`: no own sessions, no pool, no organization) counts in
      none of these: not in the net free, not in X or N, not among the unreadable ones, not in the next release; they
      stand in the category "View only", which shows no "usable now". A subscription whose record
@@ -472,16 +474,16 @@ overview with the list of its chosen tile, the composer, the subscriptions.
      and is gone, with that `summary`;
   2. a click opens the list of its subscriptions, per subscription ONE line: its name (and address), "usable" or "not
      usable", when it is usable again (not usable: the hub's release) or its tightest counted window resets (usable),
-     as time of day and "in x h y min", a bar and "net x% free" – the product of the shares left of the counted windows
+     as time of day and the time to it ("in 1 hr 30 min"), a bar and "net x% free" – the product of the shares left of the counted windows
      (5 hours × week; a week per model does not count, ADR-081 §2; 50 % × 50 % = 25 %), 0 % while it is not usable. A
-     subscription only to look at shows, in place of "usable" or "not usable", what is left and when it resets ("resets 14:05 (in 1 h 30 min)"), and is never marked red. One that does not verify is named
+     subscription only to look at shows, in place of "usable" or "not usable", what is left and when it resets ("resets 14:05 (in 1 hr 30 min)"), and is never marked red. One that does not verify is named
      "Subscription (not verifiable)" (never its sealed name), with "not verifiable (code)", that it is never usable and
      offered to no session, and the error catalog's text of the code (§2.5);
   3. a click on a subscription opens its details: the counted windows one by one (5 hours and week; a token file its
-     binding one), each with share left, a thinner bar and its reset as time of day and "in x h y min", and the source
+     binding one), each with share left, a thinner bar and its reset as time of day and the time to it, and the source
      and age of its reading.
   The clicks replace the former switch "detailed"; there are no totals per window. Whether an account is usable and
-  the release of an exhausted one ("usable again 14:05 (in 1 h 30 min)") are the hub's, by
+  the release of an exhausted one ("usable again 14:05 (in 1 hr 30 min)") are the hub's, by
   the rule of ADR-081 §6 (`state` of `GET /v1/me/subscriptions`, the state and `until` of a token file); "usable
   now" and the next release count them as that summary does (ADR-091 §3), without the subscriptions only to look at.
   Amber at 30 % left or less, red at 10 % or
@@ -590,7 +592,7 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   release of an exhausted subscription), a dot where it reaches 100 % – the page's own total at each later
   time if nothing more is used, following "Fable" and the categories as the list does; its value at "now" is the
   figure the list shows. One sentence above the chart explains it; below the chart, per line, when it reaches 50 %,
-  75 % and 100 % free within the next 7 days, whatever the range ("from 14:05 (in 1 h 30 min)" as a release is
+  75 % and 100 % free within the next 7 days, whatever the range ("from 14:05 (in 1 hr 30 min)" as a release is
   written, "already now", "not within 7 days"). The tooltip, the legend and the data table mark the foreseen values
   ("· preview", now "· now"); a phone's sparkline draws the preview the same way, labelled with each line's value at
   "now" (the figure the list shows) and the caption. Off, the chart is the course alone, "now" at its right end.
@@ -2029,7 +2031,9 @@ The data behind these three pages, as the hub delivers it (where each value stan
   is read.
 - Every cut of the hub (ADR-086 §2) is said: a note for `devices_truncated`, `vms_truncated` and `orgs_truncated` (an
   org the hub did not describe reads "an organization without a readable name", with the copy control of its ID), and
-  "… and more" under a device's orgs for `org_ids_truncated`.
+  "… and more" under a device's orgs for `org_ids_truncated`. The three notes stand above the devices of the landing
+  page and of the full list; the page of one device, the only place that lists the VMs and the organizations, shows
+  the notes for `vms_truncated` and `orgs_truncated` above the device's values (not the one about the device list).
 - Live like the monitoring: the overview is read again every 15 s while the page is visible (and when it becomes
   visible); a value is greyed once the client clock is past the hub's `stale_at` of its sample (60 s after it), with its
   age counted every second in its own cell.
@@ -2567,8 +2571,14 @@ credit in the header). The former exception "another page may show the same info
 withdrawn. `web/tests/ui/one-place.test.tsx` checks it. Reviews check this rule for every change of the web client: a
 second rendering of the same data is a defect (REVIEW.md "Every view in one place").
 The overview of a landing page and the sub-page of its full list (§12.3c) are two levels of one presentation, not two
-renderings: the overview shows the total and the first items, each with its name, its state and at most one figure;
-the sub-page is the one place of the full list, and every other field of an item stands there or in the item's detail.
+renderings: the landing page shows the total and the first rows of that presentation, at most ten, in the page's main
+order, and the sub-page is its one place in full – every row, with the search, the sort and the filters. A row of the
+overview is the row of the full list, with the same fields (a device with its state, its VMs, its notice and CPU and
+memory as bars; a subscription of "Who used how much" with its bar, its reset and its top three people); where the
+full list has levels of its own ("My subscriptions", ADR-091 §3) it is the line of one item of them (name, state, "net
+free", reset). The overview is the beginning of the list, not a second form of it: a level of one presentation, as a
+total is. No field is rendered twice on one page – "each field on one level only" above is a rule of one page –, and
+what a row does not show stands in the item's detail or on the item's own sub-page.
 
 ### 12.3c Calm pages
 

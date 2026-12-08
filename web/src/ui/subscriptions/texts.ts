@@ -1,18 +1,14 @@
 // The texts of "My subscriptions" (rule E-30, KOR-68, ADR-642) shared by the page, its (i) and the
 // usage overview: the time to a reset, the age of a read, the name of a window and of a subscription, a share left
 // (every percentage in the format of the locale), and "usable" or "not usable" and when.
-import {
-  ageParts,
-  FULLEST,
-  type SubscriptionRow,
-  unverifiable,
-  untilParts,
-} from '../../core/subscriptions/subscriptions';
+import { untilLabel } from '../../core/calm/time';
+import { ageParts, FULLEST, type SubscriptionRow, unverifiable } from '../../core/subscriptions/subscriptions';
 import { formatPercent } from '../../core/monitoring/units';
 import type { Figure } from '../../core/subscriptions/summary';
 import { createContext, useContext } from 'react';
 import { useI18n } from '../i18n';
 import { useClock } from '../settings/sections/model-quotas/summary';
+import '../../core/i18n/lazy/calm';
 import '../../core/i18n/lazy/subscriptions';
 import '../../core/i18n/lazy/names';
 import '../../core/i18n/lazy/subusage';
@@ -35,10 +31,9 @@ export function useTexts() {
   const percent = (share: number): string => formatPercent(share / 100, locale);
   // the release time as the section "Model access and quotas" writes it (ADR-081 section 6)
   const clock = useClock();
-  const until = (at: number, now: number): string => {
-    const parts = untilParts(at, now);
-    return t(`subscriptions.until.${parts.kind}`, { a: parts.a, b: parts.b });
-  };
+  // the time to a reset as every calm page writes it (`untilLabel`, the wording of the time label: ADR-796 C7), so the
+  // landing page and the full list say the same about one instant: "in 2 hr 14 min", "now" once it is reached
+  const until = (at: number, now: number): string => untilLabel(at, { locale, now }, t);
   /** A release time: the time of day (with the date when it is not today) and the time until it. */
   const release = (key: string, at: number, now: number): string => t(key, { at: clock(at), in: until(at, now) });
   const age = (at: number, now: number): string => {
