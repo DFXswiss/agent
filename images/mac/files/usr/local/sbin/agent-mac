@@ -96,7 +96,8 @@ def people() -> list[str]:
 
 
 def loopback(address: str) -> bool:
-    """Whether a local address of `netstat -an` (`127.0.0.1`, `::1`, `fe80::1%lo0`, `*`) is on the loopback."""
+    """Whether a local address of `netstat -an` (`127.0.0.1`, `::1`, a link-local address on `lo0`, `*`) is on the
+    loopback."""
     host, _, scope = address.partition("%")
     if scope:
         return scope == "lo0"
