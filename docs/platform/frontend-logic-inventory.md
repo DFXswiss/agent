@@ -130,7 +130,7 @@ end tracks them.
 
 | Where (web) | What | Hub data | CLI twin | Target |
 |---|---|---|---|---|
-| `core/pulls/status.ts:156,163` | asks a device even for merged/closed links | `hub.pr_link.outcome` stored, not served | `cli/pulls.py:289,313` | `outcome`, `outcome_at` on link rows |
+| `core/pulls/status.ts` | asked a device even for merged/closed links (until #699); still reads the state of a link without an outcome fresh through a device and does not show `watch` (ADR-608) | `hub.pr_link.outcome`, served since #699 as `outcome` and `outcome_at` on the link rows; the stored state of a link without an outcome is served since ADR-608 as `watch` on the link rows (state, `current`), once a link has a report | `cli/pulls.py`: it takes the outcome and reads no device for it, and follows `watch` while `current` is true | `outcome`, `outcome_at` on link rows |
 | `core/pulls/links.ts:189,219` | links per task by reading all workgroup links | `/v1/workgroups/{wg}/pr-links` | no | `pr_links`, `pr_open` on the task row |
 
 ### M11 Audit filters
@@ -144,11 +144,11 @@ end tracks them.
 
 | Where (web) | What | Hub data | CLI twin | Target |
 |---|---|---|---|---|
-| `core/tasks/placement.ts:172` `validChoice` | effective default placement | `/v1/workgroups/{wg}` | no | `effective_placement` |
-| `core/tasks/placement.ts:152` `applyAutomatic` | second request for "automatic" | `POST /v1/tasks` | no | `placement: "automatic"` on create |
-| `core/tasks/vmswitch.ts:81,106` | upgrade status and sessions without state | `vm_upgrade` | no | `status`, `without_state` |
+| `core/tasks/placement.ts:172` `validChoice` | effective default placement | `/v1/workgroups/{wg}` | no | done by #659: the hub serves `effective_placement` and `default_stale`; `validChoice` is removed |
+| `core/tasks/placement.ts:152` `applyAutomatic` | second request for "automatic" | `POST /v1/tasks` | no | done by #659: `POST /v1/tasks` takes `placement: "automatic"`; `applyAutomatic` and `releaseTaskPlacement` are removed |
+| `core/tasks/vmswitch.ts:81,106` | upgrade status and sessions without state | `vm_upgrade` | no | done by #659: the hub serves `upgrade.status` and `upgrade.without_state`; `switchStatus` and `withoutState` are removed |
 | `core/agents/hosted.ts:185` | the hosted orchestrator's next step | `/v1/me/orchestrator` | no | done by #649: the hub serves the orchestrator `status` (ADR-320 §1a) and the page derives nothing |
-| `core/store/slices/agents.ts:75,80` | which agent is the main orchestrator | `/v1/me/agents` | no | `main` flag |
+| `core/store/slices/agents.ts:75,80` | which agent is the main orchestrator | `/v1/me/agents` | no | dropped: since #432 (ADR-432, KONZEPT E-63) a user has any number of orchestrators and none is the main one, so there is nothing to serve |
 
 ### M13 Working modes
 
@@ -185,7 +185,7 @@ after M1.
 | M8 GitHub accounts and device choice per purpose | #656 | open |
 | M9 Notifications | #658 | open |
 | M9 Community | #664 | open |
-| M10 Pull-request links | #699 | open |
+| M10 Pull-request links | #699 | done (merged); #608 (ADR-608) also serves the stored state of an open pull request as `watch` on the link rows, which the CLI follows - the web's move of that part is open |
 | M11 Audit filters | #653 | open |
-| M12 Placement, VM switch and main agent | #659 | open; the hosted orchestrator's next step was done by #649 (merged) |
+| M12 Placement, VM switch and main agent | #659 | placement and VM switch done by #659; the main agent row was dropped with #432 (merged); the hosted orchestrator's next step was done by #649 (merged) |
 | M13 Working modes | #654 | open |

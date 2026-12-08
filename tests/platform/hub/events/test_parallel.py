@@ -1,5 +1,6 @@
 """U-HUB-events (parallelism and signals): gapless `scope_seq` under concurrent appends and rollbacks, no deadlock
-between batches that touch the same scopes in opposite order, appends wait for a running membership append, and the
+between batches that touch the same scopes in opposite order, appends wait for a running membership append, two
+creations of one task ID are serialised (check 7), and the
 `pg_notify` signal observed by a second connection only after the commit (02-data-model.md 2.3, 03-api.md 4.4)."""
 
 from __future__ import annotations
@@ -139,6 +140,54 @@ def test_append_waits_for_a_running_membership_append(scene: Scene, migrated_db:
     draft.submitted = len(draft.entries)
     waiting.join(timeout=30)
     assert outcome == ["author_not_writer"]
+
+
+def test_two_creations_of_one_task_id_in_two_workgroups_are_serialised(scene: Scene, migrated_db: HubDatabase) -> None:
+    """Check 7: of two concurrent creations of one task ID in two workgroups, the second waits for the first and is
+    `header_invalid` once the first committed its task."""
+    hub, task, default = scene.world.hub, new_id(), scene.draft.default_wg
+    first = scene.wg_event(scene.writer, "task.meta", task=task)
+    second = scene.wg_event(scene.admin, "task.meta", task=task, scope_id=default, wg=default)
+    outcome: list[str] = []
+
+    def create_elsewhere() -> None:
+        with psycopg.connect(migrated_db.writer_url) as connection:
+            try:
+                with connection.transaction():
+                    append_events(
+                        connection,
+                        [second],
+                        scene.admin.id,
+                        now=hub.clock(),
+                        root_key=hub.config.platform_root_key,
+                        created_tasks={task: default},
+                    )
+                outcome.append("stored")
+            except HubError as error:
+                outcome.append(error.code)
+
+    with psycopg.connect(migrated_db.writer_url) as connection, connection.transaction():
+        append_events(
+            connection,
+            [first],
+            scene.writer.id,
+            now=hub.clock(),
+            root_key=hub.config.platform_root_key,
+            created_tasks={task: scene.wg},
+        )
+        now = hub.clock()
+        connection.execute(  # the task row after its events, as `POST /v1/tasks` stores it
+            "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+            " VALUES (%s, %s, %s, %s, 'idle', %s, %s, %s)",
+            (task, scene.org, scene.wg, scene.writer.id, now, now, now),
+        )
+        waiting = threading.Thread(target=create_elsewhere)
+        waiting.start()
+        time.sleep(0.5)
+        assert waiting.is_alive()  # waits for the creation lock of the task ID
+        assert outcome == []
+    waiting.join(timeout=30)
+    assert outcome == ["header_invalid"]
 
 
 def _rolled_back(scene: Scene, writer: psycopg.Connection[Any]) -> None:

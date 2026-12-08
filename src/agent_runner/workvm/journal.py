@@ -14,6 +14,13 @@ A session whose rights profile does not allow the type a tool stands for (`workv
 `browser.open` for the browser tools; ADR-094 section 3) gets the tool error `forbidden` with the profile's sentence
 before anything starts.
 
+A move of the task (ADR-631, `sessions.moving`): while a cut decision has closed the task's gate, while the session
+leaves with a released or cut main session, or while the session or its main session was released or cut here and is
+stored `stopping` (its mark, which a restart of the daemon keeps, `moving.session_moving`), a call gets the tool error
+`unavailable` with `moving.MOVING` (nothing runs). A session stopping for any other reason is answered as before.
+A call is counted in `running` the moment it is taken, one that reached a VM (`moving.reached`) is recorded as an
+effect of its task, and every call that ended is counted for its task (`Moves.call_ended`).
+
 A body that is not `{pending_id, tool, arguments}` with a UUID, a known tool and valid arguments (`RULES`, and the
 combinations of `COMBINED`) is refused
 (`JournalRecordInvalid`); the journal moves on and the guest's call times out.
@@ -37,6 +44,7 @@ from agent_runner.mac.service import macs_for
 from agent_runner.operations.journal import storable
 from agent_runner.profiles import check as profile_check
 from agent_runner.sessions.journal import JournalRecordInvalid
+from agent_runner.sessions.moving import MOVING, effect_of, moves_of, session_moving, watch
 from agent_runner.sessions.records import LocalSession
 from agent_runner.vm.records import VmRow
 from agent_runner.workvm.browser import Browsers
@@ -292,14 +300,34 @@ class Calls:
         tool: str,
         arguments: Mapping[str, Any],
         refused: str | None = None,
+        ending: bool = False,
     ) -> asyncio.Task[None] | None:
+        """Answer one call in the background (`ending`: the session or its main session was released or cut here and
+        is stored `stopping`, read by the journal handler, `moving.session_moving` - the call is refused like one the
+        gate or the leaving mark refuses)."""
         if pending_id in self.answered:
             return None
         self.answered[pending_id] = None
         while len(self.answered) > PENDING_MEMORY:
             del self.answered[next(iter(self.answered))]
+        # the move of the task (ADR-631): the gate of a cut decision or the leaving mark refuses the call, and a call
+        # that begins is counted at once - both without an await, so a decision sees every call that began
+        moves = moves_of(env.context)
+        moved = refused is None and (ending or moves.closed(session.task_id, session.id))
+        self.running[session.id] = self.running.get(session.id, 0) + 1
+        crowded = self.running[session.id] > MAX_CALLS_PER_SESSION
         task = asyncio.ensure_future(
-            self._answer(env, vm, session, pending_id=pending_id, tool=tool, arguments=arguments, refused=refused)
+            self._answer(
+                env,
+                vm,
+                session,
+                pending_id=pending_id,
+                tool=tool,
+                arguments=arguments,
+                refused=refused,
+                moved=moved,
+                crowded=crowded,
+            )
         )
         self.tasks.add(task)
         task.add_done_callback(self.tasks.discard)
@@ -315,12 +343,18 @@ class Calls:
         tool: str,
         arguments: Mapping[str, Any],
         refused: str | None = None,
+        moved: bool = False,
+        crowded: bool = False,
     ) -> None:
-        self.running[session.id] = self.running.get(session.id, 0) + 1
+        """The answer of one call (`spawn` counted it in `running` and judged the session's limit, `crowded`); a call
+        that reached a VM (`moving.watch`, `moving.effect_of`) is counted as an effect of its task (`Moves.effect`: a
+        count, so no clock of this host is compared with the store's time of a turn)."""
         try:
             if refused is not None:
                 answer = _error("forbidden", refused)
-            elif self.running[session.id] > MAX_CALLS_PER_SESSION:
+            elif moved:
+                answer = _error("unavailable", MOVING)
+            elif crowded:
                 answer = _error("unavailable", "Too many work VM calls of this session run at once. Try again.")
             else:
                 on_mac = machine(tool, arguments) == "mac"
@@ -329,9 +363,14 @@ class Calls:
                     if tool in BROWSER_RULES
                     else {key: value for key, value in arguments.items() if key != "target"}
                 )
-                answer = await (self._on_mac if on_mac else self._outcome)(env, session, tool, rest)
+                with watch() as found:
+                    answer = await (self._on_mac if on_mac else self._outcome)(env, session, tool, rest)
+                # a call on the dedicated Mac reaches it; a work VM or browser call only once it reached its VM
+                if effect_of(tool, on_mac or bool(found)):
+                    moves_of(env.context).effect(session.task_id)
         finally:
             self.running[session.id] -= 1
+            moves_of(env.context).call_ended(session.task_id)  # a release reads it around its scope
         for attempt in range(ANSWER_ATTEMPTS):
             try:
                 async with await env.client(vm) as client:
@@ -403,8 +442,16 @@ async def workvm_call(journal: Any, conn: AsyncConnection[Any], record: JournalR
         return
     pending_id, tool, arguments = parse(record.body)
     refused = await profile_check.tool(conn, session, tool, machine(tool, arguments))
+    ending = await session_moving(conn, session.id)  # from the store: also right after a restart (ADR-631)
     calls_for(journal.env.context).spawn(
-        journal.env, journal.vm, session, pending_id=pending_id, tool=tool, arguments=arguments, refused=refused
+        journal.env,
+        journal.vm,
+        session,
+        pending_id=pending_id,
+        tool=tool,
+        arguments=arguments,
+        refused=refused,
+        ending=ending,
     )
 
 

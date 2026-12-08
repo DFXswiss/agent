@@ -34,7 +34,7 @@ def _fill(scene: Scene) -> dict[str, Any]:
     scene.append(scene.device, scene.session_event(scene.device, session))
     scene.append(scene.device, scene.session_event(scene.device, session, "browser.action"))
     board = scene.wg_event(scene.writer, "whiteboard.entry", ref=entry)
-    other_task = new_id()
+    other_task = scene.new_task()
     assert scene.post(scene.writer, board, scene.prompt(scene.writer, other_task)).status_code == 200
     return {"task": task, "session": session, "entry": entry, "settings": settings, "other_task": other_task}
 

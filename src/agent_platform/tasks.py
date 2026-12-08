@@ -176,11 +176,16 @@ def _seal(account: Account, place: tuple[str, str, str], kind: str, body: dict[s
     return seal(account, org, (WG, wg), kind, body, wg=wg, task=task)
 
 
-def _placement(device: str | None, vm: str | None) -> dict[str, str] | None:
+AUTOMATIC = "automatic"
+"""`placement` of `POST /v1/tasks` for `task create --auto`: the platform chooses, the workgroup default does not apply
+(the composer's "Automatic", ADR-075 addendum E-58)."""
+
+
+def _placement(device: str | None, vm: str | None, auto: bool = False) -> dict[str, str] | str | None:
     if device is None:
         if vm is not None:
             raise PlatformError("invalid_argument")
-        return None
+        return AUTOMATIC if auto else None
     if not is_uuid7(device) or (vm is not None and not VM_ID.fullmatch(vm)):
         raise PlatformError("invalid_argument")
     return {"device_id": device} if vm is None else {"device_id": device, "vm_id": vm}
@@ -211,6 +216,7 @@ def task_create(
     device: str | None = None,
     vm: str | None = None,
     *,
+    auto: bool = False,
     github_identity: str | None = None,
     title: str | None = None,
     analysis: dict[str, str] | None = None,
@@ -219,7 +225,9 @@ def task_create(
 ) -> dict[str, Any]:
     """A new task with its first prompt in workgroup `wg` (on the chosen device and VM and with the chosen GitHub
     identity and working modes, if any; without a device choice an admin's workgroup without a device gets one first,
-    `ensure_device`). `title` replaces the title derived from the prompt and `analysis` makes it an analysis task
+    `ensure_device`). `auto` names "automatic" instead of a device: the platform chooses and the workgroup default
+    does not apply (only without a device: the command line refuses both together). `title` replaces the title derived
+    from the prompt and `analysis` makes it an analysis task
     (`agent_platform.optimize`, ADR-097 section 1). `task` is the task ID to use (a new one by default), so that a
     caller can look the task up after a lost answer before it sends it again (`window new`, ADR-484); the hub refuses
     a second, newly sealed creation under a known ID (`id_conflict`). Without a `text` the main session starts without
@@ -233,11 +241,11 @@ def task_create(
         raise PlatformError("invalid_argument")
     else:
         fixed = title
-    placement = _placement(device, vm)
+    placement = _placement(device, vm, auto)
     chosen: dict[str, object] = {} if github_identity is None else {"github_identity": _id(github_identity)}
     if modes:
         chosen["modes"] = mode_names(modes)
-    assigned = ensure_device(account, org, wg) if placement is None else None
+    assigned = ensure_device(account, org, wg) if device is None else None
     task = uuid7() if task is None else _id(task)
     events = [_seal(account, (org, wg, task), "task.meta", {"title": fixed})]
     if prompt is not None:

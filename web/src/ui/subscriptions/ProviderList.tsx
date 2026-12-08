@@ -16,7 +16,10 @@
 //    not verify (`unverifiable`, ADR-082 section 9.14) is named "not verifiable" with its code and why – never a
 //    nameless usable subscription – and is in no total of the first level (counted apart as "n not verifiable").
 //    The subscriptions of other owners the user's sessions may use (ADR-703, `source` `shared`) follow the own ones
-//    apart, under "Used by your tasks, owned by others"; their third level links to "Who used how much", the one
+//    apart, under "Used by your tasks, owned by others", grouped by the organization they are usable through and the
+//    operator's pool last (ADR-754, `sharedGroups`): one shared with an organization is "Subscription of <owner>" with
+//    the owner's member name of that organization, one of the pool "Shared subscription", each with its ID; they offer
+//    no change (no login, no link to "Manage subscriptions"); their third level links to "Who used how much", the one
 //    place of the user's own use and tasks on them (rule E-61).
 // 3. A click on a subscription opens its details: the counted windows one by one (`factors`: 5 hours, week; a token
 //    file its binding one), each with what is left, a bar and its reset as time of day and time to it, and the source
@@ -27,16 +30,22 @@
 // with a button (`aria-expanded`), so the buttons of a line – its (i), its login – are not nested in another control.
 // Nothing missing is shown as 0 %. Used by the overview `/subscriptions` only (`SectionList`; rule E-61, ADR-642: the
 // card of the home page that repeated it is a link now).
-import { type ReactNode, useId, useState } from 'react';
+import { type ReactNode, useEffect, useId, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   asksOwner,
   freeLevel,
   loginPath,
   providerName,
+  sharedGroups,
+  sharedOrg,
   type SubscriptionRow,
   unverifiable,
 } from '../../core/subscriptions/subscriptions';
+import { orgEntry } from '../../core/store/slices/orgs';
+import { PROFILE_KINDS, selectDirectory } from '../../core/tasks/directory';
+import { pullOnce } from '../../core/tasks/pull';
+import { useStore } from '../hooks/useStore';
 import {
   type Entry,
   type Factor,
@@ -47,8 +56,10 @@ import {
   type Totals,
 } from '../../core/subscriptions/summary';
 import { useI18n } from '../i18n';
-import { NoName } from '../names/names';
-import { OLD_MS, useTexts, useWhen } from './texts';
+import { NoName, personName } from '../names/names';
+import { useAppEnv } from '../shell/context';
+import { OLD_MS, OwnerNames, useTexts, useWhen } from './texts';
+import { OrgName } from './UseEditor';
 import { WhyAccount, WhyTotal, WhyWindow } from './Why';
 import '../../core/i18n/lazy/subscription-login';
 
@@ -285,7 +296,7 @@ function Account({
   /** The switch "Fable" (its (i) names the windows the figure combines). */
   readonly fable: boolean;
 }) {
-  const { t, age, rowName, netText } = useTexts();
+  const { t, age, rowName, sharedText, netText } = useTexts();
   const when = useWhen();
   const { open, button, id } = useOpen();
   const { row, account } = entry;
@@ -331,10 +342,10 @@ function Account({
                 <Triangle open={open} />
                 <span className="min-w-0">
                   <span className="font-medium">
-                    {/* another owner's subscription: a sentence, its ID as a small second line to tell them apart
-                        (ADR-073 `NoName`, ADR-703) */}
+                    {/* another owner's subscription: its owner or a sentence, its ID as a small second line to tell
+                        them apart (ADR-073 `NoName`, ADR-703, ADR-754) */}
                     {row.source === 'shared' ? (
-                      <NoName t={t} text={t('subscriptions.shared.name')} id={row.key} showId />
+                      <NoName t={t} text={sharedText(row)} id={row.key} showId testId="subscriptions.account.shared" />
                     ) : (
                       name
                     )}
@@ -494,6 +505,7 @@ function Accounts({
     entries.map((entry) => <Account key={entry.row.key} entry={entry} now={now} fable={fable} onLogin={onLogin} />);
   const own = found.filter((entry) => entry.row.source !== 'shared');
   const shared = found.filter((entry) => entry.row.source === 'shared');
+  const byKey = new Map(shared.map((entry) => [entry.row.key, entry]));
   if (shared.length === 0)
     return (
       <ul id={id} className="flex flex-col divide-y divide-gray-100 pb-2" data-testid={testId}>
@@ -514,12 +526,90 @@ function Accounts({
             {t('subscriptions.shared.truncated')}
           </span>
         )}
-        <ul aria-labelledby={label} className="flex flex-col divide-y divide-gray-100">
-          {items(shared)}
-        </ul>
+        {/* by the organization they are usable through, the operator's pool last; each once (ADR-754) */}
+        {sharedGroups(shared.map((entry) => entry.row)).map((group) => {
+          const entries = group.rows.map((row) => byKey.get(row.key)!);
+          return group.org === null ? (
+            <SharedGroup key="pool" title={t('subscriptions.shared.group.pool')} entries={entries} items={items} />
+          ) : (
+            <SharedGroup
+              key={group.org}
+              title={
+                <>
+                  {t('subscriptions.shared.group.org')} <OrgName org={group.org} />
+                </>
+              }
+              entries={entries}
+              items={items}
+              org={group.org}
+            />
+          );
+        })}
       </div>
     </div>
   );
+}
+
+/** One group of the subscriptions of other owners (`Accounts`): its heading and its list, named by the heading. */
+function SharedGroup({
+  title,
+  entries,
+  items,
+  org,
+}: {
+  readonly title: ReactNode;
+  readonly entries: readonly Entry[];
+  readonly items: (entries: readonly Entry[]) => ReactNode;
+  /** The organization of the group, none for the operator's pool. */
+  readonly org?: string;
+}) {
+  const label = useId();
+  return (
+    <div className="pt-1" data-testid="subscriptions.shared.group" data-org={org ?? 'pool'}>
+      <span
+        id={label}
+        className="block pt-1 text-xs font-semibold text-gray-700"
+        data-testid="subscriptions.shared.group.title"
+      >
+        {title}
+      </span>
+      <ul aria-labelledby={label} className="flex flex-col divide-y divide-gray-100">
+        {items(entries)}
+      </ul>
+    </div>
+  );
+}
+
+/**
+ * The owners of the shared subscriptions of `rows` by record ID (ADR-754): of one shared with an organization the
+ * member name that organization's member list shows (`personName` over its verified names, `selectDirectory`); the
+ * names of those organizations are pulled as `useDirectory` pulls them, once their log is verified. One name per row,
+ * so its line, its bars and every (i) of the page name it alike (`OwnerNames`, `useTexts`).
+ */
+function useOwnerNames(rows: readonly SubscriptionRow[]): ReadonlyMap<string, string> {
+  const { app } = useAppEnv();
+  const { t } = useI18n();
+  const owned = rows.flatMap((row) => {
+    const org = sharedOrg(row);
+    const owner = row.shared?.owner ?? null;
+    return org === null || owner === null ? [] : [{ key: row.key, org, owner }];
+  });
+  const verified = useStore(
+    (state) =>
+      [...new Set(owned.map((item) => item.org))].filter((org) => orgEntry(state.orgs, org).log !== null).join(' '),
+    app.store,
+  );
+  useEffect(() => {
+    for (const org of verified.split(' ').filter((found) => found !== ''))
+      pullOnce(app.tasks, org, org, { kinds: PROFILE_KINDS }).catch(() => 0);
+  }, [app, verified]);
+  // one text, so the store's equality check keeps it while nothing changes
+  const named = useStore(
+    (state) =>
+      JSON.stringify(owned.map((item) => [item.key, personName(t, selectDirectory(item.org)(state), item.owner)])),
+    app.store,
+  );
+  return useMemo(() => new Map(JSON.parse(named) as [string, string][]), [named]);
 }
 
 /** The subscriptions of a total that the page lists (a key the browser has not listed yet is left out). */
@@ -792,18 +882,21 @@ export function SectionList({
   readonly fable: boolean;
   readonly onLogin: OnLogin;
 }) {
+  const owners = useOwnerNames([...shown.entries.values()].map((entry) => entry.row));
   return (
-    <div className="flex min-w-0 flex-col gap-3" data-testid="subscriptions.sections">
-      {sections.map((section) => (
-        <SectionBlock
-          key={section.category}
-          section={section}
-          shown={shown}
-          now={now}
-          fable={fable}
-          onLogin={onLogin}
-        />
-      ))}
-    </div>
+    <OwnerNames.Provider value={owners}>
+      <div className="flex min-w-0 flex-col gap-3" data-testid="subscriptions.sections">
+        {sections.map((section) => (
+          <SectionBlock
+            key={section.category}
+            section={section}
+            shown={shown}
+            now={now}
+            fable={fable}
+            onLogin={onLogin}
+          />
+        ))}
+      </div>
+    </OwnerNames.Provider>
   );
 }

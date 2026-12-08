@@ -323,7 +323,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("created_by", U),
         ("created_at", TS),
     ],
-    # the tasks a person pinned to the top of "Who started whom" (ADR-715, migration 0093_task_pins): IDs and a time
+    # the tasks a person pinned to the top of "Who started whom" (ADR-715, migration 0094_task_pins): IDs and a time
     "task_pin": [("user_id", U), ("task_id", U), ("org_id", U), ("pinned_at", TS)],
     # KOR-39, migration 0011 (ADR-076): the attention record of a task, a projection
     "task_attention": [
@@ -441,6 +441,29 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("outcome", T),  # HOT-53, migration 0058: what became of it (merged, closed)
         ("outcome_at", TS),
         ("outcome_seen_at", TS),
+    ],
+    # ADR-608, migration 0093_pr_watch: the merge state of a link and the conflict notice that waits for a session
+    "pr_link_watch": [
+        ("wg_id", U),
+        ("epoch", INT),
+        ("tag", T),
+        ("state", T),
+        ("conflict_key", T),
+        ("checked_at", TS),
+        ("polled_at", TS),
+        ("conflict_since", TS),
+        ("told_key", T),
+        ("told_at", TS),
+        ("told_session_id", U),
+    ],
+    "pr_link_notice": [
+        ("wg_id", U),
+        ("epoch", INT),
+        ("tag", T),
+        ("task_id", U),
+        ("conflict_key", T),
+        ("sealed", T),
+        ("created_at", TS),
     ],
     # ADR-650, migration 0081_pr_involvement: who took part in a pull request
     "pr_involvement": [
@@ -1085,7 +1108,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "github_enablement": ("identity_id", "wg_id"),
     "agent_profile": ("scope", "scope_id", "name"),
     "task_mode": ("task_id", "mode"),
-    "task_pin": ("user_id", "task_id"),  # ADR-715, migration 0093_task_pins
+    "task_pin": ("user_id", "task_id"),  # ADR-715, migration 0094_task_pins
     "metric_sample": ("entity_kind", "entity_id", "ts"),
     "metric_rollup": ("entity_kind", "entity_id", "ts"),
     "metric_total": ("entity_kind", "entity_id"),  # ADR-477, migration 0070_task_consumption
@@ -1103,6 +1126,8 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "context_chunk": ("object_id", "chunk_index"),
     "attachment_chunk": ("object_id", "chunk_index"),
     "pr_link": ("wg_id", "epoch", "tag"),
+    "pr_link_watch": ("wg_id", "epoch", "tag"),  # ADR-608
+    "pr_link_notice": ("wg_id", "epoch", "tag"),  # ADR-608
     "pr_involvement": ("id",),  # ADR-650
     "ui_health_daily": ("day", "version", "view"),
     "outbox_receipt": ("device_id", "origin_seq"),
@@ -1284,6 +1309,7 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("push_subscription", "(user_id, created_at)"),  # migration 0067 (ADR-456)
         ("pr_link", '(wg_id, created_at DESC, epoch DESC, tag COLLATE "C" DESC)'),
         ("pr_link", "(session_id)"),  # spec 16 section 18.6, migration 0079_pr_link_session
+        ("pr_link_notice", "(task_id)"),  # ADR-608, migration 0093_pr_watch
         ("pr_involvement", "(wg_id, epoch, tag, at, id)"),  # ADR-650, migration 0081_pr_involvement
         ("pr_involvement", "(task_id)"),
         ("task", "(org_id, owner_id, last_activity_at DESC, id DESC) WHERE (state <> 'closed'::text)"),  # KOR-52
@@ -1299,7 +1325,7 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("task_link", "(LEAST(from_task_id, to_task_id), GREATEST(from_task_id, to_task_id), kind)"),
         ("task_link", "(from_task_id)"),
         ("task_link", "(to_task_id)"),
-        # ADR-715, migration 0093_task_pins: the pins of a person in an organization, and those of a task
+        # ADR-715, migration 0094_task_pins: the pins of a person in an organization, and those of a task
         ("task_pin", "(user_id, org_id, pinned_at DESC)"),
         ("task_pin", "(task_id)"),
         # the time window of the audit lists, migration 0084_audit_time_window (rule E-58)
