@@ -551,6 +551,13 @@ def test_the_passes_of_an_owner(store_dsn: str, monkeypatch: pytest.MonkeyPatch)
         assert (await row(rig)).state == "token_revoked"
         assert await found.mirror_pass(ALICE, backoff()) == bridge.IDLE_S  # stopped until the record changes
         assert rig.bot.calls == ["sendMessage"]
+        # the record is gone at the hub and from the cache while the owner's row stays: both passes wait, nothing logged
+        del rig.hub.records[(ALICE, bot.KIND)]
+        await rig.rows("DELETE FROM runner.credential_cache WHERE owner_id = %s RETURNING owner_id", ALICE)
+        assert await found.poll_pass(ALICE, backoff()) == bridge.IDLE_S
+        assert await found.mirror_pass(ALICE, backoff()) == bridge.IDLE_S
+        assert "record_unavailable" not in rig.env.log()
+        assert rig.bot.calls == ["sendMessage"]
 
     run(store_dsn, monkeypatch, body)
 
