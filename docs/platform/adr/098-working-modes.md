@@ -3,7 +3,7 @@
 Status: Accepted (2026-11-26, KOR-72; design only, built by the packages named in §9; the draft was reviewed by two
 reviewers with fresh context – conformity with the concept, completeness of the inventory – and their findings are
 worked in); §5 `notifications` and the alternative "Replies by mail or Telegram as instructions" amended by ADR-706
-for the hosted orchestrator's linked Telegram accounts
+for the hosted orchestrator's linked Telegram accounts, pending the owner's E-57 decision
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the mode `subscription_login` logs in and renews subscriptions in the central executor, never on a runner device of the platform (§2, P2); in §4 and §7 a driver in the runner uses no credential and reads no external state with one - it requests operations, which the central executor runs with the credential (§4, P4) -, and an access of §7 is a record sealed to the central executor, never a sealed credential on the platform devices that serve the mode; in §3 the check of the quote of `task.mode` against the person's prompt moves, with the last steps of P7, from the device to the party open decision D-538-3 names for verifying a prompt (§4a); devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [E-32](../KONZEPT.md#e-32), [§10](../KONZEPT.md#k-10), [Idee 34](../KONZEPT.md#k-idee-34)
@@ -318,7 +318,7 @@ Most local work first. Each package removes the local parts named with it once a
   platform; the link back to the task keeps instructions signed (ADR-083). This stays for the mode `notifications`
   and for mail; [ADR-706](706-telegram-channel-of-the-hosted-orchestrator.md) lets the texts of the hosted
   orchestrator's explicitly linked Telegram accounts become prompts, because there the user's own agent signs them
-  and marks them as coming over Telegram.
+  and marks them as coming over Telegram - pending the owner's E-57 decision.
 
 ## Deviation from DESIGN.md
 DESIGN.md §19 (static scripts own lanes, tests and GitHub; models never poll) is kept: drivers are those scripts on

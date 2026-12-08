@@ -1,10 +1,12 @@
 # ADR-706: Telegram as a second channel of the hosted orchestrator's conversation – the user's own bot, explicitly linked accounts, text only, read and written by the executing device, the hub sees no content
 
-Status: Accepted, except where the bridge runs (open deviation from E-62 / ADR-538) (2026-12-07; step 1, text only. Step 2 – voice messages and files – is a later decision)
+Status: Accepted, except where the bridge runs (open deviation from E-62 / ADR-538) and pending the owner's E-57 decision (2026-12-07; step 1, text only. Step 2 – voice messages and files – is a later decision)
 
-- [KONZEPT](../KONZEPT.md): [E-67](../KONZEPT.md#e-67), [Idee 34](../KONZEPT.md#k-idee-34), [§5 Punkt 2](../KONZEPT.md#k-5-b2), [E-04](../KONZEPT.md#e-04), [E-11](../KONZEPT.md#e-11), [E-46](../KONZEPT.md#e-46), [E-50](../KONZEPT.md#e-50), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66)
+- [KONZEPT](../KONZEPT.md): [E-67](../KONZEPT.md#e-67), [Idee 34](../KONZEPT.md#k-idee-34), [§5 Punkt 2](../KONZEPT.md#k-5-b2), [E-04](../KONZEPT.md#e-04), [E-11](../KONZEPT.md#e-11), [E-46](../KONZEPT.md#e-46), [E-50](../KONZEPT.md#e-50), [E-57](../KONZEPT.md#e-57), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: none beyond ADR-001; deviates from E-62 / ADR-538 - an open deviation until the owner
-  decides (see "Deviation from E-62 / ADR-538 (open owner decision)")
+  decides (see "Deviation from E-62 / ADR-538 (open owner decision)"); whether the channel agrees with E-57 (the
+  business agent's daily mail as the only written exception to content-free messages to persons outside the platform)
+  is open for the owner (see "What this amends")
 - Summary: Telegram as a second channel of the hosted orchestrator's conversation (ADR-320): each user connects a personal Telegram bot (credential kind `telegram_bot`, sealed under the user's `CK`, one per user, the bot's numeric ID as plaintext mirror `hub.telegram_bot_use`) and links Telegram accounts explicitly with a one-time code (device request `telegram.link`); the runner of the device that runs the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed) polls Telegram (`getUpdates`, no webhook), hands the text of a linked account's private chat to the orchestrator's agent tool, which signs it as an ordinary `prompt` of its own task marked `channel: "telegram"`, and mirrors every assistant text of that session to the linked chats; text only, no added working permission, the hub never sees the token or a text
 
 ## Context
@@ -320,7 +322,8 @@ status (§4). This ADR adds no limit of orchestrators made by hand and changes n
 - [ADR-098](098-working-modes.md) §5 (`notifications`: content-free messages, a reply never becomes an instruction) and
   its rejected alternative "Replies by mail or Telegram as instructions" both stay for the mode `notifications` and for
   mail. The one exception is the hosted orchestrator's explicitly linked Telegram accounts: their texts become prompts
-  signed by the user's agent, and the orchestrator's texts reach their chats.
+  signed by the user's agent, and the orchestrator's texts reach their chats - pending the owner's E-57 decision
+  (below).
 - [ADR-320](320-hosted-orchestrator.md) §3: the orchestrator asks the user in its own chat; that chat is now also
   mirrored to the user's linked Telegram chats. Its profile, operations, tools and routes are unchanged.
 - [ADR-538](538-a-runner-is-only-hardware.md): not amended; see "Deviation from E-62 / ADR-538 (open owner
@@ -380,9 +383,10 @@ mirror reads the assistant texts from the session's drafts in `sync.outbox` and 
 executor of ADR-538 has no code and no host yet (D-538-2 is open), so the bridge has nowhere else to run today.
 
 - Target: the bridge and the device request `telegram.link` are to move to the central executor of ADR-538 once it
-  exists; the runner then holds no token. The texts follow ADR-538's own steps: from the last steps of P7 (ADR-538
-  §4a, D-538-3 open) the runner carries them only as ciphertext (sealed between the central executor and the guest's
-  boot key); until then the runner holds these texts like any session content it carries. ADR-538 does not list them
+  exists; the runner then holds no token. When the runner carries the texts only as ciphertext (sealed between the
+  central executor and the guest's boot key) is settled by the amendment of ADR-538 (ADR-538 §4a does it for the
+  session content its P7 lists, D-538-3 open); until then the runner holds these texts like any session content it
+  carries. ADR-538 does not list them
   yet (its packages name `github.*`, `mail.find`, `dfx.debug` and the device requests of its own list, not Telegram),
   so that move needs an amendment of ADR-538 by the owner's decision; this ADR does not amend ADR-538.
 - Until the owner decides, this is an open deviation, not a granted exception. The options before the owner: A - grant
