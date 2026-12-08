@@ -14,7 +14,8 @@ import { cpuDigits, type CpuUse, type HubDevice, memoryFigures } from '../../../
 import { Explain } from '../../responsive/Explain';
 import { CapacityBadge, useCapacityText } from './CapacityBadge';
 
-/** One bar of the card: the busy share of a resource, red while it is short, and its text below it. */
+/** One bar of the card: the busy share of a resource, red while it is short, and its text below it; greyed (fill and
+ *  text) while its value is `stale` (a bar of the monitoring sample, ADR-760). */
 export function Bar(props: {
   readonly testId: string;
   readonly text: string;
@@ -22,10 +23,13 @@ export function Bar(props: {
   readonly short: boolean;
   readonly now: number;
   readonly max: number;
+  readonly stale?: boolean;
 }) {
   const { testId, text, share, short, now, max } = props;
+  const stale = props.stale === true;
+  const fill = stale ? 'bg-gray-400' : short ? 'bg-red-700' : 'bg-blue-700';
   return (
-    <div className="flex flex-col gap-1" data-testid={testId} data-short={String(short)}>
+    <div className="flex flex-col gap-1" data-testid={testId} data-short={String(short)} data-stale={String(stale)}>
       <div
         role="meter"
         aria-valuemin={0}
@@ -34,12 +38,9 @@ export function Bar(props: {
         aria-label={text}
         className="h-2 w-full max-w-xs overflow-hidden rounded bg-gray-200"
       >
-        <div
-          className={short ? 'h-full bg-red-700' : 'h-full bg-blue-700'}
-          style={{ width: `${Math.round(share * 100)}%` }}
-        />
+        <div className={`h-full ${fill}`} style={{ width: `${Math.round(share * 100)}%` }} />
       </div>
-      <span className="text-sm text-gray-700">{text}</span>
+      <span className={stale ? 'text-sm text-gray-600' : 'text-sm text-gray-700'}>{text}</span>
     </div>
   );
 }

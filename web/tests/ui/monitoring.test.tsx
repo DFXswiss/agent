@@ -976,6 +976,10 @@ describe('monitoring tree volume', () => {
     });
     await cards();
     expect(device(DEV)).toHaveAttribute('data-stale', 'false');
+    expect(within(device(DEV)).getByTestId('devices.item.disk')).toHaveAttribute('data-stale', 'false');
+    expect(within(device(DEV)).getByTestId('devices.item.disk').querySelector('[role="meter"] > div')).toHaveClass(
+      'bg-blue-700',
+    );
     expect(within(device(DEV)).getByTestId('devices.item.network')).not.toHaveClass('text-gray-600');
     expect(within(device(DEV)).getByTestId('devices.item.reachable')).not.toHaveClass('text-gray-600');
     expect(within(device(DEV)).getByTestId('devices.item.state')).toHaveClass('text-red-900');
@@ -984,7 +988,11 @@ describe('monitoring tree volume', () => {
     vi.setSystemTime(t.now + 55_001);
     act(() => (timer[0] as () => void)());
     expect(device(DEV)).toHaveAttribute('data-stale', 'true');
-    expect(within(device(DEV)).getByTestId('devices.item.measured')).toHaveClass('text-gray-600');
+    // the disk bar of the sample: its text and its fill
+    const disk = within(device(DEV)).getByTestId('devices.item.disk');
+    expect(disk).toHaveAttribute('data-stale', 'true');
+    expect(within(disk).getByText(/disk space in use/)).toHaveClass('text-gray-600');
+    expect(disk.querySelector('[role="meter"] > div')).toHaveClass('bg-gray-400');
     // what the sample measured is greyed, not what the hub's device list says (the prepared VMs)
     expect(within(device(DEV)).getByTestId('devices.item.network')).toHaveClass('text-gray-600');
     expect(within(device(DEV)).getByTestId('devices.item.reachable')).toHaveClass('text-gray-600');

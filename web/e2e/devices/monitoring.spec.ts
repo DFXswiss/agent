@@ -21,9 +21,10 @@ const device = (page: Page, id: string) => page.locator(`[data-testid="devices.i
 const vm = (page: Page, id: string) => page.locator(`[data-testid="monitoring.vm"][data-vm="${id}"]`);
 const session = (page: Page, id: string) => page.locator(`[data-testid="monitoring.session"][data-session="${id}"]`);
 
-/** A user whose task runs on a fresh platform device, with a VM and samples of all three levels. */
-async function running(page: Page, origin: string, prompt: string) {
-  const user = await freshUser(page, origin, { poolReady: 2 });
+/** A user whose task runs on a fresh platform device, with a VM and samples of all three levels (`device`: what the
+ *  device double reports, e.g. its CPU load). */
+async function running(page: Page, origin: string, prompt: string, device: { cpuLoadPct?: number } = {}) {
+  const user = await freshUser(page, origin, { poolReady: 2, ...device });
   const task = await sendPrompt(page, prompt);
   const main = await mainSession(task);
   await walk(main.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });
@@ -45,7 +46,8 @@ test('shows device, VM and session with units, live values, charts and the capac
   baseURL,
 }) => {
   const urls = streams(page);
-  const user = await running(page, baseURL!, 'Watch the load');
+  // the device reports its CPU load (50 % of 8 cores) as a current runner does, so its card shows the CPU bar (R-7.2)
+  const user = await running(page, baseURL!, 'Watch the load', { cpuLoadPct: 50 });
   await seedSamples(user.device, [
     // a dense history of the last ten minutes for the charts (raw samples every 15 s) and the newest values
     ...Array.from({ length: 40 }, (_, index) => ({
@@ -88,6 +90,8 @@ test('shows device, VM and session with units, live values, charts and the capac
   // one memory figure (the hub's bar), the disk as a bar, uptime as a sentence; the sample's own CPU and memory are
   // in the charts only
   await expect(item.getByTestId('devices.item.memory')).toContainText(/^\d+ of \d+ GiB memory in use$/);
+  // the device's CPU: the hub's `cpu_use` as its bar (load and bound in cores)
+  await expect(item.getByTestId('devices.item.cpu')).toHaveText(/^CPU load [\d.]+ of 8 cores · limit [\d.]+$/);
   await expect(item.getByTestId('devices.item.disk')).toContainText('200 GiB of 1,000 GiB disk space in use');
   await expect(item.getByTestId('devices.item.uptime')).toContainText('Running for 3 d 4 h');
   await expect(item.getByTestId('devices.item.reachable')).toHaveCount(0);

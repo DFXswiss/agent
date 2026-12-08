@@ -61,8 +61,8 @@ component fix that E2E-17 needs.
    memory, disk, uptime, state and free capacity of the device, memory, disk and uptime of the VM, CPU, memory and
    workspace of the session. A session's CPU is a counter delta; its first sample has none, so the spec waits for one.
    (Amended by [ADR-760](../adr/760-one-presentation-of-a-device.md), 2026-12-07: the device is shown once, as its card
-   on the page "Devices"; E2E-17 checks its disk, its uptime ("Running for …") and its prepared VMs against the hub API
-   and that its memory bar shows the hub's figure; the device's state, the sample's memory and the free capacity are no
+   on the page "Devices"; E2E-17 checks its disk, its uptime ("Running for …") and its prepared VMs against the hub API,
+   that its memory bar shows the hub's figure and its CPU bar the hub's cores (while the runner reports them); the device's state, the sample's memory and the free capacity are no
    longer shown. The VM and session values are checked as before, below the card.)
 8. **Child session.** The parent session requests a child through `subagent.request` (the pattern of E2E-24) and waits
    for it with `get_subagent_result`; E2E-17 asserts the child on every level with its own samples (hub API, its own

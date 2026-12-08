@@ -89,7 +89,7 @@ function CapacityDetails({ hub, diskBar }: { readonly hub: HubDevice; readonly d
 /** The disk bar of the measured volume (used of its size) with the hub's share of the sample (`disk_share`; the client
  *  computes no share, 08-monitoring.md section 6, E-58); none while the hub gives no share (its values do not fit
  *  together, or an older hub), and the free disk stays a detail then (`hasDiskBar`). */
-function DiskBar({ device }: { readonly device: MonitoredDevice }) {
+function DiskBar({ device, stale }: { readonly device: MonitoredDevice; readonly stale: boolean }) {
   const { t } = useI18n();
   const units = useUnits();
   const latest = device.latest;
@@ -105,6 +105,7 @@ function DiskBar({ device }: { readonly device: MonitoredDevice }) {
       short={false}
       now={Math.min(used, size)}
       max={size}
+      stale={stale}
     />
   );
 }
@@ -171,7 +172,6 @@ export function DeviceCard({ card }: { readonly card: CardRow }) {
   const hub = row.hub;
   const wgName = (wg: string) => names.get(wg) ?? t('devices.wg.unnamed');
   const state = monitored?.latest?.state ?? null;
-  const measured = card.stale ? 'text-gray-600' : '';
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
@@ -222,15 +222,7 @@ export function DeviceCard({ card }: { readonly card: CardRow }) {
         </div>
       )}
       {hub !== null && <CapacityBars hub={hub} />}
-      {monitored !== null && (
-        <div
-          className={`flex flex-col gap-2 ${measured}`}
-          data-testid="devices.item.measured"
-          data-stale={String(card.stale)}
-        >
-          <DiskBar device={monitored} />
-        </div>
-      )}
+      {monitored !== null && <DiskBar device={monitored} stale={card.stale} />}
       <Facts card={card} hub={hub} />
       {hub !== null && <CapacityDetails hub={hub} diskBar={hasDiskBar(monitored)} />}
       <Chips
