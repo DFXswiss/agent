@@ -245,8 +245,7 @@ const GROW = [
 ];
 /** Every usable window control. */
 const ANY_GROW = GROW.map((control) => `${control}:not([disabled])`).join(', ');
-/** The usable window controls outside the task's fields panel (`task.fields`, shown above every task tab but
- *  "Details"). */
+/** The usable window controls outside the task's fields panel (`task.fields`, above every task tab but "Details"). */
 const OWN_GROW = GROW.map((control) => `${control}:not([disabled]):not([data-testid="task.fields"] *)`).join(', ');
 /** The largest window of the shared list (`maxRows` of every `WindowedList`, ADR-086 §1): no list shows more rows. */
 export const MAX_SHOWN = 200;

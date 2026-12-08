@@ -131,10 +131,10 @@ export const titleList = (org: string, wg: string): PagedList => ({ org, scope: 
 /**
  * Pulls the title events of tasks whose title is not in the store, once per list (ADR-086 section 1): per workgroup
  * the `task.meta` pages newest first, continuing where the previous call stopped, while a wanted title is missing –
- * at most `TITLE_PAGES` pages per call, never the same page twice in a row, never a pull per row. Where the next read goes on is the list's `before` in the
- * `pages` slice: the event store raises it above an evicted title (`slices/events.ts`), so an evicted title is read
- * again. Later titles arrive over the live channel. Failed pulls only leave titles missing (the deterministic title is
- * shown).
+ * at most `TITLE_PAGES` pages per call, never the same page twice in a row, never a pull per row. Where the next read
+ * goes on is the list's `before` in the `pages` slice: the event store raises it above an evicted title
+ * (`slices/events.ts`), so an evicted title is read again. Later titles arrive over the live channel. Failed pulls only
+ * leave titles missing (the deterministic title is shown).
  */
 export function titles(context: TasksContext, rows: readonly TitleTarget[]): Promise<void> {
   return pullMissing(
