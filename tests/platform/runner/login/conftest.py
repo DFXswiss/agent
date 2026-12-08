@@ -101,7 +101,7 @@ class Login:
 
 
 MAIL_FROM = "Claude <no-reply@mail.anthropic.com>"
-"""The double sends from an address that matches the production sender filter `anthropic.com`."""
+"""The double sends from an address at the production sender domain `mail.anthropic.com` (`LoginOptions.mail_from`)."""
 Json = dict[str, Any]
 
 
@@ -197,7 +197,7 @@ def code_for(login: Login, url: str) -> str:
     page = browser.open(login.auth.page_url + "/login", {"email": USER, **page.forms.fields})
     assert page.kind == "check-email", page.text
     box = Mailbox("127.0.0.1", USER, PASSWORD, login.mail.imaps.port)
-    link = newest_magic_link(box, since, pattern=magic_pattern(url), mail_from="anthropic.com")
+    link = newest_magic_link(box, since, pattern=magic_pattern(url), mail_from="mail.anthropic.com")
     assert link is not None
     page = browser.open(login.auth.page_url + "/magic-link/verify", {"token": link.split("#", 1)[1]})
     assert page.kind == "authorize", page.text
@@ -207,7 +207,15 @@ def code_for(login: Login, url: str) -> str:
     return page.forms.code
 
 
-FAST = LoginOptions(url_wait=20.0, prompt_wait=20.0, token_wait=20.0, page_timeout=10.0, mail_poll=0.2, mail_wait=20.0)
+FAST = LoginOptions(
+    url_wait=20.0,
+    prompt_wait=20.0,
+    token_wait=20.0,
+    page_timeout=10.0,
+    mail_poll=0.2,
+    mail_wait=20.0,
+    mail_turn_hold=1.2,
+)
 
 
 @dataclass

@@ -44,7 +44,8 @@ from agent_core.signing import Clock, HubSigner
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 # The agent-core part needs a superuser on a TCP PostgreSQL server; the server of the agent part serves both when only
-# AGENT_TEST_PG is set (CI and the local A38 run start one server for both, as superuser `agent`).
+# AGENT_TEST_PG is set (the timing job of test.yml and the local A38 run, one process each, as superuser `agent`). The
+# shards of test.yml run parallel workers and give the record tests a server of their own (AGENT_CORE_TEST_POSTGRES).
 if not os.environ.get("AGENT_CORE_TEST_POSTGRES") and os.environ.get("AGENT_TEST_PG"):
     os.environ["AGENT_CORE_TEST_POSTGRES"] = os.environ["AGENT_TEST_PG"]
 
@@ -632,14 +633,15 @@ def sign_in(client: TestClient, code: str) -> None:
 
 
 def pair_device(client: TestClient, code: str, device_id: str, name: str = "laptop") -> str:
-    challenge = "challenge-" + device_id.replace("-", "")[:16]
+    # The whole device ID: a prepare refuses a challenge that is already in use, also by a device of the same test.
+    challenge = "challenge-" + device_id.replace("-", "")
     prep = client.post(
         "/pair/prepare",
         json={"device_id": device_id, "challenge": challenge, "device_name": name},
     )
     assert prep.status_code == 200, prep.text
     sign_in(client, code)
-    confirm = client.post("/pair/confirm", json={"challenge": challenge})
+    confirm = client.post("/pair/confirm", json={"challenge": challenge, "pair_code": prep.json()["pair_code"]})
     assert confirm.status_code == 200, confirm.text
     wait = client.get("/pair/wait", params={"device_id": device_id, "challenge": challenge})
     assert wait.status_code == 200

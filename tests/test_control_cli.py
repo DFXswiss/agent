@@ -34,6 +34,7 @@ OPERATOR_HOME_A = "/operator/path/interactive-a"
 OPERATOR_HOME_B = "/operator/path/interactive-b"
 SESSION_A = "sess-1"
 SESSION_B = "sess-2"
+PREFLIGHT_MAIL_ID = "00000000-0000-4000-8000-0000000000f1"
 
 
 def write_operator_interactive_ai_accounts(
@@ -1119,16 +1120,16 @@ def test_knock_once_preflights_before_interactive_runtime_probe(
         store.write(
             "activity",
             "insert",
-            "mail-preflight",
+            PREFLIGHT_MAIL_ID,
             {
-                "id": "mail-preflight",
+                "id": PREFLIGHT_MAIL_ID,
                 "session_id": "sender",
                 "type": "message",
                 "payload": {"to_session": SESSION_A, "body": "secret"},
                 "execution_status": "pending",
             },
         )
-        store.enqueue_wake("mail-preflight", SESSION_A)
+        store.enqueue_wake(PREFLIGHT_MAIL_ID, SESSION_A)
     finally:
         store.close()
     remove_ai_setting(tmp_path, missing)

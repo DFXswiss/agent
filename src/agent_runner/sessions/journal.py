@@ -8,9 +8,14 @@ the host, 00-overview.md section 3 B4: a guest never speaks for another VM's ses
 
 - `session.state`: `session_transition` through `records.advance` with the device time (`prompt_accepted` ->
   `working`, with the reason `platform_prompt` when the accepted prompt is one the runner wrote itself - a branch
-  keeper notice or a continuation, `runner.platform_prompt` -: the hub counts only the other `working` transitions as
-  delivered prompts of a person, so a notice never takes the place of an instruction; a repeated state with a new
-  `claude_session_id` only updates the ID, decisions/GST-05.md item 8);
+  keeper notice or a continuation, `runner.platform_prompt` -, and `typed_prompt` for a session's turn of text typed
+  into its pane, no prompt or instruction the runner delivered (KONZEPT E-52, E-56): the hub counts only the other
+  `working` transitions as delivered prompts of a person, so neither a notice nor typed text takes the place of an
+  instruction; a repeated state with a new `claude_session_id` only updates the ID, decisions/GST-05.md item 8); a
+  `resuming` session woken for a person's terminal (`resume_reason` `terminal_wake`, KONZEPT E-56) whose guest reports
+  `prompt_delivering` - its resumed agent is ready - becomes `idle`, the step of a resumed agent that comes back
+  without a prompt (the start chain is never entered again from `resuming`), so the window finds its pane and the idle
+  suspension takes it again once nobody is on it - also when the window closed before the agent was ready;
   `failed` (only with a reason a guest can know, `GUEST_FAILURES`) also writes a `session.status` event
   (`events.fail`); `prompt_refused` writes the audit `session.prompt_refused`; then the observers of
   `session_state.py:OBSERVERS`.
@@ -56,7 +61,7 @@ from agent_runner.model import gateways
 from agent_runner.sessions import records
 from agent_runner.sessions.clip import cap, clip
 from agent_runner.sessions.events import fail, reports_restore, session_event
-from agent_runner.sessions.records import LocalSession
+from agent_runner.sessions.records import TERMINAL_WAKE, LocalSession
 from agent_runner.sync import outbox as deferred
 
 EVENT_KINDS = ("session.output", "session.tool", "session.hook", "session.file")
@@ -194,6 +199,13 @@ PLATFORM_TURN = "platform_prompt"
 the hub counts only the other `working` transitions as delivered prompts of a person (`agent_hub.sessions.prompts`)."""
 
 
+TYPED_TURN = "typed_prompt"
+"""The reason of a `working` transition of a session that text typed straight into its pane started (KONZEPT E-52;
+the person's window of E-56, since 2026-12-04 also on a subagent's pane): no prompt of the hub's queue (nor an
+instruction of a subagent's parent) was delivered with it, so the hub does not count it either - else the next prompt
+a person sends through the platform would count as delivered and never reach the session."""
+
+
 async def platform_prompt(conn: AsyncConnection[Any], session_id: str, prompt_id: object) -> bool:
     """Whether the accepted prompt is one the runner wrote itself for this session (`runner.platform_prompt`, every
     such prompt is stored there before it is handed to the guest: `credentials.acting.continuation`)."""
@@ -204,6 +216,33 @@ async def platform_prompt(conn: AsyncConnection[Any], session_id: str, prompt_id
         (prompt_id, session_id),
     )
     return await cur.fetchone() is not None
+
+
+DELIVERED_SQL = "SELECT 1 FROM runner.prompt_delivery WHERE event_id = %s::uuid AND session_id = %s::uuid"
+"""A prompt of the hub's queue the runner handed to a main session (`runner.prompt_delivery`, the first one too)."""
+INSTRUCTED_SQL = (
+    "SELECT 1 FROM runner.subagent_instruction WHERE operation_id = %s::uuid AND child_session_id = %s::uuid"
+    " UNION ALL SELECT 1 FROM runner.operation WHERE id = %s::uuid AND child_session_id = %s::uuid"
+)
+"""An instruction of a subagent's parent (`runner.subagent_instruction`; the `subagent.request` that started a child
+from before the instructions, its prompt ID is the operation's ID)."""
+
+
+async def turn_reason(conn: AsyncConnection[Any], session: LocalSession, prompt_id: object) -> str | None:
+    """The reason of the `working` transition of an accepted prompt: `PLATFORM_TURN` for a prompt the runner wrote,
+    `TYPED_TURN` for a turn of no prompt the runner delivered - for a main session none of the hub's queue
+    (`DELIVERED_SQL`), for a subagent none of its parent's instructions (`INSTRUCTED_SQL`): text a person typed into its
+    pane (E-56, change of 2026-12-04) -, else None: a delivered prompt of a person or an instruction of the parent."""
+    if await platform_prompt(conn, session.id, prompt_id):
+        return PLATFORM_TURN
+    delivered = isinstance(prompt_id, str) and _UUID_RE.fullmatch(prompt_id) is not None
+    if delivered:
+        if session.depth == 0:
+            cur = await conn.execute(DELIVERED_SQL, (prompt_id, session.id))
+        else:
+            cur = await conn.execute(INSTRUCTED_SQL, (prompt_id, session.id, prompt_id, session.id))
+        delivered = await cur.fetchone() is not None
+    return None if delivered else TYPED_TURN
 
 
 UNREADABLE = "guest_unreachable"
@@ -225,8 +264,12 @@ async def _apply_state(journal: Any, conn: AsyncConnection[Any], session: LocalS
             await records.update(conn, session.id, **fields)
     else:
         target = "working" if state == "prompt_accepted" else state
-        if state == "prompt_accepted" and await platform_prompt(conn, session.id, record.body.get("prompt_id")):
-            reason = PLATFORM_TURN  # the hub never counts this turn as a delivered prompt of a person
+        if target == "prompt_delivering" and session.state == "resuming" and session.resume_reason == TERMINAL_WAKE:
+            # woken for a person's terminal (E-56): its resumed agent is ready and waits for the person
+            target = "idle"
+        if state == "prompt_accepted":
+            # the hub never counts a turn of the platform's own prompt or of typed text as a delivered prompt
+            reason = await turn_reason(conn, session, record.body.get("prompt_id")) or reason
         outbox = journal.env.outbox
         if target == "failed":
             assert reason is not None

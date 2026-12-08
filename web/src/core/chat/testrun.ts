@@ -5,8 +5,8 @@
 //   required but the optional `resources` of ADR-390, no other field); anything else is null and the chat shows a
 //   neutral row instead of content;
 // - `parseTestRunResult`: the operation's result (`result_test_run` of `contracts/ops/objects.json`) for the card;
-// - `selectTestRuns`: the latest valid body per `run_id` of one session, newest start first (the session panel; the
-//   timeline keeps the latest item per run through `latestRuns` of `workvm.ts`);
+// - the timeline keeps the latest item per run through `latestRuns` of `workvm.ts` (the session panel's list of the
+//   runs was a second rendering of them and is gone, ADR-642);
 // - `summaryCounts` / `runFailed`: the parts of the summary text ("Tests: 3 failed, 12 passed") and whether the run
 //   is red;
 // - `shownRun`: state and reason as shown – a run whose own last event still says `running` while the hub ended its
@@ -18,21 +18,17 @@ import {
   type LogRef,
   logRef,
   matches,
-  newestFirst,
   nullable,
   oneOf,
   pattern,
   resources,
-  sortedEntries,
   text,
   time,
   uuid,
   integer,
   type WorkvmResources,
 } from './shape';
-import type { ScopeEvents } from '../store/slices/events';
 import type { OperationRow } from '../store/slices/operations';
-import type { StoreState } from '../store/store';
 
 export const TEST_RUN_KIND = 'test.run';
 export const TEST_RUN_TYPE = 'test.run';
@@ -158,28 +154,4 @@ export type SummaryPart = (typeof SUMMARY_ORDER)[number];
 export function summaryCounts(summary: TestSummary | null): [SummaryPart, number][] {
   if (summary === null) return [];
   return SUMMARY_ORDER.filter((part) => (summary[part] ?? 0) > 0).map((part) => [part, summary[part]!]);
-}
-
-function collectRuns(scope: ScopeEvents | undefined, task: string, session: string): readonly TestRun[] {
-  const latest = new Map<string, TestRun>();
-  for (const entry of sortedEntries(scope)) {
-    if (entry.status !== 'verified' || entry.header!.kind !== TEST_RUN_KIND) continue;
-    if (entry.header!.task !== task || entry.header!.session !== session) continue;
-    const body = parseTestRun(entry.body);
-    if (body === null) continue;
-    latest.delete(body.run_id);
-    latest.set(body.run_id, body);
-  }
-  return newestFirst([...latest.values()]);
-}
-
-/** A selector of the latest valid `test.run` body per run of `session`, newest start first (memoized on the scope). */
-export function selectTestRuns(wg: string, task: string, session: string): (state: StoreState) => readonly TestRun[] {
-  let last: { scope: unknown; runs: readonly TestRun[] } | null = null;
-  return (state) => {
-    const scope = state.events[wg];
-    if (last !== null && last.scope === scope) return last.runs;
-    last = { scope, runs: collectRuns(scope, task, session) };
-    return last.runs;
-  };
 }

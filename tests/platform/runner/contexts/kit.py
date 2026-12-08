@@ -138,6 +138,13 @@ class HubContexts:
     link_pointers: list[str] | None = None
     """A hub that refuses a registration with `request_invalid` at these pointers when it carries `sealed` (an older
     hub names `/sealed`, ADR-084 section 1)."""
+    stored: dict[tuple[int, str], dict[str, Any]] = field(default_factory=dict)
+    """The links as the hub keeps them, by epoch and tag (`GET /v1/device/pr-links/{wg}/{epoch}/{tag}`)."""
+    before_ci_02: bool = False
+    """A hub from before CI-02: a replay keeps the stored body, and the device read route does not exist (404)."""
+    involved: dict[str, dict[str, Any]] = field(default_factory=dict)
+    """`POST /v1/device/pr-involvement` (ADR-650) by operation: the first body is kept, a repeat with the same tag and
+    role is replayed, another one `409 id_conflict` (`refuse["involve"]` refuses before that)."""
 
     def install(self) -> HubContexts:
         original = self.hub.route
@@ -161,12 +168,47 @@ class HubContexts:
         if self.link_pointers is not None and "sealed" in body:
             return 400, {"error": "request_invalid", "detail": {"pointers": self.link_pointers}}
         self.links.append(body)
-        return 200, {"replayed": False}
+        key = (body["epoch"], body["tag"])
+        replayed = key in self.stored
+        same = replayed and self.stored[key]["session_id"] == body["session_id"]
+        if not replayed or (same and not self.before_ci_02):  # since CI-02 the registering session replaces the body
+            self.stored[key] = dict(body)
+        return 200, {"replayed": replayed}
+
+    def _stored(self, parts: list[str]) -> tuple[int, dict[str, Any]]:
+        found = None if self.before_ci_02 else self.stored.get((int(parts[5]), parts[6]))
+        if found is None:
+            return 404, {"error": "not_found"}
+        answer = {
+            "task_id": TASK,
+            "session_id": found["session_id"],
+            "linked_by": None,
+            "sealed": found.get("sealed"),
+            "created_at": utc_ms(self.hub.wall()),
+            "outcome": None,
+            "outcome_at": None,
+        }
+        self.hub.check("api/device-pr-link.response.json", answer)
+        return 200, answer
+
+    def _involve(self, body: Any) -> tuple[int, dict[str, Any]]:
+        self.hub.check("api/device-pr-involvement-post.request.json", body)
+        refused = self._refused("involve")
+        if refused is not None:
+            return refused
+        stored = self.involved.setdefault(body["operation_id"], body)
+        if stored is not body and (stored["tag"], stored["role"]) != (body["tag"], body["role"]):
+            return 409, {"error": "id_conflict"}
+        answer = {"replayed": stored is not body}
+        self.hub.check("api/device-pr-involvement-post.response.json", answer)
+        return 200, answer
 
     def route(self, method: str, path: str, body: Any) -> tuple[int, dict[str, Any]] | None:  # noqa: PLR0911
         parts = path.split("/")
-        if path == "/v1/device/pr-links" and method == "POST":
-            return self._link(body)
+        if method == "POST" and path in {"/v1/device/pr-links", "/v1/device/pr-involvement"}:
+            return self._link(body) if path.endswith("pr-links") else self._involve(body)
+        if parts[:4] == ["", "v1", "device", "pr-links"] and len(parts) == 7 and method == "GET":
+            return self._stored(parts)
         if parts[:4] != ["", "v1", "device", "contexts"] or len(parts) < 5:
             return None
         object_id = parts[4]

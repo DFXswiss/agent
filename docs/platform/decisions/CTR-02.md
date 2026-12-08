@@ -100,7 +100,8 @@ sections 2.9 and 5. Conventions of CTR-01 (`contracts/README.md`, `decisions/CTR
     the listed rules also no space, no `//`, no `/.`, no leading `.`, no trailing `.`, not `@` or `HEAD`. The schema
     refuses the forbidden characters and first characters; sequence rules are data (`ops/rules.json#/branch`) with
     valid/invalid examples and a reference reading in the test. Refs (`checkout.ref`, `create_branch.from`) are branch
-    or tag names or 7–40 hex digits.
+    or tag names or 7–40 hex digits (7–64 since SHA-256 repositories are supported,
+    `contracts/changes/SHA256-REPOS.md`).
 26. **Paths** (`commit.paths`, journal paths): relative, no empty/`.`/`..` segment, not `.git` or under `.git/`, no
     control character, no backslash, ≤ 4096 characters (`ops/rules.json#/path`).
 27. **Protected-branch patterns** match like fnmatch with `*` not crossing `/` (`release/*` protects `release/1.2`, not

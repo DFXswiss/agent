@@ -1,10 +1,10 @@
 """Executor `github.list_repositories` (05-runner.md section 12.1, 03-api.md section 9).
 
 `GET /user/installations` -> for each installation `GET /user/installations/{id}/repositories` (both paginated):
-every repository the acting user reaches through the GitHub App, once, sorted by name, with `allowed` from the
-workgroup's allow-list (pre-check data); without a list (`restricted` false) every listed repository is `allowed`
-(KOR-30; data of an older runner without `restricted`: restricted when its list is not empty). A
-repository entry that does not fit the result contract is left out and logged; a malformed list is `upstream_error`.
+every repository the resolved identity of the task owner (ADR-628) reaches through the GitHub App, once, sorted by
+name, with `allowed` from the workgroup's allow-list (pre-check data); without a list (`restricted` false) every listed
+repository is `allowed` (KOR-30; data of an older runner without `restricted`: restricted when its list is not empty).
+A repository entry that does not fit the result contract is left out and logged; a malformed list is `upstream_error`.
 
 A token that is not a GitHub App user token (the operator's account, KOR-27, ADR-053; a connection made with an
 existing token, KOR-25: a GitHub CLI login or a personal access token) cannot list installations: GitHub refuses
@@ -12,6 +12,11 @@ existing token, KOR-25: a GitHub CLI login or a personal access token) cannot li
 and result limits): every repository the account reaches, logged as
 `repositories_fallback`. A workgroup allow-list, when set, stays the boundary -
 only an `allowed` repository passes the pre-checks of the other operations.
+
+A company account's GitHub App (ADR-681; its client names `company_app`) lists `GET /installation/repositories`
+(paginated) of every installation of the App - the record's `installations` and `GET /app/installations` with the JWT,
+each once - with a read token of each (`ops.app_installation_lists`); a repository two installations reach is listed
+once.
 """
 
 from __future__ import annotations
@@ -45,7 +50,11 @@ def _entry(item: object, allowed: frozenset[str] | None) -> dict[str, Any] | Non
 
 async def _lists(ctx: OperationContext, client: GitHubClient) -> list[list[Any]]:
     """The repository lists of the token: one per installation, or the account's list when the App endpoints refuse
-    the token (`APP_REFUSALS`)."""
+    the token (`APP_REFUSALS`); for a company account's App the repositories of its installation."""
+    if client.company_app is not None:  # every installation of the App, one token each (ADR-681)
+        return await ops.app_installation_lists(
+            ctx.context, ctx.operation, ctx.data, "/installation/repositories", "repositories"
+        )
     try:
         installations = await client.items("/user/installations", key="installations")
     except GitHubError as error:

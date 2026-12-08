@@ -2,7 +2,8 @@
 // fresh state of each pull request as a device read it.
 //
 // - `links`: one entry per link (`linkId(wg, epoch, tag)`): the hub's metadata (task, the device's session or the
-//   person who linked it, time) and the pull request opened from the sealed body – null when it could not be opened
+//   person who linked it, time, the outcome the hub knows) and the pull request opened from the sealed body – null when
+//   it could not be opened
 //   (`code`: `legacy` for a link without a body, else the crypto code); such a link shows "details unavailable".
 // - `lists`: the loaded links of a workgroup (`listKey(wg, null)`) or of one task (`listKey(wg, task)`), newest
 //   first, with the cursor of the next page and the load state.
@@ -31,7 +32,17 @@ export interface PullLink {
   readonly pull: PullRef | null;
   /** Why the details are unavailable: `legacy` (no body) or the crypto code; null when opened. */
   readonly code: string | null;
+  /** Present and true when the session found the pull request open already instead of creating it (CI-02). */
+  readonly adopted?: true;
+  /** What the hub knows became of the pull request (contracts/changes/PR-LINKS.md): null while it is open or nothing
+   *  was reported. A link with an outcome is shown as it is, without a device read. */
+  readonly outcome: PullOutcome | null;
+  /** GitHub's time of the outcome; null exactly when `outcome` is null. */
+  readonly outcomeAt: string | null;
 }
+
+/** `pr_link_outcome` of contracts/api/objects.json. */
+export type PullOutcome = 'merged' | 'closed';
 
 export type LinkListStatus = 'loading' | 'ready' | 'error';
 

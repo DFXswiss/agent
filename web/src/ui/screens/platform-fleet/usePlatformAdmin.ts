@@ -1,6 +1,6 @@
-// The platform admin right of the signed-in user (06-web.md section 7.6), shared by the screen and the header entry; a
-// module of its own so the header in the start bundle does not pull the whole screen in (06-web.md section 12.2).
-import { isPlatformAdmin } from '../../../core/platform/fleet';
+// The platform admin right of the signed-in user (06-web.md section 7.6) for the screen; the navigation entry reads the
+// same right from the store (`nav.ts`), so the start bundle does not pull the screen in (06-web.md section 12.2).
+import { isPlatformAdmin } from '../../../core/platform/admin';
 import { useStore } from '../../hooks/useStore';
 import { useAppEnv } from '../../shell/context';
 

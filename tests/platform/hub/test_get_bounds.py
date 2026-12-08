@@ -40,6 +40,7 @@ BOUNDS: dict[str, str] = {
     "/v1/config": "structural: the hub configuration",
     "/v1/device-requests/{id}": "structural: one request and its responses until it ends (15 min)",
     "/v1/device/contexts/{object}": "structural: one manifest",
+    "/v1/device/pr-links/{wg}/{epoch}/{tag}": ONE,
     "/v1/device/contexts/{object}/chunks/{index}": "structural: one chunk (at most CHUNK_CT_BYTES)",
     # ATT-01, ADR-109 section 3
     "/v1/device/attachments/{object}/chunks/{index}": "structural: one chunk of an attachment (at most 1 MiB + 28 B)",
@@ -48,11 +49,12 @@ BOUNDS: dict[str, str] = {
     ),
     "/v1/device/credentials/{owner}/{kind}": ONE,
     "/v1/device/github-identities": (
-        "structural: the GitHub accounts of one owner, each one connected by an explicit sign-in at GitHub"
-        " (administrative set, complete by design: the device needs every one of them)"
+        "structural: the GitHub accounts of one owner, each one connected explicitly (an own one by a sign-in at"
+        " GitHub, a company one by an admin: the organization's GitHub App registered with the agent tool, ADR-681, or"
+        " the operator's account; administrative set, complete by design: the device needs every one of them)"
     ),
     "/v1/device/github-identities/{id}": ONE,
-    "/v1/device/subscriptions": "capped:40",
+    "/v1/device/subscriptions": "capped:200",  # agent_hub.credentials.records.MAX_SUBSCRIPTIONS
     "/v1/device/subscriptions/{id}": ONE,
     "/v1/device/mailboxes": "capped:200",  # KOR-74, ADR-099 section 2
     "/v1/device/personal-rules/{owner}": ONE,  # ADR-478 section 3: the owner's record of one workgroup
@@ -86,31 +88,42 @@ BOUNDS: dict[str, str] = {
     "/v1/health": ONE,
     "/v1/me": "structural: the user's memberships and passkeys (administrative actions)",
     "/v1/me/agents": "structural: the user's agents (each one a confirmed pairing)",
+    # HOME-TOTALS: one entry per membership, complete like the memberships of `GET /v1/me`
+    "/v1/me/attention/summary": "structural: one summary per org of the user's memberships and their sums",
+    "/v1/me/tasks/counts": "structural: seven counters and a total of the dashboard over the user's orgs (ADR-108)",
     "/v1/me/audit": "paged",
     "/v1/me/bundles/recovery": ONE,
     "/v1/me/credentials": "structural: one record per credential kind (closed list)",
     "/v1/me/credentials/{kind}": ONE,
     "/v1/me/devices": "structural: the devices assigned to the user's workgroups (administrative assignments)",
     "/v1/me/github-identities": (
-        "structural: the GitHub accounts, each one connected by an explicit sign-in at GitHub (own ones and company"
-        " ones of the user's organizations; administrative set), and the defaults admins or writers set"
+        "structural: the GitHub accounts, each one connected explicitly (own ones by a sign-in at GitHub; company ones"
+        " of the user's organizations by an admin: the organization's GitHub App registered with the agent tool,"
+        " ADR-681, or the operator's account; administrative set), and the defaults admins or writers set"
     ),
     "/v1/me/invitees": "capped:1000",
     "/v1/me/quotas": "structural: one row per quota window",
-    "/v1/me/subscriptions": "capped:40",
+    # `capped` counts its largest list (module docstring): the own subscriptions, at most 200
+    # (agent_hub.credentials.records.MAX_SUBSCRIPTIONS); beside them `shared`, at most 100
+    # (agent_hub.subscriptions.shared.MAX_SHARED; ADR-703), each with at most 100 sessions under `tasks` (MAX_SESSIONS)
+    "/v1/me/subscriptions": "capped:200",
     "/v1/me/subscriptions/usage": (
-        "structural: one entry per own subscription (at most 40) and per other person's subscription the caller used,"
+        "structural: one entry per own subscription (at most 200) and per other person's subscription the caller used,"
         " one row per person, over a span of at most 92 days"
     ),
-    "/v1/me/subscriptions/history": (
-        "structural: per own subscription (at most 40) and per granted token file one sample per step, at most 400"
-        " steps plus the newest sample before the span (SUB-HISTORY)"
+    "/v1/me/subscriptions/usage/hours": (
+        "structural: one row per hour of a span of at most 92 days (at most 2209, SUB-HOURS), numbers only"
     ),
-    "/v1/me/mailboxes": "capped:100",
+    "/v1/me/subscriptions/summary": (
+        "structural: per own subscription (at most 200), per subscription of another owner the caller's sessions"
+        " may use (at most 100, ADR-703) and per granted token file its figure, the totals per category and provider,"
+        " the preview's points and at most 400 steps of the course, figures only (SUB-SUMMARY)"
+    ),
+    "/v1/me/mailboxes": "capped:200",  # agent_hub.credentials.records.MAX_MAILBOXES
     "/v1/me/personal-rules": "capped:200",  # agent_hub.credentials.records.MAX_PERSONAL_RULES (ADR-478)
     "/v1/me/push-subscriptions": "capped:20",  # agent_hub.push.store.PER_USER (ADR-456)
     "/v1/push/key": ONE,
-    "/v1/me/orchestrator": "structural: the user's one hosted orchestrator (ADR-320)",
+    "/v1/me/orchestrator": "capped:100",
     "/v1/monitoring/overview": "capped:2000",
     "/v1/tasks/{task}/logs/{object}": "structural: the metadata of one stored log object",
     "/v1/tasks/{task}/logs/{object}/chunks/{index}": "structural: one chunk of a log object (bounded size)",
@@ -154,6 +167,7 @@ BOUNDS: dict[str, str] = {
     # ADR-477: the breakdown holds at most 1000 sessions and 1000 work VMs; the summary covers all
     "/v1/tasks/{task}/consumption": "capped:1000",
     "/v1/tasks/{task}/contexts": "capped:1000",
+    "/v1/tasks/{task}/links": "capped:1000",
     "/v1/tasks/{task}/operations": "paged",
     "/v1/tasks/{task}/queue": "capped:10000",
     "/v1/users/lookup": ONE,
@@ -165,6 +179,8 @@ BOUNDS: dict[str, str] = {
     "/v1/workgroups/{wg}/placement": "structural: the workgroup's one default device and VM",
     "/v1/workgroups/{wg}/pr-links": "paged",
     "/v1/workgroups/{wg}/pr-links/{epoch}/{tag}": ONE,
+    # ADR-650: at most 1000 rows, 100 tasks and 200 sessions per task, each cut said with its `*truncated` flag
+    "/v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}": "capped:1000",
     "/v1/workgroups/{wg}/device-candidates": "paged",
     "/v1/workgroups/{wg}/tasks": "paged",
     "/v1/wraps": KEYS,

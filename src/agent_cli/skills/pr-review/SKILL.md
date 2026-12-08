@@ -61,7 +61,7 @@ agent gate record --task <uuid> --stage review-1 --dimension quality --vendor <f
 Then the same two dimensions with `--vendor <second-slot provider>` and `--stage review-2`.
 
 `--head` is lowercased and then compared as a string, so use the full
-40-character SHA for every gate of a task; a short SHA counts as another head. A `review-2` gate is
+40-character SHA (64 in a SHA-256 repository) for every gate of a task; a short SHA counts as another head. A `review-2` gate is
 refused unless the latest `review-1` gates of both dimensions are `approved`,
 by the first-slot provider, at that same head. `--agent` names the finished
 `pr-reviewer-<dimension>` row of that stage and provider; the inner-loop
@@ -206,13 +206,15 @@ A write hold does not keep Ready. A newer well-formed second-run comment
 with `blocks_merge` false clears that. A comment that does not parse, whose
 declaration or human record is invalid (including a missing prompt or a
 missing record), whose visible sentence does not match `blocks_merge`, whose
-pass-run titles do not name one shared non-empty model, or whose
+pass-run titles do not name one shared non-empty review session, or whose
 `blocks_merge` is not that boolean paired with a counted `defects`, does not
 clear an older blocking comment and does not itself return the pull request
 to draft. Under the standard that
 comment leaves the second review missing (`second review comment missing`).
 For an opener on the exception list, that absence does not fail Ready. The
-guard does not judge that model name. Posted before the first run, the second
+guard does not judge that name. The titles and the lanes name the review
+session (`Review session <ID>`, provider `agent`), never a vendor or a model
+of AI; older comments that name a model stay readable. Posted before the first run, the second
 comment still does not replace the first-run comment. If the only review comment is the second run, the result is
 `review completion comment missing`. The comment Ready reads is the first
 run. A pass run there that does not name one shared non-empty model in both

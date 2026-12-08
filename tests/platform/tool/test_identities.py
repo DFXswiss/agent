@@ -33,11 +33,16 @@ from .hubfake import HubFake, Json, User, now_ms_text
 from .seeding import assign_device, new_task, reader
 from .test_devicereq import fake_gh
 
+CHOICES = (
+    Path(__file__).resolve().parents[3] / "contracts/fixtures/api/github-identities-list.response/valid/choices.json"
+)
+"""The answer the hub's test produces (`tests/platform/hub/github/test_choices.py`)."""
 SEED = b64u_encode(b"s" * 32)
 PUBLIC = "ssh-ed25519 " + base64.b64encode(b"\0\0\0\x0bssh-ed25519\0\0\0\x20" + b"k" * 32).decode()
 SIGNING_KEY = {"alg": "ssh-ed25519", "seed": SEED, "public": PUBLIC, "github_key_id": 9}
 BODY = {"token": "gho_secret", "login": "octo", "user_id": 7, "scopes": ["repo"], "created_at": now_ms_text()}
-COMPANY = {**BODY, "token": "ghp_company", "login": "acme-bot", "user_id": 8, "source": "token"}
+COMPANY = {**BODY, "token": "ghp_company", "login": "acme-bot", "user_id": 8, "source": "operator"}
+"""The operator's account (ADR-078 section 7): the one body a device connect still stores for an org (ADR-681)."""
 DEVICE_CODE = {
     "step": "device_code",
     "user_code": "ABCD-1234",
@@ -119,7 +124,10 @@ def company_refusal(tool: Tool, org: str) -> str:
 
 def test_accounts_lists_own_and_company_identities(tool: Tool, hub: HubFake, account: User) -> None:
     org, wg, device = assign_device(tool, hub, account)
-    assert tool.run("github", "accounts")[1] == {"ok": True, "identities": [], "defaults": [], "enablement": []}
+    empty = tool.run("github", "accounts")[1]
+    assert empty == {"ok": True, "identities": [], "defaults": [], "enablement": [], "choices": empty["choices"]}
+    assert wg in {item["wg_id"] for item in empty["choices"]}
+    assert {(tuple(item["usable"]), item["automatic"]) for item in empty["choices"]} == {((), None)}
     main = primary(hub, account, {**BODY, "token": "ghu_minted"}, author=device)
     named = further(hub, account, {**BODY, "login": "octo-work", "name": "Octo Work", "signing_key": SIGNING_KEY})
     stale = further(hub, account, epoch=9)
@@ -146,6 +154,16 @@ def test_accounts_lists_own_and_company_identities(tool: Tool, hub: HubFake, acc
         "updated_at": found[shared]["updated_at"],
     }
     assert [(item["scope"], item["scope_id"]) for item in listed["defaults"]] == [("org", org), ("wg", wg)]
+    # E-58: what a task of the workgroup may choose and "Automatic" as the hub computes them, printed as they are
+    own = [entry["id"] for entry in listed["identities"] if entry["owner_kind"] == USER]
+
+    def choice() -> Json:
+        return next(item for item in tool.run("github", "accounts")[1]["choices"] if item["wg_id"] == wg)
+
+    assert choice() == {"wg_id": wg, "usable": own, "usable_others": [], "automatic": None}
+    state_of(hub).enabled[shared] = [wg]
+    # the user's private org: never a company one; a task of another owner offers none of the user's own (ADR-628)
+    assert choice() == {"wg_id": wg, "usable": own, "usable_others": [], "automatic": None}
     text = json.dumps(listed)
     assert all(secret not in text for secret in ("gho_secret", "ghu_minted", "ghp_company", SEED))
     # a record gone between the list and its read is left out; any other failure of the read fails the command
@@ -155,6 +173,17 @@ def test_accounts_lists_own_and_company_identities(tool: Tool, hub: HubFake, acc
     hub.hooks[("GET", path)] = lambda body, request: (500, {"error": "unavailable"})
     assert tool.run("github", "accounts")[1]["hub_error"] == "unavailable"
     del hub.hooks[("GET", path)]
+
+
+def test_accounts_print_the_choices_of_the_hub(tool: Tool, hub: HubFake, account: User) -> None:
+    """E-58: the shared fixture the hub's test produces - the tool prints the hub's `choices` as they are."""
+    assign_device(tool, hub, account)
+    answer = json.loads(CHOICES.read_text())
+    hub.hooks[("GET", "/v1/me/github-identities")] = serve(answer)
+    code, listed = tool.run("github", "accounts")
+    assert code == 0, listed
+    assert listed["choices"] == answer["choices"]
+    assert [item["automatic"] for item in listed["choices"]] == [None, "01930051-0000-7000-8000-000000000051"]
 
 
 def test_own_records_are_checked_like_the_primary_one(tool: Tool, hub: HubFake, account: User) -> None:
@@ -186,7 +215,8 @@ def test_own_records_are_checked_like_the_primary_one(tool: Tool, hub: HubFake, 
         hub.hooks[("GET", f"/v1/github-identities/{identity}")] = serve(served)
         assert entries(tool)[identity]["code"] == code
     # a malformed list is refused as a whole
-    good: Json = {"identities": [], "defaults": []}
+    good: Json = {"identities": [], "defaults": [], "choices": []}
+    pick = {"wg_id": uuid7(), "usable": [identity], "automatic": None}
     meta = {
         "id": identity,
         "owner_id": account.id,
@@ -198,6 +228,7 @@ def test_own_records_are_checked_like_the_primary_one(tool: Tool, hub: HubFake, 
         "updated_at": "t",
     }
     default = {"scope": "org", "scope_id": uuid7(), "identity_id": identity, "set_by": account.id, "set_at": "t"}
+    answer_body: Json
     for answer_body in (
         {**good, "identities": None},
         {**good, "defaults": "x"},
@@ -213,12 +244,25 @@ def test_own_records_are_checked_like_the_primary_one(tool: Tool, hub: HubFake, 
         {**good, "enablement": "x"},
         {**good, "enablement": [{"identity_id": identity}]},
         {**good, "enablement": [5]},
+        {"identities": [], "defaults": []},  # the form before E-58: no choices
+        {**good, "choices": "x"},
+        {**good, "choices": [5]},
+        {**good, "choices": [{**pick, "wg_id": 5}]},
+        {**good, "choices": [{**pick, "usable": "x"}]},
+        {**good, "choices": [{**pick, "usable": [5]}]},
+        {**good, "choices": [{**pick, "automatic": 5}]},
+        {**good, "choices": [{**pick, "usable_others": "x"}]},
+        {**good, "choices": [{**pick, "usable_others": [5]}]},
+        {**good, "choices": [{"wg_id": pick["wg_id"], "usable": []}]},
     ):
         hub.hooks[("GET", "/v1/me/github-identities")] = serve(answer_body)
         assert tool.run("github", "accounts")[1]["reason"] == "response_invalid", answer_body
     # a hub before ADR-113 sends no enablement
     hub.hooks[("GET", "/v1/me/github-identities")] = serve(good)
     assert tool.run("github", "accounts")[1]["enablement"] is None
+    # a hub before ADR-628 sends no `usable_others`: the choice is printed without it
+    hub.hooks[("GET", "/v1/me/github-identities")] = serve({**good, "choices": [pick]})
+    assert tool.run("github", "accounts")[1]["choices"] == [pick]
 
 
 # --- primary, remove ---
@@ -384,7 +428,7 @@ def device_opens(hub: HubFake, device: str, org: str, identity: str) -> object:
 
 def test_company_account_connect(tool: Tool, hub: HubFake, account: User) -> None:
     org, _wg, device = assign_device(tool, hub, account)
-    done = {"step": "done", "login": "acme-bot", "source": "token", "signing": "registered", "body": COMPANY}
+    done = {"step": "done", "login": "acme-bot", "source": "operator", "signing": "registered", "body": COMPANY}
     relay(hub).script["github.connect"] = [[(done, True)]]
     argv = ("github", "connect", "--org", org, "--token", "-", "--signing-key", "--wait", "5")
     code, connected = tool.run(*argv, stdin="ghp_company\n")
@@ -400,7 +444,7 @@ def test_company_account_connect(tool: Tool, hub: HubFake, account: User) -> Non
         "org_id": org,
         "version": 1,
         "login": "acme-bot",
-        "source": "token",
+        "source": "operator",
         "signing": "registered",
     }
     # the org goes along in plaintext for the hub's admin check, the options only inside the sealed request
@@ -416,18 +460,28 @@ def test_company_account_connect(tool: Tool, hub: HubFake, account: User) -> Non
     }
     assert "ghp_company" not in json.dumps(connected)
     assert entries(tool)[identity]["status"] == "company"
-    # a reconnect fills the same record (version 2) under a new epoch; the device flow's answer without `signing`
-    renewed = {**COMPANY, "token": "ghu_renewed", "source": "device_flow"}
+    # a reconnect fills the same record (version 2) under a new epoch; the answer without `signing`
+    renewed = {**COMPANY, "token": "ghp_renewed"}
     relay(hub).script["github.connect"] = [
         [(DEVICE_CODE, False), ({"step": "done", "login": "acme-bot", "body": renewed}, True)]
     ]
     code, again = tool.run("github", "connect", "--org", org, "--identity", identity, "--wait", "5")
     assert code == 0, again
-    assert (again["identity_id"], again["version"], again["source"]) == (identity, 2, "device_flow")
+    assert (again["identity_id"], again["version"], again["source"]) == (identity, 2, "operator")
     assert "signing" not in again
     assert opened(hub, again["request_id"]) == {"org_id": org}
     assert device_opens(hub, device, org, identity) == renewed
     assert state_of(hub).records[identity]["epoch"] == 2
+    # a person's token is no company account (ADR-681): refused, the record stays as it is
+    for source in ("device_flow", "token", None):
+        person = {key: value for key, value in {**COMPANY, "source": source}.items() if value is not None}
+        relay(hub).script["github.connect"] = [[({"step": "done", "login": "acme-bot", "body": person}, True)]]
+        code, refused = tool.run("github", "connect", "--org", org, "--identity", identity, "--wait", "5")
+        assert (code, refused["error"], refused["reason"]) == (1, "github_app_refused", "token_company"), source
+        assert "agent-platform" not in refused["next"]
+        assert "--app-id" in refused["next"]
+        assert "ghp_company" not in json.dumps(refused)
+        assert (state_of(hub).records[identity]["version"], device_opens(hub, device, org, identity)) == (2, renewed)
 
 
 def test_company_flow_continued_and_refused(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
@@ -610,7 +664,9 @@ def test_the_repair_re_seals_a_current_record_a_replaced_agent_wrote(
     try:
         assert identities.rewrap_own(opened, Resigner(opened)) == 0  # nobody replaced: nothing to re-seal
         monkeypatch.setattr(
-            Resigner, "key", lambda _self, author, _ts: account.identity.sig_public() if author == replaced else None
+            Resigner,
+            "key",
+            lambda _self, author, _ts, _epoch: account.identity.sig_public() if author == replaced else None,
         )
         assert identities.rewrap_own(opened, Resigner(opened)) == 1
         records = state_of(hub).records
@@ -641,7 +697,9 @@ def test_a_company_record_a_revoked_agent_wrote_names_the_reconnect(
 ) -> None:
     """ADR-082 section 9.14: the devices refuse a company record whose newest version a revoked agent (one a new
     pairing superseded) wrote, and only a device can open it - `github accounts` says so and names the reconnect into
-    the same record; a record of an author that is not revoked, or one that cannot be read, names nothing."""
+    the same record - a GitHub App with its App ID and key file (ADR-681), any other company record (the operator's
+    account) through the device; a record of an author that is not revoked, or one that cannot be read, names
+    nothing."""
     org, _wg, _device = assign_device(tool, hub, account)
     shared = company(hub, account, org)
     assert "code" not in entries(tool)[shared]
@@ -652,6 +710,14 @@ def test_a_company_record_a_revoked_agent_wrote_names_the_reconnect(
         "author_not_writer",
         f"agent-platform github connect --org {org} --identity {shared}",
     )
+    # a GitHub App: `--org` without `--app-id` refuses every body but the operator's account (ADR-681)
+    state_of(hub).records[shared]["app"] = {"app_id": 4242, "slug": "acme-agent"}
+    found = entries(tool)[shared]
+    assert (found["code"], found["next"]) == (
+        "author_not_writer",
+        f"agent-platform github connect --org {org} --app-id 4242 --private-key <file> --identity {shared}",
+    )
+    state_of(hub).records[shared]["app"] = None
     for status, error in ((403, "forbidden"), (404, "not_found")):
         hub.hooks[("GET", f"/v1/github-identities/{shared}")] = refusing(status, error)
         assert "code" not in entries(tool)[shared], error
@@ -701,18 +767,43 @@ def test_company_account_from_the_github_cli_login_and_app_choice(
 ) -> None:
     org, _wg, device = assign_device(tool, hub, account)
     gh = fake_gh(tmp_path, 'test "$*" = "auth token --hostname github.com" && printf "ghp_company\\n"')
-    relay(hub).script["github.connect"] = [[({"step": "done", "login": "acme-bot", "body": COMPANY}, True)]]
+    # the GitHub CLI login of a person is no company account (ADR-681): the device's answer is not stored
+    cli_body = {**COMPANY, "source": "token"}
+    relay(hub).script["github.connect"] = [[({"step": "done", "login": "acme-bot", "body": cli_body}, True)]]
     argv = ("github", "connect", "--from-gh", "--org", org, "--wait", "5")
-    code, connected = tool.run(*argv, env={"AGENT_PLATFORM_GH": gh})
-    assert (code, connected["status"], connected["owner"]) == (0, "connected", "org"), connected
-    assert opened(hub, connected["request_id"]) == {"token": "ghp_company", "org_id": org}
-    assert device_opens(hub, device, org, connected["identity_id"]) == COMPANY
+    code, refused = tool.run(*argv, env={"AGENT_PLATFORM_GH": gh})
+    assert (code, refused["error"], refused["reason"]) == (1, "github_app_refused", "token_company"), refused
+    assert state_of(hub).records == {}
+    assert "ghp_company" not in json.dumps(refused)
     # the device flow of a chosen app, for an own account to reconnect
     identity = uuid7()
+    oauth = ("github", "connect", "--app", "oauth_app", "--identity", identity, "--wait", "5")
+    assert tool.run(*oauth)[1]["error"] == "no_device"  # no device runs the OAuth App's sign-in (the hub's `can`)
+    relay(hub).features[device] = ["github.oauth_app", "github.ways"]
     relay(hub).script["github.connect"] = [[({"step": "done", "login": "octo", "identity_id": identity}, True)]]
-    code, own = tool.run("github", "connect", "--app", "oauth_app", "--identity", identity, "--wait", "5")
+    code, own = tool.run(*oauth)
     assert code == 0, own
     assert opened(hub, own["request_id"]) == {"app": "oauth_app", "identity_id": identity}
+
+
+def test_a_company_connect_the_device_ends_before_github_is_refused(tool: Tool, hub: HubFake, account: User) -> None:
+    """A device ends a company connect for an organization that is not the operator's with `flow_unavailable` before
+    any call to GitHub (ADR-681): the tool names it as the refusal of a person's token; other failures and the same
+    failure without `--org` stay `device_request_failed`."""
+    org, _wg, _device = assign_device(tool, hub, account)
+    unavailable = {"step": "failed", "code": "flow_unavailable"}
+    for argv in (("--org", org), ("--org", org, "--app", "github_app")):
+        relay(hub).script["github.connect"] = [[(unavailable, True)]]
+        code, refused = tool.run("github", "connect", *argv, "--wait", "5")
+        assert (code, refused["error"], refused["reason"]) == (1, "github_app_refused", "token_company"), argv
+        assert "--app-id" in refused["next"]
+    assert state_of(hub).records == {}
+    relay(hub).script["github.connect"] = [[({"step": "failed", "code": "upstream_error"}, True)]]
+    failed = tool.run("github", "connect", "--org", org, "--wait", "5")[1]
+    assert (failed["error"], failed["failure"]) == ("device_request_failed", "upstream_error")
+    relay(hub).script["github.connect"] = [[(unavailable, True)]]
+    failed = tool.run("github", "connect", "--wait", "5")[1]
+    assert (failed["error"], failed["failure"]) == ("device_request_failed", "flow_unavailable")
 
 
 @pytest.mark.parametrize(

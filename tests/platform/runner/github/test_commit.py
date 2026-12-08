@@ -391,7 +391,9 @@ def test_parent_answers_outside_the_git_format(store_dsn: str, tmp_path: Path) -
 def executor_ctx(r: R10, found: Any, data: dict[str, Any], op_id: str | None = None) -> OperationContext:
     return OperationContext(
         context=r.ok.env.context,
-        operation=SimpleNamespace(id=op_id or uuid7(), type="github.commit", actor_id=found.owner_id),  # type: ignore[arg-type]
+        operation=SimpleNamespace(  # type: ignore[arg-type]
+            id=op_id or uuid7(), type="github.commit", actor_id=found.owner_id, owner_id=found.owner_id
+        ),
         session=found,
         params={"repo": REPO, "branch": "work", "message": "M."},
         data=data,
@@ -655,6 +657,28 @@ def test_read_export_needs_the_manifest_first(tmp_path: Path) -> None:
         read(tmp_path, b"", "0" * 64)
     with pytest.raises(SnapshotInvalid):
         snapshot.read_blob(tmp_path, "e" * 40)
+
+
+def test_blobs_of_a_sha256_repository_are_stored_and_read_by_their_sha256_id(tmp_path: Path) -> None:
+    data = b"A"
+    manifest = {"files": [entry("a", data)], "skipped": []}
+    raw = json.dumps(manifest).encode()
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w") as out:
+        for name, content in ((snapshot.MANIFEST, raw), ("a", data)):
+            info = tarfile.TarInfo(name)
+            info.size = len(content)
+            out.addfile(info, io.BytesIO(content))
+    export = tmp_path / "export.tar"
+    export.write_bytes(buffer.getvalue())
+    found = snapshot.read_export(export, hashlib.sha256(raw).hexdigest(), tmp_path / "blobs", gitobj.SHA256)
+    blob = gitobj.blob_sha(data, gitobj.SHA256)
+    assert found.files["a"].blob == blob
+    assert snapshot.read_blob(tmp_path, blob) == data
+    (tmp_path / "blobs" / blob).write_bytes(b"B")
+    for name in (blob, blob[:63], "../" + blob[3:]):  # altered, and names that are no object ID
+        with pytest.raises(SnapshotInvalid):
+            snapshot.read_blob(tmp_path, name)
 
 
 # -- modes (HOT-62) --------------------------------------------------------------------------------------------------

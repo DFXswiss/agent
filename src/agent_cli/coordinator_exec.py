@@ -23,6 +23,43 @@ from .runtime import Completed
 _SIGTERM_GRACE_S = 2
 
 _CLEAR_GITHUB = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GH_CONFIG_DIR")
+# The only variables of this process a local check command in a task worktree
+# keeps: process basics, locale, the agent home path, the operator settings of
+# the A38 runner (a38.py, a38_job_adapters/common.py) and the Docker endpoint
+# settings: the local endpoint its adapters use, and the TLS pair a check
+# command needs for a remote DOCKER_HOST, so a kept DOCKER_HOST is never passed
+# without them. Store DSNs, provider keys and every other value of
+# the coordinator stay here; the caller adds the check's own metadata through
+# ``env``.
+CHECK_ENV_KEEP = frozenset(
+    {
+        "PATH",
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "SHELL",
+        "TMPDIR",
+        "TERM",
+        "TZ",
+        "LANG",
+        "LANGUAGE",
+        "AGENT_HOME",
+        "A38_LOCAL_CI_REVISION",
+        "A38_MAX_IN_FLIGHT",
+        "A38_LOCK_ROOT",
+        "A38_LOCK_POLL_SECONDS",
+        "DOCKER_HOST",
+        "DOCKER_CONTEXT",
+        "DOCKER_CONFIG",
+        "DOCKER_TLS_VERIFY",
+        "DOCKER_CERT_PATH",
+    }
+)
+CHECK_ENV_KEEP_PREFIX = "LC_"
+# Names, separated by whitespace or commas, of further variables of this
+# process the operator lets a local check keep, such as the companion checkout
+# variable a repository's A38 compose job names.
+CHECK_ENV_KEEP_EXTRA = "AGENT_CHECK_ENV_KEEP"
 _CHILD_LOCK = threading.RLock()
 _EXEC_UNMASKED = (
     'import os,signal,sys\n'
@@ -267,8 +304,12 @@ def run_bounded(
     stderr_path: str | None = None,
     status_path: str | None = None,
     pid_path: str | None = None,
+    inherit_environment: bool = True,
 ) -> Completed:
     """Run argv with a hard timeout; kill the process group on expiry.
+
+    ``inherit_environment`` False starts the child from ``check_environment()``
+    instead of this process's whole environment; ``env`` is added on top.
 
     When ``on_start`` is given, the timeout starts after it returns, so the
     child can run for the duration of that callback plus ``timeout``.
@@ -289,7 +330,7 @@ def run_bounded(
         not stdout_path or not stderr_path or not status_path or not pid_path
     ):
         return Completed(127, "", "lane capture paths are required")
-    run_env = dict(os.environ)
+    run_env = dict(os.environ) if inherit_environment else check_environment()
     if env is not None:
         run_env.update(env)
     if clear_ambient_github:
@@ -318,6 +359,16 @@ def run_bounded(
         status_path=status_path,
         pid_path=pid_path,
     )
+
+
+def check_environment() -> dict[str, str]:
+    """The allow-listed part of this process's environment for a local check."""
+    extra = set(os.environ.get(CHECK_ENV_KEEP_EXTRA, "").replace(",", " ").split())
+    return {
+        key: value
+        for key, value in os.environ.items()
+        if key in CHECK_ENV_KEEP or key in extra or key.startswith(CHECK_ENV_KEEP_PREFIX)
+    }
 
 
 def _run_process(

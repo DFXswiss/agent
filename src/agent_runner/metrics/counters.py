@@ -13,6 +13,7 @@ Device counters are read from the daemon at each sample; the areas that count th
 | `agent_runner_vm_room_checks_total{result}` | `VmEnv.room_checks` of the shared VM manager (HOT-32), else 0 |
 | `agent_runner_device_reads_slow_total` | `sessions.readwatch.watch_for(context).slow` (HOT-46) |
 | `agent_runner_device_target_moved_idle_total` | `github.moved_target.counts(context).found` (ADR-497) |
+| `agent_runner_github_identity_foreign_total` | `github.identity.foreign_counts(context).total` (ADR-628) |
 | `agent_runner_operator_github_connects_total` | `github.operator.state_for(context).connects` (KOR-27) |
 | `agent_runner_operator_github_connect_failures_total` | `github.operator.state_for(context).failures` (KOR-27) |
 | `agent_runner_workvm_starts_total` | `WorkVms.start_times.starts` (`metrics.workvm`) |
@@ -21,6 +22,7 @@ Device counters are read from the daemon at each sample; the areas that count th
 | `agent_runner_workvm_start_failures_total` | `WorkVms.start_times.failures` (`metrics.workvm`, HOT-42) |
 | `agent_runner_workvm_start_<phase>_seconds_total` | `WorkVms.start_times.seconds[<phase>]` (`metrics.workvm`) |
 | `agent_runner_workvm_step_failures_total` | `WorkVms.step_failures` (`metrics.workvm`) |
+| `agent_runner_device_loop_stalls_total` | `loopwatch.stalls(context)`: the `loop_stalled` alerts of `loop-watch` |
 | `agent_runner_device_self_check_failures_total{reason}` | `SelfCheck.failures[<reason>]` (`selfcheck.check`) |
 | `agent_runner_device_self_restarts_total{reason}` | `SelfCheck.restarts[<reason>]`, kept in the store across daemons |
 
@@ -38,9 +40,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from agent_runner.github import identity as github_identity
 from agent_runner.github import moved_target
 from agent_runner.github import operator as operator_github
-from agent_runner.metrics import workvm
+from agent_runner.metrics import loopwatch, workvm
 from agent_runner.orgs import audit
 from agent_runner.selfcheck import check as selfcheck
 from agent_runner.sessions import readwatch
@@ -207,6 +210,11 @@ DEVICE_COUNTERS = (
         moved_target.found_total,
     ),
     DeviceCounter(
+        "agent_runner_github_identity_foreign_total",
+        "GitHub steps refused because they named another person's own GitHub account than the task owner's (ADR-628).",
+        github_identity.foreign_total,
+    ),
+    DeviceCounter(
         "agent_runner_workvm_starts_total",
         "Work VMs started (from the warm pool or cloned on demand).",
         workvm.starts,
@@ -238,6 +246,11 @@ DEVICE_COUNTERS = (
         "agent_runner_workvm_step_failures_total",
         "Steps of the work VM passes (health, idle, reconcile, ...) that failed unexpectedly.",
         workvm.step_failures,
+    ),
+    DeviceCounter(
+        "agent_runner_device_loop_stalls_total",
+        "Stalls of the runner's event loop above one second (runner.alert loop_stalled).",
+        loopwatch.stalls,
     ),
     *(
         DeviceCounter(

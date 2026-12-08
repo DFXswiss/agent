@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 import time
+from collections.abc import Iterable
 from typing import Any
 from urllib.parse import quote
 
@@ -15,7 +16,9 @@ from .coordinator_common import (
     redact,
     repository_push_permission,
 )
+from .driver_ids import without_driver_ids
 from .store import StoreError
+from . import object_ids
 
 RESULT_MARKER_PREFIX = "<!-- agent-conflicts:result:v1:"
 MERGEABLE_ATTEMPTS = 4
@@ -132,7 +135,7 @@ def _validate_pull(data: Any, label: str) -> dict[str, Any]:
             raise ConflictTransientError(f"{label} {field} is unreadable")
         if (
             field.endswith(".sha")
-            and re.fullmatch(r"[0-9a-fA-F]{40}", value) is None
+            and object_ids.FULL_ANY_CASE_RE.fullmatch(value) is None
         ):
             raise ConflictTransientError(f"{label} {field} is unreadable")
         if field.endswith(".ref") and not value:
@@ -278,7 +281,7 @@ def read_remote_head(runner: Runner, head_repo: str, head_ref: str) -> str:
         raise ConflictTransientError("publication branch lookup did not return an object")
     obj = data.get("object")
     sha = obj.get("sha") if isinstance(obj, dict) else None
-    if not isinstance(sha, str) or re.fullmatch(r"[0-9a-fA-F]{40}", sha) is None:
+    if not isinstance(sha, str) or object_ids.FULL_ANY_CASE_RE.fullmatch(sha) is None:
         raise ConflictTransientError("publication branch head is unreadable")
     return sha.lower()
 
@@ -345,15 +348,20 @@ def post_comment_once(
     login: str,
     comment_id: int,
     body: str,
+    driver_ids: Iterable[str] = (),
 ) -> bool:
-    """Post a marked comment unless the worker already posted that marker."""
+    """Post a marked comment unless the worker already posted that marker.
+
+    The comment names none of ``driver_ids`` (ADR-657, ``driver_ids.without_driver_ids``).
+    """
     marker = result_marker(comment_id)
     if find_result_comment(runner, repo, number, login=login, marker=marker) is not None:
         return False
+    text = without_driver_ids(driver_ids, body)
     _post(
         runner,
         ["gh", "api", "-X", "POST", f"repos/{repo}/issues/{number}/comments",
-         "-f", f"body={marker}\n{redact(body, limit=8000)}"],
+         "-f", f"body={marker}\n{redact(text, limit=8000)}"],
         "comment failed",
     )
     return True

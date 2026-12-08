@@ -116,8 +116,9 @@ def test_the_resolution_takes_parameter_session_task_defaults_primary_operator_i
         await env.add_ck(owner=ORG_A)
         await env.add_ck(owner=ORG_B)
         second = hub.add(identity_body(login="alice-two", user_id=201), owner=ALICE)
-        wg_default = hub.add(identity_body(login="octo-org"), owner=ORG_A, kind="org")
-        org_default = hub.add(identity_body(login="octo-org-two"), owner=ORG_A, kind="org")
+        # a token of an organization acts only as the operator's account (ADR-681 section 7)
+        wg_default = hub.add(identity_body(login="octo-org", source="operator"), owner=ORG_A, kind="org")
+        org_default = hub.add(identity_body(login="octo-org-two", source="operator"), owner=ORG_A, kind="org")
         operator = hub.add(identity_body(login="op-account", source="operator"), owner=ORG_B, kind="org")
         env.context.config.operator_github_org = ORG_B
         defaults = [("wg", WG_A, wg_default), ("org", ORG_A, org_default)]
@@ -208,18 +209,83 @@ def test_defaults_the_actor_may_not_use_are_skipped_unreadable_ones_hold(store_d
             assert (await resolve(env)).identity_id == primary, defaults
         no_key = hub.add(identity_body(), owner=ORG_A, kind="org", epoch=3)  # the epoch's wrap did not arrive yet
         by_member = hub.add(identity_body(), owner=ORG_A, kind="org", author="bob")
+        # a person's token stored as a company account (no `source:"operator"`) does not act (ADR-681 section 7)
+        person_token = hub.add(identity_body(login="octo-org"), owner=ORG_A, kind="org")
         hub.refusals[pid("refused")] = (403, {"error": "forbidden"})
-        for unreadable in (no_key, by_member, pid("gone"), pid("refused")):
+        for unreadable in (no_key, by_member, person_token, pid("gone"), pid("refused")):
             await choose(env.pool, defaults=[("wg", WG_A, unreadable)])
             assert await refused(env) == "github_not_connected", unreadable  # held, never the personal account
+        await choose(env.pool)
+        assert await refused(env, {"github_identity": person_token}) == "github_not_connected"  # as a record that
+        # does not open
         # a company record of the task's organization for somebody who is no member of it: skipped
-        usable = hub.add(identity_body(login="octo-org"), owner=ORG_A, kind="org")
+        usable = hub.add(identity_body(login="octo-org", source="operator"), owner=ORG_A, kind="org")
         await choose(env.pool, defaults=[("org", ORG_A, usable)])
         # ...and on this device zed's own connection could never arrive (no `cred` reader of zed): unavailable at once
         assert await refused(env, actor=ZED) == "identity_unavailable"
         assert (await resolve(env)).identity_id == usable
 
     run(store_dsn, body)
+
+
+def test_a_company_record_of_a_revoked_agent_fails_at_once_and_never_falls_back(store_dsn: str) -> None:
+    """ADR-432: a company record written by any active agent of an admin acts; one whose author was revoked fails
+    at once (`identity_unavailable`, never held) with the account, the reason and the one step - as an explicit
+    choice, a task choice or a default, fetched or cached - and is never replaced by the person's own account."""
+    world = two_orgs()
+    log = world.orgs[ORG_A].log
+    log.agent_add("alice", "bot", "alice", 1, alongside=True)
+    log.agent_add("alice", "bot2", "alice", 2, alongside=True)
+    log.agent_add("alice", "bot3", "alice", 3, alongside=True)
+    log.add("remove", "alice", subject=pid("bot3"))
+
+    async def body(env: Env, hub: IdentityHub) -> None:
+        await legacy(env)  # the person's own account, which must never stand in
+        await env.add_ck(owner=ORG_A)
+        actives = []
+        for author in ("bot", "bot2"):  # two agents of the same admin at once
+            actives.append(
+                hub.add(
+                    identity_body(login=f"octo-{author}", source="operator"), owner=ORG_A, kind="org", author=author
+                )
+            )
+            assert (await resolve(env, {"github_identity": actives[-1]})).identity_id == actives[-1]
+        fetched = hub.add(identity_body(login="octo-gone", source="operator"), owner=ORG_A, kind="org", author="bot3")
+        cached = hub.add(identity_body(login="octo-kept", source="operator"), owner=ORG_A, kind="org", author="bot3")
+        found = identities.Identity(cached, ORG_A, "org", False, 1, hub.served[cached].record)
+        async with env.pool.connection() as conn:
+            await identities._store(conn, found)  # cached while its author was still active
+
+        async def fails(record: str, params: dict[str, Any] | None = None) -> None:
+            with pytest.raises(CheckFailed) as failed:
+                await resolve(env, params)
+            message = identity.AUTHOR_REVOKED.format(identity=record, org=ORG_A)
+            assert (failed.value.code, failed.value.message) == ("identity_unavailable", message)
+            assert "agent-platform github connect --org" in message
+            assert "author_revoked" in message
+
+        for record in (fetched, cached):
+            await fails(record, {"github_identity": record})
+            await choose(env.pool, task_choice=record)
+            await fails(record)
+            await choose(env.pool, defaults=[("wg", WG_A, record)])
+            await fails(record)
+            await choose(env.pool)
+        with pytest.raises(CheckFailed) as failed:
+            await identity.refuse_revoked(env.context, found)
+        assert failed.value.code == "identity_unavailable"
+        active = await identities.meta(env.context, actives[-1])
+        assert active is not None
+        await identity.refuse_revoked(env.context, active)  # bot2's record verifies: nothing raised
+        stray = hub.add(identity_body(), owner=ORG_A, kind="org", author="bob")  # a member who is no admin
+        refused_other = identities.Identity(stray, ORG_A, "org", False, 1, hub.served[stray].record)
+        await identity.refuse_revoked(env.context, refused_other)  # another refusal: the caller's own answer
+
+    async def main() -> None:
+        async with kit_env(store_dsn, world) as env:
+            await body(env, IdentityHub(env.hub).install())
+
+    asyncio.run(main())
 
 
 def test_without_an_own_connection_only_a_credential_reader_waits_any_other_device_names_the_repair(
@@ -342,7 +408,7 @@ def test_a_company_account_acts_only_in_the_workgroups_it_is_enabled_for(store_d
     async def body(env: Env, hub: IdentityHub) -> None:
         primary = await legacy(env)
         await env.add_ck(owner=ORG_A)
-        company = hub.add(identity_body(login="octo-org"), owner=ORG_A, kind="org")
+        company = hub.add(identity_body(login="octo-org", source="operator"), owner=ORG_A, kind="org")
         elsewhere = [(company, pid("a/wg/one"))]
         await choose(env.pool, defaults=[("wg", WG_A, company)])  # a hub before ADR-113: no enablement known
         assert (await resolve(env)).identity_id == company
@@ -358,7 +424,8 @@ def test_a_company_account_acts_only_in_the_workgroups_it_is_enabled_for(store_d
         # the operator's account of the task's own organization: E-06 fallback where it is not enabled
         await cache.purge(env.context, ALICE, "github")
         del env.hub.records[(ALICE, "github")]
-        operator = hub.add(identity_body(login="op-a", source="operator"), owner=ORG_A, kind="org")
+        # the newest record with the operator's token (the company record above holds one as well, written earlier)
+        operator = hub.add(identity_body(login="op-a", source="operator"), owner=ORG_A, kind="org", ts=1_795_000_100.0)
         env.context.config.operator_github_org = ORG_A
         await choose(env.pool, enabled=[])
         await identities.sync_owner(env.context, ORG_A)
@@ -405,9 +472,10 @@ def test_the_resolved_precheck_checks_the_account_once_and_passes_the_identity_o
             identity.current()  # reset after the check
         await env.add_ck(owner=ORG_A)
         cases = [
-            (identity_body(token=TOKEN, user_id=999), "identity_unavailable"),  # the token is another account's
-            ({"token": TOKEN, "login": "octo-user"}, "identity_unavailable"),  # no account ID in the record
-            (identity_body(token="double-revoked-token"), "github_not_connected"),  # 401
+            # the token is another account's
+            (identity_body(token=TOKEN, user_id=999, source="operator"), "identity_unavailable"),
+            ({"token": TOKEN, "login": "octo-user", "source": "operator"}, "identity_unavailable"),  # no account ID
+            (identity_body(token="double-revoked-token", source="operator"), "github_not_connected"),  # 401
         ]
         for record_body, code in cases:
             chosen = hub.add(record_body, owner=ORG_A, kind="org")
@@ -415,7 +483,7 @@ def test_the_resolved_precheck_checks_the_account_once_and_passes_the_identity_o
                 await check(request_of(env, params={"github_identity": chosen}))
             assert failed.value.code == code
         github.faults({"route": "GET /user", "kind": "error", "status": 503, "times": 1})
-        fresh = hub.add(identity_body(token=OTHER_TOKEN, user_id=102), owner=ORG_A, kind="org")
+        fresh = hub.add(identity_body(token=OTHER_TOKEN, user_id=102, source="operator"), owner=ORG_A, kind="org")
         with pytest.raises(CheckFailed) as failed:
             await check(request_of(env, params={"github_identity": fresh}))
         assert (failed.value.code, failed.value.message) == ("upstream_error", identity.ACCOUNT_FAILED)
@@ -623,7 +691,8 @@ def test_the_not_reader_message_names_the_explicit_confirmation_as_repair() -> N
     message = identity.NOT_READER
     assert '`agent-platform org catch-up --org <org_id> --trust "<org name>"`' in message
     assert "Settings > Connected agents > Organizations to confirm" in message
-    assert "also not your own as an admin" in message
+    # ADR-628: the owner's connection, named in the third person
+    assert "also not the owner's own as an admin" in message
     assert "rotate --force" not in message
     assert "use the agent tool once" not in message
 

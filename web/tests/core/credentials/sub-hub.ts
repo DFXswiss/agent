@@ -7,6 +7,7 @@ import type { Sealed } from '../../../src/core/crypto/signed';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { type actor, TS } from '../log/world';
 import { sealed } from '../github/identity-hub';
+import { account, answer, part, section, SUMMARY, variant } from '../subscriptions/answer';
 import { credWorld, type CredWorld } from './world';
 
 export const A = '0190f000-0000-7000-8000-0000000000c1';
@@ -60,6 +61,30 @@ export class SubHub {
         reading: row.reading,
       })),
     }));
+    // the figures of "My subscriptions": every record in "DFX Workspace", none measured (the figures themselves are
+    // the subject of tests/ui/subscriptions.test.tsx)
+    t.client.on(SUMMARY, () => {
+      const keys = [...this.rows.keys()];
+      const at = Date.parse(TS);
+      return answer(
+        at,
+        variant(
+          at,
+          keys.map((key) => account(key)),
+          {
+            sections:
+              keys.length === 0
+                ? []
+                : [
+                    section(
+                      'workspace',
+                      keys.map((key) => part(key, null, 'unmeasured')),
+                    ),
+                  ],
+          },
+        ),
+      );
+    });
   }
 
   handle(method: string, id: string, body: Record<string, unknown>) {
@@ -86,11 +111,14 @@ export class SubHub {
     content: unknown,
     extra: Partial<Row> & { author?: Awaited<ReturnType<typeof actor>>; key?: Secret } = {},
   ) {
-    const options: Parameters<typeof sealed>[1] = { id, kind: 'claude_subscription', body: content };
+    // a record written again gets the next version, as every write at the hub does (the web keeps an answer per
+    // listed version, `keptAnswers`)
+    const version = (this.rows.get(id)?.version ?? 0) + 1;
+    const options: Parameters<typeof sealed>[1] = { id, kind: 'claude_subscription', body: content, version };
     if (extra.author !== undefined) options.author = extra.author;
     if (extra.key !== undefined) options.key = extra.key;
     const record = await sealed(this.t, options);
-    this.rows.set(id, { primary: false, record, version: 1, reading: null, ...extra });
+    this.rows.set(id, { primary: false, record, version, reading: null, ...extra });
   }
 
   async opened(id: string): Promise<Record<string, unknown>> {

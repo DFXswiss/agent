@@ -15,7 +15,7 @@ from agent_runner.credentials import cache, identities
 from agent_runner.credentials.cache import _store
 from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import commit, signing
+from agent_runner.github import commit, identity, signing
 from agent_runner.operations.extensions import CheckFailed, OperationContext, OperationFailed
 from agent_runner.orgs.db import session
 from agent_runner.orgs.keys import store_scope_key
@@ -92,8 +92,13 @@ def double_commit(github: GitHub, sha: str) -> Any:
 
 
 def bot_body(**extra: Any) -> dict[str, Any]:
-    """The body of the company account `octo-bot`."""
-    return identity_body(login="octo-bot", user_id=103, token=BOT_TOKEN, **extra)
+    """The body of the company account `octo-bot`: a token of an organization acts only as the operator's account
+    (`source:"operator"`, ADR-681 section 7), so that is its default; `source=None` leaves the source out (a person's
+    token stored as a company account, which no longer acts)."""
+    fields = {"source": "operator", **extra}
+    return identity_body(
+        login="octo-bot", user_id=103, token=BOT_TOKEN, **{k: v for k, v in fields.items() if v is not None}
+    )
 
 
 def test_own_account_with_two_co_authors(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
@@ -222,10 +227,10 @@ def test_the_operators_fallback_commits_as_before_and_other_records_stay_company
 ) -> None:
     """ADR-113 section 2: a person without an own account acts through the operator's account (E-06; here the operator's
     organization is the task's and the record is not enabled for the workgroup); its commit needs no co-author. Without
-    a key it is refused (FIX-03), and unsigned only where the workgroup allows it on request. Another record of that
-    organization without the operator's token cannot act while it is not enabled; enabled and named for the commit, it
-    is a company account: signed, and without a co-author line, since the person has no own account to name - the
-    commit is never refused for that."""
+    a key it is refused (FIX-03), and unsigned only where the workgroup allows it on request. A person's token stored
+    as a record of that organization cannot act (not enabled: forbidden; ADR-681 section 7: it never acts); a keyed
+    record with the operator's token, enabled and named for the commit, is a company account: signed, and without a
+    co-author line, since the person has no own account to name - the commit is never refused for that."""
     github = start_github(world=seeded())
 
     async def body(r: R10) -> None:
@@ -234,7 +239,7 @@ def test_the_operators_fallback_commits_as_before_and_other_records_stay_company
         kit.env.context.config.operator_github_org = ORG_A
         await cache.purge(kit.env.context, ALICE, "github")  # alice has no own account
         operator = kit.hub.add(bot_body(source="operator"), owner=ORG_A, kind="org")
-        other = kit.hub.add(bot_body(), owner=ORG_A, kind="org")
+        other = kit.hub.add(bot_body(source=None), owner=ORG_A, kind="org")  # a person's token, not the operator's
         await identities.sync_owner(kit.env.context, ORG_A)
         sid = await r.session()
         await choose(kit.env.pool, enabled=[], session_id=sid, task_id=TASK)
@@ -348,18 +353,20 @@ def test_a_key_of_the_same_account_signs_when_the_committer_record_has_none(
     async def body(r: R10) -> None:
         kit = Kit(r)
         await kit.key(ORG_A)
-        other = identity_body(login="octo-bot", user_id=103, token=BOT_TOKEN, signing_key=signing_key())
+        other = bot_body(signing_key=signing_key())  # an organization's token acts as the operator's (ADR-681 §7)
         bot = kit.hub.add(other, owner=ORG_A, kind="org")
         # claims the committer's account, but its token is another account's at GitHub (`identity.check_account`)
-        claimed = identity_body(user_id=101, token=BOT_TOKEN, signing_key=signing_key())
+        claimed = identity_body(user_id=101, token=BOT_TOKEN, signing_key=signing_key(), source="operator")
         kit.hub.add(claimed, owner=ORG_A, kind="org")
+        # a person's token stored as a company record of the same account, with a key, lends none (ADR-681 section 7)
+        kit.hub.add(identity_body(signing_key=signing_key()), owner=ORG_A, kind="org")
         sid = await r.session()
         await choose(kit.env.pool, enabled=[], session_id=sid, task_id=TASK)  # octo-bot may not act: no preference
         await kit.checkout(sid)
         kit.change(sid)
         op = await r.run(sid, "github.commit", COMMIT)
-        assert refused(op) == "identity_unavailable"  # only another account has a key: refused, never unsigned
-        keyed = kit.hub.add(identity_body(signing_key=signing_key()), owner=ORG_A, kind="org")
+        assert refused(op) == "identity_unavailable"  # only another account and a person's token: refused, not unsigned
+        keyed = kit.hub.add(identity_body(signing_key=signing_key(), source="operator"), owner=ORG_A, kind="org")
         kit.change(sid)
         op = await r.run(sid, "github.commit", COMMIT)
         assert op.state == "succeeded", op.answer
@@ -406,7 +413,7 @@ def test_the_own_primary_key_signs_for_a_named_record_of_the_same_account(
         kit = Kit(r)
         await kit.key(ORG_A)
         await kit.legacy(ALICE, "alice", identity_body(token=TOKEN, signing_key=signing_key()))
-        unkeyed = kit.hub.add(identity_body(), owner=ORG_A, kind="org")
+        unkeyed = kit.hub.add(identity_body(source="operator"), owner=ORG_A, kind="org")
         sid = await r.session()
         await kit.prompts(sid, ALICE)
         await kit.checkout(sid)
@@ -437,6 +444,7 @@ def test_every_refusal_of_the_commit_identity(store_dsn: str, start_github: Any,
         kit.hub.refusals[pid("hidden")] = (403, {"error": "forbidden"})
         keyed_bot = kit.hub.add(bot_body(signing_key=signing_key(BOT_SEED)), owner=ORG_A, kind="org")
         plain_bot = kit.hub.add(bot_body(), owner=ORG_A, kind="org")
+        person_token = kit.hub.add(bot_body(source=None), owner=ORG_A, kind="org")  # no company account (ADR-681)
         await kit.key(ALICE)
         second = kit.hub.add(identity_body(token=TOKEN), owner=ALICE)
         sid = await r.session()
@@ -449,6 +457,7 @@ def test_every_refusal_of_the_commit_identity(store_dsn: str, start_github: Any,
             ({"committer": pid("gone")}, "identity_unavailable", None),
             ({"author": by_member}, "identity_unavailable", None),
             ({"author": no_login}, "identity_unavailable", None),
+            ({"author": person_token}, "identity_unavailable", commit.UNAVAILABLE),  # a person's token as company
             ({"committer": no_key}, "identity_unavailable", None),
             ({"co_authors": [pid("zed")]}, "identity_forbidden", None),  # never instructed the task
             ({"co_authors": [BOB]}, "identity_unavailable", commit.NO_COAUTHOR),  # no own primary identity here
@@ -490,6 +499,40 @@ def test_every_refusal_of_the_commit_identity(store_dsn: str, start_github: Any,
         assert op.answer["error"]["pointers"] == ["/params/message"]
         # every refused commit stopped before GitHub: the only commit created is bob's company commit
         assert len([path for path in github.paths() if "git/commits" in path and path.startswith("POST")]) == 1
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_another_persons_author_raises_the_alarm_and_a_company_record_not_enabled_does_not(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """ADR-628: another person's own account as author is refused with the existing message and counted; a company
+    record the task owner may not use (not enabled for the workgroup, ADR-113) is refused as before, without alarm."""
+    github = start_github(world=seeded())
+
+    async def body(r: R10) -> None:
+        kit = Kit(r)
+        await kit.key(ORG_A)
+        await kit.key(BOB)
+        await kit.key(ALICE)
+        bobs = kit.hub.add(identity_body(login="other-user", user_id=102), owner=BOB, author="bob")
+        enabled_bot = kit.hub.add(bot_body(signing_key=signing_key(BOT_SEED)), owner=ORG_A, kind="org")
+        hidden_bot = kit.hub.add(bot_body(), owner=ORG_A, kind="org")
+        sid = await r.session()
+        await kit.prompts(sid, BOB, ALICE)
+        await kit.checkout(sid)
+        kit.change(sid)
+        before = identity.foreign_counts(kit.env.context).total
+        op = await r.run(sid, "github.commit", {**COMMIT, "author": bobs})
+        assert refused(op) == "identity_forbidden"
+        assert op.answer is not None
+        assert op.answer["error"]["message"] == identity.FORBIDDEN
+        assert identity.foreign_counts(kit.env.context).total == before + 1
+        await choose(kit.env.pool, enabled=[(enabled_bot, WG)])
+        op = await r.run(sid, "github.commit", {**COMMIT, "committer": hidden_bot})
+        assert refused(op) == "identity_forbidden"
+        assert identity.foreign_counts(kit.env.context).total == before + 1  # no other person's account: no alarm
+        assert [path for path in github.paths() if "git/commits" in path and path.startswith("POST")] == []
 
     run10(store_dsn, github, tmp_path, body)
 

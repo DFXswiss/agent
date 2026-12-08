@@ -24,6 +24,8 @@ import unicodedata
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
+from agent_runner import spawner
+
 NAME_MAX = 100
 PROFILER = ("/usr/sbin/system_profiler", "SPHardwareDataType")
 PROFILER_TIMEOUT_S = 20.0
@@ -140,9 +142,10 @@ def read_text(path: Path) -> str | None:
 
 
 def run_profiler(argv: Sequence[str]) -> subprocess.CompletedProcess[str]:
-    """Run the profiler (list form, never a shell); a missing or hanging program is an empty failure."""
+    """Run the profiler (list form, never a shell) through `agent_runner.spawner` (`posix_spawn`: the live channel's
+    daemon asks for it); a missing or hanging program is an empty failure."""
     try:
-        return subprocess.run(list(argv), capture_output=True, text=True, check=False, timeout=PROFILER_TIMEOUT_S)
+        return spawner.run(list(argv), capture_output=True, text=True, check=False, timeout=PROFILER_TIMEOUT_S)
     except (OSError, subprocess.TimeoutExpired):
         return subprocess.CompletedProcess(list(argv), 1, "", "")
 

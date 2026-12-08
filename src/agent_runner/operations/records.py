@@ -20,11 +20,12 @@ A **held** operation (KOR-25, migration 0015, 05-runner.md section 12 step 3) st
 (`github_connection`, or `github_access` with its next step `held_next`: migration 0019, KOR-65), `held_repo` (the
 checked repository of its `session.status` `waiting` event, if any),
 `held_until` (the request plus 15 min), `held_notified_at` (when its `waiting` event was written), `held_ended_at`
-(when the hold ended: the acting user connected, the session ended, or `held_until` passed) and `held_credential`
+(when the hold ended: the task owner connected, the session ended, or `held_until` passed) and `held_credential`
 (the GitHub generation of the device the last check refused, `credentials.identities.generation`, KOR-47). `actor_id`
 is the acting user stamped at the receipt (migration 0016, HOT-14). It is held while
-`held_until` is set and `held_ended_at` is not (`held`). `held_count` and `last_waiting` serve the flood limits per
-session.
+`held_until` is set and `held_ended_at` is not (`held`). `owner_id` is read with the row: the task owner of the
+operation's session (`runner.session.credential_owner`), whose GitHub records alone the operation may open (ADR-628).
+`held_count` and `last_waiting` serve the flood limits per session.
 """
 
 from __future__ import annotations
@@ -76,7 +77,9 @@ _SELECT = (
     " duplicate_of::text AS duplicate_of, child_session_id::text AS child_session_id,"
     " result_event_id::text AS result_event_id, retryable, answer, answered_at, created_at,"
     " held_reason, held_repo, held_until, held_notified_at, held_ended_at, held_credential, held_next,"
-    " actor_id::text AS actor_id, EXTRACT(EPOCH FROM (now() - created_at))::float8 AS age FROM runner.operation"
+    " actor_id::text AS actor_id, EXTRACT(EPOCH FROM (now() - created_at))::float8 AS age,"
+    " (SELECT s.credential_owner::text FROM runner.session s WHERE s.id = runner.operation.session_id) AS owner_id"
+    " FROM runner.operation"
 )
 
 
@@ -117,14 +120,17 @@ class Operation:
     held_next: dict[str, Any] | None
     """The next step of an operation held for repository access (`github_access`, migration 0019, KOR-65)."""
     actor_id: str | None
-    """The acting user stamped at the receipt (`credentials.acting`): whose personal connection the operation may use;
-    None: nobody's."""
+    """The acting user stamped at the receipt (`credentials.acting`): the person whose instruction the operation
+    carries out, required for any personal connection; None: nobody's."""
     age: float
     """Seconds since the row was written (store clock)."""
+    owner_id: str | None = None
+    """The task owner (`runner.session.credential_owner` of the operation's session): the only person whose GitHub
+    records the operation may open (`credentials.acting.identity_user`); None while the session is not known."""
 
     @property
     def held(self) -> bool:
-        """The operation is held for its acting user's GitHub connection (KOR-25, HOT-14)."""
+        """The operation is held for its task owner's GitHub connection (KOR-25, HOT-14, ADR-628)."""
         return self.held_until is not None and self.held_ended_at is None
 
 
@@ -224,18 +230,69 @@ async def key_conflict(conn: AsyncConnection[Any], op: Operation, *, epoch: int,
     return await cur.fetchone() is not None
 
 
+TASK_COMMIT_TYPES = ("github.commit", "github.rebase")
+"""The types whose succeeded results name a commit the task created (`task_commits`)."""
+RESULT_KEYS = {
+    "github.commit": (
+        frozenset({"commit_sha", "parent_sha", "tree_sha", "files_changed"}),
+        frozenset({"merge_parent", "fork"}),
+    ),
+    "github.rebase": (
+        frozenset({"branch", "onto", "upstream", "old_sha", "new_sha", "base_sha", "commits", "up_to_date", "url"}),
+        frozenset({"written"}),
+    ),
+    "github.create_pull_request": (frozenset({"number", "url", "id", "draft"}), frozenset({"existing", "fork"})),
+}
+"""The required and the further allowed keys of the results of `TASK_COMMIT_TYPES` and of `github.create_pull_request`
+(`contracts/ops/objects.json` `result_github_commit`, `result_github_rebase`, `result_github_create_pull_request`; all
+`additionalProperties: false`). No other type's result has these shapes, so the signed result itself shows its type: a
+type named for it by someone else (the hub, `results.task_commits`, `results.task_pulls`) never makes another result -
+a checkout's `commit_sha` - a commit or a pull request of the task."""
+
+
+def shaped(op_type: str, result: Mapping[str, Any]) -> bool:
+    """The result has exactly the keys of the result of `op_type` (`RESULT_KEYS`; False for another type)."""
+    if op_type not in RESULT_KEYS:
+        return False
+    required, optional = RESULT_KEYS[op_type]
+    return required <= result.keys() <= required | optional
+
+
+def created_commit(op_type: str, result: Mapping[str, Any]) -> str | None:
+    """The commit a succeeded result of `TASK_COMMIT_TYPES` created: `commit_sha` of `github.commit`, `new_sha` of a
+    `github.rebase` that wrote commits (one that wrote none names the old head, never an upstream commit); else None.
+    A result another device wrote is taken only with the shape of its type (`shaped`, `results.task_commits`)."""
+    if op_type == "github.commit":
+        found = result.get("commit_sha")
+    elif op_type == "github.rebase":
+        commits = result.get("commits")
+        wrote = isinstance(commits, int) and not isinstance(commits, bool) and commits > 0
+        found = result.get("new_sha") if wrote else None
+    else:
+        found = None
+    return found if isinstance(found, str) else None
+
+
+@dataclass(frozen=True)
+class Attested:
+    """A succeeded operation of a task as the hub registered it (`GET /v1/device/tasks/{task}`): its type and the
+    `operation.result` event of the device that ran it (`queries.device_api.succeeded_operations`)."""
+
+    operation_id: str
+    type: str
+    result_event_id: str
+
+
 async def task_commits(conn: AsyncConnection[Any], task_id: str) -> set[str]:
-    """Commit SHAs created by succeeded `github.commit` operations of the task on this device (`github.push`), and the
-    new heads its succeeded `github.rebase` operations wrote (FIX-02; only a rebase that wrote commits: one that wrote
-    none names the old head, never an upstream commit)."""
+    """`created_commit` of the task's succeeded `github.commit` and `github.rebase` operations **on this device**; the
+    attribution across devices is `results.task_commits`."""
     cur = await conn.execute(
-        "SELECT result->>'commit_sha' FROM runner.operation WHERE task_id = %s AND type = 'github.commit'"
-        " AND state = 'succeeded' AND result ? 'commit_sha'"
-        " UNION SELECT result->>'new_sha' FROM runner.operation WHERE task_id = %s AND type = 'github.rebase'"
-        " AND state = 'succeeded' AND result ? 'new_sha' AND (result->>'commits')::int > 0",
-        (task_id, task_id),
+        "SELECT type, result FROM runner.operation WHERE task_id = %s AND type = ANY(%s) AND state = 'succeeded'"
+        " AND result IS NOT NULL",
+        (task_id, list(TASK_COMMIT_TYPES)),
     )
-    return {str(row[0]) for row in await cur.fetchall()}
+    found = {created_commit(str(row[0]), row[1]) for row in await cur.fetchall()}
+    return {sha for sha in found if sha is not None}
 
 
 async def lock_session(conn: AsyncConnection[Any], session_id: str) -> None:

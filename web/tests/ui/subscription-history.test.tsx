@@ -1,81 +1,150 @@
-// U-WEB-ui-subscriptions (SUB-HISTORY, ADR-091 sections 3c and 3d): the course of "net free" at the very top of
-// `/subscriptions` – one line per category and provider (uPlot replaced here, drawn in the browser specs), the data
-// table with the exact values, the range switch (1 h, 5 h, 24 h, 7, 30, 90 days), the switch "Fable" of the page,
-// loading, failure and reload, the refresh, and answers that arrive after the page was left; the preview of the next 7
-// days with its switch, its sentence, its rows in the data table and its milestones. The data come from the fake hub
-// routes.
+// U-WEB-ui-subscriptions (SUB-HISTORY, ADR-091 sections 3c and 3d as of 2026-12-07): the course of "net free" at the
+// very top of `/subscriptions` – one line per category and provider (uPlot replaced here, drawn in the browser specs),
+// the data table with the exact values, the range switch (1 h, 5 h, 24 h, 7, 30, 90 days), the switch "Fable" of the
+// page, loading while the course of a new range is read, and answers that arrive after the page was left; the preview
+// as long as the range ("now" in the middle of the axis) with its switch, its sentence, its rows in the data table and
+// the milestones of the next 7 days. Course, previews and milestones are the hub's (`history`, `ahead` and `preview` of
+// `GET /v1/me/subscriptions/summary`, read with the window of the chosen range and its lead step): the chart shows
+// exactly those values.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
-import { seriesWindow } from '../../src/core/monitoring/series';
-import { HubError } from '../../src/core/net/signedFetch';
+import { formatTime } from '../../src/core/encoding/time';
 import { setPhase } from '../../src/core/store/slices/session';
-import { historyRange, historyTarget } from '../../src/core/subscriptions/history';
-import { PREVIEW_MS } from '../../src/core/subscriptions/preview';
 import { KIND } from '../../src/core/subscriptions/subscriptions';
+import { historyRange, historyWindow, leadRange } from '../../src/core/subscriptions/summary';
 import { I18nProvider } from '../../src/ui/i18n';
 import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
 import { PreviewMilestones } from '../../src/ui/subscriptions/FreePreview';
-import { REFRESH_MS } from '../../src/ui/subscriptions/useSubscriptions';
+import { TICK_MS } from '../../src/ui/subscriptions/texts';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
+import {
+  account,
+  answer,
+  figure,
+  headline,
+  iso,
+  part,
+  preview,
+  section,
+  SUMMARY,
+  variant,
+} from '../core/subscriptions/answer';
 import { T0 } from '../core/log/world';
 import { mount } from './chat-world';
+
+/** Every data object the chart was drawn with, in order (`drawn`): a new object is a new `setData` of the real chart. */
+const { drawn } = vi.hoisted(() => ({ drawn: [] as unknown[] }));
 
 vi.mock('../../src/ui/charts/UPlotChart', () => ({
   default: (props: {
     title: string;
     labels: readonly string[];
     data: { x: readonly number[] };
-    preview?: { from: number; caption: string; short: string; now: string; mark: string; top: number };
-  }) => (
-    <p data-testid="uplot" data-points={props.data.x.length} data-from={props.preview?.from}>
-      {`${props.title}: ${props.labels.join(', ')}`}
-      {props.preview !== undefined &&
-        ` | ${[props.preview.caption, props.preview.short, props.preview.now, props.preview.mark, props.preview.top].join(' | ')}`}
-    </p>
-  ),
+    preview?: {
+      from: number;
+      caption: string;
+      short: string;
+      now: string;
+      mark: string;
+      top: number;
+      span?: readonly [number, number];
+    };
+  }) => {
+    drawn.push(props.data);
+    return (
+      <p
+        data-testid="uplot"
+        data-points={props.data.x.length}
+        data-from={props.preview?.from}
+        data-span={props.preview?.span?.join(' ')}
+        data-first={props.data.x[0]}
+        data-last={props.data.x.at(-1)}
+      >
+        {`${props.title}: ${props.labels.join(', ')}`}
+        {props.preview !== undefined &&
+          ` | ${[props.preview.caption, props.preview.short, props.preview.now, props.preview.mark, props.preview.top].join(' | ')}`}
+      </p>
+    );
+  },
 }));
 
 const NOW = T0 + 10 * 60_000;
-const iso = (at: number) => new Date(at).toISOString();
-const HISTORY = 'GET /v1/me/subscriptions/history';
+const H = 3600_000;
+const DAY_MS = 24 * H;
 const SUB = '0190f000-0000-7000-8000-000000000501';
-/** The range read at the time of the app's clock (`T0` in the test world). */
-const DAY = seriesWindow(historyRange('24h'), T0);
-/** In the step before the newest: it counts there and, half an hour at most, in the newest one too. */
-const MEASURED = DAY.to - 2 * DAY.step * 1000 + 60_000;
 
-const win = (name: string, used: number, resets: number) => ({
-  window: name,
-  used_percent: used,
-  resets_at: iso(resets),
-  severity: null,
-});
+/** The window of 24 hours at the app's clock (`T0` in the test world) and the one the chart reads: with the lead step
+ *  before it (`leadRange`). */
+const DAY = historyWindow(historyRange('24h'), T0);
+const READ = historyWindow(leadRange(historyRange('24h')), T0);
 
-/** The measurement of the subscription, its windows resetting at `resets`: in the course and, as its newest reading,
- *  in the list of the page. */
-const measure = (resets = NOW + 3 * 3600_000) => ({
-  // 5 hours 40 % × week 10 % used: 54 % left; for Fable 5 hours × the fuller week (of Fable, 75 % used): 15 %
-  reading: {
-    fetched_at: iso(MEASURED),
-    device_id: SUB,
-    unreadable: false,
-    windows: [win('five_hour', 40, resets), win('seven_day', 10, resets), win('weekly:Fable', 75, resets)],
-  },
-  state: { usable: true, binding: 'five_hour', release: null },
-  fable_state: { usable: true, binding: 'weekly:Fable', release: null },
-});
-const measurement = measure();
+/** The course as the hub gives it for the query: every step of the window, a gap but in the newest two. */
+const course = (query: URLSearchParams, free: number) => {
+  const since = Date.parse(query.get('since')!);
+  const until = Date.parse(query.get('until')!);
+  const step = Number(query.get('step')) * 1000;
+  const x = Array.from({ length: (until - since) / step }, (_, index) => since + index * step);
+  return {
+    since: iso(since),
+    until: iso(until),
+    step: step / 1000,
+    x: x.map(iso),
+    lines: [
+      {
+        category: 'workspace',
+        provider: 'claude',
+        values: x.map((_, index) => [30, free][index - x.length + 2] ?? null),
+      },
+    ],
+  };
+};
 
-const course = (found = measurement) => ({
-  since: iso(DAY.from),
-  until: iso(DAY.to),
-  step: DAY.step,
-  subscriptions: [{ id: SUB, samples: [{ at: iso(MEASURED), ...found }] }],
-  operator: [],
-});
+const MILESTONES = [
+  { mark: 50, at: iso(NOW) },
+  { mark: 75, at: iso(NOW + 3 * H) },
+  { mark: 100, at: iso(NOW + 3 * H) },
+];
 
-async function world(measured = true, found = measurement): Promise<CredWorld> {
+/** The chart's preview over `length` ms: `free` now, 100 % from 3 hours on (when that lies inside it). */
+const ahead = (free: number, length: number) =>
+  preview(
+    NOW,
+    [
+      {
+        category: 'workspace',
+        provider: 'claude',
+        values: length > 3 * H ? [free, 100, 100] : [free, free],
+        // the page names the milestones of the 7 days (`preview`), never these
+        milestones: null,
+      },
+    ],
+    length > 3 * H ? [NOW, NOW + 3 * H, NOW + length] : [NOW, NOW + length],
+    length,
+  );
+
+/** The figures of the one subscription for `query`: `free` now, recovering to 100 % in 3 hours. */
+const figures = (free: number, query: URLSearchParams, milestones: unknown = MILESTONES) =>
+  variant(NOW, [account(SUB, { measured_at: iso(NOW - 5 * 60_000), state: 'usable', figure: figure(free, true) })], {
+    sections: [
+      section('workspace', [part(SUB, free)], {
+        headline: headline(free, 1, NOW - 5 * 60_000),
+        counted: 1,
+        usable: 1,
+      }),
+    ],
+    preview: preview(
+      NOW,
+      [{ category: 'workspace', provider: 'claude', values: [free, 100, 100], milestones }],
+      [NOW, NOW + 3 * H, NOW + 7 * DAY_MS],
+    ),
+    ahead: query.has('ahead') ? ahead(free, Number(query.get('ahead')) * 1000) : null,
+    history: query.has('since') ? course(query, free) : null,
+  });
+
+const queryOf = (target: string) => new URLSearchParams(target.split('?')[1]);
+
+async function world(milestones: unknown = MILESTONES): Promise<CredWorld> {
   const t = await credWorld();
   setPhase(t.store, 'unlocked');
   t.client.on('GET /v1/me/subscriptions', () => ({
@@ -88,18 +157,34 @@ async function world(measured = true, found = measurement): Promise<CredWorld> {
         epoch: 1,
         created_at: iso(NOW),
         updated_at: iso(NOW),
-        ...(measured ? found : { reading: null }),
+        reading: null,
       },
     ],
   }));
-  const body = { ...SUBSCRIPTION, name: 'Team', use: { pool: true, orgs: [] } };
-  const record = await storedRecord(t, KIND, body, { id: SUB });
+  const record = await storedRecord(
+    t,
+    KIND,
+    { ...SUBSCRIPTION, name: 'Team', use: { pool: true, orgs: [] } },
+    { id: SUB },
+  );
   t.client.on(`GET /v1/subscriptions/${SUB}`, () => ({ owner_id: t.me.id, primary: false, record }));
+  // the course of the window asked for, the general figures 54 %, for Fable 15 %
+  t.client.on(SUMMARY, (_body, target) => {
+    const query = queryOf(target);
+    return answer(
+      NOW,
+      figures(54, query, milestones),
+      figures(15, query, milestones === null ? null : MILESTONES.map((found) => ({ ...found, at: iso(NOW + 3 * H) }))),
+    );
+  });
   return t;
 }
 
 const page = (t: CredWorld) =>
   mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+
+/** The query of the newest read of the summary. */
+const lastQuery = (t: CredWorld) => queryOf(t.client.of(SUMMARY).at(-1)!.target);
 
 beforeEach(() => {
   vi.useFakeTimers({ now: NOW, toFake: ['Date'] });
@@ -110,62 +195,71 @@ afterEach(() => {
 });
 
 describe('the course of "net free"', () => {
-  it('stands at the top with a line per category and provider, its values, the ranges and "Fable"', async () => {
+  it('stands at the top with a line per category and provider, the values of the hub, and "Fable"', async () => {
     const t = await world();
-    t.client.on(HISTORY, () => course());
     page(t);
-    const section = await screen.findByTestId('subscriptions.history');
-    // one line per category and provider: the subscription the pool uses is in "DFX Workspace"
-    expect(await within(section).findByTestId('uplot')).toHaveTextContent('Net free over time: DFX Workspace · Claude');
+    const section_ = await screen.findByTestId('subscriptions.history');
+    expect(await within(section_).findByTestId('uplot')).toHaveTextContent(
+      'Net free over time: DFX Workspace · Claude',
+    );
     // above the categories, which follow unchanged
     const categories = await screen.findByTestId('subscriptions.sections');
-    expect(section.compareDocumentPosition(categories) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(t.client.of(HISTORY)[0]!.target).toBe(
-      `/v1/me/subscriptions/history?since=${encodeURIComponent(iso(DAY.from))}` +
-        `&until=${encodeURIComponent(iso(DAY.to))}&step=300`,
-    );
-    // the course alone (the switch "Preview next 7 days" off): 288 steps
-    fireEvent.click(within(section).getByTestId('subscriptions.preview.switch'));
-    fireEvent.click(within(section).getByTestId('monitoring.chart.table-toggle'));
-    const rows = within(section).getAllByTestId('monitoring.chart.table.row');
+    expect(section_.compareDocumentPosition(categories) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // the summary is read with the window of 24 hours and its lead step at the app's clock, and a preview of 24 hours
+    expect(READ.from).toBe(DAY.from - DAY.step * 1000);
+    expect(Object.fromEntries(lastQuery(t))).toMatchObject({
+      since: formatTime(READ.from),
+      until: formatTime(READ.to),
+      step: '300',
+      ahead: '86400',
+    });
+    // the course alone (the switch "Preview as long as the range" off): the 288 steps of the range without the lead
+    // step, newest first, a gap as "–"
+    fireEvent.click(within(section_).getByTestId('subscriptions.preview.switch'));
+    fireEvent.click(within(section_).getByTestId('monitoring.chart.table-toggle'));
+    const rows = within(section_).getAllByTestId('monitoring.chart.table.row');
     expect(rows).toHaveLength(288);
-    // newest first: the newest two steps carry the measurement, the one before has none (a gap)
-    expect(rows.slice(0, 3).map((row) => row.textContent!.endsWith('54%'))).toEqual([true, true, false]);
+    expect(rows[0]).toHaveTextContent(/54%$/);
+    expect(rows[1]).toHaveTextContent(/30%$/);
     expect(rows[2]).toHaveTextContent('–');
-    fireEvent.click(within(section).getByTestId('subscriptions.preview.switch'));
-    // the range switch reads the week in half-hour steps
-    fireEvent.click(within(section).getByTestId('subscriptions.history.range.7d'));
-    expect(section).toHaveAttribute('data-range', '7d');
-    await waitFor(() => expect(t.client.of(HISTORY).at(-1)!.target).toContain('step=1800'));
-    expect(within(section).getByTestId('subscriptions.history.range.7d')).toHaveAttribute('aria-checked', 'true');
-    // the switch "Fable" of the page: the course of what is left for Fable
+    expect(within(section_).getByTestId('uplot')).toHaveAttribute('data-first', String(DAY.from / 1000));
+    // the switch "Fable" of the page: the course of what is left for Fable, from the same read
     fireEvent.click(screen.getByTestId('subscriptions.fable'));
-    expect(await within(section).findByTestId('uplot')).toHaveTextContent(
+    expect(await within(section_).findByTestId('uplot')).toHaveTextContent(
       'Net free for Fable over time: DFX Workspace · Claude',
     );
+    expect(within(section_).getAllByTestId('monitoring.chart.table.row')[0]).toHaveTextContent(/15%$/);
+    expect(t.client.of(SUMMARY)).toHaveLength(1);
   });
 
-  it('previews the next 7 days: the recovery without further use, its milestones, and the switch', async () => {
+  it('previews as far as the range: the recovery without further use, its milestones, and the switch', async () => {
     const t = await world();
-    t.client.on(HISTORY, () => course());
     page(t);
-    const section = await screen.findByTestId('subscriptions.history');
-    const chart = await within(section).findByTestId('uplot');
-    // on by default, next to the range switch, with its sentence above the chart
-    const toggle = within(section).getByTestId('subscriptions.preview.switch');
+    const section_ = await screen.findByTestId('subscriptions.history');
+    const chart = await within(section_).findByTestId('uplot');
+    const toggle = within(section_).getByTestId('subscriptions.preview.switch');
     expect(toggle).toBeChecked();
-    expect(within(section).getByRole('checkbox', { name: 'Preview next 7 days' })).toBe(toggle);
-    expect(within(section).getByTestId('subscriptions.preview.note')).toHaveTextContent(
+    expect(within(section_).getByRole('checkbox', { name: 'Preview as long as the range' })).toBe(toggle);
+    expect(within(section_).getByTestId('subscriptions.preview.note')).toHaveTextContent(
       'Right of “now”: how net free recovers if nothing more is used from now on – every step is the reset of a window or a release.',
     );
-    // the chart continues from the page's clock (10 minutes after the read at the app's clock, T0) with the preview's
-    // texts
+    // the chart continues from the hub's now with the preview's texts
     expect(chart).toHaveAttribute('data-from', String(NOW / 1000));
     expect(chart).toHaveTextContent('| Preview · without further use | Preview | now | preview | 100');
-    // the 288 steps before now, then now, the resets of the windows (all three in 3 h) and the end
-    expect(chart).toHaveAttribute('data-points', String(288 + 3));
-    fireEvent.click(within(section).getByTestId('monitoring.chart.table-toggle'));
-    const rows = within(section).getAllByTestId('monitoring.chart.table.row');
+    // the steps of the last 24 hours before now, then the hub's 3 points of the preview up to 24 hours after now:
+    // "now" in the middle of the axis
+    const steps = Array.from({ length: 289 }, (_, index) => READ.from + index * READ.step * 1000);
+    const kept = steps.filter((at) => at > NOW - DAY_MS && at < NOW);
+    expect(kept.length).toBeLessThan(288);
+    // and before them the one step that holds the left end of the axis
+    expect(chart).toHaveAttribute('data-points', String(1 + kept.length + 3));
+    const first = Number(chart.getAttribute('data-first')) * 1000;
+    expect(first).toBeLessThanOrEqual(NOW - DAY_MS);
+    expect(first + READ.step * 1000).toBeGreaterThan(NOW - DAY_MS);
+    expect(chart).toHaveAttribute('data-span', `${(NOW - DAY_MS) / 1000} ${(NOW + DAY_MS) / 1000}`);
+    expect(chart).toHaveAttribute('data-last', String((NOW + DAY_MS) / 1000));
+    fireEvent.click(within(section_).getByTestId('monitoring.chart.table-toggle'));
+    const rows = within(section_).getAllByTestId('monitoring.chart.table.row');
     expect(rows.slice(0, 4).map((row) => row.getAttribute('data-kind'))).toEqual([
       'preview',
       'preview',
@@ -173,12 +267,10 @@ describe('the course of "net free"', () => {
       'measured',
     ]);
     expect(rows[0]).toHaveTextContent(/· preview100%$/);
-    expect(rows[1]).toHaveTextContent(/· preview100%$/);
-    // now: the figure the list shows
     expect(rows[2]).toHaveTextContent(/· now54%$/);
+    // now: the figure the list shows, both the hub's
     expect(screen.getByTestId('subscriptions.section.free')).toHaveTextContent('net 54% free');
-    // the milestones of the line below the chart, written as the page writes a release
-    const milestones = within(section).getByTestId('subscriptions.preview.milestones');
+    const milestones = within(section_).getByTestId('subscriptions.preview.milestones');
     expect(milestones).toHaveTextContent('When free again – without further use');
     const line = within(milestones).getByTestId('subscriptions.preview.line');
     expect(line).toHaveAttribute('data-line', 'workspace:claude');
@@ -189,62 +281,122 @@ describe('the course of "net free"', () => {
     // the time to it from the page's clock, as the page writes a release
     expect(marks[1]).toHaveTextContent(/^75% freefrom .+ \(in 3 h 0 min\)$/);
     expect(marks[2]).toHaveTextContent(/^100% freefrom .+ \(in 3 h 0 min\)$/);
-    // "Fable" of the page: the preview of what is left for Fable (15 % now)
+    // "Fable" of the page: the preview of what is left for Fable
     fireEvent.click(screen.getByTestId('subscriptions.fable'));
-    await waitFor(() =>
-      expect(within(section).getAllByTestId('subscriptions.preview.mark')[0]).toHaveTextContent(
-        /^50% freefrom .+ \(in 3 h 0 min\)$/,
-      ),
+    expect(within(section_).getAllByTestId('subscriptions.preview.mark')[0]).toHaveTextContent(
+      /^50% freefrom .+ \(in 3 h 0 min\)$/,
     );
-    expect(within(section).getAllByTestId('monitoring.chart.table.row')[2]).toHaveTextContent(/· now15%$/);
-    // off: the chart is the course alone, without the sentence and the milestones
+    expect(within(section_).getAllByTestId('monitoring.chart.table.row')[2]).toHaveTextContent(/· now15%$/);
+    // off: the chart is the course alone, "now" at its right end, without the sentence and the milestones
     fireEvent.click(toggle);
     expect(toggle).not.toBeChecked();
-    expect(within(section).queryByTestId('subscriptions.preview.note')).toBeNull();
-    expect(within(section).queryByTestId('subscriptions.preview.milestones')).toBeNull();
-    expect(within(section).getByTestId('uplot')).not.toHaveAttribute('data-from');
-    expect(within(section).getByTestId('uplot')).toHaveAttribute('data-points', '288');
-    expect(within(section).getAllByTestId('monitoring.chart.table.row')).toHaveLength(288);
+    expect(within(section_).queryByTestId('subscriptions.preview.note')).toBeNull();
+    expect(within(section_).queryByTestId('subscriptions.preview.milestones')).toBeNull();
+    expect(within(section_).getByTestId('uplot')).not.toHaveAttribute('data-from');
+    expect(within(section_).getByTestId('uplot')).not.toHaveAttribute('data-span');
+    expect(within(section_).getByTestId('uplot')).toHaveAttribute('data-points', '288');
   });
 
-  it('names no milestones while no line has a figure now', async () => {
-    const t = await world(false);
-    t.client.on(HISTORY, () => course());
+  it.each([
+    { id: '1h', seconds: 3600, step: 300 },
+    { id: '5h', seconds: 18_000, step: 300 },
+    { id: '24h', seconds: 86_400, step: 300 },
+    { id: '7d', seconds: 7 * 86_400, step: 1800 },
+    { id: '30d', seconds: 30 * 86_400, step: 7200 },
+    { id: '90d', seconds: 90 * 86_400, step: 21_600 },
+  ])('puts "now" in the middle for $id: as much before it as after it', async ({ id, seconds, step }) => {
+    const t = await world();
     page(t);
-    const section = await screen.findByTestId('subscriptions.history');
-    expect(await within(section).findByTestId('uplot')).toHaveAttribute('data-from', String(NOW / 1000));
-    expect(within(section).getByTestId('subscriptions.preview.note')).toBeVisible();
-    expect(within(section).queryByTestId('subscriptions.preview.milestones')).toBeNull();
+    const section_ = await screen.findByTestId('subscriptions.history');
+    await within(section_).findByTestId('uplot');
+    fireEvent.click(within(section_).getByTestId(`subscriptions.history.range.${id}`));
+    const now = NOW / 1000;
+    await waitFor(() =>
+      expect(within(section_).getByTestId('uplot')).toHaveAttribute('data-span', `${now - seconds} ${now + seconds}`),
+    );
+    const chart = within(section_).getByTestId('uplot');
+    // the preview runs to the right end of the axis, never beyond it; the course reaches the left end: its first step
+    // is the one that holds it
+    expect(chart).toHaveAttribute('data-from', String(now));
+    expect(chart).toHaveAttribute('data-last', String(now + seconds));
+    const first = Number(chart.getAttribute('data-first'));
+    expect(first).toBeLessThanOrEqual(now - seconds);
+    expect(first + step).toBeGreaterThan(now - seconds);
+    // the read asks for the range, the step that holds the left end, and the preview as long as the range
+    const query = lastQuery(t);
+    const since = Date.parse(query.get('since')!) / 1000;
+    const until = Date.parse(query.get('until')!) / 1000;
+    expect(until - since).toBe(seconds + step);
+    expect(query.get('step')).toBe(String(step));
+    expect(query.get('ahead')).toBe(String(seconds));
+    // the milestones keep the next 7 days (the hub's `preview`), whatever the range: both marks in 3 hours
+    const marks = within(section_).getAllByTestId('subscriptions.preview.mark');
+    expect(marks[2]).toHaveTextContent(/^100% freefrom .+ \(in 3 h 0 min\)$/);
   });
 
-  it('starts at the figure the list shows when a window reset between the read and the clock of the page', async () => {
-    // the windows reset 5 minutes after the read (the app's clock, T0) and 5 minutes before the page's clock (NOW)
-    const reset = measure(T0 + 5 * 60_000);
-    const t = await world(true, reset);
-    t.client.on(HISTORY, () => course(reset));
+  it('gives the chart no new data on a tick of the clock while the preview is off', async () => {
+    vi.useFakeTimers({ now: NOW, shouldAdvanceTime: true });
+    const t = await world();
     page(t);
-    const section = await screen.findByTestId('subscriptions.history');
-    expect(await within(section).findByTestId('uplot')).toHaveAttribute('data-from', String(NOW / 1000));
-    expect(screen.getByTestId('subscriptions.section.free')).toHaveTextContent('net 100% free');
-    fireEvent.click(within(section).getByTestId('monitoring.chart.table-toggle'));
-    const now = within(section)
-      .getAllByTestId('monitoring.chart.table.row')
-      .filter((row) => row.getAttribute('data-kind') === 'now');
-    expect(now).toHaveLength(1);
-    expect(now[0]).toHaveTextContent(/· now100%$/);
-    expect(within(section).getAllByTestId('subscriptions.preview.mark')[2]).toHaveTextContent('100% freealready now');
+    const section_ = await screen.findByTestId('subscriptions.history');
+    await within(section_).findByTestId('uplot');
+    fireEvent.click(within(section_).getByTestId('subscriptions.preview.switch'));
+    expect(within(section_).getByTestId('uplot')).not.toHaveAttribute('data-span');
+    const before = drawn.length;
+    const alone = drawn.at(-1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(TICK_MS);
+    });
+    // the page drew again with the new clock, the chart kept the same course (no `setData`, no reset of its scales)
+    expect(drawn.length).toBeGreaterThan(before);
+    expect(drawn.slice(before).every((data) => data === alone)).toBe(true);
+  });
+
+  it('names no milestones while no line has a figure in the preview', async () => {
+    const t = await world(null);
+    page(t);
+    const section_ = await screen.findByTestId('subscriptions.history');
+    expect(await within(section_).findByTestId('uplot')).toHaveAttribute('data-from', String(NOW / 1000));
+    expect(within(section_).getByTestId('subscriptions.preview.note')).toBeVisible();
+    expect(within(section_).queryByTestId('subscriptions.preview.milestones')).toBeNull();
+  });
+
+  it('draws the course alone while the hub gives no preview of the chart', async () => {
+    const t = await world();
+    const served = t.client.routes.get(SUMMARY)!;
+    t.client.on(SUMMARY, async (body, target) => {
+      const found = (await served(body, target)) as { general: object; fable: object };
+      return { ...found, general: { ...found.general, ahead: null }, fable: { ...found.fable, ahead: null } };
+    });
+    page(t);
+    const section_ = await screen.findByTestId('subscriptions.history');
+    const chart = await within(section_).findByTestId('uplot');
+    expect(chart).not.toHaveAttribute('data-from');
+    expect(chart).toHaveAttribute('data-points', '288');
+    // the milestones of the 7 days stay
+    expect(within(section_).getByTestId('subscriptions.preview.milestones')).toBeVisible();
   });
 
   it('says "not within 7 days" for a mark a line does not reach', () => {
-    const ahead = {
+    const found = {
       from: T0,
-      to: T0 + PREVIEW_MS,
-      x: [T0, T0 + PREVIEW_MS],
+      to: T0 + 7 * DAY_MS,
+      x: [T0, T0 + 7 * DAY_MS],
       lines: new Map([['view:claude', [0, 60]]]),
+      milestones: new Map([
+        [
+          'view:claude',
+          [
+            { mark: 50, at: T0 + 7 * DAY_MS },
+            { mark: 75, at: null },
+            { mark: 100, at: null },
+          ],
+        ],
+      ]),
     };
     render(
       <I18nProvider value={createI18n('de')}>
-        <PreviewMilestones preview={ahead} labels={['Nur Ansicht · Claude']} now={NOW} />
+        <PreviewMilestones preview={found} labels={['Nur Ansicht · Claude']} now={NOW} />
       </I18nProvider>,
     );
     const marks = screen.getAllByTestId('subscriptions.preview.mark');
@@ -256,81 +408,62 @@ describe('the course of "net free"', () => {
     );
   });
 
-  it('offers 1 and 5 hours in 5-minute steps before the four ranges, by click and by arrow key', async () => {
+  it('reads the summary again with the window of a new range, by click and by arrow key, the chart loading meanwhile', async () => {
     const t = await world();
-    t.client.on(HISTORY, () => course());
     page(t);
-    const section = await screen.findByTestId('subscriptions.history');
-    await within(section).findByTestId('uplot');
-    // the course alone (the switch "Preview next 7 days" off): the table holds the measured steps only
-    fireEvent.click(within(section).getByTestId('subscriptions.preview.switch'));
-    const switcher = within(section).getByRole('radiogroup');
+    const section_ = await screen.findByTestId('subscriptions.history');
+    await within(section_).findByTestId('uplot');
+    const switcher = within(section_).getByRole('radiogroup');
     expect(
       within(switcher)
         .getAllByRole('radio')
         .map((button) => button.textContent),
     ).toEqual(['1 h', '5 h', '24 h', '7 days', '30 days', '90 days']);
-    // the default stays 24 h
-    expect(section).toHaveAttribute('data-range', '24h');
-    const hour = seriesWindow(historyRange('1h'), T0);
-    expect(historyTarget(hour)).toContain('&step=300');
-    fireEvent.click(within(section).getByTestId('subscriptions.history.range.1h'));
-    await waitFor(() => expect(t.client.of(HISTORY).at(-1)!.target).toBe(historyTarget(hour)));
-    await within(section).findByTestId('uplot');
-    fireEvent.click(within(section).getByTestId('monitoring.chart.table-toggle'));
-    const rows = within(section).getAllByTestId('monitoring.chart.table.row');
-    // 12 steps of 5 minutes; the newest two carry the measurement, the one before is a gap
-    expect(rows).toHaveLength(12);
-    expect(rows.slice(0, 3).map((row) => row.textContent!.endsWith('54%'))).toEqual([true, true, false]);
-    // the arrow keys: to 5 hours (60 steps), back past 1 hour to 90 days
+    expect(section_).toHaveAttribute('data-range', '24h');
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((done) => (release = done));
+    const served = t.client.routes.get(SUMMARY)!;
+    t.client.on(SUMMARY, async (body, target) => {
+      await held;
+      return served(body, target);
+    });
+    fireEvent.click(within(section_).getByTestId('subscriptions.history.range.1h'));
+    await waitFor(() => expect(t.client.of(SUMMARY)).toHaveLength(2));
+    const hour = historyWindow(leadRange(historyRange('1h')), T0);
+    expect(lastQuery(t).get('since')).toBe(formatTime(hour.from));
+    expect(lastQuery(t).get('step')).toBe('300');
+    // the course of the new range is not there yet: loading; the list keeps its figures
+    expect(within(section_).getByTestId('subscriptions.history.loading')).toHaveTextContent('Loading chart…');
+    expect(screen.getByTestId('subscriptions.section.free')).toHaveTextContent('net 54% free');
+    await act(async () => release());
+    expect(await within(section_).findByTestId('uplot')).toBeVisible();
+    // the arrow keys: to 5 hours, back past 1 hour to 90 days
+    t.client.on(SUMMARY, served);
     fireEvent.keyDown(switcher, { key: 'ArrowRight' });
-    expect(section).toHaveAttribute('data-range', '5h');
-    expect(within(section).getByTestId('subscriptions.history.range.5h')).toHaveFocus();
-    const five = seriesWindow(historyRange('5h'), T0);
-    await waitFor(() => expect(t.client.of(HISTORY).at(-1)!.target).toBe(historyTarget(five)));
-    fireEvent.click(await within(section).findByTestId('monitoring.chart.table-toggle'));
-    expect(within(section).getAllByTestId('monitoring.chart.table.row')).toHaveLength(60);
+    expect(section_).toHaveAttribute('data-range', '5h');
+    expect(within(section_).getByTestId('subscriptions.history.range.5h')).toHaveFocus();
+    await waitFor(() =>
+      expect(lastQuery(t).get('since')).toBe(formatTime(historyWindow(leadRange(historyRange('5h')), T0).from)),
+    );
     fireEvent.keyDown(switcher, { key: 'ArrowLeft' });
     fireEvent.keyDown(switcher, { key: 'ArrowLeft' });
-    expect(section).toHaveAttribute('data-range', '90d');
+    expect(section_).toHaveAttribute('data-range', '90d');
+    await waitFor(() => expect(lastQuery(t).get('step')).toBe('21600'));
   });
 
-  it('shows loading and failure, reloads, refreshes and drops answers after the page was left', async () => {
-    vi.useFakeTimers({ now: NOW, shouldAdvanceTime: true });
+  it('drops answers that arrive after the page was left', async () => {
     const t = await world();
-    let answer: () => unknown = () => new Promise(() => undefined);
-    t.client.on(HISTORY, () => answer());
     page(t);
-    expect(await screen.findByTestId('subscriptions.history.loading')).toHaveTextContent('Loading chart…');
-    answer = () => {
-      throw new HubError('forbidden', 403);
-    };
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(REFRESH_MS);
-    });
-    const failed = await screen.findByTestId('subscriptions.history.failed');
-    expect(failed).toHaveAttribute('data-code', 'forbidden');
-    expect(failed).toHaveTextContent('Net free over time: the series could not be loaded (forbidden).');
-    expect(screen.queryByTestId('subscriptions.history.loading')).toBeNull();
-    answer = () => course();
-    fireEvent.click(screen.getByTestId('subscriptions.history.reload'));
-    expect(await screen.findByTestId('uplot')).toBeVisible();
-    expect(screen.queryByTestId('subscriptions.history.failed')).toBeNull();
-    // answers that arrive after the page was left change nothing
+    await screen.findByTestId('uplot');
     let resolve: (value: unknown) => void = () => undefined;
-    let reject: (error: unknown) => void = () => undefined;
-    answer = () => new Promise((done) => (resolve = done));
+    t.client.on(SUMMARY, () => new Promise((done) => (resolve = done)));
     fireEvent.click(screen.getByTestId('subscriptions.history.range.30d'));
-    await waitFor(() => expect(t.client.of(HISTORY).at(-1)!.target).toContain('step=7200'));
-    const first = resolve;
-    answer = () => new Promise((_done, fail) => (reject = fail));
-    fireEvent.click(screen.getByTestId('subscriptions.history.range.90d'));
-    await waitFor(() => expect(t.client.of(HISTORY).at(-1)!.target).toContain('step=21600'));
+    await waitFor(() => expect(lastQuery(t).get('step')).toBe('7200'));
+    const query = lastQuery(t);
+    const errors = vi.spyOn(console, 'error');
     cleanup();
-    await act(async () => {
-      first(course());
-      reject(new HubError('not_found', 404));
-    });
+    await act(async () => resolve(answer(NOW, figures(54, query))));
     expect(screen.queryByTestId('subscriptions.history')).toBeNull();
+    expect(errors).not.toHaveBeenCalled();
   });
 });

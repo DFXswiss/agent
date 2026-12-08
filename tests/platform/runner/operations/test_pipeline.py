@@ -9,7 +9,11 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
+from agent_runner.operations import pipeline as pipeline_module
+from agent_runner.operations import records
 from agent_runner.operations.extensions import (
     CheckFailed,
     OperationContext,
@@ -250,11 +254,14 @@ def test_retryable_failures_are_retried_with_2_8_30_seconds_then_fail_retryable(
         ]
         final = items[-1][1]
         assert (final["error_code"], final["retryable"]) == ("upstream_error", True)
-        # the executor ran with the acting user's connection (HOT-14): the result event names it
+        # the executor ran with the acting user's connection (HOT-14): the result event names it, and it carries the
+        # operation's dedupe tag
+        assert op.dedupe_tag == kit_.hub.requests[0]["dedupe"]["tag"]
         assert items[-2][1]["body"] == {
             "operation_id": op.id,
             "status": "failed",
             "connection_of": OWNER,
+            "dedupe_tag": op.dedupe_tag,
             "error": error,
         }
         await kit_.kit.pushed_events()  # contract-valid
@@ -600,6 +607,112 @@ def test_an_answer_for_a_vm_that_is_gone_is_dropped(rig: Rig) -> None:
     run(rig, body)
 
 
+@pytest.mark.parametrize(
+    ("case", "reason"),
+    [
+        ("vm_stopped", "vm_stopped"),
+        ("vm_deleted", "vm_deleted"),
+        ("session_failed", "session_ended"),
+        ("session_unknown", "session_ended"),
+        ("session_moved", "session_moved"),
+    ],
+)
+def test_an_answer_whose_guest_is_gone_for_good_ends_at_once(rig: Rig, case: str, reason: str) -> None:
+    """2026-12-04: the VM of the session was stopped, and the runner tried the answer against its guest every scan for
+    15 minutes (`guest_unreachable`). An answer no agent can take any more - the VM does not run, the session ended or
+    runs elsewhere - is not tried: it ends at once with the reason, and a late one still gets its notice."""
+
+    async def body(env: Any) -> None:
+        kit_, _ = await comment_kit(env)
+        sid = await kit_.session()
+        op_id = await kit_.request(sid, "task.set_title", {"title": "x"})
+        await kit_.age(op_id, 25)  # the MCP call already returned `pending`
+        op = await kit_.op(op_id)
+        async with env.pool.connection() as conn:
+            if case.startswith("vm_"):
+                await conn.execute("UPDATE runner.vm SET state = %s WHERE id = %s", (case[3:], op.vm_id))
+            elif case == "session_failed":
+                await conn.execute("UPDATE runner.session SET state = 'failed' WHERE id = %s", (sid,))
+            elif case == "session_unknown":
+                await conn.execute("DELETE FROM runner.session WHERE id = %s", (sid,))
+            else:
+                await conn.execute("UPDATE runner.session SET vm_id = 'vm-0000beef' WHERE id = %s", (sid,))
+        await kit_.pipeline.process(op_id)
+        op = await kit_.op(op_id)
+        # a session the store no longer knows already fails the execution (`not_found`); its answer goes nowhere too
+        expected = ("failed", "not_found") if case == "session_unknown" else ("succeeded", None)
+        assert (op.state, op.error_code) == expected
+        assert op.answered_at is not None
+        assert kit_.guest.answers() == []
+        assert f"runner.operations answer_undeliverable operation_id={op_id} vm_id={op.vm_id} reason={reason}" in (
+            kit_.lines
+        )
+        assert not any("answer_failed" in line for line in kit_.lines)
+        assert kit_.notified == [op_id]
+        # the next scan has nothing left to do for it
+        async with env.pool.connection() as conn:
+            assert op_id not in await records.pending_work(conn, pipeline_module.ANSWER_WINDOW_S)
+
+    run(rig, body)
+
+
+def test_an_answer_to_a_guest_that_stays_unreachable_is_abandoned_after_a_while(rig: Rig) -> None:
+    """The VM still runs but its guest does not answer: rounds of attempts go on for `ANSWER_GIVE_UP_S`, then the
+    answer is abandoned with the reason; a round that reaches the guest before ends the count."""
+
+    async def body(env: Any) -> None:
+        kit_, _ = await comment_kit(env)
+        sid = await kit_.session()
+        kit_.guest.answer_errors[:] = [GuestUnreachable("pending")] * 3
+        op = await kit_.run(sid, "task.set_title", {"title": "x"})
+        assert op.answered_at is None
+        assert kit_.pipeline.unanswered == {op.id: env.clock()}  # counted from the end of the first failed round
+        env.clock.now += pipeline_module.ANSWER_GIVE_UP_S
+        kit_.guest.answer_errors[:] = [GuestUnreachable("pending")] * 3
+        await kit_.pipeline.process(op.id)
+        op = await kit_.op(op.id)
+        assert op.answered_at is not None
+        assert kit_.pipeline.unanswered == {}
+        abandoned = [line for line in kit_.lines if "answer_abandoned" in line]
+        assert abandoned == [
+            f"runner.operations answer_abandoned operation_id={op.id} vm_id={op.vm_id} reason=guest_unreachable"
+            f" seconds={int(pipeline_module.ANSWER_GIVE_UP_S) + 3}"
+        ]
+        # a round that reaches the guest ends the count of its operation
+        kit_.guest.answer_errors[:] = [GuestUnreachable("pending")] * 3
+        second = await kit_.run(sid, "task.set_title", {"title": "y"})
+        assert second.id in kit_.pipeline.unanswered
+        await kit_.pipeline.process(second.id)
+        assert (await kit_.op(second.id)).answered_at is not None
+        assert kit_.pipeline.unanswered == {}
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("margin", [0.0, pipeline_module.PERIOD_S / 2])
+def test_an_answer_the_scan_would_not_come_back_to_is_abandoned_at_once(rig: Rig, margin: float) -> None:
+    """The first failed round of an answer comes so late that its give-up time lies beyond the last scan of
+    `ANSWER_WINDOW_S` (the window less `PERIOD_S`), after which the scan never looks at it again: it ends in that round
+    instead of being left behind unanswered."""
+
+    async def body(env: Any) -> None:
+        kit_, _ = await comment_kit(env)
+        sid = await kit_.session()
+        op_id = await kit_.request(sid, "task.set_title", {"title": "x"})
+        await kit_.age(op_id, pipeline_module.ANSWER_WINDOW_S - pipeline_module.ANSWER_GIVE_UP_S - margin)
+        kit_.guest.answer_errors[:] = [GuestUnreachable("pending")] * 3
+        await kit_.pipeline.process(op_id)
+        op = await kit_.op(op_id)
+        assert op.answered_at is not None
+        assert kit_.pipeline.unanswered == {}
+        assert [line for line in kit_.lines if "answer_abandoned" in line] == [
+            f"runner.operations answer_abandoned operation_id={op_id} vm_id={op.vm_id} reason=guest_unreachable"
+            " seconds=0"
+        ]
+
+    run(rig, body)
+
+
 def test_a_late_final_answer_pings_operation_finished(rig: Rig) -> None:
     async def body(env: Any) -> None:
         kit_, _ = await comment_kit(env)
@@ -653,6 +766,32 @@ def test_an_operation_interrupted_while_executing_fails_timeout_and_is_never_run
         assert (op.state, op.error_code, op.retryable) == ("failed", "timeout", True)
         assert runs == []
         assert [b["state"] for k, b in await kit_.outbox() if k == "operation_transition"] == ["failed"]
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize(
+    ("op_type", "action"), [("cloudflare.pages_deploy", "deploy"), ("cloudflare.pages_rollback", "roll back")]
+)
+def test_an_interrupted_pages_operation_is_not_retryable_and_says_to_check_first(
+    rig: Rig, op_type: str, action: str
+) -> None:
+    """ADR-524 section 6: the daemon may have stopped after the request left the device, so a retry could deploy
+    twice; the answer says to check the project's deployments first."""
+
+    async def body(env: Any) -> None:
+        kit_, _ = await comment_kit(env)
+        sid = await kit_.session()
+        op_id = await kit_.request(sid, "task.set_title", {"title": "x"})
+        async with env.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE runner.operation SET state = 'executing', type = %s WHERE id = %s", (op_type, op_id)
+            )
+        await kit_.pipeline.process(op_id)
+        op = await kit_.op(op_id)
+        assert (op.state, op.error_code, op.retryable) == ("failed", "timeout", False)
+        assert op.answer is not None
+        assert op.answer["error"]["message"] == pipeline_module.INTERRUPTED.format(action=action)
 
     run(rig, body)
 

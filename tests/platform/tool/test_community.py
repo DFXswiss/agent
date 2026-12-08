@@ -28,6 +28,8 @@ from .hubfake import HubFake, Request, User, now_ms_text
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DATA = json.loads((REPO_ROOT / "contracts" / "community" / "vectors.json").read_text(encoding="ascii"))
+READER_FIXTURE = REPO_ROOT / "contracts/fixtures/api/community-messages-list.response/valid/reader.json"
+READER: dict[str, Any] = json.loads(READER_FIXTURE.read_text(encoding="utf-8"))
 
 
 def person(hub: HubFake, root: Path, name: str) -> tuple[Tool, User]:
@@ -220,22 +222,31 @@ def test_two_users_chat(tool: Tool, hub: HubFake, account: User, tmp_path: Path)
         account.id,
         False,
     )
-    assert (item["mark"], item["moderator"], item["deleted"], item["id"]) == (
+    assert (item["mark"], item["moderator"], item["deleted"], item["id"], item["actions"]) == (
         community.mark(account.id),
         False,
         None,
         posted["id"],
+        [],
     )
-    assert (read["last_read_seq"], read["key"], read["next_before"]) == (1, "held", None)
+    assert (read["last_read_seq"], read["unread"], read["head_seq"], read["key"], read["next_before"]) == (
+        1,
+        0,
+        1,
+        "held",
+        None,
+    )
     assert local(bob_tool)["pins"] == {account.id: account.identity.public()["sig"]}
     reply = ok(bob_tool, "community", "post", "--text", "-", "--name", " Bob ", stdin="Hi Ada\r\n")
     assert (reply["name"], reply["seq"]) == ("Bob", 2)
     assert local(bob_tool)["name"] == "Bob"
     assert ok(tool, "community", "status")["unread"] == 1
-    seen = ok(tool, "community", "messages")["messages"]
-    assert [(m["seq"], m["name"], m["text"], m["own"]) for m in seen] == [
-        (1, "Ada", "Hello all", True),
-        (2, "Bob", "Hi Ada", False),
+    listed = ok(tool, "community", "messages")
+    assert (listed["unread"], listed["head_seq"], listed["last_read_seq"]) == (1, 2, 0)
+    seen = listed["messages"]
+    assert [(m["seq"], m["name"], m["text"], m["own"], m["actions"]) for m in seen] == [
+        (1, "Ada", "Hello all", True, ["delete"]),
+        (2, "Bob", "Hi Ada", False, []),
     ]
     # authors delete their own messages, nobody else's
     assert fails(tool, "community", "delete", "--id", reply["id"])["hub_error"] == "forbidden"
@@ -243,7 +254,11 @@ def test_two_users_chat(tool: Tool, hub: HubFake, account: User, tmp_path: Path)
         "ok": True,
         "id": reply["id"],
         "deleted": "author",
+        "unread": 0,
+        "head_seq": 2,
+        "last_read_seq": 1,
     }
+    assert ok(tool, "community", "status")["unread"] == 0
     gone = ok(tool, "community", "messages")["messages"][1]
     assert (gone["status"], gone["deleted"], gone["text"], gone["name"]) == ("removed", "author", None, None)
     assert fails(tool, "community", "delete", "--id", "nope")["error"] == "invalid_argument"
@@ -259,7 +274,10 @@ def test_paging_and_arguments(tool: Tool, hub: HubFake, account: User) -> None:
     assert ([m["text"] for m in older["messages"]], older["next_before"]) == (["one"], None)
     after = ok(tool, "community", "messages", "--after", "1", "--mark-read")
     assert ([m["text"] for m in after["messages"]], after["last_read_seq"]) == (["two", "three"], 3)
-    assert "last_read_seq" not in ok(tool, "community", "messages", "--after", "9", "--mark-read")
+    calls = len(hub.requests)
+    nothing = ok(tool, "community", "messages", "--after", "9", "--mark-read")  # nothing shown: nothing marked
+    assert (nothing["messages"], nothing["last_read_seq"], nothing["unread"]) == ([], 3, 0)
+    assert not any(request.method == "PUT" for request in hub.requests[calls:])
     for argv in (
         ("--limit", "0"),
         ("--limit", "101"),
@@ -329,15 +347,26 @@ def test_moderation(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> 
     assert ok(bob_tool, "community", "status")["muted"] is True
     assert fails(bob_tool, "community", "post", "--text", "more")["hub_error"] == "community_muted"
     assert fails(tool, "community", "mute", "--user", account.id)["hub_error"] == "forbidden"
+    # a moderator is never muted: granted the role, bob's stored mute binds nobody and is not listed; revoked, it is
+    state(hub).moderators.add(bob.id)
+    assert ok(tool, "community", "mutes")["mutes"] == []
+    assert ok(bob_tool, "community", "status")["muted"] is False
+    state(hub).moderators.discard(bob.id)
+    assert [row["user"] for row in ok(tool, "community", "mutes")["mutes"]] == [bob.id]
+    assert ok(bob_tool, "community", "status")["muted"] is True
     assert ok(tool, "community", "unmute", "--user", bob.id)["muted"] is False
+    # the hub names what the moderator may do on another user's message
+    assert [m["actions"] for m in ok(tool, "community", "messages")["messages"]] == [["remove", "mute"]]
     assert ok(tool, "community", "delete", "--id", message["id"])["deleted"] == "moderator"
     own = ok(tool, "community", "post", "--text", "Be nice")
     shown = ok(bob_tool, "community", "messages")["messages"]
-    assert [(m["status"], m["deleted"], m["moderator"]) for m in shown] == [
-        ("removed", "moderator", False),
-        ("verified", None, True),
+    assert [(m["status"], m["deleted"], m["moderator"], m["actions"]) for m in shown] == [
+        ("removed", "moderator", False, []),
+        ("verified", None, True, []),
     ]
     assert shown[1]["id"] == own["id"]
+    state(hub).moderators.add(bob.id)  # a moderator's message: remove, but no mute
+    assert [m["actions"] for m in ok(bob_tool, "community", "messages")["messages"]] == [[], ["remove"]]
     assert fails(tool, "community", "mute", "--user", "x")["error"] == "invalid_argument"
     hub.hooks[("GET", "/v1/community/mutes")] = lambda body, request: (
         200,
@@ -348,6 +377,20 @@ def test_moderation(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> 
     ]
     hub.hooks[("GET", "/v1/community/mutes")] = lambda body, request: (200, {"mutes": "junk"})
     assert fails(tool, "community", "mutes")["reason"] == "response_invalid"
+
+
+def test_the_tool_prints_the_hubs_figures_and_actions(tool: Tool, hub: HubFake, account: User) -> None:
+    """The shared fixture the hub test produces (`test_messages.py`) and the web renders (`community.test.tsx`)."""
+    holder(tool)
+    hub.hooks[("GET", "/v1/community/messages")] = lambda body, request: (200, READER)
+    shown = ok(tool, "community", "messages")
+    assert [(m["seq"], m["actions"]) for m in shown["messages"]] == [
+        (row["seq"], row["actions"]) for row in reversed(READER["messages"])
+    ]
+    assert (shown["unread"], shown["head_seq"], shown["last_read_seq"]) == (3, 5, 1)
+    route = ("DELETE", f"/v1/community/messages/{READER['messages'][1]['id']}")
+    hub.hooks[route] = lambda body, request: (200, {"deleted": "moderator"})  # the old answer form
+    assert fails(tool, "community", "delete", "--id", READER["messages"][1]["id"])["reason"] == "response_invalid"
 
 
 def test_what_does_not_verify_shows_no_content(tool: Tool, hub: HubFake, account: User) -> None:
@@ -371,9 +414,10 @@ def test_what_does_not_verify_shows_no_content(tool: Tool, hub: HubFake, account
         (7, uuid7(), eve_id, None),
         (8, good["header"]["id"], eve_id, good),
     ]
+    figures = {"unread": 0, "head_seq": 8, "last_read_seq": 0, "posted": False}
     page = {
         "messages": [
-            {"seq": s, "id": i, "author": a, "created_at": now_ms_text(), "deleted": None, "message": m}
+            {"seq": s, "id": i, "author": a, "created_at": now_ms_text(), "deleted": None, "message": m, "actions": []}
             for s, i, a, m in rows
         ],
         "authors": {
@@ -382,6 +426,7 @@ def test_what_does_not_verify_shows_no_content(tool: Tool, hub: HubFake, account
             uuid7(): "junk",
         },
         "next_before": None,
+        **figures,
     }
     set_local(tool, {"pins": {mallory_id: b64u_encode(eve.sig_public())}})
     route = ("GET", "/v1/community/messages")
@@ -392,10 +437,18 @@ def test_what_does_not_verify_shows_no_content(tool: Tool, hub: HubFake, account
     assert local(tool)["pins"][eve_id] == b64u_encode(eve.sig_public())
     set_local(tool, {"pins": "damaged"})
     assert ok(tool, "community", "messages")["messages"][7]["status"] == "verified"
+    row = {"seq": 1, "id": uuid7(), "author": eve_id, "created_at": now_ms_text(), "deleted": "author", "message": None}
     pages: list[dict[str, Any]] = [
-        {"messages": "x", "authors": {}, "next_before": None},
-        {"messages": [], "authors": {}, "next_before": 3},
-        {"messages": [{"seq": "1"}], "authors": {}, "next_before": None},
+        {"messages": "x", "authors": {}, "next_before": None, **figures},
+        {"messages": [], "authors": {}, "next_before": 3, **figures},
+        {"messages": [{"seq": "1"}], "authors": {}, "next_before": None, **figures},
+        # the old forms: a row without the hub's actions, an answer without the reader's figures
+        {"messages": [row], "authors": {}, "next_before": None, **figures},
+        {"messages": [{**row, "actions": ["ban"]}], "authors": {}, "next_before": None, **figures},
+        {"messages": [{**row, "actions": "delete"}], "authors": {}, "next_before": None, **figures},
+        {"messages": [{**row, "actions": [["delete"]]}], "authors": {}, "next_before": None, **figures},
+        {"messages": [{**row, "actions": []}], "authors": {}, "next_before": None},
+        {"messages": [{**row, "actions": []}], "authors": {}, "next_before": None, **figures, "unread": -1},
     ]
     for broken in pages:
 

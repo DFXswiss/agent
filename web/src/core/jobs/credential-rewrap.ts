@@ -44,21 +44,25 @@
 // device that holds the key again is a new case).
 //
 // Records: written by the user, a device entitled now or an agent of the user (also a replaced or revoked one: its
-// records are re-signed by the user, ADR-082 section 9.5) → re-encrypted by the user. Written by a device that has lost
-// eligibility → deleted (re-signing them as the user's would launder whatever that device or a colluding hub wrote;
-// the user connects again). A rotation runs silently (ADR-058 section 4). Any other record the browser cannot open
-// (signature, body, epoch) blocks the rotation – nothing is deleted on the browser's own doubt – and a notice asks the
-// user to delete or replace it (shown once per sign-in).
+// records are re-signed by the user, ADR-082 section 9.5) under an epoch the browser opens → re-encrypted by the user.
+// Written by a device that has lost eligibility → deleted (re-signing them as the user's would launder whatever that
+// device or a colluding hub wrote; the user connects again). Under an epoch only a former agent of the user wrapped
+// above the newest own epoch (`beyond`, ADR-082 section 9.15) → deleted, whoever wrote it: that epoch opens for no
+// reader; while the log of an org of the user is missing or blocked (`logsIncomplete`) that is no verdict yet, nor is a
+// current epoch only an agent of the user wrapped above the user's own newest (`userEpoch`), and the rotation waits for
+// a later run. A rotation runs silently (ADR-058 section 4). Any other record the browser cannot open (signature, body,
+// epoch) blocks the rotation – nothing else is deleted on the browser's own doubt – and a notice asks the user to
+// delete or replace it (shown once per sign-in).
 //
 // `CK` belongs to the user while jobs run per org queue: only the queue of the first verified org acts, runs are
 // serialized per store (`exclusive`), and a run that finds the rotation done by another run or browser does nothing.
 // A `409 version_conflict` (another browser rotated or wrote a record in between) is retried once from the start.
 //
 // GitHub identities (ADR-078 section 1): the rotation body holds the primary records only (`/v1/me/credentials` lists
-// one record per kind, the contract allows four records); right after the rotation the user's further `github` records
-// are re-sealed under the new epoch (`rewrapOwnIdentities`, same ID, version + 1; the identity module comes with
-// `credentials/rotation.ts`, so it stays out of the first load, 06-web.md section 12.2). Should that fail, the job `github-rewrap` does it
-// on its next run.
+// one primary record per kind, the contract allows one per credential kind, `ROTATION_RECORDS` of the hub); right
+// after the rotation the user's further `github` records are re-sealed under the new epoch (`rewrapOwnIdentities`,
+// same ID, version + 1; the identity module comes with `credentials/rotation.ts`, so it stays out of the first load,
+// 06-web.md section 12.2). Should that fail, the job `github-rewrap` does it on its next run.
 //
 // The losses, the rotation and the run are in `credentials/rotation.ts`, imported when a run needs it (not part of the
 // first load, 06-web.md section 12.2).

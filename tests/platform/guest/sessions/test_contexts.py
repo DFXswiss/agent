@@ -8,6 +8,7 @@ resume run in the Linux suite (``guest_linux/test_contexts_linux.py``).
 
 from __future__ import annotations
 
+import errno
 import io
 import json
 import os
@@ -15,6 +16,7 @@ import shutil
 import stat
 import tarfile
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -42,6 +44,25 @@ LIMITS = {"workspace_max_bytes": 1 << 30, "transcript_max_bytes": 1 << 30}
 def quiet_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
     """The transcripts here are written just before the export: no settle time (``test_settle.py`` covers it)."""
     monkeypatch.setattr(contexts, "SETTLE_SECONDS", 0.0)
+
+
+Entry = tuple[tuple[int, int], str]
+"""An entry a restore hands over: (device and inode of its directory, its name)."""
+
+
+def entry(path: Path) -> Entry:
+    info = path.parent.stat()
+    return (info.st_dev, info.st_ino), path.name
+
+
+def recorder(seen: list[Entry]) -> contexts.Chown:
+    """A ``chown`` of the restore that records what it is handed instead of changing an owner."""
+
+    def chown(parent: int, name: str) -> None:
+        info = os.fstat(parent)
+        seen.append(((info.st_dev, info.st_ino), name))
+
+    return chown
 
 
 def line(value: dict[str, Any]) -> bytes:
@@ -415,6 +436,54 @@ def test_export_refusals(
     assert export(control_client).json() == {"error": "not_found"}
 
 
+@pytest.mark.parametrize(
+    ("failure", "cause"),
+    [
+        (FilesError("unavailable", cause="file_changed"), "file_changed"),
+        (OSError(errno.ENOSPC, "No space left on device"), "enospc"),
+        (OSError("no number"), "oserror"),
+        (MemoryError(), "out_of_memory"),
+    ],
+)
+def test_a_failed_export_names_its_cause(
+    manager: sessions.SessionManager,
+    context: ControlContext,
+    control_client: ControlClient,
+    *,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: BaseException,
+    cause: str,
+) -> None:
+    """2026-12-03: eight exports answered a bare `unavailable` and nothing told why (`detail.cause`)."""
+    build_session(manager, context)
+
+    def broken(*_args: object, **_kwargs: object) -> None:
+        raise failure
+
+    monkeypatch.setattr(contexts, "export_context", broken)
+    reply = export(control_client)
+    assert (reply.status, reply.json()) == (503, {"error": "unavailable", "detail": {"cause": cause}})
+
+
+def test_waits_for_input(manager: sessions.SessionManager, context: ControlContext) -> None:
+    """A conversation that ends with a final answer and was quiet long enough (`control.end_turn`)."""
+    base = build_session(manager, context)
+    session = context.state.session(OLD)
+    assert session is not None
+    conversation = base / "home" / ".claude" / "projects" / cwd_key(str(base / "work")) / f"{CID}.jsonl"
+    written = conversation.stat().st_mtime
+    assert contexts.waits_for_input(session, 60, wall=lambda: written + 61)
+    assert not contexts.waits_for_input(session, 60, wall=lambda: written + 10)  # written to just now
+    call = b'{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1"}]}}\n'
+    conversation.write_bytes(line(prompt("hello", str(base / "work"))) + call)
+    later = conversation.stat().st_mtime + 61
+    assert not contexts.waits_for_input(session, 60, wall=lambda: later)  # a tool call runs
+    assert not contexts.waits_for_input(replace(session, claude_session_id=None), 60, wall=lambda: later)
+    assert not contexts.waits_for_input(replace(session, uid=-1), 60, wall=lambda: later)
+    assert not contexts.waits_for_input(replace(session, claude_session_id=OLD), 60, wall=lambda: later)  # no file
+    assert not contexts.waits_for_input(replace(session, workspace="/nowhere/work"), 60, wall=lambda: later)
+
+
 @pytest.mark.parametrize("damage", ["no-claude", "no-project", "no-file", "a-directory", "foreign"])
 def test_a_session_without_its_conversation_is_a_state_conflict(
     manager: sessions.SessionManager, context: ControlContext, control_client: ControlClient, damage: str
@@ -461,7 +530,7 @@ def test_a_file_that_shrinks_while_it_is_read_is_unavailable(tmp_path: Path) -> 
         assert reader.read(2) == b"ab"
         with pytest.raises(FilesError) as error:
             reader.read()
-        assert error.value.code == "unavailable"
+        assert (error.value.code, error.value.cause) == ("unavailable", "file_changed")
         assert contexts._Reader(fd, 0).read(3) == b""
     finally:
         os.close(fd)
@@ -688,7 +757,7 @@ def test_a_staging_root_that_is_no_directory_is_unavailable(
     root.parent.mkdir(parents=True)
     root.write_text("x")
     reply = stage_raw(control_client, tar_of(("context.json", context_json())))
-    assert (reply.status, reply.json()) == (503, {"error": "unavailable"})
+    assert (reply.status, reply.json()) == (503, {"error": "unavailable", "detail": {"cause": "stage_root_invalid"}})
 
 
 def test_staged_of_a_missing_or_damaged_staging(manager: sessions.SessionManager) -> None:
@@ -761,13 +830,13 @@ def test_restore_moves_transcript_and_workspace_into_the_new_sandbox(
     assert not (work / "pipe").exists()
     assert (claude / "projects" / key / CID / "subagents" / "agent-1.jsonl").read_bytes() == b'{"type":"user"}\n'
     uid = fake_system.users[unit.user_name(SESSION)]
-    chowned = {path for path, owner in fake_system.chowned if owner == uid}
+    chowned = {(parent, name) for parent, name, owner in fake_system.chowned_at if owner == uid}
     assert {
-        str(conversation),
-        str(work / "src" / "b.py"),
-        str(work / "src"),
-        str(claude),
-        str(work / "inside"),
+        entry(conversation),
+        entry(work / "src" / "b.py"),
+        entry(work / "src"),
+        entry(claude),
+        entry(work / "inside"),
     } <= chowned
     assert json.loads((base / transcript.BASELINE_FILE).read_text()) == {
         "keys": ["session.output:msg_1"],
@@ -892,13 +961,173 @@ def test_the_stage_rewrites_paths_and_names_and_the_restore_only_moves(tmp_path:
     (claude / "projects" / new_key).mkdir()
     (claude / "projects" / new_key / f"{CID}.jsonl").write_text("stale\n")
     (claude / "projects" / new_key / "unrelated.jsonl").write_text("kept\n")
-    seen: list[str] = []
-    contexts.restore(contexts.Staged(str(staging), {"cwd": old_cwd}), str(base), seen.append)
+    seen: list[Entry] = []
+    contexts.restore(contexts.Staged(str(staging), {"cwd": old_cwd}), str(base), recorder(seen))
     assert json.loads((claude / "projects" / new_key / f"{CID}.jsonl").read_text()) == {"cwd": str(base / "work")}
     assert (claude / "projects" / new_key / "unrelated.jsonl").read_text() == "kept\n"
     assert (claude / "projects" / "-elsewhere").is_dir()
     assert (base / transcript.BASELINE_FILE).exists()
-    assert str(claude / "projects" / new_key / f"{CID}.jsonl") in seen
+    assert entry(claude / "projects" / new_key / f"{CID}.jsonl") in seen
+
+
+def link_staging(tmp_path: Path, base: Path) -> contexts.Staged:
+    """A staged context for ``base``: a conversation file, a todo file, an empty file history and a workspace."""
+    staging = tmp_path / "staging"
+    project = staging / "transcript" / "projects" / cwd_key(str(base / "work"))
+    project.mkdir(parents=True)
+    (project / f"{CID}.jsonl").write_text("{}\n")
+    (staging / "transcript" / "todos").mkdir()
+    (staging / "transcript" / "todos" / f"{CID}-agent.json").write_text("[]")
+    (staging / "transcript" / "file-history").mkdir()
+    (staging / "work").mkdir()
+    (staging / "work" / "readme.txt").write_text("dummy\n")
+    (staging / transcript.BASELINE_FILE).write_text("{}")
+    return contexts.Staged(str(staging), {"cwd": str(base / "work")})
+
+
+def sandbox(tmp_path: Path) -> tuple[Path, Path]:
+    """A sandbox ``base`` with ``work``, ``home`` and ``home/.claude``, and a directory ``outside`` next to it that
+    holds one file."""
+    base = tmp_path / "srv" / SESSION
+    for sub in ("work", "home/.claude"):
+        (base / sub).mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "kept.conf").write_text("not the session's\n")
+    return base, outside
+
+
+def listing(base: Path) -> list[str]:
+    """Every entry below ``base`` (links not followed)."""
+    return sorted(
+        os.path.relpath(os.path.join(directory, name), base)
+        for directory, names, file_names in os.walk(base)
+        for name in names + file_names
+    )
+
+
+@pytest.mark.parametrize("linked", ["home/.claude", "home/.claude/todos", "home/.claude/projects/KEY"])
+def test_the_restore_refuses_a_link_where_it_needs_a_directory(tmp_path: Path, linked: str) -> None:
+    """The session user owns ``home``: a link in place of a directory the restore writes into fails the restore, and
+    nothing is created, moved or handed over through it."""
+    base, outside = sandbox(tmp_path)
+    found = link_staging(tmp_path, base)
+    path = base / linked.replace("KEY", cwd_key(str(base / "work")))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_dir():
+        path.rmdir()
+    path.symlink_to(outside)
+    before = listing(base)
+    seen: list[Entry] = []
+    with pytest.raises(NotADirectoryError):
+        contexts.restore(found, str(base), recorder(seen))
+    assert sorted(os.listdir(outside)) == ["kept.conf"]
+    assert seen == []
+    # refused before the first directory is made and the first entry moves: the sandbox is as it was, all is staged
+    assert listing(base) == before
+    staged = Path(found.path)
+    assert (staged / "transcript" / "projects" / cwd_key(str(base / "work")) / f"{CID}.jsonl").is_file()
+    assert (staged / "transcript" / "todos" / f"{CID}-agent.json").is_file()
+    assert (staged / "work" / "readme.txt").is_file()
+
+
+def test_the_restore_refuses_a_missing_claude_directory(tmp_path: Path) -> None:
+    base, _ = sandbox(tmp_path)
+    (base / "home" / ".claude").rmdir()
+    with pytest.raises(FileNotFoundError):
+        contexts.restore(link_staging(tmp_path, base), str(base), recorder([]))
+    assert not (base / "home" / ".claude").exists()
+
+
+def test_the_restore_makes_the_project_directory_when_none_is_staged(tmp_path: Path) -> None:
+    """A staged ``projects`` without the project directory still gets that directory, empty and handed over."""
+    base, _ = sandbox(tmp_path)
+    found = link_staging(tmp_path, base)
+    key = cwd_key(str(base / "work"))
+    shutil.rmtree(Path(found.path) / "transcript" / "projects" / key)
+    seen: list[Entry] = []
+    contexts.restore(found, str(base), recorder(seen))
+    project = base / "home" / ".claude" / "projects" / key
+    assert os.listdir(project) == []
+    assert entry(project) in seen
+
+
+def test_the_hand_over_never_enters_a_link(tmp_path: Path) -> None:
+    """Links below ``home/.claude`` and in a kept workspace are handed over themselves and never entered."""
+    base, outside = sandbox(tmp_path)
+    found = link_staging(tmp_path, base)
+    shutil.rmtree(Path(found.path) / "work")
+    claude = base / "home" / ".claude"
+    (claude / ".claude.json").write_text("{}\n")
+    (claude / "projects").mkdir()
+    (claude / "projects" / "zz-elsewhere").symlink_to(outside)
+    (base / "work" / "linked").symlink_to(outside)
+    (base / "work" / "dir").mkdir()
+    (base / "work" / "dir" / "file.txt").write_text("kept\n")
+    seen: list[Entry] = []
+    contexts.restore(found, str(base), recorder(seen))
+    key = cwd_key(str(base / "work"))
+    assert (claude / "file-history").is_dir()
+    assert (claude / "todos" / f"{CID}-agent.json").read_text() == "[]"
+    assert (base / "work" / "dir" / "file.txt").read_text() == "kept\n"
+    assert seen == [
+        entry(claude),
+        entry(claude / ".claude.json"),
+        entry(claude / "file-history"),
+        entry(claude / "projects"),
+        entry(claude / "projects" / key),
+        entry(claude / "projects" / key / f"{CID}.jsonl"),
+        entry(claude / "projects" / "zz-elsewhere"),
+        entry(claude / "todos"),
+        entry(claude / "todos" / f"{CID}-agent.json"),
+        entry(base / "work"),
+        entry(base / "work" / "dir"),
+        entry(base / "work" / "dir" / "file.txt"),
+        entry(base / "work" / "linked"),
+    ]
+    assert sorted(os.listdir(outside)) == ["kept.conf"]
+
+
+def test_the_hand_over_enters_at_most_the_depth_of_an_export(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    base, _ = sandbox(tmp_path)
+    found = link_staging(tmp_path, base)
+    shutil.rmtree(Path(found.path) / "work")
+    (base / "work" / "a" / "b").mkdir(parents=True)
+    (base / "work" / "a" / "b" / "c.txt").write_text("deep\n")
+    monkeypatch.setattr(files, "MAX_DEPTH", 1)
+    seen: list[Entry] = []
+    contexts.restore(found, str(base), recorder(seen))
+    work = base / "work"
+    assert [item for item in seen if item in {entry(work), entry(work / "a"), entry(work / "a" / "b")}] == [
+        entry(work),
+        entry(work / "a"),
+        entry(work / "a" / "b"),
+    ]
+    assert entry(work / "a" / "b" / "c.txt") not in seen
+
+
+def test_a_failed_hand_over_closes_its_directories(tmp_path: Path) -> None:
+    base, _ = sandbox(tmp_path)
+    found = link_staging(tmp_path, base)
+    opened: list[int] = []
+    real_open_dir = files.open_dir
+
+    def open_dir(parent: int, name: str) -> int:
+        fd = real_open_dir(parent, name)
+        opened.append(fd)
+        return fd
+
+    def chown(_parent: int, name: str) -> None:
+        if name == f"{CID}.jsonl":
+            raise PermissionError(name)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(files, "open_dir", open_dir)
+        with pytest.raises(PermissionError):
+            contexts.restore(found, str(base), chown)
+    for fd in opened:
+        with pytest.raises(OSError, match="Bad file descriptor"):
+            os.fstat(fd)
 
 
 def test_create_with_restore_does_no_heavy_work(
@@ -960,6 +1189,42 @@ def test_a_suspended_session_restored_under_its_own_id_gets_the_staged_state(
     context.state.save_session(Session(SESSION, session.uid, "0" * 64, "suspended", session.workspace, CID, "x"))
     assert control_client.request("POST", "/v1/sessions", restore_request()).json() == {"error": "state_conflict"}
     assert fake_system.users[unit.user_name(SESSION)] == session.uid
+
+
+def test_a_suspended_session_whose_claude_directory_is_a_link_is_not_restored(
+    manager: sessions.SessionManager,
+    context: ControlContext,
+    control_client: ControlClient,
+    fake_system: FakeSystem,
+    tmp_path: Path,
+) -> None:
+    """The session user owns ``home``: a restore into its existing sandbox never works through a link there."""
+    staged_from_export(manager, context, control_client)
+    assert control_client.request("POST", "/v1/sessions", restore_request()).status == 200
+    manager.stop(SESSION)
+    session = context.state.session(SESSION)
+    assert session is not None
+    context.state.save_session(Session(SESSION, session.uid, "0" * 64, "suspended", session.workspace, CID, "x"))
+    base = Path(manager.paths.sessions_root, SESSION)
+    work = base / "work"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "kept.conf").write_text("not the session's\n")
+    shutil.rmtree(base / "home" / ".claude")
+    (base / "home" / ".claude").symlink_to(outside)
+    raw = tar_of(
+        ("context.json", context_json(session_id=SESSION, cwd=str(work))),
+        (f"transcript/projects/{cwd_key(str(work))}/{CID}.jsonl", line(prompt("elsewhere", str(work)))),
+        ("work/a.txt", b"from elsewhere\n"),
+    )
+    assert stage_raw(control_client, raw).status == 200
+    handed_over = len(fake_system.chowned_at)
+    with pytest.raises(sessions.SessionError) as error:
+        manager.create(restore_request())
+    assert error.value.code == "sandbox_failed"
+    assert sorted(os.listdir(outside)) == ["kept.conf"]
+    assert len(fake_system.chowned_at) == handed_over
+    assert contexts.staged(manager.paths.sessions_root, SESSION) is None
 
 
 def test_replace_bytes_across_reads(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

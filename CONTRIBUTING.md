@@ -2,7 +2,8 @@
 
 [REVIEW.md](REVIEW.md) is binding for every change and for every review of a change. Read it and this file at the base revision of the pull request. A pull request that changes either file does not replace that base text for the rest of its diff. The review does not change files.
 
-- **Everything is stored centrally** ([KONZEPT E-50](docs/platform/KONZEPT.md#e-50)): everything a session needs – passwords, tokens, keys, connected accounts, subscriptions, settings – is stored on agent.dfx.swiss and available on every device of the platform without a manual step per device. Never build something that keeps it only on one device, only in one browser or only with one local agent.
+- **Everything is stored centrally** ([KONZEPT E-50](docs/platform/KONZEPT.md#e-50)): everything a session needs – passwords, tokens, keys, connected accounts, subscriptions, settings – is stored on agent.dfx.swiss and available on every device of the platform without a manual step per device. Never build something that keeps it only on one device, only in one browser or only with one local agent. "Centrally" means at the central executor of the platform, never on a runner device ([KONZEPT E-62](docs/platform/KONZEPT.md#e-62), next point).
+- **A runner device is only hardware** ([KONZEPT E-62](docs/platform/KONZEPT.md#e-62), [ADR-538](docs/platform/adr/538-a-runner-is-only-hardware.md)): a runner device provides Lima VMs to the platform and nothing else. It authenticates as a device, takes orders, runs VMs from the golden, reports capacity, health and metrics and carries data between the platform and its VMs without being able to read or use it. Never build anything that makes a runner device hold, store, open, renew, measure or log in a subscription or credential, run an operation with a credential, or need Claude Code or another login program on its host. Such functions belong to the central executor of the platform, never to a runner device; this applies to devices that run today as well. Scope and exceptions as in [REVIEW.md](REVIEW.md#a-runner-device-is-only-hardware-e-62) and ADR-538 §6: "runner device" means a runner device of the platform, by its role; the central executor's code is not a runner device; devices of an organization keep their functions until open decision D-538-1; fixes of the functions that still exist on runner devices until the strip are allowed.
 - Branch from `develop`. Never push to `develop` or `main`.
 - Push the branch to this repository or to a fork of it. GitHub may hold the workflow runs of a pull request from a fork; the guard approves them as described in [docs/a38-guard.md](docs/a38-guard.md#how-fork-github-actions-are-meant-to-work).
 - Open the **draft** pull request before you write any code: the first step of a task that will change this repository is the branch, one signed initial commit (an empty commit is allowed), the push and the draft pull request ([docs/pull-request-lifecycle.md](docs/pull-request-lifecycle.md), "Draft publication"). A task that already holds written files without a draft opens it immediately, as the next rule says for a commit.
@@ -43,7 +44,7 @@ Complete test coverage is the goal of this repository. Every pull request helps 
 
 ### The coverage floor
 
-CI measures line and branch coverage of `src/agent_cli` with `coverage` on every pull request (`.github/workflows/test.yml`, settings under `[tool.coverage]` in `pyproject.toml`). Runs of the same code have measured totals 0.01 apart (86.18 and 86.19), so the floor keeps a margin of 0.1: the floor value of a measured total is that total minus 0.1, rounded down to one decimal. `fail_under` holds that floor value. A pull request never lowers it. A pull request whose floor value is above `fail_under` raises `fail_under` to it in the same change.
+CI measures line and branch coverage of `src/agent_cli` with `coverage` on every pull request that changes a file of the legacy side and on every push to `develop` and `main` (`.github/workflows/test.yml`, whose job `scope` decides it as `docs/platform/spec/07-testing.md` section 8 says; a pull request that changes only platform areas of ADR-001 leaves the legacy code and its coverage as they are; settings under `[tool.coverage]` in `pyproject.toml`). Runs of the same code have measured totals 0.01 apart (86.18 and 86.19), so the floor keeps a margin of 0.1: the floor value of a measured total is that total minus 0.1, rounded down to one decimal. `fail_under` holds that floor value. A pull request never lowers it. A pull request whose floor value is above `fail_under` raises `fail_under` to it in the same change.
 
 Tests marked `timing` assert wall-clock bounds. Coverage tracing slows the measured code, so CI runs them in a separate step without it. Run the same measurement locally with:
 
@@ -99,6 +100,8 @@ The AI inserts `pr.open` / `comment.post`; a rejected review gate inserts `revie
 Title: the first eight characters of the session id, then ` - `, then the title.
 
 Visible summary: at most four sentences of English, then at most four sentences of German, labeled `EN:` / `DE:` on their own lines. Details go in `<details>`.
+
+After the summary the sections `Production impact` and `Depends on` may be visible, each once and at most six sentences or lines (ADR-702).
 
 Commit messages: a short English sentence ending with a period. No session-id prefix on commits. No force-push except rebasing an unmerged feature branch onto its current base. Do not squash the feature branch.
 

@@ -1,11 +1,11 @@
 // U-WEB-attention (what the situation view shows and offers, KOR-39): the reasons of the contracts with a generic text
-// for unknown ones, the next step of every reason, the approval prompt, the verified question of an asking operation,
+// for unknown ones (the next step of every reason is the hub's, `tests/platform/hub/attention/test_served.py`), the
+// approval prompt, the verified question of an asking operation,
 // the window of a group, the task rows of the loaded entries and the "no task yet" state.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
-  actionOf,
   approvalText,
   badgeText,
   earlierFrom,
@@ -81,28 +81,6 @@ describe('reasons and actions', () => {
       key: 'attention.generic.working',
       params: {},
     });
-  });
-
-  it('offer the next step, "Try again" only where a new attempt can help', () => {
-    const action = (category: string, reason: string) => actionOf({ category, reason });
-    expect(action('needs_decision', 'question')).toBe('answer');
-    expect(action('needs_decision', 'approval')).toBe('approve');
-    expect(action('needs_decision', 'connection_missing')).toBe('connect');
-    expect(action('needs_decision', 'device_missing')).toBe('assign');
-    expect(action('needs_decision', 'credit_empty')).toBe('continue');
-    expect(action('needs_decision', 'quota_choice')).toBe('consent');
-    expect(action('blocked', 'quota_wait')).toBeNull(); // it continues by itself: nothing to do
-    expect(action('needs_decision', 'later')).toBeNull();
-    expect(action('blocked', 'model_access_missing')).toBe('model');
-    for (const reason of ['session_failed', 'guest_error', 'device_unreachable', 'no_capacity'])
-      expect(action('blocked', reason)).toBe('retry');
-    expect(action('blocked', 'operation_refused')).toBeNull();
-    // a failed device: an unpinned task moves by itself, a pinned one waits unless the platform may choose (ADR-087)
-    expect(action('blocked', 'device_failed')).toBeNull();
-    expect(actionOf({ category: 'blocked', reason: 'device_failed' }, true)).toBe('automatic');
-    expect(actionOf({ category: 'blocked', reason: 'session_failed' }, true)).toBe('retry');
-    expect(action('working', 'working')).toBeNull();
-    expect(action('done', 'idle')).toBeNull();
   });
 
   it('shows a badge count up to 99', () => {
@@ -277,10 +255,12 @@ describe('selectors', () => {
       open_paused: 0,
       open_result: 0,
       open_todo: 0,
+      open_total: 0,
     };
     putSummary(store, 'o', none);
     expect(empty(store.getState())).toBe(true);
-    for (const field of ['open_working', 'open_waiting', 'open_no_agent', 'done_since'] as const) {
+    // every open task is the hub's `open_total` (HOME-TOTALS)
+    for (const field of ['open_total', 'done_since'] as const) {
       putSummary(store, 'o', { ...none, [field]: 1 });
       expect(empty(store.getState())).toBe(false);
     }

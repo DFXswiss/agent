@@ -1,6 +1,7 @@
 # ADR-097: Process analysis – a button starts a read-only analysis task over authorised usage, audit, operations and metrics
 
 Status: Accepted (2026-11-26, after a review of the draft with fresh context; its findings are worked in)
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): with the last steps of P7 the central executor answers the read tools of a session on a platform device, checks every row of the answer and seals it under the session key, not the runner (§4a). Until then this decision holds as written.
 
 - [KONZEPT](../KONZEPT.md): [Idee 33](../KONZEPT.md#k-idee-33), [§8 Punkt 5](../KONZEPT.md#k-8-b5), [§8 Punkt 6](../KONZEPT.md#k-8-b6), [A4](../KONZEPT.md#a-4), [E-04](../KONZEPT.md#e-04), [E-05](../KONZEPT.md#e-05), [E-11](../KONZEPT.md#e-11), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no

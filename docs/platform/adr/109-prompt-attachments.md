@@ -1,10 +1,11 @@
 # ADR-109: Files and images attached to prompts, sealed as objects of their own
 
 Status: Accepted (2026-11-27)
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §5 - with P7 the party that seals a prompt to the session key fetches, checks and opens its attachments and seals the files to the session's guest, which imports them; the runner device carries ciphertext, opens no attachment with the workgroup key and writes no plaintext file on its host (§4a). Until then this decision holds as written.
 
 - [KONZEPT](../KONZEPT.md): [E-45](../KONZEPT.md#e-45), [§6 Punkt 2](../KONZEPT.md#k-6-b2)
 - Deviates from DESIGN.md: no
-- Summary: Files and images attached to prompts: each file sealed by the browser as an object of its own at the hub (1 MiB chunks under a key from `WK`, at most 32 MiB per file and 10 per prompt), named and bound by the signed prompt (name, type, size, epoch, salt, digest only inside its ciphertext), shown in the chat (images as previews), imported by the runner into the session's workspace under `attachments/<event id>/` with the paths in the typed prompt
+- Summary: Files and images attached to prompts: each file sealed by the browser as an object of its own at the hub (1 MiB chunks under a key from `WK`, at most 32 MiB per file and 10 per prompt), named and bound by the signed prompt (name, type, size, epoch, salt, digest only inside its ciphertext), shown in the chat (images as previews), imported by the runner into the session's workspace under `attachments/<event id>/` with the paths in the typed prompt; since ADR-544 a file dragged or pasted into a task's window is stored the same way and named by a `terminal.attach` follow-up instead of a prompt (point 6)
 
 Implements [E-45](../KONZEPT.md#e-45) and extends [§6 Punkt 2](../KONZEPT.md#k-6-b2) (prompts are encrypted content);
 keeps the zero-knowledge hub of [ADR-003](003-zero-knowledge-hub.md) and follows the sealed objects of
@@ -52,6 +53,11 @@ object of its own at the hub (B), or A first and B later (C). The owner chose B,
    without it and the regular delivery imports the files and types it, so the files are in place before the agent
    reads the prompt. An attachment that cannot be read (missing, wrong digest, not decryptable) refuses the prompt
    like an unreadable one (`prompt_unreadable`); a hub or guest that cannot be reached is retried.
+6. **Files into the window (added 2026-12-04 by ADR-544, section "Files into the window").** A file dragged or an image
+   pasted into the window of a task is stored the same way by the agent tool, but named by a `terminal.attach`
+   follow-up `{session, files}` instead of a prompt: the device imports it into `attachments/window-<follow-up id>/`
+   of the main session's workspace for a connection that may write, and the window types its path into the pane. No
+   prompt is written for it.
 
 ## Consequences
 - Contracts: `body_prompt.attachments` items get a schema (additive: an empty list stays valid); new vectors

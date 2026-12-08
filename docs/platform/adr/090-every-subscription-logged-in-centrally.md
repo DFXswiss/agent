@@ -1,6 +1,8 @@
 # ADR-090: Every Claude subscription logged in centrally – several logins per owner, measured, used only where the owner switches it on
 
-Status: Accepted (2026-11-25)
+Status: Accepted (2026-11-25); amended by ADR-703 (2026-12-03): §3 - the hub's mirror of the use also decides which
+other users see a subscription their sessions may use
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §2 and §4: login, renewal and measurement run in the central executor, not on a runner device of the platform; devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-07](../KONZEPT.md#e-07), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
@@ -25,7 +27,8 @@ Status: Accepted (2026-11-25)
 
 ### 1. A subscription is a `claude_subscription` record (stage a)
 - A **subscription** is one `claude_subscription` credential record of a user, named by its record ID. A user may
-  hold up to `MAX_SUBSCRIPTIONS` (40, the size of the reported list of KOR-68) of them; the owner is always a user (no
+  hold up to `MAX_SUBSCRIPTIONS` (200 since 2026-12-04 at the operator's request; 40 before, the size of the reported
+  list of KOR-68) of them, the primary one included; the owner is always a user (no
   company subscriptions). The hub sees what it sees of every record (ID, owner, kind, version, epoch, times) plus the
   primary mark – never a token, an address, a name or a note.
 - **The primary record stays as it is.** Every user's existing record is primary (migration), the endpoints from
@@ -83,7 +86,8 @@ Status: Accepted (2026-11-25)
   its owner switched it on for that very organization (or, as the operator, for the pool).
 - **The runner trusts only the sealed body.** The hub keeps a plaintext mirror (`hub.subscription_use`: record,
   organization, pool) that the owner's client sends with the record write (`PUT /v1/subscriptions/{id}` `use`), only
-  to know which devices to tell. A device that re-seals or logs in a record keeps its `use` (an eligible device can
+  to know which devices to tell (amended by [ADR-703](703-subscriptions-my-tasks-may-use.md) §1: also which other
+  users see the subscription, with its measured use and never its owner, because their sessions may use it). A device that re-seals or logs in a record keeps its `use` (an eligible device can
   read the token anyway; trusting its `use` adds nothing). The desired state of a device lists `shared_subscriptions: [{subscription_id,
   owner_id}]` for the organizations it serves; the runner fetches each record by ID (`GET
   /v1/device/subscriptions/{id}`, eligible for the owner's `CK`), verifies it as every record and uses it for a

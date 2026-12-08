@@ -46,6 +46,7 @@ from .runner_cmd import RunnerPaths, _read_json, safe_job_id
 from .runtime import Completed
 from .store import Store, StoreError
 from .supervise import SESSION_RE
+from . import object_ids
 
 # GitHub accepts a review body of about 64k characters. A longer formatted body
 # is refused rather than shortened: a review that drops findings is worse than
@@ -87,7 +88,7 @@ MAX_BODY_CHARS = 65_536
 WORKER_JOB_TYPES = frozenset({"pr-review", "log-error"})
 PROMPT_FILES = {"pr-review": "pr-review.md", "log-error": "log-error.md"}
 
-_LOWER_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+_LOWER_SHA_RE = object_ids.FULL_RE
 _PROTOCOL_LINE_RE = re.compile(r"(?im)^(?:STATUS|RESULT):[^\r\n]*(?:\r?\n|$)")
 # The five tokens an operator template may carry. They are matched together in
 # one pass, so text inserted for one token is never offered to another.
@@ -1183,7 +1184,7 @@ def _run_worker_body(
         if not body:
             raise _WorkerError(FAILED_REVIEW_EMPTY)
         final_body = (
-            f"Review at `{head[:12]}` ({vendor}, {result.model}): "
+            f"Review at `{head[:12]}`: "
             f"{result.protocol_result}\n\n{body}"
         )
         if len(final_body) > MAX_REVIEW_CHARS:
@@ -1226,7 +1227,7 @@ def _run_worker_body(
     if not body:
         raise _WorkerError(FAILED_ANALYSIS_EMPTY)
     final_body = (
-        f"Analysis at `{head[:12]}` ({vendor}, {result.model}): "
+        f"Analysis at `{head[:12]}`: "
         f"{result.protocol_result}\n\n{body}"
     )
     if len(final_body) > MAX_REVIEW_CHARS:

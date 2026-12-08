@@ -32,7 +32,9 @@ visible. Architecture in [ADR-083](../adr/083-who-speaks-in-a-shared-session.md)
 6. **Consumption per person is a view, not a booking.** `hub.charge.triggered_by` and a daily per-person sum; the
    organization is charged as before ([A4](../KONZEPT.md#a-4), [A15](../KONZEPT.md#a-15)).
 7. **Withdrawal decided by the device.** The hub alone cannot know whether the guest already has a prompt; with the
-   count-based routing (delivered = transitions into `working` plus refusals) a withdrawal decided by the hub could
+   in-order routing (the steps - transitions into `working` plus refusals - take the prompts one by one; since
+   migration `0083_prompt_steps_by_time` a step takes only a prompt received before it, 03-api.md section 4.6.4) a
+   withdrawal decided by the hub could
    shift every later prompt. The device decides and reports through the ordered outbox; the hub decides alone only
    for a session without device. Prompts of a failed session wait for "Retry" and cannot be withdrawn.
 8. **Device offline.** A follow-up prompt for a session whose device is offline (or that has no device because none
@@ -43,7 +45,10 @@ visible. Architecture in [ADR-083](../adr/083-who-speaks-in-a-shared-session.md)
 9. **GitHub for the instructing person** was already built by ADR-070 (HOT-14): an operation runs only with the
    acting user's own connection (or the operator's account for the operator) and is held for that person otherwise;
    E2E-64 proves it again in the attack case of this package (Wendy without account in Ada's task: Wendy's card,
-   nothing reaches GitHub). The choice among several accounts is KOR-47.
+   nothing reaches GitHub). The choice among several accounts is KOR-47. Amended by
+   [ADR-628](../adr/628-github-identity-of-the-task-owner.md) (2026-12-04): a GitHub operation acts with an identity
+   of the task or of the task owner, never with the instructing person's own account; E2E-64 now proves that Wendy's
+   comment in Ada's task runs with Ada's account and names Wendy as `triggered_by`.
 10. **Interface for KOR-45.** `triggered_by` of `hub.operation`/`hub.session` (and the runner's `acting.stamp`) is
     the person whose rights KOR-45 intersects with the task owner's ([A11](../KONZEPT.md#a-11)); null means the
     task owner's rights alone.

@@ -14,10 +14,13 @@ this device, also of tasks that ended long ago - the one-time catch-up the owner
 2. **reads**, sparing GitHub (HOT-52): a pull request already `merged` or `closed` is never read again; an open or
    unread one at most every `RECHECK`, never while a session of its task works on this device, and at most
    `READS_PER_ROUND` per round (oldest check first). One `GET /repos/{repo}/pulls/{number}` with the identity the
-   task's operations would use for the person who opened it (ADR-078 resolution with a stand-in read of the
+   task's operations would use (ADR-078 resolution for the task owner, ADR-628, with a stand-in read of the
    operation's acting user, or of the person of the session's last turn for an operation without one, within the
-   workgroup's repository list). `merged` with `merged_at`, `closed` with `closed_at`, else `open`; a refused or
-   failed read is retried after `RECHECK` (logged with its kind, never with repository or number);
+   workgroup's repository list), only while that person still writes in the session's workgroup
+   (`credentials.acting.still_acting`; else the read is `actor_gone`) and the task owner does too (else `owner_gone`);
+   in both cases nobody's connection is used. `merged` with
+   `merged_at`, `closed` with `closed_at`, else `open`; a refused or failed read is retried after `RECHECK` (logged
+   with its kind, never with repository or number);
 3. **report**: the pull requests that ended, as `{session_id, epoch, tag, outcome, at}` in pages of `PAGE` items. A
    link registered before the runner kept its epoch and tag is named under every epoch of the workgroup the device
    holds; the hub answers `found` for the one it knows, which is kept. The hub's answer per task is stored for every
@@ -37,8 +40,9 @@ from psycopg import AsyncConnection
 from psycopg.rows import dict_row
 
 from agent_runner.contexts.env import ContextEnv
+from agent_runner.credentials import acting
 from agent_runner.crypto import context as crypto
-from agent_runner.github import identity, ops
+from agent_runner.github import app, identity, ops
 from agent_runner.github.client import GitHubError
 from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.extensions import CheckFailed, PrecheckRequest
@@ -94,11 +98,16 @@ class Pull:
 
 @dataclass(frozen=True)
 class Reader:
-    """The stand-in operation of the identity resolution: a read of pull requests by the person who opened it."""
+    """The stand-in operation of the identity resolution: a read of pull requests by the person who opened it, with
+    an identity of the task owner (`owner_id`, ADR-628)."""
 
     actor_id: str | None
     type: str = READ_TYPE
     id: str = NIL
+    owner_id: str | None = None
+    task_id: str | None = None
+    session_id: str | None = None
+    """The session of the pull request (named by the alarm line, `identity.foreign`)."""
 
 
 async def work(conn: AsyncConnection[Any]) -> list[Pull]:
@@ -135,20 +144,31 @@ async def _read(env: ContextEnv, pull: Pull) -> tuple[str, datetime | None]:
     async with sessions.transaction() as conn:
         session = await records.get(conn, pull.session_id)
         settings = await workgroup_settings.load(conn, sessions.storage_key, pull.wg_id)
+        actor = await acting.still_acting(sessions.context, conn, pull.session_id, pull.actor_id)
+        owner = None if session is None else session.owner_id
+        owner_acts = await acting.still_acting(sessions.context, conn, pull.session_id, owner)
     if session is None:
         raise Unread("session")
     if not settings.allows(pull.repo):
         raise Unread("repo_not_allowed")
-    operation = cast(Any, Reader(pull.actor_id))
+    if actor is None and pull.actor_id is not None:
+        raise Unread("actor_gone")  # that person no longer writes in the session's workgroup
+    if owner_acts is None and owner is not None:
+        raise Unread("owner_gone")  # the task owner, whose identities the read uses, no longer writes there (ADR-628)
+    operation = cast(Any, Reader(actor, owner_id=session.owner_id, task_id=session.task_id, session_id=session.id))
     try:
         found = await identity.resolve(PrecheckRequest(sessions.context, operation, session, settings, {}))
-        async with ops.identity_client(sessions.context, operation, found.data()) as client:
+        # one repository's client: a company account's App reads with a token of exactly it (ADR-681 section 2)
+        scoped = ops.on_repo(operation, pull.repo, ops.READ_PULLS)  # `GET /pulls/{n}` alone: pull requests read
+        async with ops.identity_client(sessions.context, scoped, found.data()) as client:
             answer = await client.request("GET", f"/repos/{pull.repo}/pulls/{pull.number}")
             return state_of(ops.obj(answer.data))
     except CheckFailed as failed:
         raise Unread(f"identity_{failed.code}") from None
     except (HubTransportError, ops.NotConnected):
         raise Unread("identity") from None
+    except app.NotInstalled:  # a company account's App not installed on the repository: as GitHub's 404 (ADR-681)
+        raise Unread("github_not_found") from None
     except GitHubError as error:
         raise Unread(f"github_{error.kind}") from None
 

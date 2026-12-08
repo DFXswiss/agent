@@ -10,6 +10,7 @@ import pytest
 
 from agent_cli import workflow_approval as wa
 from agent_cli.a38_guard import (
+    REVIEW1_MISSING,
     Assessment,
     GuardError,
     assess_pull,
@@ -17,14 +18,19 @@ from agent_cli.a38_guard import (
 )
 from agent_cli.pr_guard_config import PrGuardConfigError, load_pr_guard_config
 from agent_cli.pr_lifecycle import AUTH_MARKER, CANCEL_MARKER, RESULT_MARKER
+from agent_cli.readme_only import GUARD_WORKFLOW_PATH
 from test_a38_guard import (
+    AUTHOR_ID,
     BASE,
     BASE2,
     BOT_ID,
     HEAD,
+    MAINTAINER,
     REPO,
     FakeAPI,
+    _add_maintainer_approval,
     _clean_commit,
+    _install_guard_workflow,
     _pr_guard_config,
     _report_comment,
 )
@@ -38,7 +44,6 @@ BRANCH = "feature"
 OLD = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
 MID = "1111111111111111111111111111111111111111"
 MERGE = "ffffffffffffffffffffffffffffffffffffffff"
-MAINTAINER = 3030
 A38_BODY = {
     "schema": "pr-guard/v1",
     "a38": {"enforce": [], "exclude": [], "default": "enforce"},
@@ -433,7 +438,9 @@ def test_local_report_without_review_does_not_approve_waiting_ci() -> None:
     fake = FakeApproval()
     fake.satisfy_review = False
     result = reconcile_pull(fake.api(), REPO, 1)
-    assert result.report_gate_ok is True
+    # ADR-655: without the Review 1 comment of the head the local report is no evidence either
+    assert result.report_gate_ok is False
+    assert REVIEW1_MISSING in result.reasons
     assert result.review_ok is False
     assert result.ok is False
     assert result.workflow_approvals == []
@@ -1692,19 +1699,39 @@ def test_approve_403_mismatched_run_identity_raises() -> None:
     assert "workflow:approve:101:already-released" not in assessment.writes
 
 
-def _add_maintainer_approval(fake: FakeApproval) -> None:
-    fake.files[(HEAD, ".github/a38.json")] = fake.files[(BASE, ".github/a38.json")]
-    fake.permissions["maintainer"] = {"permission": "write", "user": {"id": MAINTAINER}}
-    fake.reviews = [
-        {
-            "id": 100,
-            "user": {"id": MAINTAINER, "login": "maintainer"},
-            "state": "APPROVED",
-            "commit_id": HEAD,
-            "submitted_at": "2026-09-05T13:00:00Z",
-            "body": "Looks good",
-        }
-    ]
+def _guard_workflow_only_fork_pull() -> FakeApproval:
+    """A fork pull request by a read-only author that changes only the guard workflow, without an author report."""
+    fake = FakeApproval()
+    fake.comments.clear()
+    fake.permissions["author"] = {"permission": "read", "user": {"id": AUTHOR_ID, "type": "User"}}
+    _install_guard_workflow(fake, changed=True)
+    fake.pull_files = [{"filename": GUARD_WORKFLOW_PATH, "status": "modified"}]
+    fake.runs = [fake.run(path=GUARD_WORKFLOW_PATH)]
+    return fake
+
+
+def test_guard_workflow_change_without_maintainer_approval_publishes_no_success_and_approves_no_run() -> None:
+    fake = _guard_workflow_only_fork_pull()
+    result = reconcile_pull(fake.api(), REPO, 1)
+    assert not result.ok
+    assert not result.report_gate_ok
+    assert (
+        f"{GUARD_WORKFLOW_PATH} bytes changed vs base; a maintainer must approve the current head"
+        in result.reasons
+    )
+    assert not any(status.get("state") == "success" for status in fake.statuses)
+    assert fake.posts == []
+
+
+def test_guard_workflow_change_with_maintainer_approval_waives_report_and_approves_run() -> None:
+    fake = _guard_workflow_only_fork_pull()
+    _add_maintainer_approval(fake)
+    result = reconcile_pull(fake.api(), REPO, 1)
+    assert result.ok, result.reasons
+    assert result.report_gate_ok
+    assert result.write_ready_reason == "guard-docs change set"
+    assert any(status.get("state") == "success" for status in fake.statuses)
+    assert fake.posts == [101]
 
 
 @pytest.mark.parametrize("what", ["head", "base", "config", "report", "approval"])

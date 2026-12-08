@@ -19,6 +19,7 @@ from agent_runner import threads
 from agent_runner.metrics import textfile
 from agent_runner.model.operator import STATES, Summary
 from agent_runner.quota.need import Need
+from agent_runner.selfcheck import check as selfcheck
 
 from .conftest import MONITORING, REPO
 
@@ -169,17 +170,22 @@ SPEC_RULES = {
     "agent-runner-workvm-steps-failing": "0m",  # 2026-12-02: every step of the work VM passes failed for 27 minutes
     "agent-runner-self-check-failed": "0m",  # the runner restarts itself after one minute of refused probes
     "agent-runner-agent-start-timeout": "0m",  # HOT-42
+    "agent-runner-admission-wait": "0m",  # Release 44
     "agent-hub-database-per-task": "30m",  # HOT-37
     "agent-runner-reads-slow": "0m",  # HOT-46
+    "agent-runner-github-identity-foreign": "0m",  # ADR-628
     "agent-runner-outbox-rejected": "0m",  # HOT-44
     "agent-runner-subscription-unmeasurable": "0m",
     "agent-runner-workvm-unresponsive": "0m",  # HOT-45: the runner counts the two minutes
     "agent-runner-vm-memory": "5m",  # 08 section 1.1
     "agent-runner-vm-disk-low": "5m",  # ADR-539: the guest frees space itself first
     "agent-runner-workvm-boundary": "0m",  # HOT-57: the runner checks every minute itself
+    "agent-runner-workvm-volume": "2m",  # HOT-25: the runner tries to mount it back every 10 s first
     "agent-runner-guest-memory-high": "15m",  # HOT-55
     "agent-runner-guest-memory-growing": "30m",  # HOT-55: the lowest value of an hour against two hours earlier
     "agent-runner-threads-high": "5m",  # 2026-12-02: the thread leak of the runner daemon
+    "agent-runner-memory-high": "15m",  # 2026-12-04: a runner of 5.8 GiB stalled its event loop
+    "agent-runner-loop-stalls": "5m",  # 2026-12-04: 329 stalls within 25 minutes
     "agent-runner-github-quota-low": "0m",  # HOT-52
 }
 
@@ -343,6 +349,8 @@ def test_rule_expressions_follow_the_sketches_of_section_5() -> None:
     assert evaluator("agent-runner-workvm-unresponsive") == {"type": "gt", "params": [0]}
     assert expr("agent-runner-workvm-boundary") == "max by (server) (1 - agent_runner_workvm_boundary_ok)"
     assert evaluator("agent-runner-workvm-boundary") == {"type": "gt", "params": [0]}
+    assert expr("agent-runner-workvm-volume") == "max by (server) (1 - agent_runner_workvm_volume_ok)"
+    assert evaluator("agent-runner-workvm-volume") == {"type": "gt", "params": [0]}
     assert expr("agent-runner-guest-memory-high") == "sum by (server, vm) (agent_runner_vm_guest_service_memory_bytes)"
     assert evaluator("agent-runner-guest-memory-high") == {"type": "gt", "params": [300000000]}
     assert "[1h:1m] offset 2h" in expr("agent-runner-guest-memory-growing")
@@ -353,12 +361,20 @@ def test_rule_expressions_follow_the_sketches_of_section_5() -> None:
         "max by (server, subscription, cause, blocker) (agent_runner_subscription_unmeasurable_seconds)"
     )
     assert evaluator("agent-runner-subscription-unmeasurable") == {"type": "gt", "params": [1800]}
+    # Release 44: requests waiting for the device's admission
+    assert expr("agent-runner-admission-wait") == "max by (server, kind) (agent_runner_admission_wait_seconds)"
+    assert evaluator("agent-runner-admission-wait") == {"type": "gt", "params": [120]}
     assert expr("agent-runner-vm-memory") == "max by (server, vm, kind) (agent_runner_vm_memory_alarm)"
     assert evaluator("agent-runner-vm-memory") == {"type": "gt", "params": [0]}
     assert expr("agent-runner-vm-disk-low") == "max by (server, vm, wg) (agent_runner_vm_disk_low)"
     assert evaluator("agent-runner-vm-disk-low") == {"type": "gt", "params": [0]}
     assert expr("agent-runner-threads-high") == "max by (server) (agent_runner_process_threads)"
     assert evaluator("agent-runner-threads-high") == {"type": "gt", "params": [threads.ALERT_THREADS]}
+    assert expr("agent-runner-memory-high") == "max by (server) (agent_runner_process_memory_bytes)"
+    assert evaluator("agent-runner-memory-high") == {"type": "gt", "params": [2 * 1024**3]}
+    assert selfcheck.RESTART_MEMORY_BYTES == 2 * 2 * 1024**3  # the restart comes at twice the alert's threshold
+    assert expr("agent-runner-loop-stalls") == ("sum by (server) (increase(agent_runner_device_loop_stalls_total[5m]))")
+    assert evaluator("agent-runner-loop-stalls") == {"type": "gt", "params": [25]}
     assert expr("agent-runner-github-quota-low") == (
         "min by (server, account, resource) ((agent_runner_github_rate_remaining / agent_runner_github_rate_limit)"
         " and on (server, account, resource) (agent_runner_github_rate_reset_timestamp_seconds > time()))"
@@ -430,6 +446,7 @@ def test_promtool_cases_check_the_end_of_every_for_window() -> None:
         "agent-runner-workvm-unresponsive",
         "agent-runner-workvm-boundary",
         "agent-runner-github-quota-low",
+        "agent-runner-github-identity-foreign",
     }
     assert pairs == set(assets.RULE_UIDS) - without_for
 

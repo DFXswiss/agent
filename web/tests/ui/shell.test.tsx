@@ -111,7 +111,27 @@ describe('boot', () => {
     languages: ['en'],
     credentials: new FakeAuthenticator(),
     storage: null,
+    // The page's own early warning (the default) runs on timers of the window that nothing stops. A test that starts
+    // it leaves them behind, and a tick after the environment of this file is gone reads a window without `location`:
+    // an unhandled error that fails the whole run. Only the test of that default starts it, on timers it ends.
+    longTasks: () => undefined,
   };
+
+  it('starts the long-task early warning of the page by default', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const { longTasks: _none, ...page } = base;
+      const container = document.createElement('div');
+      await boot({ ...page, container, indexedDB: new IDBFactory(), missing: async () => ['webauthn'] });
+      // the monitor is a lazy chunk; jsdom has no `longtask` entries, so it counts with its 1 s tick, next to the
+      // check for a due report
+      await vi.waitFor(() => expect(vi.getTimerCount()).toBe(2));
+      expect(container.textContent).toContain('This browser is not supported');
+    } finally {
+      // the monitor of a page never stops: its timers end here, with the fake clock that holds them
+      vi.useRealTimers();
+    }
+  });
 
   it('shows the unsupported-browser page without the platform features or without IndexedDB', async () => {
     const container = document.createElement('div');
@@ -264,6 +284,45 @@ describe('layout', () => {
     });
     expect(page.getByTestId('bell')).toBeInTheDocument();
     expect(page.getAllByTestId('shell.nav.home')[0]).toHaveAttribute('href', '/o/o1');
+  });
+
+  it('keeps one account entry in the header and no navigation links (ADR-765)', async () => {
+    const { Header, isAccountPage } = await import('../../src/ui/shell/Header');
+    const { AppEnvProvider } = await import('../../src/ui/shell/context');
+    const { MemoryRouter } = await import('react-router-dom');
+    expect(isAccountPage('/settings')).toBe(true);
+    expect(isAccountPage('/settings/preferences')).toBe(true);
+    expect(isAccountPage('/settingsx')).toBe(false);
+    expect(isAccountPage('/platform/fleet')).toBe(false);
+    const harness = await renderApp('/login');
+    const env = { app: harness.app, credentials: harness.auth, origin: ORIGIN };
+    act(() => {
+      harness.app.store.update('session', (session) => ({ ...session, phase: 'unlocked', activeOrg: 'o1' }));
+    });
+    const at = (path: string) => {
+      const view = render(
+        <AppEnvProvider value={env}>
+          <MemoryRouter initialEntries={[path]}>
+            <Header items={[]} />
+          </MemoryRouter>
+        </AppEnvProvider>,
+      );
+      return { view, ...within(view.container) };
+    };
+    const elsewhere = at('/o/o1');
+    const account = elsewhere.getByTestId('shell.settings');
+    // an icon with its name for screen readers and as a tooltip, leading to the category "Account"
+    expect(account).toHaveAttribute('href', '/settings');
+    expect(account).toHaveAccessibleName('Account and settings');
+    expect(account).toHaveAttribute('title', 'Account and settings');
+    expect(account).not.toHaveAttribute('aria-current');
+    expect(account.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
+    // the header holds the brand and the account entry only: the platform pages are in the main navigation
+    const header = elsewhere.getByTestId('shell.header');
+    expect([...header.querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual(['/app', '/settings']);
+    elsewhere.view.unmount();
+    const settings = at('/settings/connections');
+    expect(settings.getByTestId('shell.settings')).toHaveAttribute('aria-current', 'page');
   });
 
   it('enters the app at the last org, at the settings without org, and at the sign-in when locked', async () => {

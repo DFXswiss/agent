@@ -1,6 +1,8 @@
 # ADR-084: Pull requests at a glance and "Fix conflicts" – the same session merges the base into the branch with a merge commit, no automatic merge
 
-Status: Accepted (2026-11-24)
+Status: Accepted (2026-11-24); amended by [ADR-681](681-github-app-company-identity.md) (2026-12-05): with a GitHub
+App company record GitHub signs the merge commit (section 4).
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): `github.pull_status` and the merge commit's GitHub calls run in the central executor for sessions on platform devices, never on the device assigned to the workgroup; the workspace transfers are sealed between the guest and the central executor (§4, P4); devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [Idee 40](../KONZEPT.md#k-idee-40), [Idee 41](../KONZEPT.md#k-idee-41), [A2](../KONZEPT.md#a-2), [E-04](../KONZEPT.md#e-04), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
@@ -187,6 +189,11 @@ KOR-43) on the resolved workspace before the merge commit, when the repository h
 Identity and attribution follow ADR-078 for every one of these operations (`github_identity`, author, committer,
 co-authors, signature – the signature covers both parent lines).
 
+> **Amended by [ADR-681](681-github-app-company-identity.md) (2026-12-05):** with a company record that holds a GitHub
+> App the merge commit carries no author, committer or own signature: GitHub signs it as `<slug>[bot]`, and the acting
+> person is its `Co-authored-by` trailer; its push asks the App's token for `workflows: write` when the merge brings a
+> change below `.github/workflows/`.
+
 ### 5. Feedback
 - On success the chat shows the operation cards (base merged with n conflicts, merge commit, branch updated) and the
   pull-request panel of the task shows "Conflicts fixed, branch updated" with the merge commit (the newest succeeded
@@ -236,6 +243,22 @@ type and code; parameters and results stay sealed.
   stream: more than the button needs (§11 Punkt 7).
 - The client reading pull-request results from all task events: does not cover linked foreign pull requests and
   scales with the history instead of the number of links.
+
+## Addendum (ADR-650, 2026-12-04)
+A link (section 1) stays the one task a pull request belongs to. Beside it,
+[ADR-650](650-from-a-pull-request-to-every-involved-task-and-session.md) records every task and session that touched
+the pull request (`hub.pr_involvement`, same tag and sealed body) and shows them from the pull request; "Fix conflicts"
+and `pr fix-conflicts` record the person's request there as `asked`.
+
+## Addendum (PR-LINKS, 2026-12-07)
+Section 2 reads the state of every shown pull request through a device. Since HOT-53 the hub stores what became of a
+pull request a task opened (`hub.pr_link.outcome`, `outcome_at`, reported by the device that registered the link), and
+by [KONZEPT E-58](../KONZEPT.md#e-58) the hub serves it: every link row carries `outcome` and `outcome_at`, and the task
+row the number of the task's links and of those without an outcome (`pr_links`, `pr_open`). The web client and
+`agent-platform` show a link the hub knows as merged or closed with that outcome and ask no device for it ("Check
+again" in the web still does; `pr fix-conflicts` refuses it with that reason), and the situation view loads a task's
+own links only when its row names some, instead of reading every link of the workgroup and filtering them per task
+(contracts/changes/PR-LINKS.md). Repository and number stay sealed; the hub learns nothing new.
 
 ## Deviation from DESIGN.md
 None (DESIGN §24.5 "pull requests are read, not owned" stays: the platform updates a branch, it does not own the

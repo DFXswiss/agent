@@ -61,9 +61,13 @@ there is no ADR.
     any other page (human-verification, error page), browser error, missing mail within `mail_wait` (10 min, polled
     every 5 s with the unchanged legacy `newest_magic_link`) or a code of the wrong form falls back to the relay.
     Progress responses `browser_started`, `email_entered`, `magic_link_received`, `authorized` are sent on the way.
+    Later replaced: the mail is polled with the runner's own reader `login/mailcode.py` (decision 12), not with the
+    legacy `newest_magic_link`.
 12. Magic-link pattern: `<origin of the authorize URL>/magic-link#<token>`; sender filter `anthropic.com` (IMAP
     `SEARCH FROM` substring). The auth-page double is started with a matching sender in the tests; SCN-05 must do the
-    same (`--mail-from`).
+    same (`--mail-from`). Later replaced: the runner reads the mail with its own reader (`login/mailcode.py`, not the
+    legacy poll), and a mail counts only when its `From` address is at exactly the domain `mail.anthropic.com`, in
+    INBOX only, received after the address was sent, with 5 s tolerance for the mail server's clock (05-runner §11.3).
 13. Trust: Chromium uses its own trust store. When `SSL_CERT_FILE` is set (private CA, also used by the legacy IMAP
     poll), the authorize origin's certificate is verified against it with Python's TLS (hostname and chain) and
     Chromium gets exactly that server key as `--ignore-certificate-errors-spki-list` (no blanket ignoring of
@@ -117,4 +121,4 @@ there is no ADR.
     of the double (11: the automation is hermetic by rule and falls back on real pages); the keychain isolation of the
     real CLI relies on `CLAUDE_CONFIG_DIR` and the fresh `HOME` — the runner never touches the keychain itself and
     the LIVE tests never run a login (ADR-011); the substring sender filter is the legacy behaviour, bounded by the
-    origin-bound link pattern; `PATH` holds system directories (5), which is required to start any program.
+    origin-bound link pattern (later replaced by the exact sender domain of decision 12); `PATH` holds system directories (5), which is required to start any program.

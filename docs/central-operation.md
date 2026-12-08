@@ -406,8 +406,10 @@ page; the page links to it.
   the grant, and the local dashboard names the signer anyway. What you may not see is also left out of every count and sum, and the page does not say
   that something was left out.
 - **What even the device's own login does not see there.** Someone you may not see may still
-  send your session mail or a ping, and the local dashboard shows it. The device page leaves
-  such a row out, also for you. After a change of the teams it also leaves out the rows you
+  send you a ping, and the local dashboard shows it. Session mail reaches the device only
+  from someone you may see, but mail it received before a change of the teams stays on the
+  device, and the local dashboard shows it. The device page leaves such a row out, also for
+  you. After a change of the teams it also leaves out the rows you
   may no longer see. Commands are not among these rows: you see every command sent to your
   device, also one a colleague you may not see sent under your grant, and you can act on it.
   It never shows what the device holds from the old device id it had before

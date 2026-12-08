@@ -12,6 +12,7 @@ import { newDevice } from '../helpers/director.ts';
 import { appendPlatform } from '../helpers/platform.ts';
 import { freshUser } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
+import { openPage } from '../helpers/nav.ts';
 
 const device = (page: Page, id: string) => page.locator(`[data-testid="devices.item"][data-device="${id}"]`);
 
@@ -35,7 +36,7 @@ test('a platform device is assigned from the verified candidates; access follows
   const ada = await freshUser(page, baseURL!, { free: 0, poolReady: 0 });
   const user = await PageUser.open(page, ada.recoveryCode);
   const defaultWg = (await user.log(ada.org)).state.defaultWg;
-  await page.getByTestId('shell.nav.devices').click();
+  await openPage(page, 'devices');
   await expect(page.getByTestId('devices.empty')).toBeVisible();
   await assign(page, defaultWg, ada.device);
   const item = device(page, ada.device);
@@ -71,7 +72,7 @@ test('a platform device is assigned from the verified candidates; access follows
   await page.getByTestId('org-switcher.create.confirm').click();
   await expect(page.getByTestId('org-switcher.current')).toHaveText('Acme AG');
   const acme = /\/o\/([0-9a-f-]{36})$/.exec(page.url())![1]!;
-  await page.getByTestId('shell.nav.devices').click();
+  await openPage(page, 'devices');
   await expect(page.getByTestId('devices.platform.denied')).toBeVisible();
   await appendPlatform(baseURL!, [{ type: 'org_platform_access', org: acme, granted: true }]);
   await page.reload();

@@ -2,11 +2,12 @@
 //
 // - the reasons of each category (closed lists of `contracts/enums/attention.json`); an unknown reason is shown with
 //   its category's generic text (a newer hub may add reasons);
-// - the next step of an entry (`actionOf`): an answer field, approve / decline, connect GitHub, assign a computer,
-//   the model settings, "Continue" after an empty balance, "Continue with DFX access" while the own subscription is
-//   used up (ADR-081 section 5), "Choose automatically" while a task pinned to a failed device waits for it (ADR-087
-//   section 3; an unpinned task continues on another device or there by itself), "Try again" only where a new attempt
-//   can help, nothing else for a refused action ("Open task" is always offered);
+// - the next step of an entry, as the hub names it on the record (`next_action`, contracts/changes/
+//   ATTENTION-STATE.md; the client derives none): an answer field, approve / decline, connect GitHub, assign a
+//   computer, the model settings, "Continue" after an empty balance, "Continue with DFX access" while the own
+//   subscription is used up (ADR-081 section 5), "Choose automatically" while a task pinned to a failed device waits
+//   for it (ADR-087 section 3), "Try again" only where a new attempt can help, nothing else ("Open task" is always
+//   offered);
 // - the text of a reason that continues by itself at a time (`quota_wait`, `quota_choice`, `github_wait`) names that time
 //   (`reason-text.ts`, only for the lazily loaded view);
 // - the prompt of an approval: exactly `Approved.` or `Declined.` (English in every locale, so the agent reads the
@@ -15,7 +16,7 @@
 //   `operation.params` event of the record's operation, and only for the two asking operation types;
 // - the window of a group (`groupWindow`): at most `WINDOW` entries in the DOM, moved by `STEP` (HOT-05).
 import { selectOperationParts } from '../operations/parts';
-import type { AttentionRow, Category } from '../store/slices/attention';
+import type { AttentionRow, Category, NextAction } from '../store/slices/attention';
 import type { TaskRow } from '../store/slices/tasks';
 import type { StoreState } from '../store/store';
 
@@ -63,46 +64,8 @@ export const ASKING_TYPES: Readonly<Record<string, string>> = {
   approval: 'human.approval',
 };
 
-/** Reasons after which a new attempt (the newest prompt again, a new main session) can help. */
-export const RETRY_REASONS: ReadonlySet<string> = new Set([
-  'session_failed',
-  'guest_error',
-  'device_unreachable',
-  'no_capacity',
-  // the runner makes the replacement of a VM set aside again (HOT-34)
-  'vm_set_aside',
-]);
-
-export type Action =
-  'answer' | 'approve' | 'connect' | 'assign' | 'model' | 'continue' | 'consent' | 'automatic' | 'retry' | null;
-
-/** The next step of a record (module comment); `pinned`: the record's task has a chosen device. */
-export function actionOf(row: Pick<AttentionRow, 'category' | 'reason'>, pinned = false): Action {
-  if (row.category === 'needs_decision') {
-    switch (row.reason) {
-      case 'question':
-        return 'answer';
-      case 'approval':
-        return 'approve';
-      case 'connection_missing':
-        return 'connect';
-      case 'device_missing':
-        return 'assign';
-      case 'credit_empty':
-        return 'continue';
-      case 'quota_choice':
-        return 'consent';
-      default:
-        return null;
-    }
-  }
-  if (row.category === 'blocked') {
-    if (row.reason === 'model_access_missing') return 'model';
-    if (row.reason === 'device_failed') return pinned ? 'automatic' : null;
-    return RETRY_REASONS.has(row.reason) ? 'retry' : null;
-  }
-  return null;
-}
+/** The next step of a record: the hub's `next_action` (module comment). */
+export type Action = NextAction;
 
 export const APPROVED = 'Approved.';
 export const DECLINED = 'Declined.';
@@ -217,7 +180,7 @@ export const selectNoTask =
   (state: StoreState): boolean => {
     const summary = state.attention.summaries[org];
     if (summary === undefined) return false;
-    return summary.open_waiting + summary.open_no_agent + summary.open_working + summary.done_since === 0;
+    return summary.open_total === 0 && summary.done_since === 0;
   };
 
 /** The text of a count badge: the number, `99+` above 99. */

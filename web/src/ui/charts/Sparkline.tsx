@@ -3,8 +3,9 @@
 // line. With a preview (`ChartPreview`, ADR-091 section 3d) the points lie on one time axis: the measured part solid up
 // to the line "now", the foreseen part dashed as steps on the preview's background, a dot where a line reaches the top;
 // the label is each line's value at now (`nowValues`; none where it has no figure now), named as now, and the caption
-// of the preview.
+// of the preview. A bar chart (`ChartProps.bars`) draws a rectangle per bar instead of a line.
 import { type ChartData, lastValue } from '../../core/monitoring/series';
+import { sparkBars } from './bars';
 import { nowValues, topPoints } from './preview';
 import { colorOf, type ChartPreview, type ChartProps, NOW_STROKE, PREVIEW_FILL } from './types';
 
@@ -35,10 +36,11 @@ export function sparkPath(values: readonly (number | null)[], max = sparkMax([va
 }
 
 /**
- * The paths of a sparkline with a preview (`ChartPreview`, ADR-091 section 3d) on one time axis from the first to the
- * last point: per series the measured part up to now (a null value starts a new segment) and the foreseen part from now
- * on as steps (a value holds until the next point), the x of now, and a dot where a series first reaches the top
- * (`topPoints`).
+ * The paths of a sparkline with a preview (`ChartPreview`, ADR-091 section 3d) on one time axis – the preview's `span`,
+ * else from the first to the last point: per series the measured part up to now (a null value starts a new segment)
+ * and the foreseen part from now on as steps (a value holds until the next point), the x of now, and a dot where a
+ * series first reaches the top (`topPoints`). A point before the span's start (the step that holds its left end) lies
+ * left of the box: the SVG cuts its segment at the left edge.
  */
 export function sparkAhead(
   data: ChartData,
@@ -50,8 +52,8 @@ export function sparkAhead(
   readonly foreseen: string[];
   readonly dots: { readonly x: number; readonly y: number; readonly position: number }[];
 } {
-  const first = data.x[0]!;
-  const span = data.x.at(-1)! - first;
+  const [first, last] = preview.span ?? [data.x[0]!, data.x.at(-1)!];
+  const span = last - first;
   const px = (seconds: number) => (((seconds - first) / span) * WIDTH).toFixed(1);
   const py = (value: number) => (HEIGHT - (value / max) * HEIGHT).toFixed(1);
   const part = (values: readonly (number | null)[], inPart: (seconds: number) => boolean, step: boolean) => {
@@ -96,6 +98,24 @@ export function Sparkline(props: ChartProps & { readonly emptyLabel: string }) {
     .map((value, index) => `${props.labels[index]}: ${value === null ? props.emptyLabel : props.format(value)}`)
     .join(' · ');
   const label = props.preview === undefined ? values : `${values} (${props.preview.now}) · ${props.preview.caption}`;
+  if (props.bars !== undefined) {
+    // a bar chart (`bars.ts`): the bars of every series as one path in its colour
+    return (
+      <div className="flex items-center gap-2" data-testid="monitoring.chart.sparkline">
+        <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} width={WIDTH} height={HEIGHT} role="img" aria-label={label}>
+          {series.map((item, index) => (
+            <path
+              key={item.metric}
+              d={sparkBars(item.values, max, WIDTH, HEIGHT)}
+              fill={colorOf(index)}
+              data-part="bars"
+            />
+          ))}
+        </svg>
+        <span className="text-sm tabular-nums">{label}</span>
+      </div>
+    );
+  }
   const ahead = props.preview === undefined ? null : sparkAhead(props.data, props.preview, max);
   return (
     <div className="flex items-center gap-2" data-testid="monitoring.chart.sparkline">

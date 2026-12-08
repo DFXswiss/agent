@@ -4,21 +4,27 @@ session's agent (passing on) and by a sentence through the device, and the drive
 
 from __future__ import annotations
 
+import json
 import secrets
 import uuid
 from dataclasses import replace
+from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
 import pytest
 
+from agent_hub.crypto import event as event_format
+from agent_hub.crypto.encoding import body_json, format_time
 from agent_hub.modes import catalog
 from agent_hub.stream.publish import MemoryPublisher
+from tests.platform.hub.agents.own import own_agent
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.operations.support import Ops
-from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.tasks.support import audit_rows, frames
 
+NEEDS_ALL = "contracts/fixtures/api/modes-list.response/valid/needs-all.json"
 NEEDY = MappingProxyType({**catalog.CATALOG[0], "name": "needy", "needs": {"modes": ["test"], "prerequisites": []}})
 
 
@@ -73,6 +79,19 @@ def test_the_catalogue_lists_the_test_mode_only_where_configured(ops: Ops) -> No
     assert ops.scene.reader.browser.get("/v1/modes").json() == {"modes": []}
     task, _session = ops.session()
     assert _put(ops, task).status_code == 404
+
+
+def test_the_catalogue_names_every_mode_an_entry_needs(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, repo_root: Path
+) -> None:
+    """E-58: the hub computes `needs_all`; the shared fixture is what the web renders and the agent tool prints
+    (`web/tests/ui/modes.test.tsx`, `tests/platform/tool/test_modes.py`)."""
+    shared = json.loads((repo_root / NEEDS_ALL).read_text(encoding="utf-8"))
+    entries = [{key: value for key, value in item.items() if key != "needs_all"} for item in shared["modes"]]
+    monkeypatch.setattr(catalog, "CATALOG", tuple(MappingProxyType(entry) for entry in entries))
+    response = ops.scene.reader.browser.get("/v1/modes")
+    assert response.status_code == 200, response.text
+    assert response.json() == shared
 
 
 def test_a_writer_switches_a_mode_on_and_off(ops: Ops, published: MemoryPublisher) -> None:
@@ -176,6 +195,71 @@ def test_a_sessions_agent_needs_an_instruction(ops: Ops) -> None:
     assert _put(ops, other, client=agent).status_code == 403  # its own task has it, but it did not create `other`
     assert _delete(ops, task, client=agent).status_code == 200  # off is always possible
     assert audit_rows(ops.desk, "task.mode_off")[0][3]["reason"] == "session"
+
+
+def _meta(ops: Ops, author: Actor, task: str, ts: str, wg: str | None = None) -> dict[str, Any]:
+    """A `task.meta` of `author` for `task` in the scope of `wg` (default the scene's workgroup), with the header
+    time `ts`."""
+    draft, wg = ops.scene.draft, wg or ops.scene.wg
+    header = event_format.new_header(
+        id=new_id(),
+        org=draft.id,
+        scope="wg",
+        scope_id=wg,
+        epoch=1,
+        author=author.id,
+        kind="task.meta",
+        ts=ts,
+        lh=len(draft.entries) - 1,
+        wg=wg,
+        task=task,
+    )
+    return event_format.seal_event(draft.key("wg", wg, 1), header, body_json({"title": "t"}), author.identity.sig)
+
+
+def test_the_creator_of_a_task_is_decided_by_the_hubs_receipt_order(ops: Ops) -> None:
+    """A task's creator is the author of its first `task.meta` in the scope of the task's workgroup, in the order the
+    hub received it; a task the agent created itself takes the mode its own task has."""
+    scene = ops.scene
+    writer = scene.writer
+    origin, session = ops.session()
+    assert _put(ops, origin).status_code == 200
+    other = new_id()
+    scene.draft.add("wg_create", scene.admin, wg=other, epoch=1)
+    scene.draft.add("grant", scene.admin, subject=writer.id, wg=other, access="write")
+    response = scene.draft.post(scene.admin, scene.draft.wraps(scene.admin, "wg", other, 1, [scene.admin, writer]))
+    assert response.status_code == 200, response.text
+    own = own_agent(ops.hub, writer, [scene.draft])
+    ops.desk.execute(
+        "UPDATE hub.agent SET session_id = %s, device_id = %s, device_sig = %s WHERE id = %s",
+        session,
+        ops.scene.device.id,
+        secrets.token_bytes(64),
+        own.agent.agent_id,
+    )
+    agent = own.agent.client(ops.hub)
+    earlier = ops.desk.create(writer)  # the task's creation is not the first event of its workgroup's scope
+    assert earlier.status_code == 200, earlier.text
+    created = ops.desk.create(writer)
+    assert created.status_code == 200, created.text
+    target = created.json()["task"]["task_id"]
+    now = format_time(ops.hub.clock())
+    for ts, wg in ((now, None), ("2000-01-01T00:00:00.000Z", None), (now, other)):
+        posted = agent.post("/v1/events", json={"events": [{"event": _meta(ops, own.actor, target, ts, wg)}]})
+        assert posted.status_code == 200, posted.text
+        refused = _put(ops, target, client=agent)
+        assert (refused.status_code, refused.json()["error"]) == (403, "mode_needs_instruction")
+    query = "SELECT min(scope_seq) FROM hub.event WHERE task_id = %s AND kind = 'task.meta' AND scope_id = %s"
+    [(elsewhere,)] = ops.desk.rows(query, target, other)
+    [(first,)] = ops.desk.rows(query, target, scene.wg)
+    assert elsewhere < first  # lower in its own scope than the creation in the task's scope, and still not first
+    assert ops.desk.rows("SELECT count(*) FROM hub.task_mode WHERE task_id = %s", target) == [(0,)]
+    own_task = ops.desk.create(own.actor)
+    assert own_task.status_code == 200, own_task.text
+    passed = _put(ops, own_task.json()["task"]["task_id"], client=agent)
+    assert passed.status_code == 200, passed.text
+    record = passed.json()["mode"]
+    assert (record["way"], record["chosen_by"], record["origin_task"]) == ("inherited", writer.id, origin)
 
 
 def _register(ops: Ops, session: str, triggered_by: str | None, op_type: str = "task.mode") -> str:

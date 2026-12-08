@@ -30,6 +30,14 @@ delivers the action in the web client and the tool (the row names it: "package K
 for an agent (the row gives the reason, for example a passkey ceremony or the sign-out of a browser session).
 Alternatives in a command are written `a\|b` (an escaped bar, as a table cell needs).
 
+**One account model ([E-55](KONZEPT.md#e-55), [ADR-563](adr/563-one-account-model.md); built by AUTH-04 … AUTH-08).**
+The rows below describe the built state. ADR-563 supersedes every row that tells an account of an agent alone from an
+account of a person (the rows register-own, recover, agents-confirm, login-unlock and the rows of
+[Without a person](#without-a-person) that name an account without a passkey or the person's passkey approval): every
+sign-in method – passkey, email and password, access key – gets its rows for registration, sign-in, method management
+and recovery in the web client and in the tool, a passkey ceremony stays `n/a` for the tool with its reason, and a new
+main orchestrator needs the fresh proof of a sign-in method of the account for every account alike (ADR-563 §10, §14).
+
 ## Actions
 
 | Action | Screen | Command | State |
@@ -48,9 +56,9 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | push-remove | settings/push (stop push notifications to one app or browser of the account, also another device's) | `notifications push-remove --id` | done |
 | push-subscribe | settings/push, shell (switch push on for this browser: the browser's consent, its service worker, the hub's key and the subscription, renewed at every start of the app) | (a browser's own subscription: an agent has no service worker and no push service, it reads `notifications list`) | n/a |
 | settings-model | settings/model (also the two fallback settings of ADR-081: own subscription used up → DFX access, default off; operator subscriptions used up → DFX access over OpenRouter, default on) | `settings set --model-access --model --fallback --fallback-platform` | done |
-| settings-billing | settings/billing (credit balance, prices, credit history, consumption per day and workgroup, KOR-31) | `billing --org` | done |
+| settings-billing | settings/billing on the page screens/billing (`/o/:org/billing`, ADR-642: credit balance, prices, credit history, consumption per day and workgroup, KOR-31) | `billing --org` | done |
 | task-charges | screens/task (tab "Costs": charges per session and the total, KOR-31) | `task charges --task` | done |
-| task-consumption | screens/task (tab "Consumption": what the task consumed – the USD equivalent at market prices per resource and session, tokens per model, charges beside the comparison value, runtime of sessions, work VMs and Macs, CPU and memory, the waiting and run time of test runs and work VM jobs with the reserved capacity – with the breakdown per session, work VM, test run and job; the one-glance line of the tab "Details"; ADR-477) | `task usage --task` | done |
+| task-consumption | screens/task (tab "Consumption": what the task consumed – the USD equivalent at market prices per resource and session, tokens per model, the comparison value (the charges are on the tab "Costs", ADR-642), runtime of sessions, work VMs and Macs, CPU and memory, the waiting and run time of test runs and work VM jobs with the reserved capacity – with the breakdown per session, work VM, test run and job, each session with the Claude subscriptions that served it (ADR-103 §5); the one-glance line of the tab "Details"; ADR-477) | `task usage --task` | done |
 | task-order-consumption | screens/tasks (task overview and task list sorted by tokens, comparison value, CPU core time, memory peak, runtime or USD equivalent – `--order` `tokens`, `value`, `core_time`, `memory_peak`, `runtime` or `equivalent` – with the figures in each row; ADR-477 §4, §7) | `task overview --order`, `task list --order` | done |
 | market-prices | settings/billing (the market prices of the USD equivalent with their sources, for admins; ADR-477 §7) | `market-prices --org` | done |
 | credential-list | settings/credentials | `credentials list` | done |
@@ -61,15 +69,16 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | credential-check | settings/credentials | `credentials check --kind --device --request --wait` | done |
 | credential-delete | settings/credentials | `credentials delete --kind` | done |
 | credential-rotate | jobs (CK re-wrap) | `credentials rotate` | done |
-| quotas | settings/quotas | `quotas` | done |
-| subscriptions-list | screens/subscriptions and the card "My subscriptions" of screens/home (every own subscription with status - also `relogin` when the device could not renew it -, use, expiry, plan and the remaining quota per window, for the operator also the token-file subscriptions; ADR-091, ADR-092, rules E-30, E-31) | `subscriptions list` (token files: `quotas --org`) | done |
-| subscriptions-usage | screens/subscriptions, sub-page `/subscriptions/usage` "Who used how much" (tokens, sessions, share of the tokens and the estimated share of the quota per person and subscription for the 5-hour window, the week or a chosen span; the owner sees everybody, everybody else their own use; usage through DFX access per person; ADR-103) | `subscriptions usage --period --since --until` (DFX access: `billing --org`) | done |
-| subscriptions-history | screens/subscriptions, the chart at the top (the course of "net x% free" per category – "DFX Workspace", "View only" – and provider over 1, 5 or 24 hours, 7, 30 or 90 days, following the switch "Fable"; gaps where nothing was measured; SUB-HISTORY, ADR-091 §3c) | `subscriptions history --range --fable` | done |
-| subscriptions-preview | screens/subscriptions, the switch "Preview next 7 days" of the chart at the top (on by default: how each line recovers over the next 7 days if nothing more is used – steps at the resets and releases, the line "now" – and below the chart when each line reaches 50, 75 and 100 % free; computed in the client from the list, no route of its own; ADR-091 §3d) | `subscriptions history --preview --fable` | done |
-| settings-subscriptions | settings/subscriptions (the link to the page "My subscriptions", ADR-091) | `subscriptions list` | done |
-| subscriptions-add | screens/subscriptions ("Add subscription") and settings/subscription-logins (a new subscription logged in on a platform device, ADR-090; with its own mailbox, use and registration, ADR-100) | `subscriptions add --name --note --automatic --email --mailbox-host --mailbox-user --mailbox-email --mailbox-password-stdin --org --register-name --birth-date --consent` | done |
-| subscriptions-add-many | screens/subscriptions ("Mehrere Abos hinzufügen": several subscriptions at once, each with its own mailbox, use and registration, progress per subscription; ADR-100, rule E-33) | `subscriptions add-many --file --wait` | done |
-| subscriptions-mailbox | screens/subscriptions and settings/subscription-logins (the own mailbox of a subscription: set, remove, check; ADR-100 §1) | `subscriptions mailbox --id --mailbox-host --mailbox-user --mailbox-email --mailbox-password-stdin --clear --check` | done |
+| quotas | screens/subscriptions (the own subscription is a row of the overview with its windows on the third level; the section of its own is gone, ADR-642) | `quotas` | done |
+| subscriptions-list | screens/subscriptions, the one place of the subscriptions (ADR-642: every own subscription with status - also `relogin` when the device could not renew it -, use, expiry, plan and the remaining quota per window, for the operator also the token-file subscriptions; apart, every subscription of another owner the user's sessions may use, without its owner, its third level linking to "Who used how much" for the user's own use and tasks (rule E-61); the tool gives them with each one; ADR-091, ADR-092, ADR-703, rules E-30, E-31) | `subscriptions list` (`shared`; token files: `quotas --org`) | done |
+| subscriptions-usage | screens/subscriptions, sub-page `/subscriptions/usage` "Who used how much" (tokens, sessions, share of the tokens and the estimated share of the quota per person and subscription for the 5-hour window, the week or a chosen span; the owner sees everybody, everybody else their own use; below each person the latest sessions with their task; the link to the usage through DFX access per person on the page "Credit and usage", ADR-642; ADR-103) | `subscriptions usage --period --since --until --session --task` (every session per person; DFX access: `billing --org`) | done |
+| subscriptions-summary | screens/subscriptions, the one place of the subscriptions (ADR-642): every figure of the page – per category and provider the number of subscriptions, "usable now: x of y", "net x% free", the next release, per subscription its figure and windows, the control "Sorted by" (alphabetical, least free, usable again) – computed by the hub (`GET /v1/me/subscriptions/summary`, SUB-SUMMARY, ADR-091 §3e) | `subscriptions summary --fable --sort` | done |
+| subscriptions-history | screens/subscriptions, the chart at the top (the course of "net x% free" per category – "DFX Workspace", "View only" – and provider over 1, 5 or 24 hours, 7, 30 or 90 days, following the switch "Fable"; gaps where nothing was measured; the hub's course, SUB-HISTORY, ADR-091 §3c and §3e) | `subscriptions history --range --fable` | done |
+| subscriptions-hours | screens/subscriptions, the bar chart "Token use per hour" below the chart "net free" (per hour of the range of that chart the tokens the usage overview counts – every use of the own subscriptions and the own use of other owners' –, hours of the viewer's clock, also an hour without use; summed by the hub; SUB-HOURS) | `subscriptions hours --range --minute` | done |
+| subscriptions-preview | screens/subscriptions, the switch "Preview as long as the range" of the chart at the top (on by default: how each line recovers over the next R of the chosen range R if nothing more is used, the axis `[now − R, now + R]` with "now" in the middle – steps at the resets and releases, the line "now" – and below the chart when each line reaches 50, 75 and 100 % free within 7 days; written exception: the agent tool gives the same rule over those 7 days, whatever the range, and not the chart's preview of the range – reason: it answers with data, has no time axis whose middle "now" would be, and its points and milestones are the 7 days of the milestones the page shows; the hub's `preview` and `ahead` of `GET /v1/me/subscriptions/summary`; ADR-091 §3d and §3e) | `subscriptions history --preview --fable` | done |
+| subscriptions-add | settings/subscription-logins on the page "Manage subscriptions" (`/subscriptions/manage`; "Add subscription" of screens/subscriptions leads there, ADR-642) (a new subscription logged in on a platform device, ADR-090; with its own mailbox, use and registration, ADR-100) | `subscriptions add --name --note --automatic --email --mailbox-host --mailbox-user --mailbox-email --mailbox-password-stdin --org --register-name --birth-date --consent` | done |
+| subscriptions-add-many | settings/subscription-logins on the page "Manage subscriptions" ("Mehrere Abos hinzufügen": several subscriptions at once, each with its own mailbox, use and registration, progress per subscription; ADR-100, rule E-33) | `subscriptions add-many --file --wait` | done |
+| subscriptions-mailbox | settings/subscription-logins on the page "Manage subscriptions" (the own mailbox of a subscription: set, remove, check; ADR-100 §1) | `subscriptions mailbox --id --mailbox-host --mailbox-user --mailbox-email --mailbox-password-stdin --clear --check` | done |
 | subscriptions-check | screens/subscriptions (the check for humans of a running login: the live picture, a person's click, "sign in in my own browser"; ADR-100 §4) | `subscriptions check --request --out --click --relay` | done |
 | subscriptions-login | screens/subscriptions ("Log in now") and settings/subscription-logins (log a subscription in again) | `subscriptions login --id` | done |
 | subscriptions-edit | settings/subscription-logins (label and note) | `subscriptions rename --id --name`, `subscriptions note --id --note\|--clear` | done |
@@ -85,13 +94,13 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | rules-show | settings/personal-rules (the personal rules every new session reads; ADR-344) | `rules show` | done |
 | rules-save | settings/personal-rules (save the rules: a new version of the record `personal_rules`) | `rules set` | done |
 | rules-remove | settings/personal-rules (remove the rules) | `rules clear` | done |
-| model-quotas | settings/model-quotas (model access and quotas of the active organization: own subscription, operator subscriptions with state and release or "not readable" with the last observed limit, DFX access, summary; ADR-081) | `quotas --org` | done |
+| model-quotas | settings/model-quotas on the page "Model access" (`/subscriptions/access`, ADR-642: model access of the active organization – operator subscriptions with state and release or "not readable" with the last observed limit, DFX access, and the own subscription's last observed limit; the own subscription's windows are on screens/subscriptions; ADR-081) | `quotas --org` | done |
 | github-status | settings/github | `github status` | done |
 | github-connect | settings/github | `github connect --device --request --wait` | done |
 | github-token | settings/github (an existing token, a GitHub CLI login or a personal access token, checked by the device, ADR-065; the pre-filled link to create one, KOR-65) | `github connect --token --device --wait`, `github connect --from-gh` (this computer's GitHub CLI login, KOR-65) | done |
 | github-disconnect | settings/github | `github disconnect` | done |
 | github-accounts | settings/github (further own accounts, ADR-078: list, make primary, reconnect, remove, an own signing key) | `github accounts`, `github primary --identity`, `github remove --identity`, `github connect --identity --signing-key` | done |
-| github-company-accounts | screens/github-accounts (company accounts of an organization, sealed for its devices only: list, connect, reconnect and remove as admin, the organization's default, the workgroups each is enabled for, ADR-113) | `github accounts`, `github connect --org --identity --device --wait`, `github remove --identity`, `github default set --org --identity --none`, `github enable --identity --wg --none` | done |
+| github-company-accounts | screens/github-accounts (company accounts of an organization, sealed for its devices only: list and remove as admin, the organization's default, the workgroups each is enabled for, ADR-113; a company account is the organization's GitHub App, shown with its kind and slug - the browser registers none and connects no token, it names the agent-tool command and the setup guide, ADR-681) | `github accounts`, `github connect --org --app-id --private-key --client-id --installation --identity`, `github remove --identity`, `github default set --org --identity --none`, `github enable --identity --wg --none` | done |
 | github-wg-default | screens/wg-settings (the workgroup's default GitHub identity, ADR-078 section 3) | `github default set --wg --identity --none` | done |
 | github-rewrap | jobs (github-rewrap: further own accounts re-sealed under the newest credential key) | `github rewrap`, `credentials rotate` | done |
 | passkey-list | settings/passkeys | `passkey list` | done |
@@ -100,15 +109,15 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | passkey-forget-browser | settings/passkeys | (forgets the unlock key this browser keeps without passkey PRF; an agent keeps no such key) | n/a |
 | recovery-new | settings/passkeys | `recovery new` (an agent with its own identity, ADR-082, holds no identity to seal: it opens the settings page in the user's browser, as passkey add does) | done |
 | agents-list | settings/agents | `agents list` | done |
-| agents-pair | settings/agents | `pair` (the user's passkey approval replaces the main orchestrator; `pair` opens the page) | done |
-| agents-confirm | screens/connect (the main orchestrator of an account without a passkey confirms a remote pairing itself, KOR-62) | `agents confirm --link --code` | done |
+| agents-pair | settings/agents | `pair` (the user's passkey approval adds a further orchestrator next to the others, ADR-432; `pair` opens the page) | done |
+| agents-confirm | screens/connect (an orchestrator of an account without a passkey confirms a remote pairing of a further one itself, KOR-62, ADR-432) | `agents confirm --link --code` | done |
 | agents-revoke | settings/agents | `agents revoke --id --all` (ADR-082 section 4: the hub refuses the key, the agent is removed from every log with its R and the user's credential key rotated; revoking itself leaves every log first) | done |
 | agents-activity | settings/agents | `audit` | done |
 | org-list | shell (org switcher) | `org list` | done |
 | org-create | screens/home | `org create` | done |
 | attention-view | screens/home | `status --attention --org` | done |
 | attention-list | screens/home | `task list --org --state --mine --limit` | done |
-| home-overview | screens/home (the three numbers of the open tasks at the top of the start page over every organization: in progress, waiting for a question, no agent; contracts/changes/HOME-COUNTS.md) | `status --overview --org` | done |
+| home-overview | screens/home (the three numbers of the open tasks at the top of the start page over every organization: in progress, waiting for a question, no agent; contracts/changes/HOME-COUNTS.md; the tiles and their sum `open_total` over every organization as the hub sums them, contracts/changes/HOME-TOTALS.md) | `status --overview --org` | done |
 | home-overview-list | screens/home (a number of the overview: exactly its tasks, `?show=working\|waiting\|no_agent`; the states `working`, `waiting`, `no-agent` of the tool) | `task list --org --state` | done |
 | agents-by-person | screens/home (switch "By situation \| By person", ADR-095 section 5: one row per person, a person's paged main agents with name, handle, state, GitHub identity and subagents) | `agents people --org --after --limit`, `agents list --org --owner --before --limit`, `task list --wg --by-person` | done |
 | agent-tree | screens/home (a main agent's tree on demand: handles, purposes, states, GitHub identities, ADR-095 sections 5 and 6) | `agents show --task` | done |
@@ -179,21 +188,22 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | consumption-per-person | settings/billing, screens/task (tab "Costs": consumption per person, ADR-083) | `billing --org`, `task charges --task` | done |
 | task-close | screens/task | `task close --task` | done |
 | task-model-switch | screens/task (line "Model switched" from the audit row `session.model_switched`, ADR-081) | `audit --org --task --action` | done |
-| session-view | screens/session | `session show --session` | done |
+| session-view | screens/session (also the Claude subscriptions that served the session with their figures and the one in use now, ADR-103 §5) | `session show --session` | done |
 | session-workvm | screens/session (work VM panel and runtime, KOR-29) | `session workvm --session` | done |
 | task-workvm-items | screens/task (work VM runs and states in the chat) | `task show`, `task follow` | done |
 | test-runs | screens/session, screens/task (test runs: list, show, log; ADR-080, KOR-43) | `test list --session\|--task`, `test show --session\|--task`, `test log --session\|--task --offset --limit --output` | done |
 | platform-browser | screens/session (tab Browser: action record with pictures, live picture, bandwidth), screens/task (chat card of the browser session; ADR-085, KOR-44) | `browser list --session\|--task`, `browser show --session --browser`, `browser frames --session --browser --output`, `browser frames --session --output --follow --kbps --seconds` | done |
-| task-waiting | screens/task (held operations: the waiting card that asks the person who gave the instruction to connect GitHub, ADR-066, or to take the one step that gives the connection access to the repository, ADR-077) | `task show`, `task follow`, `github connect` | done |
+| task-waiting | screens/task (held operations: the waiting card that asks the task owner to connect GitHub, ADR-066, ADR-628, or to take the one step that gives the connection access to the repository, ADR-077) | `task show`, `task follow`, `github connect` | done |
 | task-guest-errors | screens/task (errors the guest reported, `session.error`, ADR-064) | `task show`, `task follow` | done |
 | task-runtime | screens/task (runtime of the task and its sessions, reachability of the session's device, KOR-40) | `task show`, `session show --session` | done |
 | session-terminal | screens/session (terminal) | (E-46: text only, the terminal is never recorded; a session's work is read as text with `task follow`) | n/a |
 | session-control | screens/session | `session stop\|interrupt --session` | done |
-| task-window | screens/home, screens/task (chat and composer of a task as text in a tmux window of the person's computer, the task running on the platform; E-51, ADR-484) | `window new --wg --text`, `window open`, `window log`, `window input`, `window install --org --wg`, `window list` | done |
+| task-window | screens/home, screens/task (a task's Claude Code in a terminal of the person's computer - tmux over SSH to the session's pane, the task running on the platform - and its text log; the button "tmux starten" of every session on the tab "Sessions", a subagent's too, through the handler `window install` registers; E-51, E-56, ADR-484, ADR-544) | `window new --wg`, `window open --session`, `window url`, `window log`, `window install --org --wg` | done |
 | session-follow | screens/task, screens/session (live stream) | `task follow` | done |
 | operations | screens/task (tabs) | `task operations --task --operation --before` | done |
 | operations-identity | screens/task (Operations tab: the GitHub identity an operation acted with and the human who triggered it, ADR-078 section 6) | `task operations --task --operation` | done |
 | pr-view | screens/pulls, screens/task (tab "Pull requests"), screens/home (the pull-request line of a situation-view entry; KOR-48, ADR-084: the sealed index opened on the client, the state read fresh by a device) | `pr list --wg\|--task\|--org --no-status --wait`, `pr show --wg --no-status --wait` | done |
+| pr-involved | screens/pulls, screens/task ("Who worked on it" of a row and "Who worked on a pull request?" of the workgroup view: every task and session that took part in a pull request with its roles and times, ADR-650) | `pr show --wg --no-status` (its field involved) | done |
 | pr-link-address | screens/pulls, screens/task (paste a pull-request address: link it to a task; an existing link is shown with its task, never moved) | `pr link --task` | done |
 | pr-unlink | screens/pulls, screens/task (remove a link a person made; a device's link stays) | `pr unlink --wg` | done |
 | pr-fix-conflicts | screens/pulls, screens/task, screens/home ("Fix conflicts": the fixed platform instruction as a prompt to the linked task, ADR-084 section 3) | `pr fix-conflicts --task --wg --anyway --wait` | done |
@@ -202,7 +212,7 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | notifications-list | screens/notifications | `notifications list --unread --before` | done |
 | notifications-read | screens/notifications | `notifications read --id --all` | done |
 | monitoring | screens/monitoring (devices, VMs, sessions, work VMs) | `monitoring --org --entity-kind --entity-id --metric --range` | done |
-| audit | screens/audit | `audit --org --verify --action --actor --wg --task --session --before` | done |
+| audit | screens/audit (filters, the time window applied by the hub, rule E-58) | `audit --org --verify --action --actor --wg --task --session --from --to --before` | done |
 | platform-invites | screens/platform-invites (every user while the switch `open_platform_invites` is on, ADR-079) | `platform invite\|list\|revoke` | done |
 | platform-settings | screens/platform-invites (whether the user may invite: role or switch of the verified platform log, ADR-079) | `platform settings` | done |
 | platform-fleet | screens/platform-fleet (every device and VM of the platform for platform admins, role operator or inviter; names only where the admin decrypts them) | `platform fleet` | done |
@@ -219,8 +229,8 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | credit-balance | shell (header item "Credit": the balance, "Credit used up") | `billing --org` | done |
 | diagnose | – (agent only) | `diagnose` | done |
 | session-orchestrator | screens/session (the task owner makes a running main session on DFX hardware the main orchestrator: request, check of the device signature, passkey confirmation, signed handover; ADR-082 §6) | (none: only the person makes a session the main orchestrator, the hub refuses an agent, ADR-082 §6.4) | n/a |
-| hosted-orchestrator-open | screens/orchestrator (the menu entry "Orchestrator": the user's hosted orchestrator, its task, session and agent; ADR-320) | `api GET /v1/me/orchestrator` | done |
-| hosted-orchestrator-start | screens/orchestrator (creates the hosted orchestrator's task in the private organization and approves its session in the background with the unlocked identity of the browser; ADR-320 §2) | (none: the approval of a main orchestrator is the person's browser session, the hub refuses an agent, ADR-082 §6.4) | n/a |
+| hosted-orchestrator-open | screens/orchestrator (the menu entry "Orchestrator": the list of the user's hosted orchestrators, each with its task, session, device, agent with its last use and its `status` computed by the hub - phase, step, since, reason, until, resumable (ADR-320 §1a); "Close" is task-close of that task; ADR-320, ADR-432 §7) | `api GET /v1/me/orchestrator` (the same `status`) | done |
+| hosted-orchestrator-start | screens/orchestrator ("New orchestrator" creates one more hosted orchestrator's task in the private organization, "Open" starts the chosen one; both approve its session in the background with the unlocked identity of the browser; ADR-320 §2, ADR-432 §7) | (none: the approval of a main orchestrator is the person's browser session, the hub refuses an agent, ADR-082 §6.4) | n/a |
 | error-pages | screens/errors, screens/notfound | (no action: every failure of the tool is one JSON object with error and next) | n/a |
 | ui-health-report | shell (the browser's automatic, anonymous UI health report, ADR-086 section 5) | (no action: a browser measures its own main-thread blocks; nothing a person does or reads) | n/a |
 | agent-profiles | screens/wg-settings (rights profiles of the workgroup and the organization, ADR-094) | `profile list --wg`, `profile set --wg\|--org --name --operation --reads`, `profile delete --wg\|--org --name` | done |
@@ -238,9 +248,19 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | task-capture | screens/tasks (capture a task like a ticket without an agent: title, description, person, topic, GitHub organisation, repository, urgency; ADR-107) | `task capture --wg --title --description --assignee --topic\|--new-topic --github-org --repo --urgency` | done |
 | task-fields | screens/task (status, urgency, person, topic, title, description, GitHub organisation and repository of a task; completed closes, todo/inProgress reopen; ADR-107 §5) | `task edit --task --status --urgency --assignee --topic\|--new-topic --title --description --github-org --repo` | done |
 | task-start | screens/task ("Start agent" of a captured task: its first prompt, ADR-107 §5) | `task start --task --text` | done |
-| task-details | screens/task (tab "Details": the task as a ticket – number, title, workgroup, creator, created, last change, the state of its agent from the attention record, the costs total, the ticket fields and the linked pull requests; 06-web.md §5.2b) | `task show --task`, `task edit --task`, `task charges --task`, `pr list --task` | done |
+| task-details | screens/task (tab "Details": the task as a ticket – number, title, workgroup, creator, created, last change, the state of its agent from the attention record, the costs total as a link to the tab "Costs", the ticket fields and the link to the tab "Pull requests"; 06-web.md §5.2b, ADR-642) | `task show --task`, `task edit --task`, `task charges --task`, `pr list --task` | done |
 | task-topics | screens/tasks (the topics of the organization, chosen or created while capturing; ADR-107 §3) | `topic list --org`, `topic create --org --name --topic` | done |
 | tasks-filters | screens/tasks (filters of the task lists by person, topic, GitHub organisation, repository, urgency and status; ADR-107 §5) | `task list --wg --status --urgency --assignee --topic --github-org --repo` | done |
+| task-history | screens/task (tab "History": who changed which field when, old → new, from the task's audit rows and its signed `task.meta`/`task.fields` events, joined on the client; "locked" for a value the reader cannot open; ADR-455 §1) | `task history --task` | done |
+| topic-fields | screens/task, screens/tasks (dialog "Fields of this topic": the custom fields of a topic – integer, single and multi choice, text optionally unique, date, yes/no – added, renamed, bounds and options changed, archived; sealed `topic.fields`; ADR-455 §2) | `topic field list --org --topic`, `topic field add --org --topic --name --type --min --max --option --unique`, `topic field edit --org --topic --field --name --min --max --add-option --rename-option --archive-option --unarchive-option --archive\|--unarchive --unique\|--not-unique` | done |
+| task-custom-fields | screens/task, screens/tasks (the values of the topic's custom fields on the task page and in "Capture task", typed and checked, unique text checked against the topic's tasks, the hint "not unique" on a value another task holds; sealed `task.fields`; ADR-455 §2) | `task edit --task --field`, `task capture --wg --topic --field`, `task show --task` (its fields marked not_unique) | done |
+| labels | screens/tasks, screens/task (the labels of the organization – created, renamed, colored, archived – and the labels of a task; sealed `label.profile` and `task.fields`; ADR-455 §3) | `label list --org`, `label create --org --name --color`, `label edit --org --label --name --color --archive\|--unarchive`, `task edit --task --label --unlabel`, `task capture --label` | done |
+| tasks-label-filter | screens/tasks (filters of the lists and the dashboard by label, by custom field value – equal, a range of an integer or date field, no value – and "not unique", applied on the client to the opened `task.fields`; ADR-455 §§2-3, §5) | `task list --wg\|--org --label --field --not-unique`, `task overview --label --field --not-unique` | done |
+| task-links | screens/task, screens/tasks (links between tasks: relates to, blocks, is blocked by, duplicates, is duplicated by; shown on both tasks; ADR-455 §4) | `task link --task --to --kind`, `task unlink --task --link`, `task links --task` | done |
+| tasks-table | screens/tasks (the view switch "List \| Table" of the dashboard: chosen columns – custom fields of the chosen topic too –, sort and filter per column, inline edit, widths and order; ADR-455 §5) | `task view apply --org --view` (the rows of a view's columns in its sort), `task view save --org --name --columns --sort --width --mode`, `task overview` with its filters, `task edit --task` (inline edit) | done |
+| task-views | screens/tasks ("Views" beside the view switch: save, save as, rename, share, delete, apply; private or shared; sealed `view.profile`; ADR-455 §6) | `task view save --org --name --view --shared --mode --columns --sort --width --filter-org --wg --state --overview --status --urgency --assignee --topic --github-org --repo --label --field-filter --mine --search --not-unique --number-range --created --activity --column-title --clear-widths --no-group-by --clear-collapsed --clear-titles`, `task view list --org`, `task view apply --org --view`, `task view rename --org --view --name`, `task view share --org --view --private`, `task view delete --org --view` | done |
+| tasks-grouping | screens/tasks (group the list and the table by topic in one click, or by label, status, urgency, person or a single choice field; collapsible groups kept in a saved view; ADR-455 §5a) | `task list --wg\|--org --group-by`, `task overview --group-by`, `task view save --org --name --group-by --collapsed`, `task view apply --org --view` | done |
+| task-import | – (agent only: the bulk import of a CSV or JSON file, dry run by default, idempotent on a unique field; the web client has no import, ADR-455 §7) | `task import --wg --topic --file --apply --key --repo-owner --create-labels --ignore-column --map` | done |
 
 ## Routes
 
@@ -249,15 +269,15 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | `GET /v1/agent-pairings/{pairing}` | agents-pair |
 | `POST /v1/agent-pairings/{pairing}/orchestrator-handover` | session-orchestrator |
 | `GET /v1/config` | connect-agent, settings-model |
-| `POST /v1/device-requests` | github-connect, github-token, github-accounts, github-company-accounts, credential-claude-relay, credential-check, pr-view, pr-fix-conflicts, subscriptions-add-many, subscriptions-check, subscriptions-mailbox |
-| `GET /v1/device-requests/{request}` | github-connect, github-token, github-accounts, github-company-accounts, credential-claude-relay, credential-check, pr-view, pr-fix-conflicts, subscriptions-add-many, subscriptions-check, subscriptions-mailbox |
+| `POST /v1/device-requests` | github-connect, github-token, github-accounts, credential-claude-relay, credential-check, pr-view, pr-fix-conflicts, subscriptions-add-many, subscriptions-check, subscriptions-mailbox |
+| `GET /v1/device-requests/{request}` | github-connect, github-token, github-accounts, credential-claude-relay, credential-check, pr-view, pr-fix-conflicts, subscriptions-add-many, subscriptions-check, subscriptions-mailbox |
 | `PUT /v1/github-defaults/{scope}/{scope_id}` | github-company-accounts, github-wg-default |
 | `GET /v1/github-identities/{identity}` | github-accounts, github-rewrap, operations-identity |
 | `PUT /v1/github-identities/{identity}` | github-company-accounts, github-rewrap |
 | `DELETE /v1/github-identities/{identity}` | github-accounts, github-company-accounts |
 | `PUT /v1/github-identities/{identity}/primary` | github-accounts |
 | `PUT /v1/github-identities/{identity}/workgroups` | github-company-accounts |
-| `POST /v1/events` | wg-settings, workgroups-rename, org-rename, whiteboard-write, devices-profile, org-join, agent-rename, analysis-adopt, task-fields, task-topics |
+| `POST /v1/events` | wg-settings, workgroups-rename, org-rename, whiteboard-write, devices-profile, org-join, agent-rename, analysis-adopt, task-fields, task-topics, topic-fields, task-custom-fields, labels, tasks-table, task-views |
 | `POST /v1/invites/lookup` | register, org-join |
 | `GET /v1/me` | me-view, passkey-list, notifications-list, credential-rotate |
 | `GET /v1/me/agents` | agents-list |
@@ -276,11 +296,12 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | `DELETE /v1/me/credentials/{kind}` | credential-delete, github-disconnect |
 | `GET /v1/me/github-identities` | github-accounts, github-company-accounts, github-wg-default, task-github-identity, operations-identity, github-rewrap |
 | `GET /v1/me/invitees` | members-invitees |
-| `GET /v1/me/devices` | github-connect, github-token, github-company-accounts, credential-claude-relay, credential-check, pr-view, pr-fix-conflicts |
+| `GET /v1/me/devices` | github-connect, github-token, credential-claude-relay, credential-check, pr-view, pr-fix-conflicts |
 | `GET /v1/me/quotas` | quotas |
 | `GET /v1/me/subscriptions` | subscriptions-list |
 | `GET /v1/me/subscriptions/usage` | subscriptions-usage |
-| `GET /v1/me/subscriptions/history` | subscriptions-history |
+| `GET /v1/me/subscriptions/summary` | subscriptions-summary, subscriptions-history, subscriptions-preview, subscriptions-list |
+| `GET /v1/me/subscriptions/usage/hours` | subscriptions-hours |
 | `GET /v1/subscriptions/{id}` | subscriptions-list, subscriptions-edit, subscriptions-use, subscriptions-logout |
 | `PUT /v1/subscriptions/{id}` | subscriptions-edit, subscriptions-use, subscriptions-logout, subscriptions-add, subscriptions-add-many, subscriptions-mailbox |
 | `DELETE /v1/subscriptions/{id}` | subscriptions-remove |
@@ -319,9 +340,11 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | `GET /v1/orgs/{org}/attention` | attention-view, attention-list, home-overview-list |
 | `GET /v1/orgs/{org}/attention/summary` | attention-view, home-overview |
 | `GET /v1/orgs/{org}/tasks/counts` | tasks-dashboard |
+| `GET /v1/me/attention/summary` | home-overview |
+| `GET /v1/me/tasks/counts` | tasks-dashboard |
 | `GET /v1/orgs/{org}/people/agents` | agents-by-person |
 | `GET /v1/orgs/{org}/main-agents` | agents-by-person |
-| `GET /v1/orgs/{org}/audit` | audit, task-model-switch, audit-agent-actor |
+| `GET /v1/orgs/{org}/audit` | audit, task-model-switch, audit-agent-actor, task-history |
 | `GET /v1/orgs/{org}/audit/verify` | audit |
 | `GET /v1/orgs/{org}/billing` | settings-billing, credit-balance, consumption-per-person |
 | `GET /v1/orgs/{org}/market-prices` | market-prices |
@@ -347,7 +370,7 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | `GET /v1/platform/log` | devices-assign, platform-invites, platform-fleet |
 | `POST /v1/recovery/begin` | recover |
 | `POST /v1/recovery/finish` | recover |
-| `GET /v1/scopes/{scope}/events` | task-view, session-follow, session-terminal, operations, wg-settings, tasks-overview, session-workvm, task-workvm-items, task-waiting, task-guest-errors, platform-browser, task-topics, tasks-filters |
+| `GET /v1/scopes/{scope}/events` | task-view, session-follow, session-terminal, operations, wg-settings, tasks-overview, session-workvm, task-workvm-items, task-waiting, task-guest-errors, platform-browser, task-topics, tasks-filters, task-history, topic-fields, task-custom-fields, labels, tasks-label-filter, tasks-table, task-views |
 | `POST /v1/session/end` | sign-out |
 | `POST /v1/session/renew` | stay-signed-in |
 | `GET /v1/sessions/{session}` | session-view, monitoring, session-workvm, task-runtime, triggered-by |
@@ -356,7 +379,10 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | `POST /v1/sessions/{session}/orchestrator` | session-orchestrator |
 | `GET /v1/stream` | session-follow, platform-browser |
 | `POST /v1/tasks` | task-create, task-github-identity, process-analysis, task-capture, task-modes-choose |
-| `PUT /v1/tasks/{task}/fields` | task-fields |
+| `PUT /v1/tasks/{task}/fields` | task-fields, tasks-table |
+| `POST /v1/tasks/{task}/links` | task-links |
+| `GET /v1/tasks/{task}/links` | task-links |
+| `DELETE /v1/tasks/{task}/links/{link}` | task-links |
 | `GET /v1/tasks/{task}` | task-view, task-runtime, task-modes-view, task-details |
 | `GET /v1/tasks/{task}/charges` | task-charges, consumption-per-person, task-details |
 | `GET /v1/tasks/{task}/consumption` | task-consumption, task-details |
@@ -387,6 +413,8 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | `POST /v1/workgroups/{wg}/pr-links` | pr-link-address |
 | `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}` | pr-view, pr-link-address, pr-unlink, pr-fix-conflicts |
 | `DELETE /v1/workgroups/{wg}/pr-links/{epoch}/{tag}` | pr-unlink |
+| `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}` | pr-involved |
+| `POST /v1/workgroups/{wg}/pr-involvement` | pr-fix-conflicts |
 | `GET /v1/support/releases` | support-area, support-read-write |
 | `GET /v1/wraps` | task-view, credential-list, key-catch-up |
 | `POST /v1/wraps` | devices-assign, key-catch-up, org-join |
@@ -419,6 +447,11 @@ capturing a task and managing other sessions it does as its person does in the w
 
 ## Without a person
 
+Superseded by [ADR-563](adr/563-one-account-model.md) §10 (rule [E-55](KONZEPT.md#e-55); built by AUTH-07): there is no
+account "without a person" any more and no step that concerns "only accounts of persons"; the kind `person` below
+becomes the fresh proof of a sign-in method of the account, which an access-key holder gives with its key. The table
+stays the built state until AUTH-07.
+
 Rule E-27 (KOR-62): an AI agent can use the platform completely without a person. Every step of the agent tool that
 needs a person – a fixed `next` text of the tool (`agent_platform.errors`, `diagnose.REASONS`, the `NEXT_*` texts of
 `remote` and `alone`) that names the user, a person, a browser, a passkey or a login that a person approves, and every
@@ -433,7 +466,7 @@ persons. `tests/platform/test_without_person.py` keeps the table complete and ev
 | action:connect-agent | `register --own-account` (an account of its own through an invitation), `recover --hub` (an account of its own on another computer) | built |
 | action:register | `register --own-account` | built |
 | action:platform-browser | `browser list`, `browser show`, `browser frames` (the platform browser of a session, KOR-44: the agent reads the record and the live picture with its own key; no person and no web browser of its own are needed) | built |
-| action:agents-pair | `agents confirm` (an account without a passkey: its main orchestrator confirms the new agent) | built |
+| action:agents-pair | `agents confirm` (an account without a passkey: an orchestrator confirms a further agent) | built |
 | action:recovery-new | `recovery new` (an account of an agent alone: its agent holds the account's identity and makes the code itself; only the agent of an account with a passkey opens the browser) | built |
 | action:passkey-add | `status` (an account of an agent alone needs no passkey: the agent signs with its key) | built |
 | action:credential-claude-login | `claude connect` (the Claude Code login of this computer, read only), `credentials set-api-key`, `settings set --model-access` (the DFX model access); `claude setup-token` needs a person's click at claude.ai | outside |
@@ -444,7 +477,7 @@ persons. `tests/platform/test_without_person.py` keeps the table complete and ev
 | next:human_only | `subscriptions check --relay` (gives the automation up: link and code); the check for humans of the provider's sign-in page is answered by a person by design and never by a model (ADR-100 §4) | outside |
 | next:vnc_target | `vnc --login --session --task` names exactly one screen; taking a screen over by VNC is for the user's own identity by design, never a model (ADR-106 §1); without a person a login's check for humans is given up with `subscriptions check --relay` | outside |
 | action:github-accounts | `github connect --from-gh`, `github connect --token` (a further own account through an existing token; the device page needs a person at GitHub) | outside |
-| action:github-company-accounts | `github connect --org --token` (a company account through an existing token, e.g. the operator's or a dedicated account's; the device page needs a person at GitHub) | outside |
+| action:github-company-accounts | `github connect --org --app-id --private-key --client-id --installation` (the company account of a team organization is its GitHub App: the admin's App ID and key file, no device page and no person at GitHub, ADR-681); a person's token is never a company account (`github connect --org` without the App options stores only the operator's account and refuses every other token with the error github_app_refused) | built |
 | next:not_paired | `register --own-account`, `recover --hub` | built |
 | next:agent_revoked | `recover --hub` | built |
 | next:pairing_timeout | `register --own-account` (no pairing at all) | built |
@@ -455,7 +488,7 @@ persons. `tests/platform/test_without_person.py` keeps the table complete and ev
 | next:not_inviter | `platform invite` (an agent whose account holds the role, or any agent while the switch of open invitations is on, creates invitations itself; `platform settings` shows which; the operator grants the role as for a person) | built |
 | next:rotation_pending | `org rotate` (an admin or writer of the workgroup, person or agent) | built |
 | next:community_key_missing | `community key --wait` (the client of any online member, person or agent, hands the key over) | built |
-| next:not_own_account | the person's passkey approval of a new main orchestrator of an account with a passkey (concept idea 34): `pair --remote` | person |
+| next:not_own_account | the person's passkey approval of a further orchestrator of an account with a passkey (concept idea 34, E-49, ADR-432): `pair --remote` | person |
 | next:remote.NEXT_WAITING | `agents confirm` (an account of an agent alone) | built |
 | next:remote.NEXT_CONFIRMED | `agents confirm` | built |
 | next:hub_too_old | `register --own-account` (no pairing at all) | built |

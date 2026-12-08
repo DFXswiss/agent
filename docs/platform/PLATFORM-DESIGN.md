@@ -19,7 +19,11 @@ sees confidential content** (KONZEPT §5, [ADR-003](adr/003-zero-knowledge-hub.m
   [04 §7](spec/04-crypto.md#7-what-the-hub-sees-in-plaintext-exhaustive), schedules devices and fans out changes.
 - **Users trust the execution device that serves their workgroup**, not the hub. Browsers and runners encrypt,
   decrypt and verify; keys never leave them unwrapped ([ADR-006](adr/006-passkey-prf-key-management.md),
-  [ADR-007](adr/007-devices-receive-org-key.md)).
+  [ADR-007](adr/007-devices-receive-org-key.md)). Target of [ADR-538](adr/538-a-runner-is-only-hardware.md) (rule
+  [E-62](KONZEPT.md#e-62)): a runner device of the platform is only hardware - the credentials, the operations with a
+  credential and the calls to outside services move to the central executor of the platform, and session content is
+  sealed between the guest and its reader (ADR-538 §4a); the runner row and B6 below describe the state built today
+  (devices of an organization: ADR-538 §6, D-538-1).
 - **Identity by invitation, passkey and membership log** without a keys file
   ([ADR-004](adr/004-invitation-identity-without-keys-file.md), [ADR-005](adr/005-invitation-code-lifecycle.md),
   registration only with a proof of the code: [ADR-043](adr/043-invitation-proof-at-registration.md));
@@ -55,9 +59,9 @@ sees confidential content** (KONZEPT §5, [ADR-003](adr/003-zero-knowledge-hub.m
 | B1 browser ↔ hub | browser | end-to-end encryption, client-side log verification, signed events; the hub can withhold, not read or forge |
 | B2 runner ↔ hub | runner | same as B1; the runner verifies the log and every author signature before acting |
 | B3 hub ↔ internet | hub | signed requests, passkey ceremonies, rate limits, input limits, strict CSP |
-| B4 runner host ↔ VM | runner host | only the host initiates connections (Lima-forwarded socket); the VM never holds device or scope keys |
+| B4 runner host ↔ VM | runner host | only the host initiates connections (Lima-forwarded socket); the VM never holds device or scope keys (target of ADR-538 §4a, step P7: the guest holds in memory, for the current boot, the session keys of its own sessions that the central executor seals to its boot key, never a workgroup or organization key) |
 | B5 guest agent ↔ session | guest agent | managed settings + hooks, and the OS sandbox; sessions reach only `127.0.0.1:7700` with a peer-bound token |
-| B6 execution device ↔ outside services | execution device | TLS, scoped credentials (GitHub App, OpenRouter key guardrail), formal operation checks |
+| B6 execution device ↔ outside services | execution device | TLS, scoped credentials (GitHub App, OpenRouter key guardrail), formal operation checks; target of ADR-538: the central executor holds this side, not the runner device of the platform |
 
 Where each check happens: [00 §3.1](spec/00-overview.md#31-where-each-check-happens-binding); threat model and
 residual risks: [04 §9](spec/04-crypto.md#9-threat-model).
@@ -66,6 +70,9 @@ residual risks: [04 §9](spec/04-crypto.md#9-threat-model).
 
 1. **Invitation and first login** ([04 §5.1–§5.3](spec/04-crypto.md#5-flows), [06 §3](spec/06-web.md#3-invitation-registration-login-recovery-passkeys)):
    code → passkey with PRF → identity bundle (PRF required; a recovery code on request, ADR-055) → accept → private organization or join.
+   Superseded by [ADR-563](adr/563-one-account-model.md) (rule E-55; built by AUTH-04 … AUTH-06): code → a sign-in
+   method of the user's choice (passkey with PRF or with a passphrase, email and password, key file) → one slot of the
+   same identity bundle → accept → private organization or join.
 2. **First task** ([05 §6](spec/05-runner.md#6-session-lifecycle), [06 §4](spec/06-web.md)): the browser encrypts the
    prompt and `task.meta`; the hub creates task and session, picks a device and hints it; the runner verifies, takes a
    pool VM, starts the sandboxed Claude Code and delivers the prompt; transitions stream to the countdown.
@@ -126,7 +133,7 @@ tests). The cutover to production is planned in [CUTOVER.md](CUTOVER.md); nothin
 |---|---|---|
 | Web E2EE depends on the delivered JavaScript | strict CSP, SRI on the start page, reproducible build with published hash; lazily loaded chunks carry no SRI yet | 04 §9, 06 §10.2, AUD-01 A-08 (KOR-04) |
 | PRF on real passkey providers | automated with the virtual authenticator only; real platforms open | [manual-checks/0.1.0.md](manual-checks/0.1.0.md), ADR-006 |
-| Anonymous rate limit per source address | behind a proxy: configure the trusted proxy (KOR-06); behind NAT one bucket per public address | [runbooks/hub-operation.md](runbooks/hub-operation.md) |
+| Anonymous rate limit per source (IPv4 address, IPv6 /64 network) | behind a proxy: configure the trusted proxy (KOR-06); behind NAT one bucket per public IPv4 address, and all clients of one IPv6 /64 share one bucket | [runbooks/hub-operation.md](runbooks/hub-operation.md) |
 | Loss of the platform root key | no rotation; re-keying is a new platform | [runbooks/platform-root-key.md](runbooks/platform-root-key.md) |
 | Hub state per process | one hub process per database | [03 §2](spec/03-api.md#2-configuration-of-the-hub-agent_hub_-fail-closed-like-agent_coreconfig) |
 | Permanently failing runner inbox consumer blocks its scope | operator procedure | [runbooks/runner-installation.md](runbooks/runner-installation.md), ADR-039 |

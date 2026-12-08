@@ -29,7 +29,13 @@ that changed a repository without a pull request (contracts/changes/DRAFT-PR.md)
 sessions reported (`session.draft_missing_since`) plus `NO_PR_AFTER`; the task list shows "No PR" from that time on.
 It is left out while none is reported, for a closed task (the mark steers a task that is still open) and while the
 task has a linked pull request that is open or merged (a `pr_link` whose `outcome` is not `closed`). The time needs
-no write when it passes, so a session that stops writing before the limit is marked as well.
+no write when it passes, so a session that stops writing before the limit is marked as well. `waiting_action` is the
+step a person may take while the task waits for a place to run (`agent_hub.attention.derive.waiting_action`: `assign`
+a device, or let the platform choose, `automatic`); it is left out for every other task. `pr_links` is the number of
+pull requests linked to the task (`hub.pr_link`, a device's and a person's links) and `pr_open` the number of those
+without an outcome (open, or nothing reported; `agent_hub.contexts.store`): a client shows a task's links from these
+counts and the task's own list (`GET /v1/workgroups/{wg}/pr-links?task=`) and never filters the links of the whole
+workgroup (contracts/changes/PR-LINKS.md, rule E-58 of the concept, `KONZEPT.md#e-58`).
 """
 
 from __future__ import annotations
@@ -40,6 +46,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.attention.derive import waiting_action
 from agent_hub.crypto.encoding import format_time
 
 Connection = psycopg.Connection[Any]
@@ -88,13 +95,15 @@ TASK_COLUMNS = (
     " FROM hub.task_mode m WHERE m.task_id = t.id AND m.state = 'on'),"
     " t.completed_by,"
     " (SELECT min(s.draft_missing_since) FROM hub.session s WHERE s.task_id = t.id AND t.state <> 'closed'"
-    " AND NOT EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.task_id = t.id AND l.outcome IS DISTINCT FROM 'closed'))"
+    " AND NOT EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.task_id = t.id AND l.outcome IS DISTINCT FROM 'closed')),"
+    " (SELECT count(*) FROM hub.pr_link l WHERE l.task_id = t.id),"
+    " (SELECT count(*) FROM hub.pr_link l WHERE l.task_id = t.id AND l.outcome IS NULL)"
 )
 """The task columns: `TASK_FIELDS`, then the chosen device and VM (ADR-075; `placement` only when one is chosen) and
 the working modes that are on (ADR-098 section 3; `modes` only when there is one), who booked a closed task as
-completed (HOT-53; `completed_by` only when known) and the "no PR" mark (contracts/changes/DRAFT-PR.md;
+completed (HOT-53; `completed_by` only when known), the "no PR" mark (contracts/changes/DRAFT-PR.md;
 `no_pr_at` only while a session reported a first change and the task has no linked pull request that is open or
-merged)."""
+merged) and the numbers of the task's links and of those without an outcome (`pr_links`, `pr_open`, always)."""
 SESSION_FIELDS = (
     "session_id",
     "task_id",
@@ -179,7 +188,7 @@ def _zip(names: tuple[str, ...], row: tuple[Any, ...]) -> dict[str, Any]:
 
 def _task(row: tuple[Any, ...]) -> dict[str, Any]:
     found = _zip(TASK_FIELDS, row[: len(TASK_FIELDS)])
-    device, vm, modes, completed_by, first_change = row[len(TASK_FIELDS) :]
+    device, vm, modes, completed_by, first_change, links, unended = row[len(TASK_FIELDS) :]
     if device is not None:
         found["placement"] = {"device_id": str(device), "vm_id": vm}
     if modes is not None:
@@ -188,6 +197,10 @@ def _task(row: tuple[Any, ...]) -> dict[str, Any]:
         found["completed_by"] = completed_by
     if first_change is not None:
         found["no_pr_at"] = as_json(first_change + NO_PR_AFTER)
+    action = waiting_action(found["state"], found["state_reason"], device is not None)
+    if action is not None:
+        found["waiting_action"] = action
+    found["pr_links"], found["pr_open"] = links, unended
     return found
 
 

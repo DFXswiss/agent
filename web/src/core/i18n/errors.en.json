@@ -60,8 +60,8 @@
     "action": "Raise the budget or wait for the next period."
   },
   "capacity_exhausted": {
-    "title": "Devices fully used",
-    "body": "No execution device has enough free memory or CPU right now – the task starts as soon as there is room.",
+    "title": "Waiting for a free device",
+    "body": "No execution device could start the session just now (memory, CPU or disk busy) – the platform starts the task again as soon as there is room.",
     "action": "No action needed."
   },
   "ceremony_invalid": {
@@ -114,6 +114,11 @@
     "body": "This browser has not joined the community yet.",
     "action": "Reload the page and try again."
   },
+  "conflict": {
+    "title": "Already there",
+    "body": "An equal entry already exists.",
+    "action": "Reload the page to see it."
+  },
   "conflict_markers": {
     "title": "Markers left",
     "body": "A merged file has conflict markers.",
@@ -163,6 +168,11 @@
     "title": "Execution device offline",
     "body": "The execution device is offline – the task starts as soon as it is back.",
     "action": "No action needed."
+  },
+  "device_short": {
+    "title": "Ended for a move to a device with room",
+    "body": "This session ended because its device had no room and the task is to move to a device with room. The task continues from its last saved checkpoint.",
+    "action": "Nothing to do – the task continues by itself."
   },
   "device_shutdown": {
     "title": "Execution device shut down",
@@ -231,7 +241,7 @@
   },
   "identity_forbidden": {
     "title": "This GitHub account cannot be used here",
-    "body": "Only your own accounts and the company accounts of this organization can be chosen for its tasks.",
+    "body": "Only the task owner's own accounts and the company accounts of this organization enabled for the workgroup can be chosen for a task.",
     "action": "Choose another account or Automatic."
   },
   "identity_unavailable": {
@@ -427,12 +437,12 @@
   "model_access_unavailable": {
     "title": "No model access",
     "body": "No usable model access is configured for this task.",
-    "action": "Add model access in the settings."
+    "action": "Add model access under “AI subscriptions › Model access”."
   },
   "model_not_allowed": {
     "title": "Model not allowed",
     "body": "The chosen model is not allowed for this access kind.",
-    "action": "Choose another model in the settings."
+    "action": "Choose another model under “AI subscriptions › Model access”."
   },
   "model_quota_exhausted": {
     "title": "Model quota used up",
@@ -486,7 +496,7 @@
   },
   "orchestrator_unavailable": {
     "title": "Not possible for this session",
-    "body": "Only a running main session of your own task in your private organization on DFX hardware can become your main orchestrator.",
+    "body": "Only a running main session of your own task in your private organization on DFX hardware can become one of your orchestrators.",
     "action": "Open such a session, or connect your AI agent from your computer."
   },
   "origin_mismatch": {
@@ -545,9 +555,9 @@
     "action": "Wait, or let the platform choose a device automatically."
   },
   "placement_invalid": {
-    "title": "VM not available",
-    "body": "This VM no longer runs for the workgroup on the chosen device.",
-    "action": "Choose another VM or “Any VM”."
+    "title": "Choice not available",
+    "body": "The chosen VM no longer runs for the workgroup on this device, or a platform operator closed the device for new sessions.",
+    "action": "Choose another device or VM, or let the platform choose a device automatically."
   },
   "placement_offline": {
     "title": "Chosen device is offline",

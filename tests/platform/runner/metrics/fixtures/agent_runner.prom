@@ -34,7 +34,7 @@ agent_runner_device_vm_memory_used_bytes 17179869184
 # HELP agent_runner_device_pool_ready Warm pool VMs ready for assignment.
 # TYPE agent_runner_device_pool_ready gauge
 agent_runner_device_pool_ready 1
-# HELP agent_runner_device_capacity_low 1 when the host is really short: under 10 % of the RAM above the reserve free, or CPU over its bound.
+# HELP agent_runner_device_capacity_low 1 when a new VM is short of room: under 10 % of the RAM above the reserve free for it (really free or still to be promised), or CPU over its bound.
 # TYPE agent_runner_device_capacity_low gauge
 agent_runner_device_capacity_low 0
 # HELP agent_runner_device_vms_broken Workgroup VMs set aside after a failed restart (kept for the analysis, replaced for their sessions).
@@ -81,6 +81,9 @@ agent_runner_device_reads_slow_total 0
 # HELP agent_runner_device_target_moved_idle_total Turn ends of sessions that named a moved target branch as the reason to wait while GitHub reported no conflict (ADR-497).
 # TYPE agent_runner_device_target_moved_idle_total counter
 agent_runner_device_target_moved_idle_total 0
+# HELP agent_runner_github_identity_foreign_total GitHub steps refused because they named another person's own GitHub account than the task owner's (ADR-628).
+# TYPE agent_runner_github_identity_foreign_total counter
+agent_runner_github_identity_foreign_total 0
 # HELP agent_runner_workvm_starts_total Work VMs started (from the warm pool or cloned on demand).
 # TYPE agent_runner_workvm_starts_total counter
 agent_runner_workvm_starts_total 3
@@ -108,6 +111,9 @@ agent_runner_workvm_start_ready_seconds_total 4.125
 # HELP agent_runner_workvm_step_failures_total Steps of the work VM passes (health, idle, reconcile, ...) that failed unexpectedly.
 # TYPE agent_runner_workvm_step_failures_total counter
 agent_runner_workvm_step_failures_total 0
+# HELP agent_runner_device_loop_stalls_total Stalls of the runner's event loop above one second (runner.alert loop_stalled).
+# TYPE agent_runner_device_loop_stalls_total counter
+agent_runner_device_loop_stalls_total 0
 # HELP agent_runner_device_self_check_failures_total Probes of the runner process (a thread, a pipe, a process) the system refused, by reason.
 # TYPE agent_runner_device_self_check_failures_total counter
 agent_runner_device_self_check_failures_total{reason="threads"} 0
@@ -115,6 +121,7 @@ agent_runner_device_self_check_failures_total{reason="threads_in_system"} 0
 agent_runner_device_self_check_failures_total{reason="open_files"} 0
 agent_runner_device_self_check_failures_total{reason="open_files_in_system"} 0
 agent_runner_device_self_check_failures_total{reason="processes"} 0
+agent_runner_device_self_check_failures_total{reason="memory"} 0
 # HELP agent_runner_device_self_restarts_total Times the runner ended itself for a restart by reason, over all daemons of the device (stored).
 # TYPE agent_runner_device_self_restarts_total counter
 agent_runner_device_self_restarts_total{reason="threads"} 0
@@ -122,6 +129,7 @@ agent_runner_device_self_restarts_total{reason="threads_in_system"} 0
 agent_runner_device_self_restarts_total{reason="open_files"} 0
 agent_runner_device_self_restarts_total{reason="open_files_in_system"} 0
 agent_runner_device_self_restarts_total{reason="processes"} 0
+agent_runner_device_self_restarts_total{reason="memory"} 0
 # HELP agent_runner_vm_probe_ok 1 when the guest of a VM that should run answered.
 # TYPE agent_runner_vm_probe_ok gauge
 agent_runner_vm_probe_ok{vm="vm-0a1b2c3d",wg="01930002-0000-7000-8000-00000000000a"} 1

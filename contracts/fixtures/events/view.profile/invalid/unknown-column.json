@@ -1,0 +1,13 @@
+{
+  "name": "x",
+  "shared": false,
+  "mode": "table",
+  "filters": {},
+  "columns": [
+    "priority"
+  ],
+  "sort": {
+    "column": "title",
+    "direction": "asc"
+  }
+}

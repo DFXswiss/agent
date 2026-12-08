@@ -5,13 +5,14 @@ only (it names the key file of the GitHub App, never the key itself).
 {
   "api_url": "https://api.github.com",
   "app": {"client_id": "Iv23...", "key_file": "/var/agent-ci/app.pem"},
-  "socket": "/var/run/agent-ci/ci.sock",
+  "socket": "/var/agent-ci/run/ci.sock",
   "spool": "/var/agent-ci/spool",
   "poll_seconds": 60,
   "task_url": "https://agent.dfx.swiss/o/<org id>/t/{task_id}",
   "repositories": [
     {"repo": "example-org/example-repo", "installation_id": 1,
-     "org_id": "<uuid>", "wg_id": "<uuid>", "task_id": "<uuid>", "session_id": "<uuid>", "size": "standard"}
+     "org_id": "<uuid>", "wg_id": "<uuid>", "task_id": "<uuid>", "session_id": "<uuid>", "size": "standard",
+     "releases": [{"head": "develop", "base": "main"}]}
   ]
 }
 ```
@@ -21,13 +22,25 @@ only (it names the key file of the GitHub App, never the key itself).
 - `spool` is the directory where the controller puts the head archive of a pull request for the runner (group
   readable by the runner's account, nothing else); `task_url` is the optional link of a commit status, `{task_id}` is
   replaced by the task of the pull request; the plain task link `/o/<org id>/t/{task_id}` (the organization written
-  in) opens the task's tab "Details" (ADR-105).
+  in) opens the task's tab "Details" (ADR-105). The page of one head's checks is that link with `?tab=ci&run=<run>`
+  (`CiConfig.page`, ADR-691; `&` instead of `?` when the link has a query already).
 - `app.client_id` and `installation_id` are written by `agent-ci setup` (`setup.update_config`); until then they
   may be absent and the controller does not start (`ready`).
 - `org_id`, `wg_id`, `task_id` and `session_id` name the **fixed task of the repository** in the repository's
   workgroup (decision D-12, e.g. a task titled "CI example-org/example-repo"; `session_id` is its main session): it
-  opens the release pull request `develop` -> `main` and carries the audit rows of pull requests that are not checked.
+  bears the checks of the release pull requests its `releases` name (whoever opened them) and carries the audit rows
+  of pull requests that are not checked. The browser steps of `agent-ci setup` run only when the workgroup's settings
+  name the same task in `fixed_tasks` (ADR-670).
 - `size` is the default work VM size of the repository's checks (`standard`, `large`, `xlarge`).
+- `releases` (optional, extension of D-12 of 2026-12-06, spec 16 section 18.2): release rules `{"head", "base"}` of the
+  repository. An open pull request whose head is a branch of the repository itself (GitHub's repository IDs of head and
+  base are equal: no fork) with exactly that head and base branch is served whoever opened it, attributed to the fixed
+  task, and its checks are not held for a Review 1 comment (`attribution.release_attribution`). Branch names are
+  strict (`branch_name`), each rule once, head and base differ.
+- `statuses` (optional, `STATUS_MODES`, default `both`): which commit statuses the repository's pull request heads get
+  (`aggregate.py`): `checks` one per check (`agent/<name>`), `aggregate` only the aggregate of all checks (`agent/ci`),
+  `both` both of them - the default of the transition, so that a branch rule requiring `agent/<name>` keeps working
+  until it requires `agent/ci` instead and the repository is switched to `aggregate`.
 
 `load` refuses a file that does not fit (`ConfigError` with the JSON pointer of the first problem) and a repository
 named twice (GitHub names compare case-insensitively).
@@ -43,10 +56,14 @@ from pathlib import Path
 from typing import Any
 
 SIZES = ("standard", "large", "xlarge")
+STATUS_MODES = ("checks", "both", "aggregate")
+STATUS_DEFAULT = "both"
 OWNER = re.compile(r"[A-Za-z0-9-]{1,39}")
 NAME = re.compile(r"[A-Za-z0-9._-]{1,100}")
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 CLIENT_ID = re.compile(r"[A-Za-z0-9._-]{1,64}")
+BRANCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}(/[A-Za-z0-9][A-Za-z0-9._-]{0,99}){0,9}")
+"""A branch of a release rule: segments of letters, digits, `.`, `_` and `-` that start with a letter or digit."""
 DEFAULT_API = "https://api.github.com"
 POLL_DEFAULT, POLL_MIN, POLL_MAX = 60, 15, 3600
 
@@ -67,6 +84,16 @@ def repo_name(value: object) -> str | None:
     return value
 
 
+def branch_name(value: object) -> str | None:
+    """`value` when it is a branch name a release rule takes (`BRANCH`, at most 100 characters, no `..`, not ending in
+    `.` or `.lock`), else None."""
+    if not isinstance(value, str) or len(value) > 100 or BRANCH.fullmatch(value) is None:
+        return None
+    if ".." in value or value.endswith((".", ".lock")):
+        return None
+    return value
+
+
 @dataclass(frozen=True)
 class Repository:
     repo: str
@@ -76,10 +103,28 @@ class Repository:
     task_id: str
     session_id: str
     size: str = "standard"
+    releases: tuple[tuple[str, str], ...] = ()
+    """Release rules `(head branch, base branch)` (module docstring)."""
+    statuses: str = STATUS_DEFAULT
+    """Which commit statuses the heads get (`STATUS_MODES`, module docstring)."""
+
+    @property
+    def per_check(self) -> bool:
+        """The heads get one status per check (`agent/<name>`)."""
+        return self.statuses != "aggregate"
+
+    @property
+    def aggregated(self) -> bool:
+        """The heads get the aggregate of their checks (`agent/ci`)."""
+        return self.statuses != "checks"
 
     @property
     def key(self) -> str:
         return self.repo.lower()
+
+    def release(self, head_ref: str | None, base_ref: str, same_repository: bool) -> bool:
+        """A pull request from the repository's own branch `head_ref` into `base_ref` that a release rule names."""
+        return same_repository and head_ref is not None and (head_ref, base_ref) in self.releases
 
     @property
     def owner(self) -> str:
@@ -119,6 +164,13 @@ class CiConfig:
     def link(self, task_id: str) -> str | None:
         return None if self.task_url is None else self.task_url.replace("{task_id}", task_id)
 
+    def page(self, task_id: str, run: str) -> str | None:
+        """The page of one head's checks on the task (ADR-691): the task's link with the tab "CI" and the run."""
+        link = self.link(task_id)
+        if link is None:
+            return None
+        return f"{link}{'&' if '?' in link else '?'}tab=ci&run={run}"
+
 
 def _text(data: Mapping[str, Any], key: str, pointer: str, pattern: re.Pattern[str] | None = None) -> str:
     value = data.get(key)
@@ -141,6 +193,10 @@ def _repository(data: object, pointer: str) -> Repository:
     repo = repo_name(data.get("repo"))
     if repo is None:
         raise ConfigError(f"{pointer}/repo")
+    releases = releases_of(data.get("releases", []), f"{pointer}/releases")
+    statuses = data.get("statuses", STATUS_DEFAULT)
+    if statuses not in STATUS_MODES:
+        raise ConfigError(f"{pointer}/statuses")
     return Repository(
         repo=repo,
         installation_id=installation,
@@ -149,7 +205,24 @@ def _repository(data: object, pointer: str) -> Repository:
         task_id=_text(data, "task_id", pointer, UUID),
         session_id=_text(data, "session_id", pointer, UUID),
         size=size,
+        releases=releases,
+        statuses=str(statuses),
     )
+
+
+def releases_of(data: object, pointer: str) -> tuple[tuple[str, str], ...]:
+    """The release rules of a repository (module docstring)."""
+    if not isinstance(data, list):
+        raise ConfigError(pointer)
+    found: list[tuple[str, str]] = []
+    for index, rule in enumerate(data):
+        if not isinstance(rule, dict) or set(rule) != {"head", "base"}:
+            raise ConfigError(f"{pointer}/{index}")
+        head, base = branch_name(rule["head"]), branch_name(rule["base"])
+        if head is None or base is None or head == base or (head, base) in found:
+            raise ConfigError(f"{pointer}/{index}")
+        found.append((head, base))
+    return tuple(found)
 
 
 def _absolute(data: Mapping[str, Any], key: str) -> Path:

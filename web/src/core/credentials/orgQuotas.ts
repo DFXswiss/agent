@@ -3,16 +3,15 @@
 // the operator's subscriptions when the organization may use them (per subscription its label, state, whether its
 // quota is readable, the used share of its binding window, the reset, the latest observed limit and its end), whether
 // DFX access over OpenRouter is available. No count: the one count of the subscriptions is the provider line of "My
-// subscriptions" (`subscriptions/subscriptions.ts`, ADR-091 section 3b); the `summary` of a hub of an older release is
-// ignored. "Not readable" is shown as such with the last observed limit time; nothing is estimated. Malformed rows are
-// left out; an answer without the own part or the two flags is `unavailable` (a hub of an older release has no such
-// route and answers `not_found`). The settings section "Model access and quotas" and "My subscriptions" (the token
-// files) read it.
+// subscriptions" (the hub's summary, `subscriptions/summary.ts`, ADR-091 section 3b); the `summary` of a hub of an older
+// release is ignored. "Not readable" is shown as such with the last observed limit time; nothing is estimated. Malformed
+// rows are left out; an answer without the own part or the two flags is `unavailable` (a hub of an older release has no
+// such route and answers `not_found`). The settings section "Model access and quotas" reads it; "My subscriptions" gets
+// the entries of the token files inside the summary and parses each with `operatorSubscription`.
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
-import type { QuotaBar } from '../store/slices/quotas';
-import { freePercent, quotaBars } from './quotas';
+import { freePercent, type QuotaBar, quotaBars } from './quotas';
 
 /** The states of an operator subscription (`operator_quota` of ADR-081 section 6). */
 export const SUBSCRIPTION_STATES = ['usable', 'exhausted', 'blocked', 'deferred', 'ignored'] as const;

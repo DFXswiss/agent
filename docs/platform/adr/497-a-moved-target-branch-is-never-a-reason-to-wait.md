@@ -1,6 +1,7 @@
 # ADR-497: A moved target branch is never a reason to wait
 
 Status: Accepted (2026-12-02); amends [ADR-352](352-base-into-task-branches-in-seconds.md) sections 3 and 5
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the keeper's GitHub reads with the person's identity, its merge commit and the moved-target check run in the central executor, never on a runner device of the platform (§2, §4, P4); devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-25](../KONZEPT.md#e-25)
 - Deviates from DESIGN.md: no
@@ -63,7 +64,8 @@ is removed (`tests/platform/images/test_harness_rules.py`), and no sentence of t
   not `NNNN_<name>.sql`, a rename held back): no merge; the notice `findings` (runner migration `0061_keeper_findings`
   adds the outcome) tells the session to make the change in a commit of its own, and the same finding on a later base
   tip is not told again (its note is stored with the row once the notice reached the session, column `findings`, so
-  also not after a restart of the daemon; a round without findings forgets it, so a finding that comes back is told).
+  also not after a restart of the daemon; a round whose note differs from it - no findings, other ones, or findings the branch fixed before a late notice -
+  forgets it, so a finding that comes back is told).
   Catching up with the base fixes no finding: a `findings` notice that could not be handed over is told late unless
   the branch fixed its findings meanwhile. Each notice says that the new head needs the checks the repository's rules require for a new head,
   to run them now, and never to wait for the target branch or merge it again without a conflict.
@@ -116,7 +118,9 @@ A case is:
 Each case is counted once per turn end (metric `agent_runner_device_target_moved_idle_total`) and reported as audit
 `runner.alert` `{alert: target_moved_idle, value: <answers in a row>}` with the task and the session, which the people
 of the workgroup read in its audit. The session gets the platform's answer with the rule and the instruction to
-continue (sender line `speaker.PLATFORM_RULE`, acting for the person of its last turn, cause `branch`; a suspended
+continue (sender line `speaker.PLATFORM_RULE`, acting for the person of its last turn while the device's verified log
+still gives that person `wg:write` on the session's workgroup, else for nobody - `credentials.acting.still_acting`,
+which also decides whether the GitHub read of item 4 may use that person's identity; cause `branch`; a suspended
 session is resumed for it), only while no prompt of a person waits and no credit or model pause holds it. At most two
 answers in a row per session; after that the case is still counted and reported, so a session that ignores the rule is
 shown to people instead of being woken forever.

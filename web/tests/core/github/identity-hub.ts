@@ -26,6 +26,8 @@ export interface Stored {
   record: unknown;
   version: number;
   epoch: number;
+  /** `app` of the metadata (ADR-681): the GitHub App a company record holds; null or left out without one. */
+  app?: { app_id: number; slug: string } | null;
 }
 
 /** The identity part of the hub (03-api.md section 4.8), in memory, behind the world's fake client. */
@@ -38,7 +40,11 @@ export class IdentityHub {
   failPut: HubError[] = [];
   answerVersion: number | null = null;
 
-  constructor(readonly t: CredWorld) {
+  constructor(
+    readonly t: CredWorld,
+    readonly isPrivate: boolean = false,
+  ) {
+    this.workgroups = [t.wg];
     const fallback = t.client.request.bind(t.client);
     t.client.request = async (method: string, target: string, options: { body?: unknown } = {}) => {
       const enable = /^\/v1\/github-identities\/([^/]+)\/workgroups$/.exec(target);
@@ -69,17 +75,62 @@ export class IdentityHub {
         epoch: item.epoch,
         created_at: TS,
         updated_at: TS,
+        app: item.app ?? null,
       })),
       defaults: this.defaults,
       ...(this.enablement !== undefined && { enablement: this.enablement }),
+      choices: this.choices ?? this.workgroups.map((wg) => this.choice(wg)),
     };
+  }
+
+  /** `choices` sent as they are; undefined: computed for `workgroups` (`choice`). */
+  choices: unknown[] | undefined = undefined;
+  /** The workgroups the user has access to (the world's workgroup; tests add more). */
+  readonly workgroups: string[];
+
+  /**
+   * The choice of a workgroup of the world's organization as `agent_hub.github.identities` computes it (E-58; its test produces
+   * `contracts/fixtures/api/github-identities-list.response/valid/choices.json`): the own records, then the company
+   * records of the organization enabled for the workgroup – none in a private organization – and "Automatic": the
+   * workgroup's default, else the organization's, each only while enabled. While a test sets no `enablement`, every
+   * company record is enabled for the workgroup (the state migration 0060 left for a setup before ADR-113).
+   */
+  choice(wg: string) {
+    const { org } = this.t;
+    const enabled = (id: unknown) =>
+      this.enablement === undefined ||
+      this.enablement.some((item) => {
+        const row = item as { identity_id: string; wg_id: string };
+        return row.identity_id === id && row.wg_id === wg;
+      });
+    const records = [...this.records.entries()];
+    const own = records.filter(([, item]) => item.owner_kind === 'user').map(([id]) => id);
+    const company = this.isPrivate
+      ? []
+      : records
+          .filter(([id, item]) => item.owner_kind === 'org' && item.owner_id === org && enabled(id))
+          .map(([id]) => id);
+    const named = (['wg', 'org'] as const).map(
+      (scope) =>
+        (this.defaults as { scope: string; scope_id: string; identity_id: string }[]).find(
+          (item) => item.scope === scope && item.scope_id === (scope === 'wg' ? wg : org),
+        )?.identity_id,
+    );
+    const automatic = this.isPrivate ? null : (named.find((id) => id !== undefined && enabled(id)) ?? null);
+    return { wg_id: wg, usable: [...own, ...company], usable_others: company, automatic };
   }
 
   handle(method: string, id: string, body: Record<string, unknown>) {
     const found = this.records.get(id);
     if (method === 'GET') {
       if (found === undefined) throw new HubError('not_found', 404);
-      return { owner_id: found.owner_id, owner_kind: found.owner_kind, primary: found.primary, record: found.record };
+      return {
+        owner_id: found.owner_id,
+        owner_kind: found.owner_kind,
+        primary: found.primary,
+        record: found.record,
+        app: found.app ?? null,
+      };
     }
     this.puts.push({ id, body });
     const failure = this.failPut.shift();
@@ -132,7 +183,7 @@ export async function sealed(
 /** A team organization unless `private` (ADR-113: company accounts are offered only there). */
 export async function world(options: { member?: boolean; private?: boolean } = {}) {
   const t = await credWorld({ private: false, ...options });
-  const hub = new IdentityHub(t);
+  const hub = new IdentityHub(t, options.private === true);
   return { t, hub };
 }
 

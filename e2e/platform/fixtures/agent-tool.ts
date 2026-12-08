@@ -1,10 +1,11 @@
 // The user's agent tool `agent-platform` on the orchestrator's machine (orchestrator/routes/agent_tool.py): each
-// `home` is one user's computer. `pairAgent` runs `agent-platform pair`, opens the link the tool handed to its browser
-// stand-in in the user's page and confirms with the passkey; the page then hands the secret over to the tool's
-// loopback listener (T1: browser and tool on one machine). `agentTool` runs any other command and returns the JSON
-// object it printed; `agentToolRun` returns the whole run (exit code and output) for commands that are meant to fail.
-// `copyAgentHome` copies one computer's agent state to a new computer; `agentState` reads a computer's stored state and
-// private keys (what an attacker holding that copy has).
+// `home` is one user's computer. `pairAgent` runs `agent-platform pair`, opens the redirect file the tool handed to its
+// browser stand-in in the user's page (it forwards to the `/connect` link) and confirms with the passkey; the page then
+// hands the secret over to the tool's loopback listener (T1: browser and tool on one machine). `agentTool` runs any
+// other command and returns the JSON object it printed; `agentToolRun` returns the whole run (exit code and output)
+// for commands that are meant to fail; `agentToolFile` puts a file of that computer's user there (a GitHub App's key
+// file, E2E-60). `copyAgentHome` copies one computer's agent state to a new computer; `agentState` reads a computer's
+// stored state and private keys (what an attacker holding that copy has).
 import { expect, type Page } from '@playwright/test';
 import { anonymousBudget, COST } from './identity.ts';
 import type { Orchestrator } from './orchestrator.ts';
@@ -60,6 +61,16 @@ export async function copyAgentHome(orchestrator: Orchestrator, from: string, to
   await orchestrator.call('POST', '/agent-tool/copy-home', { from, to });
 }
 
+/** A file of the user of the computer `home` (mode 0600), e.g. a GitHub App's private key (E2E-60); its path. */
+export async function agentToolFile(
+  orchestrator: Orchestrator,
+  home: string,
+  name: string,
+  text: string,
+): Promise<string> {
+  return (await orchestrator.call<{ path: string }>('POST', '/agent-tool/file', { home, name, text })).path;
+}
+
 /** The stored agent state of the computer `home` (`state.json`) and its private keys (`agent.key`, null without). */
 export async function agentState(
   orchestrator: Orchestrator,
@@ -69,15 +80,14 @@ export async function agentState(
 }
 
 /**
- * Pairs the agent of `home` with the account signed in on `page` (passkey gesture on `/connect`); `replaces`: the
- * account has a main orchestrator, which the page names and the user confirms to replace.
+ * Pairs the agent of `home` with the account signed in on `page` (passkey gesture on `/connect`). The page never asks
+ * to replace another orchestrator: a new one is added next to the account's others (ADR-432).
  */
 export async function pairAgent(
   orchestrator: Orchestrator,
   page: Page,
   hubOrigin: string,
   home: string,
-  replaces = false,
 ): Promise<Record<string, unknown>> {
   // the tool's anonymous requests (config, pairing) and the page's (config, ceremony)
   await anonymousBudget(2 * COST.lookup + COST.page + COST.signIn);
@@ -93,15 +103,14 @@ export async function pairAgent(
   await expect
     .poll(async () => (await poll(orchestrator, id)).opened.length, { timeout: 30_000, intervals: [250] })
     .toBeGreaterThan(0);
-  const [link] = (await poll(orchestrator, id)).opened;
-  expect(link!.startsWith(`${hubOrigin}/connect#`), link).toBe(true);
-  await page.goto(link!);
+  // the tool hands its browser only the URI of a private redirect file that forwards to the `/connect` link (T1: the
+  // page runs on the same computer and follows it as a browser does)
+  const [redirect] = (await poll(orchestrator, id)).opened;
+  expect(redirect!.startsWith('file://'), redirect).toBe(true);
+  await page.goto(redirect!);
   await expect(page.getByTestId('connect.request')).toBeVisible({ timeout: 30_000 });
   await page.getByTestId('connect.confirm').click();
-  if (replaces) {
-    await expect(page.getByTestId('connect.replace')).toBeVisible({ timeout: 30_000 });
-    await page.getByTestId('connect.replace.confirm').click();
-  }
+  await expect(page.getByTestId('connect.replace')).toHaveCount(0);
   const run = await finished(orchestrator, id, 60_000);
   expect(run.rc, `agent-platform pair: ${run.stderr_tail}`).toBe(0);
   // the tool's listener answers with `303 /settings?agent=connected`; that new document holds no session, so the

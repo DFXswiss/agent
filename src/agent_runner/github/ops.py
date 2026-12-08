@@ -2,25 +2,29 @@
 
 - `client_of(context, body, label)`: the client of an opened body; its rate gate is the GitHub account's
   (`quota_owner`, HOT-52), so every record of one account shares one quota.
-- `actor_client(context, operation)`: a client with the token of the operation's **acting user** - the person whose
-  instruction started the turn (`credentials.acting`, the only place that decides it and opens the credential;
-  HOT-14, ADR-070, replacing the task owner's credential of ADR-015) - decrypted from the credential cache only for
-  the duration of the block.
+- `actor_client(context, operation)`: a client with the token of the **task owner's** primary record
+  (`credentials.acting.identity_user`, the only place that decides it and opens the credential; ADR-628: never the
+  record of the person who instructed the turn when that person is not the owner; HOT-14 still requires that person
+  to be known) - decrypted from the credential cache only for the duration of the block.
 - `identity_body(context, operation, data)` / `identity_client(context, operation, data)`: the body of, and a client
-  with the token of, the GitHub identity a pre-check resolved for the acting user (`identity.Resolved.data()` in the
-  pre-check data, KOR-47, ADR-078), opened through `credentials.acting` as well: the acting user's primary record
-  (its record ID must still be the resolved one: a primary record changed in between is not used), any other record
-  by its ID (`acting.opened_identity`; a personal record only of the acting user). `data_client` takes the resolved
-  identity when the data names one, else the acting user's primary record (`actor_client`).
-- No acting user, no cached or fetchable record, a record that does not open or a body without a usable token is
-  `NotConnected`; a hub that cannot be asked for a missing record is `GitHubError("unreachable")` (retryable).
+  with the token of, the GitHub identity a pre-check resolved for the task owner (`identity.Resolved.data()` in the
+  pre-check data, KOR-47, ADR-078), opened through `credentials.acting` as well: the owner's primary record (its
+  record ID and owner must still be the resolved ones: a primary record changed in between, or data resolved for
+  another person, is not used), any other record by its ID (`acting.opened_identity`; a personal record only of the
+  task owner). `data_client` takes the resolved identity when the data names one, else the owner's primary record
+  (`actor_client`).
+- No acting user, no known task owner, no cached or fetchable record, a record that does not open or a body without a
+  usable token is `NotConnected`; a hub that cannot be asked for a missing record is `GitHubError("unreachable")`
+  (retryable).
 - `executor(body)`: a `403` that refuses access (SAML single sign-on, an organisation's restriction, a right the token
   lacks) is `repo_not_accessible` with the one next step in its message (`reach`, KOR-65); everything else is
 - `failure(error, not_found=...)`: the operation failure of a `GitHubError`: `401` -> `github_not_connected`, `404`
   -> the type's code, `410` (the repository's issues are disabled, KOR-25) -> `not_found` with `ISSUES_DISABLED`,
   retryable errors (network, `5xx`, `429`, secondary and primary rate limits) -> `upstream_error` with `retryable`
   and `retry_after`, a `403` that names an organisation requiring SSO authorisation of the token -> `upstream_error`
-  with `SSO_REQUIRED` (GitHub's authorisation URL is never passed on), anything else -> `upstream_error`.
+  with `SSO_REQUIRED` (GitHub's authorisation URL is never passed on), a write the client refused for a vendor or
+  model name of AI (`client.TextRefused`, ADR-657) -> `params_invalid` with the place and the fix, anything else ->
+  `upstream_error`.
 - validators of the GitHub answer fields a result carries (`contracts/ops/objects.json`): an answer that does not fit
   the result contract is `upstream_error`, never passed on.
 """
@@ -34,15 +38,16 @@ from typing import Any
 
 from agent_runner.credentials import acting, identities
 from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused
-from agent_runner.github import reach
-from agent_runner.github.client import TOKEN_RE, GitHubClient, GitHubError, settings_for
-from agent_runner.operations.extensions import OperationContext, OperationFailed
+from agent_runner.github import app, gitobj, reach
+from agent_runner.github.client import TOKEN_RE, GitHubClient, GitHubError, TextRefused, settings_for
+from agent_runner.operations.extensions import CheckFailed, OperationContext, OperationFailed
 from agent_runner.operations.records import Operation
 from agent_runner.orgs.db import session
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
 URL_RE = re.compile(r"^https://[!-~]{1,2048}$")
-SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+SHA_RE = gitobj.OID_RE
+"""A full object ID of a SHA-1 or a SHA-256 repository (`gitobj.OID_RE`, `contracts/ops/objects.json#/$defs/sha`)."""
 LOGIN_RE = re.compile(r"^[A-Za-z0-9-]{1,39}(\[bot\])?$")
 REPO_RE = re.compile(r"^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$")
 TIME_RE = re.compile(
@@ -51,18 +56,17 @@ TIME_RE = re.compile(
 MAX_GITHUB_ID = 9_007_199_254_740_991
 MAX_NUMBER = 2_147_483_647
 NOT_CONNECTED = (
-    "The GitHub connection of the person who gave this instruction is missing or was refused; that person must"
-    " connect GitHub again."
+    "The GitHub connection of the task owner is missing or was refused; the task owner must connect GitHub again."
 )
 ISSUES_DISABLED = "Issues are disabled in this repository."
 SSO_REQUIRED = (
-    "The organisation of the repository requires SSO authorisation of the GitHub token; the person who gave this "
-    "instruction must authorise the token for the organisation at GitHub."
+    "The organisation of the repository requires SSO authorisation of the GitHub token; the owner of the GitHub "
+    "identity must authorise the token for the organisation at GitHub."
 )
 
 
 class NotConnected(Exception):
-    """The acting user has no usable GitHub credential on this device."""
+    """The task owner has no usable GitHub credential on this device."""
 
 
 def quota_owner(body: Mapping[str, Any], label: str) -> str:
@@ -76,17 +80,121 @@ def quota_owner(body: Mapping[str, Any], label: str) -> str:
 
 
 @asynccontextmanager
-async def client_of(context: Any, body: Mapping[str, Any], label: str) -> AsyncIterator[GitHubClient]:
-    """A client with the token of an opened body (`NotConnected` without a usable token)."""
+async def client_of(
+    context: Any, body: Mapping[str, Any], label: str, operation: Any = None
+) -> AsyncIterator[GitHubClient]:
+    """A client with the token of an opened body (`NotConnected` without a usable token); a body in the App form
+    yields `app_client` for the operation's scope (`app.scope_of`)."""
+    found = app.app_of(body)
+    if found is not None:
+        async with app_client(context, found, app.scope_of(operation)) as made:
+            yield made
+        return
     token = body.get("token")
     if not isinstance(token, str) or not TOKEN_RE.fullmatch(token):
         raise NotConnected
     client = settings_for(context).client(token, quota_owner(body, label))
     source = body.get("source")
     client.source = source if isinstance(source, str) else "device_flow"  # the kind of connection (`reach`, KOR-65)
+    account = body.get("user_id")
+    client.account = account if isinstance(account, int) and not isinstance(account, bool) else None
     del token
     async with client:
         yield client
+
+
+@asynccontextmanager
+async def jwt_client(context: Any, found: app.App) -> AsyncIterator[GitHubClient]:
+    """A client with the App JWT of a record (`app.jwt_of`; `NotConnected` when its key is unusable); it counts against
+    the App's own gate (`app:<app_id>`)."""
+    settings = settings_for(context)
+    try:
+        jwt = app.jwt_of(found, settings.wall())
+    except app.AppKeyInvalid:
+        raise NotConnected from None
+    async with settings.client(jwt, f"app:{found.app_id}") as client:
+        yield client
+
+
+@asynccontextmanager
+async def app_client(context: Any, found: app.App, scope: app.Scope) -> AsyncIterator[GitHubClient]:
+    """A client with an installation token of the App for the scope (`app.AppTokens.grant`, ADR-681 section 2): the
+    rate gate of its installation (`installation:<id>`, HOT-52), `source` `app`. A `401` drops the token, so the next
+    client mints a new one; `app.NotInstalled` when the App is not installed on the scope's repository."""
+    settings = settings_for(context)
+    tokens = app.tokens_for(settings)
+    async with jwt_client(context, found) as signer:
+        grant = await tokens.grant(signer, found, scope, settings.wall())
+    client = settings.client(grant.token, f"installation:{grant.installation_id}")
+    client.source, client.company_app, client.bot_id = app.SOURCE, found.slug, found.user_id
+    client.app_permissions = dict(grant.permissions)
+    async with client:
+        try:
+            yield client
+        except GitHubError as error:
+            if error.kind == "unauthorized":
+                tokens.drop(grant.token)
+            raise
+
+
+async def app_installation_lists(
+    context: Any, operation: Any, data: Mapping[str, Any], path: str, key: str
+) -> list[list[Any]]:
+    """The paginated list `path` (its array under `key`) read with a read token of every installation of the resolved
+    identity's App (`app.AppTokens.every`, ADR-681): one list per installation. `NotConnected` when the identity is no
+    App or its key is unusable."""
+    async with identity_body(context, operation, data) as body:
+        found = app.app_of(body) if data.get("identity_kind") == "org" else None
+        if found is None:
+            raise NotConnected
+        settings = settings_for(context)
+        tokens = app.tokens_for(settings)
+        lists: list[list[Any]] = []
+        async with jwt_client(context, found) as signer:
+            for number in await tokens.every(signer, found):
+                grant = await tokens.grant(signer, found, app.Scope(None, None), settings.wall(), installation=number)
+                async with settings.client(grant.token, f"installation:{number}") as client:
+                    lists.append(await client.items(path, key=key))
+    return lists
+
+
+READ_PULL_STATUS, READ_PULLS, READ_CONTENTS = "github.read_pull_status", "github.read_pulls", "github.read_contents"
+"""The types of the background readers (`app.WANTED`), each exactly what its path reads: the pull status with its
+migration check (contents and pull requests), the outcomes and the moved-target check (`GET /pulls/{n}`: pull requests),
+the keeper's watch of a pull request from a fork and an upstream's tip (`GET /pulls/{n}` and a git ref: contents). No
+operation of these types exists, only clients opened for them (`on_repo`; `github.` opens the GitHub credential)."""
+
+
+class OnRepo:
+    """An operation (or a stand-in of a background read) scoped to one repository: `params` names only `repo`, `type`
+    is the operation's unless given; every other attribute is the operation's (`on_repo`)."""
+
+    def __init__(self, operation: Any, repo: str, op_type: str | None = None) -> None:
+        self._operation = operation
+        self.params = {"repo": repo}
+        self.type = op_type if op_type is not None else getattr(operation, "type", None)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._operation, name)
+
+
+def on_repo(operation: Any, repo: str, op_type: str | None = None) -> Any:
+    """`operation` scoped to `repo` (`OnRepo`): a client opened for it holds a company account's App token for exactly
+    that repository (`app.scope_of`, ADR-681 section 2) - for reads of another repository than the operation's, and for
+    background reads of several repositories, one client per repository."""
+    return OnRepo(operation, repo, op_type)
+
+
+@asynccontextmanager
+async def widened_client(
+    context: Any, operation: Any, data: Mapping[str, Any], *names: str
+) -> AsyncIterator[GitHubClient]:
+    """The client of `data_client` with the App token's scope widened by `write` permissions (`app.widened`, ADR-681
+    section 2): a company account's App opens a token that holds them for the block (for a ref move that changes
+    `.github/workflows/`, `push.workflows_between`); any other connection opens as `data_client`."""
+    with app.widened(*names):
+        async with data_client(context, operation, data) as client:
+            yield client
 
 
 @asynccontextmanager
@@ -94,7 +202,7 @@ async def actor_client(context: Any, operation: Operation) -> AsyncIterator[GitH
     try:
         async with (
             acting.opened(context, operation, "github") as body,
-            client_of(context, body, str(operation.actor_id)) as client,
+            client_of(context, body, str(acting.identity_user(operation)), operation) as client,
         ):
             yield client
     except (CredentialUnavailable, HubRefusal):
@@ -110,7 +218,7 @@ async def _body(context: Any, operation: Operation, data: Mapping[str, Any]) -> 
         async with acting.opened(context, operation, "github") as body:
             async with session(context.pool) as conn:
                 current = await acting.primary_record_id(conn, operation)
-            if (current, operation.actor_id) != (identity_id, owner):
+            if (current, acting.identity_user(operation)) != (identity_id, owner):
                 raise NotConnected
             yield body
         return
@@ -137,18 +245,24 @@ async def identity_body(context: Any, operation: Operation, data: Mapping[str, A
 async def identity_client(context: Any, operation: Operation, data: Mapping[str, Any]) -> AsyncIterator[GitHubClient]:
     """A client with the token of the resolved identity (module docstring)."""
     label = str(data["identity_owner"])
-    async with identity_body(context, operation, data) as body, client_of(context, body, label) as client:
+    async with identity_body(context, operation, data) as body, client_of(context, body, label, operation) as client:
         yield client
 
 
 def data_client(
     context: Any, operation: Operation, data: Mapping[str, Any]
 ) -> AbstractAsyncContextManager[GitHubClient]:
-    """The resolved identity's client when the pre-check data names one, else the acting user's primary record."""
+    """The resolved identity's client when the pre-check data names one, else the task owner's primary record."""
     return identity_client(context, operation, data) if "github_identity" in data else actor_client(context, operation)
 
 
 def failure(error: GitHubError, *, not_found: str = "not_found") -> OperationFailed:
+    if isinstance(error, TextRefused):  # refused before it was sent (ADR-657): the session corrects its text
+        return OperationFailed("params_invalid", message=error.refusal)
+    return _github_failure(error, not_found=not_found)
+
+
+def _github_failure(error: GitHubError, *, not_found: str) -> OperationFailed:
     if error.kind == "unauthorized":
         return OperationFailed("github_not_connected", message=NOT_CONNECTED)
     if error.kind == "not_found":
@@ -175,10 +289,20 @@ def executor(body: Body, *, not_found: str = "not_found") -> Callable[[Operation
                 return await body(ctx, client)
         except NotConnected:
             raise OperationFailed("github_not_connected", message=NOT_CONNECTED) from None
+        except app.NotInstalled as missing:
+            raise OperationFailed("repo_not_accessible", message=not_installed(ctx.context, missing).message) from None
         except GitHubError as error:
             raise _refused(client, ctx, error) or failure(error, not_found=not_found) from None
 
     return run
+
+
+def not_installed(context: Any, missing: app.NotInstalled) -> CheckFailed:
+    """`repo_not_accessible` with the next step "install the App on the repository" (`reach.install_step`, ADR-681
+    section 2) for a repository the company account's App is not installed on; a pre-check raises it (the pipeline
+    holds the operation until the App reaches the repository), an executor ends with its message."""
+    step = reach.install_step(settings_for(context).web_url, missing.slug, missing.repo)
+    return CheckFailed("repo_not_accessible", message=reach.message(step, missing.repo), next_step=step)
 
 
 def _refused(client: GitHubClient | None, ctx: OperationContext, error: GitHubError) -> OperationFailed | None:

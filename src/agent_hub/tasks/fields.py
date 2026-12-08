@@ -92,6 +92,12 @@ def _detail(changes: Mapping[str, Any]) -> dict[str, Any]:
     return {name: None if value is None else str(value) for name, value in changes.items()}
 
 
+def initial(urgency: str, assignee_id: UUID | None, topic_id: UUID | None) -> dict[str, Any]:
+    """The initial ticket fields of a new task for the detail of its audit `task.create`, codes and IDs only (ADR-455
+    section 1: the first entry of the task's history; the status of a new task follows from the row itself)."""
+    return _detail({"urgency": urgency, "assignee_id": assignee_id, "topic_id": topic_id})
+
+
 def update(
     connection: Connection,
     task: TaskRow,

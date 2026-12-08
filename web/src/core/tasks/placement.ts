@@ -3,14 +3,16 @@
 // - `loadWorkgroupDevices`: `GET /v1/workgroups/{wg}` – the devices assigned to the workgroup (directly or through
 //   the organization) with presence, capacity and the workgroup's live VMs, and the workgroup's default `placement`
 //   (the composer's preselection). Display data only: the hub decides and checks every choice (`403
-//   placement_forbidden` for a device that is no candidate, `409 placement_invalid` for a VM that is no live VM of the
-//   workgroup on it); keys are never derived from it.
+//   placement_forbidden` for a device that is no candidate, `409 placement_invalid` for a device a platform operator
+//   closed for new sessions (ADR-075 addendum 11) or a VM that is no live VM of the workgroup on it); keys are never
+//   derived from it.
 // - `setWorkgroupPlacement`: `PUT /v1/workgroups/{wg}/placement` (writers; `null` = automatic), with the test
 //   workgroup's "a VM of its own per task" (`vm_per_task`, ADR-112) when given.
 // - `setTaskPlacement`: `PUT /v1/tasks/{task}/placement` – "Choose automatically" of a task that waits for its chosen
 //   device (`placement_full`, `placement_offline`); the answered task row enters the `tasks` slice.
 // - `applyAutomatic`: after sending, "Automatic" over a workgroup default becomes the created task's choice.
-// - `PLACEMENT_REASONS`: the waiting reasons of a task with a chosen device that offer "Choose automatically".
+// Which waiting task offers "Choose automatically" the hub says on the task row (`waiting_action`, contracts/changes/
+// ATTENTION-STATE.md); the client derives it from no reason.
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { isTaskRow, putTasks, type SessionRow, type TaskRow } from '../store/slices/tasks';
@@ -40,6 +42,8 @@ export interface WorkgroupDevice {
   readonly kind: string;
   readonly online: boolean;
   readonly capacity: Capacity | null;
+  /** The hub's session limit per VM of the device (`session_limit`; null: none, or a malformed value). */
+  readonly session_limit: number | null;
   readonly assigned_via: 'workgroup' | 'org';
   readonly vms: readonly VmLoad[];
   /** The hardware name the device's runner proposed (`nameHint`), absent while none is known. */
@@ -83,6 +87,7 @@ const deviceOf = (value: unknown): WorkgroupDevice | null => {
     kind: typeof value.kind === 'string' ? value.kind : 'org',
     online: value.online === true,
     capacity: isCapacity(value.capacity) ? value.capacity : null,
+    session_limit: count(value.session_limit) && value.session_limit > 0 ? value.session_limit : null,
     assigned_via: value.assigned_via === 'org' ? 'org' : 'workgroup',
     vms: vms.sort((a, b) => Number(a.vm_id > b.vm_id) - Number(a.vm_id < b.vm_id)),
     ...withNameHint(value.name_hint),
@@ -180,14 +185,3 @@ export function validChoice(devices: readonly WorkgroupDevice[], wanted: Placeme
 /** Both placements name the same device and VM (or both are automatic). */
 export const samePlacement = (a: Placement | null, b: Placement | null): boolean =>
   a?.device_id === b?.device_id && (a?.vm_id ?? null) === (b?.vm_id ?? null);
-
-/** The reasons that offer "Choose automatically" (a chosen device is full or offline). */
-export const PLACEMENT_REASONS: ReadonlySet<string> = new Set(['placement_full', 'placement_offline']);
-
-/**
- * Whether a waiting reason of `task` offers "Choose automatically": its chosen device is full or offline, or it failed
- * (`device_failed`: a task pinned to the failed device waits for it, ADR-087 section 3; an unpinned one moves by
- * itself).
- */
-export const offersAutomatic = (task: TaskRow, reason: string): boolean =>
-  PLACEMENT_REASONS.has(reason) || (reason === 'device_failed' && placementOf(task.placement) !== null);

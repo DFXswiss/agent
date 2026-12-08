@@ -43,7 +43,7 @@ HUB_LEGACY = frozenset(
         "agent_core.record.event",
     }
 )
-# `agent_cli.store.StoreError` is the error `newest_magic_link` raises (login automation, as built before INF-06).
+# `agent_cli.store.StoreError` is the error the sign-in mail reader of the login automation raises.
 # `agent_cli.a38_review` and its errors: the A38 guard's parser behind `github.comment` `a38_review` (FIX-02).
 # `agent_cli.local_ci`: the parser of the local CI report block behind the comment gate (ADR-382).
 RUNNER_LEGACY = frozenset(
@@ -59,6 +59,9 @@ RUNNER_LEGACY = frozenset(
 )
 # Packages of the hub image (copied into it); everything the hub reaches must lie inside.
 HUB_IMAGE_PACKAGES = ("agent_hub", "agent_core")
+# Native modules built from this repository, by the directory of their distribution: the hub image and the CI install
+# them from that directory, never from an index (AUTH-02: the OPAQUE binding of 04-crypto.md section 1).
+NATIVE = {"agent_opaque": "native/opaque"}
 # Third-party import names that are not the distribution name, and imports that come with another requirement.
 DISTRIBUTION_OF = {"yaml": "pyyaml", "psycopg_pool": "psycopg-pool"}
 PROVIDED_BY = {"starlette": "fastapi", "pydantic": "fastapi"}
@@ -187,7 +190,16 @@ def test_hub_image_needs_only_its_packages_and_the_hub_extra() -> None:
     reached, outside = closure(files_of("agent_hub"))
     assert {module_name(path).split(".")[0] for path in reached} <= set(HUB_IMAGE_PACKAGES)
     extras = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text("utf-8"))["project"]["optional-dependencies"]
+    native = outside & set(NATIVE)
+    outside -= native
     assert uncovered(outside, extras["hub"]) == []
+    # a native module comes from its directory in this repository, never from the extra (an index could serve a
+    # foreign package of that name)
+    assert native == set(NATIVE)
+    for name, directory in NATIVE.items():
+        project = tomllib.loads((REPO_ROOT / directory / "pyproject.toml").read_text("utf-8"))
+        assert project["tool"]["maturin"]["module-name"] == name
+        assert project["project"]["name"] not in requirement_names(extras["hub"])
     # the extra names nothing the hub does not reach (except the server runtime the image starts and the WebSocket
     # library of the device channel's server side)
     reached_names = {DISTRIBUTION_OF.get(name, name) for name in outside} | {"uvicorn", "websockets"}

@@ -270,6 +270,49 @@ def test_the_mark_stays_when_the_first_job_does_not_start(world: World) -> None:
     assert after == {}
 
 
+@pytest.mark.parametrize("taken_meanwhile", [False, True])
+def test_a_first_job_whose_mirror_outlasts_the_call_starts_on_that_mirror(
+    world: World, monkeypatch: pytest.MonkeyPatch, taken_meanwhile: bool
+) -> None:
+    """HOT-60 with ADR-390: the forced mirror of the first job on a replacement VM outlasts the call. The call answers
+    `MIRRORING`, starts nothing and keeps the mark; its repetition (`sync: none`) starts once, on that mirror - also
+    when another session's job took the mark meanwhile (review of HOT-60: the repetition then found no mark and ran on
+    a /workspace the mirror was still filling)."""
+    monkeypatch.setattr(manager_module, "GUEST_MARGIN", 0.0)
+    monkeypatch.setattr(manager_module, "ANSWER_RESERVE", 0.0)
+
+    async def body(vms: WorkVms) -> tuple[CallFailed, dict[str, str], dict[str, Any], int, dict[str, str]]:
+        await guest(vms)
+        await vms.request(session(), {})
+        replaced = await vms.request(session(), {"size": "large"})
+        gate = asyncio.Event()
+        mirrors: list[str] = []
+
+        async def slow_push(env: Any, vm: Any, local: Any, root: str) -> dict[str, int]:
+            mirrors.append(root)
+            await gate.wait()
+            return {"files": 1, "bytes": 1, "deleted": 0}
+
+        monkeypatch.setattr(vms, "push", slow_push)
+        with pytest.raises(CallFailed) as caught:
+            await vms.call(None, session(), "workvm_exec", run("jest", wait_seconds=0.2))
+        marks = dict(vms.enlarged)
+        if taken_meanwhile:  # another session's first job took the mark and started
+            vms.enlarged.pop(replaced["workvm_id"], None)
+        asyncio.get_running_loop().call_later(0.05, gate.set)
+        again = await vms.call(None, session(), "workvm_exec", run("jest", wait_seconds=0.2))
+        return caught.value, marks, again, len(mirrors), dict(vms.enlarged)
+
+    failed, marks, again, mirrors, after = world.run(body)
+    assert (failed.error, failed.message) == ("unavailable", manager_module.MIRRORING)
+    assert list(marks.values()) == ["standard"]  # nothing started: the mark stays for the repetition
+    assert again["synced"] == {"files": 1, "bytes": 1, "deleted": 0}  # it started on the mirror of its first call
+    assert mirrors == 1
+    assert [spec["command"] for spec in world.started] == ["jest"]
+    assert again["resources"]["reason"] == ("not_declared" if taken_meanwhile else "enlarged")
+    assert after == {}
+
+
 def test_a_main_sessions_own_vm_is_replaced_beside_the_task_vm(world: World) -> None:
     """A main session with its own VM and a task VM: only its own VM is replaced, by a session VM; the task VM stays."""
 
@@ -948,6 +991,41 @@ def test_a_smaller_start_in_flight_is_started_again_larger(world: World, monkeyp
     assert any(line.endswith("error=resized") for line in world.logs if "implicit_start_failed" in line)
 
 
+def test_a_start_started_again_larger_keeps_its_place_in_the_queue(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """2026-12-07: a smaller start that waits in the queue is cancelled for a larger one of its scope (ADR-390); the
+    larger start continues the place of the smaller one instead of joining at the back, and no place is left once it
+    got its VM."""
+    monkeypatch.setattr(manager_module, "START_JOIN_SECONDS", 0.05)
+    key = ("task", session().task_id)
+
+    async def body(vms: WorkVms) -> list[Any]:
+        await guest(vms)
+        vms.deps.sleep = poll
+        earlier = manager_module.Waiter("earlier")  # a request before it in the queue (a new VM)
+        vms.queue.append(earlier)
+        await vms.call(None, session(), "workvm_browse", {"url": "https://example.test/"})
+        while vms.starting[key].ticket is None:  # the smaller start waits in the queue
+            await asyncio.sleep(0.01)
+        place = vms.places[key]
+        await vms.call(None, session(), "workvm_exec", run("bash ci.sh"))
+        while (larger := vms.starting[key]).ticket is None or larger.vm.size != "large":
+            await asyncio.sleep(0.01)
+        waiting = [(waiter.ticket == larger.ticket, waiter.since) for waiter in vms.queue]
+        continued = vms.places[key] is place and place.kept_until is None
+        vms.queue.remove(earlier)
+        for start in list(vms.starting.values()):
+            await asyncio.wait({start.task})
+        return [waiting, place.since, continued, dict(vms.places)]
+
+    waiting, since, continued, places = world.run(body)
+    assert waiting == [(False, 0.0), (True, since)]  # behind the earlier request, with the first age of its place
+    assert continued is True
+    assert places == {}
+    assert ("deleted", "standard", "resized") in states(world)
+
+
 def test_enlarged_is_kept_while_the_larger_vm_still_starts(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     """The replacement starts cold and the call answers `starting`: that answer and the first job on the new VM say
     `enlarged`, also when another tool reaches the new VM first; a later job says `declared`."""
@@ -1216,3 +1294,60 @@ def test_operation_answers_for_older_guests(world: World) -> None:
         "status": "failed",
         "error": {"code": "x"},
     }
+
+
+def test_a_refused_release_answers_older_guests_without_in_use(world: World) -> None:
+    """`in_use` of `workvm.release` (contracts/changes/WORKVM-RELEASE-IN-USE.md): a guest without the change gets the
+    refusal as `released: false` only (its contracts refuse the field); a guest with it gets the whole answer."""
+    answer = {"status": "succeeded", "result": {"released": False, "workvm_id": "wvm-0123abcd", "in_use": True}}
+
+    async def body(vms: WorkVms) -> list[dict[str, Any]]:
+        await guest(vms, "0.40.0")
+        found = [await guest_features.answer_for(vms.deps.db, VM_ID, answer)]
+        async with vms.deps.db.connection() as conn:
+            await conn.execute("UPDATE runner.golden SET guest_changes = %s", ([guest_features.RELEASE_IN_USE.name],))
+        found.append(await guest_features.answer_for(vms.deps.db, VM_ID, answer))
+        return found
+
+    older, current = world.run(body)
+    assert older == {"status": "succeeded", "result": {"released": False, "workvm_id": "wvm-0123abcd"}}
+    assert current == answer
+    assert guest_features.without_in_use({"status": "failed", "error": {"code": "x"}}) == {
+        "status": "failed",
+        "error": {"code": "x"},
+    }
+
+
+def test_a_guest_with_every_change_gets_the_answer_unchanged(world: World) -> None:
+    """`answer_for`: a guest that has every gated change (and an answer without a VM, `vm_id` None: the current guest)
+    passes every gate - no field is taken away."""
+    answer = {
+        "status": "succeeded",
+        "result": {
+            "released": False,
+            "workvm_id": "wvm-0123abcd",
+            "in_use": True,
+            "resources": NONE_BODY,
+            "fork": "x",
+            "commits": [{"sha": "a" * 40, "verification": {"verified": True, "reason": "valid"}}],
+            "written": [],
+        },
+    }
+    changes = [
+        guest_features.VERIFICATION.name,
+        guest_features.WAITING.name,
+        guest_features.SHA256.name,
+        guest_features.RELEASE_IN_USE.name,
+        guest_features.APP_LOGINS.name,
+    ]
+
+    async def body(vms: WorkVms) -> list[dict[str, Any]]:
+        await guest(vms, "0.40.0")
+        async with vms.deps.db.connection() as conn:
+            await conn.execute("UPDATE runner.golden SET guest_changes = %s", (changes,))
+        return [
+            await guest_features.answer_for(vms.deps.db, VM_ID, answer),
+            await guest_features.answer_for(vms.deps.db, None, answer),
+        ]
+
+    assert world.run(body) == [answer, answer]

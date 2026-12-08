@@ -12,7 +12,9 @@ import asyncio
 import contextlib
 import hashlib
 import io
+import math
 import os
+import plistlib
 import subprocess
 import sys
 import time
@@ -31,9 +33,9 @@ from agent_runner.store.migrate import migrate
 from agent_runner.store.pool import open_pool
 from agent_runner.vm import records as vm_records
 from agent_runner.vm.lima import Lima, LimactlRun
-from agent_runner.workvm import firewall, records, service
+from agent_runner.workvm import accounts, firewall, records, service
 from agent_runner.workvm.jobs import WorkVmError
-from agent_runner.workvm.manager import Identity, Settings, WorkVms
+from agent_runner.workvm.manager import VOLUME_POLL, Identity, Settings, WorkVms
 from agent_runner.workvm.records import WorkVm
 from agent_runner.workvm.service import Bases, Boundary
 from agent_runner.workvm.shell import SlotCommand, VmShell
@@ -637,6 +639,8 @@ def test_wiring_with_slot_accounts(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
     # the volume of the slot homes is checked at its mount point (HOT-25)
     assert isinstance(deps.volume_ok, service.VolumeCheck)
     assert deps.volume_ok.self_mode is False
+    assert deps.volume_look == deps.volume_ok.fresh  # the same check: a fresh look updates the cached answer
+    assert deps.volume_away_at == deps.volume_ok.last_away  # and records when it found the volume away
 
 
 def test_wiring_in_self_mode_with_a_template(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -675,6 +679,254 @@ def test_the_volume_check_is_cached(monkeypatch: pytest.MonkeyPatch) -> None:
     assert len(seen) == 2
     assert asyncio.run(service.VolumeCheck(True, run)()) is True
     assert len(seen) == 2
+
+
+VOLUME_UUID = "0A1B2C3D-4E5F-4A6B-8C7D-9E0F1A2B3C4D"
+
+
+class Disk:
+    """`diskutil` as the runner account sees it: `list -plist` names the volume where it hangs now; the mount through
+    `sudo -n` moves it to the slot homes unless `refuse` (a device installed before the sudoers rule)."""
+
+    def __init__(self, mountpoint: str, *, refuse: bool = False) -> None:
+        self.mountpoint, self.refuse = mountpoint, refuse
+        self.calls: list[tuple[str, ...]] = []
+
+    def __call__(self, argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
+        self.calls.append(tuple(argv))
+        if list(argv) == [accounts.DISKUTIL, "list", "-plist"]:
+            entry = {"VolumeName": accounts.VOLUME_NAME, "DeviceIdentifier": "disk3s7", "VolumeUUID": VOLUME_UUID}
+            if self.mountpoint:
+                entry["MountPoint"] = self.mountpoint
+            listing = {"AllDisksAndPartitions": [{"APFSVolumes": [entry]}]}
+            return subprocess.CompletedProcess(list(argv), 0, plistlib.dumps(listing).decode(), "")
+        if self.refuse:
+            return subprocess.CompletedProcess(list(argv), 1, "", "sudo: a password is required")
+        if argv[3] == "mount":
+            self.mountpoint = accounts.HOME_ROOT
+        else:
+            self.mountpoint = ""
+        return subprocess.CompletedProcess(list(argv), 0, "", "")
+
+
+def test_an_unmounted_volume_is_mounted_back_by_the_daemon() -> None:
+    """Bug of 2026-12-04: the volume was unmounted for hours while the device ran; the daemon only answered
+    `workvm_unavailable`. Now it mounts the volume back through its sudoers rule, by the volume's UUID."""
+    lines: list[str] = []
+    alarms: list[str] = []
+
+    async def alert(problem: str) -> None:
+        alarms.append(problem)
+
+    disk = Disk("")
+    check = service.VolumeCheck(False, disk, ttl=0.0, log=lines.append, alert=alert)
+    assert asyncio.run(check()) is True
+    assert disk.calls[1] == (
+        "/usr/bin/sudo",
+        "-n",
+        accounts.DISKUTIL,
+        "mount",
+        "-mountPoint",
+        accounts.HOME_ROOT,
+        VOLUME_UUID,
+    )
+    assert lines == [f"runner.workvm volume_remounted mountpoint={accounts.HOME_ROOT}"]
+    assert alarms == []
+    elsewhere = Disk("/Volumes/AgentWorkVM")
+    assert asyncio.run(service.VolumeCheck(False, elsewhere, ttl=0.0)()) is True
+    assert elsewhere.calls[1] == ("/usr/bin/sudo", "-n", accounts.DISKUTIL, "unmount", VOLUME_UUID)
+
+
+def test_a_volume_that_stays_away_raises_the_alarm_once_and_its_return_ends_it() -> None:
+    lines: list[str] = []
+    alarms: list[str] = []
+
+    async def alert(problem: str) -> None:
+        alarms.append(problem)
+
+    disk = Disk("", refuse=True)
+    check = service.VolumeCheck(False, disk, ttl=0.0, log=lines.append, alert=alert)
+    assert asyncio.run(check()) is False
+    assert asyncio.run(check()) is False
+    assert alarms == ["not_mounted"]  # once per absence
+    assert lines == [  # the failed remount once per absence too, though it is tried every round
+        "runner.workvm volume_remount_failed mountpoint=-",
+        "runner.alert workvm_volume problem=not_mounted mountpoint=-",
+    ]
+    assert (
+        disk.calls.count(
+            ("/usr/bin/sudo", "-n", accounts.DISKUTIL, "mount", "-mountPoint", accounts.HOME_ROOT, VOLUME_UUID)
+        )
+        == 2
+    )
+    disk.mountpoint = "/private" + accounts.HOME_ROOT  # a person mounted it by hand
+    assert asyncio.run(check()) is True
+    assert lines[-1] == "runner.workvm volume_restored"
+    assert check.alerted is False
+
+
+def test_a_volume_that_is_away_is_looked_at_again_sooner() -> None:
+    """While the volume is away the check (and the remount) comes every `retry` seconds, not every `ttl`; once it is
+    back the long `ttl` holds again."""
+    disk = Disk("", refuse=True)
+    check = service.VolumeCheck(False, disk, ttl=3600.0, retry=0.0)
+    assert asyncio.run(check()) is False
+    assert len(disk.calls) == 2  # the listing and the refused mount
+    disk.refuse = False
+    assert asyncio.run(check()) is True  # within the hour: away, so `retry` decides
+    calls = len(disk.calls)
+    assert asyncio.run(check()) is True
+    assert len(disk.calls) == calls  # in place: cached for `ttl`
+    assert service.VolumeCheck(False, disk).retry == VOLUME_POLL
+
+
+def test_concurrent_looks_mount_the_volume_once() -> None:
+    """Starts waiting for the volume and the daemon round ask at the same time: one look mounts it, the others take
+    that answer (a second mount would fail and raise the alarm although the volume is back)."""
+    lines: list[str] = []
+    disk = Disk("")
+    check = service.VolumeCheck(False, disk, log=lines.append)
+
+    async def together() -> list[bool]:
+        return list(await asyncio.gather(check(), check(), check()))
+
+    assert asyncio.run(together()) == [True, True, True]
+    mounts = [call for call in disk.calls if "mount" in call and "-mountPoint" in call]
+    assert len(mounts) == 1
+    assert lines == [f"runner.workvm volume_remounted mountpoint={accounts.HOME_ROOT}"]
+
+
+def test_a_fresh_look_never_answers_from_the_cache() -> None:
+    """Review of HOT-25: the cached "in place" can be `ttl` old - the volume gone meanwhile, the next call still said
+    True without looking. A fresh look (`fresh`: the daemon round and every deletion on absence) always looks, updates
+    the cached answer, and the self mode needs none."""
+    disk = Disk(accounts.HOME_ROOT, refuse=True)
+    check = service.VolumeCheck(False, disk, ttl=3600.0)
+    assert asyncio.run(check()) is True
+    disk.mountpoint = ""  # unmounted meanwhile
+    assert asyncio.run(check()) is True  # the cached answer, no look
+    assert len(disk.calls) == 1
+    assert asyncio.run(check.fresh()) is False
+    assert asyncio.run(check()) is False  # the fresh look updated the cache
+    assert asyncio.run(service.VolumeCheck(True, disk).fresh()) is True
+
+
+def test_a_look_that_finds_the_volume_away_records_when_also_when_it_mounts_it_back() -> None:
+    """Review 1 of HOT-25: a fresh look that mounted the volume back answered "in place" and nothing told the deletions
+    that their listing was taken while it was away. Every look that finds it away - mounted back or not - records
+    when (`last_away`); a look that finds it in place leaves that time as it is."""
+    disk = Disk(accounts.HOME_ROOT)
+    check = service.VolumeCheck(False, disk, ttl=3600.0)
+    assert check.last_away() == -math.inf
+    assert asyncio.run(check.fresh()) is True
+    assert check.last_away() == -math.inf  # in place: never away
+    disk.mountpoint = ""  # unmounted
+    before = time.monotonic()
+    assert asyncio.run(check.fresh()) is True  # mounted back: "in place"
+    remounted = check.last_away()
+    assert before <= remounted <= time.monotonic()
+    assert asyncio.run(check.fresh()) is True
+    assert check.last_away() == remounted  # in place again: unchanged
+    disk.mountpoint, disk.refuse = "", True
+    assert asyncio.run(check.fresh()) is False  # stays away
+    assert check.last_away() > remounted
+
+
+def test_concurrent_fresh_looks_share_a_look_begun_after_they_asked() -> None:
+    """Fresh looks asked together wait for the lock: the first looks, the two that asked while it looked do not take
+    that look (it began before they asked) but share the next one, begun after both asked."""
+    disk = Disk(accounts.HOME_ROOT)
+    check = service.VolumeCheck(False, disk, ttl=3600.0)
+
+    async def together() -> list[bool]:
+        return list(await asyncio.gather(check.fresh(), check.fresh(), check.fresh()))
+
+    assert asyncio.run(together()) == [True, True, True]
+    assert len(disk.calls) == 2
+    assert asyncio.run(check.fresh()) is True
+    assert len(disk.calls) == 3
+
+
+def test_a_look_that_raises_does_not_count_for_a_fresh_caller_that_waited_for_it() -> None:
+    """Review 2 of #604: the begin of a look was recorded before the look returned. A fresh caller that asked before
+    the look began and waited for the lock took a look that raised for its own and answered the old cached "in place"
+    without looking. Now only a look that returned counts: that caller looks itself. The look raises an error the
+    command runner does not catch itself (it turns an `OSError` into a failed result): an unexpected failure."""
+    disk = Disk(accounts.HOME_ROOT)
+    raised: list[Sequence[str]] = []
+
+    def hangs_once(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
+        if not raised:
+            raised.append(argv)
+            raise RuntimeError("the look broke")
+        return disk(argv, timeout)
+
+    check = service.VolumeCheck(False, disk, ttl=3600.0)
+
+    async def body() -> list[Any]:
+        assert await check.fresh() is True
+        disk.mountpoint, disk.refuse = "", True  # unmounted meanwhile, and it cannot be mounted back
+        check.run = hangs_once
+        async with check.lock:  # both ask while another look holds the lock
+            first = asyncio.ensure_future(check.fresh())
+            second = asyncio.ensure_future(check.fresh())
+            await asyncio.sleep(0)
+        return list(await asyncio.gather(first, second, return_exceptions=True))
+
+    first, second = asyncio.run(body())
+    assert isinstance(first, RuntimeError)
+    assert second is False  # its own look, not the cached "in place"
+    assert len(raised) == 1
+
+
+def test_the_volume_alarm_failure_is_logged_not_raised() -> None:
+    lines: list[str] = []
+
+    async def broken(_problem: str) -> None:
+        raise RuntimeError("outbox")
+
+    def unreadable(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(list(argv), 1, "", "")
+
+    check = service.VolumeCheck(False, unreadable, ttl=0.0, log=lines.append, alert=broken)
+    assert asyncio.run(check()) is False
+    assert lines == [
+        "runner.alert workvm_volume problem=unreadable mountpoint=-",
+        "runner.workvm volume_alert_failed error=RuntimeError",
+    ]
+    assert asyncio.run(service._no_volume_alarm("x")) is None
+
+
+def test_the_volume_alarm_writes_the_audit_row(monkeypatch: pytest.MonkeyPatch) -> None:
+    items: list[tuple[str, dict[str, Any]]] = []
+
+    class Outbox:
+        async def enqueue(self, _conn: Any, kind: str, body: dict[str, Any]) -> None:
+            items.append((kind, body))
+
+    @contextlib.asynccontextmanager
+    async def transaction() -> AsyncIterator[None]:
+        yield None
+
+    found: list[Any] = [None]
+    monkeypatch.setattr(sessions_service, "service_for", lambda _context: found[0])
+    alarm = service.VolumeAlarm(SimpleNamespace())
+    asyncio.run(alarm("not_mounted"))
+    assert items == []  # no session service yet: nothing to write
+    found[0] = SimpleNamespace(env=SimpleNamespace(outbox=Outbox(), transaction=transaction))
+    asyncio.run(alarm("not_mounted"))
+    assert items == [
+        (
+            "audit",
+            {
+                "action": "runner.alert",
+                "result": "failed",
+                "target_kind": "workvm_volume",
+                "target_id": "not_mounted",
+                "detail": {"alert": "workvm_volume", "value": 1},
+            },
+        )
+    ]
 
 
 # -- emit ------------------------------------------------------------------------------------------------------
@@ -1019,6 +1271,25 @@ def test_the_alarm_of_a_slow_start_writes_an_audit_row_through_the_outbox(monkey
             },
         )
     ]
+
+
+def test_the_device_name_is_the_label_its_organization_gave_it(store_dsn: str) -> None:
+    """The texts of the work VM queue name the device as `list_members` shows it: the label of its `device.profile` in
+    the organization of the request, read with the device's own ID from its store; None while it has none."""
+    from ..queries.kit import ODEV, ORG, RDEV, RKit, run  # noqa: PLC0415
+    from ..reconcile.rig import Rig  # noqa: PLC0415
+
+    async def body(k: RKit) -> None:
+        name = service.DeviceName(k.env.context)
+        assert await name(ORG) is None  # no profile of this device yet
+        k.events.add("alice", "device.profile", {"label": "Other device"}, scope="org", scope_id=ORG, ref=ODEV)
+        await k.pull()
+        assert await name(ORG) is None  # another device's label is not this device's name
+        k.events.add("alice", "device.profile", {"label": "Build box"}, scope="org", scope_id=ORG, ref=RDEV)
+        await k.pull()
+        assert await name(ORG) == "Build box"
+
+    run(Rig(store_dsn), body, profiles=False)
 
 
 def json_text(value: Any) -> str:

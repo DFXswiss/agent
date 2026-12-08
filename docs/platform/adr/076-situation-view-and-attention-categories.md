@@ -1,7 +1,9 @@
 # ADR-076: The situation view – every task in one attention category the hub derives from metadata
 
 Status: Accepted (2026-11-24)
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §3 - with the last steps of P7 the text of `human.question` and `human.approval` is sealed by the guest under the session key and written by the party open decision D-538-3 names for the session's events, which also checks its length; the runner sees only the type and the IDs (§4a). Until then this decision holds as written.
 Changed 2026-12-02 by [ADR-484](484-cloud-task-window.md): the local session of E-47 is removed, and with it the attention rule for a local main session (rule 4).
+Changed 2026-12-04 (HOME-TOTALS, rule E-58 of the owner: a business figure is computed once, by the hub): the summary carries `open_total`, and `GET /v1/me/attention/summary` gives the counters of every org of the caller with their sums; clients show them and add nothing up (section 4).
 
 - [KONZEPT](../KONZEPT.md): [§6](../KONZEPT.md#k-6), [§12](../KONZEPT.md#k-12), [Idee 31](../KONZEPT.md#k-idee-31), [Idee 32](../KONZEPT.md#k-idee-32)
 - Deviates from DESIGN.md: no
@@ -117,7 +119,9 @@ task out of `needs_decision` in the same transaction that stores the prompt.
 - Reading is paged at the hub: `GET /v1/orgs/{org}/attention?category=…` returns at most 100 rows per page with a cursor,
   ordered by `since ASC, task_id ASC` for `needs_decision` (longest waiting first) and `since DESC, task_id DESC`
   otherwise, over the workgroups the caller reads (index on `org_id, category, since,
-  task_id`); `GET /v1/orgs/{org}/attention/summary` returns the counters. The web client renders windowed lists
+  task_id`); `GET /v1/orgs/{org}/attention/summary` returns the counters (with `open_total`, every open task), and
+  `GET /v1/me/attention/summary` those of every org of the caller and their sums (HOME-TOTALS: the hub sums, the web
+  client and the agent tool show the sums). The web client renders windowed lists
   (the building blocks of the chat bundling, HOT-05) and loads a subagent tree only when an entry is opened (the tree of
   `GET /v1/tasks/{task}`, at most 100 sessions, the rest counted). A volume test covers thousands of tasks and deep
   subagent trees.
@@ -159,6 +163,21 @@ task out of `needs_decision` in the same transaction that stores the prompt.
   assign a computer (admins), open the model settings; "Try again" only where a new attempt can help (`session_failed`,
   `guest_error`, `device_unreachable`, `no_capacity`); `credit_empty` says that the operator sets the balance
   ([E-14](../KONZEPT.md#e-14)) and offers "Continue" once it is set.
+
+### 9. Change note (2026-12-04): what a client shows of a record is the hub's
+Owner's decision of 2026-12-04: a business figure, state or rule is computed once, by the hub. The `attention_row`
+therefore carries, derived on every read (`agent_hub.attention.derive.served`; nothing stored, so records written
+before read with the same values and need no backfill - except a `done/idle` record of a task that never had a session,
+written before HOT-53, which `attention.recheck` re-derives once as `done/unstarted`, `none`/`todo`, as it has since
+HOT-53), the one state word of the task (`agent_state`, 06-web.md §4.0)
+with the kind of its "since" line (`since_kind`), the overview and the situation of an open task (`overview`,
+`situation`), the next step of §8 (`next_action`; "Choose automatically" only for `device_failed` of a task pinned to
+the failed device, ADR-087 §3) and the person the record waits for (`waits_for`, the filter `mine`). The rows of
+`GET /v1/workgroups/{wg}/tasks` carry their record, and a waiting task's row its `waiting_action`. The web client and
+`agent-platform` show these values in their own words and compute none of them; until then the web client derived the
+state word from the record, the main session and the task row, the lists of a tile and "mine" from category and
+reason, and the next step from the reason, and the tool printed a group of four words of its own. Contract note:
+`contracts/changes/ATTENTION-STATE.md`.
 
 ## Consequences
 - The organization's home is the situation view; a compact prompt field with the workgroup selector stays at its top

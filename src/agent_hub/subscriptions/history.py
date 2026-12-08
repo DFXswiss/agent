@@ -1,11 +1,10 @@
 """The course of the subscriptions' readings: what the chart "net free" of "My subscriptions" is computed from
 (ADR-091 section 3c; 03-api.md section 4.8; 02-data-model.md section 2.8).
 
-The figure of a provider ("net x% free") is the browser's (ADR-091 section 3b): the mean of the one figure of its
-subscriptions, over the rows only the browser knows (sealed names and uses, a token file named like a record is that
-record). The hub therefore keeps no figure of its own but, per subscription and measurement, what the browser computes
-it from - the reading and the hub's states as `GET /v1/me/subscriptions` gives them at the reading's time - and the
-browser computes the figure for every point of the chart with the code of the page.
+The figure of a provider ("net x% free") is computed by the hub (`agent_hub.subscriptions.summary`, ADR-091 section 3b
+as of 2026-12-04) for every point of the chart, from what this module keeps per subscription and measurement: the
+reading and the hub's states as `GET /v1/me/subscriptions` gives them at the reading's time. No figure is stored, so a
+change of the rule applies to every stored sample at the next read.
 
 - `record_reading(connection, owner, subscription)`: after a `quota` item (`agent_hub.usage.outbox`) the sample of the
   subscription it measured - the further one (`subscription`), or the owner's primary record (`None`): its reading
@@ -22,21 +21,25 @@ browser computes the figure for every point of the chart with the code of the pa
 - `prune(connection, now)`: samples older than `RETENTION` (90 days, the retention of the monitoring's rollups) go
   (job `subscriptions.prune_history`), but the newest of each record and of each file a device lists now: the page
   counts every subscription with its newest reading, whatever its age.
-- `answer(connection, user, query, platform)`: `GET /v1/me/subscriptions/history?since&until&step`. The span is that
+- `checked(since, until, step, now)`: the span of the course of `GET /v1/me/subscriptions/summary`. The span is that
   of `agent_hub.analysis.reads.period` (`since` required, `until` default now, at most 92 days); `step` in seconds,
-  at least `SAMPLE_SECONDS`, at most `MAX_POINTS` steps; else `400 request_invalid` with the pointer. The span is cut
-  into steps from `since`; per subscription first its newest sample before the span (when there is one: the page counts
-  every subscription with its newest reading, also an older one), then the newest sample of each step with a
-  measurement (`at` in the span), oldest first. `subscriptions`: the caller's own records (rights and scope of `GET
-  /v1/me/subscriptions`), by ID. `operator`: per organization the caller is an active member of
-  (`agent_hub.orgs.logs.member_orgs`) and the verified platform log grants the operator's subscriptions, the token files
-  of its active platform devices (the scope of `GET /v1/orgs/{org}/quotas`) per label, the newest read of its devices
-  per step (a file never read only without a read one, as the page keeps the newest read), only for the files of the
-  devices' current snapshots (the files the page lists: a removed file counts in no point, on the page as in the
-  CLI); organizations by ID, labels by name. A token file's sample is its entry of `GET /v1/orgs/{org}/quotas`
-  (`operator_entry`) at its time and, as that entry is computed at the time of the request (its fullest window and the
-  release for Fable change when a window resets), `later`: the entry from each later reset of its windows on. The
-  browser decides gaps (a step in which no subscription of a line - category and provider - was measured recently).
+  at least `SAMPLE_SECONDS`, at most `MAX_POINTS` steps; else `400 request_invalid` with the pointer.
+- `own_rows(connection, user, query)` and `operator_rows(connection, org, query)`: the rows of the samples of the span
+  cut into steps from `since`, as the database gives them (the read alone, inside the summary's transaction; the
+  summary builds its samples from them afterwards, `agent_hub.subscriptions.summary.compute`); per subscription first
+  its newest sample before the span (when there is one: the page counts every subscription with its newest reading,
+  also an older one), then the newest sample of each step with a measurement (`at` in the span), oldest first.
+  `own_rows`: the caller's own records. `shared_rows` (ADR-703): the same of the given records of other owners,
+  those the caller's sessions may use (`agent_hub.subscriptions.shared.usable_by`, the scope of `shared` in `GET
+  /v1/me/subscriptions`). `operator_rows`, grouped per label by `operator_grouped`: the token files of
+  an organization's active platform devices (the scope of `GET /v1/orgs/{org}/quotas`) per label,
+  the newest read of its devices per step (a file never read only without a read one, as the page keeps the newest
+  read), only for the files of the devices' current snapshots (the files the page lists: a removed file counts in no
+  point); labels by name. A token file's sample is its entry of `GET /v1/orgs/{org}/quotas` (`operator_entry`) at its
+  time and, as that entry is computed at the time of the request (its fullest window and the release for Fable change
+  when a window resets), `later`: the entry from each later reset of its windows on. These samples never leave the hub
+  (the summary sends figures only), so a user with up to `MAX_SUBSCRIPTIONS` (200) records needs no paging of them:
+  the `cursor` pages of the removed raw route (2026-12-04) went with it.
 """
 
 from __future__ import annotations
@@ -54,17 +57,16 @@ from agent_hub.analysis.reads import period
 from agent_hub.credentials.records import SUBSCRIPTION
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.errors import HubError
-from agent_hub.log.platform import PlatformState
 from agent_hub.models.quotas import OPERATOR_DEVICES, operator_entry, own_usage, subscription_usage
 from agent_hub.monitoring.rollup import BUCKET_SECONDS, ROLLUP_RETENTION, bucket_start
-from agent_hub.orgs.logs import member_orgs
 from agent_hub.subscriptions.store import reading_of
 
 Connection = psycopg.Connection[Any]
 SAMPLE_SECONDS = BUCKET_SECONDS
 RETENTION = ROLLUP_RETENTION
 MAX_POINTS = 400
-"""The most steps of one read: the longest range of the web (90 days in steps of 6 hours) asks for 360."""
+"""The most steps of one read: the longest range of the web (90 days in steps of 6 hours) asks for 361 (its 360 and
+the lead step before them that holds the left end of the chart's centred axis, `leadRange` of the web)."""
 STEP_RE = re.compile(r"^[1-9][0-9]{0,7}$")
 
 UPSERT_SAMPLE = (
@@ -84,14 +86,17 @@ IN_SPAN = (
     " {table}.at >= %(since)s AND {table}.at < %(until)s"
     " AND {table}.bucket >= %(since)s - make_interval(secs => %(sample)s) AND {table}.bucket < %(until)s"
 )
-OWN_SAMPLES = (
+RECORD_SAMPLES = (
     "SELECT s.credential_id, s.at, s.reading, s.state, s.fable_state FROM hub.subscription_sample s JOIN ("
-    f"SELECT p.credential_id, max(p.bucket) AS bucket FROM hub.subscription_sample p WHERE p.owner_id = %(user)s"
+    "SELECT p.credential_id, max(p.bucket) AS bucket FROM hub.subscription_sample p WHERE {which}"
     f" AND{IN_SPAN.format(table='p')} GROUP BY p.credential_id, {STEP_OF.format(table='p')}) n"
     " ON s.credential_id = n.credential_id AND s.bucket = n.bucket ORDER BY s.credential_id, s.at"
 )
-"""Per own record the newest sample of each step: one row per bucket, so the newest bucket of a step holds its newest
-measurement; chosen on the keys alone, the payload joined through the primary key."""
+"""Per record (`which`: the caller's own, or the ones of `ids` of other owners) the newest sample of each step: one
+row per bucket, so the newest bucket of a step holds its newest measurement; chosen on the keys alone, the payload
+joined through the primary key."""
+OWN_SAMPLES = RECORD_SAMPLES.replace("{which}", "p.owner_id = %(user)s")
+SHARED_SAMPLES = RECORD_SAMPLES.replace("{which}", "p.credential_id = ANY(%(ids)s::uuid[])")
 CURRENT_FILES = (
     "SELECT q.device_id, e.value->>'name' AS label FROM hub.operator_quota q CROSS JOIN LATERAL"
     f" jsonb_array_elements(q.snapshot) e WHERE q.device_id IN ({OPERATOR_DEVICES.replace('%s', '%(org)s')})"
@@ -124,13 +129,16 @@ PRUNE_OPERATOR = (
     " AND e.value->>'name' = o.label))"
 )
 """The same per device and token file: the newest stays while the device's current snapshot lists the file."""
-OWN_BEFORE = (
+RECORD_BEFORE = (
     "SELECT c.id, b.at, b.reading, b.state, b.fable_state FROM hub.credential c CROSS JOIN LATERAL ("
     "SELECT s.at, s.reading, s.state, s.fable_state FROM hub.subscription_sample s WHERE s.credential_id = c.id"
     " AND s.bucket <= %(since)s AND s.at < %(since)s ORDER BY s.bucket DESC LIMIT 1) b"
-    " WHERE c.owner_id = %(user)s AND c.kind = 'claude_subscription' ORDER BY c.id"
+    " WHERE {which} AND c.kind = 'claude_subscription' ORDER BY c.id"
 )
-"""Per own record its newest sample before the span (through the primary key, one row each)."""
+"""Per record (`which`, as `RECORD_SAMPLES`) its newest sample before the span (through the primary key, one row
+each)."""
+OWN_BEFORE = RECORD_BEFORE.replace("{which}", "c.owner_id = %(user)s")
+SHARED_BEFORE = RECORD_BEFORE.replace("{which}", "c.id = ANY(%(ids)s::uuid[])")
 OPERATOR_BEFORE = (
     f"SELECT DISTINCT ON (f.label) f.label, b.at, b.entry FROM ({CURRENT_FILES}) f"
     " CROSS JOIN LATERAL (SELECT o.at, o.entry FROM hub.operator_sample o WHERE o.device_id = f.device_id"
@@ -241,14 +249,20 @@ def _params(query: Query, **more: Any) -> dict[str, Any]:
     return {"since": query.since, "until": query.until, "step": query.step, "sample": SAMPLE_SECONDS, **more}
 
 
-def _own(connection: Connection, user: UUID, query: Query) -> list[dict[str, Any]]:
-    found: dict[str, list[dict[str, Any]]] = {}
+def own_rows(connection: Connection, user: UUID, query: Query) -> list[tuple[Any, ...]]:
+    """The rows of the caller's own samples in the span as the database gives them (`(record, at, reading, state,
+    fable_state)`, the samples before the span first, then oldest first): the read alone, so a transaction holds no
+    work of turning them into anything (`agent_hub.subscriptions.summary.read`)."""
     params = _params(query, user=user)
-    for statement in (OWN_BEFORE, OWN_SAMPLES):
-        for record, at, reading, state, fable in connection.execute(statement, params):
-            sample = {"at": format_time(at), "reading": reading, "state": state, "fable_state": fable}
-            found.setdefault(str(record), []).append(sample)
-    return [{"id": record, "samples": found[record]} for record in sorted(found)]
+    return [row for statement in (OWN_BEFORE, OWN_SAMPLES) for row in connection.execute(statement, params)]
+
+
+def shared_rows(connection: Connection, ids: list[UUID], query: Query) -> list[tuple[Any, ...]]:
+    """The same rows of the records `ids` of other owners (ADR-703: the ones the caller's sessions may use,
+    `agent_hub.subscriptions.shared.usable_by`); the caller's summary shows figures of them only, never a
+    reading's measuring device."""
+    params = _params(query, ids=ids)
+    return [row for statement in (SHARED_BEFORE, SHARED_SAMPLES) for row in connection.execute(statement, params)]
 
 
 def fable_floor(entry: dict[str, Any]) -> dict[str, Any]:
@@ -276,24 +290,17 @@ def _not_earlier(reset: str | None, other: str | None) -> bool:
     return reset is None or (other is not None and parse_time(reset) >= parse_time(other))
 
 
-def _operator(connection: Connection, org: UUID, query: Query) -> list[dict[str, Any]]:
-    found: dict[str, list[dict[str, Any]]] = {}
+def operator_rows(connection: Connection, org: UUID, query: Query) -> list[tuple[Any, ...]]:
+    """The rows of an organization's token-file samples in the span as the database gives them (`(label, at, entry)`):
+    the read alone (`operator_grouped` turns them into samples, outside the transaction)."""
     params = _params(query, org=org)
-    for statement in (OPERATOR_BEFORE, OPERATOR_SAMPLES):
-        for label, at, entry in connection.execute(statement, params):
-            # `file_sample`: today's entry from the snapshot entry, or an older stored entry lifted by `fable_floor`
-            found.setdefault(str(label), []).append(file_sample(at, entry, query.until))
+    return [row for statement in (OPERATOR_BEFORE, OPERATOR_SAMPLES) for row in connection.execute(statement, params)]
+
+
+def operator_grouped(rows: list[tuple[Any, ...]], until: datetime) -> list[dict[str, Any]]:
+    """The samples of `operator_rows` per label (module docstring): `[{label, samples: [{at, entry, later?}]}]`."""
+    found: dict[str, list[dict[str, Any]]] = {}
+    for label, at, entry in rows:
+        # `file_sample`: today's entry from the snapshot entry, or an older stored entry lifted by `fable_floor`
+        found.setdefault(str(label), []).append(file_sample(at, entry, until))
     return [{"label": label, "samples": found[label]} for label in sorted(found)]
-
-
-def answer(connection: Connection, user: UUID, query: Query, platform: PlatformState | None) -> dict[str, Any]:
-    """`GET /v1/me/subscriptions/history` (module docstring)."""
-    orgs = [org.id for org in member_orgs(connection, user)]
-    granted = [org for org in orgs if platform is not None and platform.operator_subscribed(str(org))]
-    return {
-        "since": format_time(query.since),
-        "until": format_time(query.until),
-        "step": query.step,
-        "subscriptions": _own(connection, user, query),
-        "operator": [{"org_id": str(org), "subscriptions": _operator(connection, org, query)} for org in granted],
-    }

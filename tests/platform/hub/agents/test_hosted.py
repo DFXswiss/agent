@@ -1,7 +1,8 @@
-"""U-HUB-agents (the hosted orchestrator, ADR-320; 11-agent-access.md section 11a): `POST /v1/tasks` with
-`orchestrator: true` creates the user's one hosted orchestrator in the user's private organization with the built-in
-profile `orchestrator` (audit `task.create` with `orchestrator`), a second one is refused while the first is not closed;
-`GET /v1/me/orchestrator` names the task, its newest main session and that session's agent; the profile never
+"""U-HUB-agents (the hosted orchestrators, ADR-320, ADR-432 section 7; 11-agent-access.md section 11a): `POST /v1/tasks`
+with `orchestrator: true` creates one more hosted orchestrator of the user in the user's private organization with the
+built-in profile `orchestrator` (audit `task.create` with `orchestrator`), any number of them, and closing one closes
+only its task; `GET /v1/me/orchestrator` lists those whose task is not closed, newest first, each with its task, newest
+main session and that session's agent (with its last use), and names the newest for older clients; the profile never
 changes; the confirmation of its session pairing needs no pairing-tagged login (the browser session of the person
 suffices), every other pairing still does; a suspend keeps its orchestrator, stopped still revokes it. Attacks: another
 organization, an agent of the user, another user."""
@@ -9,14 +10,18 @@ organization, an agent of the user, another user."""
 from __future__ import annotations
 
 import uuid
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 
 from agent_hub.agents import hosted
 from agent_hub.agents.scope import ORCHESTRATION_WRITES, agent_allowed
+from agent_hub.crypto.encoding import format_time
 from agent_hub.profiles import store as profiles_store
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR, Profile
+from agent_hub.sessions.transitions import apply
 from tests.platform.hub.agents.own import confirm_body, submitted
 from tests.platform.hub.agents.support import agent_row, rows
 from tests.platform.hub.agents.test_orchestrator import (
@@ -24,6 +29,7 @@ from tests.platform.hub.agents.test_orchestrator import (
     build,
     execute,
     hand_over,
+    insert_session,
     orchestrator_of,
     refused,
     register,
@@ -58,16 +64,28 @@ def create(actor: Actor, sent: dict[str, Any], **options: Any) -> Any:
     return actor.browser.post("/v1/tasks", json=sent, **options)
 
 
+def created(world: World, user: Actor, draft: OrgDraft, count: int) -> list[dict[str, Any]]:
+    """`count` hosted orchestrators of `user`, one second apart (oldest first)."""
+    sent = []
+    for _ in range(count):
+        item = body(draft, user)
+        response = create(user, item)
+        assert response.status_code == 200, response.text
+        sent.append(item)
+        world.hub.clock.advance(1)
+    return sent
+
+
 def me(actor: Actor) -> dict[str, Any]:
     response = actor.browser.get("/v1/me/orchestrator")
     assert response.status_code == 200, response.text
     return dict(response.json())
 
 
-def test_the_hosted_orchestrator_is_created_once_in_the_private_organization(world: World) -> None:
+def test_the_hosted_orchestrator_is_created_in_the_private_organization(world: World) -> None:
     user = world.user()
     draft = world.private_org(user)
-    assert me(user) == {"orchestrator": None}
+    assert me(user) == {"orchestrator": None, "orchestrators": []}
     sent = body(draft, user)
     response = create(user, sent)
     assert response.status_code == 200, response.text
@@ -78,7 +96,8 @@ def test_the_hosted_orchestrator_is_created_once_in_the_private_organization(wor
         (user.id, sent["task_id"])
     ]
     [detail] = rows(world.hub, "SELECT detail FROM hub.audit WHERE action = 'task.create'")
-    assert detail == ({"origin": "browser", "orchestrator": True},)
+    initial = {"urgency": "normal", "assignee_id": None, "topic_id": None}
+    assert detail == ({"origin": "browser", "orchestrator": True, **initial},)
     found = me(user)["orchestrator"]
     session = response.json()["session"]
     assert found["task_id"] == sent["task_id"]
@@ -91,14 +110,104 @@ def test_the_hosted_orchestrator_is_created_once_in_the_private_organization(wor
     assert again.json()["replayed"] is True
     plain = {key: value for key, value in sent.items() if key != "orchestrator"}
     refused(create(user, plain), 409, "id_conflict")
+    assert me(user)["orchestrators"] == [found]
 
-    # a second hosted orchestrator while the first task is open is refused; a closed one is replaced
-    refused(create(user, body(draft, user)), 409, "id_conflict")
-    assert user.browser.post(f"/v1/tasks/{sent['task_id']}/close", json={}).status_code == 200
-    third = body(draft, user)
-    assert create(user, third).status_code == 200
-    assert me(user)["orchestrator"]["task_id"] == third["task_id"]
-    assert rows(world.hub, "SELECT count(*) FROM hub.hosted_orchestrator") == [(1,)]
+
+def test_a_user_has_any_number_of_hosted_orchestrators(world: World) -> None:
+    """ADR-432 section 7: a second and a third one next to the first, listed newest first; closing one closes only its
+    task and leaves the others listed; the newest open one is `orchestrator` for older clients."""
+    user = world.user()
+    draft = world.private_org(user)
+    sent = created(world, user, draft, 3)
+    ids = [item["task_id"] for item in reversed(sent)]
+    listed = me(user)
+    assert [entry["task_id"] for entry in listed["orchestrators"]] == ids
+    assert listed["orchestrator"] == listed["orchestrators"][0]
+    assert rows(world.hub, "SELECT count(*) FROM hub.hosted_orchestrator_task WHERE user_id = %s", user.id) == [(3,)]
+    # the table of 0053 names the newest one for the previous hub code (migration 0088_hosted_orchestrator_tasks)
+    assert rows(world.hub, "SELECT task_id::text FROM hub.hosted_orchestrator WHERE user_id = %s", user.id) == [
+        (ids[0],)
+    ]
+    # closing the newest leaves the two others; the next newest becomes `orchestrator`
+    assert user.browser.post(f"/v1/tasks/{ids[0]}/close", json={}).status_code == 200
+    listed = me(user)
+    assert [entry["task_id"] for entry in listed["orchestrators"]] == ids[1:]
+    assert listed["orchestrator"]["task_id"] == ids[1]
+    assert rows(world.hub, "SELECT count(*) FROM hub.task WHERE id = ANY(%s::uuid[]) AND state = 'closed'", ids) == [
+        (1,)
+    ]
+    # every task keeps its row, the closed one too (its profile stays fixed)
+    with world.hub.pool.connection() as connection:
+        assert all(hosted.is_hosted_task(connection, uuid.UUID(task)) for task in ids)
+    # another user sees none of them
+    other = world.user()
+    world.private_org(other)
+    assert me(other) == {"orchestrator": None, "orchestrators": []}
+
+
+def test_the_list_names_at_most_the_newest_listed(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    user = world.user()
+    draft = world.private_org(user)
+    monkeypatch.setattr(hosted, "LISTED", 2)
+    sent = created(world, user, draft, 2)
+    assert "truncated" not in me(user)  # exactly LISTED: complete
+    sent += created(world, user, draft, 1)
+    listed = me(user)
+    assert [entry["task_id"] for entry in listed["orchestrators"]] == [sent[2]["task_id"], sent[1]["task_id"]]
+    assert listed["truncated"] is True
+
+
+def test_each_new_one_gets_the_smallest_number_no_open_one_holds(world: World) -> None:
+    """ADR-432 section 7: "Orchestrator", "Orchestrator 2", ... - the numbers of the user's open hosted orchestrators;
+    a closed one's number is free again; another user counts on their own."""
+    user = world.user()
+    draft = world.private_org(user)
+
+    def numbers() -> dict[str, int]:
+        return {entry["task_id"]: entry["number"] for entry in me(user)["orchestrators"]}
+
+    sent = [item["task_id"] for item in created(world, user, draft, 3)]
+    assert numbers() == {sent[0]: 1, sent[1]: 2, sent[2]: 3}
+    assert user.browser.post(f"/v1/tasks/{sent[1]}/close", json={}).status_code == 200
+    fourth = created(world, user, draft, 1)[0]["task_id"]
+    assert numbers() == {sent[0]: 1, sent[2]: 3, fourth: 2}
+    fifth = created(world, user, draft, 1)[0]["task_id"]
+    assert numbers()[fifth] == 4
+    for task in (sent[0], sent[2], fourth, fifth):
+        assert user.browser.post(f"/v1/tasks/{task}/close", json={}).status_code == 200
+    assert numbers() == {}
+    created(world, user, draft, 1)
+    assert list(numbers().values()) == [1]
+    other = world.user()
+    other_draft = world.private_org(other)
+    created(world, other, other_draft, 1)
+    assert [entry["number"] for entry in me(other)["orchestrators"]] == [1]
+
+
+def test_a_hosted_orchestrator_of_the_previous_hub_code_counts_and_is_taken_over(world: World) -> None:
+    """Migration 0088_hosted_orchestrator_tasks is additive:
+    a hosted orchestrator the previous hub code created during the rollout is only in the
+    table of 0053. It is listed with the number it will get, its profile stays fixed, and the user's next creation takes
+    it over with that number."""
+    user = world.user()
+    draft = world.private_org(user)
+    first, second = (item["task_id"] for item in created(world, user, draft, 2))
+    # the second as the previous hub code wrote it: only the table of 0053 names it
+    execute(world.hub, "DELETE FROM hub.hosted_orchestrator_task WHERE task_id = %s", second)
+    assert [(entry["task_id"], entry["number"]) for entry in me(user)["orchestrators"]] == [(second, 2), (first, 1)]
+    response = user.browser.put(f"/v1/tasks/{second}/agent-profile", json={"profile": "development"})
+    refused(response, 403, "forbidden", "orchestrator")
+    assert user.browser.post(f"/v1/tasks/{first}/close", json={}).status_code == 200
+    assert [(entry["task_id"], entry["number"]) for entry in me(user)["orchestrators"]] == [(second, 1)]
+    third = created(world, user, draft, 1)[0]["task_id"]
+    assert rows(
+        world.hub,
+        "SELECT task_id::text, number FROM hub.hosted_orchestrator_task WHERE task_id <> %s ORDER BY number",
+        first,
+    ) == [(second, 1), (third, 2)]
+    assert rows(world.hub, "SELECT task_id::text FROM hub.hosted_orchestrator WHERE user_id = %s", user.id) == [
+        (third,)
+    ]
 
 
 def test_only_in_the_users_own_private_organization(world: World) -> None:
@@ -158,9 +267,9 @@ def hosted_scene(world: World, fleet: Fleet) -> Scene:
     now = world.hub.clock()
     execute(
         world.hub,
-        "INSERT INTO hub.hosted_orchestrator (user_id, task_id, created_at) VALUES (%s, %s, %s)",
-        scene.user.id,
+        "INSERT INTO hub.hosted_orchestrator_task (task_id, user_id, created_at, number) VALUES (%s, %s, %s, 1)",
         scene.task,
+        scene.user.id,
         now,
     )
     return scene
@@ -173,12 +282,16 @@ def test_the_hosted_session_is_confirmed_by_the_browser_session_without_a_gestur
     response = scene.user.browser.post("/v1/me/agents", json=confirmed.body)
     assert response.status_code == 200, response.text
     submitted(scene.draft)
+    # confirmed, not claimed yet: never used
+    waiting = me(scene.user)["orchestrator"]["agent"]
+    assert waiting == {"agent_id": str(agent.agent_id), "state": "confirmed", "last_used_at": None}
     hand_over(scene, agent, confirmed.secret)
     claimed = agent.client(scene.hub).post("/v1/agent/claim", json=confirmed.claim_body)
     assert claimed.status_code == 200, claimed.text
     found = me(scene.user)["orchestrator"]
     assert found["session"]["session_id"] == scene.session
-    assert found["agent"] == {"agent_id": str(agent.agent_id), "state": "active"}
+    used = format_time(world.hub.clock())
+    assert found["agent"] == {"agent_id": str(agent.agent_id), "state": "active", "last_used_at": used}
     # every other pairing still needs the pairing-tagged login
     plain = build(world, fleet)
     other = register(plain)
@@ -201,13 +314,14 @@ def test_a_suspend_keeps_the_hosted_orchestrator_and_stopped_ends_it(world: Worl
     assert agent.client(scene.hub).get("/v1/agent/me").status_code == 200
     transition(scene, "resuming")
     transition(scene, "working")
-    assert me(scene.user)["orchestrator"]["agent"] == {"agent_id": str(agent.agent_id), "state": "active"}
+    assert me(scene.user)["orchestrator"]["agent"]["state"] == "active"
     transition(scene, "stopping")
     transition(scene, "stopped")
     row = agent_row(scene.hub, agent.agent_id)
     assert row is not None
     assert (row["state"], row["revoked_reason"]) == ("revoked", "session_ended")
-    assert me(scene.user)["orchestrator"]["agent"] == {"agent_id": str(agent.agent_id), "state": "closed"}
+    found = me(scene.user)["orchestrator"]["agent"]
+    assert (found["agent_id"], found["state"]) == (str(agent.agent_id), "closed")
 
 
 FORBIDDEN_WRITES = [
@@ -256,12 +370,190 @@ def test_the_hosted_agent_is_refused_every_other_write_at_the_hub(world: World, 
     assert other.client(plain.hub).delete("/v1/me/agents").status_code == 200
 
 
+def test_closing_one_hosted_orchestrator_leaves_the_others(world: World, fleet: Fleet) -> None:
+    """ADR-432 section 7: two hosted orchestrators of one user on the same device; closing the second one's task leaves
+    the first one's agent active and the first one listed."""
+    scene = hosted_scene(world, fleet)
+    agent = orchestrator_of(scene)
+    world.hub.clock.advance(1)
+    second, second_session = insert_session(world.hub, scene.draft, scene.user, scene.device)
+    execute(
+        world.hub,
+        "INSERT INTO hub.hosted_orchestrator_task (task_id, user_id, created_at, number) VALUES (%s, %s, %s, 2)",
+        second,
+        scene.user.id,
+        world.hub.clock(),
+    )
+    listed = me(scene.user)["orchestrators"]
+    assert [(entry["task_id"], entry["session"]["session_id"]) for entry in listed] == [
+        (second, second_session),
+        (scene.task, scene.session),
+    ]
+    assert (listed[0]["agent"], listed[1]["agent"]["state"]) == (None, "active")
+    response = scene.user.browser.post(f"/v1/tasks/{second}/close", json={})
+    assert response.status_code == 200, response.text
+    assert [entry["task_id"] for entry in me(scene.user)["orchestrators"]] == [scene.task]
+    row = agent_row(scene.hub, agent.agent_id)
+    assert row is not None
+    assert (row["state"], row["revoked_reason"]) == ("active", None)
+
+
 def test_the_view_without_a_session_and_for_an_agent_of_the_user(world: World, fleet: Fleet) -> None:
     scene = hosted_scene(world, fleet)
     execute(world.hub, "DELETE FROM hub.session WHERE id = %s", scene.session)
     found = me(scene.user)["orchestrator"]
     assert (found["session"], found["agent"]) == (None, None)
     assert found["task_state"] == "working"
+    assert (found["status"]["phase"], found["status"]["resumable"]) == ("ended", True)
     with world.hub.pool.connection() as connection:
         assert not hosted.is_hosted_session(connection, uuid.UUID(new_id()))
         assert hosted.is_hosted_task(connection, uuid.UUID(scene.task))
+        hosted.locked(connection, uuid.UUID(new_id()))  # another task's profile may change
+
+
+# --- the computed status (ADR-320 section 1a) -------------------------------------------------------------------------
+
+
+def status_of(scene: Scene) -> dict[str, Any]:
+    found: dict[str, Any] = me(scene.user)["orchestrator"]["status"]
+    return found
+
+
+def test_the_status_follows_the_session_through_the_real_transitions(world: World, fleet: Fleet) -> None:
+    """The page's states through the real path: transitions at the hub, `GET /v1/me/orchestrator` answers."""
+    scene = hosted_scene(world, fleet)
+    # the scene's session works and has no agent yet: the page approves it in the background
+    assert status_of(scene)["phase"] == "connecting"
+    agent = orchestrator_of(scene)
+    assert agent is not None
+    running = status_of(scene)
+    assert (running["phase"], running["step"], running["reason"], running["resumable"]) == (
+        "running",
+        None,
+        None,
+        False,
+    )
+    transition(scene, "idle")
+    transition(scene, "suspended")
+    idle = status_of(scene)
+    assert (idle["phase"], idle["reason"], idle["until"], idle["resumable"]) == ("paused", None, None, True)
+    transition(scene, "resuming")
+    resuming = status_of(scene)
+    assert (resuming["phase"], resuming["step"], resuming["resumable"]) == ("starting", "resuming", False)
+    assert resuming["since"] >= idle["since"]
+    transition(scene, "working")
+    transition(scene, "suspended", "credit_exhausted")
+    credit = status_of(scene)
+    assert (credit["phase"], credit["reason"], credit["resumable"]) == ("paused", "credit_exhausted", False)
+    transition(scene, "resuming")
+    transition(scene, "stopping")
+    assert status_of(scene)["phase"] == "stopping"
+    transition(scene, "failed", "agent_exited")
+    ended = status_of(scene)
+    assert (ended["phase"], ended["reason"], ended["resumable"]) == ("ended", "agent_exited", True)
+    # a closed one leaves the list (ADR-432 section 7): the page lists only the open ones
+    assert user_closes(scene) == {"orchestrator": None, "orchestrators": []}
+
+
+def user_closes(scene: Scene) -> dict[str, Any]:
+    assert scene.user.browser.post(f"/v1/tasks/{scene.task}/close", json={}).status_code == 200
+    return me(scene.user)
+
+
+def quota_pause(scene: Scene, until: datetime) -> None:
+    now = scene.hub.clock()
+    with scene.hub.pool.connection() as connection, connection.transaction():
+        applied = apply(
+            connection,
+            scene.session,
+            "suspended",
+            "model_quota_exhausted",
+            now,
+            received_at=now,
+            reported_by=scene.device.id,
+            wait=(until, False),
+        )
+    applied.effects.flush()
+
+
+def test_a_quota_pause_names_when_it_ends_and_is_resumable_once_it_ended(world: World, fleet: Fleet) -> None:
+    """2026-12-04: the page said "wird gestartet" for a session paused for model quota; it now says paused, until when,
+    and offers the resume once the time has passed."""
+    scene = hosted_scene(world, fleet)
+    orchestrator_of(scene)
+    transition(scene, "idle")
+    now = world.hub.clock()
+    quota_pause(scene, now + timedelta(hours=1))
+    paused = status_of(scene)
+    assert (paused["phase"], paused["reason"], paused["resumable"]) == ("paused", "model_quota_exhausted", False)
+    assert paused["until"] == format_time(now + timedelta(hours=1))
+    with world.hub.pool.connection() as connection:
+        later = hosted.view(connection, uuid.UUID(scene.user.id), now + timedelta(hours=2))
+    assert later["orchestrator"]["status"]["resumable"] is True
+    # the runner ended the pause (`wait_until` cleared, the reason stays until the next transition): resumable at once,
+    # because an idle session paused for quota stays suspended until its next prompt
+    quota_pause(scene, None)  # type: ignore[arg-type]
+    ended = status_of(scene)
+    assert (ended["resumable"], ended["prompt_waiting"]) == (True, False)
+    # the page's resume prompt waits for the session: never offered a second time
+    wg = scene.draft.default_wg
+    event = scene.draft.event(scene.user, "prompt", scope="wg", scope_id=wg, wg=wg, task=scene.task)
+    sent = scene.user.browser.post(f"/v1/tasks/{scene.task}/prompts", json={"event": event})
+    assert sent.status_code == 200, sent.text
+    waits = status_of(scene)
+    assert (waits["phase"], waits["resumable"], waits["prompt_waiting"]) == ("paused", False, True)
+
+
+def test_an_interrupted_session_waits_for_its_failover(world: World, fleet: Fleet) -> None:
+    """A main session whose device failed is neither running nor starting: the platform continues it (ADR-087)."""
+    scene = hosted_scene(world, fleet)
+    orchestrator_of(scene)
+    assert status_of(scene)["phase"] == "running"
+    execute(world.hub, "UPDATE hub.session SET interrupted_at = %s WHERE id = %s", world.hub.clock(), scene.session)
+    waiting = status_of(scene)
+    assert (waiting["phase"], waiting["reason"], waiting["resumable"]) == ("waiting", "device_failed", False)
+
+
+def test_a_start_names_its_step_and_the_tasks_waiting_reason(world: World, fleet: Fleet) -> None:
+    scene = hosted_scene(world, fleet)
+    execute(world.hub, "UPDATE hub.session SET state = 'vm_assigning' WHERE id = %s", scene.session)
+    execute(
+        world.hub,
+        "UPDATE hub.task SET state = 'scheduling', state_reason = 'capacity_exhausted' WHERE id = %s",
+        scene.task,
+    )
+    queued = status_of(scene)
+    assert (queued["phase"], queued["step"], queued["reason"]) == ("starting", "vm_assigning", "capacity_exhausted")
+    execute(world.hub, "UPDATE hub.task SET state = 'starting', state_reason = NULL WHERE id = %s", scene.task)
+    starting = status_of(scene)
+    assert (starting["phase"], starting["step"], starting["reason"]) == ("starting", "vm_assigning", None)
+
+
+def test_the_status_function_judges_every_phase() -> None:
+    now = datetime(2026, 12, 4, 18, 0, tzinfo=UTC)
+    base = hosted.Facts("working", None, now)
+    assert hosted.status(hosted.Facts("closed", None, now), now).phase == "closed"
+    assert hosted.status(base, now) == hosted.Status("ended", now, resumable=True)
+    # a session without a transition counts from the task's time
+    assert hosted.status(replace(base, session_state="working"), now).since == now
+    paused = replace(base, session_state="suspended", session_reason="budget_exceeded", session_since=now)
+    assert hosted.status(paused, now).resumable is False
+    # `until` belongs to a quota pause only
+    other = replace(paused, session_reason="model_switched", wait_until=now + timedelta(hours=1))
+    assert (hosted.status(other, now).until, hosted.status(other, now).resumable) == (None, True)
+    # a prompt an ended session holds is never delivered by itself: the next prompt starts the new main session
+    assert hosted.status(replace(base, prompt_waiting=True), now).resumable is True
+    ended = replace(base, session_state="failed", session_reason="agent_exited", prompt_waiting=True)
+    assert (hosted.status(ended, now).resumable, hosted.status(ended, now).prompt_waiting) == (True, False)
+    # a failed-over session names the prompt that waits for it
+    moved = replace(base, session_state="working", interrupted=True, prompt_waiting=True)
+    assert (hosted.status(moved, now).phase, hosted.status(moved, now).prompt_waiting) == ("waiting", True)
+    assert hosted.Status("running", now).as_json() == {
+        "phase": "running",
+        "step": None,
+        "since": format_time(now),
+        "reason": None,
+        "until": None,
+        "resumable": False,
+        "prompt_waiting": False,
+    }

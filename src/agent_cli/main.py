@@ -147,6 +147,7 @@ from .watch import (
     scan_assigned,
     scan_merged,
 )
+from . import object_ids
 
 CHECKLIST = {
     "implement": (
@@ -1626,7 +1627,7 @@ def _full_sha(value: Any) -> str | None:
     if not isinstance(value, str):
         return None
     text = value.strip()
-    if re.fullmatch(r"[0-9a-fA-F]{40}", text) is None:
+    if object_ids.FULL_ANY_CASE_RE.fullmatch(text) is None:
         return None
     return text.lower()
 
@@ -1856,7 +1857,7 @@ def _queue_gate_findings(
             "repo": repo,
             "number": number,
             "body": (
-                f"**{vendor.capitalize()} {dimension} — rejected** at `{head[:7]}`\n\n"
+                f"**{stage} {dimension} — rejected** at `{head[:7]}`\n\n"
                 f"{evidence}"
             ),
         },
@@ -1918,8 +1919,8 @@ def cmd_gate(args: list[str]) -> None:
         die("--evidence is required when --verdict is rejected")
     if verdict == "unavailable" and not (evidence or "").strip():
         die("--evidence is required when --verdict is unavailable")
-    if not re.fullmatch(r"[0-9a-f]{7,40}", head):
-        die("--head must be a git SHA (lowercase hex, length 7–40)")
+    if not object_ids.SHORT_RE.fullmatch(head):
+        die("--head must be a git SHA (lowercase hex, length 7–64)")
     store = open_store()
     try:
         task = _need(store, "task", tid)
@@ -2140,6 +2141,10 @@ def cmd_pair(args: list[str]) -> None:
         finally:
             hub.close()
         pair_url = prepared["pair_url"]
+        pair_code = prepared.get("pair_code")
+        if not isinstance(pair_code, str) or not pair_code:
+            die("pair response missing pair_code")
+        print(f"pairing code: {pair_code} (enter it on the pair page)")
         print(pair_url)
         webbrowser.open(pair_url)
         deadline = time.time() + int(timeout_raw)
@@ -2399,7 +2404,7 @@ def cmd_status(_: list[str]) -> None:
 
 
 def cmd_cli_bridge(args: list[str]) -> None:
-    from .cli_bridge import DEFAULT_HOST, DEFAULT_PORT, serve
+    from .cli_bridge import DEFAULT_HOST, DEFAULT_PORT, load_or_create_token, serve
 
     port = DEFAULT_PORT
     if args:
@@ -2411,7 +2416,11 @@ def cmd_cli_bridge(args: list[str]) -> None:
         die("AGENT_CLI_BRIDGE_BIND is set but empty")
     if host not in ("127.0.0.1", "::1"):
         die("cli-bridge bind must be 127.0.0.1 or ::1")
-    serve(host=host, port=port)
+    try:
+        token = load_or_create_token(home())
+    except (OSError, StoreError) as exc:
+        die(str(exc))
+    serve(host=host, port=port, token=token)
 
 
 def _sync_once(store: Store) -> None:

@@ -36,6 +36,7 @@ from .text_sanitize import (
     sanitize_terminal_text,
 )
 from .timestamps import parse_utc_timestamp
+from . import object_ids
 
 Runner = Callable[[list[str]], Completed]
 LaneRunner = Callable[[list[str], str | None], Any]
@@ -274,7 +275,7 @@ _RESULT_RE = re.compile(
     re.IGNORECASE,
 )
 _RESULT_RECORD_RE = re.compile(r"(?m)^RESULT:[^\r\n]*\r?$", re.IGNORECASE)
-_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+_SHA_RE = object_ids.FULL_RE
 CI_SUCCESS = frozenset({"success"})
 CI_PENDING = frozenset({"pending", "queued", "in_progress", "expected", "waiting", "requested"})
 CI_ACTION_REQUIRED = frozenset({"action_required"})

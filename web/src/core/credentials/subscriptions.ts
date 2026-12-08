@@ -11,7 +11,8 @@
 //   ADR-082 section 9.14).
 //   Most room first, unknown last.
 // - `subscriptionDevices`: the devices that may run the login of a further subscription – those of `connectDevices`
-//   (a fresh organization gets a device first) that announced `subscriptions`; the online one first.
+//   (a fresh organization gets a device first) the hub says can serve it (`can`), in its order, its preferred one
+//   preselected (E-58).
 // - `startSubscriptionLogin`: `claude.login` with `subscription_id` (a new UUIDv7 for `newSubscriptionId`), `name`,
 //   `note` and, automatic only, `email`; the rest of the flow is the relay of `login.ts` (`sendCode`, `loginProgress`).
 // - `changeSubscription`: an own further subscription opened, changed and sealed again under the newest own `CK`
@@ -35,13 +36,14 @@ import { bodyJson, parseJson } from '../encoding/json';
 import { formatTime } from '../encoding/time';
 import { newHeader, openCredential, sealCredential, verifyCredential } from '../crypto/credential';
 import type { Fields } from '../crypto/fields';
-import { currentKey, type OwnKey, ownKeys } from './records';
+import { currentKey, listOwnKeys, type OwnKey, ownKeys, sealingKey } from './records';
 import { authorKey, connectDevices, type DeviceChoice } from '../github/connection';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { type Consent, EMAIL_RE, isLabel } from '../requests/bodies';
 import {
-  eligibleDevices,
+  type Capability,
+  devicesFor,
   type PreparedRequest,
   prepareRequest,
   RequestError,
@@ -54,9 +56,10 @@ import { meOrgs } from '../account/session';
 import type { LoginMode } from './login';
 
 export const KIND = 'claude_subscription';
-export const FEATURE = 'subscriptions';
+/** A device that runs the login of a subscription (`can`, which the hub computes from `subscriptions`). */
+export const LOGIN: Capability = 'subscription_login';
 /** A device that runs logins side by side, each with the subscription's own mailbox (KOR-73, ADR-100). */
-export const PARALLEL_FEATURE = 'subscriptions.parallel';
+export const PARALLEL: Capability = 'subscription_parallel';
 export const MAX_ORGS = 50;
 /** Where the user revokes a token at the provider (the platform cannot). */
 export const REVOKE_URL = 'https://claude.ai/settings';
@@ -335,26 +338,19 @@ export async function subscriptionDevices(context: TasksContext): Promise<{
   /** The preselected device runs logins side by side with the subscription's own mailbox (KOR-73). */
   readonly parallel: boolean;
 }> {
-  const found = await connectDevices(context);
-  const eligible = await eligibleDevices(context);
-  const having = (feature: string) =>
-    new Set(eligible.filter((item) => (item.features ?? []).includes(feature)).map((item) => item.device_id));
-  const able = having(FEATURE);
-  const parallel = having(PARALLEL_FEATURE);
-  const devices = found.devices.filter((item) => able.has(item.device));
-  const preselected = devices.find((item) => item.online)?.device ?? null;
-  return { devices, preselected, parallel: preselected !== null && parallel.has(preselected) };
+  const found = await connectDevices(context, LOGIN);
+  const devices = found.devices.filter((item) => item.can.includes(LOGIN));
+  const chosen = devices.find((item) => item.device === found.preselected);
+  return { devices, preselected: found.preselected, parallel: chosen?.can.includes(PARALLEL) === true };
 }
 
-/** Whether an online eligible device runs logins side by side (KOR-73), read without assigning a device: the forms of
- * the settings and of "My subscriptions" ask it when they open, which must not place a device (`subscriptionDevices`
- * may, at the start of a login). `null`: no device serves the user yet – the start places one and finds out. */
+/** Whether an online eligible device runs logins side by side (KOR-73: the hub prefers one for that purpose), read
+ * without assigning a device: the forms of the settings and of "My subscriptions" ask it when they open, which must not
+ * place a device (`subscriptionDevices` may, at the start of a login). `null`: no device serves the user yet – the
+ * start places one and finds out. */
 export async function parallelAvailable(context: RequestsContext): Promise<boolean | null> {
-  const eligible = await eligibleDevices(context);
-  if (eligible.length === 0) return null;
-  return eligible.some(
-    (item) => item.online && [FEATURE, PARALLEL_FEATURE].every((name) => (item.features ?? []).includes(name)),
-  );
+  const found = await devicesFor(context, PARALLEL);
+  return found.devices.length === 0 ? null : found.preferred !== null;
 }
 
 export const newSubscriptionId = (): string => uuid7();
@@ -478,28 +474,88 @@ export type BatchStarted =
   | { readonly subscriptionId: string; readonly prepared: PreparedRequest }
   | { readonly subscriptionId: string; readonly error: string };
 
-/** Starts one login per entry at once on a parallel device (module comment); each entry has its own outcome. */
-export function addSubscriptions(
+/** The rows of one batch at most: the subscriptions a user may hold (`agent_hub.credentials.records`). */
+export const MAX_BATCH = 200;
+
+/** The requests of one start of a batch: the record read (`GET /v1/subscriptions/{id}`), the own keys
+ *  (`GET /v1/wraps`), the record written, the login posted and the first read of its row (`watchRequest`). */
+export const START_REQUESTS = 5;
+
+/** The starts of a batch per minute at most, in requests: a quarter of what the hub allows a browser session (600,
+ *  `agent_hub.http.limits`). With the fallback reads of the open rows (`FALLBACK_READS_PER_MINUTE`, another quarter)
+ *  the planned requests stay at half of it; the rest carries the reads of pushed responses and the list reloads. */
+export const START_REQUESTS_PER_MINUTE = 150;
+
+/** The pause between two starts of a batch (2 s). */
+export const START_SPACING_MS = (START_REQUESTS * 60_000) / START_REQUESTS_PER_MINUTE;
+
+/** Attempts of one start the hub refuses for the rate (`rate_limited`): each waits its `Retry-After` first. */
+export const START_ATTEMPTS = 3;
+
+/** The wait before the next attempt when a `rate_limited` refusal names no `Retry-After` (seconds): the session
+ *  bucket refills 10 requests a second, so one second frees two starts (the agent tool waits the same,
+ *  `agent_platform.subscriptions.RATE_RETRY_FALLBACK_S`; `community/engine.ts` `RETRY_FALLBACK_S` waits 6 s for the
+ *  community bucket, which refills one post every 6 s, ADR-069). */
+export const RATE_RETRY_FALLBACK_S = 1;
+
+const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+export interface BatchOptions {
+  /** How a pause is waited (tests). */
+  readonly wait?: (ms: number) => Promise<void>;
+  /** Called with each start as soon as it is known, so its progress can be shown at once. */
+  readonly onStarted?: (started: BatchStarted) => void;
+  /** Asked before each start: false starts no further login (the dialog was closed). */
+  readonly active?: () => boolean;
+}
+
+/** One start of a batch: refused for the rate (`rate_limited`), it waits the refusal's `Retry-After` and tries again,
+ *  `START_ATTEMPTS` times in all (the record is written once: a further attempt finds it, `createSubscription`). */
+async function startOne(
+  context: RequestsContext,
+  device: string,
+  input: LoginInput,
+  wait: (ms: number) => Promise<void>,
+): Promise<BatchStarted> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return {
+        subscriptionId: input.subscriptionId,
+        prepared: await startSubscriptionLogin(context, device, input, true),
+      };
+    } catch (error) {
+      const limited = error instanceof HubError && error.code === 'rate_limited';
+      if (!limited || attempt >= START_ATTEMPTS)
+        return { subscriptionId: input.subscriptionId, error: errorCode(error) };
+      await wait((error.retryAfter ?? RATE_RETRY_FALLBACK_S) * 1000);
+    }
+  }
+}
+
+/** Starts one login per entry on a parallel device (module comment), one after another `START_SPACING_MS` apart; each
+ *  entry has its own outcome, reported as it is known (`onStarted`); once `active` says false no further one starts. */
+export async function addSubscriptions(
   context: RequestsContext,
   device: string,
   entries: readonly BatchEntry[],
+  options: BatchOptions = {},
 ): Promise<BatchStarted[]> {
-  return Promise.all(
-    entries.map(async (entry): Promise<BatchStarted> => {
-      const subscriptionId = newSubscriptionId();
-      const input: LoginInput = {
-        subscriptionId,
-        mode: entry.record.mailbox === undefined ? 'manual' : 'automatic',
-        create: entry.record,
-        ...(entry.account !== undefined && { account: entry.account }),
-      };
-      try {
-        return { subscriptionId, prepared: await startSubscriptionLogin(context, device, input, true) };
-      } catch (error) {
-        return { subscriptionId, error: errorCode(error) };
-      }
-    }),
-  );
+  const wait = options.wait ?? pause;
+  const found: BatchStarted[] = [];
+  for (const [index, entry] of entries.entries()) {
+    if (index > 0) await wait(START_SPACING_MS);
+    if (options.active?.() === false) break;
+    const input: LoginInput = {
+      subscriptionId: newSubscriptionId(),
+      mode: entry.record.mailbox === undefined ? 'manual' : 'automatic',
+      create: entry.record,
+      ...(entry.account !== undefined && { account: entry.account }),
+    };
+    const started = await startOne(context, device, input, wait);
+    found.push(started);
+    options.onStarted?.(started);
+  }
+  return found;
 }
 
 // --- changes by the owner ---
@@ -512,12 +568,12 @@ async function changeOnce(
   const { userId, identity } = context.store.getState().me;
   if (userId === null || identity === null) refuse('unauthorized');
   const answer = (await fetchSubscription(context, id)) ?? refuse('not_found');
-  const keys = await ownKeys(context, userId, identity);
-  const opened = await openSubscription(context, id, answer, keys);
+  const owned = await listOwnKeys(context, userId, identity);
+  const opened = await openSubscription(context, id, answer, owned.keys);
   if (opened.primary || (answer as Record<string, unknown>).primary !== false) refuse('invalid_argument');
   const body = { ...opened.body };
   edit(body);
-  const latest = keys[0]!; // the key that opened the record is one of them
+  const latest = sealingKey(context.store, owned);
 
   const version = opened.header.version as number;
   const header = newHeader({

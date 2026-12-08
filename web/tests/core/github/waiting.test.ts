@@ -1,6 +1,6 @@
 // Held operations in the chat (KOR-25): the waiting body exactly as the contract allows it (manipulated bodies are no
 // card, the removed approval reason included), the folding of many waiting items into one card per reason and
-// addressee (`for_user`, HOT-14: the person who gave the instruction), and the card's state.
+// addressee (`for_user`, ADR-628: the task owner), and the card's state.
 import { describe, expect, it } from 'vitest';
 import type { TimelineItem } from '../../../src/core/chat/timeline';
 import {

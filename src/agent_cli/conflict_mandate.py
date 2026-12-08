@@ -18,6 +18,7 @@ from .account_pool import select_lane_account
 from .ai_accounts import AccountError as AIAccountError
 from .ai_accounts import AIAccounts, load_ai_accounts, load_model_configuration
 from .conflict_mandate_config import ConflictWorker
+from .driver_ids import driver_ids
 from .conflict_mandate_github import (
     ConflictHeadRepositoryGone,
     ConflictTransientError,
@@ -112,6 +113,7 @@ from .lane import record_lane_run
 from .runtime import run_argv as default_run_argv
 from .skills import has_skill
 from .store import Store, StoreError
+from . import object_ids
 
 
 WORKER_LOCK_PREFIX = "conflicts-worker:"
@@ -185,6 +187,8 @@ _Context = Context
 class _RequestRuntime:
     git: Runner
     github: Runner
+    # The driver ids of drivers.json; a posted comment names none of them (ADR-657).
+    driver_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -308,7 +312,11 @@ def _preflight(
         account=account,
         vendor=vendor,
         binding=binding,
-        request=_RequestRuntime(git=account_runner, github=account_runner),
+        request=_RequestRuntime(
+            git=account_runner,
+            github=account_runner,
+            driver_ids=driver_ids(store.home),
+        ),
         driver=driver,
         ai=ai,
     )
@@ -562,8 +570,8 @@ def _pull_fields(pull: dict[str, Any]) -> tuple[str, str, str, str, str, object]
     )
     if any(not isinstance(value, str) or not value for value in values):
         raise ConflictTransientError("pull request branch fields are unreadable")
-    if not re.fullmatch(r"[0-9a-f]{40}", str(values[1]).lower()) or not re.fullmatch(
-        r"[0-9a-f]{40}", str(values[4]).lower()
+    if not object_ids.FULL_RE.fullmatch(str(values[1]).lower()) or not object_ids.FULL_RE.fullmatch(
+        str(values[4]).lower()
     ):
         raise ConflictTransientError("pull request commit ids are unreadable")
     mergeable = pull.get("mergeable")
@@ -1083,6 +1091,7 @@ def _finish_result(
             login=login,
             comment_id=ctx.request.comment_id,
             body=body,
+            driver_ids=request_runtime.driver_ids,
         )
     except ConflictTransientError:
         raise
@@ -1137,6 +1146,7 @@ def _finish_blocker(
                 login=login,
                 comment_id=ctx.request.comment_id,
                 body=body,
+                driver_ids=request_runtime.driver_ids,
             )
         except ConflictTransientError:
             raise
@@ -1403,6 +1413,7 @@ def _run_checks(
             cwd=str(ctx.worktree),
             env=env,
             clear_ambient_github=True,
+            inherit_environment=False,
         )
     except BaseException as exc:
         if isinstance(exc, KeyboardInterrupt):
@@ -1532,6 +1543,7 @@ def _run_request(
     request_runtime = _RequestRuntime(
         git=_request_git_runner(runtime.request.git),
         github=runtime.request.github,
+        driver_ids=runtime.request.driver_ids,
     )
     ctx.git_runner = request_runtime.git
     try:

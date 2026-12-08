@@ -16,22 +16,30 @@ open).
   that does not open is `unverifiable` with its code; a company record is `company` with its organization and times
   (KM-35), and - when a revoked agent wrote its newest version (a new pairing superseded the admin's agent; the
   devices no longer use it, ADR-082 section 9.14) - with `code` `author_not_writer` and the reconnect into the same
-  record as `next` (`github connect --org --identity`), since only a device can open it.
+  record as `next`, since only a device can open it: `github connect --org --app-id --private-key --identity` for a
+  GitHub App (ADR-681), `github connect --org --identity` for any other company record (the operator's account).
 - `github primary --identity`: `PUT /v1/github-identities/{id}/primary`; `github remove --identity`:
   `DELETE /v1/github-identities/{id}` (`404` counts as done); for an own record the result says, as `github
   disconnect` does, whether the devices revoke the token at GitHub (a token the platform minted) or where to revoke it.
 - `github default set (--org | --wg) (--identity | --none)`: `PUT /v1/github-defaults/{scope}/{scope_id}`.
 - `github enable --identity (--wg ... | --none)`: `PUT /v1/github-identities/{id}/workgroups`, the complete list of
   the workgroups a company account is enabled for (ADR-113; admins of its organization). `github accounts` prints the
-  enablement (null from a hub before ADR-113).
+  enablement (null from a hub before ADR-113) and, per workgroup, the records a task there may choose and the one
+  "Automatic" acts with (`choices`, as the hub computed them, E-58; the tool computes neither).
 - `task github-identity --task (--identity | --none)`: `PUT /v1/tasks/{task}/github-identity`. A `409 peer_outdated`
   of a choice or default names the devices to update (`devices`, `agent_platform.hub`).
-- Company accounts (`github connect --org`, `store_company`): the final answer of the device carries the credential body
-  for the requesting admin. The tool writes it into the record being reconnected (same ID, version + 1) or a new UUIDv7
-  (version 1) under a fresh 32-byte key of a new epoch of the organization's `cred` scope (the epoch after the newest
-  one the hub lists for the organization's records), wrapped (and each wrap signed) for every reader device of the
-  organization (the active devices assigned to one of its workgroups, keys from the verified log, decertified platform
-  devices left out), the body sealed under it (header owner the organization, author the actor: the user or its
+- Company accounts (`github connect --org`, `store_company`): a company account is a GitHub App (`github connect --org
+  --app-id`, ADR-681) or the operator's account. Without `--app-id` the final answer of the device carries the
+  credential body for the requesting admin; only a body with `source` `operator` (ADR-078 section 7) is stored, any
+  other - a person's token - is `github_app_refused` with reason `token_company` and nothing is stored. A device
+  ends the request for an organization that is not the operator's with `flow_unavailable` before any call to GitHub
+  (no device flow, no token, no key); the tool reports that as the same `github_app_refused` (`company_failure`),
+  and keeps the body check for an older device that still ran the flow. The tool
+  writes it into the record being reconnected (same ID, version + 1) or a new UUIDv7 (version 1) under a fresh
+  32-byte key of a new epoch of the organization's `cred` scope (the epoch after the newest one the hub lists for
+  the organization's records), wrapped (and each wrap signed) for every reader device of the organization (the
+  active devices assigned to one of its workgroups, keys from the verified log, decertified platform devices left
+  out), the body sealed under it (header owner the organization, author the actor: the user or its
   own-identity agent, ADR-082), all in one `PUT /v1/github-identities/{id}` with `key {epoch, wraps}`; the key is
   dropped afterwards. One retry after `version_conflict` or `epoch_stale` (another admin wrote meanwhile) with a fresh
   list; when the record's version did not change, the conflict was the epoch and the hub's `detail.expected` names it.
@@ -46,7 +54,13 @@ open).
   (`resign.REPAIR`) as `next` of a record whose newest version such an agent wrote (`author_not_writer`,
   `resign.Resigner.hint`).
 - `names`: how the operations of a task show their identity (`task operations`): the login of an own account, the
-  organization of a company account, `other` for anything else.
+  bot login `<slug>[bot]` of a company account that holds a GitHub App, the organization of any other company account,
+  `other` for anything else.
+- GitHub App (ADR-681): the hub names the public part of a company record's App (`app {app_id, slug}` of the metadata);
+  `github accounts` lists such a record with `kind` `github_app`, its `slug`, `app_id` and the workgroups it is
+  enabled for (`wg_ids`). `store_company` sends `app` with every App body it stores, so the hub knows it; an own
+  record never holds the App form (`unverifiable`, `params_invalid`). `github connect --org --app-id` builds the body
+  (`agent_platform.githubapp`).
 """
 
 from __future__ import annotations
@@ -62,9 +76,9 @@ from agent_platform.account import Account, unverified
 from agent_platform.batch import make_wrap
 from agent_platform.commands import Context, Tree
 from agent_platform.credentials import SOURCES, revocable, valid_github
-from agent_platform.devicereq import Keys, device_keys
+from agent_platform.devicereq import REQUEST, Keys, device_keys, for_purpose
 from agent_platform.errors import PlatformError
-from agent_platform.eventio import rows_of, uuid_argument
+from agent_platform.eventio import uuid_argument
 from agent_platform.hub import segment
 from agent_platform.reader import excluded
 from agent_platform.resign import Resigner
@@ -73,8 +87,13 @@ from agent_runner.crypto.encoding import b64u_decode, body_json, format_time, pa
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.wraps import CRED, WrapSlot, cred_readers, revoked_agents
+from agent_runner.github.app_form import SLUG_RE, app_of, is_app
 
 KIND = "github"
+OPERATOR = SOURCES[2]
+"""`source` of the operator's account (KOR-47, ADR-078 section 7): the one body a device connect stores for an org."""
+APP_KIND = "github_app"
+"""The kind `github accounts` and `names` give a company record that holds a GitHub App (ADR-681 section 6)."""
 USER, ORG = "user", "org"
 SCOPES = ("org", "wg")
 GITHUB_SETTINGS_URL = "https://github.com/settings/applications"
@@ -102,6 +121,8 @@ class Meta:
     epoch: int
     created_at: str
     updated_at: str
+    app: dict[str, Any] | None = None
+    """`{app_id, slug}` of the GitHub App a company record holds (ADR-681); None without, or from a hub before."""
 
 
 # --- reading ---
@@ -109,6 +130,21 @@ class Meta:
 
 def _count(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 1
+
+
+def _app(value: object) -> dict[str, Any] | None:
+    """The `app` of `github_identity_meta` (None for null or a hub before ADR-681); `response_invalid` otherwise."""
+    if value is None:
+        return None
+    if (
+        not isinstance(value, dict)
+        or set(value) != {"app_id", "slug"}
+        or not _count(value["app_id"])
+        or not isinstance(value["slug"], str)
+        or not SLUG_RE.fullmatch(value["slug"])
+    ):
+        raise unverified("response_invalid")
+    return {"app_id": value["app_id"], "slug": value["slug"]}
 
 
 def _meta(item: dict[str, Any]) -> Meta:
@@ -130,6 +166,7 @@ def _meta(item: dict[str, Any]) -> Meta:
         item["epoch"],
         item["created_at"],
         item["updated_at"],
+        _app(item.get("app")),
     )
 
 
@@ -146,25 +183,60 @@ def _enabled(item: object) -> dict[str, Any]:
     return {"identity_id": item["identity_id"], "wg_id": item["wg_id"]}
 
 
-def _listed(account: Account) -> tuple[list[Meta], list[dict[str, Any]], list[dict[str, Any]] | None]:
-    """`GET /v1/me/github-identities`: the identities, the defaults and the enablement (None from a hub before
-    ADR-113); `response_invalid` when malformed."""
+def _workgroup_choice(item: object) -> dict[str, Any]:
+    """One `github_choice` of the hub as it is printed (`response_invalid` when malformed)."""
+    if (
+        not isinstance(item, dict)
+        or not isinstance(item.get("wg_id"), str)
+        or not isinstance(item.get("usable"), list)
+        or not all(isinstance(value, str) for value in item["usable"])
+        or not isinstance(item.get("automatic", 0), str | None)
+        or not isinstance(item.get("usable_others", []), list)
+        or not all(isinstance(value, str) for value in item.get("usable_others", []))
+    ):
+        raise unverified("response_invalid")
+    choice = {"wg_id": item["wg_id"], "usable": item["usable"], "automatic": item["automatic"]}
+    if "usable_others" in item:  # what a task of another owner may choose (ADR-628; absent from an older hub)
+        choice["usable_others"] = item["usable_others"]
+    return choice
+
+
+@dataclass(frozen=True)
+class Listed:
+    """`GET /v1/me/github-identities` as the tool reads it."""
+
+    identities: list[Meta]
+    defaults: list[dict[str, Any]]
+    enablement: list[dict[str, Any]] | None
+    """None from a hub before ADR-113."""
+    choices: list[dict[str, Any]]
+    """Per workgroup the records a task may choose and the one "Automatic" acts with, as the hub computed them
+    (E-58)."""
+
+
+def _listed(account: Account) -> Listed:
+    """`GET /v1/me/github-identities` (`response_invalid` when malformed)."""
     answer = account.call("GET", "/v1/me/github-identities")
-    if not isinstance(answer.get("identities"), list) or not isinstance(answer.get("defaults"), list):
+    if (
+        not isinstance(answer.get("identities"), list)
+        or not isinstance(answer.get("defaults"), list)
+        or not isinstance(answer.get("choices"), list)
+    ):
         raise unverified("response_invalid")
     identities = [_meta(item if isinstance(item, dict) else {}) for item in answer["identities"]]
     defaults = [_default(item if isinstance(item, dict) else {}) for item in answer["defaults"]]
+    choices = [_workgroup_choice(item) for item in answer["choices"]]
     if "enablement" not in answer:
-        return identities, defaults, None
+        return Listed(identities, defaults, None, choices)
     if not isinstance(answer["enablement"], list):
         raise unverified("response_invalid")
-    return identities, defaults, [_enabled(item) for item in answer["enablement"]]
+    return Listed(identities, defaults, [_enabled(item) for item in answer["enablement"]], choices)
 
 
 def list_identities(account: Account) -> tuple[list[Meta], list[dict[str, Any]]]:
     """`GET /v1/me/github-identities`: the identities and the defaults (`response_invalid` when malformed)."""
-    identities, defaults, _enablement = _listed(account)
-    return identities, defaults
+    listed = _listed(account)
+    return listed.identities, listed.defaults
 
 
 def fetch_identity(account: Account, identity: str) -> dict[str, Any] | None:
@@ -178,15 +250,19 @@ def fetch_identity(account: Account, identity: str) -> dict[str, Any] | None:
 
 
 def _author_key(account: Account, header: dict[str, Any], resigner: Resigner | None) -> bytes:
-    """The key of the user or its own-identity agent (ADR-082 section 9.5) or an entitled device; with `resigner` also
-    of a replaced agent of the user within its history (`agent_platform.resign`); `author_not_writer` otherwise."""
+    """The key of the user, its own-identity agent (ADR-082 section 9.5), any other active agent of the user (ADR-432)
+    or an entitled device; with `resigner` also of a replaced agent of the user within its history
+    (`agent_platform.resign`); `author_not_writer` otherwise."""
     author = header.get("author")
     if isinstance(author, str) and author in (account.user_id, account.actor):
         return account.key_of(author)
+    sibling = account.sibling_key(author)
+    if sibling is not None:  # any other active agent of the user (ADR-432)
+        return sibling
     found = device_keys(account, author) if isinstance(author, str) else None
     if found is not None:
         return found[1]
-    key = None if resigner is None else resigner.key(author, header.get("ts"))
+    key = None if resigner is None else resigner.key(author, header.get("ts"), header.get("epoch"))
     if key is None:
         raise Unverifiable("author_not_writer")
     return key
@@ -221,8 +297,8 @@ def open_own(
         body = parse_json(open_credential(ck, record, key))
     except CryptoError as error:
         raise Unverifiable(error.code) from None
-    if not isinstance(body, dict) or not valid_github(body):
-        raise Unverifiable("params_invalid")
+    if not isinstance(body, dict) or not valid_github(body) or is_app(body):
+        raise Unverifiable("params_invalid")  # a person's own record never holds a GitHub App (ADR-681 section 1)
     return checked, body
 
 
@@ -242,8 +318,9 @@ def account_of(body: dict[str, Any]) -> dict[str, Any]:
 def _company_author(account: Account, meta: Meta, revoked: Callable[[], frozenset[str]]) -> dict[str, Any]:
     """A company record whose newest version a revoked agent wrote (superseded by a new pairing or removed by its
     user, `revoked_agents` over the user's logs): no device uses it any more (the runner's reader rule), and nobody but
-    a device can open it to re-sign it, so the next step is to connect it again into the same record; nothing for any
-    other record or when the record cannot be read."""
+    a device can open it to re-sign it, so the next step is to connect it again into the same record - a GitHub App
+    with its App ID and key file (ADR-681), any other company record (only the operator's account can still be one)
+    through the device; nothing for any other record or when the record cannot be read."""
     try:
         answer = fetch_identity(account, meta.id)
     except PlatformError:
@@ -253,25 +330,39 @@ def _company_author(account: Account, meta: Meta, revoked: Callable[[], frozense
     author = header.get("author") if isinstance(header, dict) else None
     if not isinstance(author, str) or author not in revoked():
         return {}
-    return {
-        "code": "author_not_writer",
-        "next": f"agent-platform github connect --org {meta.owner_id} --identity {meta.id}",
-    }
+    connect = f"agent-platform github connect --org {meta.owner_id}"
+    if meta.app is not None:  # a person's token is no company account any more: the App with its key (ADR-681)
+        connect += f" --app-id {meta.app['app_id']} --private-key <file>"
+    return {"code": "author_not_writer", "next": f"{connect} --identity {meta.id}"}
+
+
+def _company_kind(meta: Meta, enablement: list[dict[str, Any]] | None) -> dict[str, Any]:
+    """What `github accounts` names of a company record that holds a GitHub App (ADR-681 section 6): the kind
+    `github_app`, its slug and App ID, and the workgroups it is enabled for (when the hub names the enablement);
+    nothing for any other record."""
+    if meta.app is None:
+        return {}
+    found = {"kind": APP_KIND, "slug": meta.app["slug"], "app_id": meta.app["app_id"]}
+    if enablement is None:
+        return found
+    return {**found, "wg_ids": sorted(item["wg_id"] for item in enablement if item["identity_id"] == meta.id)}
 
 
 def _entry(
     account: Account,
     meta: Meta,
+    *,
     keys: dict[int, bytes],
     resigner: Resigner,
     revoked: Callable[[], frozenset[str]],
+    enablement: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any] | None:
     """One identity as `github accounts` prints it; None when an own record is gone meanwhile."""
     listed = {"id": meta.id, "owner_kind": meta.owner_kind, "primary": meta.primary}
     times = {"version": meta.version, "epoch": meta.epoch, "updated_at": meta.updated_at}
     if meta.owner_kind == ORG:
         company = {**listed, "status": "company", "org_id": meta.owner_id, "created_at": meta.created_at, **times}
-        return {**company, **_company_author(account, meta, revoked)}
+        return {**company, **_company_kind(meta, enablement), **_company_author(account, meta, revoked)}
     answer = fetch_identity(account, meta.id)
     if answer is None:
         return None
@@ -286,15 +377,19 @@ def _entry(
 
 def github_accounts(account: Account) -> dict[str, Any]:
     """`github accounts` (module docstring)."""
-    identities, defaults, enablement = _listed(account)
-    keys = account.cred_keys() if any(meta.owner_kind == USER for meta in identities) else {}
+    listed = _listed(account)
+    keys = account.cred_keys() if any(meta.owner_kind == USER for meta in listed.identities) else {}
     resigner = Resigner(account)  # reads the logs only for a record a former author wrote
     revoked = cache(lambda: revoked_agents([log.state for log in account.user_logs()]))
-    entries = [_entry(account, meta, keys, resigner, revoked) for meta in identities]
+    entries = [
+        _entry(account, meta, keys=keys, resigner=resigner, revoked=revoked, enablement=listed.enablement)
+        for meta in listed.identities
+    ]
     return {
         "identities": [entry for entry in entries if entry is not None],
-        "defaults": defaults,
-        "enablement": enablement,
+        "defaults": listed.defaults,
+        "enablement": listed.enablement,
+        "choices": listed.choices,
     }
 
 
@@ -308,6 +403,10 @@ def names(account: Account) -> dict[str, dict[str, Any]]:
     for entry in listed:
         if entry["status"] == "verified":
             found[entry["id"]] = {"kind": "login", "login": entry["login"]}
+        elif entry["status"] == "company" and entry.get("kind") == APP_KIND:
+            # a GitHub App acts as its bot user (ADR-681 section 6)
+            login = f"{entry['slug']}[bot]"
+            found[entry["id"]] = {"kind": APP_KIND, "login": login, "slug": entry["slug"], "org_id": entry["org_id"]}
         elif entry["status"] == "company":
             found[entry["id"]] = {"kind": "company", "org_id": entry["org_id"]}
     return found
@@ -390,23 +489,19 @@ def set_task_identity(account: Account, task: str, identity: str | None) -> dict
 # --- company accounts ---
 
 
-def org_device(account: Account, org: str, device: str | None) -> tuple[str, Keys]:
-    """The device for a company account's `github.connect`: one of `GET /v1/me/devices` listed for `org` (the named
-    one, else online first) that the org's verified log entitles to the user's `CK`; only an admin may ask."""
+def org_device(account: Account, org: str, device: str | None, purpose: str = REQUEST) -> tuple[str, Keys]:
+    """The device for a company account's `github.connect`: the named one of `GET /v1/me/devices` listed for `org`,
+    else the one the hub prefers for the purpose among the devices of `org` (`devicereq.for_purpose`), that the org's
+    verified log entitles to the user's `CK` (the tool's zero-trust check); only an admin may ask."""
     log = account.org_log(uuid_argument(org))
     if not log.state.is_admin(account.user_id):
         raise PlatformError("not_admin")
     readers = cred_readers([log.state], account.user_id, excluded(account, log)) - {account.user_id}
-    wanted = None if device is None else uuid_argument(device)
-    rows = [
-        row
-        for row in rows_of(account.call("GET", "/v1/me/devices"), "devices")
-        if row.get("org_id") == org and row.get("device_id") in readers and wanted in (None, row["device_id"])
-    ]
-    if not rows:
+    rows, preferred = for_purpose(account, purpose, org=org)
+    chosen = preferred if device is None else uuid_argument(device)
+    listed = {row.get("device_id") for row in rows}  # the hub lists the devices of `org` only
+    if chosen is None or chosen not in listed or chosen not in readers:
         raise PlatformError("no_device")
-    rows.sort(key=lambda row: (row.get("online") is not True, row["device_id"]))
-    chosen = str(rows[0]["device_id"])
     found = log.state.principals[chosen]
     return chosen, (b64u_decode(found.kem, 32), b64u_decode(found.sig, 32))
 
@@ -459,6 +554,9 @@ def _store_once(
     record = seal_credential(key, fields, body_json(body), account.signer.sig)
     del key  # the admin cannot read the record back (module docstring)
     put = {"owner_id": org, "record": record, "expected_version": expected, "key": {"epoch": epoch, "wraps": wraps}}
+    app = app_of(body)
+    if app is not None:  # the public part of a GitHub App for the hub (ADR-681 section 1)
+        put["app"] = {"app_id": app.app_id, "slug": app.slug}
     try:
         answer = account.call("PUT", f"/v1/github-identities/{segment(record_id)}", put)
     except PlatformError as error:
@@ -557,11 +655,23 @@ def rewrap_own(account: Account, resigner: Resigner | None = None) -> int:
 # --- the connect of a company account (`github connect --org`) ---
 
 
+def company_failure(found: dict[str, Any]) -> None:
+    """A company connect the device ended before any call to GitHub because the organization is not the operator's
+    (`flow_unavailable`, ADR-681): `github_app_refused` (`token_company`), as the answer of an older device that still
+    ran the flow (`connected_company`)."""
+    if found["step"] == "failed" and found["code"] == "flow_unavailable":
+        raise PlatformError("github_app_refused", reason="token_company")
+
+
 def connected_company(account: Account, args: Any, found: dict[str, Any]) -> dict[str, Any]:
-    """The result of a finished company connect: the body stored for `args.org`, never printed."""
+    """The result of a finished company connect: the body stored for `args.org`, never printed. Only the operator's
+    account (`source` `operator`, ADR-078 section 7) is stored this way; a person's token is no company account
+    (ADR-681): any other body is `github_app_refused` (`token_company`) and nothing is stored."""
     body = found.get("body")
     if not isinstance(body, dict):
         raise PlatformError("device_request_failed", failure="params_invalid")
+    if body.get("source") != OPERATOR:
+        raise PlatformError("github_app_refused", reason="token_company")
     stored = store_company(account, args.org, body, args.identity)
     return {
         "status": "connected",

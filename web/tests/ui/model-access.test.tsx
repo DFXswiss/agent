@@ -1,7 +1,6 @@
 // U-WEB-ui-model-access (KOR-50, ADR-081): the two fallback settings in the section "Model access", the section "Model
-// access and quotas" of the active organization (own subscription with windows or "not readable" and the last observed
-// limit, the operator's subscriptions, DFX access, the card "My subscriptions" as the one count) and the model switch
-// line of the task view.
+// access and quotas" of the active organization (the link to the subscriptions – their one place, ADR-642 –, the
+// operator's subscriptions, DFX access) and the model switch line of the task view.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { formatClock, localTimeZone } from '../../src/core/i18n';
@@ -14,6 +13,7 @@ import { ModelSection } from '../../src/ui/settings/sections/model';
 import { ModelQuotasSection, section } from '../../src/ui/settings/sections/model-quotas';
 import { ModelSwitchLine } from '../../src/ui/screens/task/ModelSwitchLine';
 import { switchRow } from '../core/credentials/switch-rows';
+import { answer as summaryAnswer, SUMMARY, variant } from '../core/subscriptions/answer';
 import { sessionRow, taskRow, taskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
 
@@ -123,35 +123,40 @@ describe('fallback settings', () => {
 });
 
 describe('model access and quotas', () => {
-  it('registers the section', () => {
-    expect(section).toMatchObject({ id: 'model-quotas', order: 65, titleKey: 'model.org.title' });
+  it('registers the section on the page "Model access" (ADR-642)', () => {
+    expect(section).toMatchObject({ id: 'model-quotas', page: 'access', order: 65, titleKey: 'model.org.title' });
   });
 
-  it('shows the own and the operator subscriptions with state, share and release, DFX access, and no count of its own', async () => {
+  it('links the subscriptions and shows the operator subscriptions with state, share and release, DFX access', async () => {
     // before the releases (a window whose reset has passed is free again)
     vi.useFakeTimers({ now: Date.parse(AT), toFake: ['Date'] });
     const t = await taskWorld();
     let answer: () => unknown = () => QUOTAS;
     t.client.on(`GET /v1/orgs/${t.org}/quotas`, () => answer());
     t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [] }));
+    // the card's figures are the hub's summary (ADR-091 section 3b)
+    t.client.on(SUMMARY, () => summaryAnswer(Date.parse(AT), variant(Date.parse(AT), [])));
     // without an active organization nothing is read
     mount(t, [{ path: '/settings', element: <ModelQuotasSection /> }], '/settings');
     expect(screen.queryByTestId('model-quotas.loading')).toBeNull();
     expect(t.client.of(`GET /v1/orgs/${t.org}/quotas`)).toHaveLength(0);
     act(() => setActiveOrg(t.store, t.org));
-    const bars = await screen.findByTestId('model-quotas.own.bars');
-    // the one count of the subscriptions is the card "My subscriptions" (ADR-091 section 3b), never a second figure
-    // of this answer (a hub of an older release still sends one)
-    expect(await screen.findByTestId('subscriptions.card')).toBeVisible();
-    expect(screen.queryByTestId('model-quotas.summary')).toBeNull();
-    expect(screen.queryByText(/available · \d+ used up/)).toBeNull();
-    // what is left, as on the page "My subscriptions"
-    expect(bars).toHaveTextContent(`5 hours: 0% free · release ${clock(LATER)}`);
-    expect(bars).toHaveTextContent('Week, opus: 70% free');
+    const rows = await screen.findAllByTestId('model-quotas.subscription');
+    // the subscriptions with what is left, the own one included, are on the overview only (rule E-61, ADR-642): a link,
+    // never the card "My subscriptions", the own subscription's windows or a count of this answer (an older hub still
+    // sends one)
+    expect(screen.getByTestId('model-quotas.subscriptions')).toHaveAttribute('href', '/subscriptions');
+    expect(screen.getByTestId('model-quotas.subscriptions')).toHaveTextContent('Go to your AI subscriptions');
+    expect(screen.queryByTestId('subscriptions.card')).toBeNull();
+    expect(screen.queryByTestId('model-quotas.own.bars')).toBeNull();
+    // the last observed limit of the own subscription stays here, its one place
+    expect(screen.getByTestId('model-quotas.own')).toHaveTextContent('Your subscription');
     expect(screen.getByTestId('model-quotas.own.limited')).toHaveTextContent(
       `Last observed limit: ${clock(AT)} – free from ${clock(LATER)}`,
     );
-    const rows = screen.getAllByTestId('model-quotas.subscription');
+    expect(screen.queryByTestId('model-quotas.summary')).toBeNull();
+    expect(screen.queryByText(/available · \d+ used up/)).toBeNull();
+    expect(t.client.of('GET /v1/me/subscriptions')).toHaveLength(0);
     expect(rows.map((row) => row.dataset.state)).toEqual(['exhausted', 'usable', 'blocked', 'later', 'exhausted']);
     const [a, b, c, d, e] = rows as [HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement];
     expect(within(a).getByTestId('model-quotas.subscription.state')).toHaveTextContent('used up');
@@ -178,9 +183,8 @@ describe('model access and quotas', () => {
       summary: { usable: 0, exhausted: 0, next_release: null },
     });
     fireEvent.click(screen.getByTestId('model-quotas.reload'));
-    expect(await screen.findByTestId('model-quotas.own.unreadable')).toHaveTextContent('Not readable');
-    expect(screen.queryByTestId('model-quotas.own.limited')).toBeNull();
-    expect(screen.getByTestId('model-quotas.operator.empty')).toBeVisible();
+    expect(await screen.findByTestId('model-quotas.operator.empty')).toBeVisible();
+    expect(screen.queryByTestId('model-quotas.own')).toBeNull();
     expect(screen.getByTestId('model-quotas.platform')).toHaveAttribute('data-available', 'no');
     // no own subscription, the organization does not use the operator's
     answer = () => ({
@@ -189,8 +193,7 @@ describe('model access and quotas', () => {
       platform: { available: false },
     });
     fireEvent.click(screen.getByTestId('model-quotas.reload'));
-    expect(await screen.findByTestId('model-quotas.own.none')).toBeVisible();
-    expect(screen.getByTestId('model-quotas.operator.not-granted')).toBeVisible();
+    expect(await screen.findByTestId('model-quotas.operator.not-granted')).toBeVisible();
     answer = () => {
       throw new HubError('not_found', 404);
     };

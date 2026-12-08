@@ -1,16 +1,19 @@
 """U-HUB-contexts (pull-request links): the opaque tags of ADR-072 section 8 and the pull-request index of ADR-084
 section 1 - sealed bodies, a person's link by address and its removal, the device's link replacing a person's, the
-list of a workgroup or task with its cursor, the rights (also of the user's agent, ADR-056) and the audit rows."""
+list of a workgroup or task with its cursor, the rights (also of the user's agent, ADR-056) and the audit rows; the
+outcome on every row and the counts on the task row (contracts/changes/PR-LINKS.md)."""
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
 import pytest
 
 from agent_hub.crypto import context
-from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.encoding import format_time, parse_time
 from tests.platform.hub.agents.support import agent_client
 from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints, error
 from tests.platform.hub.orgs.support import Actor, new_id
@@ -18,6 +21,8 @@ from tests.platform.hub.tasks.support import audit_rows
 
 TAG = context.pr_link_tag(context.pr_link_key(WK), "example-org/example-repo", 17)
 OTHER = context.pr_link_tag(context.pr_link_key(WK), "example-org/example-repo", 18)
+OPEN = {"outcome": None, "outcome_at": None}
+"""The outcome of a link nothing was reported for (contracts/changes/PR-LINKS.md)."""
 
 
 def post(checkpoints: Checkpoints, session: str, device: Actor | None = None, **changes: Any) -> tuple[int, Any]:
@@ -37,7 +42,7 @@ def test_a_pull_request_leads_to_its_task(checkpoints: Checkpoints) -> None:
     # one row of its own for the registration; the repeat changed nothing (ADR-063: the generic row)
     linked = audit_rows(checkpoints.outbox.desk, "session.pr_linked")
     assert [(row[0], row[2], row[3]) for row in linked] == [("device", TAG, {"epoch": 1})]
-    found = {"task_id": task, "session_id": session, "linked_by": None, "sealed": None, "created_at": at}
+    found = {"task_id": task, "session_id": session, "linked_by": None, "sealed": None, "created_at": at, **OPEN}
     for client in (scene.writer.browser, scene.reader.browser, agent_client(hub, UUID(scene.reader.id))):
         assert error(client.get(path)) == (200, found)
     for client in (scene.stranger.browser, agent_client(hub, UUID(scene.stranger.id))):
@@ -114,6 +119,7 @@ def test_a_device_link_carries_its_sealed_body_and_is_listed(checkpoints: Checkp
         "session_id": session,
         "linked_by": None,
         "created_at": at,
+        **OPEN,
     }
     single = {key: value for key, value in row.items() if key not in ("epoch", "tag")}
     assert error(scene.reader.browser.get(f"{links(checkpoints)}/1/{TAG}")) == (200, single)
@@ -125,6 +131,77 @@ def test_a_device_link_carries_its_sealed_body_and_is_listed(checkpoints: Checkp
     malformed = {"session_id": session, "epoch": 1, "tag": OTHER, "sealed": "AAAA"}
     refused = checkpoints.client().post("/v1/device/pr-links", json=malformed, extensions=NOT_CONTRACT)
     assert error(refused) == (400, {"error": "request_invalid", "detail": {"pointers": ["/sealed"]}})
+
+
+def test_a_device_of_the_workgroup_reads_one_link(checkpoints: Checkpoints) -> None:
+    """CI-02 (spec 16 section 18.6): any device assigned to the workgroup reads one link by its tag - the CI controller
+    of one device attributes a pull request a session of another device created; another workgroup names nothing."""
+    hub, scene = checkpoints.outbox.hub, checkpoints.scene
+    task, session = checkpoints.outbox.session()
+    body = sealed(task, f"device:{session}")
+    at = format_time(hub.clock())
+    assert post(checkpoints, session, sealed=body) == (200, {"replayed": False})
+    path = f"/v1/device/pr-links/{scene.wg}/1/{TAG}"
+    single = {"task_id": task, "session_id": session, "linked_by": None, "sealed": body, "created_at": at, **OPEN}
+    for device in (None, scene.other_device):
+        assert error(checkpoints.client(device).get(path)) == (200, single)
+    assert error(checkpoints.client(scene.other_device).get(f"/v1/device/pr-links/{scene.wg}/1/{OTHER}")) == (
+        404,
+        {"error": "not_found"},
+    )
+    assert link(checkpoints, task, tag=OTHER, sealed=sealed(task, f"user:{scene.writer.id}", tag=OTHER))[0] == 201
+    person = error(checkpoints.client(scene.other_device).get(f"/v1/device/pr-links/{scene.wg}/1/{OTHER}"))
+    assert (person[0], person[1]["session_id"], person[1]["linked_by"]) == (200, None, scene.writer.id)
+    for wg in (scene.draft.default_wg, new_id()):  # a workgroup the device is not assigned to names nothing
+        assert error(checkpoints.client().get(f"/v1/device/pr-links/{wg}/1/{TAG}")) == (404, {"error": "not_found"})
+    for epoch, tag in (("0", TAG), ("2147483648", TAG), ("x", TAG), ("1", "short")):
+        found = checkpoints.client().get(f"/v1/device/pr-links/{scene.wg}/{epoch}/{tag}", extensions=NOT_CONTRACT)
+        assert error(found) == (404, {"error": "not_found"})
+
+
+def test_the_registering_session_reseals_its_link(checkpoints: Checkpoints) -> None:
+    """CI-02: a replay by the session that registered the link replaces only its sealed body; another session of the
+    task, or no body, changes nothing. The case: the session adopted the pull request (it did not create it), and a
+    runner from before CI-02 sealed that link without the adopted mark; the updated runner registers it once more,
+    now marked adopted. (A session that created the pull request never registers an adoption of it: its runner settles
+    such an operation without a registration, `contexts.store.settle_own_adoptions`.)"""
+    scene, desk = checkpoints.scene, checkpoints.outbox.desk
+    task, session = checkpoints.outbox.session()
+    first = sealed(task, f"device:{session}")  # sealed before CI-02, without the adopted mark
+    assert post(checkpoints, session, sealed=first) == (200, {"replayed": False})
+    adopted = context.seal_pr_link(
+        BODY_KEY,
+        wg_id=scene.wg,
+        epoch=1,
+        tag=TAG,
+        task_id=task,
+        origin=f"device:{session}",
+        repo="Example-Org/Example-Repo",
+        number=17,
+        adopted=True,
+    )
+    path = f"/v1/device/pr-links/{scene.wg}/1/{TAG}"
+    before = error(checkpoints.client().get(path))[1]
+    assert post(checkpoints, session, sealed=adopted) == (200, {"replayed": True})
+    after = error(checkpoints.client().get(path))[1]
+    assert after == {**before, "sealed": adopted}  # only the body changed
+    assert post(checkpoints, session) == (200, {"replayed": True})  # no body: kept
+    assert post(checkpoints, session, sealed=adopted) == (200, {"replayed": True})  # the same body: unchanged
+    # another session of the same task on this device (a subagent) cannot replace the body
+    child = new_id()
+    desk.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth, state,"
+        " created_at) SELECT %s, task_id, org_id, wg_id, owner_id, device_id, id, 1, 'working', now()"
+        " FROM hub.session WHERE id = %s",
+        child,
+        session,
+    )
+    assert post(checkpoints, child, sealed=first) == (200, {"replayed": True})
+    assert error(checkpoints.client().get(path))[1]["sealed"] == adopted
+    assert len(audit_rows(desk, "session.pr_linked")) == 1
+    assert [(row[0], row[2], row[3]) for row in audit_rows(desk, "session.pr_resealed")] == [
+        ("device", TAG, {"epoch": 1})
+    ]
 
 
 def test_a_person_links_a_pull_request_by_its_address(checkpoints: Checkpoints) -> None:
@@ -140,6 +217,7 @@ def test_a_person_links_a_pull_request_by_its_address(checkpoints: Checkpoints) 
         "session_id": None,
         "linked_by": scene.writer.id,
         "created_at": at,
+        **OPEN,
     }
     assert link(checkpoints, task, sealed=body) == (201, {"created": True, "link": row})
     hub.clock.advance(5)
@@ -201,7 +279,7 @@ def test_the_device_link_replaces_a_persons_link(checkpoints: Checkpoints) -> No
     at = format_time(hub.clock())
     body = sealed(task, f"device:{session}")
     assert post(checkpoints, session, sealed=body) == (200, {"replayed": False})
-    single = {"task_id": task, "session_id": session, "linked_by": None, "sealed": body, "created_at": at}
+    single = {"task_id": task, "session_id": session, "linked_by": None, "sealed": body, "created_at": at, **OPEN}
     assert error(scene.writer.browser.get(f"{links(checkpoints)}/1/{TAG}")) == (200, single)
     assert [(r[0], r[1], r[2], r[3]) for r in audit_rows(desk, "pr.linked")][1:] == [
         ("device", UUID(checkpoints.outbox.device.id), TAG, {"epoch": 1, "replaced": True})
@@ -284,6 +362,57 @@ def test_malformed_list_queries_are_refused(
     found = checkpoints.scene.reader.browser.get(links(checkpoints), params=query, extensions=NOT_CONTRACT)
     detail = {} if pointer is None else {"detail": {"pointers": [pointer]}}
     assert error(found) == (400, {"error": "request_invalid", **detail})
+
+
+# --- PR-LINKS: the outcome on every link row and the links of a task on its row ------------------------------------
+
+FIXTURES = Path(__file__).resolve().parents[4] / "contracts/fixtures/api"
+SHARED = FIXTURES / "workgroup-pr-links.response/valid/outcomes.json"
+COUNTS = FIXTURES / "task-get.response/valid/pr-links.json"
+
+
+def test_the_hub_produces_the_shared_fixture_of_outcomes(checkpoints: Checkpoints) -> None:
+    """The links of one task with what became of them (contracts/changes/PR-LINKS.md): the hub serves the stored
+    outcome and its time on every row - list, one tag (browser and device) - and the counts on the task row; the web
+    client (`web/tests/ui/pull-outcomes.test.tsx`) renders and the tool (`tests/platform/tool/test_pulls.py`) prints
+    the same fixture."""
+    scene, desk = checkpoints.scene, checkpoints.outbox.desk
+    shared = json.loads(SHARED.read_text())
+    task, session = checkpoints.outbox.session()
+    names = {
+        shared["items"][0]["task_id"]: task,
+        shared["items"][0]["session_id"]: session,
+        shared["items"][3]["linked_by"]: scene.writer.id,
+    }
+    for item in shared["items"]:
+        desk.execute(
+            "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, linked_by, sealed, created_at, outcome,"
+            " outcome_at, outcome_seen_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            scene.wg,
+            item["epoch"],
+            item["tag"],
+            task,
+            item["session_id"] and session,
+            item["linked_by"] and scene.writer.id,
+            item["sealed"],
+            parse_time(item["created_at"]),
+            item["outcome"],
+            None if item["outcome_at"] is None else parse_time(item["outcome_at"]),
+            None if item["outcome_at"] is None else parse_time(item["outcome_at"]),
+        )
+    expected = [{key: names.get(value, value) for key, value in item.items()} for item in shared["items"]]
+    status, page = error(scene.reader.browser.get(links(checkpoints), params={"task": task}))
+    assert (status, page) == (200, {"items": expected, "next_cursor": None})
+    merged = {key: value for key, value in expected[0].items() if key not in ("epoch", "tag")}
+    assert error(scene.reader.browser.get(f"{links(checkpoints)}/1/{expected[0]['tag']}")) == (200, merged)
+    assert error(checkpoints.client().get(f"/v1/device/pr-links/{scene.wg}/1/{expected[0]['tag']}")) == (200, merged)
+    row = error(scene.reader.browser.get(f"/v1/tasks/{task}"))[1]["task"]
+    counts = json.loads(COUNTS.read_text())["task"]
+    assert (row["pr_links"], row["pr_open"]) == (counts["pr_links"], counts["pr_open"]) == (4, 2)
+    # a task without links names none
+    other, _ = checkpoints.outbox.session()
+    row = error(scene.reader.browser.get(f"/v1/tasks/{other}"))[1]["task"]
+    assert (row["pr_links"], row["pr_open"]) == (0, 0)
 
 
 def test_exactly_one_origin_per_row(checkpoints: Checkpoints) -> None:

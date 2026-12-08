@@ -115,7 +115,8 @@
             "test.run",
             "browser.action",
             "browser.state",
-            "mac.state"
+            "mac.state",
+            "ci.check"
           ]
         },
         "ref": {
@@ -535,6 +536,622 @@
       ],
       "additionalProperties": false
     },
+    "ticket_field_name": {
+      "type": "string",
+      "description": "the name of a custom field (ADR-455 section 2): 1-60 characters, single line; unique in its topic, case-insensitive (checked by the clients)",
+      "pattern": "^[^\r\n]{1,60}$"
+    },
+    "ticket_date": {
+      "type": "string",
+      "description": "a calendar date YYYY-MM-DD of the years 0001-9999 (ADR-455 section 2); the pattern checks the form only, the clients also refuse a day the month does not have (2024-02-31) and the year 0000",
+      "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"
+    },
+    "ticket_integer": {
+      "type": "integer",
+      "description": "an integer value or bound of a custom field (ADR-455 section 2), within the exact range of IEEE doubles",
+      "minimum": -9007199254740991,
+      "maximum": 9007199254740991
+    },
+    "ticket_field_option": {
+      "type": "object",
+      "description": "one option of a single or multi choice field (ADR-455 section 2); never removed, archived instead",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "label": {
+          "type": "string",
+          "description": "1-60 characters, single line",
+          "pattern": "^[^\r\n]{1,60}$"
+        },
+        "archived": {
+          "type": "boolean",
+          "description": "true: kept for the values that hold it, offered no more for new values"
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ],
+      "additionalProperties": false
+    },
+    "ticket_field_integer": {
+      "type": "object",
+      "description": "an integer field with optional bounds (min <= max, checked by the clients)",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "name": {
+          "$ref": "#/$defs/ticket_field_name"
+        },
+        "type": {
+          "type": "string",
+          "const": "integer"
+        },
+        "min": {
+          "$ref": "#/$defs/ticket_integer"
+        },
+        "max": {
+          "$ref": "#/$defs/ticket_integer"
+        },
+        "archived": {
+          "type": "boolean",
+          "description": "true: the field is kept for its values and offered no more"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "type"
+      ],
+      "additionalProperties": false
+    },
+    "ticket_field_choice": {
+      "type": "object",
+      "description": "a single or multi choice field with its options (at most 50; option IDs unique in the field and at most 400 options in all fields of the topic, checked by the clients)",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "name": {
+          "$ref": "#/$defs/ticket_field_name"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "single",
+            "multi"
+          ]
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ticket_field_option"
+          },
+          "minItems": 0,
+          "maxItems": 50
+        },
+        "archived": {
+          "type": "boolean",
+          "description": "true: the field is kept for its values and offered no more"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "type",
+        "options"
+      ],
+      "additionalProperties": false
+    },
+    "ticket_field_text": {
+      "type": "object",
+      "description": "a single-line text field; unique: no two tasks of the topic hold the same value (case-insensitive, trimmed; checked by the clients, ADR-455 section 2)",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "name": {
+          "$ref": "#/$defs/ticket_field_name"
+        },
+        "type": {
+          "type": "string",
+          "const": "text"
+        },
+        "unique": {
+          "type": "boolean"
+        },
+        "archived": {
+          "type": "boolean",
+          "description": "true: the field is kept for its values and offered no more"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "type"
+      ],
+      "additionalProperties": false
+    },
+    "ticket_field_plain": {
+      "type": "object",
+      "description": "a date field (YYYY-MM-DD) or a yes/no field (bool)",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "name": {
+          "$ref": "#/$defs/ticket_field_name"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "date",
+            "bool"
+          ]
+        },
+        "archived": {
+          "type": "boolean",
+          "description": "true: the field is kept for its values and offered no more"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "type"
+      ],
+      "additionalProperties": false
+    },
+    "body_topic_fields": {
+      "type": "object",
+      "description": "The custom fields of a topic (ADR-455 section 2), the full set; header ref = the topic ID, the newest verified event of a ref wins. A field or option is never removed but archived; field IDs are unique in the set and the fields hold at most 400 options together (checked by the clients). The bounds keep the largest body below max_ct_bytes (docs/platform/decisions/TICKETS.md decision 2).",
+      "properties": {
+        "fields": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ticket_field_integer"
+              },
+              {
+                "$ref": "#/$defs/ticket_field_choice"
+              },
+              {
+                "$ref": "#/$defs/ticket_field_text"
+              },
+              {
+                "$ref": "#/$defs/ticket_field_plain"
+              }
+            ]
+          },
+          "minItems": 0,
+          "maxItems": 50
+        }
+      },
+      "required": [
+        "fields"
+      ],
+      "additionalProperties": false
+    },
+    "ticket_field_value": {
+      "description": "the value of one custom field (ADR-455 section 2): an integer, a string (an option ID of a single choice field, a text of 1-500 characters on one line or a date YYYY-MM-DD), the option IDs of a multi choice field, or a boolean",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ticket_integer"
+        },
+        {
+          "type": "string",
+          "pattern": "^[^\r\n]{1,500}$"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "minItems": 0,
+          "maxItems": 50
+        },
+        {
+          "type": "boolean"
+        }
+      ]
+    },
+    "body_task_fields": {
+      "type": "object",
+      "description": "The custom field values and labels of a task (ADR-455 sections 2 and 3), the full current set; header wg = the workgroup, task = the task. The newest verified event of a task wins; a field without a value is absent. Values belong to the task, also when it moves to another topic.",
+      "properties": {
+        "values": {
+          "type": "object",
+          "description": "field ID -> value, at most 50 (the bounds keep the largest body below max_ct_bytes, docs/platform/decisions/TICKETS.md decision 2)",
+          "propertyNames": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/ticket_field_value"
+          },
+          "maxProperties": 50
+        },
+        "labels": {
+          "type": "array",
+          "description": "the IDs of the task's labels (refs of label.profile events), at most 20",
+          "items": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "minItems": 0,
+          "maxItems": 20
+        }
+      },
+      "required": [
+        "values",
+        "labels"
+      ],
+      "additionalProperties": false
+    },
+    "label_color": {
+      "type": "string",
+      "description": "the color of a label (ADR-455 section 3), a closed list",
+      "enum": [
+        "gray",
+        "red",
+        "orange",
+        "yellow",
+        "green",
+        "blue",
+        "purple",
+        "pink"
+      ]
+    },
+    "body_label_profile": {
+      "type": "object",
+      "description": "A label of the organization's captured tasks (ADR-455 section 3); header ref = the label ID, the newest verified event of a ref wins.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "1-50 characters, single line",
+          "pattern": "^[^\r\n]{1,50}$"
+        },
+        "color": {
+          "$ref": "#/$defs/label_color"
+        },
+        "archived": {
+          "type": "boolean",
+          "description": "true: kept on the tasks that carry it, offered no more"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "view_column": {
+      "type": "string",
+      "description": "a column of the dashboard (ADR-455 sections 5 and 6): number, title, status, urgency, assignee (the person), topic, github_org, github_repo, labels, workgroup, created, activity (last activity), or field:<field ID> for a custom field",
+      "pattern": "^(number|title|status|urgency|assignee|topic|github_org|github_repo|labels|workgroup|created|activity|field:[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$"
+    },
+    "view_group_by": {
+      "type": "string",
+      "description": "what the rows of a view are grouped by (ADR-455 section 5a): topic, labels, status, urgency, assignee (the person), or field:<field ID> for a custom field; absent: no groups",
+      "pattern": "^(topic|labels|status|urgency|assignee|field:[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$"
+    },
+    "view_group_key": {
+      "type": "string",
+      "description": "the key of one group (ADR-455 section 5a): a status code (todo, inProgress, completed), an urgency code (low, normal, high, urgent), a UUID (a topic, label, person or option ID) or none (the group without a value)",
+      "pattern": "^(todo|inProgress|completed|low|normal|high|urgent|none|[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$"
+    },
+    "view_field_filter": {
+      "type": "object",
+      "description": "a filter on one custom field (ADR-455 section 5): min/max for an integer field, from/to for a date field, options (any of them) for a choice field, bool (yes, no or empty) for a yes/no field, text (contained, case-insensitive, 1-200 characters like the title search) for a text field",
+      "properties": {
+        "min": {
+          "$ref": "#/$defs/ticket_integer"
+        },
+        "max": {
+          "$ref": "#/$defs/ticket_integer"
+        },
+        "from": {
+          "$ref": "#/$defs/ticket_date"
+        },
+        "to": {
+          "$ref": "#/$defs/ticket_date"
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "minItems": 1,
+          "maxItems": 50
+        },
+        "bool": {
+          "type": "string",
+          "enum": [
+            "yes",
+            "no",
+            "empty"
+          ]
+        },
+        "text": {
+          "type": "string",
+          "pattern": "^[^\r\n]{1,200}$"
+        }
+      },
+      "minProperties": 1,
+      "additionalProperties": false
+    },
+    "view_task_number": {
+      "type": "integer",
+      "description": "a bound of the task number range (ADR-455 section 5): the number of a task in its organization",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "view_number_range": {
+      "type": "object",
+      "description": "a task number range (ADR-455 section 5): min and/or max, both included",
+      "properties": {
+        "min": {
+          "$ref": "#/$defs/view_task_number"
+        },
+        "max": {
+          "$ref": "#/$defs/view_task_number"
+        }
+      },
+      "minProperties": 1,
+      "additionalProperties": false
+    },
+    "view_date_range": {
+      "type": "object",
+      "description": "a range of calendar days (ADR-455 section 5): from and/or to, both included, in the time zone of the reader",
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/ticket_date"
+        },
+        "to": {
+          "$ref": "#/$defs/ticket_date"
+        }
+      },
+      "minProperties": 1,
+      "additionalProperties": false
+    },
+    "view_filters": {
+      "type": "object",
+      "description": "the filters of the dashboard kept in a view (ADR-455 section 6); every filter is optional, an absent filter does not narrow",
+      "properties": {
+        "number": {
+          "$ref": "#/$defs/view_number_range",
+          "description": "only the tasks whose number lies in the range"
+        },
+        "created": {
+          "$ref": "#/$defs/view_date_range",
+          "description": "only the tasks created on a day of the range"
+        },
+        "activity": {
+          "$ref": "#/$defs/view_date_range",
+          "description": "only the tasks whose last activity lies on a day of the range"
+        },
+        "orgs": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "minItems": 0,
+          "maxItems": 100
+        },
+        "workgroups": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "minItems": 0,
+          "maxItems": 100
+        },
+        "state": {
+          "$ref": "../common.json#/$defs/task_state"
+        },
+        "overview": {
+          "type": "string",
+          "description": "the open tasks of one overview of the start page (working, waiting, no_agent: the hub's query overview) or of one of its finer situations (HOT-53: the hub's query situation; each lies in exactly one overview)",
+          "enum": [
+            "working",
+            "waiting",
+            "no_agent",
+            "answer",
+            "person",
+            "merge",
+            "decision",
+            "stuck",
+            "paused",
+            "result",
+            "todo"
+          ]
+        },
+        "status": {
+          "$ref": "../common.json#/$defs/task_status"
+        },
+        "urgency": {
+          "$ref": "../common.json#/$defs/task_urgency"
+        },
+        "assignee": {
+          "description": "a person, or none: tasks without a person",
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "string",
+              "const": "none"
+            }
+          ]
+        },
+        "topic": {
+          "description": "a topic, or none: tasks without a topic",
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "string",
+              "const": "none"
+            }
+          ]
+        },
+        "github_org": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$"
+        },
+        "github_repo": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9_.-]{1,100}$"
+        },
+        "labels": {
+          "type": "array",
+          "description": "tasks that carry every one of these labels",
+          "items": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "minItems": 0,
+          "maxItems": 20
+        },
+        "fields": {
+          "type": "object",
+          "description": "field ID -> filter on that custom field, at most 20 (the bounds keep the largest view below max_ct_bytes, docs/platform/decisions/TICKETS.md decision 2)",
+          "propertyNames": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/view_field_filter"
+          },
+          "maxProperties": 20
+        },
+        "mine": {
+          "type": "boolean",
+          "description": "only the tasks of the person who applies the view"
+        },
+        "search": {
+          "type": "string",
+          "description": "the title search, 1-200 characters on one line",
+          "pattern": "^[^\r\n]{1,200}$"
+        },
+        "title": {
+          "type": "string",
+          "description": "the title column's filter of an earlier version, 1-200 characters on one line: read as the search only when `search` is not set, ignored beside it; no client writes it any more (ADR-455 section 5)",
+          "pattern": "^[^\r\n]{1,200}$"
+        },
+        "not_unique": {
+          "type": "boolean",
+          "const": true,
+          "description": "only the tasks whose value of a unique text field another task of the topic holds as well (ADR-455 section 2)"
+        }
+      },
+      "additionalProperties": false
+    },
+    "view_sort": {
+      "type": "object",
+      "properties": {
+        "column": {
+          "$ref": "#/$defs/view_column"
+        },
+        "direction": {
+          "type": "string",
+          "enum": [
+            "asc",
+            "desc"
+          ]
+        }
+      },
+      "required": [
+        "column",
+        "direction"
+      ],
+      "additionalProperties": false
+    },
+    "body_view_profile": {
+      "type": "object",
+      "description": "A saved view of the task dashboard (ADR-455 section 6); header ref = the view ID. Owned by the author of the first event of a ref: the newest verified event of that author wins, an event of another member on that ref is ignored (checked by the clients).",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "1-100 characters, single line",
+          "pattern": "^[^\r\n]{1,100}$"
+        },
+        "shared": {
+          "type": "boolean",
+          "description": "true: listed for every member of the organization; false: listed for its author only (sealed under the organization key all the same)"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "list",
+            "table"
+          ]
+        },
+        "filters": {
+          "$ref": "#/$defs/view_filters"
+        },
+        "columns": {
+          "type": "array",
+          "description": "the ordered columns of the table (unique, checked by the clients)",
+          "items": {
+            "$ref": "#/$defs/view_column"
+          },
+          "minItems": 0,
+          "maxItems": 100
+        },
+        "sort": {
+          "$ref": "#/$defs/view_sort"
+        },
+        "widths": {
+          "type": "object",
+          "description": "column -> width in pixels",
+          "propertyNames": {
+            "$ref": "#/$defs/view_column"
+          },
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 20,
+            "maximum": 2000
+          },
+          "maxProperties": 100
+        },
+        "deleted": {
+          "type": "boolean",
+          "description": "true: the view is removed from the lists"
+        },
+        "titles": {
+          "type": "object",
+          "description": "column -> the name the table shows for it (e.g. Name for title, Zuständig for assignee), 1-60 characters on one line (ADR-455 section 6)",
+          "propertyNames": {
+            "$ref": "#/$defs/view_column"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^[^\r\n]{1,60}$"
+          },
+          "maxProperties": 100
+        },
+        "group_by": {
+          "$ref": "#/$defs/view_group_by"
+        },
+        "collapsed": {
+          "type": "array",
+          "description": "the groups shown collapsed (ADR-455 section 5a); a key that no group has is ignored",
+          "items": {
+            "$ref": "#/$defs/view_group_key"
+          },
+          "minItems": 0,
+          "maxItems": 200
+        }
+      },
+      "required": [
+        "name",
+        "shared",
+        "mode",
+        "filters",
+        "columns",
+        "sort"
+      ],
+      "additionalProperties": false
+    },
     "body_prompt": {
       "type": "object",
       "properties": {
@@ -698,6 +1315,18 @@
         "unsigned_commits": {
           "type": "boolean",
           "description": "github.commit may leave a commit unsigned when its request asks signing none (FIX-03; github.rebase and the branch keeper never write an unsigned commit); default false: every commit of a task is signed or refused"
+        },
+        "fixed_tasks": {
+          "type": "object",
+          "description": "the fixed task of a repository in this workgroup (spec 16 sections 17.3 and 17.9, D-12, CI-04): owner/name lower case -> task ID; the CI area of a runner drives the platform browser of agent-ci setup only for the main session of a task named here; absent or empty: none",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]{1,39}/[a-z0-9._-]{1,100}$"
+          },
+          "additionalProperties": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "maxProperties": 500
         }
       },
       "required": [
@@ -831,7 +1460,7 @@
         },
         {
           "type": "object",
-          "description": "an operation of the session waits for the person who gave the instruction (for_user; absent from runners before HOT-14: the task owner); the runner checks it again when that person connects GitHub (and, for github_access, periodically) or the workgroup settings change and rejects it at until. Only platform-checked values, never text of the session",
+          "description": "an operation of the session waits for the task owner (for_user; ADR-628; from HOT-14 until ADR-628 the person who gave the instruction, absent from runners before HOT-14: the task owner); the runner checks it again when that person connects GitHub (and, for github_access, periodically) or the workgroup settings change and rejects it at until. Only platform-checked values, never text of the session",
           "properties": {
             "state": {
               "type": "string",
@@ -843,7 +1472,7 @@
                 "github_connection",
                 "github_access"
               ],
-              "description": "github_connection: the person who gave the instruction has no usable GitHub connection; github_access: that person's connection does not reach the repository (KOR-65), next names the one step that fixes it"
+              "description": "github_connection: the task owner has no usable GitHub connection (ADR-628); github_access: that person's connection does not reach the repository (KOR-65), next names the one step that fixes it"
             },
             "operation_id": {
               "$ref": "../common.json#/$defs/uuid"
@@ -856,7 +1485,7 @@
             },
             "for_user": {
               "$ref": "../common.json#/$defs/uuid",
-              "description": "the acting user: the person whose instruction requested the operation and whose own GitHub connection it will use (HOT-14); only this person is asked to connect"
+              "description": "the task owner, whose own GitHub connection the operation will use (ADR-628; HOT-14 named the person whose instruction requested it); only this person is asked to connect"
             },
             "next": {
               "$ref": "#/$defs/github_next_step"
@@ -1910,6 +2539,102 @@
             "params"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "github.get_job_logs"
+            },
+            "params": {
+              "$ref": "../ops/objects.json#/$defs/params_github_get_job_logs"
+            },
+            "idempotency_key": {
+              "$ref": "#/$defs/idempotency_key"
+            }
+          },
+          "required": [
+            "operation_id",
+            "type",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "github.rerun"
+            },
+            "params": {
+              "$ref": "../ops/objects.json#/$defs/params_github_rerun"
+            },
+            "idempotency_key": {
+              "$ref": "#/$defs/idempotency_key"
+            }
+          },
+          "required": [
+            "operation_id",
+            "type",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "cloudflare.pages_deploy"
+            },
+            "params": {
+              "$ref": "../ops/objects.json#/$defs/params_cloudflare_pages_deploy"
+            },
+            "idempotency_key": {
+              "$ref": "#/$defs/idempotency_key"
+            }
+          },
+          "required": [
+            "operation_id",
+            "type",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "cloudflare.pages_rollback"
+            },
+            "params": {
+              "$ref": "../ops/objects.json#/$defs/params_cloudflare_pages_rollback"
+            },
+            "idempotency_key": {
+              "$ref": "#/$defs/idempotency_key"
+            }
+          },
+          "required": [
+            "operation_id",
+            "type",
+            "params"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -1924,7 +2649,11 @@
             },
             "connection_of": {
               "$ref": "../common.json#/$defs/uuid",
-              "description": "for a type that needs a personal connection (GitHub): the person who gave the instruction, the only one whose own connection its checks and execution used or could use (HOT-14); absent otherwise and when nobody could be named"
+              "description": "for a type that needs a personal connection (GitHub): the task owner, the only one whose own connection its checks and execution used or could use (ADR-628; HOT-14 named the person who gave the instruction); absent otherwise and when nobody could be named"
+            },
+            "dedupe_tag": {
+              "$ref": "../common.json#/$defs/b64u_32",
+              "description": "the tag of the operation's dedupe slot (04-crypto.md section 4.10) when its registration had one; a duplicate takes this result only for a request with the same tag; absent otherwise"
             },
             "status": {
               "type": "string",
@@ -1949,7 +2678,11 @@
             },
             "connection_of": {
               "$ref": "../common.json#/$defs/uuid",
-              "description": "for a type that needs a personal connection (GitHub): the person who gave the instruction, the only one whose own connection its checks and execution used or could use (HOT-14); absent otherwise and when nobody could be named"
+              "description": "for a type that needs a personal connection (GitHub): the task owner, the only one whose own connection its checks and execution used or could use (ADR-628; HOT-14 named the person who gave the instruction); absent otherwise and when nobody could be named"
+            },
+            "dedupe_tag": {
+              "$ref": "../common.json#/$defs/b64u_32",
+              "description": "the tag of the operation's dedupe slot (04-crypto.md section 4.10) when its registration had one; a duplicate takes this result only for a request with the same tag; absent otherwise"
             },
             "status": {
               "type": "string",
@@ -3095,6 +3828,167 @@
         "members"
       ],
       "additionalProperties": false
+    },
+    "body_ci_check": {
+      "type": "object",
+      "description": "one check of a pull request head on the platform's own CI, written by the CI area of the device that runs it whenever its state changes (ADR-691, docs/platform/spec/16-ci-runners.md section 18.1); the header's ref is the run (one head as the CI controller follows it), the session the one that bears the check. Only names, closed codes, times and counts: never the command, its environment or a line of its output; the output is the encrypted log named by log (04-crypto.md section 4.12, its ref the job_id)",
+      "properties": {
+        "repo": {
+          "type": "string",
+          "description": "the repository as owner/name",
+          "pattern": "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$"
+        },
+        "number": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "sha": {
+          "type": "string",
+          "description": "the head commit",
+          "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+        },
+        "check": {
+          "type": "string",
+          "description": "the name of the check in .agent/ci.json (status context agent/<name>)",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,39}$"
+        },
+        "state": {
+          "type": "string",
+          "description": "held: waits for the defect-free Review 1 comment of the head (ADR-655); queued: waits for capacity; running; passed, failed, timed_out, cancelled, error: ended; superseded: cancelled because a newer head came",
+          "enum": [
+            "held",
+            "queued",
+            "running",
+            "passed",
+            "failed",
+            "timed_out",
+            "cancelled",
+            "error",
+            "superseded"
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "why a check ended other than by its own exit code (other: a code not on this list)",
+              "enum": [
+                "superseded",
+                "closed",
+                "stopped",
+                "cancelled",
+                "credit_exhausted",
+                "vm_lost",
+                "transfer_failed",
+                "start_failed",
+                "workvm_unavailable",
+                "timeout",
+                "limit_exceeded",
+                "runner_restarted",
+                "archive_missing",
+                "checks_unavailable",
+                "other"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "check_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^ck-[0-9a-f]{12}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "job_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "the job whose log log names (the log's ref, 04-crypto.md section 4.12)",
+              "pattern": "^j-[0-9a-f]{12}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "queued_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "started_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ended_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "duration_ms": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "exit_code": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 255
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "summary": {
+          "$ref": "../ops/objects.json#/$defs/test_run_summary"
+        },
+        "log": {
+          "$ref": "../ops/objects.json#/$defs/log_ref"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "repo",
+        "number",
+        "sha",
+        "check",
+        "state",
+        "reason",
+        "check_id",
+        "job_id",
+        "queued_at",
+        "started_at",
+        "ended_at",
+        "duration_ms",
+        "exit_code",
+        "summary",
+        "log"
+      ]
     }
   }
 }

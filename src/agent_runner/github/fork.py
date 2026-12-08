@@ -60,31 +60,31 @@ KEEP = frozenset({"not_found", "conflict", "unprocessable"})
 MESSAGES = {
     "no_forks": (
         "The GitHub account {login} may only read {repo} (its rights there: {rights}), has no fork of it, and {repo}"
-        " does not allow forks, so the platform can write neither to it nor through a fork. Next step for the person"
-        " who gave this instruction: ask an owner of {repo} to give {login} write access or to allow forks ({url}),"
-        " then request the operation again."
+        " does not allow forks, so the platform can write neither to it nor through a fork. Next step for the owner"
+        " of the task's GitHub identity: ask an owner of {repo} to give {login} write access or to allow forks"
+        " ({url}), then request the operation again."
     ),
     "fork_refused": (
         "The GitHub account {login} may only read {repo} (its rights there: {rights}), and GitHub refused to create a"
-        " fork of it for {login}. Next step for the person who gave this instruction: ask an owner of {repo} to give"
-        " {login} write access or to allow forks ({url}), then request the operation again."
+        " fork of it for {login}. Next step for the owner of the task's GitHub identity: ask an owner of {repo} to"
+        " give {login} write access or to allow forks ({url}), then request the operation again."
     ),
     "fork_read_only": (
         "The GitHub account {login} may only read {repo} (its rights there: {rights}), and the connection may not write"
-        " its fork {fork} either. Next step for the person who gave this instruction: give the GitHub connection write"
-        " access to {fork}, or ask an owner of {repo} to give {login} write access ({url}), then request the operation"
-        " again."
+        " its fork {fork} either. Next step for the owner of the task's GitHub identity: give the GitHub connection"
+        " write access to {fork}, or ask an owner of {repo} to give {login} write access ({url}), then request the"
+        " operation again."
     ),
     "fork_unreachable": (
         "The GitHub account {login} may only read {repo} (its rights there: {rights}), so the platform writes through"
         " its fork {fork}, and the GitHub connection cannot read that fork (GitHub's answer: {status}). Next step for"
-        " the person who gave this instruction: give the GitHub connection access to {fork} ({fork_url}), then request"
-        " the operation again."
+        " the owner of the task's GitHub identity: give the GitHub connection access to {fork} ({fork_url}), then"
+        " request the operation again."
     ),
     "lookup_failed": (
         "The GitHub account {login} may only read {repo} (its rights there: {rights}), so the platform writes through"
         " its fork, and the search for that fork failed (GitHub's answer to {request}: {status}). Next step: request"
-        " the operation again; if it fails the same way, the person who gave this instruction checks the forks of"
+        " the operation again; if it fails the same way, the owner of the task's GitHub identity checks the forks of"
         " {repo} ({url}/forks) and reports this message to the maintainers of the platform."
     ),
 }
@@ -108,6 +108,14 @@ def may_push(answer: Mapping[str, Any]) -> bool:
     """Whether a repository answer leaves the push to GitHub: only an explicit `permissions.push` false is no."""
     permissions = answer.get("permissions")
     return not (isinstance(permissions, dict) and permissions.get("push") is False)
+
+
+def app_writes_itself(client: GitHubClient) -> bool:
+    """The client carries an installation token of a company account's GitHub App (ADR-681): an App has no account
+    of its own to fork into and no `GET /user`; it writes the repository its installation reaches, narrowed to the
+    operation's permissions (a repository answer's `permissions` say nothing about that), and GitHub refuses what the
+    installation may not do."""
+    return client.company_app is not None
 
 
 async def login(client: GitHubClient) -> str:
@@ -220,7 +228,10 @@ def _named(found: Mapping[str, Any]) -> str:
 
 
 async def route(client: GitHubClient, repo: str, answer: Mapping[str, Any]) -> dict[str, Any] | None:
-    """Where a write to `repo` goes (module docstring): None for the repository itself, else the fork's data."""
+    """Where a write to `repo` goes (module docstring): None for the repository itself, else the fork's data. A
+    company account's GitHub App never writes through a fork (`app_writes_itself`)."""
+    if app_writes_itself(client):
+        return None
     if may_push(answer):
         await reach.check_write(client, repo)
         return None
@@ -240,8 +251,9 @@ async def route(client: GitHubClient, repo: str, answer: Mapping[str, Any]) -> d
 
 
 async def pull_route(client: GitHubClient, repo: str, answer: Mapping[str, Any], head: str) -> dict[str, Any] | None:
-    """The fork a pull request comes from (module docstring), None for a head in the repository itself."""
-    if may_push(answer):
+    """The fork a pull request comes from (module docstring), None for a head in the repository itself (always for a
+    company account's GitHub App, `app_writes_itself`)."""
+    if app_writes_itself(client) or may_push(answer):
         return None
     account = await login(client)
     found = await _search(client, repo, account, rights(answer))

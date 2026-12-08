@@ -176,7 +176,7 @@ def validate_second_review_payload(raw: Any) -> dict[str, Any]:
         raise CoordinatorError("second review task_id must be a canonical UUID")
     head = raw.get("head")
     if not isinstance(head, str) or not is_sha(head):
-        raise CoordinatorError("second review head must be a lowercase 40-hex SHA")
+        raise CoordinatorError("second review head must be a lowercase 40- or 64-hex SHA")
     defects = raw.get("defects")
     if isinstance(defects, bool) or not isinstance(defects, int) or defects < 0:
         raise CoordinatorError("second review defects must be an integer >= 0")
@@ -310,6 +310,7 @@ def _run_cli(argv: list[str], *, worker: WorkerConfig, cwd: Path) -> Any:
         timeout=worker.check_timeout,
         cwd=str(cwd),
         clear_ambient_github=True,
+        inherit_environment=False,
     )
 
 
@@ -376,9 +377,10 @@ def _pull_a38_context(
         before = metadata()
         last_before = before
         last_after = None
+        observed_base = before[1]
         if (
             before[0] != expected_head
-            or before[1] is None
+            or observed_base is None
             or before[2] != expected_base
         ):
             continue
@@ -404,18 +406,14 @@ def _pull_a38_context(
         after = metadata()
         last_after = after
         if after == before:
-            observed_base = before[1]
-            if observed_base is None:
-                raise _PullRequestBaseUnavailable(
-                    "A38 pull request base revision is not a 40-hex SHA"
-                )
+            # The same snapshot twice, with a base: `observed_base` was checked above.
             return observed_base, paths, markdown_only, guard_docs_only
     final_reads = tuple(
         snapshot for snapshot in (last_before, last_after) if snapshot is not None
     )
     if any(snapshot[0] is None for snapshot in final_reads):
         raise _PullRequestHeadUnavailable(
-            "A38 pull request head revision is not a 40-hex SHA"
+            "A38 pull request head revision is not a 40- or 64-hex SHA"
         )
     if any(snapshot[0] != expected_head for snapshot in final_reads):
         raise CoordinatorError(
@@ -423,7 +421,7 @@ def _pull_a38_context(
         )
     if any(snapshot[1] is None for snapshot in final_reads):
         raise _PullRequestBaseUnavailable(
-            "A38 pull request base revision is not a 40-hex SHA"
+            "A38 pull request base revision is not a 40- or 64-hex SHA"
         )
     if any(snapshot[2] != expected_base for snapshot in final_reads):
         raise CoordinatorError(
@@ -1446,7 +1444,9 @@ def phase_tests(
         return ["PR state temporarily unavailable; retrying"]
     # Policy migration is intentionally not implemented by this coordinator.
     # Never publish evidence against obsolete base policy or workflow controls.
-    # Guard-docs alone has the one standard exception for its integration file.
+    # A guard-docs change set may carry the guard workflow: it publishes no
+    # evidence, only the inventory waiver, and its bytes change stays a policy
+    # migration the guard holds until a maintainer approves the current head.
     unsupported_policy_paths = [
         path
         for path in changed_paths
@@ -1747,6 +1747,7 @@ def phase_tests(
                 cwd=worktree,
                 env=env,
                 clear_ambient_github=True,
+                inherit_environment=worker.check_execution is not None,
             )
         pre_output = (precheck.stdout or "") + "\n" + (precheck.stderr or "")
         if infra_failure(precheck.returncode):
@@ -1976,6 +1977,31 @@ def _quoted_findings(text: str, *, limit: int) -> str:
     )
 
 
+REVIEW_PROVIDER = "agent"
+"""What a review comment records as the provider of a pass lane: never a vendor of AI (ADR-657 of the platform)."""
+
+
+def review_session(task: Mapping[str, Any], *, second: bool) -> str:
+    """The stable ID of a review run of ``task``: the review session a review comment names instead of a model."""
+    run = "second" if second else "first"
+    return str(uuid5(NAMESPACE_URL, f"coordinator-a38-review-session:{task.get('id', '')}:{run}"))
+
+
+def _session_lanes(task: Mapping[str, Any], payload: dict[str, Any]) -> dict[str, Any]:
+    """``payload`` with every pass lane naming the review session, never a vendor or a model (ADR-657): provider
+    ``agent``, model ``Review session <ID>``, model number ``<ID>``. Titles take that text; the guard does not judge
+    the name, and older comments that name a model stay readable."""
+    lanes = payload["lanes"]
+    session = review_session(task, second=lanes[0]["id"] == "conformity-b")
+    renamed = [
+        {**lane, "provider": REVIEW_PROVIDER, "model": f"Review session {session}", "model_number": session}
+        if lane.get("result") == "pass"
+        else dict(lane)
+        for lane in lanes
+    ]
+    return {**payload, "lanes": renamed}
+
+
 def _render_review_comment(
     task: Mapping[str, Any],
     payload: dict[str, Any],
@@ -1984,6 +2010,7 @@ def _render_review_comment(
     reviewer: str | None = None,
     findings: str = "",
 ) -> str:
+    payload = _session_lanes(task, payload)
     lanes = payload["lanes"]
     model = lanes[0]["model"]
     second = lanes[0]["id"] == "conformity-b"
@@ -3687,7 +3714,7 @@ def invalidate_base_evidence(
 ) -> None:
     """Drop report/test evidence whose intent was bound to the previous PR base."""
     if not is_sha(base_sha):
-        raise CoordinatorError("current pull request base revision is not a 40-hex SHA")
+        raise CoordinatorError("current pull request base revision is not a 40- or 64-hex SHA")
     candidate_state = _report_checkpoint_state(task)
     with store.exclusive(_report_task_lock(task["id"])):
         fresh = store.row("task", str(task["id"]))
@@ -3721,7 +3748,7 @@ def _reconcile_pending_base(
 ) -> bool:
     """Replace a stale pending base after a stable live-context read."""
     if not is_sha(observed_base):
-        raise CoordinatorError("current pull request base revision is not a 40-hex SHA")
+        raise CoordinatorError("current pull request base revision is not a 40- or 64-hex SHA")
     pending = str(_a38_state(coord(task)).get("pending_base_sha") or "").lower()
     if pending and pending != observed_base:
         invalidate_base_evidence(store, task, observed_base)

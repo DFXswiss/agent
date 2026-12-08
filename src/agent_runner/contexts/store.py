@@ -10,6 +10,8 @@
   logs of test runs and work VM jobs (`kind` `log`, KOR-43, ADR-080 section 3; `objects_of_task` lists only
   checkpoints).
 - `context_pr_link`: registrations of pull requests at the hub (`pr_link_work`, `pr_link_state`).
+- `context_pr_involvement` (ADR-650): registrations of every operation that touched a pull request
+  (`involvement_work`, `pull_of_branch`, `read_before`, `involvement_state`).
 
 A session of the main orchestrator (a row in `runner.orchestrator`, 05-runner.md section 17.6) never becomes due:
 `mark_due`, `mark_periodic` and `mark_vm_due` leave it out, and `due` and `due_on_vm` never name it (also a checkpoint
@@ -36,6 +38,8 @@ from typing import Any
 from psycopg import AsyncConnection
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
+
+from agent_runner.ci.bounds import LINK_WAIT_S
 
 
 @dataclass(frozen=True)
@@ -547,21 +551,63 @@ class PullRequest:
     repo: str
     number: int
     attempts: int
+    adopted: bool = False
+    """The operation found the pull request open already (`result.existing`): its link is sealed as adopted, so no
+    reader takes the session for its creator (CI-02, spec 16 section 18.6)."""
+
+
+OWN_CREATION = (
+    "EXISTS (SELECT 1 FROM runner.operation p WHERE p.type = 'github.create_pull_request' AND p.state = 'succeeded'"
+    " AND p.session_id = o.session_id AND (p.result->'existing') IS DISTINCT FROM 'true'::jsonb"
+    " AND jsonb_typeof(p.params->'repo') = 'string' AND lower(p.params->>'repo') = lower(o.params->>'repo')"
+    " AND jsonb_typeof(p.result->'number') = 'number' AND p.result->'number' = o.result->'number')"
+)
+"""The session of the operation `o` created that pull request itself (a succeeded `github.create_pull_request`
+without `existing`); the same text is in migration `0070_adopted_pr_links`."""
+ADOPTED = "(o.result->'existing') IS NOT DISTINCT FROM 'true'::jsonb"
+
+
+async def settle_own_adoptions(conn: AsyncConnection[Any]) -> int:
+    """Operations that found open a pull request their own session created are done without a registration: the
+    creation registers the link, sealed as created, and an adoption must not reseal it as adopted (CI-02, D-12). Their
+    row takes the creation's epoch and tag when that is registered already. Returns how many were settled."""
+    cursor = await conn.execute(
+        "INSERT INTO runner.context_pr_link (operation_id, state, epoch, tag)"
+        " SELECT DISTINCT ON (o.id) o.id, 'done', c.epoch, c.tag FROM runner.operation o"
+        " LEFT JOIN runner.operation p ON p.type = 'github.create_pull_request' AND p.state = 'succeeded'"
+        " AND p.session_id = o.session_id AND (p.result->'existing') IS DISTINCT FROM 'true'::jsonb"
+        " AND lower(p.params->>'repo') = lower(o.params->>'repo') AND p.result->'number' = o.result->'number'"
+        " LEFT JOIN runner.context_pr_link c ON c.operation_id = p.id AND c.state = 'done'"
+        f" WHERE o.type = 'github.create_pull_request' AND o.state = 'succeeded' AND {ADOPTED} AND {OWN_CREATION}"
+        " AND NOT EXISTS (SELECT 1 FROM runner.context_pr_link l WHERE l.operation_id = o.id)"
+        " ORDER BY o.id, c.epoch DESC NULLS LAST ON CONFLICT (operation_id) DO NOTHING"
+    )
+    return cursor.rowcount
+
+
+ADOPTED_WAIT_S = LINK_WAIT_S
+"""How long after its operation an adopted pull request is registered at the earliest: the creating session of the
+same task, maybe on another device, registers its link first (a few seconds after its operation, later after a hub
+outage), so the hub keeps the creation's row and the adoption only finds it there (`prlinks._stored_adopted`). The
+bound of a late link (`ci.bounds.LINK_WAIT_S`, spec 16 section 18.6), which the controller waits as well."""
 
 
 async def pr_link_work(conn: AsyncConnection[Any], at: datetime, limit: int = 16) -> list[PullRequest]:
-    """Succeeded `github.create_pull_request` operations of this device not registered yet (and due)."""
+    """Succeeded `github.create_pull_request` operations of this device not registered yet (and due; an adopted pull
+    request `ADOPTED_WAIT_S` after its operation at the earliest); an operation that adopted a pull request its own
+    session created is settled by `settle_own_adoptions` instead."""
     cursor = conn.cursor(row_factory=dict_row)
     await cursor.execute(
         "SELECT o.id::text AS operation_id, o.session_id::text AS session_id, o.task_id::text AS task_id,"
         " o.wg_id::text AS wg_id, o.org_id::text AS org_id, o.params->>'repo' AS repo,"
-        " (o.result->>'number')::bigint AS number, COALESCE(l.attempts, 0) AS attempts"
+        f" (o.result->>'number')::bigint AS number, COALESCE(l.attempts, 0) AS attempts, {ADOPTED} AS adopted"
         " FROM runner.operation o LEFT JOIN runner.context_pr_link l ON l.operation_id = o.id"
         " WHERE o.type = 'github.create_pull_request' AND o.state = 'succeeded' AND o.org_id IS NOT NULL"
+        f" AND NOT ({ADOPTED} AND {OWN_CREATION}) AND (NOT {ADOPTED} OR o.updated_at <= %s)"
         " AND jsonb_typeof(o.result->'number') = 'number' AND jsonb_typeof(o.params->'repo') = 'string'"
         " AND (l.operation_id IS NULL OR (l.state = 'pending' AND (l.next_at IS NULL OR l.next_at <= %s)))"
         " ORDER BY o.updated_at, o.id LIMIT %s",
-        (at, limit),
+        (at - timedelta(seconds=ADOPTED_WAIT_S), at, limit),
     )
     return [PullRequest(**row) for row in await cursor.fetchall()]
 
@@ -584,4 +630,132 @@ async def pr_link_state(
         " epoch = COALESCE(EXCLUDED.epoch, runner.context_pr_link.epoch),"
         " tag = COALESCE(EXCLUDED.tag, runner.context_pr_link.tag)",
         (operation_id, state, 1 if state == "pending" else 0, next_at, epoch, tag),
+    )
+
+
+# -- who took part in a pull request (ADR-650) ---------------------------------------------------------------------
+
+INVOLVEMENT_TYPES = (
+    "github.create_pull_request",
+    "github.push",
+    "github.rebase",
+    "github.merge_base",
+    "github.comment",
+    "review.verdict",
+    "github.update_pull_request",
+    "github.merge",
+    "github.get_pull_request",
+    "github.list_commits",
+    "github.list_reviews",
+)
+"""The operation types that touch a pull request (`contexts.involvement`)."""
+
+
+@dataclass(frozen=True)
+class Touch:
+    """A succeeded operation of this device that may have touched a pull request."""
+
+    operation_id: str
+    session_id: str
+    task_id: str
+    wg_id: str
+    type: str
+    params: dict[str, Any]
+    result: dict[str, Any]
+    created_at: datetime
+    attempts: int
+    waits: int
+
+
+async def involvement_work(conn: AsyncConnection[Any], at: datetime, limit: int = 50) -> list[Touch]:
+    """Succeeded operations of the `INVOLVEMENT_TYPES` not registered yet (and due), oldest first - also those stored
+    before ADR-650 (the back-fill)."""
+    cursor = conn.cursor(row_factory=dict_row)
+    await cursor.execute(
+        "SELECT o.id::text AS operation_id, o.session_id::text AS session_id, o.task_id::text AS task_id,"
+        " o.wg_id::text AS wg_id, o.type, o.params,"
+        " CASE WHEN jsonb_typeof(o.result) = 'object' THEN o.result ELSE '{}'::jsonb END AS result, o.created_at,"
+        " COALESCE(i.attempts, 0) AS attempts, COALESCE(i.waits, 0) AS waits"
+        " FROM runner.operation o LEFT JOIN runner.context_pr_involvement i ON i.operation_id = o.id"
+        " WHERE o.type = ANY(%s) AND o.state = 'succeeded' AND o.org_id IS NOT NULL"
+        " AND (i.operation_id IS NULL OR (i.state = 'pending' AND (i.next_at IS NULL OR i.next_at <= %s)))"
+        " ORDER BY o.created_at, o.id LIMIT %s",
+        (list(INVOLVEMENT_TYPES), at, limit),
+    )
+    return [Touch(**row) for row in await cursor.fetchall()]
+
+
+async def pull_of_branch(
+    conn: AsyncConnection[Any], task_id: str, repo: str, branch: str, *, at: datetime, others: bool
+) -> int | None:
+    """The pull request whose head is `branch` of `repo` as an operation of this device names it: the pull request
+    it opened (`github.create_pull_request`), read (`github.get_pull_request`) or merged its base into
+    (`github.merge_base`). Without `others` only the operations of the task count (its newest); with `others` only
+    those of other tasks, the one nearest in time to `at` (the push), so a branch name reused later or earlier names
+    the pull request of its own time."""
+    named = (
+        "SELECT ({number})::bigint AS number, task_id, created_at FROM runner.operation"
+        " WHERE type = '{type}' AND state = 'succeeded' AND lower(params->>'repo') = lower(%(repo)s)"
+        " AND {branch} = %(branch)s AND jsonb_typeof({typed}) = 'number'"
+    )
+    union = " UNION ALL ".join(
+        named.format(number=number, type=kind, branch=head, typed=typed)
+        for kind, number, head, typed in (
+            ("github.create_pull_request", "result->>'number'", "params->>'head'", "result->'number'"),
+            ("github.get_pull_request", "params->>'number'", "result->'head'->>'ref'", "params->'number'"),
+            ("github.merge_base", "params->>'number'", "result->>'branch'", "params->'number'"),
+        )
+    )
+    choice = (
+        " WHERE task_id <> %(task)s ORDER BY abs(extract(epoch FROM created_at - %(at)s)) LIMIT 1"
+        if others
+        else " WHERE task_id = %(task)s ORDER BY created_at DESC LIMIT 1"
+    )
+    cur = await conn.execute(
+        f"SELECT number FROM ({union}) found{choice}",
+        {"branch": branch, "repo": repo, "task": task_id, "at": at},
+    )
+    row = await cur.fetchone()
+    return None if row is None else int(row[0])
+
+
+READ_TYPES = ("github.get_pull_request", "github.list_commits", "github.list_reviews")
+
+
+async def read_before(conn: AsyncConnection[Any], touch: Touch, repo: str, number: int) -> bool:
+    """Whether the session read the same pull request before (`contexts.involvement` registers the first read)."""
+    cur = await conn.execute(
+        "SELECT 1 FROM runner.operation WHERE session_id = %s AND type = ANY(%s) AND state = 'succeeded'"
+        " AND lower(params->>'repo') = lower(%s) AND params->'number' = to_jsonb(%s::bigint)"
+        " AND (created_at, id) < (%s, %s) LIMIT 1",
+        (touch.session_id, list(READ_TYPES), repo, number, touch.created_at, touch.operation_id),
+    )
+    return await cur.fetchone() is not None
+
+
+async def own_creation(conn: AsyncConnection[Any], operation_id: str) -> bool:
+    """Whether the session of the operation created the pull request it found open itself (`OWN_CREATION`, CI-02 D-12):
+    such an adoption is no involvement of its own, the creation's `created` row says it (`contexts.involvement`)."""
+    cur = await conn.execute(f"SELECT 1 FROM runner.operation o WHERE o.id = %s AND {OWN_CREATION}", (operation_id,))
+    return await cur.fetchone() is not None
+
+
+async def involvement_state(
+    conn: AsyncConnection[Any],
+    operation_id: str,
+    state: str,
+    *,
+    next_at: datetime | None = None,
+    waited: bool = False,
+) -> None:
+    """The registration's state: `pending` counts a failed attempt, or with `waited` one more wait for the pull request
+    of a branch (the two never share a count)."""
+    failed = 1 if state == "pending" and not waited else 0
+    await conn.execute(
+        "INSERT INTO runner.context_pr_involvement (operation_id, state, attempts, waits, next_at)"
+        " VALUES (%s, %s, %s, %s, %s)"
+        " ON CONFLICT (operation_id) DO UPDATE SET state = EXCLUDED.state, next_at = EXCLUDED.next_at,"
+        " attempts = runner.context_pr_involvement.attempts + EXCLUDED.attempts,"
+        " waits = runner.context_pr_involvement.waits + EXCLUDED.waits, updated_at = now()",
+        (operation_id, state, failed, 1 if waited else 0, next_at),
     )

@@ -1,10 +1,25 @@
 """The GitHub identity an operation acts with (KOR-47, ADR-078 sections 2 and 3; 03-api.md section 9; 05-runner.md
 section 12 step 3).
 
-The human H of ADR-078 is the operation's **acting user** of HOT-14 (ADR-070): the verified author of the prompt that
-started the session's turn, stamped at the receipt (`operation.actor_id`, `credentials.acting`). An operation without
-acting user acts with no identity at all (`github_not_connected`; the pipeline rejects it at once). Every opening of a
-record goes through `credentials.acting` (`acting.opened`, `acting.opened_identity`).
+The human H of ADR-078 is the **task owner** (ADR-628; `credentials.acting.identity_user`): a GitHub operation acts
+only with an identity of its task or of the task owner, never with the own account of the person who instructed the
+turn when that person is not the owner. The operation still needs an **acting user** of HOT-14 (ADR-070), the
+verified author of the prompt that started the session's turn (`operation.actor_id`): without one it acts with no
+identity at all (`github_not_connected`; the pipeline rejects it at once); a session whose owner is not known acts
+with none either (`identity_forbidden`, `OWNER_UNKNOWN`). Every opening of a record goes through
+`credentials.acting` (`acting.opened`, `acting.opened_identity`).
+
+**Alarm** (`foreign`): an explicit choice (parameter, session or task; a commit's author or committer; a subagent's
+identity) naming another person's personal record is refused as before (`identity_forbidden`, `FORBIDDEN`, the
+refusal `usable` gives such a record) and in addition counted (`agent_runner_github_identity_foreign_total`, Grafana
+rule `agent-runner-github-identity-foreign`) with the log line `runner.alert github_identity_foreign operation_id=
+task_id= session_id= source=`; also in the rounds of the branch keeper and the outcome reads, whose stand-in
+operations act for the task. Only a person's own read on their own device (`pull_status.Reader`, `own_read`) is
+refused without the alarm. A choice stored before ADR-628 that names a writer's own account stays stored; every step
+of that task is refused and alerted until a writer of the task chooses again on the task page - a child session's
+choice, which comes before the task's and which no endpoint changes, until that session ends (ADR-628,
+Consequences). The executors refuse the same at the opening
+(`ops.identity_body`), so data written by an older pre-check never reaches another person's token.
 
 **Usable** (`usable`): for an operation of a task in organization O and workgroup W, an identity record is usable by H
 when it is H's own (owner = H, source `own`), a company record of O enabled for W (`selection.enabled`, ADR-113) while
@@ -13,7 +28,7 @@ organization (`config.operator_github_org`, ADR-078 section 7) of another organi
 user member of that organization (`operator`). Never another person's personal record and never another
 organization's. **In a private organization** (the `private` flag of O's verified genesis, ADR-113 section 1) only
 H's own record is usable: no company record, no default, no operator's account - every `github.*` write acts with the
-connection of the person who gave the instruction, and without one the operation waits for it. An organization whose
+connection of the task owner, and without one the operation waits for it. An organization whose
 log is not loaded counts as private. The owner and its kind come from the verified record (`credentials.identities`);
 a hub cannot change them. `usable_in` reads the enablement for one record and calls `usable`.
 
@@ -54,18 +69,34 @@ ADR-082 section 9.1 as amended). `github.request_connection` answers the same wa
 hub that cannot be reached while a record is needed is `upstream_error` (a pre-check is not retried; the session may ask
 again).
 
+**Revoked author** (ADR-432 section 5): a company record whose author a verified log revokes (`author_revoked`,
+`identities._author_key`: an agent that was revoked explicitly) can never verify again by waiting. Whenever the
+resolution reaches such a record - an explicit choice, a default or the operator's newest record - the operation fails
+at once with `identity_unavailable` and a message that names the record, its organization, the reason and the one
+step (an admin connects the account again, `unverifiable`): it is never held and never falls through to another
+identity.
+
 **Account check** (`resolved`, ADR-078 section 4): before the type's own pre-check, `GET /user` with the resolved
 identity's token must name the GitHub account the record says (`user_id`); another account, or a record without
 `user_id`, is `identity_unavailable` (not held: the record must be connected again), `401` is `github_not_connected`
 (held), any other failure `upstream_error`. A check that passed is remembered per daemon for the record's version
-(`CHECKED`), so a record is asked once per version.
+(`CHECKED`), so a record is asked once per version. A company record in the App form (ADR-681 section 2) is checked
+with `GET /app` and its JWT instead, which must name the record's `app_id` (`OTHER_APP` otherwise).
+
+**GitHub App** (ADR-681): a person's record acts with a valid token; a record owned by an organization acts only in
+the App form or as the operator's account (a token with `source:"operator"`) - a person's token stored as a company
+account does not act (section 7: as an explicit choice it is `github_not_connected` like a record that does not open,
+as a default it holds the operation) (`valid_body`, `company_app`); a person's record in the App form never opens
+(`credentials.acting`). An App record counts as a signer of its commits (`keyed`: GitHub signs them, FIX-03; a
+company record's token signs nothing), and it may write a repository when its installation of that repository grants
+`contents: write` (`may_write`, `app_writes`).
 
 The result (`Resolved.data()`, kept in the pre-check data) names the identity (`github_identity`, its owner and kind,
 whether it is H's primary record) and H (`acting_user`); the executors open exactly that record
 (`ops.identity_client`), and the registration carries `github_identity` (`operations.register`).
 
 `available(conn, operation, session)` is the formal check's cheap answer whether any GitHub identity may exist for the
-operation on this device (a cached `github` record of the acting user, any cached identity record, a choice or a
+operation on this device (a cached `github` record of the task owner, any cached identity record, a choice or a
 default); the resolution decides.
 """
 
@@ -84,10 +115,10 @@ from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused
 from agent_runner.credentials.identities import ORG, USER, Identity
 from agent_runner.crypto.log.platform import CERTIFIED
 from agent_runner.crypto.log.wraps import cred_readers
-from agent_runner.github import fork, ops, people, selection
-from agent_runner.github.client import TOKEN_RE, GitHubError
+from agent_runner.github import app, fork, ops, people, selection
+from agent_runner.github.client import TOKEN_RE, GitHubError, settings_for
 from agent_runner.operations.extensions import CheckFailed, PrecheckRequest, PrecheckResult
-from agent_runner.orgs.book import OrgBook, book_for
+from agent_runner.orgs.book import OrgBook, book_for, user_member
 from agent_runner.orgs.db import session as store_session
 from agent_runner.reconcile import logs, state, wire
 from agent_runner.reconcile.engine import Run
@@ -95,27 +126,44 @@ from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import runtime
 
 FORBIDDEN = (
-    "The GitHub identity may not be used for the person who gave this instruction (another person's account, or a"
-    " company account not enabled for this workgroup). Next step for that person: choose another GitHub account or"
+    "The GitHub identity may not be used for this task (another person's account than the task owner's, or a"
+    " company account not enabled for this workgroup). Next step for the task owner: choose another GitHub account or"
     " Automatic for the task on its page, or ask an admin of the organization to enable the company account for this"
     " workgroup."
 )
 HUB_FAILED = "The GitHub identity could not be read from the hub."
 OTHER_ACCOUNT = "The GitHub identity's token belongs to another GitHub account than the identity; connect it again."
+OTHER_APP = (
+    "The GitHub App key of the identity belongs to another App than the identity; an admin of the organization stores"
+    " the App again (`github connect --app-id ... --identity <record>`)."
+)
 ACCOUNT_FAILED = "The GitHub account of the identity could not be checked."
+AUTHOR_REVOKED = (
+    "The company GitHub account {identity} of organization {org} cannot be used (author_revoked): the agent that"
+    " connected it was revoked, so its record no longer verifies. An admin of the organization connects it again"
+    " into the same record with the agent tool: agent-platform github connect --org {org} --app-id <app_id>"
+    " --private-key <file> --identity {identity} (a GitHub App, ADR-681)"
+)
 NOT_READER = (
-    "Your own GitHub connection can never reach this device: the verified membership logs do not make it a reader of"
-    " your credentials, so waiting does not help. The causes and their repair: you are no member of an organization"
-    " this device serves; you have no own access to a workgroup it serves (an admin's inherited read does not count,"
-    " also not your own as an admin: give yourself or ask an admin for explicit access); an admin admitted you"
-    " without your own join (join again with your own invitation); the agent that joined an organization for you was"
-    " replaced or disconnected and you have not confirmed that organization since (confirm it by name with"
+    "The task owner's own GitHub connection can never reach this device: the verified membership logs do not make it"
+    " a reader of the owner's credentials, so waiting does not help. The causes and the owner's repair: the owner is"
+    " no member of an organization this device serves; the owner has no own access to a workgroup it serves (an"
+    " admin's inherited read does not count, also not the owner's own as an admin: the owner gives themselves or asks"
+    " an admin for explicit access); an admin admitted the owner without the owner's own join (the owner joins again"
+    " with their own invitation); the agent that joined an organization for the owner was replaced or disconnected and"
+    " the owner has not confirmed that organization since (the owner confirms it by name with"
     ' `agent-platform org catch-up --org <org_id> --trust "<org name>"`, or in the web app under Settings > Connected'
-    " agents > Organizations to confirm; the catch-up then gives this device your credentials). Until then a company"
-    " account enabled for this workgroup can act (`github.list_identities`)."
+    " agents > Organizations to confirm; the catch-up then gives this device the owner's credentials). Until then a"
+    " company account enabled for this workgroup can act (`github.list_identities`)."
+)
+OWNER_UNKNOWN = (
+    "The owner of this task is not known on this device, so no GitHub identity may be used. Nothing was sent to GitHub;"
+    " ask the task owner to give the instruction again."
 )
 OWN, TASK_ORG, OPERATOR = "own", "task_org", "operator"
 CHECKED = "github_identity_checked"
+ALERT = "github_identity_foreign"
+FOREIGN_ATTRIBUTE = "github_identity_foreign"
 
 Check = Callable[[PrecheckRequest], Awaitable[PrecheckResult]]
 
@@ -126,9 +174,10 @@ class Resolved:
     owner: str
     owner_kind: str
     primary: bool
-    """The acting user's primary record (`acting.opened`)."""
+    """The task owner's primary record (`acting.opened`)."""
     source: str
     acting_user: str
+    """H of ADR-078: the task owner (ADR-628; the key keeps its name in the pre-check data)."""
     version: int = 0
     """The record's version (the key of the account check)."""
     account: object = None
@@ -149,10 +198,10 @@ class Resolved:
 CURRENT: ContextVar[Resolved] = ContextVar("github_identity")
 """The identity resolved for the pre-check that is running (`resolved`)."""
 KEY_ABSENT: ContextVar[bool] = ContextVar("github_key_absent", default=False)
-"""The acting user's own record exists but this device holds no `CK` to open it (the resolution that is running)."""
+"""The task owner's own record exists but this device holds no `CK` to open it (the resolution that is running)."""
 KEY_MISSING = (
-    "The GitHub connection of the person who gave this instruction exists, but this device has not received that"
-    " person's credential key yet; the operation waits for it and continues by itself once the key arrives."
+    "The GitHub connection of the task owner exists, but this device has not received the owner's credential key"
+    " yet; the operation waits for it and continues by itself once the key arrives."
 )
 
 
@@ -168,8 +217,78 @@ def forbidden() -> CheckFailed:
     return CheckFailed("identity_forbidden", message=FORBIDDEN)
 
 
+def unverifiable(identity_id: str, org: str) -> CheckFailed:
+    """A company record whose author was revoked (module docstring): fails at once, never held."""
+    return CheckFailed("identity_unavailable", message=AUTHOR_REVOKED.format(identity=identity_id, org=org))
+
+
+def revoked(identity_id: str, refused: RecordRefused) -> CheckFailed | None:
+    """`unverifiable` for a record refused because its author was revoked, else None (the caller's own answer)."""
+    if isinstance(refused, identities.AuthorRevoked):
+        return unverifiable(identity_id, refused.owner)
+    return None
+
+
+async def refuse_revoked(context: Any, found: Identity) -> None:
+    """`unverifiable` when the cached record `found` no longer verifies because its author was revoked."""
+    try:
+        await identities.verify(context, found.id, found.owner, found.owner_kind, found.record)
+    except RecordRefused as refused:
+        failed = revoked(found.id, refused)
+        if failed is not None:
+            raise failed from None
+
+
 def not_reader() -> CheckFailed:
     return CheckFailed("identity_unavailable", message=NOT_READER)
+
+
+@dataclass
+class ForeignCount:
+    """Refused uses of another person's personal record since the daemon started (`foreign`)."""
+
+    total: int = 0
+
+
+def foreign_counts(context: Any) -> ForeignCount:
+    found = getattr(context, FOREIGN_ATTRIBUTE, None)
+    if not isinstance(found, ForeignCount):
+        found = ForeignCount()
+        setattr(context, FOREIGN_ATTRIBUTE, found)
+    return found
+
+
+def foreign_total(context: Any, _dropped: int) -> int:
+    """The metric `agent_runner_github_identity_foreign_total` (`metrics.counters`)."""
+    return foreign_counts(context).total
+
+
+def foreign(context: Any, operation: Any, source: str) -> CheckFailed:
+    """Count and log a refused use of another person's personal record (module docstring, "Alarm"); the refusal
+    (`forbidden`). A person's own read on their own device (an operation with `own_read`, `pull_status.Reader`) is
+    refused without the alarm: no step of a task asked for it."""
+    if getattr(operation, "own_read", False):
+        return forbidden()
+    foreign_counts(context).total += 1
+    log = getattr(context, "log", None)
+    if log is not None:
+        log.write(
+            f"runner.alert {ALERT} operation_id={getattr(operation, 'id', None)}"
+            f" task_id={getattr(operation, 'task_id', None)} session_id={getattr(operation, 'session_id', None)}"
+            f" source={source}\n"
+        )
+        log.flush()
+    return forbidden()
+
+
+def person(operation: Any) -> str:
+    """The identity person of an operation with an acting user (`acting.identity_user`); `CheckFailed` without one."""
+    if operation.actor_id is None:
+        raise CheckFailed("github_not_connected", message=acting.NO_ACTOR)
+    user = acting.identity_user(operation)
+    if user is None:
+        raise CheckFailed("identity_forbidden", message=OWNER_UNKNOWN)
+    return user
 
 
 async def waiting_helps(context: Any, user: str) -> bool:
@@ -228,10 +347,8 @@ async def loaded(context: Any) -> OrgBook:
 
 
 def member(book: OrgBook, org: str, user: str) -> bool:
-    """`user` is an active user member of the acting org `org` (decertified devices are never users)."""
-    log = book.log(org)
-    found = None if log is None else log.state.member(user)
-    return found is not None and found.kind == "user"
+    """`user` is an active user member of the acting org `org` (`orgs.book.user_member`)."""
+    return user_member(book, org, user)
 
 
 def private(book: OrgBook, org_id: str) -> bool:
@@ -269,24 +386,48 @@ def valid_token(body: Mapping[str, Any]) -> bool:
     return isinstance(token, str) and TOKEN_RE.fullmatch(token) is not None
 
 
+def company_app(body: Mapping[str, Any], owner_kind: str) -> bool:
+    """The body is a GitHub App in the App form of a company record (ADR-681 section 1): only a record owned by an
+    organization; a person's record in the App form never counts."""
+    return owner_kind == ORG and app.app_of(body) is not None
+
+
+def valid_body(body: Mapping[str, Any], owner_kind: str) -> bool:
+    """The body can act (ADR-681 section 7): a person's record with a valid token; a record owned by an organization
+    only as its GitHub App (`company_app`) or as the operator's account (a valid token with `source:"operator"`,
+    ADR-078 section 7) - a person's token stored as a company account no longer acts."""
+    if owner_kind == ORG:
+        return company_app(body, owner_kind) or (valid_token(body) and body.get("source") == "operator")
+    return valid_token(body)
+
+
 async def opens(context: Any, operation: Any, found: Identity, *, operator: bool = False) -> bool:
-    """The record opens for the operation with a token (and, with `operator`, is the operator's token)."""
+    """The record opens for the operation with a token or as a company record's App (and, with `operator`, is the
+    operator's token); a company record whose author was revoked is `unverifiable` (module docstring)."""
     try:
         async with acting.opened_identity(context, operation, found) as body:
-            return valid_token(body) and (not operator or body.get("source") == "operator")
-    except CredentialUnavailable:
+            if operator:
+                return valid_token(body) and body.get("source") == "operator"
+            return valid_body(body, found.owner_kind)
+    except CredentialUnavailable as error:
+        if error.code == identities.AUTHOR_REVOKED:
+            raise unverifiable(found.id, found.owner) from None
         return False
 
 
-async def _explicit(context: Any, book: OrgBook, request: PrecheckRequest, user: str, identity_id: str) -> Resolved:
+async def _explicit(
+    context: Any, book: OrgBook, request: PrecheckRequest, user: str, identity_id: str, *, chosen_by: str
+) -> Resolved:
     try:
         found = await identities.meta(context, identity_id)
     except HubRefusal as refusal:
         raise (forbidden() if refusal.status == 403 else not_connected()) from None
-    except RecordRefused:
-        raise not_connected() from None
+    except RecordRefused as refused:
+        raise (revoked(identity_id, refused) or not_connected()) from None
     if found is None:
         raise not_connected()
+    if found.owner_kind == USER and found.owner != user:
+        raise foreign(context, request.operation, chosen_by)
     source = await usable_in(context, book, found, user=user, session=request.session)
     if source is None:
         raise forbidden()
@@ -301,7 +442,9 @@ async def _default(
     """The default's identity; None when H may not use it (skipped); `Held` when it cannot be read."""
     try:
         found = await identities.meta(context, identity_id)
-    except (HubRefusal, RecordRefused):
+    except RecordRefused as refused:
+        raise (revoked(identity_id, refused) or Held()) from None
+    except HubRefusal:
         raise Held from None
     if found is None:
         raise Held
@@ -315,8 +458,8 @@ async def _default(
 
 
 async def primary(context: Any, operation: Any) -> Resolved | None:
-    """The acting user's own primary record when it opens with a token. A record this device cannot open for want of
-    the user's `CK` is remembered for the message (`KEY_MISSING`, ADR-470 §6 d)."""
+    """The task owner's own primary record (`acting.identity_user`) when it opens with a token. A record this device
+    cannot open for want of the owner's `CK` is remembered for the message (`KEY_MISSING`, ADR-470 §6 d)."""
     try:
         async with acting.opened(context, operation, "github") as body:
             if not valid_token(body):
@@ -329,9 +472,10 @@ async def primary(context: Any, operation: Any) -> Resolved | None:
     async with store_session(context.pool) as conn:
         record_id = await acting.primary_record_id(conn, operation)
         version = await acting.cached_version(conn, operation, "github")
-    if record_id is None or version is None:  # purged in between
+    user = acting.identity_user(operation)
+    if record_id is None or version is None or user is None:  # purged in between
         return None
-    return Resolved(record_id, operation.actor_id, USER, True, OWN, operation.actor_id, version, account, key)
+    return Resolved(record_id, user, USER, True, OWN, user, version, account, key)
 
 
 async def _operator(context: Any, book: OrgBook, request: PrecheckRequest, user: str) -> Resolved | None:
@@ -350,11 +494,11 @@ async def _operator(context: Any, book: OrgBook, request: PrecheckRequest, user:
 
 @dataclass(frozen=True)
 class Keyed:
-    """A record holding a signing key that the acting user may use (`keyed`, FIX-03)."""
+    """A record holding a signing key that the task owner may use (`keyed`, FIX-03)."""
 
     found: Identity
     source: str | None
-    """Why the acting user may act with it (`usable`, with the workgroup's enablement); None: it only lends its key to
+    """Why the task owner may act with it (`usable`, with the workgroup's enablement); None: it only lends its key to
     commits of its own GitHub account (FIX-02, the owner is checked, not the record's enablement)."""
     account: int
     login: str
@@ -365,7 +509,7 @@ class Keyed:
 
 
 def signer_owners(context: Any, book: OrgBook, user: str, org_id: str) -> list[str]:
-    """The owners whose records may sign for the acting user (FIX-02): the user, the task's organization and the
+    """The owners whose records may sign for the task owner (FIX-02): the user, the task's organization and the
     operator's organization while the user may use their records (`usable`; never in a private organization)."""
     owners = [user]
     for owner in dict.fromkeys(item for item in (org_id, operator_org(context)) if item is not None):
@@ -376,10 +520,11 @@ def signer_owners(context: Any, book: OrgBook, user: str, org_id: str) -> list[s
 
 async def keyed(context: Any, operation: Any, session: Any, book: OrgBook, *, listed: bool = False) -> list[Keyed]:
     """Every cached record of a `signer_owners` owner that opens with a valid token and login, holds a signing key and
-    is no copy of the operator's token (FIX-03), in the order of the owners and then by ID. `listed`: every owner's
+    is no copy of the operator's token, or is a company record's App (GitHub signs its commits, ADR-681 section 4)
+    (FIX-03), in the order of the owners and then by ID. `listed`: every owner's
     list is read at the hub first (`identities.sync_owner`), so a record added at the hub since the cache was filled
     is found; else only an owner with nothing cached is listed (`identities.known`)."""
-    user = str(operation.actor_id)
+    user = str(acting.identity_user(operation))
     owners = signer_owners(context, book, user, session.org_id)
     for owner in owners:
         if listed:
@@ -393,7 +538,11 @@ async def keyed(context: Any, operation: Any, session: Any, book: OrgBook, *, li
         try:
             async with acting.opened_identity(context, operation, found) as body:
                 named = people.login_of(body)
-                key = isinstance(body.get("signing_key"), dict) and valid_token(body)
+                # an App record signs through GitHub (ADR-681 section 4): it counts as a signer of its commits
+                # a company record signs only as its App: a token there acts only as the operator's account, which
+                # is no signer of this list (ADR-681 section 7, `valid_body`)
+                signer = isinstance(body.get("signing_key"), dict) and valid_token(body) and found.owner_kind != ORG
+                key = signer or company_app(body, found.owner_kind)
                 copy = body.get("source") == "operator"
         except CredentialUnavailable:
             continue
@@ -405,22 +554,36 @@ async def keyed(context: Any, operation: Any, session: Any, book: OrgBook, *, li
 
 
 async def may_write(context: Any, operation: Any, item: Keyed, repo: str, *, through_fork: bool = False) -> bool:
-    """The token is the record's account at GitHub (`check_account`, asked once per record version) and `GET
-    /repos/{repo}` with it answers and leaves the push to it (`fork.may_push`, as the write types read it). With
+    """The token is the record's account at GitHub (`check_account`, asked once per record version) and - for a
+    company record's App - its installation of `repo` grants `contents: write` (`app_writes`), else `GET
+    /repos/{repo}` with the token answers and leaves the push to it (`fork.may_push`, as the write types read it). With
     `through_fork` a write through the identity's fork counts as well, as the write types decide it (`fork.route`,
     HOT-33: `repo_read_only` when neither is possible). The answers are kept by the client's response cache (HOT-52:
     asked again with `If-None-Match`, a `304` is not counted). Any failure is False."""
-    data = item.data(str(operation.actor_id))
+    data = item.data(str(acting.identity_user(operation)))
     try:
         await check_account(context, operation, data, item.found.version)
+        async with ops.identity_body(context, operation, data) as body:
+            found = app.app_of(body) if item.found.owner_kind == ORG else None
+            if found is not None:  # an App writes what its installation of the repository may write (FIX-03)
+                return await app_writes(context, found, repo)
         async with ops.identity_client(context, operation, data) as client:
             answer = ops.obj((await client.request("GET", f"/repos/{repo}")).data)
             if not through_fork:
                 return fork.may_push(answer)  # only an explicit `push` false is no
             await fork.route(client, repo, answer)
             return True
-    except (CheckFailed, ops.NotConnected, GitHubError):
+    except (CheckFailed, ops.NotConnected, GitHubError, app.NotInstalled):
         return False
+
+
+async def app_writes(context: Any, found: app.App, repo: str) -> bool:
+    """The App's installation of `repo` grants `contents: write` (`app.may_write`); the installation and its
+    permissions are kept by the daemon's `AppTokens`. `app.NotInstalled` when the App is not installed there."""
+    settings = settings_for(context)
+    async with ops.jwt_client(context, found) as signer:
+        _number, granted = await app.tokens_for(settings).installation(signer, found, repo, settings.wall())
+    return app.may_write(granted)
 
 
 async def signs_for(context: Any, operation: Any, item: Keyed, account: object) -> bool:
@@ -429,7 +592,7 @@ async def signs_for(context: Any, operation: Any, item: Keyed, account: object) 
     if item.account != account:
         return False
     try:
-        await check_account(context, operation, item.data(str(operation.actor_id)), item.found.version)
+        await check_account(context, operation, item.data(str(acting.identity_user(operation))), item.found.version)
     except CheckFailed:
         return False
     return True
@@ -450,7 +613,7 @@ async def keyed_writer(
     skip: str | None = None,
     through_fork: bool = False,
 ) -> Keyed | None:
-    """The first record the acting user may act with (`own` or `task_org`; the operator's account only stands in for
+    """The first record the task owner may act with (`own` or `task_org`; the operator's account only stands in for
     a person without an own account) that holds a signing key and may write `repo` (`may_write`, with `through_fork`
     also through its fork); `skip`: a record ID left out. In a pre-check the first answer for `repo` is kept (`SCANS`)
     and reused whenever it is not the record left out."""
@@ -475,7 +638,7 @@ async def keyed_writer(
 
 
 async def own_signs(context: Any, operation: Any, session: Any, book: OrgBook, own: Resolved) -> bool:
-    """Commits of the acting user's primary record are signed: the record holds a key, or a cached record of the same
+    """Commits of the task owner's primary record are signed: the record holds a key, or a cached record of the same
     GitHub account that the user may use does and its token is that account's (`signs_for`, FIX-02)."""
     if own.keyed:
         return True
@@ -515,25 +678,24 @@ async def _preferred(request: PrecheckRequest, book: OrgBook, own: Resolved | No
     if found is None:
         return None
     item = found.found
-    user = str(operation.actor_id)
+    user = str(acting.identity_user(operation))
     return Resolved(item.id, item.owner, item.owner_kind, False, str(found.source), user, item.version)
 
 
 async def resolve(request: PrecheckRequest) -> Resolved:
     """The identity of a `github.*` operation (module docstring); `CheckFailed` otherwise."""
     context, operation, session = request.context, request.operation, request.session
-    user = operation.actor_id
-    if user is None:
-        raise CheckFailed("github_not_connected", message=acting.NO_ACTOR)
+    user = person(operation)
     async with store_session(context.pool) as conn:
         picked = await selection.choices(conn, session)
         wg_default, org_default = await selection.defaults(conn, session.org_id, session.wg_id)
     if picked is None:
         raise not_connected()  # a subagent session whose identity is not known yet: wait for it
     book = await loaded(context)
-    for explicit in (request.params.get("github_identity"), picked.session, picked.task):
+    chosen = (("param", request.params.get("github_identity")), ("session", picked.session), ("task", picked.task))
+    for chosen_by, explicit in chosen:
         if explicit is not None:
-            return await _explicit(context, book, request, user, str(explicit))
+            return await _explicit(context, book, request, user, str(explicit), chosen_by=chosen_by)
     try:
         for default in (wg_default, org_default):
             found = None if default is None else await _default(context, book, request, user, default)
@@ -553,7 +715,8 @@ async def resolve(request: PrecheckRequest) -> Resolved:
 
 
 async def check_account(context: Any, operation: Any, data: Mapping[str, Any], version: int) -> None:
-    """`GET /user` with the identity's token names the record's GitHub account (module docstring)."""
+    """`GET /user` with the identity's token names the record's GitHub account; for a company record's App `GET /app`
+    with its JWT names the record's App ID (module docstring)."""
     key = (str(data["github_identity"]), version)
     checked: set[tuple[str, int]] | None = getattr(context, CHECKED, None)
     if checked is None:
@@ -561,11 +724,18 @@ async def check_account(context: Any, operation: Any, data: Mapping[str, Any], v
         setattr(context, CHECKED, checked)
     if key in checked:
         return
+    account: object
     try:
         async with ops.identity_body(context, operation, data) as body:
-            account = body.get("user_id")
-            async with ops.client_of(context, body, str(data["identity_owner"])) as client:
-                answer = await client.request("GET", "/user")
+            found = app.app_of(body) if data.get("identity_kind") == ORG else None
+            if found is not None:  # the App: `GET /app` with its JWT names the record's App ID (ADR-681 section 2)
+                account = found.app_id
+                async with ops.jwt_client(context, found) as client:
+                    answer = await client.request("GET", "/app")
+            else:
+                account = body.get("user_id")
+                async with ops.client_of(context, body, str(data["identity_owner"])) as client:
+                    answer = await client.request("GET", "/user")
         named = ops.obj(answer.data).get("id")
     except ops.NotConnected:
         raise not_connected() from None
@@ -574,7 +744,7 @@ async def check_account(context: Any, operation: Any, data: Mapping[str, Any], v
             raise not_connected() from None
         raise CheckFailed("upstream_error", message=ops.SSO_REQUIRED if error.sso else ACCOUNT_FAILED) from None
     if not same_account(named, account):
-        raise CheckFailed("identity_unavailable", message=OTHER_ACCOUNT)
+        raise CheckFailed("identity_unavailable", message=OTHER_ACCOUNT if found is None else OTHER_APP)
     checked.add(key)
 
 

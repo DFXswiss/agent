@@ -1,6 +1,7 @@
 # ADR-099: Sessions read mailboxes through the platform – many mailboxes per member, released to workgroups, read by the device itself with `mail.find`, never in a VM and never with the password in the session
 
 Status: Accepted (2026-11-26)
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): `mail.find` is executed by the central executor, not by the runner on a platform device (§4, P4); devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [§10 Punkt 3](../KONZEPT.md#k-10-b3), [E-04](../KONZEPT.md#e-04), [E-05](../KONZEPT.md#e-05), [E-25](../KONZEPT.md#e-25), [E-26](../KONZEPT.md#e-26), [E-31](../KONZEPT.md#e-31)
 - Deviates from DESIGN.md: no
@@ -36,7 +37,8 @@ of sessions is first checked against this rule (05-runner.md §12.2).
 
 ### 2. Mailboxes as a platform credential – one store
 - The kind `mailbox` becomes a kind with **several records per member** (`records.MULTI_KINDS`, at most
-  `MAX_MAILBOXES` = 100 per user – a technical bound, not a product limit). Each record is sealed under the owner's
+  `MAX_MAILBOXES` = 200 per user since 2026-12-04, 100 before – a technical bound, not a product limit, at least
+  `MAX_SUBSCRIPTIONS`). Each record is sealed under the owner's
   `CK` like every credential (04-crypto.md §4.4); the hub never sees host, user, password, address, name or purpose.
 - The body (`contracts/credentials/mailbox.json`) keeps `imap_host`, `imap_port`, `imap_user`, `imap_password`,
   `email` and gains three optional fields: `name` (1–64 characters, `[a-z0-9][a-z0-9._-]*`, unique among the owner's

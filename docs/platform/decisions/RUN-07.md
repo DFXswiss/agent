@@ -78,15 +78,20 @@ Small decisions of the package that runs every `request_operation` through "regi
 23. A result with `existing:true` (open PR found by the executor) is answered `status:"duplicate"` without
     `duplicate_of` (03 §9).
 24. An operation found `executing` when the pipeline (re)starts ends `failed` `timeout` `retryable:true` and is never
-    executed again.
+    executed again. Amended by ADR-524 §6 (2026-12-07): a type of `pipeline.INTERRUPTED_ACTIONS`
+    (`cloudflare.pages_deploy`, `cloudflare.pages_rollback`) ends `timeout` without `retryable`, with the advice to check
+    the project's deployments first.
 25. `task.set_title`: device-authored `task.meta {title}` (header `session=""`, `ref=""`) through the outbox, result
     `{}`.
 
 ## Duplicates and answers
-26. A duplicate's original counts only within the requesting operation's workgroup (local row: also the same type;
-    stored result event: the same workgroup), so a hub naming a foreign original never moves plaintext of another
-    workgroup into a VM (00 §3 B4). The hub's `original.result_event_id` is not compared (the workgroup check is the
-    boundary; within a workgroup the session may read the operations anyway, ADR-024). A duplicate's answer comes from the original's local row (it ran here) or its verified `operation.result` event
+26. A duplicate's original counts only within the requesting operation's workgroup and only with the requesting
+    operation's own dedupe tag (local row: its `dedupe_tag`; stored result event: the workgroup and the body's
+    `dedupe_tag`, which every result of an operation with a dedupe slot carries), so a hub naming a foreign original
+    never moves plaintext of another workgroup into a VM (00 §3 B4) and never answers a request with the result of
+    another request of the workgroup: the tag is keyed with the workgroup key and covers the type and the type's
+    dedupe fields (04-crypto.md §4.10), so only the request the hub matched counts. An operation without a tag has no
+    original. The hub's `original.result_event_id` is not compared. A duplicate's answer comes from the original's local row (it ran here) or its verified `operation.result` event
     (another device; one inbox pull per second while waiting). It waits within the MCP wait (20 s from the request);
     nothing final gives `pending` with `duplicate_of`. An original that failed gives `failed` with its error. A
     duplicate writes no event and no transition (the hub stored the decision).
@@ -98,7 +103,11 @@ Small decisions of the package that runs every `request_operation` through "regi
 28. The notifier runs only after the answer reached the guest (or could not be routed), at most once per operation
     and daemon. Answer delivery: up to 3 attempts (1 s, 2 s); a guest refusal (unknown or answered pending call) ends the
     attempts; unanswered final operations younger than 15 min are retried by the next scans. A guest rejection is
-    never answered again (the guest already returned `rejected`).
+    never answered again (the guest already returned `rejected`). Amended 2026-12-04 (`operations/pipeline.py`, step
+    7): an answer no agent can take any more - the VM does not run, the session ended or moved - is not tried and ends
+    at once (`answer_undeliverable`); against a running VM whose guest stays unreachable the rounds end after
+    `ANSWER_GIVE_UP_S`, or at once when that time would fall beyond the last scan of the 15 min
+    (`answer_abandoned`). Both count as answered, so the notifier also runs after them.
 29. `Pipeline.answer` / `wait_answer` give the current outcome of an operation for `get_operation` (RUN-08, which owns
     the `platform.query` handler and the read scope).
 

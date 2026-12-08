@@ -6,7 +6,8 @@ one Git fetch over smart HTTP for `github.bundle`, still without the `git` binar
 carries `Accept: application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28` and, with a token,
 `Authorization: Bearer <token>`; the timeout is 30 s; redirects
 are never followed, except by `download` (tarballs, RUN-10), which follows exactly one redirect to the codeload host of
-the configured web URL and never forwards the token there.
+the configured web URL - or, for a job log (ADR-552), to the `https` storage URL GitHub names (`log_allowed`) - and
+never forwards the token there.
 
 Answers are classified into `GitHubError` with a closed `kind`:
 
@@ -53,7 +54,7 @@ from urllib.parse import urlencode, urlsplit
 
 import httpx
 
-from agent_runner.github import quota
+from agent_runner.github import quota, vendor_names
 from agent_runner.httpshare import tls_context
 
 TOKEN_RE = re.compile(r"^[!-~]{1,4096}$")
@@ -159,6 +160,21 @@ class GitHubError(Exception):
         self.cause = cause
         self.sso = sso
         self.sso_url = sso_url
+
+
+class TextRefused(GitHubError):
+    """A write request whose text names a vendor or model of AI, carries a generated-with footer or a co-author
+    trailer of AI (`vendor_names.outgoing`, ADR-657): refused before it is sent, kind `unprocessable`, never
+    retryable. `field` is the body field, `refusal` the sentence that names the place and the fix; `ops.failure` makes
+    it `params_invalid` with that sentence."""
+
+    def __init__(self, field: str, refusal: str) -> None:
+        super().__init__("unprocessable", message=refusal)
+        self.field = field
+        self.refusal = refusal
+
+
+WRITE_METHODS = frozenset({"POST", "PATCH", "PUT", "DELETE"})
 
 
 @dataclass(frozen=True)
@@ -316,6 +332,13 @@ def codeload_allowed(web_url: str, location: str) -> bool:
     return (target.scheme, target.netloc) == (web.scheme, web.netloc) and target.path.startswith("/codeload/")
 
 
+def log_allowed(_web_url: str, location: str) -> bool:
+    """A job log redirect target (ADR-552): GitHub sends the plain text log from a storage host of its own with a
+    signed, short-lived URL, so any `https` URL with a host and without credentials; the token never goes there."""
+    target = urlsplit(location)
+    return target.scheme == "https" and bool(target.hostname) and target.username is None and target.password is None
+
+
 class GitHubClient:
     """One token's requests to the GitHub API (and the web host for the device flow)."""
 
@@ -343,10 +366,23 @@ class GitHubClient:
         """The kind of the token (`token_kind`), kept after `aclose` for the next step of a refusal (KOR-65)."""
         self.source: str | None = None
         """How the connection was made (`device_flow`, `token`; credential body), set by `ops.actor_client`."""
+        self.account: int | None = None
+        """The GitHub account ID of the token (the credential body's `user_id`, confirmed by the identity check of
+        ADR-078 section 4), set by `ops.client_of`; None when the body names none."""
         self.oauth_client_id: str | None = None
         self.app_slug: str | None = None
         """The OAuth App's client ID and the GitHub App's URL name of the settings (`GitHubSettings.client`), for the
         next step of an access refusal (`reach`)."""
+        self.company_app: str | None = None
+        """The URL name of the company account's GitHub App whose installation token the client carries (ADR-681,
+        `ops.app_client`), for the next step of an access refusal (`reach.install_step`); None for any other token."""
+        self.bot_id: int | None = None
+        """The account ID of that App's bot user (the record's `user_id`), which the client acts as: an installation
+        token cannot read `GET /user` (`a38.poster_id`); None for any other token."""
+        self.app_permissions: dict[str, str] = {}
+        """The permissions that App's installation token holds (`app.Grant.permissions`: the scope's narrowed to what
+        the installation grants), so a caller sees a widening the installation does not grant (`keeper.act`); empty
+        for any other token."""
         self.wall = wall
         self.sleep = sleep
         self.gate = gate
@@ -481,7 +517,13 @@ class GitHubClient:
         url: str | None = None,
     ) -> GitHubResponse:
         """One API request (`path` below the API URL, or an absolute `url` of a `Link` header on the API host); a `GET`
-        is answered from the response cache where it can be (module docstring)."""
+        is answered from the response cache where it can be (module docstring). A write request whose text breaks the
+        rule of ADR-657 is refused before it is sent (`TextRefused`)."""
+        if method.upper() in WRITE_METHODS:
+            # an absolute `url` is GraphQL's endpoint (`graphql`): judged by the path of that URL
+            refused = vendor_names.outgoing(method, urlsplit(path if url is None else url).path, body)
+            if refused is not None:
+                raise TextRefused(*refused)
         target = url if url is not None else self.api_url + path
         resource, endpoint = resource_of(target), self._endpoint(method, target)
         key, fixed = self._cache_key(method, target, params)
@@ -577,10 +619,18 @@ class GitHubClient:
             raise self._refusal(status, answer_headers, None, None)
         return GitHubResponse(status, _parse(raw), answer_headers)
 
-    async def download(self, path: str, write: Callable[[bytes], Awaitable[None] | None], *, max_bytes: int) -> int:
+    async def download(
+        self,
+        path: str,
+        write: Callable[[bytes], Awaitable[None] | None],
+        *,
+        max_bytes: int,
+        allowed: Callable[[str, str], bool] = codeload_allowed,
+    ) -> int:
         """Stream an API download (`GET path`) into `write` (a plain or an awaitable callable: a `bulkio.FileSink`
-        writes outside the event loop's thread, HOT-49), following one redirect to the codeload host of the web URL
-        without the token; the number of bytes. More than `max_bytes` is `invalid_response`."""
+        writes outside the event loop's thread, HOT-49), following one redirect without the token to a target
+        `allowed(web_url, location)` accepts - the codeload host of the web URL (tarballs), `log_allowed` for a job
+        log; the number of bytes. More than `max_bytes` is `invalid_response`."""
         await self._gate_wait()
         request = self._client.build_request("GET", self.api_url + path, headers=self._headers())
         try:
@@ -590,7 +640,7 @@ class GitHubClient:
                 exhausted = self._note_limit(response.headers)
                 if response.status_code in REDIRECTS:
                     location = response.headers.get("location", "")
-                    if not codeload_allowed(self.web_url, location):
+                    if not allowed(self.web_url, location):
                         raise GitHubError("invalid_response", status=response.status_code)
                     await response.aclose()
                     plain = self._client.build_request("GET", location, headers={"User-Agent": USER_AGENT})

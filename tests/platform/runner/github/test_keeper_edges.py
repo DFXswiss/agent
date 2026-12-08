@@ -30,6 +30,7 @@ from agent_runner.github import (
     ops,
     pulls,
     snapshot,
+    vendor_names,
 )
 from agent_runner.github.client import GitHubError
 from agent_runner.github.migration_numbers import Series
@@ -51,6 +52,8 @@ class Session:
     state: str = "idle"
     id: str = ITEM.session_id
     wg_id: str = "01930005-0000-7000-8000-0000000000aa"
+    owner_id: str | None = None
+    task_id: str = "01930005-0000-7000-8000-0000000000bb"
 
 
 @dataclass
@@ -154,7 +157,8 @@ def test_the_workspace_is_trusted_only_when_nothing_is_prepared_and_it_exports_c
             raise found
         return Guest()
 
-    async def take(*_args: Any) -> Any:
+    async def take(*_args: Any, fmt: str) -> Any:
+        assert fmt == "sha1"  # the format of the head's ID (`keeper.workspace_is_head`)
         return type("Snap", (), {"skipped": [{"path": "big.bin"}], "files": {}})()
 
     monkeypatch.setattr(merge_prep, "latest", latest)
@@ -190,6 +194,27 @@ def test_a_merge_commit_github_answers_differently_is_not_made(tmp_path: Path) -
         run(keeper.merge_commit(trees, REPO, PULL, same, SIGNER))
 
 
+def test_a_merge_message_the_name_rule_refuses_uploads_nothing(tmp_path: Path) -> None:
+    """ADR-657: the merge message names the pull request by number, never its branch; a base or migration name that
+    holds a refused word skips the round before any blob, tree or commit reaches GitHub."""
+    nothing: Any = Client({})  # every request would fail the test
+    named = keeper.Pull("cla" + "ude/fix", A, "main", B, C)  # a branch name is not part of the message
+    assert vendor_names.findings(keeper.MESSAGE.format(base="main", number=7)) == []
+    note = "Migration numbers: 0051_" + "son" + "net_cache was renamed."
+    with pytest.raises(keeper.Skip, match="vendor_names"):
+        run(keeper.merge_commit(nothing, REPO, named, computed(tmp_path, {}), SIGNER, migrations=note, number=7))
+
+
+def test_a_co_author_trailer_the_name_rule_refuses_uploads_nothing(tmp_path: Path) -> None:
+    """ADR-657: a company App's merge commit names the acting person as co-author; the message is judged with that
+    trailer, before any blob, tree or commit reaches GitHub."""
+    nothing: Any = Client({})  # every request would fail the test
+    named = ({"name": "cla" + "ude-bot", "email": "1+someone@users.noreply.github.com"},)
+    app = keeper.Signer("app[bot]", "2+app[bot]@users.noreply.github.com", None, named)
+    with pytest.raises(keeper.Skip, match="vendor_names"):
+        run(keeper.merge_commit(nothing, REPO, PULL, computed(tmp_path, {}), app, number=7))
+
+
 def test_an_import_that_fails_leaves_the_workspace_stale(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     async def guest_for(_env: Any, _session: Any) -> Guest:
         raise snapshot.NoGuest()
@@ -199,6 +224,11 @@ def test_an_import_that_fails_leaves_the_workspace_stale(monkeypatch: pytest.Mon
     session: Any = Session()
     known = merge_prep.Known("d", C, "feature")
     assert run(keeper.refresh(env, session, REPO, computed(tmp_path, {}), known)) is False
+
+
+async def still_acting(_context: Any, _conn: Any, _sid: str, person: str | None) -> str | None:
+    """The person still writes in the session's workgroup (the verified log is not part of these edges)."""
+    return person
 
 
 def test_a_notice_waits_for_a_session_and_a_vm_and_survives_a_refusing_guest(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -224,6 +254,7 @@ def test_a_notice_waits_for_a_session_and_a_vm_and_survives_a_refusing_guest(mon
     monkeypatch.setattr(keeper, "vm_running", vm_running)
     monkeypatch.setattr(credit, "deferred", lambda _env, _session: False)
     monkeypatch.setattr(acting, "turn_actor", turn_actor)
+    monkeypatch.setattr(acting, "still_acting", still_acting)
     monkeypatch.setattr(acting, "continuation", continuation)
     monkeypatch.setattr(speaker, "register", register)
 
@@ -268,7 +299,7 @@ def test_an_identity_that_cannot_be_used_or_connected_skips_the_round(monkeypatc
         return "actor"
 
     async def client_data(*_args: Any) -> Any:
-        return None, {}, await load()
+        return keeper.Stand("actor"), {}, await load()  # the stand-in the round opens its client for (`Stand.on`)
 
     class Refused:
         async def __aenter__(self) -> Any:
@@ -282,6 +313,7 @@ def test_an_identity_that_cannot_be_used_or_connected_skips_the_round(monkeypatc
 
     monkeypatch.setattr(records, "get", get)
     monkeypatch.setattr(acting, "turn_actor", turn_actor)
+    monkeypatch.setattr(acting, "still_acting", still_acting)
     monkeypatch.setattr(keeper, "_client_data", client_data)
     monkeypatch.setattr(ops, "identity_client", identity_client)
     deliverer: Any = type("Deliverer", (), {"env": env})()
@@ -317,7 +349,9 @@ class Stage:
         self.base = {**self.origin, "db/0002_theirs.sql": mig(b"theirs"), "docs/n.md": mig(b"base\n")}
         self.result = {**self.head, "db/0002_theirs.sql": self.base["db/0002_theirs.sql"]}
 
-    async def tree_files(self, _client: Any, _repo: str, _sha: str) -> dict[str, tuple[str, str]]:
+    async def tree_files(
+        self, _client: Any, _repo: str, _sha: str, _fmt: str | None = None
+    ) -> dict[str, tuple[str, str]]:
         return self.head
 
     async def compute(self, *_args: Any, **_kwargs: Any) -> keeper.Computed:
@@ -335,7 +369,7 @@ class Stage:
         return "local"
 
     async def merge_commit(
-        self, _client: Any, _repo: str, _pull: Any, _found: Any, _signer: Any, *, migrations: str = ""
+        self, _client: Any, _repo: str, _pull: Any, _found: Any, _signer: Any, *, migrations: str = "", number: int = 0
     ) -> str:
         self.messages.append(migrations)
         return C
@@ -362,7 +396,8 @@ class Stage:
 def stage(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Stage:
     found = Stage(tmp_path)
 
-    async def yes(*_args: Any) -> bool:
+    async def yes(*_args: Any, fmt: str) -> bool:
+        assert fmt == "sha1"  # the format of the pull request head's ID
         return True
 
     async def declared(*_args: Any) -> tuple[Series, ...]:
@@ -489,7 +524,8 @@ def test_a_later_notice_names_the_conversion_from_the_trees(monkeypatch: pytest.
         B: {"db/0001_a.sql": mig(b"a"), "db/20261203101530_theirs.sql": mig(b"theirs")},
     }
 
-    async def tree_files(_client: Any, _repo: str, sha: str) -> dict[str, tuple[str, str]]:
+    async def tree_files(_client: Any, _repo: str, sha: str, fmt: str | None = None) -> dict[str, tuple[str, str]]:
+        assert fmt == "sha1"  # the format of the pull request head's ID (`merge_base.tree_files`)
         return trees[sha]
 
     async def with_ids(*_args: Any) -> tuple[Series, ...]:

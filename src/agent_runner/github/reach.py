@@ -4,7 +4,7 @@ A repository-level pre-check (`precheck.repo_access`, `access.repository`) that 
 token does not see the repository), a `403` naming an organisation's restriction of OAuth Apps or of classic personal
 access tokens, or a `403` for SAML single sign-on - is not a dead end any more: `refusal(client, repo, error)` turns it
 into `CheckFailed("repo_not_accessible", message, next=...)`, and the pipeline holds the operation (`github_access`,
-`operations.pipeline` step 1a) and shows the person who gave the instruction the step in the task's chat. The step
+`operations.pipeline` step 1a) and shows the task owner the step in the task's chat (ADR-628). The step
 depends on what refused and on the kind of token (`client.token_kind`, from GitHub's token prefixes):
 
 - `403` with `X-GitHub-SSO: required` (any token): `authorize_sso` with GitHub's authorisation URL from the header
@@ -15,6 +15,10 @@ depends on what refused and on the kind of token (`client.token_kind`, from GitH
 - `403` naming that the organisation forbids "personal access token (classic)": `new_token` with a pre-filled
   fine-grained token for the owner (`fine_grained_url`);
 - `403` "Resource not accessible by ..." (the token lacks the right, typically at the first write): as a `404`;
+- `404` (or `403` "Resource not accessible by integration") with an installation token of a company account's GitHub
+  App (`client.company_app`, ADR-681 section 2), and a repository that App is not installed on when its token is
+  minted (`app.NotInstalled`, mapped by the pipeline): `install_app` with `<web>/apps/<company slug>/installations/new`
+  (`install_step`), the next step "install the App on the repository";
 - `404` with a GitHub App token: `connect` when the OAuth App is set up (one device flow reaches every repository),
   else `install_app` (`<web>/apps/<slug>/installations/new`) when the App's URL name is set, else `new_token`
   (`classic_url`);
@@ -64,33 +68,34 @@ FINE_GRAINED_PERMISSIONS = (
     ("pull_requests", "write"),
     ("issues", "write"),
     ("workflows", "write"),
+    ("actions", "write"),  # the job logs and re-runs of GitHub Actions (ADR-552)
     ("metadata", "read"),
 )
 CLASSIC_SCOPES = "repo,workflow"
 
 MESSAGES = {
     "connect": (
-        "The GitHub connection of the person who gave this instruction does not reach {repo}. Next step for that"
+        "The GitHub connection of the owner of the task's GitHub identity does not reach {repo}. Next step for that"
         " person: connect GitHub again with full repository access (Settings, GitHub, Connect GitHub)."
     ),
     "install_app": (
         "The GitHub App is not installed for {owner}, so the connection does not reach {repo}. Next step for the"
-        " person who gave this instruction: install the app for {owner} (or request it): {url}"
+        " owner of the task's GitHub identity: install the app for {owner} (or request it): {url}"
     ),
     "approve_app": (
         "The organisation {owner} restricts access by OAuth Apps, so the connection does not reach {repo}. Next step"
-        " for the person who gave this instruction: request (or, as an owner, grant) the approval: {url}"
+        " for the owner of the task's GitHub identity: request (or, as an owner, grant) the approval: {url}"
     ),
     "authorize_sso": (
-        "The organisation {owner} requires SAML single sign-on for {repo}. Next step for the person who gave this"
-        " instruction: authorise the GitHub connection for {owner}: {url}"
+        "The organisation {owner} requires SAML single sign-on for {repo}. Next step for the owner of the task's GitHub"
+        " identity: authorise the GitHub connection for {owner}: {url}"
     ),
     "new_token": (
-        "The GitHub token of the person who gave this instruction does not reach {repo}. Next step for that person:"
+        "The GitHub token of the owner of the task's GitHub identity does not reach {repo}. Next step for that person:"
         " create a token that reaches {owner} and store it (Settings, GitHub, Use an existing token): {url}"
     ),
     "check_access": (
-        "The GitHub account of the person who gave this instruction has no access to {repo} (or it does not exist)."
+        "The GitHub account of the owner of the task's GitHub identity has no access to {repo} (or it does not exist)."
         " Next step for that person: open {url} and ask its owner for access, or connect another GitHub account."
     ),
 }
@@ -130,9 +135,17 @@ def _approval_url(client: GitHubClient) -> str:
     return f"{client.web_url}/settings/applications"
 
 
+def install_step(web_url: str, slug: str, repo: str) -> dict[str, str]:
+    """`install_app` for the GitHub App of a company account (ADR-681 section 2): the App `slug` is not installed on
+    `repo` (or its installation lacks the right), and installing it there is the next step."""
+    return {"action": "install_app", "owner": repo.split("/", 1)[0], "url": f"{web_url}/apps/{slug}/installations/new"}
+
+
 def _missing(client: GitHubClient, repo: str, owner: str) -> dict[str, str]:
     """The step for a repository the token does not see (`404`)."""
     web = client.web_url
+    if client.company_app is not None:
+        return install_step(web, client.company_app, repo)
     if client.token_kind == "github_app":
         if client.oauth_client_id is None and client.app_slug is not None:
             return {"action": "install_app", "owner": owner, "url": f"{web}/apps/{client.app_slug}/installations/new"}

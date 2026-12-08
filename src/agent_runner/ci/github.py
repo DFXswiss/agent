@@ -1,23 +1,42 @@
 """The controller's calls at GitHub with the GitHub App "agent CI" (decision D-4 as changed on 2026-11-30, spec 16
 section 18.4). No GitHub Actions: GitHub only keeps the code and the pull requests.
 
-The app key stays in the controller's account: `app_jwt` signs a short app JWT (RS256, `iat` 60 s back for clock
-skew, `exp` 9 minutes ahead, `iss` the app's client ID) and `AppGitHub` exchanges it for an installation token of the
-repository's installation (`POST /app/installations/{id}/access_tokens`), kept until 5 minutes before it expires. The
-JWT and the tokens are never written anywhere and never leave the controller.
+The app key stays in the controller's account: `app_jwt` (`agent_runner.github.app`, shared with the company identity
+of ADR-681) signs a short app JWT (RS256, `iat` 60 s back for clock skew, `exp` 9 minutes ahead, `iss` the app's
+client ID) and `AppGitHub` exchanges it for an installation token of the repository's installation (`app.mint`, `POST
+/app/installations/{id}/access_tokens`), kept until 5 minutes before it expires. The JWT and the tokens are never
+written anywhere and never leave the controller.
 
-- `open_pulls`: `GET /repos/{repo}/pulls?state=open` -> `Pull(number, head_sha, base_ref, draft)`;
-- `definition`: `GET /repos/{repo}/contents/.agent/ci.json?ref=<sha>` -> the file's bytes, None when it is missing;
+- `app`: `GET /app` with the app JWT -> the app's slug (`app_slug`), which the controller names to the runner for
+  the merge gate;
+- `open_pulls`: `GET /repos/{repo}/pulls?state=open` -> `Pull(number, head_sha, base_ref, draft, created_at, head_ref,
+  same_repository)`; `same_repository` compares GitHub's numeric repository IDs of head and base (a release rule
+  serves no fork, `repos.Repository.release`);
+- `definition`: `GET /repos/{repo}/contents/.agent/ci.json?ref=<ref>` -> the file's bytes, None when it is missing
+  (`read_definition`; the controller asks for the base branch of the pull request);
 - `archive`: `GET /repos/{repo}/tarball/<sha>` (one redirect to codeload, without the token) into a file of the spool
   (mode 0640), at most `ARCHIVE_MAX` bytes;
 - `status`: `POST /repos/{repo}/statuses/<sha>` with `state` (`pending`, `success`, `failure`, `error`), `context`,
   `description` (cut to 140 characters) and the optional `target_url`;
+- `first_review` (spec 16 section 18.6): `GET /repos/{repo}/issues/{number}/comments`. A comment releases the head's
+  checks only when all of these hold: its A38 machine block is well-formed (`parse_review_block`), names exactly the
+  head and reports `defects` 0 (`_block_ok`); its author's numeric GitHub user ID equals that of the pull request's
+  author (`GET /repos/{repo}/pulls/{number}`, never the login); and the A38 guard's own check
+  (`agent_cli.a38_review.check_comment`, the check `github.comment` runs before it posts a review), run as posted by
+  that author at its time through the app's token (`github.a38.GuardApi`), counts it as the first run on that head
+  (`run` first, no reason, `head` the head). Anything else releases nothing. A rate limit or server failure of these
+  reads is `GitHubUnavailable`; a fact the guard could not read leaves that comment uncounted for now;
 - `series`, `listing`, `changes`, `blob`, `released` (HOT-54, ADR-504 sections 6 and 7, `migrations.MigrationGate`):
   the base's `.agent/migrations.json` with its `.agent/migration-ids.json`, the file names of a directory on the base,
   the files of a pull request, the content of one of them (`GET /repos/{repo}/git/blobs/<sha>`, `merge_base.blob`) and
-  `released.txt` of a series directory on the base (`agent_runner.github.migration_numbers`).
+  `released.txt` of a series directory on the base (`agent_runner.github.migration_numbers`);
+- `ahead` (spec 16 section 18.2, the release pull request): `GET /repos/{repo}/compare/{base}...{head}` -> GitHub's
+  `ahead_by`, the commits of the head branch the base branch lacks; None when GitHub answers `404` (a branch of the
+  pair does not exist);
+- `open_release`: `POST /repos/{repo}/pulls` with `title`, `head`, `base` and `body` -> the number of the new pull
+  request (Pull requests: write; GitHub refuses a second open pull request of the same head and base with `422`).
 
-Permissions (manifest of `setup.py`): Pull requests read, Contents read, Commit statuses write. Every failure is
+Permissions (manifest of `setup.py`): Pull requests write, Contents read, Commit statuses write. Every failure is
 `GitHubUnavailable(<kind>)`. `GET` answers are kept in one response cache of the app (`cache`), so an unchanged answer
 is asked again with `If-None-Match` and its `304` is not counted.
 """
@@ -27,7 +46,6 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
-import json
 import os
 import re
 import time
@@ -38,22 +56,29 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
+from agent_cli.a38_errors import GuardError
+from agent_cli.a38_review import ReviewError, check_comment, parse_review_block
 from agent_runner.ci.definition import PATH
 from agent_runner.ci.repos import DEFAULT_API, CiConfig, Repository
-from agent_runner.github import merge_base, migration_numbers, quota
-from agent_runner.github.client import GitHubClient, GitHubError, RateGate
+from agent_runner.github import gitobj, merge_base, migration_numbers, quota
+from agent_runner.github.a38 import GuardApi, Transient
+from agent_runner.github.app import JWT_AHEAD_S, JWT_BACK_S, TOKEN_MARGIN_S, app_jwt, mint
+from agent_runner.github.client import GitHubClient, GitHubError, RateGate, TextRefused
 
-SHA = re.compile(r"[0-9a-f]{40}")
+__all__ = ["JWT_AHEAD_S", "JWT_BACK_S", "TOKEN_MARGIN_S", "AppGitHub", "GitHubUnavailable", "Pull", "app_jwt"]
+
+SHA = gitobj.OID_RE
 REF = re.compile(r"[A-Za-z0-9._/-]{1,255}")
-JWT_BACK_S = 60
-JWT_AHEAD_S = 540
-TOKEN_MARGIN_S = 300.0
 ARCHIVE_MAX = 2 * 1024**3
 DESCRIPTION_MAX = 140
 STATES = frozenset({"pending", "success", "failure", "error"})
+COMMENT_PAGES = 10
+"""At most 1000 comments of a pull request are read for its Review 1 comment."""
+
+
+VENDOR_NAMES = "vendor_names"
+"""The reason of a write the GitHub client refused for a vendor or model name of AI (ADR-657)."""
 
 
 class GitHubUnavailable(Exception):
@@ -68,22 +93,47 @@ class Pull:
     head_sha: str
     base_ref: str
     draft: bool = False
+    created_at: float | None = None
+    """When the pull request was opened (Unix seconds), None when GitHub's answer has no readable time."""
+    head_ref: str | None = None
+    """The head branch, None when GitHub's answer has no readable one."""
+    same_repository: bool = False
+    """GitHub's repository ID of the head equals that of the base (no fork; a deleted fork's head has none)."""
 
 
-def _b64(data: bytes) -> str:
-    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+def _user_id(value: object) -> int | None:
+    """The numeric GitHub ID of a `user` (or `repo`) object, None when it has none (a boolean is no ID)."""
+    ident = value.get("id") if isinstance(value, dict) else None
+    return ident if isinstance(ident, int) and not isinstance(ident, bool) else None
 
 
-def app_jwt(client_id: str, key_pem: bytes, now: float) -> str:
-    """The app JWT (module docstring); the key must be an RSA private key in PEM."""
-    key = serialization.load_pem_private_key(key_pem, password=None)
-    if not isinstance(key, rsa.RSAPrivateKey):
-        raise ValueError("the app key is not an RSA key")
-    header = _b64(json.dumps({"alg": "RS256", "typ": "JWT"}, separators=(",", ":")).encode())
-    claims = {"iat": int(now) - JWT_BACK_S, "exp": int(now) + JWT_AHEAD_S, "iss": client_id}
-    payload = _b64(json.dumps(claims, separators=(",", ":")).encode())
-    signature = key.sign(f"{header}.{payload}".encode(), padding.PKCS1v15(), hashes.SHA256())
-    return f"{header}.{payload}.{_b64(signature)}"
+def _comment(item: object) -> tuple[str, int, str] | None:
+    """`(body, author ID, created_at)` of an issue comment, None when it does not fit."""
+    if not isinstance(item, dict):
+        return None
+    body, poster, created = item.get("body"), _user_id(item.get("user")), item.get("created_at")
+    if not isinstance(body, str) or not isinstance(created, str) or poster is None:
+        return None
+    return body, poster, created
+
+
+def _block_ok(body: str, sha: str) -> bool:
+    """The comment's A38 machine block is well-formed, names exactly `sha` and reports 0 defects (module docstring)."""
+    try:
+        payload = parse_review_block(body)
+    except ReviewError:
+        return False
+    defects = payload.get("defects")
+    return payload.get("head") == sha and isinstance(defects, int) and not isinstance(defects, bool) and defects == 0
+
+
+async def _author(client: GitHubClient, repo: str, number: int) -> int:
+    """The numeric GitHub user ID of the pull request's author (`GET /repos/{repo}/pulls/{number}`)."""
+    answer = await client.request("GET", f"/repos/{repo}/pulls/{number}")
+    found = _user_id(answer.data.get("user")) if isinstance(answer.data, dict) else None
+    if found is None:
+        raise GitHubError("invalid_response", status=answer.status)
+    return found
 
 
 def web_url(api_url: str) -> str:
@@ -107,7 +157,51 @@ def _pull(item: object) -> Pull | None:
         or REF.fullmatch(ref) is None
     ):
         return None
-    return Pull(number, sha, ref, item.get("draft") is True)
+    head_ref = head.get("ref") if isinstance(head, dict) else None
+    return Pull(
+        number,
+        sha,
+        ref,
+        item.get("draft") is True,
+        _time(item.get("created_at")),
+        head_ref if isinstance(head_ref, str) and REF.fullmatch(head_ref) else None,
+        _same_repository(head, base),
+    )
+
+
+def _same_repository(head: object, base: object) -> bool:
+    """GitHub's numeric repository IDs of head and base are equal (never the names: a fork can have the same name)."""
+    ids = [_user_id(part.get("repo")) if isinstance(part, dict) else None for part in (head, base)]
+    return ids[0] is not None and ids[0] == ids[1]
+
+
+def _time(value: object) -> float | None:
+    """Unix seconds of a GitHub time (`2026-12-05T12:00:00Z`), None when it is not one."""
+    if not isinstance(value, str):
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+async def read_definition(client: GitHubClient, repo: str, ref: str) -> bytes | None:
+    """`.agent/ci.json` at `ref` (module docstring, `definition`); also the merge gate's read of the base branch
+    (`agent_runner.github.merge`). None when the file is missing; a failure is the client's `GitHubError`."""
+    try:
+        answer = await client.request("GET", f"/repos/{repo}/contents/{PATH}", params={"ref": ref})
+    except GitHubError as error:
+        if error.kind == "not_found":
+            return None
+        raise
+    data = answer.data
+    content = data.get("content") if isinstance(data, dict) else None
+    if not isinstance(content, str) or data.get("encoding") != "base64":
+        raise GitHubError("invalid_response", status=answer.status)
+    try:
+        return base64.b64decode(content, validate=False)
+    except (binascii.Error, ValueError):
+        raise GitHubError("invalid_response", status=answer.status) from None
 
 
 @dataclass
@@ -133,25 +227,36 @@ class AppGitHub:
             cache=self.cache,
         )
 
+    def _jwt(self) -> str:
+        try:  # client_id is set: the controller runs only when `ready`
+            return app_jwt(str(self.config.client_id), self.read_key(), self.wall())
+        except (OSError, ValueError, TypeError):
+            raise GitHubUnavailable("key_invalid") from None
+
+    async def app_slug(self) -> str:
+        """The slug of the app (`GET /app` with the app JWT): the merge gate counts the statuses of `<slug>[bot]`
+        (module docstring, `app`)."""
+        from agent_runner.ci.setup import SLUG  # noqa: PLC0415 - setup imports this module
+
+        jwt = self._jwt()
+        try:
+            async with self._client(jwt) as client:
+                answer = await client.request("GET", "/app")
+        except GitHubError as error:
+            raise GitHubUnavailable(error.kind) from None
+        slug = answer.data.get("slug") if isinstance(answer.data, dict) else None
+        if not isinstance(slug, str) or SLUG.fullmatch(slug) is None:
+            raise GitHubUnavailable("invalid_response")
+        return slug
+
     async def token(self, installation_id: int) -> str:
         """An installation token (module docstring)."""
         cached = self.tokens.get(installation_id)
         if cached is not None and cached[1] - TOKEN_MARGIN_S > self.wall():
             return cached[0]
-        try:  # client_id is set: the controller runs only when `ready`
-            jwt = app_jwt(str(self.config.client_id), self.read_key(), self.wall())
-        except (OSError, ValueError, TypeError):
-            raise GitHubUnavailable("key_invalid") from None
+        jwt = self._jwt()
         async with self._client(jwt) as client:
-            answer = await client.request("POST", f"/app/installations/{installation_id}/access_tokens")
-        data = answer.data
-        token, expires = (data.get("token"), data.get("expires_at")) if isinstance(data, dict) else (None, None)
-        if not isinstance(token, str) or not token or not isinstance(expires, str):
-            raise GitHubError("invalid_response", status=answer.status)
-        try:
-            until = datetime.fromisoformat(expires.replace("Z", "+00:00")).timestamp()
-        except ValueError:
-            raise GitHubError("invalid_response", status=answer.status) from None
+            token, until = await mint(client, installation_id)
         self.tokens[installation_id] = (token, until)
         return token
 
@@ -162,6 +267,10 @@ class AppGitHub:
             token = await self.token(repository.installation_id)
             async with self._client(token) as client:
                 return await act(client)
+        except TextRefused:
+            # ADR-657: a status or release text with a vendor or model name of AI was refused before it was sent; the
+            # log line names that reason for the operator (`ci.github_failed ... error=vendor_names`)
+            raise GitHubUnavailable(VENDOR_NAMES) from None
         except GitHubError as error:
             if error.kind == "unauthorized":
                 self.tokens.pop(repository.installation_id, None)
@@ -173,24 +282,8 @@ class AppGitHub:
         )
         return [pull for pull in (_pull(item) for item in items) if pull is not None]
 
-    async def definition(self, repository: Repository, sha: str) -> bytes | None:
-        async def read(client: GitHubClient) -> bytes | None:
-            try:
-                answer = await client.request("GET", f"/repos/{repository.repo}/contents/{PATH}", params={"ref": sha})
-            except GitHubError as error:
-                if error.kind == "not_found":
-                    return None
-                raise
-            data = answer.data
-            content = data.get("content") if isinstance(data, dict) else None
-            if not isinstance(content, str) or data.get("encoding") != "base64":
-                raise GitHubError("invalid_response", status=answer.status)
-            try:
-                return base64.b64decode(content, validate=False)
-            except (binascii.Error, ValueError):
-                raise GitHubError("invalid_response", status=answer.status) from None
-
-        found: bytes | None = await self._call(repository, read)
+    async def definition(self, repository: Repository, ref: str) -> bytes | None:
+        found: bytes | None = await self._call(repository, lambda client: read_definition(client, repository.repo, ref))
         return found
 
     async def archive(self, repository: Repository, sha: str, target: Path) -> int:
@@ -234,6 +327,43 @@ class AppGitHub:
 
         await self._call(repository, post)
 
+    async def first_review(self, repository: Repository, number: int, sha: str) -> bool:
+        """Whether a comment of pull request `number` is the defect-free Review 1 of `sha` as the A38 guard counts it
+        (module docstring, spec 16 section 18.6)."""
+
+        async def read(client: GitHubClient) -> bool:
+            items = await client.items(f"/repos/{repository.repo}/issues/{number}/comments", max_pages=COMMENT_PAGES)
+            loop = asyncio.get_running_loop()
+            candidates = [
+                comment for comment in map(_comment, items) if comment is not None and _block_ok(comment[0], sha)
+            ]
+            if not candidates:
+                return False
+            author = await _author(client, repository.repo, number)
+            for body, poster, posted_at in candidates:
+                if poster != author:
+                    continue  # the numeric GitHub user ID of the pull request's author, never the login
+                try:
+                    verdict = await asyncio.to_thread(
+                        check_comment,
+                        GuardApi(client, loop),
+                        repo=repository.repo,
+                        number=number,
+                        body=body,
+                        poster_id=poster,
+                        posted_at=posted_at,
+                    )
+                except Transient as transient:
+                    raise transient.error from None
+                except GuardError:
+                    continue  # the guard could not read a fact: this comment does not count now
+                if not verdict.reasons and verdict.run == "first" and verdict.head == sha:
+                    return True
+            return False
+
+        found: bool = await self._call(repository, read)
+        return found
+
     async def series(self, repository: Repository, ref: str) -> tuple[migration_numbers.Series, ...]:
         found: tuple[migration_numbers.Series, ...] = await self._call(
             repository, lambda client: migration_numbers.read_series(client, repository.repo, ref)
@@ -255,6 +385,41 @@ class AppGitHub:
     async def blob(self, repository: Repository, sha: str) -> bytes:
         found: bytes = await self._call(repository, lambda client: merge_base.blob(client, repository.repo, sha))
         return found
+
+    async def ahead(self, repository: Repository, base: str, head: str) -> int | None:
+        """The commits of branch `head` that branch `base` lacks, None when one of the two does not exist (module
+        docstring)."""
+
+        async def read(client: GitHubClient) -> int | None:
+            try:
+                answer = await client.request(
+                    "GET", f"/repos/{repository.repo}/compare/{base}...{head}", params={"per_page": 1}
+                )
+            except GitHubError as error:
+                if error.kind == "not_found":
+                    return None
+                raise
+            count = answer.data.get("ahead_by") if isinstance(answer.data, dict) else None
+            if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+                raise GitHubError("invalid_response", status=answer.status)
+            return count
+
+        found: int | None = await self._call(repository, read)
+        return found
+
+    async def open_release(self, repository: Repository, head: str, base: str, *, title: str, body: str) -> int:
+        """Open the pull request `head` -> `base` from the repository's own branch; its number (module docstring)."""
+
+        async def post(client: GitHubClient) -> int:
+            payload = {"title": title, "head": head, "base": base, "body": body}
+            answer = await client.request("POST", f"/repos/{repository.repo}/pulls", body=payload)
+            number = answer.data.get("number") if isinstance(answer.data, dict) else None
+            if not isinstance(number, int) or isinstance(number, bool) or number < 1:
+                raise GitHubError("invalid_response", status=answer.status)
+            return number
+
+        opened: int = await self._call(repository, post)
+        return opened
 
     async def released(self, repository: Repository, ref: str, directory: str) -> migration_numbers.Released:
         found: migration_numbers.Released = await self._call(
