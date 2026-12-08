@@ -348,9 +348,9 @@ agent-platform task create --wg <wg_id> --text - --model <model_id>  < prompt.tx
 agent-platform task model --task <task_id> --model <model_id>   # change it (the task's owner only); default clears it
 ```
 
-The main session and every subagent that names no model of its own run on the task's model; a change applies from
-the main session's next turn (a working turn finishes on its model; an orchestrator's session, or one a terminal
-window is attached to, gets it at its next start or resume). The task is never run on another model: when no
+The main session and every subagent that names no model of its own run on the task's model. Every session is bound to
+its model and provider family for its whole lifetime (ADR-791): a change applies to the task's next session, never to
+a running one (`session show` names the binding). The task is never run on another model: when no
 access of your user offers it, the start fails `model_access_unavailable`. `task show` names the task's `model_id`
 (null: the default) and the model its main session runs on (`main_session.model_id`); `task list` the task's.
 A model the platform does not offer is refused with `model_unknown`. Only the task's owner changes its model (the

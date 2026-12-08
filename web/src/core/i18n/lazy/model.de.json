@@ -94,7 +94,7 @@
   "task.change": "Ändern",
   "task.save": "Speichern",
   "task.cancel": "Abbrechen",
-  "task.next-turn": "Eine Änderung gilt ab der nächsten Runde des Agenten; eine laufende Runde endet auf ihrem Modell. Ein Orchestrator oder ein Agent mit offenem Terminalfenster erhält es, wenn er das nächste Mal startet oder fortgesetzt wird.",
+  "task.next-turn": "Eine Änderung gilt für die nächste Session der Aufgabe; eine Session behält bis zu ihrem Ende das Modell, mit dem sie gestartet wurde.",
   "task.failed": "Das Modell konnte nicht geändert werden: {reason}",
   "task.loading": "Die Modelle werden geladen…",
   "task.load-failed": "Die Modelle konnten nicht geladen werden: {reason}",

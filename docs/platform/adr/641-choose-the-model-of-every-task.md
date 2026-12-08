@@ -1,6 +1,7 @@
 # ADR-641: Choose the cloud model of every task freely, from one list of the platform
 
-Status: Accepted (2026-12-04)
+Status: Accepted (2026-12-04). Section 3 superseded by [ADR-791](791-one-model-and-provider-family-per-session.md)
+(2026-12-08): a session never changes its model.
 
 - [KONZEPT](../KONZEPT.md): [E-65](../KONZEPT.md#e-65), [E-56](../KONZEPT.md#e-56), [E-50](../KONZEPT.md#e-50), [E-30](../KONZEPT.md#e-30)
 - Deviates from DESIGN.md: no
@@ -52,7 +53,10 @@ Decision for [E-65](../KONZEPT.md#e-65). (Numbered after its pull request, `adr/
    session `model_access_unavailable` (it is never run on another model), a used-up one makes it wait as before
    (ADR-081 section 3). A subagent that names a `model_id` of its own keeps it (HOT-31); one that names none runs on the
    task's model (its entry of the device state carries it; until it is listed, the parent's entry).
-3. **From the next turn.** A main session whose task's model differs from the model it runs on gets the new model at
+3. **From the next turn.** *Superseded by [ADR-791](791-one-model-and-provider-family-per-session.md)
+   (2026-12-08): a session keeps the model and provider family it was bound to at its first resolution; a changed or
+   cleared task model applies to the task's next main session, and the runner no longer suspends a session to switch
+   its model. The text below is the former rule.* A main session whose task's model differs from the model it runs on gets the new model at
    its next turn: the runner suspends it while it is idle (the guest action `suspend` of the idle rule, at once instead
    of after `SESSION_IDLE_SECONDS`) and resumes it with the next prompt (`claude --resume` with the new `--model`: the
    same conversation, `agent_runner.prompts.resume`). A prompt that reaches an idle session before that suspends and

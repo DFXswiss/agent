@@ -358,9 +358,8 @@ async def refresh_all(env: SessionEnv, busy: set[str]) -> None:
     live = await live_sessions(env, busy, CHECKED)
     found = provisions(env.context)
     keep = {s.id for s in await live_sessions(env, set())} | busy
-    for kept in (found.stamps, found.models):
-        for stale in [sid for sid in kept if sid not in keep]:
-            del kept[stale]
+    for stale in [sid for sid in found.stamps if sid not in keep]:
+        del found.stamps[stale]
     found.refused &= keep | {s.id for s in live}
     done_at = reprovisions(env.context).done_at
     for stale in [sid for sid in done_at if sid not in keep]:

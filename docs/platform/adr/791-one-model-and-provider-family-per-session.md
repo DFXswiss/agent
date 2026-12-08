@@ -1,7 +1,8 @@
 # ADR-791: One model and provider family per session
 
 Status: Accepted (2026-12-08, the owner's decision: "no mixing of DeepSeek with Claude, every session gets a clear
-assignment"). Amends ADR-081 §3 and §4 (moves only inside the session's provider family) and ADR-010 (selection).
+assignment"; the task: "a different model means a new session"). Amends ADR-081 §3 and §4 (moves only inside the
+session's provider family) and ADR-010 (selection); supersedes ADR-641 §3 (no switch of a running session's model).
 
 - [KONZEPT](../KONZEPT.md): [E-65](../KONZEPT.md#e-65), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
@@ -70,6 +71,11 @@ every prompt. The chain in the code (develop at 861a62dd):
    show` prints it with a sentence (`binding`); the web shows the bound model with its family in the meta line of the
    conversation (`core/sessions/binding.ts`). The texts of GitHub follow the repository's rule on vendor and model names
    (they name neither).
+8. **No switch of a running session's model** (supersedes ADR-641 §3). A changed or cleared task model, like a changed
+   personal default, never suspends or switches a running session: the runner's deliverer no longer suspends an idle
+   session for a new model (`prompts.deliver`), and the resume runs the bound model. The new task model serves the
+   task's next main session (after the former ended) and every subagent started afterwards that names no model of its
+   own. The task page says so where the model is changed.
 
 ## Alternatives
 
