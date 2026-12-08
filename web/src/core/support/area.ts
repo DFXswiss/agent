@@ -229,16 +229,29 @@ const lhOf = (item: StoredEvent): number => {
 
 const sigOf = (event: unknown): string | null => (isRecord(event) && typeof event.sig === 'string' ? event.sig : null);
 
+/** The inputs this reader verified an entry with: the platform state and the opened log, by identity. */
+interface Inputs {
+  readonly platform: PlatformState;
+  readonly opened: OpenedOrg;
+}
+
+/** Each entry `pullSupport` stored verified, with the inputs it was verified with. */
+const verifiedWith = new WeakMap<EventEntry, Inputs>();
+
 /**
- * Whether the store holds `item` verified already: the same signed event (its signature) at its `scope_seq`. The
+ * Whether the store holds `item` verified already under the inputs of this poll: the same signed event (its
+ * signature) at its `scope_seq`, verified by this reader with the same platform state and the same opened log. The
  * support view polls the newest page again and again; checking and opening the events it holds once more was the most
- * of each poll's work and froze a phone for most of a second (ADR-086 section 1). Locked and unverifiable entries are
- * read again (a key or a log may have arrived).
+ * of each poll's work and froze a phone for most of a second (ADR-086 section 1). Any change of those inputs (a
+ * decertified platform device, a longer log) checks the whole page again (04-crypto.md section 5.12); locked and
+ * unverifiable entries are always read again (a key or a log may have arrived).
  */
-function heldVerified(held: ReadonlyMap<number, EventEntry> | undefined, item: StoredEvent): boolean {
+function heldVerified(held: ReadonlyMap<number, EventEntry> | undefined, item: StoredEvent, now: Inputs): boolean {
   const known = held?.get(item.scope_seq);
   const sig = sigOf(item.event);
-  return known !== undefined && known.status === 'verified' && sig !== null && sigOf(known.event) === sig;
+  if (known === undefined || known.status !== 'verified' || sig === null || sigOf(known.event) !== sig) return false;
+  const inputs = verifiedWith.get(known);
+  return inputs !== undefined && inputs.platform === now.platform && inputs.opened === now.opened;
 }
 
 /**
@@ -253,10 +266,13 @@ export async function pullSupport(context: Context, org: string, wg: string, que
   const page = await eventsBefore(context.client, wg, filter, NEWEST, PAGE_MAX);
   let opened = store.getState().support.opened[org] ?? (await openOrg(context, org));
   if (page.events.some((item) => lhOf(item) > opened.log.head.seq)) opened = await openOrg(context, org);
+  const now: Inputs = { platform, opened };
   const held = store.getState().events[wg]?.entries;
-  const fresh = page.events.filter((item) => !heldVerified(held, item));
+  const fresh = page.events.filter((item) => !heldVerified(held, item, now));
   const entries = await readEntries(opened, platform, org, wg, fresh);
-  if (store.generation === generation) putEvents(store, wg, entries);
+  if (store.generation !== generation) return page.events.length;
+  putEvents(store, wg, entries);
+  for (const entry of entries) if (entry.status === 'verified') verifiedWith.set(entry, now);
   return page.events.length;
 }
 

@@ -163,6 +163,21 @@ describe('polling a released workgroup', () => {
     expect(third.get(info!.scopeSeq)).toMatchObject({ status: 'verified', event: info!.event });
     expect(third.get(hello!.scopeSeq)).toMatchObject({ status: 'verified', event: hello!.event });
   });
+
+  it('checks the held events again when the platform log changed: a decertified author is refused', async () => {
+    const s = await supportWorld({ access: 'write' });
+    await s.write(s.a.bob, 'prompt', { text: 'Hello', attachments: [] });
+    const query = { kinds: ['prompt'], task: TASK };
+    await pullSupport(s.context, s.w.org, s.one, query);
+    const [hello] = [...s.store.getState().events[s.one]!.entries.values()];
+    expect(hello!.status).toBe('verified');
+    // the platform log now decertifies bob's device (a new platform state, every other answer the same)
+    const platform = s.store.getState().orgs.platform!;
+    const decertified = Object.create(platform.state, { excluded: { value: () => [s.a.bob.id] } }) as typeof platform.state;
+    s.store.update('orgs', (orgs) => ({ ...orgs, platform: { ...platform, state: decertified } }));
+    await pullSupport(s.context, s.w.org, s.one, query);
+    expect(s.store.getState().events[s.one]!.entries.get(hello!.scopeSeq)!.status).toBe('unverifiable');
+  });
 });
 
 describe('reading a released workgroup', () => {
