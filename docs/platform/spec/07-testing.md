@@ -417,8 +417,11 @@ heads without `log_rollback`/`log_fork`; a follow-up prompt works; `rebuild-proj
 All jobs run on GitHub-hosted runners (this repository is public: its tests run on GitHub Actions, never in a work VM,
 [ADR-552](../adr/552-tests-of-public-repositories-run-on-github-actions.md)); every job stays under ten minutes: a
 suite that takes longer runs as a matrix of shards (`scripts/pytest_shard.py`, `PYTEST_SHARD=<index>/<count>`, the
-tests of every test file on one shard, and with `PYTEST_SHARD_REPORT` the measured seconds per test file in the job
-summary), a shard and the other test jobs have at most 9 minutes (the legacy shards and `timing` of `test` at most 7)
+tests of every test file on one shard, the files dealt out by their measured seconds in
+`tests/platform/shard_seconds.json`, the longest first to the shard with the fewest seconds, and with
+`PYTEST_SHARD_REPORT` the measured seconds per test file in the job summary and in the git-ignored run artifact
+`shard-times.json`), a shard and the other test jobs have at most 9 minutes (the legacy shards and `timing` of `test`
+at most 7)
 and the job after them at most 2 (the `scope` jobs before them at most 3), and a newer head of a pull request cancels
 the run of the older one in the same workflow; in every workflow (`test`, `platform-static`, `platform-runner` and
 `platform-web`) a newer push to the same branch, also to `develop`, `staging` and `main` (the branches of the three environments,
