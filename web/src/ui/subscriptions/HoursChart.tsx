@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { localTimeZone } from '../../core/i18n';
 import { requestErrorCode } from '../../core/requests/client';
-import { HISTORY_RANGES, type HistoryRange } from '../../core/subscriptions/history';
+import { HISTORY_RANGES, type HistoryRange } from '../../core/subscriptions/summary';
 import { type Hour, HOUR_MS, hourLabel, hoursChart, hourTime, loadHours } from '../../core/subscriptions/hours';
 import { Chart } from '../charts/Chart';
 import { RangeSwitch } from '../charts/RangeSwitch';

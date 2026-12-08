@@ -555,9 +555,9 @@
     "action": "Wait, or let the platform choose a device automatically."
   },
   "placement_invalid": {
-    "title": "VM not available",
-    "body": "This VM no longer runs for the workgroup on the chosen device.",
-    "action": "Choose another VM or “Any VM”."
+    "title": "Choice not available",
+    "body": "The chosen VM no longer runs for the workgroup on this device, or a platform operator closed the device for new sessions.",
+    "action": "Choose another device or VM, or let the platform choose a device automatically."
   },
   "placement_offline": {
     "title": "Chosen device is offline",
