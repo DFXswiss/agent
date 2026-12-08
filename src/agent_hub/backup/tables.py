@@ -124,11 +124,14 @@ CEREMONY_ROWS = (
     "user_id = ANY(%(users)s)"
     " OR (user_id IS NULL AND invite_id IN (SELECT id FROM hub.invite WHERE org_id = %(org)s))"
     " OR (user_id IS NULL AND pairing_id IN (SELECT id FROM hub.agent WHERE user_id = ANY(%(users)s)))"
+    " OR (user_id IS NULL AND pairing_id IN (SELECT id FROM hub.agent WHERE user_id IS NULL"
+    " AND session_id IN (SELECT id FROM hub.session WHERE org_id = %(org)s)))"
     " OR (user_id IS NULL AND invite_id IN (SELECT id FROM hub.invite WHERE org_id IS NULL))"
 )
-"""A ceremony by its user; before it has one, by the org of its invitation or the user of the pairing it confirms;
-a ceremony of a platform invitation goes to every export; any other (a login without a pairing, the login of a
-pairing without a user) goes into none: it belongs to no org (KONZEPT part D, E-66 (f))."""
+"""A ceremony by its user; before it has one, by the org of its invitation or by the pairing it confirms (the
+pairing's user, else the org of an orchestrator pairing's session); a ceremony of a platform invitation goes to every
+export; any other (a login without a pairing, the login of an anonymous pairing) goes into none: it belongs to no org
+(KONZEPT part D, E-66 (f)). The pairing is read from the live `hub.agent`, for the user and the session alike."""
 ZEROS = "decode(repeat('00', 32), 'hex')"
 CEREMONY_EXPORT: Mapping[str, str] = {
     "challenge": ZEROS,

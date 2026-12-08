@@ -326,15 +326,22 @@ def _other_session(estate: Estate) -> str:
 def test_pairings_and_their_ceremonies_go_to_their_owner_only(estate: Estate) -> None:
     """M2: an expired orchestrator pairing of the other org is in that org's export only; a confirmed pairing (with the
     network address it was opened from) in the new user's org only; the login ceremony of that pairing only there;
-    an anonymous pairing in no export - its rows are kept in the hub database only."""
+    an anonymous pairing in no export - its rows are kept in the hub database only. C1: the login ceremony of a live
+    orchestrator pairing goes with its session's org only."""
     hub, scene = estate.hub, estate.scene
     other_session = _other_session(estate)
-    orchestrator, confirmed, anonymous = (stored_agent(hub, state="open") for _ in range(3))
-    ceremony = new_id()
+    orchestrator, confirmed, anonymous, running = (stored_agent(hub, state="open") for _ in range(4))
+    ceremony, session_ceremony = new_id(), new_id()
     with hub.pool.connection() as connection, connection.transaction():
+        for pairing in (orchestrator, running):
+            connection.execute(
+                "UPDATE hub.agent SET session_id = %s, device_id = %s, device_sig = %s WHERE id = %s",
+                (other_session, new_id(), bytes(64), pairing.agent_id),
+            )
         connection.execute(
-            "UPDATE hub.agent SET session_id = %s, device_id = %s, device_sig = %s WHERE id = %s",
-            (other_session, new_id(), bytes(64), orchestrator.agent_id),
+            "INSERT INTO hub.ceremony (id, kind, challenge, pairing_id, created_at, expires_at)"
+            " VALUES (%s, 'login', %s, %s, %s, %s)",
+            (session_ceremony, bytes([5] * 32), running.agent_id, hub.clock(), hub.clock() + timedelta(seconds=300)),
         )
     for pairing in (orchestrator, anonymous):
         assert insert_nonce(hub.pool, pairing.key_id, "pairing", hub.clock())
@@ -366,6 +373,8 @@ def test_pairings_and_their_ceremonies_go_to_their_owner_only(estate: Estate) ->
     assert "203.0.113.7" not in other.decode()
     assert ceremony in {row["id"] for row in rows_of(own, "ceremony")}
     assert ceremony not in {row["id"] for row in rows_of(other, "ceremony")}
+    assert session_ceremony in {row["id"] for row in rows_of(other, "ceremony")}
+    assert session_ceremony not in {row["id"] for row in rows_of(own, "ceremony")}
     # the nonces of the pairings' keys: the orchestrator pairing's with its session's org, the anonymous one's nowhere
     nonces = {
         name: {row["key_id"] for row in rows_of(data, "request_nonce")}

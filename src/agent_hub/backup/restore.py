@@ -492,12 +492,14 @@ def _for_file(condition: str) -> str:
 def _selected_by(rule: TableRule) -> _Selected:
     """The rule's condition for the file of the selection row `f`. A subquery `<column> IN (SELECT id FROM hub.<t>
     WHERE ...)` becomes a test of `(file, column)` against a `SUBSET` table filled once for all files, so no part of
-    the condition is run again per row and file."""
+    the condition is run again per row and file. A subquery inside a subquery's condition (a ceremony's pairing of an
+    org's session) becomes such a table first, so the outer table's fill reads it instead of running it."""
     subsets: list[tuple[str, str]] = []
 
     def subset(found: re.Match[str]) -> str:
+        inner = _SUBQUERY.sub(subset, found.group(3))
         name = f"{SUBSET}_{len(subsets)}"
-        subsets.append((found.group(2), _for_file(found.group(3))))
+        subsets.append((found.group(2), _for_file(inner)))
         return f"(f.restore_file, {_quoted(found.group(1))}) IN (SELECT restore_file, id FROM {name})"
 
     return _Selected(where=_for_file(_SUBQUERY.sub(subset, rule.where)), subsets=tuple(subsets))

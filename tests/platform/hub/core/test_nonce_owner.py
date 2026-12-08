@@ -31,6 +31,9 @@ def test_every_nonce_names_the_owner_of_its_key(hub: HubHarness) -> None:
         "root": "platform-root",
         "unknown_agent": "agent." + uuid7().hex,
         "unknown_session": "session.unknown",
+        # keys of no known form: only the platform root is the hub's
+        "short_device": "device.abc",
+        "other": "other-key",
     }
     for key in keys.values():
         assert insert_nonce(hub.pool, key, "n1", now)
@@ -40,7 +43,7 @@ def test_every_nonce_names_the_owner_of_its_key(hub: HubHarness) -> None:
     assert found[keys["device"]] == ("device", str(device))
     assert found[keys["root"]] == ("hub", None)
     # M2: a key whose owner is unknown goes into no export
-    for unknown in ("unknown_agent", "unknown_session"):
+    for unknown in ("unknown_agent", "unknown_session", "short_device", "other"):
         assert found[keys[unknown]] == ("none", None), unknown
     # an orchestrator pairing (no user) belongs to its session; an anonymous pairing to no export
     session_id = uuid7()
@@ -72,7 +75,7 @@ def test_every_nonce_names_the_owner_of_its_key(hub: HubHarness) -> None:
     assert later == [("user", str(user))]
     # the archive keeps the owner with the nonce
     hub.clock.advance(601)
-    assert purge_nonces(hub.pool, hub.clock()) == 10
+    assert purge_nonces(hub.pool, hub.clock()) == 12
     moved = {
         (row["key_id"], row["nonce"]): (row["owner_kind"], row["owner_id"])
         for row in archived(hub.pool, "request_nonce")

@@ -24,7 +24,7 @@
 -- an agent (`agent.<id>`: its user, else the session of an orchestrator pairing) or a browser session
 -- (`session.<...>`: its user); the platform root belongs to the whole hub. `hub.nonce_owner()` resolves it from the
 -- live rows, else from the kept delete rows of `hub.row_history`; a key whose owner is unknown (an anonymous pairing)
--- is `none`: kept, in no export. Key IDs are compared in lower case (the gate accepts only lower case anyway,
+-- and any key of none of these forms (a `device.` key without 32 hex digits) is `none`: kept, in no export. Key IDs are compared in lower case (the gate accepts only lower case anyway,
 -- `agent_hub.auth.keys.KEY_ID_RE`). The BEFORE INSERT trigger `request_nonce_owner` stores the owner with every
 -- nonce, also one of the previous hub code, while the key's owner certainly exists. No reader of the replay check
 -- reads the two columns. The nonces stored before this migration get their owner here.
@@ -40,7 +40,8 @@ DECLARE
   prefix  text := split_part(lower(p_key), '.', 1);
   rest    text := substr(lower(p_key), length(split_part(p_key, '.', 1)) + 2);
 BEGIN
-  kind := 'hub';
+  -- the platform root is the hub's; any key that is not one of the hub's known forms belongs to no owner
+  kind := CASE WHEN lowered = 'platform-root' THEN 'hub' ELSE 'none' END;
   owner := NULL;
   IF prefix = 'device' AND rest ~ '^[0-9a-f]{{32}}$' THEN
     kind := 'device';

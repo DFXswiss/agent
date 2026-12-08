@@ -518,7 +518,8 @@ def _file_header(data: bytes) -> Json:
     return lines(data)[0]
 
 
-NONCE_KEY = "backup-test-key"
+NONCE_KEY = "platform-root"
+"""The hub's own key: its nonces are in every export (a key of no known form is in none)."""
 ENDPOINT = "https://push.example.test/subscription"
 
 
@@ -560,7 +561,7 @@ def test_a_hub_wide_row_deleted_without_audit_between_two_exports_refuses_the_re
 
 
 def _holds_nonce(data: bytes) -> bool:
-    return any(row["key_id"] == NONCE_KEY for row in rows_of(data, "request_nonce"))
+    return any(row["key_id"] == NONCE_KEY and row["nonce"].startswith("n-") for row in rows_of(data, "request_nonce"))
 
 
 def test_a_row_of_a_member_of_two_orgs_deleted_without_audit_refuses_the_restore(
@@ -648,9 +649,10 @@ def test_a_row_added_without_audit_between_two_exports_is_kept(estate: Estate, t
     assert _holds_nonce(second)
     assert run(target, [second, first]).startswith("restored ")
     with target.admin() as admin:
-        assert admin.execute("SELECT nonce FROM hub.request_nonce WHERE key_id = %s", (NONCE_KEY,)).fetchall() == [
-            ("n-2",)
-        ]
+        found = admin.execute(
+            "SELECT nonce FROM hub.request_nonce WHERE key_id = %s AND nonce LIKE 'n-%%'", (NONCE_KEY,)
+        ).fetchall()
+        assert found == [("n-2",)]
 
 
 def test_the_conditions_of_one_org_name_only_the_org_and_its_workgroups() -> None:
@@ -675,13 +677,16 @@ def test_no_compared_condition_runs_a_subquery_per_row_and_file() -> None:
         selected = restore_module._selected_by(rule)
         assert "SELECT" not in SUBSET_TEST.sub("", selected.where), rule.table
         assert "hub." not in selected.where, rule.table
-        assert all("SELECT" not in condition for _table, condition in selected.subsets), rule.table
+        # a fill reads only subsets filled before it (a nested subquery), never runs one
+        for index, (_table, condition) in enumerate(selected.subsets):
+            assert "SELECT" not in SUBSET_TEST.sub("", condition), rule.table
+            assert all(int(n) < index for n in re.findall(r"restore_subset_([0-9]+)", condition)), rule.table
         subsets[rule.table] = [table for table, _condition in selected.subsets]
     assert subsets["device_response"] == ["device_request"]
     # the kept rows of the org's owned devices, tasks and sessions (rule E-66, `HISTORY_ROWS`)
     assert subsets["row_history"] == ["device", "task", "session"]
-    # a ceremony before its user by its invitation (R2)
-    assert subsets["ceremony"] == ["invite", "agent", "invite"]
+    # a ceremony before its user by its invitation (R2) or its pairing's user or session (M2, C1)
+    assert subsets["ceremony"] == ["invite", "agent", "session", "agent", "invite"]
     # a nonce of an orchestrator pairing by the org of its session (M2)
     assert subsets["request_nonce"] == subsets["request_nonce_removed"] == ["session"]
     assert {name for name, tables in subsets.items() if tables} == {
