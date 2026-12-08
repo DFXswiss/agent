@@ -61,6 +61,58 @@ def test_access_keys_and_the_rule_of_a_readable_quota() -> None:
     assert limits.resets({}) is None
 
 
+def test_the_week_of_a_model_family_by_the_rule_of_adr_641() -> None:
+    """ADR-641 section 6: a required model counts the week of its family (`weekly:<name>` naming the family word that
+    the model ID names too); the whole windows stay the rule of `full_until`."""
+    later, latest = AT + 600, AT + 7200
+    sonnet = [window("weekly:Sonnet", 100, later), window("weekly:claude-sonnet-5-5", 130, latest)]
+
+    def until(windows: list[dict[str, Any]], model: str = "claude-sonnet-5-5", now: float = T0) -> float | None:
+        return limits.model_week_until(windows, model, now, T0)
+
+    assert until(sonnet) == latest  # the latest release of them
+    assert until(sonnet, "claude-opus-5-5") is None  # another family's week
+    assert until([window("weekly:Fable", 100, later)], "claude-fable-5-2") == later
+    assert until(sonnet, "deepseek/deepseek-v4-pro") is None  # a model of no family
+    assert until([window("weekly:Sonnet", 99.9, later)]) is None
+    assert until([window("weekly:Sonnet", 100, T0 - 1)]) is None  # released already
+    assert until([window("seven_day", 100, later)]) is None
+    assert until([{"used_percent": 100}]) is None
+    # a used-up week without a known reset blocks until the probe time of an unknown release after its reading
+    unknown = [window("weekly:Sonnet", 100, None)]
+    assert until(unknown) == T0 + limits.PROBE_S
+    assert until(unknown, now=T0 + limits.PROBE_S) is None  # a newer reading may tell
+    assert until([*unknown, window("weekly:Sonnet", 100, latest)]) == max(latest, T0 + limits.PROBE_S)
+    assert (limits.family("Claude-HAIKU-4-5"), limits.family("gpt")) == ("haiku", None)
+    assert limits.full_until(sonnet, T0) is None  # the whole windows only, for every session
+    # the latest reading of an access: readable, and with a model
+    found = limits.Limits(wall=Wall())
+    found.readings[OWN] = Reading(True, tuple(sonnet), T0)
+    found.readings["operator:a"] = Reading(False, tuple(sonnet), T0)
+    assert found.week_until(OWN, "claude-sonnet-5-5") == latest
+    assert found.week_until(OWN, "claude-sonnet-5-5", latest) is None
+    assert found.week_until(OWN, None) is None
+    assert found.week_until("operator:a", "claude-sonnet-5-5") is None
+    assert found.week_until("operator:b", "claude-sonnet-5-5") is None
+    # a week without a known reset: released at the reading's time plus the probe time; a newer reading that still
+    # shows it used up blocks again from its own time
+    probe = T0 + limits.PROBE_S
+    found.readings["operator:c"] = Reading(True, tuple(unknown), T0)
+    assert found.week_until("operator:c", "claude-sonnet-5-5") == probe
+    assert found.week_until("operator:c", "claude-sonnet-5-5", probe) is None
+    found.readings["operator:c"] = Reading(True, tuple(unknown), probe)
+    assert found.week_until("operator:c", "claude-sonnet-5-5", probe) == probe + limits.PROBE_S
+    # a running session on the access: the later of its row and the week (`used_up`)
+    assert found.used_up(OWN, None) is None
+    weekly = found.used_up(OWN, "claude-sonnet-5-5")
+    assert weekly == Limit(OWN, EXHAUSTED, latest, True, T0)
+    found.rows[OWN] = Limit(OWN, EXHAUSTED, AT + 9000, True, T0)
+    assert found.used_up(OWN, "claude-sonnet-5-5") is found.rows[OWN]
+    found.rows[OWN] = Limit(OWN, EXHAUSTED, AT + 60, True, T0)
+    assert found.used_up(OWN, "claude-sonnet-5-5") == weekly
+    assert found.used_up(OWN, None) is found.rows[OWN]
+
+
 def test_the_memory_answers_active_limits_and_blocks() -> None:
     holder = SimpleNamespace()
     found = limits.limits_for(holder)

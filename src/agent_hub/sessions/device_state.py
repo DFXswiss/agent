@@ -4,7 +4,9 @@
 
 - `sessions`: every session placed on the device that has not ended (`stopped`/`failed` are left out: the runner
   stops local sessions that are not desired) in a workgroup the device is still assigned to, oldest first, with the
-  owner's model preference (`user_settings`, default `auto`). A main session names
+  owner's model preference (`user_settings`, default `auto`). `model_id_pref` is the task's model when one is chosen
+  for the task (`task.model_id`, KONZEPT E-65, ADR-641 section 2), then also `model_required: true` (the session runs
+  only on an access whose catalog allows it), else the owner's default model. A main session names
   - `resume_from`: the task's previous main session when it had ended (`stopped`/`failed`) by the time the new one
     was created, **on any device** (a session still `stopping` is never resumed from); a session a device refused
     for lack of capacity before it ever worked ran no agent and is skipped: the session before it counts (KOR-14);
@@ -94,11 +96,11 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     """The five fields for the device of `request` (module docstring)."""
     rows = request.connection.execute(
         "SELECT s.id, s.task_id, s.org_id, s.wg_id, s.state, s.parent_session_id, s.depth, s.owner_id,"
-        " COALESCE(u.model_access, 'auto'), u.model_id,"
+        " COALESCE(u.model_access, 'auto'), COALESCE(t.model_id, u.model_id),"
         " (SELECT v.id FROM hub.vm v WHERE v.id = t.placement_vm_id AND v.device_id = s.device_id"
         " AND v.wg_id = s.wg_id AND v.state <> 'deleted' AND s.depth = 0), s.github_identity, t.github_identity,"
         " t.state = 'closed', COALESCE(u.fallback_own_to_dfx, false), COALESCE(u.fallback_operator_to_platform, true),"
-        " t.model_consent, s.restore_object, COALESCE(p.vm_per_task, false)"
+        " t.model_consent, s.restore_object, COALESCE(p.vm_per_task, false), t.model_id IS NOT NULL"
         " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
         " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id"
         " LEFT JOIN hub.wg_vm_policy p ON p.wg_id = s.wg_id"
@@ -126,6 +128,8 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
             "fallback": {"own_to_dfx": row[14], "operator_to_platform": row[15]},
             "model_consent": row[16],
         }
+        if row[19]:
+            item["model_required"] = True  # the task's model (ADR-641 section 2)
         if row[18]:
             # a test workgroup (ADR-112): a fresh VM of the task's own, never a chosen one, outside the VM limit
             item["vm_dedicated"] = True

@@ -48,7 +48,7 @@
               "pattern": "^[a-z0-9][a-z0-9._-]{0,31}$"
             },
             "minItems": 0,
-            "maxItems": 16
+            "maxItems": 32
           },
           "can": {
             "type": "array",

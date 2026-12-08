@@ -734,6 +734,20 @@ with its suggestions open (at the top of the situation view, §4.0; with tasks t
   request). A preselected default device the person left untouched sends no `placement`: the hub applies its default
   itself, also one on a device closed for new sessions since, which waits as offline (ADR-075 addendum 11) instead of
   the `409 placement_invalid` of a new choice.
+- **Model** ([ADR-641](../adr/641-choose-the-model-of-every-task.md) §7, `ui/composer/ModelChoice.tsx`): a select from
+  the one list of the hub, `GET /v1/orgs/{org}/models` (`core/tasks/models.ts`; the client holds no list of models of
+  its own). The first entry is "Default (settings)" / "Standard (Einstellungen)": no `model_id`, the person's default of
+  §8.2. Then every model in the hub's order with its label, its retirement day ("retires 2027-02-15") and, when no
+  access offers it now, its reason as the hub names it (`state`, `until` and `selectable` of the model; KONZEPT E-58): "quota used up until 14:05" (every access that serves it has used up a window that
+  counts for it) stays selectable and a line below the select says that the task waits until then; "not with your setting
+  “Model access”" (only an access the person's access preference does not use would offer it), "not with
+  your settings for DFX access" (only a DFX access the person's fallback settings bar would offer it), "no access" (an
+  access would offer it, the person has none) and "not offered" (no access offers it) are listed but cannot be chosen,
+  because no access of the person could run it (the start would fail `model_access_unavailable`). Below them, as a
+  group "Not offered by the provider" that cannot be chosen, the models the provider withholds with their reason ("only
+  for organizations the provider verified", "retired"). A chosen model goes into `POST /v1/tasks` as `model_id`; a
+  failed send repeats the same request only while the model is unchanged. While the list is not read (or a hub of an
+  older release has none) the field is not shown and the task takes the default.
 
 Every send creates a task (KONZEPT §2), even for a short knowledge question.
 
@@ -1194,6 +1208,18 @@ the UI health report names it `task.details`. "Claude Code" (§5.2a) and Chat fo
 - **Fields**: the ticket fields panel of E-41 (status, urgency, person, topic, GitHub organisation, repository,
   description) with "Edit" and the status choice for writers – the same form and requests (`TaskFields`); readers see
   it read-only. On this tab the panel is not repeated below the page header.
+- **Model** (`task.model`, [ADR-641](../adr/641-choose-the-model-of-every-task.md) §§1, 3, 7): the model chosen for the
+  task (`task_row.model_id`; "Default (settings)" when none is chosen), for the task's owner with its reason when no
+  access offers it now (the words of §4.1); the model the task's main session runs on has its one place in the head
+  of the conversation (rule E-61, ADR-642), not here. Labels come from `GET /v1/orgs/{org}/models`; a
+  model the list does not name shows Claude Code's name of its ID ("Opus 4.8"). Only the task's owner
+  (`task_row.owner_id`) "Changes" it, as a writer of the workgroup on an open task, with the select of §4.1, saved with
+  `PUT /v1/tasks/{task}/model` ("Default (settings)" sends `null`): the list describes the caller's own accesses and
+  default, and the task runs on its owner's accesses (the hub answers anyone else `403 forbidden`). The form says that
+  a change applies from the agent's next turn, that a running turn ends on its model and that an orchestrator or an
+  agent with an open terminal window gets it when it next starts or resumes (ADR-641 §3). A list that cannot be read is
+  an alert with "Reload"; a refused change is an alert in the words of the error catalog. Everyone but the owner sees
+  the value read-only, without a picker. Nowhere else on the page shows the task's model.
 - **Custom fields and labels** ([ADR-455](../adr/455-jira-like-tickets.md) §2, §3; `TaskCustomFields`, inside the
   fields panel): the fields of the task's topic (sealed `topic.fields`), each with its value and "Edit" for writers – a
   new sealed `task.fields` with the full set of values and labels (`POST /v1/events`); integer (range), single and
@@ -1996,6 +2022,8 @@ there).
 
 - Preference (`auto`, `subscription`, `api_key`, `platform`) and model choice (`PUT /v1/me/settings`). Allowed model
   IDs per access kind come only from `GET /v1/config` (`models`); there is no build-time list. `platform` explains it is available only on DFX devices.
+  This model is the person's default: a task that chooses a model of its own (§4.1 and §5.2b, ADR-641) runs on that
+  one instead; "Default (settings)" there means this setting.
 - **Fallback** (KOR-50, [ADR-081](../adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md) §1), saved with the same button: "Use DFX access when my own subscription is used
   up" (`fallback.own_to_dfx`, default off; charged) and "Use DFX access over OpenRouter when the organization's
   subscriptions are used up" (`fallback.operator_to_platform`, default on). Not shown for a hub whose settings carry
