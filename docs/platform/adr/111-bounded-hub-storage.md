@@ -193,9 +193,14 @@ predecessor hold two). Two things grow beside it:
 
 **The fix of this addendum: the dead space.** Migration `0096_context_chunk_autovacuum` vacuums `hub.context_chunk`
 after 100 dead rows and its TOAST table after 100 000 dead rows (about 200 MB; a TOAST row holds about 2 KB, a chunk
-row 2 MiB) instead of a fifth of the table. New chunks then reuse the space of the pruned ones, and the file stays
-within the live chunks plus about the largest checkpoint in flight (1.6 GB) and the threshold. It changes no rule of
-what is kept and deletes nothing: it only lets PostgreSQL reuse the space of rows that are gone already.
+row 2 MiB) instead of a fifth of the table. Such a vacuum makes the space reusable only when it also cleans the TOAST
+index, and PostgreSQL skips that cleanup while dead rows sit on less than about 2 % of the TOAST pages (the index-scan
+bypass; measured in Review 2 on PostgreSQL 16 with chunks of this shape: the file grew until about 2.5 % of its pages
+were dead, then stayed). So the file stays within about 2-2.5 % above the live chunks plus the checkpoint being
+written (up to 1.6 GB), instead of the 45 % measured. Forcing the cleanup (`vacuum_index_cleanup = on`) would remove
+that slack but scan the whole TOAST index on every run, every few minutes under heavy turnover; the slack is cheaper.
+The change keeps every rule of what is kept and deletes nothing: it only lets PostgreSQL reuse the space of rows that
+are gone already.
 
 **What the hub keeps is not changed here (E-66).** Rule [E-66](../KONZEPT.md#e-66) of 2026-12-07 - the hub does not
 delete what it receives and what is informative or useful - names the retention rules of this ADR as an open deviation
@@ -210,16 +215,21 @@ measured choices for that decision:
 | for ever (E-66 without exception) | grows by about 3.7 GB a day, about 1.35 TB a year | nothing of a closed task is lost |
 
 **Expected size with this change.** Live checkpoints 43 GB today, growing towards the steady state of the chosen
-rule; the file stays within about 2 GB above them instead of 35 GB. After the one-time reclaim the table holds about
+rule; the file stays within about 2.5 % above them plus the checkpoint being written - about 1 GB plus up to 1.6 GB
+at today's size, about 3 GB plus that at 125 GB - instead of 35 GB. After the one-time reclaim the table holds about
 45 GB instead of 78 GB, the database about 66 GB instead of 99 GB (14 GB events, 4.5 GB audit, about 2 GB the rest).
 
 **Rollout.** (1) Deploy the hub: `agent-hub migrate` applies `0096_context_chunk_autovacuum` (storage parameters only,
 a `SHARE UPDATE EXCLUSIVE` lock for the moment of the change, no rewrite); from then on the table stops growing beyond
-its live content. (2) Give the 35 GB back once: `agent-hub storage-reclaim --table context_chunk` as the owner
+its live content and the slack above. (2) Give the 35 GB back once: `agent-hub storage-reclaim --table context_chunk` as the owner
 (runbook hub-storage, section 4). `VACUUM FULL` copies the live chunks (about 43 GB) into a new file, so the disk
-needs that much free room, and holds the table's exclusive lock for about a minute per GB - 40 to 45 minutes in which
-checkpoint uploads wait and are retried by the runners, so run it at a quiet time. Without that room or that pause use
-`--plain`: the space is reused instead of given back. No `storage-cleanup` is needed for this change.
+needs that much free room, and holds the table's `ACCESS EXCLUSIVE` lock for about a minute per GB - 40 to 45
+minutes. Every read and write of a chunk waits that long: uploads, but also the downloads of a restore, and each
+waiting request holds a connection of the hub's pool, so a few of them can stall the whole hub. Run it in a
+maintenance window with the hub stopped (its runners retry uploads afterwards). Without that window or that room use
+`--plain`: no exclusive lock, the space is reused instead of given back. `pg_repack` (rejected in section 1 because
+the tables were small after the cleanup) would avoid the pause; it stays out for the reasons named there. No
+`storage-cleanup` is needed for this change.
 
 **Not changed here.** `hub.event` (14 GB): which kinds fill its 6.6 GB of TOAST is not measured yet (a full scan of
 the table); the prepared `--phase browser` (section 2) stays the owner's decision. The size of single checkpoints (up

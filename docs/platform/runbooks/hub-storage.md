@@ -8,7 +8,7 @@ Commands run on the hub device with the hub's environment (`AGENT_HUB_*`), like 
 
 | Data | Bound | Where |
 |---|---|---|
-| Context checkpoints | the transcript, a git reference and only what git does not hold; `AGENT_HUB_CONTEXT_KEEP` (1) per task; a closed task's (and its logs) after `AGENT_HUB_CONTEXT_CLOSED_DAYS` (30) days; the space of what went is reused after fixed dead-row thresholds (migration `0096_context_chunk_autovacuum`) | the runner before sealing; the commit; job `storage.context_retention` (hourly); autovacuum |
+| Context checkpoints | the transcript, a git reference and only what git does not hold; `AGENT_HUB_CONTEXT_KEEP` (1) per task; a closed task's (and its logs) after `AGENT_HUB_CONTEXT_CLOSED_DAYS` (30) days; the space of what went is reused once vacuum cleans the index, at about 2 % dead pages of the TOAST (vacuum after fixed dead-row thresholds, migration `0096_context_chunk_autovacuum`) | the runner before sealing; the commit; job `storage.context_retention` (hourly); autovacuum |
 | Terminal recording (`session.terminal`) | none (rule E-46): the hub refuses the kind; every stored event goes | `storage-cleanup --phase terminal` once (section 3), `hub.prune_terminal` |
 | Tool, file and run events | `input`, `result_summary`, `patch` at most 8192 characters; `workvm.run` output head and tail (8192), the whole output in its log | the runner before sealing |
 | Outbox receipts | an hour, below the device's position | job `outbox.prune_receipts` (10 min) |
