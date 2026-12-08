@@ -118,7 +118,8 @@ def image_settings() -> None:
     GitHub job and the guest-ci VM have neither): no executable memfd (`vm.memfd_noexec = 2`,
     images/files/etc/sysctl.d/60-agent-guest.conf) and no root service a session unit could reach or start through a
     unix socket (`IMAGE_MASKED_UNITS`; images/provision/10-slim.sh masks or purges them). Kept after the run, as in
-    the image: the tests run only on a throw-away host (the guest-ci VM, the GitHub runner)."""
+    the image: the tests run only on hosts used for nothing else (the guest-ci VM, kept for the next run, and the
+    throw-away GitHub runner)."""
     Path(MEMFD_NOEXEC).write_text("2\n")
     listed = subprocess.run(
         ["systemctl", "list-units", "--all", "--plain", "--no-legend", "--type=socket,service", SNAP_UNITS],
@@ -136,7 +137,7 @@ def image_settings() -> None:
     for name in units:
         state = subprocess.run(["systemctl", "is-active", name], capture_output=True, text=True, check=False)
         if state.stdout.strip() in ("active", "activating", "reloading"):
-            pytest.fail(f"{name} still runs after systemctl mask --now")
+            pytest.fail(f"{name} still runs after systemctl stop and mask")
 
 
 @pytest.fixture(scope="session", autouse=True)
