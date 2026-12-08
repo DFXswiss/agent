@@ -49,10 +49,12 @@ signs its manifest as author.
 **Workspace copies** (ADR-631 section 8, `agent_hub.handover`): an object whose first chunk names `kind: "workspace"`
 is the sealed copy of the workspace a `test.run` is handed over with, or the head archive and check of a handed CI
 check. The session's device uploads it for any session of its own (a subagent's too) and commits it with a context
-manifest; its chunks count against the log quota of the organisation, in a sum of their own. It is never listed, never
-pruned at a commit and never a `context` of the device state; only the device the run or check that names it is handed
-to downloads it, while that run or check is open. It goes when the run or check ends. That device also stores the log of
-the run or check for the session (`own_session` with `handed`).
+manifest; its chunks count against the log quota of the organisation, in a sum of their own, until it is released.
+It is never listed, never pruned at a commit and never a `context` of the device state; only the device the run or
+check that names it is handed to downloads it, while that run or check is open. When the run or check ends (or no open
+one names it) it is released (`released_at`, `agent_hub.handover.runs.release`) and stays stored: the hub never deletes
+it (KONZEPT E-66), so neither `expire` nor the retention of closed tasks (`agent_hub.storage.contexts.closed`) takes
+it. That device also stores the log of the run or check for the session (`own_session` with `handed`).
 
 **Pull-request links** (`POST /v1/device/pr-links` `{session_id, epoch, tag, sealed?}`, `device:session` as above,
 but also from a subagent session - the runner registers every pull request with the session that opened it, and before
@@ -291,7 +293,8 @@ def put_chunk(
         connection.execute(
             "INSERT INTO hub.context_object AS o (id, org_id, wg_id, task_id, session_id, author_id, state, created_at,"
             " updated_at, kind) VALUES (%s, %s, %s, %s, %s, %s, 'uploading', %s, %s, %s) ON CONFLICT (id) DO UPDATE"
-            " SET updated_at = o.updated_at RETURNING session_id, author_id, state, size, kind",
+            " SET updated_at = o.updated_at RETURNING session_id, author_id, state, size, kind,"
+            " released_at IS NOT NULL",
             (object_id, session.org_id, session.wg_id, session.task_id, session.session_id, device, now, now, kind),
         ).fetchone(),
     )
@@ -304,7 +307,7 @@ def put_chunk(
         if bytes(stored[0]) != ct:
             raise HubError("id_conflict")
         return True
-    if row[2] != "uploading":
+    if row[2] != "uploading" or row[5]:  # a released workspace copy takes no new chunk (`agent_hub.handover.runs`)
         raise HubError("id_conflict")
     if row[3] + len(ct) > limits.max_object_bytes:
         raise QuotaRefused(
@@ -315,7 +318,8 @@ def put_chunk(
         cast(
             tuple[int],
             connection.execute(
-                "SELECT COALESCE(SUM(size), 0) FROM hub.context_object WHERE org_id = %s AND kind = %s",
+                "SELECT COALESCE(SUM(size), 0) FROM hub.context_object WHERE org_id = %s AND kind = %s"
+                " AND released_at IS NULL",
                 (session.org_id, kind),
             ).fetchone(),
         )[0]
@@ -426,7 +430,7 @@ def commit(
             (row[2], keep, object_id),
         ).fetchall()
     elif row[14] == WORKSPACE:
-        pruned = []  # a copy goes with its run or check (`agent_hub.handover`) or as a stale upload
+        pruned = []  # a copy is only released with its run or check (`agent_hub.handover`), never deleted (E-66)
     else:
         pruned = connection.execute(
             "DELETE FROM hub.context_object WHERE id IN (SELECT id" + _LOGS_NEWEST_FIRST + " OFFSET %s) AND id <> %s"
@@ -861,9 +865,10 @@ def unlink(
 
 
 def expire(connection: Connection, now: datetime) -> int:
-    """Delete the uploads without a chunk for `STALE_UPLOAD`; the number of objects removed."""
+    """Delete the uploads without a chunk for `STALE_UPLOAD`; the number of objects removed. A workspace copy stays
+    (KONZEPT E-66): `handover.expire` releases a stale one (`agent_hub.handover.runs.release_orphans`)."""
     removed = connection.execute(
-        "DELETE FROM hub.context_object WHERE state = 'uploading' AND updated_at < %s RETURNING id",
-        (now - STALE_UPLOAD,),
+        "DELETE FROM hub.context_object WHERE state = 'uploading' AND updated_at < %s AND kind <> %s RETURNING id",
+        (now - STALE_UPLOAD, WORKSPACE),
     ).fetchall()
     return len(removed)

@@ -410,6 +410,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("updated_at", TS),
         ("completed_at", TS),
         ("kind", T),  # KOR-43, migration 0024
+        ("released_at", TS),  # ADR-631 section 8, migration 0096_handed_runs: a workspace copy no longer used (E-66)
     ],
     "context_chunk": [("object_id", U), ("chunk_index", INT), ("ct", B), ("sha256", B)],
     # failed starts from a checkpoint (migration 0073_context_start_failures)
@@ -1342,6 +1343,7 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         # 0096_handed_runs (ADR-631 section 8): the runs and checks booked on a device
         ("operation", "(handed_to) WHERE (handed_to IS NOT NULL)"),
         ("ci_handover", "(target_id) WHERE (state = ANY (ARRAY['booked'::text, 'running'::text]))"),
+        ("context_object", "(org_id) WHERE ((kind = 'workspace'::text) AND (released_at IS NULL))"),
         ("audit", "(wg_id, seq DESC) WHERE (wg_id IS NOT NULL)"),
         ("task", "(wg_id, status, last_activity_at DESC, id DESC)"),  # KOR-77, migration 0044 (ADR-107)
         ("task", "(wg_id, assignee_id, last_activity_at DESC, id DESC) WHERE (assignee_id IS NOT NULL)"),
@@ -1573,8 +1575,30 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
         elif table == "task_link":
             # a link is created or deleted, never changed (ADR-455 section 4, migration 0082_task_links)
             assert granted == {"SELECT", "INSERT", "DELETE"}, table
+        elif table == "ci_handover":
+            # a handed CI check is kept after it ended (KONZEPT E-66, migration 0096_handed_runs)
+            assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         else:
             assert granted == {"SELECT", "INSERT", "UPDATE", "DELETE"}, table
+
+
+@pytest.mark.parametrize(
+    ("table", "column"),
+    [
+        ("operation", "handed_to"),
+        ("ci_handover", "session_id"),
+        ("ci_handover", "source_id"),
+        ("ci_handover", "target_id"),
+    ],
+)
+def test_handed_rows_never_go_with_a_device_or_session(owner: psycopg.Connection[Any], table: str, column: str) -> None:
+    """0096_handed_runs (KONZEPT E-66): no delete of a device or session takes a handed run or check along."""
+    row = owner.execute(
+        "SELECT c.confdeltype FROM pg_constraint c JOIN pg_attribute a ON a.attrelid = c.conrelid"
+        " AND a.attnum = ANY(c.conkey) WHERE c.conrelid = %s::regclass AND c.contype = 'f' AND a.attname = %s",
+        (f"hub.{table}", column),
+    ).fetchone()
+    assert row == ("r",)
 
 
 def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any]) -> None:

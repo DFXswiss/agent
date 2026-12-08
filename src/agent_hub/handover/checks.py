@@ -10,16 +10,16 @@ head itself) and hands the check over here:
   whether `hand` would book a device now for the owner's session and the check's RAM - the same session checks and
   the same plan, the bookings read without the lock. Nothing is written and no audit row of its own appended (the
   request pipeline's generic row of ADR-063 is windowed: repeats are counted), so a device that is refused again and
-  again costs no upload, no `ci.handover` row and no delete. The answer is a hint like `handover_room`; `hand`
-  decides.
+  again costs no upload and no `ci.handover` row. The answer is a hint like `handover_room`; `hand` decides.
 - **`hand`** (`POST /v1/device/ci-handovers`, `device:session`): the owner's session runs on the calling device in a
   workgroup it is assigned to (`404 not_found` / `403 forbidden`), the object is a complete `workspace` object of that
   session by that device (`400 request_invalid` at `/object_id`). While the hub runs with `AGENT_HUB_CAPACITY_MOVE=1`
   and the device is short, the check is booked on the first device with room that announced a CI area (feature
   `ci.checks`; `agent_hub.handover.target`: the room is computed before the global audit lock, the bookings read again
   under it) and the answer names it (`target`);
-  otherwise the object is deleted and the answer is `target: null` - the check waits for the device's own VM as
-  today. The same `handover_id` again answers the same (`409 id_conflict` for other content).
+  otherwise the object is released (`agent_hub.handover.runs.release`) and the answer is `target: null` - the check
+  waits for the device's own VM as today. The same `handover_id` again answers the same (`409 id_conflict` for other
+  content).
 - **The target** finds the check in `ci_handovers` of its device state (`listing`) while it is `booked` or `running`,
   reads the object (`agent_hub.handover.runs.readable`), runs the check like a local one, stores the log for the
   owner's task and reports (`report`, `POST /v1/device/ci-handovers/{handover}/report`): `running` once its VM is
@@ -27,8 +27,9 @@ head itself) and hands the check over here:
   result, or `gone` for a check it lost in a restart or one whose copy it cannot read now (`restore_failed`,
   `context_unavailable`). Allowed steps: `booked` -> `running`/`ended`/`gone`, `running`
   -> `ended`/`gone`; the current state again changes nothing; every other step is `409 id_conflict`. A final step
-  deletes the object.
-- **The source** reads the state and the result from `ci_handovers_out` of its device state (`listing_out`) for the
+  releases the object.
+- **The source** reads the state and the result from `ci_handovers_out` of its device state (`listing_out`: its open
+  checks and those that ended within `KEEP`) for the
   controller's `result` - not from a read endpoint, since the controller polls every few seconds and an audited read
   per poll would flood the audit - and forwards the controller's `cancel` (`superseded`, `closed`, `stopped`; `cancel`,
   `POST /v1/device/ci-handovers/{handover}/cancel`): the reason is kept (the first one wins) and listed to the target,
@@ -37,9 +38,12 @@ head itself) and hands the check over here:
 Only the source and the target know a handover (`404 not_found` for every other device). After a restart of either
 runner the check is gone: the source forgot it, so the controller's `result` answers `not_found`; the target reports
 `gone`, so the source answers `not_found` (decision D-14 stays open). The job `handover.expire` ends a check still
-`booked` after `KEEP` and one `running` without a report after `RUNNING_MAX` as `gone` (its object goes), removes
-the rows that ended longer ago than `KEEP`, and deletes every complete `workspace` object older than `ORPHAN` that no
-open run or check names (`agent_hub.handover.runs.sweep_orphans`).
+`booked` after `KEEP` and one `running` without a report after `RUNNING_MAX` as `gone` (its object is released) and
+releases every `workspace` object that no open run or check names: a complete one older than `ORPHAN`, an upload
+without a chunk for `agent_hub.contexts.store.STALE_UPLOAD` (`agent_hub.handover.runs.release_orphans`).
+
+The hub deletes nothing here (KONZEPT E-66): a row stays with its outcome, cancel, times, source and target after the
+check ended (the writer has no `DELETE` on `hub.ci_handover`), and an object is only marked released.
 """
 
 from __future__ import annotations
@@ -55,7 +59,7 @@ from pydantic import Field, StringConstraints
 from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, DetailValue, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.auth.fields import Strict, Uuid7
-from agent_hub.contexts.store import own_session
+from agent_hub.contexts.store import STALE_UPLOAD, own_session
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.access import DeviceView
 from agent_hub.device.features import CI_CHECKS
@@ -65,12 +69,13 @@ from agent_hub.sessions.taskstate import TaskRow
 
 Connection = psycopg.Connection[Any]
 KEEP = timedelta(hours=1)
+"""How long a check stays `booked` without a step, and how long a check that ended stays in `ci_handovers_out`."""
 RUNNING_MAX = timedelta(hours=26)
 """A check `running` without a report for this long is `gone`: the longest check (`agent_runner.ci.definition`,
 24 h) plus the capture of its log."""
 ORPHAN = timedelta(hours=1)
-"""A complete `workspace` object no open run or check names is deleted after this long (its registration or
-handover never reached the hub, or the hub kept the run on the session's device)."""
+"""A complete `workspace` object no open run or check names is released after this long (its registration or
+handover never reached the hub, or the hub kept the run on the session's device); it stays stored (E-66)."""
 OPEN = ("booked", "running")
 FINAL = frozenset({"ended", "gone"})
 ALLOWED_FROM = {
@@ -253,7 +258,7 @@ def hand(
     }
     _audit(connection, device, ids, request.handover_id, action=HANDED, detail=detail, now=now)
     if chosen is None:
-        runs.drop(connection, request.object_id)
+        runs.release(connection, request.object_id, now)
         return {"target": None, "replayed": False}
     connection.execute(
         "INSERT INTO hub.ci_handover (id, org_id, wg_id, task_id, session_id, source_id, target_id, object_id,"
@@ -286,13 +291,13 @@ def _row(connection: Connection, handover: UUID, device: UUID, *, lock: bool = F
     return tuple(row)
 
 
-def listing_out(connection: Connection, device: UUID) -> list[dict[str, Any]]:
-    """`ci_handovers_out` of the source's device state: the checks it handed away, until `expire` removes them
-    (`common.json#/$defs/ci_handover_out`)."""
+def listing_out(connection: Connection, device: UUID, now: datetime) -> list[dict[str, Any]]:
+    """`ci_handovers_out` of the source's device state: the checks it handed away that are open or ended in the last
+    `KEEP` (`common.json#/$defs/ci_handover_out`); an older row stays stored, only unlisted (E-66)."""
     rows = connection.execute(
         "SELECT id, target_id, state, outcome, started_at FROM hub.ci_handover WHERE source_id = %s"
-        " ORDER BY created_at, id",
-        (device,),
+        " AND (state IN ('booked', 'running') OR updated_at > %s) ORDER BY created_at, id",
+        (device, now - KEEP),
     ).fetchall()
     found: list[dict[str, Any]] = []
     for row in rows:
@@ -321,7 +326,7 @@ def report(connection: Connection, handover: UUID, device: UUID, request: Report
         (request.state, result, now, request.state == "running", now, handover),
     )
     if request.state in FINAL:
-        runs.drop(connection, row[4])
+        runs.release(connection, row[4], now)
     _audit(connection, device, row[5:9], handover, action=REPORTED, detail={"state": request.state}, now=now)
 
 
@@ -362,12 +367,11 @@ def listing(connection: Connection, device: UUID) -> list[dict[str, Any]]:
 
 
 def expire(connection: Connection, now: datetime) -> int:
-    """`handover.expire` (module docstring): the number of rows ended as `gone` or removed."""
-    limit = now - KEEP
+    """`handover.expire` (module docstring): the number of checks ended as `gone` and of objects released."""
     stale = connection.execute(
         "UPDATE hub.ci_handover SET state = 'gone', updated_at = %s WHERE state = 'booked' AND updated_at < %s"
         " RETURNING object_id",
-        (now, limit),
+        (now, now - KEEP),
     ).fetchall()
     lost = connection.execute(
         "UPDATE hub.ci_handover SET state = 'gone', updated_at = %s WHERE state = 'running' AND updated_at < %s"
@@ -375,9 +379,6 @@ def expire(connection: Connection, now: datetime) -> int:
         (now, now - RUNNING_MAX),
     ).fetchall()
     for row in [*stale, *lost]:
-        runs.drop(connection, row[0])
-    orphans = runs.sweep_orphans(connection, now - ORPHAN)
-    removed = connection.execute(
-        "DELETE FROM hub.ci_handover WHERE state IN ('ended', 'gone') AND updated_at < %s RETURNING id", (limit,)
-    ).fetchall()
-    return len(stale) + len(lost) + len(removed) + orphans
+        runs.release(connection, row[0], now)
+    orphans = runs.release_orphans(connection, now, before=now - ORPHAN, stale_before=now - STALE_UPLOAD)
+    return len(stale) + len(lost) + orphans

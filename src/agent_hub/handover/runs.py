@@ -10,15 +10,19 @@ after it uploaded the sealed copy of the workspace the run uses as an object of 
    room (`target.plan`; none while the device is not short);
 3. once the operation is `accepted`, under the audit lock, books the run on the first candidate that still has room
    (`target.pick`): `hub.operation.handed_to`, `handed_object`, `handed_mib`, and answers `handed_to`. Otherwise -
-   another decision, the gate off, the device not short or no device with room - the copy is deleted and the answer
-   names no `handed_to`: the run starts on the session's device as today.
+   another decision, the gate off, the device not short or no device with room - the copy is released (`release`)
+   and the answer names no `handed_to`: the run starts on the session's device as today.
 
 The target device finds the run in `handed_runs` of its device state (`listing`) while the operation is `accepted`
 (booked on it until a heartbeat or connect of it came `target.SAMPLE`, 15 s, after the run started). It reads the
 copy (`readable`), reports the operation's steps, writes the run's events and stores its log for the session as the
-session's device would (`reporter`, `handed_session`). The copy is deleted when the operation ends (`ended`). A restart
-of either runner changes nothing here: the target fails a run it lost as the pipeline fails one found `executing`
-(ADR-080), and the session's device reads the result from the operation.
+session's device would (`reporter`, `handed_session`). The copy is released when the operation ends (`ended`). A
+restart of either runner changes nothing here: the target fails a run it lost as the pipeline fails one found
+`executing` (ADR-080), and the session's device reads the result from the operation.
+
+The hub never deletes a copy (KONZEPT E-66): `release` only sets `hub.context_object.released_at`. Access ends with
+the run or check anyway (`readable` grants only while one is open), a released copy is refused at a registration
+(`check_copy`) and no longer counts against the log quota (`agent_hub.contexts.store.put_chunk`).
 """
 
 from __future__ import annotations
@@ -71,11 +75,13 @@ def check_form(op_type: str, local_check: str, has_copy: bool) -> None:
 
 
 def check_copy(connection: Connection, device: UUID, session_id: UUID, object_id: str) -> None:
-    """The copy is a complete `workspace` object of the session by the device (module docstring step 1)."""
+    """The copy is a complete `workspace` object of the session by the device that was not released (module
+    docstring step 1)."""
     row = connection.execute(
-        "SELECT session_id, author_id, state, kind FROM hub.context_object WHERE id = %s", (object_id,)
+        "SELECT session_id, author_id, state, kind, released_at IS NULL FROM hub.context_object WHERE id = %s",
+        (object_id,),
     ).fetchone()
-    if row is None or (row[0], row[1], row[2], row[3]) != (session_id, device, "complete", WORKSPACE):
+    if row is None or (row[0], row[1], row[2], row[3], row[4]) != (session_id, device, "complete", WORKSPACE, True):
         raise _invalid("/workspace_copy/object_id")
 
 
@@ -116,12 +122,19 @@ def plan(
 
 
 def hand(
-    connection: Connection, operation: UUID, state: str, found: target.Plan | None, *, object_id: str, memory_mib: int
+    connection: Connection,
+    operation: UUID,
+    state: str,
+    found: target.Plan | None,
+    *,
+    object_id: str,
+    memory_mib: int,
+    now: datetime,
 ) -> UUID | None:
     """Step 3 of the module docstring (the caller holds the audit lock): the device the run is handed to, or None."""
     chosen = target.pick(connection, found) if state == "accepted" else None
     if chosen is None:
-        drop(connection, object_id)
+        release(connection, object_id, now)
         return None
     connection.execute(
         "UPDATE hub.operation SET handed_to = %s, handed_object = %s, handed_mib = %s WHERE id = %s",
@@ -136,30 +149,36 @@ def handed_to(connection: Connection, operation: UUID) -> UUID | None:
     return None if row is None else row[0]
 
 
-def drop(connection: Connection, object_id: str | UUID) -> None:
-    """Delete a workspace object (its chunks go with it)."""
-    connection.execute("DELETE FROM hub.context_object WHERE id = %s AND kind = %s", (object_id, WORKSPACE))
+def release(connection: Connection, object_id: str | UUID, now: datetime) -> None:
+    """Mark a workspace object as no longer used (module docstring); it stays stored with its chunks (E-66). The
+    first release keeps its time."""
+    connection.execute(
+        "UPDATE hub.context_object SET released_at = %s WHERE id = %s AND kind = %s AND released_at IS NULL",
+        (now, object_id, WORKSPACE),
+    )
 
 
-def sweep_orphans(connection: Connection, before: datetime) -> int:
-    """Delete the complete `workspace` objects committed before `before` that no open handed run and no booked or
-    running CI check names: their registration or handover never reached the hub, or the hub kept the run on the
-    session's device after it read the copy. The number deleted."""
+def release_orphans(connection: Connection, now: datetime, *, before: datetime, stale_before: datetime) -> int:
+    """Release the `workspace` objects no open handed run and no booked or running CI check names: the complete ones
+    committed before `before` (their registration or handover never reached the hub, or the hub kept the run on the
+    session's device after it read the copy) and the uploads without a new chunk since `stale_before`. Nothing is
+    deleted (E-66). The number released."""
     rows = connection.execute(
-        "DELETE FROM hub.context_object o WHERE o.kind = %s AND o.state = 'complete' AND o.completed_at < %s"
+        "UPDATE hub.context_object o SET released_at = %s WHERE o.kind = %s AND o.released_at IS NULL"
+        " AND ((o.state = 'complete' AND o.completed_at < %s) OR (o.state = 'uploading' AND o.updated_at < %s))"
         " AND NOT EXISTS (SELECT 1 FROM hub.operation p WHERE p.handed_object = o.id AND p.state = ANY(%s))"
         " AND NOT EXISTS (SELECT 1 FROM hub.ci_handover c WHERE c.object_id = o.id"
         " AND c.state IN ('booked', 'running')) RETURNING o.id",
-        (WORKSPACE, before, list(OPEN)),
+        (now, WORKSPACE, before, stale_before, list(OPEN)),
     ).fetchall()
     return len(rows)
 
 
-def ended(connection: Connection, operation: UUID) -> None:
-    """The operation reached a final state: its copy goes (module docstring)."""
+def ended(connection: Connection, operation: UUID, now: datetime) -> None:
+    """The operation reached a final state: its copy is released (module docstring)."""
     row = connection.execute("SELECT handed_object FROM hub.operation WHERE id = %s", (operation,)).fetchone()
     if row is not None and row[0] is not None:
-        drop(connection, row[0])
+        release(connection, row[0], now)
 
 
 def listing(connection: Connection, device: UUID) -> list[dict[str, str]]:

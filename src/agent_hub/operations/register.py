@@ -57,9 +57,9 @@ registration runs in one transaction:
 
 5a. A `test.run` registered with `workspace_copy` (ADR-631 section 8, `agent_hub.handover.runs`): the copy is checked
    with the session (`400 request_invalid` at `/workspace_copy`) only for a new operation - a repeated registration
-   answers the stored decision although the copy is gone -, the devices with room are computed before the audit
+   answers the stored decision although the copy was released -, the devices with room are computed before the audit
    lock, and an accepted run is booked on one of them under it and answered with `handed_to`; otherwise the copy is
-   deleted and the run starts on the session's device.
+   released (kept, never deleted: KONZEPT E-66) and the run starts on the session's device.
 
 6. The task's attention record is refreshed (`agent_hub.attention.store`, ADR-076; the last lock of the transaction).
 
@@ -520,7 +520,7 @@ def register(
     if inserted is None:
         return _replay(connection, request, stored.id)
     if copy is not None:
-        # only a new operation checks its copy: a repeated registration finds it dropped once the run was decided
+        # only a new operation checks its copy: a repeated registration finds it released once the run was decided
         # (`runs.hand`) or ended, and answers with the stored decision; a refusal here rolls the insert back
         runs.check_copy(connection, device, UUID(request.session_id), copy.object_id)
     add_transition(connection, operation, "received", None, at=requested_at, by_id=device)
@@ -594,7 +594,9 @@ def register(
         connection, state, error_code, duplicate_of, child, with_profile=request.child_profile is not None
     )
     if copy is not None:
-        handed = runs.hand(connection, operation, state, found, object_id=copy.object_id, memory_mib=copy.memory_mib)
+        handed = runs.hand(
+            connection, operation, state, found, object_id=copy.object_id, memory_mib=copy.memory_mib, now=now
+        )
         if handed is not None:
             outcome.body["handed_to"] = str(handed)
     if state == "accepted" and request.type == PERSON_REQUEST:

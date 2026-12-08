@@ -5,8 +5,8 @@ contracts/changes/ADR-631.md).
   (`agent_hub.handover.runs.listing`);
 - `ci_handovers`: the CI checks other devices handed to this device that are `booked` or `running`, with the
   controller's `cancel` once the source asked for it (`agent_hub.handover.checks.listing`);
-- `ci_handovers_out`: the CI checks this device handed away, with their state and result, from which it answers the
-  controller (`agent_hub.handover.checks.listing_out`).
+- `ci_handovers_out`: the CI checks this device handed away that are open or ended in the last hour, with their state
+  and result, from which it answers the controller (`agent_hub.handover.checks.listing_out`).
 
 - `handed_runs_out`: the runs this device handed away that ended in the last hour, with the hub's state, error code
   and result event (`agent_hub.handover.runs.listing_out`);
@@ -30,7 +30,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     """Both fields for the device of `request` (module docstring)."""
     handed = runs.listing(request.connection, request.device_id)
     found = checks.listing(request.connection, request.device_id)
-    away = checks.listing_out(request.connection, request.device_id)
+    away = checks.listing_out(request.connection, request.device_id, request.now)
     ended = runs.listing_out(request.connection, request.device_id, request.now)
     gate = runs.gate(request.config)
     room = gate.enabled and target.room_hint(request.connection, request.view, request.now, gate.online_seconds)

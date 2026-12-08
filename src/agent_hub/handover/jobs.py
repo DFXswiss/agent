@@ -1,5 +1,6 @@
 """Jobs of the handover area (ADR-027 section 4): `handover.expire` ends a handed CI check its target never took up
-and removes the handed checks that ended longer ago than `agent_hub.handover.checks.KEEP`."""
+or lost and releases the workspace objects no open run or check names (`agent_hub.handover.checks.expire`); it
+deletes nothing (KONZEPT E-66)."""
 
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ EXPIRE_INTERVAL_SECONDS = 600.0
 
 
 def expire(context: Any) -> int:
-    """One pass; the number of checks ended or removed (logged when there were some)."""
+    """One pass; the number of checks ended and objects released (logged when there were some)."""
     with transaction(context.pool) as connection:
         changed = checks.expire(connection, context.clock())
     if changed:

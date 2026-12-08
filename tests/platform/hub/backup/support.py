@@ -280,6 +280,13 @@ class Estate:
                 (operation, now),
             ),
             (
+                # a CI check the device handed away that ended, kept with its outcome (ADR-631 section 8, E-66)
+                "INSERT INTO hub.ci_handover (id, org_id, wg_id, task_id, session_id, source_id, target_id,"
+                " object_id, memory_mib, state, outcome, created_at, updated_at)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 8192, 'ended', '{\"state\": \"passed\"}', %s, %s)",
+                (new_id(), org, wg, self.task, self.session, device.id, device.id, new_id(), now, now),
+            ),
+            (
                 "INSERT INTO hub.dedupe_slot (wg_id, epoch, tag, operation_id, expires_at)"
                 " VALUES (%s, 1, 'tag-1', %s, %s)",
                 (wg, operation, now + timedelta(days=1)),

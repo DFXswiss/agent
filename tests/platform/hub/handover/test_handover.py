@@ -138,6 +138,15 @@ class Scene:
     def exists(self, object_id: str) -> bool:
         return bool(self.desk.rows("SELECT 1 FROM hub.context_object WHERE id = %s", object_id))
 
+    def released(self, object_id: str) -> bool:
+        """The workspace object is still stored with its chunks and marked released (KONZEPT E-66: never deleted)."""
+        rows = self.desk.rows(
+            "SELECT o.released_at IS NOT NULL, (SELECT count(*) FROM hub.context_chunk c WHERE c.object_id = o.id)"
+            " FROM hub.context_object o WHERE o.id = %s",
+            object_id,
+        )
+        return bool(rows) and rows[0][0] is True and rows[0][1] > 0
+
     def step(self, operation: str, state: str, device: Actor, **extra: Any) -> list[tuple[int, str, str | None]]:
         seq = self.outbox.position(device) + 1
         body = {"operation_id": operation, "state": state, "at": self.outbox.now(-0.01), **extra}
@@ -297,7 +306,24 @@ def test_workspace_copy_is_no_checkpoint_and_only_its_target_reads_it(scene: Sce
     assert chunk.status_code == 200
     assert scene.fleet.client(scene.short).get(f"/v1/device/contexts/{sealed.object_id}").status_code == 404
     assert [status for _seq, status, _error in scene.finish(operation, session, scene.room)] == ["ok", "ok", "ok"]
-    assert not scene.exists(sealed.object_id)  # it goes with the run
+    assert scene.released(sealed.object_id)  # released with the run, still stored (E-66)
+    # access ended with the run: the target reads it no more, and no registration takes a released copy
+    assert scene.fleet.client(scene.room).get(f"/v1/device/contexts/{sealed.object_id}").status_code == 404
+    refused = scene.ops.register(
+        {
+            **scene.ops.request(session, "test.run"),
+            "workspace_copy": {"object_id": sealed.object_id, "memory_mib": 8192},
+        }
+    )
+    assert refused.status_code == 400
+    assert refused.json()["detail"]["pointers"] == ["/workspace_copy/object_id"]
+    # nor a new chunk; and the released copy no longer counts against the log quota
+    assert scene.objects.put(sealed.object_id, 1, session, sealed.chunks[0], kind="workspace").status_code == 409
+    with scene.desk.hub.pool.connection() as connection:
+        used = connection.execute(
+            "SELECT COALESCE(SUM(size), 0) FROM hub.context_object WHERE kind = 'workspace' AND released_at IS NULL"
+        ).fetchone()
+    assert used == (0,)
 
 
 # -- the registration -------------------------------------------------------------------------------------------------
@@ -309,7 +335,7 @@ def test_gate_off_runs_on_the_session_device(scene: Scene) -> None:
     sealed = scene.copy(task, session)
     operation, answer = scene.run(session, sealed)
     assert answer == {"state": "accepted"}
-    assert not scene.exists(sealed.object_id)
+    assert scene.released(sealed.object_id)
     assert scene.desk.rows("SELECT handed_to FROM hub.operation WHERE id = %s", operation) == [(None,)]
     assert "handed_runs" not in scene.state(scene.room)
     assert [status for _seq, status, _error in scene.finish(operation, session, scene.short)] == ["ok", "ok", "ok"]
@@ -321,7 +347,7 @@ def test_a_device_with_room_keeps_its_run(scene: Scene) -> None:
     sealed = scene.copy(task, session)
     _operation, answer = scene.run(session, sealed)
     assert "handed_to" not in answer
-    assert not scene.exists(sealed.object_id)
+    assert scene.released(sealed.object_id)
 
 
 def test_no_device_with_room_keeps_the_run(scene: Scene) -> None:
@@ -409,19 +435,19 @@ def test_copy_form_is_checked(scene: Scene) -> None:
     runs.check_form("github.comment", "passed", False)
 
 
-def test_a_denied_run_drops_its_copy(scene: Scene) -> None:
+def test_a_denied_run_releases_its_copy(scene: Scene) -> None:
     task, session = scene.session()
     sealed = scene.copy(task, session)
     scene.desk.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", session)
     _operation, answer = scene.run(session, sealed)
     assert answer["state"] == "denied"
     assert "handed_to" not in answer
-    assert not scene.exists(sealed.object_id)
+    assert scene.released(sealed.object_id)
 
 
-def test_a_repeated_registration_answers_its_decision_after_the_copy_was_dropped(scene: Scene) -> None:
+def test_a_repeated_registration_answers_its_decision_after_the_copy_was_released(scene: Scene) -> None:
     """A repeated registration (the runner's retry after a transport error) answers the stored decision although
-    `runs.hand` dropped the copy (a denied run, a run kept by the source) - never `/workspace_copy/object_id`."""
+    `runs.hand` released the copy (a denied run, a run kept by the source) - never `/workspace_copy/object_id`."""
     task, session = scene.session()
     sealed = scene.copy(task, session)
     scene.desk.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", session)
@@ -430,7 +456,7 @@ def test_a_repeated_registration_answers_its_decision_after_the_copy_was_dropped
     first = scene.ops.register(body)
     assert first.status_code == 200, first.text
     assert first.json()["state"] == "denied"
-    assert not scene.exists(sealed.object_id)
+    assert scene.released(sealed.object_id)
     again = scene.ops.register(body)
     assert again.status_code == 200, again.text
     assert again.json() == {**first.json(), "replayed": True}
@@ -440,7 +466,7 @@ def test_a_repeated_registration_answers_its_decision_after_the_copy_was_dropped
     body = scene.ops.request(session, "test.run")
     body["workspace_copy"] = {"object_id": kept.object_id, "memory_mib": 8192}
     assert scene.ops.register(body).json() == {"state": "accepted"}
-    assert not scene.exists(kept.object_id)
+    assert scene.released(kept.object_id)
     assert scene.ops.register(body).json() == {"state": "accepted", "replayed": True}
 
 
@@ -452,7 +478,7 @@ def test_a_repeated_registration_answers_its_decision_after_the_run_ended(scene:
     assert scene.ops.register(body).json() == {"state": "accepted", "handed_to": scene.room.id}
     operation = str(body["operation_id"])
     assert [status for _seq, status, _error in scene.finish(operation, session, scene.room)] == ["ok", "ok", "ok"]
-    assert not scene.exists(sealed.object_id)  # `runs.ended` dropped it
+    assert scene.released(sealed.object_id)  # `runs.ended` released it
     again = scene.ops.register(body)
     assert again.status_code == 200, again.text
     assert again.json() == {"state": "accepted", "handed_to": scene.room.id, "replayed": True}
@@ -556,7 +582,8 @@ def test_ci_check_is_handed_reported_and_cancelled(scene: Scene) -> None:
         "started_at": scene.outbox.now(),
     }
     assert "ci_handovers" not in scene.state(scene.room)
-    assert not scene.exists(sealed.object_id)
+    assert scene.released(sealed.object_id)
+    assert scene.fleet.client(scene.room).get(f"/v1/device/contexts/{sealed.object_id}").status_code == 404
     assert scene.cancel(handover).status_code == 200  # an ended check keeps its result
     assert scene.report(handover, {"state": "running"}).status_code == 409
     assert scene.report(handover, {"state": "gone"}).status_code == 409
@@ -572,7 +599,7 @@ def test_a_ci_check_goes_only_to_a_device_that_announced_a_ci_area(scene: Scene)
     assert scene.fleet.client(scene.short).post("/v1/device/ci-handovers/room", json=body).json() == {"room": False}
     sealed = scene.copy(task, session)
     assert scene.check(session, sealed)[1] == {"target": None, "replayed": False}
-    assert not scene.exists(sealed.object_id)
+    assert scene.released(sealed.object_id)
     assert scene.run(session, scene.copy(task, session))[1]["handed_to"] == scene.room.id  # a test run needs no area
     scene.desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", [CI_CHECKS], scene.room.id)
     assert scene.check(session, scene.copy(task, session))[1]["target"] == scene.room.id
@@ -608,7 +635,7 @@ def test_ci_handover_kept_by_the_source(scene: Scene) -> None:
     task, session = scene.session()
     sealed = scene.copy(task, session)
     assert scene.check(session, sealed)[1] == {"target": None, "replayed": False}
-    assert not scene.exists(sealed.object_id)
+    assert scene.released(sealed.object_id)
     assert "ci_handovers_out" not in scene.state(scene.short)
 
 
@@ -623,9 +650,12 @@ def test_ci_handover_checks_the_session_and_the_object(scene: Scene) -> None:
     assert refused.json()["detail"]["pointers"] == ["/object_id"]
 
 
-def test_expire_ends_untaken_checks_and_forgets_old_ones(scene: Scene) -> None:
+def test_expire_ends_untaken_checks_and_keeps_old_ones_unlisted(scene: Scene) -> None:
+    """KONZEPT E-66: a check that ended stays stored with its outcome; `ci_handovers_out` lists it only for
+    `checks.KEEP`, an open one always."""
     task, session = scene.session()
-    untaken, _answer = scene.check(session, scene.copy(task, session))
+    untaken_sealed = scene.copy(task, session)
+    untaken, _answer = scene.check(session, untaken_sealed)
     ended_sealed = scene.copy(task, session)
     ended, _answer = scene.check(session, ended_sealed)
     assert scene.report(ended, {"state": "ended", "result": RESULT}).status_code == 200
@@ -633,8 +663,17 @@ def test_expire_ends_untaken_checks_and_forgets_old_ones(scene: Scene) -> None:
     assert jobs.expire(context) == 0
     old = scene.now() - checks.KEEP - timedelta(minutes=1)
     scene.desk.execute("UPDATE hub.ci_handover SET updated_at = %s", old)
-    assert jobs.expire(context) == 2  # the untaken one ends gone, the ended one goes
-    assert scene.desk.rows("SELECT id::text, state FROM hub.ci_handover") == [(untaken, "gone")]
+    # both old: the ended one is no longer listed, the booked one still is (an open check is always listed)
+    assert [item["handover_id"] for item in scene.state(scene.short)["ci_handovers_out"]] == [untaken]
+    assert jobs.expire(context) == 1  # the untaken one ends gone; nothing is removed
+    assert sorted(scene.desk.rows("SELECT id::text, state, outcome FROM hub.ci_handover")) == sorted(
+        [(untaken, "gone", None), (ended, "ended", RESULT)]
+    )
+    assert scene.released(untaken_sealed.object_id)
+    assert scene.released(ended_sealed.object_id)
+    assert [(item["handover_id"], item["state"]) for item in scene.state(scene.short)["ci_handovers_out"]] == [
+        (untaken, "gone")  # it just ended: listed for `KEEP`
+    ]
     assert jobs.JOBS[0].name == "handover.expire"
 
 
@@ -764,4 +803,4 @@ def test_where_hint_and_decision_disagree_the_handover_is_refused(scene: Scene) 
     assert scene.state(scene.short)["handover_room"] is True
     sealed = scene.copy(task, session)
     assert scene.check(session, sealed)[1] == {"target": None, "replayed": False}
-    assert not scene.exists(sealed.object_id)  # the copy goes at once
+    assert scene.released(sealed.object_id)  # the copy is released at once (kept, E-66)

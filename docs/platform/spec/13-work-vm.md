@@ -924,10 +924,11 @@ whose device would not start its VM now may run on another device:
   and registers the run with `workspace_copy {object_id, memory_mib}` (03-api.md §8.3). Any failure on the way keeps
   the run here.
 - **Hub** (`agent_hub.handover`): while the session's device is short it books the run on the first device with room
-  for `memory_mib` (03-api.md §4.6.2; `operation.handed_to`) and answers `handed_to`; otherwise it deletes the copy and
+  for `memory_mib` (03-api.md §4.6.2; `operation.handed_to`) and answers `handed_to`; otherwise it releases the copy and
   the run starts on the session's device as before. The run stays booked on the target while it is `accepted` and,
   once `executing`, until a capacity sample of the target came at least one heartbeat interval (15 s) after its start
-  (before, its VM is in no sample the hub has). The copy is deleted when the operation ends.
+  (before, its VM is in no sample the hub has). The copy is released when the operation ends: the hub keeps it
+  (KONZEPT E-66), but nobody reads it any more.
 - **Target**: finds the run in `handed_runs` of its device state, records the operation once in its own table, fetches
   and verifies the copy (the author device's signature, the IDs of the task, the chunks), runs the command in a fresh
   run VM, stores the log for the task and writes the run's events and `operation.result` for the session - so the

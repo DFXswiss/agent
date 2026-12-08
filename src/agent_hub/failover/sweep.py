@@ -183,7 +183,7 @@ def end_operations(connection: Connection, session_ids: list[UUID], now: datetim
         )
         add_transition(connection, ref.id, "failed", DEVICE_FAILED, at=now, by_id=None)
         dedupe.release(connection, ref.id)
-        runs.ended(connection, ref.id)  # ADR-631 section 8: the workspace copy of a handed run goes with it
+        runs.ended(connection, ref.id, now)  # ADR-631 section 8: the workspace copy of a handed run is released
         audit_step(connection, ref, "failed", now, actor_kind="hub", actor_id=None, error_code=DEVICE_FAILED)
         effects.org_frame(ref.org_id, "operation", operation_row(connection, ref.id))
         effects.signal(
