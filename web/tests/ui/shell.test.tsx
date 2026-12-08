@@ -286,6 +286,45 @@ describe('layout', () => {
     expect(page.getAllByTestId('shell.nav.home')[0]).toHaveAttribute('href', '/o/o1');
   });
 
+  it('keeps one account entry in the header and no navigation links (ADR-765)', async () => {
+    const { Header, isAccountPage } = await import('../../src/ui/shell/Header');
+    const { AppEnvProvider } = await import('../../src/ui/shell/context');
+    const { MemoryRouter } = await import('react-router-dom');
+    expect(isAccountPage('/settings')).toBe(true);
+    expect(isAccountPage('/settings/preferences')).toBe(true);
+    expect(isAccountPage('/settingsx')).toBe(false);
+    expect(isAccountPage('/platform/fleet')).toBe(false);
+    const harness = await renderApp('/login');
+    const env = { app: harness.app, credentials: harness.auth, origin: ORIGIN };
+    act(() => {
+      harness.app.store.update('session', (session) => ({ ...session, phase: 'unlocked', activeOrg: 'o1' }));
+    });
+    const at = (path: string) => {
+      const view = render(
+        <AppEnvProvider value={env}>
+          <MemoryRouter initialEntries={[path]}>
+            <Header items={[]} />
+          </MemoryRouter>
+        </AppEnvProvider>,
+      );
+      return { view, ...within(view.container) };
+    };
+    const elsewhere = at('/o/o1');
+    const account = elsewhere.getByTestId('shell.settings');
+    // an icon with its name for screen readers and as a tooltip, leading to the category "Account"
+    expect(account).toHaveAttribute('href', '/settings');
+    expect(account).toHaveAccessibleName('Account and settings');
+    expect(account).toHaveAttribute('title', 'Account and settings');
+    expect(account).not.toHaveAttribute('aria-current');
+    expect(account.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
+    // the header holds the brand and the account entry only: the platform pages are in the main navigation
+    const header = elsewhere.getByTestId('shell.header');
+    expect([...header.querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual(['/app', '/settings']);
+    elsewhere.view.unmount();
+    const settings = at('/settings/connections');
+    expect(settings.getByTestId('shell.settings')).toHaveAttribute('aria-current', 'page');
+  });
+
   it('enters the app at the last org, at the settings without org, and at the sign-in when locked', async () => {
     let org = '';
     const harness = await renderApp('/app', {}, async (made) => {

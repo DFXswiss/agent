@@ -1,5 +1,5 @@
 // Platform invitations (06-web.md section 7.4, ADR-026; E2E-01 web part) against the real hub: the route and the
-// header link exist only for users whose verified platform log grants `inviter`; an inviter creates an invitation
+// category "Platform" of the main navigation (ADR-765) exist only for users whose verified platform log grants `inviter`; an inviter creates an invitation
 // (code drawn in the browser, never sent), sees link and code once, a new browser registers with the link and lands in
 // its private org, the list shows the invitation as used; a second invitation is revoked and refused afterwards.
 import type { Page } from '@playwright/test';
@@ -41,9 +41,9 @@ test('an inviter creates a platform invitation that brings a new customer into a
   await addAuthenticator(page);
   const grace = await onboard(page, { origin: baseURL!, name: 'Grace Hopper' });
   const user = await PageUser.open(page, grace.recoveryCode);
-  // without the role: no link, the route is not available, the hub refuses
+  // without the role: no category "Platform" (ADR-765), the route is not available, the hub refuses
   await expect(page.getByTestId('shell.settings')).toBeVisible();
-  await expect(page.getByTestId('shell.platform-invites')).toHaveCount(0);
+  await expect(page.getByTestId('shell.nav.platform')).toHaveCount(0);
   await visit(page, '/platform/invites');
   await expect(page.getByTestId('platform-invites.forbidden')).toBeVisible();
   await expect(user.request('GET', '/v1/platform/invites')).rejects.toThrow(/403/);
@@ -51,8 +51,10 @@ test('an inviter creates a platform invitation that brings a new customer into a
   // the operator grants `inviter`; the next sign-in verifies it from the platform log
   await appendPlatform(baseURL!, [{ type: 'role_grant', subject: user.userId, role: 'inviter' }]);
   await visit(page, '/platform/invites');
-  await expect(page.getByTestId('shell.platform-invites')).toBeVisible();
   await expect(page.getByTestId('platform-invites.screen')).toBeVisible();
+  // the page is in the sub-navigation of the category "Platform", current here
+  await expect(page.getByTestId('shell.nav.platform')).toHaveCount(1);
+  await expect(page.getByTestId('shell.subnav.platform-invites')).toHaveAttribute('aria-current', 'page');
   const sent: string[] = [];
   page.on('request', (request) => sent.push(`${request.url()}\n${request.postData() ?? ''}`));
   const invitation = await createInvitation(page);

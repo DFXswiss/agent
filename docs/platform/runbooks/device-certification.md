@@ -49,6 +49,8 @@ After a decertification every organization that had the device assigned must rot
 (`rotation_pending`); admins' browsers do it at the next sign-in. Content the device already read stays known to it
 (04 §9). Do not re-certify a decertified identity: uninstall and enroll the device anew with a new invitation.
 
+Closing a device only for new sessions, without decertifying it or touching keys: section 5.
+
 ## 4. Faults
 
 | Symptom | Cause | Remedy |
@@ -58,3 +60,48 @@ After a decertification every organization that had the device assigned must rot
 | doctor `hub fail platform_root_mismatch` | the device's `AGENT_RUNNER_PLATFORM_ROOT_KEY` differs from the hub's | fix the configuration (never the hub's key) |
 | doctor `sync fail platform_stopped` | the platform log failed verification (rollback or fork) | treat as hub incident; after the cause is understood `agent-runner doctor --clear platform_stopped`, restart the daemon |
 | doctor `sync fail device_revoked` | device decertified or key revoked | uninstall; not clearable |
+
+## 5. Closing a device for new sessions
+
+For maintenance, a suspected fault or a device that should run out: the device keeps its certification, its
+assignments and its keys and takes no new session (ADR-075 addendum 11). A **platform operator** (a user with
+the platform role `operator`, granted with `agent-hub platform grant-role operator --user <id>`; `inviter` is not
+enough) runs, from a computer paired with `agent-platform`:
+
+```sh
+agent-platform platform fleet                                        # find the device; its `pause` is null while open
+agent-platform device pause --device <device_id> --reason "<why, one line of 1-200 characters, not only spaces>"
+agent-platform platform fleet                                        # `pause`: since when, by whom, why
+```
+
+Both commands are idempotent (`changed: false` when nothing changed; a device closed already keeps its first time,
+operator and reason - to change the reason, resume and pause again). Each change writes an audit row (`device.pause`,
+`device.resume {since}`, actor: the operator).
+
+**What changes.** The scheduler reads the switch on every placement (every hub, also after a restart) and counts the
+device exactly as an offline device: no new task, no follow-up after a stop, no next attempt after a refusal, no
+waiting session re-placed onto it, no move of a failed device's tasks onto it. A task whose chosen device (its own, or
+the workgroup default) is the closed device waits with `placement_offline`, as for a chosen device that is offline,
+until the device is opened or a person chooses "Automatic"; choosing the closed device anew is refused
+(`placement_invalid`). When every device of a workgroup is closed, its new tasks wait with `device_offline`, as when
+every device is offline.
+
+**What does not change.** Sessions that run there go on, take prompts and resume on their own VM; a new subagent starts
+on its parent's device, also on the closed one; work VMs, test runs and browsers of running sessions stay. The switch
+is no drain and stops nothing.
+
+**Evacuating the device.** Wait until its sessions end by themselves, or move them: stop the runner's service on the
+device (the service manager of its installation, [runner-installation.md](runner-installation.md)). After
+`AGENT_HUB_DEVICE_FAILOVER_SECONDS` (default 300 s) the hub moves every task whose main session was live there to
+another device and repeats an interrupted instruction (ADR-087 §3); the closed device is never a target. Start the
+service again after the maintenance: the device reconciles and stops what was moved.
+
+**Undo.**
+
+```sh
+agent-platform device resume --device <device_id>
+```
+
+The device takes new sessions from the next placement on; waiting tasks are placed by the next scheduler run (at the
+latest the 15 s sweep). A device that stays closed for long is not reported by itself yet (follow-up: an alert for a
+pause older than a limit).

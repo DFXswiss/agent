@@ -1,8 +1,10 @@
 // The categories of the navigation tree (ADR-642, rule E-61): a page that belongs to a category names it in its
 // navigation entry (`NavEntry.category`, `ui/nav.ts`). The main navigation shows each category of the menu once and
 // leads to its first visible page; on every page of a category its pages are the sub-navigation
-// (`shell/CategoryNav.tsx`). A category outside the menu ("Account") is reached through the header's settings link.
-// The labels are first-load texts of the area `shell`.
+// (`shell/CategoryNav.tsx`). A category outside the menu ("Account") is reached through the account entry of the header
+// (`shell/Header.tsx`). The category "Platform" (ADR-765) holds the pages of the platform roles; like every
+// category it is in the menu only while one of its pages is visible. The labels are first-load texts of the area
+// `shell`.
 import type { Ordered } from '../core/registry';
 
 export interface NavCategory extends Ordered {
@@ -17,5 +19,6 @@ export const CATEGORIES: readonly NavCategory[] = [
   { id: 'ai', order: 17, labelKey: 'shell.category.ai', menu: true },
   { id: 'org', order: 60, labelKey: 'shell.category.org', menu: true },
   { id: 'watch', order: 70, labelKey: 'shell.category.watch', menu: true },
+  { id: 'platform', order: 85, labelKey: 'shell.category.platform', menu: true },
   { id: 'account', order: 90, labelKey: 'shell.category.account', menu: false },
 ];

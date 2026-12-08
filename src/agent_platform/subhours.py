@@ -3,7 +3,7 @@ chart "Token use per hour" of "My subscriptions").
 
 `subscriptions hours [--range 1h|5h|24h|7d|30d|90d] [--minute 0..55]` reads `GET /v1/me/subscriptions/usage/hours` for
 the span the web reads with the same range: from the start of the hour that holds now minus the range (the ranges of
-the chart "net free", `subhistory.RANGES`) up to now. `--minute` is the minute after the full UTC hour at which the
+the chart "net free", `subsummary.RANGES`) up to now. `--minute` is the minute after the full UTC hour at which the
 hours begin; by default the one of the local time zone (30 at UTC+05:30), so the hours are those of the local clock,
 as the web takes them from the viewer's. The hub sums the hours - the tokens the usage overview counts: every use of
 the own subscriptions and the own use of other owners' subscriptions (`subscriptions usage`) - and lists every hour,
@@ -23,7 +23,7 @@ from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
 from agent_platform.inbox import now_ms
 from agent_platform.modelaccess import parsed_time
-from agent_platform.subhistory import DEFAULT_RANGE, RANGES
+from agent_platform.subsummary import DEFAULT_RANGE, RANGES
 from agent_runner.crypto.encoding import format_time
 
 HOUR_MS = 3_600_000

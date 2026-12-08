@@ -651,7 +651,7 @@ describe('community navigation', () => {
     expect(screen.getByTestId('shell.bottom.more.dot')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('shell.bottom.more'));
     expect(screen.getByTestId('shell.more.community.badge')).toHaveTextContent(String(READER.unread));
-    expect(screen.queryByTestId('shell.more.settings.badge')).toBeNull();
+    expect(screen.queryByTestId('shell.more.security.badge')).toBeNull();
     act(() => applyFigures(w.store, { unread: 150, head: 150, lastRead: 1, posted: true }));
     expect(screen.getByTestId('shell.nav.community.badge')).toHaveTextContent('99+');
     act(() => patchCommunity(w.store, { phase: 'absent' }));

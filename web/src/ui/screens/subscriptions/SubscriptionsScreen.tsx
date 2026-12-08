@@ -1,20 +1,26 @@
 // The page "My subscriptions" (`/subscriptions`, rule E-30, KOR-68), the overview of the category "AI subscriptions" and
 // the one place of the subscriptions in the app (rule E-61, ADR-642): every subscription once (06-web.md section 12.3b,
-// 2026-12-02), in two categories by its use (`sections`: "DFX Workspace" – the ones sessions may use – and "View only"
-// – "measure only"), each with its own total, in three levels (`SectionList`: the total of the category, a click its
+// 2026-12-02), in two categories by its use ("DFX Workspace" – the ones sessions may use – and "View only" – "measure
+// only"), each with its own total, in three levels (`SectionList`: the total of the category, a click its
 // subscriptions, a click on one its windows, its facts – status, note, use, listed, plan, changed – and the way to the
-// settings; the clicks replace the former switch "detailed"). Every figure has its (i): how it is computed, with the
-// numbers of its line (`Why`). "Fable" at the top (off by default; on, every figure on all three levels is computed only
-// on what is left for Fable – 5 hours × the fuller of the week and the week of Fable –, off no Fable information
-// anywhere: `forFable`, ADR-091 section 3a); "least free first" puts the provider and the subscription with the least
-// left first. The table that showed the same subscriptions a second time is gone: what only it showed is on the third
-// level. At the very top, above the categories, the course of "net x% free" over time (`FreeChart`, ADR-091 section
-// 3c, 2026-12-02): one line per category and provider, each the total the categories below show, following the switch
-// "Fable", with the preview as long as the range, "now" in the middle (ADR-091 section 3d: how each line recovers
-// without further use, and when it reaches 50, 75 and 100 % free within 7 days). Only the user reads it (the data are
-// the user's own and, apart, those of other owners the user's sessions may use without their owner: `loadSubscriptions`,
-// ADR-703). Below it the token use per hour as bars over the range of its switch (`HoursChart`, SUB-HOURS: the hub's
-// hourly sums of the tokens the usage overview counts).
+// settings; the clicks replace the former switch "detailed"). Every figure is the hub's, computed once and shown as it is
+// (`useSummary`, `core/subscriptions/summary.ts`, ADR-091 sections 3b-3d as of 2026-12-04: "Ich erwarte nicht von dir,
+// dass du das berechnest. Ich erwarte von dir, dass du das nachguckst."); the rows of the list (`loadSubscriptions`) add
+// what only the owner can read – name, status, use – and are joined with the figures by key. Every figure has its (i):
+// how it is computed, with the numbers of its line (`Why`). "Fable" at the top (off by default; on, every figure on
+// all three levels is the one of what is left for Fable – the variant `fable` of the summary –, off no Fable information
+// anywhere: ADR-091 section 3a). "Sorted by" (2026-12-04: "Wir brauchen einen Filter, also sortiert nach … am wenigsten
+// frei, wieder nutzbar … und natürlich noch eine Version alphabetisch") orders the subscriptions inside every category
+// and provider – alphabetical (the default: the own subscription first, then by name), least free or usable now
+// first, then the soonest usable again (the hub's orders); it sorts, it never leaves one out. The table that showed the
+// same subscriptions a second time is gone: what only it showed is on the third level. At the very top, above the
+// categories, the course of "net x% free" over time (`FreeChart`, ADR-091 section 3c, 2026-12-02): one line per
+// category and provider, each the total the categories below show, following the switch "Fable", with the preview as
+// long as the range, "now" in the middle (ADR-091 section 3d: how each line recovers without further use, and when it
+// reaches 50, 75 and 100 % free within 7 days). Only the user reads it (the data are the user's own and, apart, those
+// of other owners the user's sessions may use without their owner: `loadSubscriptions`, ADR-703). Below it the token
+// use per hour as bars over the range of its switch (`HoursChart`, SUB-HOURS: the hub's hourly sums of the tokens the
+// usage overview counts).
 // "Log in now" opens the login dialog of KOR-69 (ADR-090 section 2: the login runs on a platform device, the user opens
 // the link and pastes the code); "Add subscription" leads to the page "Manage subscriptions", the one place of its form
 // (ADR-642). A subscription is never "not readable" (2026-12-01):
@@ -26,10 +32,16 @@
 // subscriptions, and the user's own use of other people's) is the sub-page `/subscriptions/usage`
 // (`SubscriptionUsageScreen`), linked below the heading; this page does not read that overview
 // (`GET /v1/me/subscriptions/usage`), only the hub's hourly sums of the bar chart (`HoursChart`).
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { DEFAULT_HISTORY_RANGE, historyRange } from '../../../core/subscriptions/history';
-import { forFable, LOGIN_PARAM, loginPath, sections } from '../../../core/subscriptions/subscriptions';
+import { LOGIN_PARAM, loginPath } from '../../../core/subscriptions/subscriptions';
+import {
+  DEFAULT_HISTORY_RANGE,
+  entries,
+  historyRange,
+  SORT_ORDERS,
+  type SortOrder,
+} from '../../../core/subscriptions/summary';
 import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
 import { useAppEnv } from '../../shell/context';
@@ -40,7 +52,7 @@ import { SubscriptionLogin } from '../../subscriptions/SubscriptionLogin';
 import { SubscriptionsLoadState } from '../../subscriptions/LoadState';
 import { type OnLogin, SectionList } from '../../subscriptions/ProviderList';
 import { TICK_MS, useTexts } from '../../subscriptions/texts';
-import { useSubscriptions } from '../../subscriptions/useSubscriptions';
+import { useSubscriptions, useSummary } from '../../subscriptions/useSubscriptions';
 import '../../../core/i18n/lazy/subscription-login';
 
 export function SubscriptionsScreen() {
@@ -50,12 +62,23 @@ export function SubscriptionsScreen() {
   const unlocked = useStore((state) => state.session.phase === 'unlocked', app.store);
   const { rows, error, reload } = useSubscriptions();
   const now = useNow(true, TICK_MS);
-  const [sorted, setSorted] = useState(false);
-  // the range of the course of "net free", which the bars of the token use per hour follow
-  const [rangeId, setRangeId] = useState(DEFAULT_HISTORY_RANGE);
+  // "Sorted by" (2026-12-04): alphabetical by default, the page's order before
+  const [order, setOrder] = useState<SortOrder>('name');
+  const sortId = useId();
   // ADR-091 section 3a: off, no Fable information; on, everything as if only Fable were used
   const [fable, setFable] = useState(false);
-  const shown = useMemo(() => (rows === null ? null : forFable(rows, fable)), [rows, fable]);
+  // the range of the chart: the summary is read with its window (ADR-091 section 3c)
+  const [rangeId, setRangeId] = useState(DEFAULT_HISTORY_RANGE);
+  const read = useSummary(rows, rangeId);
+  const variant = read.summary === null ? null : fable ? read.summary.fable : read.summary.general;
+  // the list joined with the figures of the variant of the switch "Fable", once both are there
+  const page = useMemo(
+    () =>
+      rows === null || variant === null
+        ? null
+        : { variant, shown: { entries: entries(rows, variant), order, orders: variant.orders } },
+    [rows, variant, order],
+  );
   const navigate = useNavigate();
   const [search, setSearch] = useSearchParams();
   // the subscription whose login runs on this page (one at a time), by its key
@@ -109,23 +132,35 @@ export function SubscriptionsScreen() {
           {t('subscriptions.usage.link')}
         </Link>
       </header>
-      <SubscriptionsLoadState rows={rows} error={error} reload={reload} />
-      {rows !== null && rows.length === 0 && (
-        <p className="text-gray-700" data-testid="subscriptions.empty">
-          {t('subscriptions.empty')}
-        </p>
-      )}
-      {rows !== null && rows.length > 0 && (
-        // at the very top, above the list: "net free" per category and provider over time (ADR-091 section 3c)
-        <FreeChart rows={rows} fable={fable} now={now} rangeId={rangeId} onRange={setRangeId} />
-      )}
-      {rows !== null && (
-        // below it the token use per hour over the same range (SUB-HOURS); when the page lists no subscription (no
-        // course) the use of other people's, with the range switch of its own
-        <HoursChart range={historyRange(rangeId)} onRange={rows.length > 0 ? undefined : setRangeId} />
-      )}
-      {shown !== null && shown.length > 0 && (
+      {/* the list and its figures: loading until both are there, a failure of either with "Reload" */}
+      <SubscriptionsLoadState
+        rows={page === null ? null : rows}
+        error={error ?? read.error}
+        reload={error !== null ? reload : read.reload}
+      />
+      {page !== null && page.shown.entries.size === 0 && (
         <>
+          <p className="text-gray-700" data-testid="subscriptions.empty">
+            {t('subscriptions.empty')}
+          </p>
+          {/* the page lists no subscription (no course): the token use per hour of other people's subscriptions, with
+              the range switch of its own (SUB-HOURS) */}
+          <HoursChart range={historyRange(rangeId)} onRange={setRangeId} />
+        </>
+      )}
+      {page !== null && page.shown.entries.size > 0 && (
+        <>
+          {/* at the very top, above the list: "net free" per category and provider over time (ADR-091 section 3c) */}
+          <FreeChart
+            variant={page.variant}
+            range={historyRange(rangeId)}
+            onRange={setRangeId}
+            ready={read.range === rangeId}
+            fable={fable}
+            now={now}
+          />
+          {/* below it the token use per hour over the same range (SUB-HOURS) */}
+          <HoursChart range={historyRange(rangeId)} />
           <div className="flex flex-wrap gap-x-6">
             <label className="flex min-h-11 items-center gap-2">
               <input
@@ -137,16 +172,22 @@ export function SubscriptionsScreen() {
               />
               {t('subscriptions.fable')}
             </label>
-            <label className="flex min-h-11 items-center gap-2">
-              <input
-                type="checkbox"
-                checked={sorted}
-                onChange={(event) => setSorted(event.target.checked)}
-                className="h-4 w-4"
+            <span className="flex min-h-11 items-center gap-2">
+              <label htmlFor={sortId}>{t('subscriptions.sort')}</label>
+              <select
+                id={sortId}
+                className="min-h-11 rounded border border-gray-300 px-2"
+                value={order}
+                onChange={(event) => setOrder(event.target.value as SortOrder)}
                 data-testid="subscriptions.sort"
-              />
-              {t('subscriptions.sort')}
-            </label>
+              >
+                {SORT_ORDERS.map((found) => (
+                  <option key={found} value={found}>
+                    {t(`subscriptions.sort.${found}`)}
+                  </option>
+                ))}
+              </select>
+            </span>
           </div>
           {login !== null && (
             <section
@@ -172,7 +213,7 @@ export function SubscriptionsScreen() {
               />
             </section>
           )}
-          <SectionList sections={sections(shown, now, sorted)} now={now} fable={fable} onLogin={onLogin} />
+          <SectionList sections={page.variant.sections} shown={page.shown} now={now} fable={fable} onLogin={onLogin} />
         </>
       )}
       {rows !== null && (
