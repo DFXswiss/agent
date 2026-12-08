@@ -121,7 +121,9 @@ device is the runner (`src/agent_runner`, also `agent-ci` and the Mac controller
   the guard does not find it.
 - A change adds an entry to `tests/platform/runner_decisions.json` whose inventory item has the verdict `moves` or
   `removed`, adds an item of that verdict to [runner-logic-inventory.md](docs/platform/runner-logic-inventory.md),
-  or raises `OPEN_DECISIONS_CEILING`.
+  or raises `OPEN_DECISIONS_CEILING` - unless the decision exists on the base branch already and the inventory had
+  missed it: then the change records it as an item, names the base commit where it exists, and adds nothing else to
+  the device.
 - A change adds an entry with the verdict `stays` or with a reason that decides nothing (`transport`, `bound`,
   `physics`, `format`, `crypto`, `test`) that does not meet ADR-820 §3 (a physical necessity of the device).
 - A change replaces a decision of the device by a silent default where the hub's value is missing, instead of a visible

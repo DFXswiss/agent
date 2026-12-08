@@ -51,7 +51,8 @@ NOT_A_DECISION = {
 
 OPEN_DECISIONS_CEILING = 332
 """The number of listed names whose item has the verdict "moves" or "removed" at the inventory (filled with the
-allow-list). It may only go down: a pull request that moves a decision to the hub lowers it in the same change."""
+allow-list). It may only go down: a pull request that moves a decision to the hub lowers it in the same change. Only a
+decision that exists on the base branch already and that the inventory missed may raise it (ADR-820 section 6)."""
 
 FUNCTION_WORDS = re.compile(
     r"(^|_)(choose|chooses|choice|pick|picks|select|selects|selection|rank|ranks|ranking|score|scores|prefer|preferred|"

@@ -102,7 +102,9 @@ be carried out.
   `crypto`, `test`). A name the list does not hold fails the suite (a new decision); a listed name the scan no longer
   finds fails as well (a stale entry), so the list shrinks with every move.
 - The number of listed names whose item has the verdict `moves` or `removed` is pinned (`OPEN_DECISIONS_CEILING`):
-  it may only go down.
+  it may only go down. The one exception is a decision that exists on the base branch already and that the inventory
+  missed: recording it raises the ceiling, and the change names the base commit where it exists and adds nothing else
+  to the device.
 - Every module of both packages has a line in the inventory's module table (an item or `none - <reason>`); a new
   module without a line fails.
 - The scan is a net, not a proof: a decision with an innocent name is not found by it. The review rule of `REVIEW.md`
