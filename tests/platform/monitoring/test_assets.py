@@ -187,6 +187,7 @@ SPEC_RULES = {
     "agent-runner-memory-high": "15m",  # 2026-12-04: a runner of 5.8 GiB stalled its event loop
     "agent-runner-loop-stalls": "5m",  # 2026-12-04: 329 stalls within 25 minutes
     "agent-runner-github-quota-low": "0m",  # HOT-52
+    "agent-runner-hub-unreachable": "0m",  # c92f3ca0: the runner counts the seconds itself
 }
 
 
@@ -380,6 +381,8 @@ def test_rule_expressions_follow_the_sketches_of_section_5() -> None:
         " and on (server, account, resource) (agent_runner_github_rate_reset_timestamp_seconds > time()))"
     )
     assert evaluator("agent-runner-github-quota-low") == {"type": "lt", "params": [0.2]}
+    assert expr("agent-runner-hub-unreachable") == "max by (server, lane) (agent_runner_hub_unreachable_seconds)"
+    assert evaluator("agent-runner-hub-unreachable") == {"type": "gt", "params": [600]}
 
 
 def test_absence_rule_has_its_own_zero_fallback_per_device() -> None:

@@ -333,6 +333,15 @@ Triggers: every WebSocket hint, every 30 s, after reconnect. Steps (each idempot
   the stored bytes, operations by `operation_id`, enrollment by its keys; reads have no effect). Failures on a new
   connection, after the answer began, and answers that do not verify are not repeated. A transport error names
   whether the connection was reused and the error class (`push_failed reason=… reused=yes|no cause=…`).
+- Hub lanes (c92f3ca0): the signed client keeps two connection pools, `control` (the requests that steer the device:
+  inbox, reconcile, responses, operations; 100 connections) and `bulk` (a body above 64 KiB and the chunks of a
+  context in either direction; 8 connections), so large transfers never take the connections of the steering
+  requests. httpx's timeouts bound each step of a request only, so every attempt also has a deadline (60 s `control`,
+  300 s `bulk`; cause `DeadlineExceeded`). A lane that failed `hub_unreachable` 10 times in a row for at least 60 s
+  probes the hub on a fresh connection (`GET /v1/device/state`, signed and verified, at most once a minute): when the
+  hub answers, the lane's pool is built anew (`runner.alert hub_client_rebuilt`, audit `runner.alert`
+  `hub_client_rebuilt`); when it does not, `runner.sync hub_probe_failed` and nothing changes. Metrics
+  `agent_runner_hub_*{lane}` and the alert `agent-runner-hub-unreachable` (08-monitoring.md §3, §5).
 - Outbox per `03-api.md` §6.1: items written in the same local transaction as the state change they describe;
   pushed in batches (≤ 500 items / 4 MiB) whenever non-empty: at once when no push started within the last 100 ms, else 100 ms after the start of the previous push (start to start; items written while a push is on the way leave together with the next one), never two batches at once (device rate budget `03-api.md` §1 and §6.1, ADR-048); a push still unanswered after three times the median time to an answer of the last 16 answered pushes, at least 150 ms, is sent once more with the same body and a new signature on another connection, the first answer counts and the other request is cancelled; at most one copy per 2 s and none for a batch above 256 KiB (hedged push, ADR-050, log `push_hedged after_ms=…`). Outbox content is kept as plaintext encrypted with
   the storage key; events are sealed at the first push attempt and the sealed bytes are reused for every retry,
