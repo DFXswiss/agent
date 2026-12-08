@@ -48,9 +48,10 @@ def test_what_a_device_can_serve(features: list[str], expected: list[str]) -> No
 
 def test_a_device_without_its_login_program_is_never_preferred_for_a_login() -> None:
     """The scene of 2026-12-07: two platform devices online, the one without Claude Code first by ID. The hub prefers
-    the other one for every subscription purpose; with only the device without it there is none."""
+    the other one for every subscription purpose; with only the device without it there is none - also when that
+    device still announces the login features beside `login.cli_missing` (the hub's own guard)."""
     full = ["github.ways", "subscriptions", "subscriptions.parallel", "vnc"]
-    missing = ["github.ways", "login.cli_missing", "vnc"]
+    missing = [*full, "login.cli_missing"]
     rows = [
         _row("a", online=True, can=purposes.can(missing)),
         _row("b", online=True, can=purposes.can(full)),

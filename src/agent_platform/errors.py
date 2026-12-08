@@ -307,9 +307,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "list`) and run the command again."
     ),
     ("no_device", "login_cli_missing"): (
-        "No device can run the login now: the login program (Claude Code at the version the golden pins) is missing on "
-        "the device that would take it; an operator installs it there (runner-installation.md §1, or the next "
-        "release of the device does it), then run the command again."
+        "No device can take this now: the login program (Claude Code at the version the golden pins) is missing on "
+        "the device that would take it, and such a device takes neither a subscription login nor the mailbox check of "
+        "a subscription; an operator installs it there (runner-installation.md §1, or the next release of the device "
+        "does it), then run the command again."
     ),
     ("no_device", "session_not_running"): (
         "The session runs on no device now; start it again (`agent-platform task prompt`) and run the command again."

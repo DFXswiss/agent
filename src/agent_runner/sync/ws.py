@@ -92,6 +92,8 @@ session read tools `get_usage`, `list_audit`, `list_workgroup_operations` and `g
 hub creates an analysis task only while every device of the organization announced it; `subscriptions.parallel` -
 logins of different subscriptions side by side (slot), the record's own mailbox, `account`, `extended`, `click`,
 `relay` and `mailbox.check {subscription_id}` (ADR-100 section 7), so clients send those only to such a device;
+`subscriptions` and `subscriptions.parallel` are left out while the login program is missing (`LOGIN_FEATURES`,
+`login_ready`): then the device takes neither a login nor a mailbox check of a subscription, which serves that login;
 `vnc` - `vnc.open` and the root field `vnc` of `claude.login` with its response `needs_human` (ADR-106), so clients
 send them only to such a device; `github.enablement` - company GitHub accounts act only in the workgroups they are
 enabled for and never in a private organization (ADR-113), so the hub stores an enablement only while every device of
@@ -109,7 +111,8 @@ OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"
 LOGIN_FEATURES = ("subscriptions", "subscriptions.parallel")
 """The features that bring subscription logins to this device (the hub's purposes `subscription_login`,
-`subscription_parallel` and `subscription_screen`, `agent_hub.requests.purposes`)."""
+`subscription_parallel` and `subscription_screen`, `agent_hub.requests.purposes`), and with them the mailbox check of a
+subscription (`mailbox.check {subscription_id}`, chosen by `subscription_parallel`)."""
 LOGIN_CLI_MISSING = "login.cli_missing"
 """Announced instead of `LOGIN_FEATURES` while the login program is missing (`login_ready`): the hub then chooses
 another device for a login, and the clients name the cause (`login_cli_missing`) when no device can serve it."""

@@ -41,7 +41,8 @@ class Subscriptions:
     """`GET /v1/me/devices` lists `features` (on in the tests of this area; other suites see the rows as before)."""
     outdated: set[str] = field(default_factory=set)
     cli_missing: set[str] = field(default_factory=set)
-    """Devices whose login program is missing: they announce `login.cli_missing` instead of `subscriptions`."""
+    """Devices whose login program is missing: they announce `login.cli_missing` instead of `subscriptions` and
+    `subscriptions.parallel` (`agent_runner.sync.ws.LOGIN_FEATURES`)."""
     parallel: set[str] = field(default_factory=set)
     """Devices that announce `subscriptions.parallel` (ADR-100 section 7)."""
     screens: set[str] = field(default_factory=set)
@@ -208,7 +209,7 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
                         if device in found.cli_missing
                         else ["subscriptions"]
                     )
-                    if device in found.parallel:
+                    if device in found.parallel and device not in found.cli_missing:
                         row["features"].append("subscriptions.parallel")
                     if device in found.screens:
                         row["features"].append("vnc")

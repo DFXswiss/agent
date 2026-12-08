@@ -2522,7 +2522,8 @@ mailbox's). With `subscription_id` step 5 reads the current record (`GET /v1/dev
 feature `subscriptions`, so clients send these fields only to such a device - but only while its login programs
 (`LOGIN_ARGV` and `SUBSCRIPTION_LOGIN_ARGV`) resolve in its `PATH` as the login resolves them (`sync.ws.login_ready`,
 the lookup of the doctor check `login_cli`): while one is missing it announces `login.cli_missing` instead of
-`subscriptions` and `subscriptions.parallel`, the hub serves no subscription purpose from it (03-api.md §4.1), and the
+`subscriptions` and `subscriptions.parallel`, the hub serves no subscription purpose from it (03-api.md §4.1; so it
+also takes no `mailbox.check {subscription_id}`, which clients send by `subscription_parallel`), and the
 agent tool answers `no_device` with `login_cli_missing` when no other device can take the login (2026-12-07: a device
 without Claude Code took every login and failed each with `login_cli_failed`).
 
