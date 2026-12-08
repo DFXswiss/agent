@@ -1,7 +1,8 @@
 """U-HUB-telemetry: the anonymous UI health report `POST /v1/telemetry/ui` and its read by platform operators
 `GET /v1/platform/ui-health` (ADR-086 section 5, 03-api.md section 4.11, 08-monitoring.md section 6.1): daily counters
 per version and view type only, clamped values, unknown view types and versions the hub does not serve as `other`,
-a lock per day, 90 days kept, closed bodies, the anonymous rate limit and the right `platform:inviter`."""
+a lock per day, every day kept (rule E-66) and 90 days read, closed bodies, the anonymous rate limit and the right
+`platform:inviter`."""
 
 from __future__ import annotations
 
@@ -15,7 +16,6 @@ import pytest
 from agent_hub import __version__
 from agent_hub.http.limits import ANONYMOUS_PER_MINUTE
 from agent_hub.registry import JOBS, concat_sequences
-from agent_hub.telemetry import jobs as telemetry_jobs
 from agent_hub.telemetry import store
 from agent_hub.telemetry.views import LIMITS
 from tests.platform.contracts.harness import CONTRACTS
@@ -102,17 +102,22 @@ def test_the_reports_of_a_day_wait_for_its_lock(hub: HubHarness) -> None:
     assert [row[3] for row in stored(hub)] == [1]
 
 
-def test_counters_older_than_90_days_are_purged(hub: HubHarness) -> None:
-    assert [job.name for job in telemetry_jobs.JOBS] == ["telemetry.ui_health_purge"]
-    assert "telemetry.ui_health_purge" in [job.name for job in concat_sequences(JOBS)]
+def test_counters_older_than_90_days_are_kept(hub: HubHarness) -> None:
+    """Rule E-66: no job purges the counters any more, and a delete of the previous hub code changes nothing (the
+    trigger `ui_health_daily_kept`); the read stays bounded to its 90 days."""
+    assert not any(job.name.startswith("telemetry.") for job in concat_sequences(JOBS))
     assert send(hub, report(home=(1, 300, 1))).status_code == 200
-    hub.clock.advance(86400 * (store.RETENTION_DAYS - 1))
+    first = hub.clock().date()
+    hub.clock.advance(86400 * 120)
     assert send(hub, report(home=(1, 300, 1))).status_code == 200
-    context = hub.app.state.hub
-    assert telemetry_jobs.purge_pass(context) == 0  # the first day is 89 days old
-    hub.clock.advance(86400)
-    assert telemetry_jobs.purge_pass(context) == 1
-    assert [row[0] for row in stored(hub)] == [(hub.clock().date() - timedelta(days=1)).isoformat()]
+    with hub.pool.connection() as connection:
+        deleted = connection.execute(
+            "DELETE FROM hub.ui_health_daily WHERE day <= %s", (hub.clock().date() - timedelta(days=90),)
+        )
+        assert deleted.rowcount == 0
+        assert store.rows(connection, hub.clock().date(), 90)["rows"][0]["day"] == hub.clock().date().isoformat()
+        assert len(store.rows(connection, hub.clock().date(), 90)["rows"]) == 1
+    assert [row[0] for row in stored(hub)] == [first.isoformat(), hub.clock().date().isoformat()]
 
 
 @pytest.mark.parametrize(
