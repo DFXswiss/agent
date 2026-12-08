@@ -483,6 +483,30 @@ def test_new_starts_a_task_without_a_question_and_opens_its_window(
     stored = [item["event"] for item in hub.events[wg] if item["event"]["header"].get("task") == task]
     assert [event["header"]["kind"] for event in stored] == ["task.meta"]
     assert chat(tool, task) == []
+    # E-56: without a model the window sends none (the person's default)
+    created_bodies = [r.raw for r in hub.requests if (r.method, r.path) == ("POST", "/v1/tasks")]
+    assert b'"model_id"' not in created_bodies[-1]
+    assert (created["model_id"], hub.tasks[task]["task"]["model_id"]) == (None, None)
+
+
+def test_new_with_a_model_creates_the_task_on_it(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
+    """ADR-641: `window new --model` sends the chosen model with the task; a model the hub does not offer is refused
+    before any window opens, with the next step that names `agent-platform models`."""
+    wg = hub.orgs[next(iter(hub.orgs))].log.state.default_wg
+    created = window.window_new(signed_in(tool), Mac(tmp_path, tty=False, present=set()).make(), wg, "claude-opus-5-5")
+    assert created["model_id"] == "claude-opus-5-5"
+    assert hub.tasks[created["task_id"]]["task"]["model_id"] == "claude-opus-5-5"
+    with pytest.raises(PlatformError) as refused:
+        window.window_new(signed_in(tool), Mac(tmp_path, tty=False, present=set()).make(), wg, "claude-opus-1")
+    assert (refused.value.code, refused.value.fields["reason"]) == ("invalid_argument", "model_unknown")
+    assert "agent-platform models" in window.problem(refused.value)
+    # the feature gate `task.model`: a device that has not announced it refuses the choice, naming the device
+    device = uuid7()
+    hub.model_outdated.append(device)
+    with pytest.raises(PlatformError) as outdated:
+        window.window_new(signed_in(tool), Mac(tmp_path, tty=False, present=set()).make(), wg, "claude-opus-5-5")
+    assert (outdated.value.fields["hub_error"], outdated.value.fields["devices"]) == ("peer_outdated", [device])
+    assert window.problem(outdated.value).startswith("agent.dfx.swiss refused it: hub_refused (peer_outdated)")
 
 
 # --- the window ---
@@ -1354,6 +1378,14 @@ def test_commands_run_the_window_on_this_computer(
     assert code == 0, made
     task = made["task_id"]
     assert made["opened"] == "none"
+    # ADR-641: the window's task on a chosen model
+    code, chosen = tool.run("window", "new", "--wg", wg, "--model", "claude-sonnet-5-5")
+    assert code == 0, chosen
+    assert hub.tasks[chosen["task_id"]]["task"]["model_id"] == "claude-sonnet-5-5"
+    assert tool.run("window", "new", "--wg", wg, "--model", "bad model")[1]["reason"] == "model_invalid"
+    hub.model_outdated.append(uuid7())
+    assert tool.run("window", "new", "--wg", wg, "--model", "claude-opus-5-5")[1]["hub_error"] == "peer_outdated"
+    hub.model_outdated.clear()
     assert tool.run("window", "open", task)[1]["opened"] == "none"
     assert tool.run("window", "install", "--wg", wg)[1]["done"] == ["icon"]
     assert tool.run("window", "list")[0] != 0  # gone with the two-pane window
