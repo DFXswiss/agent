@@ -212,7 +212,16 @@ needs a new push).
 - A controller that stops after posting `pending` keeps the head held until it serves it again or the head is pushed
   anew; the alert `ci-controller-stale` of section 5 names it after 15 minutes. A platform `failure` or `error`
   keeps the head red; a new push checks it again.
-- The cancellation of stale runs takes effect with the merge, independent of the switch.
+- The cancellation of stale runs takes effect with the merge, independent of the switch. It keeps the owner's rule of
+  2026-12-08 for pull requests on GitHub: a newer commit cancels the runs of the superseded head (the workflows'
+  `cancel-in-progress`), and a closed pull request's runs go the same way; the rule that a started run is never
+  cancelled holds for an agent's own local tests and reviews only.
+- When heavy CI starts on GitHub (the label `CI`, ready for review, light checks on every push) is the trigger policy of
+  #823 (task 01a257a7), which changes the same workflows and the gate; this decision only decides where a head's suites
+  run once they start. Whichever of the two is merged second merges the other and keeps both: the trigger decides
+  whether the gate lets a run start, the delegation (section 2) whether the suites then run on GitHub or on the
+  platform. The controller's own start rule (the defect-free Review 1 comment, ADR-655) follows that policy in a
+  follow-up once #823 is decided.
 - Not done here: self-hosted GitHub runners (rejected, section 1); moving the guard and the event signal off GitHub
   (they are a few seconds each and run from the default branch); the infrastructure-side installation of the exporter
   (a prepared step, `deploy/monitoring/README.md`).
