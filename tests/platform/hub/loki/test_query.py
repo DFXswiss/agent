@@ -222,7 +222,8 @@ def test_parameters_the_hub_refuses(logs: Logs, params: dict[str, Any]) -> None:
 def test_each_attempt_runs_once(logs: Logs, store: LogStore) -> None:
     _task, session, operation = ready(logs)
     assert logs.answer(operation, session)["outcome"] == "ok"
-    assert logs.answer(operation, session) == failed("upstream_error", service.REPEATED)
+    # a repeated body (the device's client repeats one after a broken reused connection) leaves the next attempt
+    assert logs.answer(operation, session) == failed("upstream_error", service.REPEATED, True)
     assert logs.answer(operation, session, attempt=2)["outcome"] == "ok"
     assert [row[:2] for row in logs.queries()] == [(operation, 1), (operation, 2)]
     assert len(store.requests) == 2

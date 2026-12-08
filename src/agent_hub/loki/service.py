@@ -69,7 +69,7 @@ NOT_ANTHROPIC = (
     " (personal-data exception of the log store)."
 )
 UNCONFIGURED = "The platform has no login at the log store configured; an operator sets it up. Nothing was read."
-REPEATED = "This attempt of the operation ran already; request the query again."
+REPEATED = "This attempt of the operation ran already; the platform runs the query again as its next attempt."
 RUNNING = (
     f"At most {MAX_OPEN_OWNER} log queries of the task owner run at once; wait for the open ones to finish, then ask"
     " again."
@@ -230,7 +230,9 @@ def _checked(connection: Connection, operation: Operation, request: Request, now
         "SELECT 1 FROM hub.log_query WHERE operation_id = %s AND attempt = %s", (request.operation_id, request.attempt)
     ).fetchone()
     if ran is not None:
-        raise Refused("upstream_error", REPEATED)
+        # retryable: the device's client sends an identical body once more after a broken reused connection
+        # (`agent_runner.sync.http`), so a repeat must leave the operation its next attempt (a new number)
+        raise Refused("upstream_error", REPEATED, retryable=True)
     return query
 
 

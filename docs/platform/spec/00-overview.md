@@ -299,7 +299,7 @@ the new platform starts empty; the legacy Team Record remains readable from its 
 | Task | Third level. Created for every user request; has an ID, an encrypted short description (title), an owner, a state and one main session plus subagent sessions. No project level exists. |
 | Session | One Claude Code process in one sandbox in the workgroup VM on one device. Main session of a task or subagent session. |
 | Subagent session | Session started by the platform after an accepted `subagent.request` operation; linked to the same task and to the requesting (parent) session. |
-| Hub | `agent_hub`, central coordinator. Zero knowledge of confidential content. |
+| Hub | `agent_hub`, central coordinator. Zero knowledge of confidential content, except the parameters and the relayed result of a `loki.query` ([ADR-775](../adr/775-production-logs-through-the-hub.md); see §3). |
 | Runner / runner device | Execution device with `agent-runner`. **Platform device**: provided by DFX and certified in the platform log. **Org device**: owned by an organization, enrolled with an org device invitation. |
 | Guest agent | `agent-guest` inside a VM. |
 | Golden image | Stopped, versioned Lima VM used as clone source. |
