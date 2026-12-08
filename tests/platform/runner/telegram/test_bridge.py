@@ -609,3 +609,21 @@ def test_the_fixed_texts() -> None:
     assert BOT_ID
     assert USER
     assert TOKEN
+
+
+def test_the_counters_stop_at_the_bound_the_hub_takes(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The counters `refused` and `blocked` stop at 2^31-1, the bound of the hub's status contract."""
+
+    async def body(rig: Rig) -> None:
+        await rig.record()
+        await rig.session()
+        await bridge.targets(rig.context)
+        async with rig.env.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE runner.telegram_poll SET refused = %s, blocked = %s", (store.COUNTER_MAX - 1, store.COUNTER_MAX)
+            )
+            await store.count(conn, ALICE, refused=5, blocked=1)
+        found = await row(rig)
+        assert (found.refused, found.blocked) == (store.COUNTER_MAX, store.COUNTER_MAX)
+
+    run(store_dsn, monkeypatch, body)

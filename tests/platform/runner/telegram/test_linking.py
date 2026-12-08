@@ -19,7 +19,7 @@ from agent_runner.crypto.encoding import parse_json
 from agent_runner.requests.service import service_for
 from agent_runner.sessions.records import time_text
 from agent_runner.sync.backoff import Backoff
-from agent_runner.telegram import bot, bridge, linkcode, linking, store, texts
+from agent_runner.telegram import bot, bridge, forms, linking, store, texts
 
 from ..credentials.kit import ALICE, WALL, ck, make_record, seal_request
 from .support import CHAT, LINKED_AT, MAIN, USER, Rig, bot_body, guest, message, run
@@ -37,7 +37,7 @@ async def ready(rig: Rig, body: dict[str, Any] | None = None) -> None:
 async def open_link(rig: Rig, body: dict[str, Any] | None = None, ts: float = WALL) -> str:
     """Send the owner's `telegram.link` and let the device's request service take it."""
     request_id = rig.hub.add_request(
-        seal_request(linking.KIND, body if body is not None else {"code_hash": linkcode.code_hash(CODE)}, ts=ts)
+        seal_request(linking.KIND, body if body is not None else {"code_hash": forms.code_hash(CODE)}, ts=ts)
     )
     service = service_for(rig.context)
     assert service is not None
@@ -438,8 +438,8 @@ def test_a_newer_request_keeps_its_place_when_the_older_one_ends() -> None:
 
     async def main() -> None:
         context = SimpleNamespace()
-        older = SimpleNamespace(body={"code_hash": linkcode.code_hash(CODE)}, context=context, user=ALICE)
-        newer = SimpleNamespace(body={"code_hash": linkcode.code_hash("WXYZ6789")}, context=context, user=ALICE)
+        older = SimpleNamespace(body={"code_hash": forms.code_hash(CODE)}, context=context, user=ALICE)
+        newer = SimpleNamespace(body={"code_hash": forms.code_hash("WXYZ6789")}, context=context, user=ALICE)
         first = asyncio.create_task(linking.handle(older))  # type: ignore[arg-type]
         await asyncio.sleep(0)
         replaced = linking.links(context)[ALICE]
@@ -447,7 +447,7 @@ def test_a_newer_request_keeps_its_place_when_the_older_one_ends() -> None:
         await asyncio.sleep(0)
         current = linking.links(context)[ALICE]
         assert current is not replaced
-        assert current.code_hash == linkcode.code_hash("WXYZ6789")
+        assert current.code_hash == forms.code_hash("WXYZ6789")
         replaced.ended.set()
         await first
         assert linking.links(context)[ALICE] is current

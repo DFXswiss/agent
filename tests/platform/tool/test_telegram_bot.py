@@ -26,7 +26,7 @@ from agent_runner.crypto.agent import CROCKFORD32
 from agent_runner.crypto.credential import new_header, seal_credential
 from agent_runner.crypto.encoding import body_json
 from agent_runner.crypto.ids import uuid7
-from agent_runner.telegram import linkcode
+from agent_runner.telegram import forms
 
 from .conftest import Tool, make_tool, pair_user
 from .fakes import telegram as fake
@@ -444,7 +444,7 @@ def test_link_sends_the_code_hash_to_the_orchestrators_device_and_follows_it(
     assert (stored["kind"], stored["device_id"]) == ("telegram.link", device)
     # the device gets only the hash of the code, never the code
     assert opened(hub, request) == {"code_hash": expected_hash(found)}
-    assert linkcode.code_hash(found) == expected_hash(found)
+    assert forms.code_hash(found) == expected_hash(found)
     assert found not in json.dumps(stored["envelope"])
     respond(hub, request, {"step": "done"}, final=True)
     assert tool.run("telegram", "link", "--request", request)[1] == {

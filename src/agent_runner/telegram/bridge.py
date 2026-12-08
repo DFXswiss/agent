@@ -421,13 +421,20 @@ class Bridge:
             if delay > 0:
                 await self.context.host.sleep(delay)
 
+    async def tick(self) -> None:
+        """One tick of the daemon task: align the owners, then drop the mirror's old rows (once per tick, not per owner
+        and pass)."""
+        await self.align()
+        async with session(self.context.pool) as conn:
+            await store.prune_out(conn)
+
     async def run(self) -> None:
         """Align the owners every `TICK_S` until the daemon stops, then stop every owner's tasks."""
         stopping: asyncio.Event = self.context.stopping
         try:
             while not stopping.is_set():
                 try:
-                    await self.align()
+                    await self.tick()
                 except Exception as exc:
                     _line(self.context, f"align_failed error={type(exc).__name__}")
                 with contextlib.suppress(TimeoutError):

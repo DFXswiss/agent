@@ -27,6 +27,7 @@ from agent_runner.crypto.encoding import body_json, format_time, parse_json, par
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7, uuid7
 from agent_runner.github.app_form import app_of, is_app
+from agent_runner.telegram.forms import TOKEN_PATTERN
 
 KINDS = (
     "github",
@@ -216,7 +217,7 @@ def valid_kas(body: dict[str, Any]) -> bool:
     )
 
 
-TELEGRAM_TOKEN_RE = re.compile(r"([0-9]{5,20}):[A-Za-z0-9_-]{30,64}")
+TELEGRAM_TOKEN_RE = re.compile(TOKEN_PATTERN)
 """A Telegram bot token (`contracts/credentials/telegram_bot.json`): the bot's numeric ID, a colon, the secret part."""
 TELEGRAM_USERNAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]{4,31}")
 TELEGRAM_FIELDS = frozenset({"token", "bot_id", "bot_username", "accounts", "notice_confirmed_at"})

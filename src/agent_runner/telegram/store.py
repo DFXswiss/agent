@@ -133,11 +133,16 @@ async def set_state(conn: AsyncConnection[Any], owner: str, state: str) -> None:
     )
 
 
+COUNTER_MAX = 2**31 - 1
+"""The counters stop there, the bound the hub takes (`device-telegram-put.request.json`)."""
+
+
 async def count(conn: AsyncConnection[Any], owner: str, *, refused: int = 0, blocked: int = 0) -> None:
     await conn.execute(
-        "UPDATE runner.telegram_poll SET refused = refused + %s, blocked = blocked + %s, updated_at = now()"
+        "UPDATE runner.telegram_poll SET refused = LEAST(refused + %s, %s), blocked = LEAST(blocked + %s, %s),"
+        " updated_at = now()"
         " WHERE owner_id = %s",
-        (refused, blocked, owner),
+        (refused, COUNTER_MAX, blocked, COUNTER_MAX, owner),
     )
 
 

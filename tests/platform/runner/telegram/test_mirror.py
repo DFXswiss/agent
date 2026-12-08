@@ -370,6 +370,13 @@ def test_old_rows_are_pruned(store_dsn: str, monkeypatch: pytest.MonkeyPatch) ->
             await store.put_out(conn, CHAT_SESSION, "old", CHAT, state=store.SENT, parts_sent=1)
             await conn.execute("UPDATE runner.telegram_out SET updated_at = now() - interval '8 days'")
         assert await once(rig) == 2.0
+        assert await out(rig) != {}  # a pass of the mirror prunes nothing: the daemon's tick does, once
+        found = bridge.Bridge(rig.context)
+        try:
+            await found.tick()
+        finally:
+            for owner in sorted(found.tasks):
+                await found.stop(owner)
         assert await out(rig) == {}
 
     run(store_dsn, monkeypatch, body)

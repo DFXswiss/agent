@@ -2,7 +2,8 @@
 
 Every assistant text message of the served main session (`telegram_poll.session_id`, only while the row is `served`:
 the hub took this device's status with that session, `bridge.serving`) - a `session.output` record of
-the guest: role assistant, text only; tool calls and tool results are other kinds and never mirrored - goes once to
+the guest: role assistant, text only; tool calls and tool results are other kinds and never mirrored - goes at least
+once to
 every linked chat of the owner's record, in order, also the answers to prompts of the web client and the texts the
 orchestrator writes by itself. A chat gets the messages written from its `linked_at` on.
 
@@ -230,6 +231,4 @@ async def mirror_once(context: Any, owner: str, idle: float, every: float) -> fl
                     return outcome
                 if outcome == RETRY:
                     waiting.add(account.chat_id)
-    async with session(context.pool) as conn:
-        await store.prune_out(conn)
     return every

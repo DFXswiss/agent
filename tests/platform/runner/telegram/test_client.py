@@ -448,9 +448,18 @@ def test_the_http_client_uses_the_shared_tls_context_and_follows_no_redirect(mon
 # --- logging -----------------------------------------------------------------------------------------------------
 
 
-def test_httpx_and_httpcore_log_at_warning_only() -> None:
-    assert logging.getLogger("httpx").level == logging.WARNING
-    assert logging.getLogger("httpcore").level == logging.WARNING
+def test_only_the_bot_api_records_of_httpx_are_dropped(caplog: pytest.LogCaptureFixture) -> None:
+    """The filter is scoped to the Telegram client's requests: no logger's level is forced, a record of another host
+    still passes, a record that names the Bot API host or a token is dropped."""
+    caplog.set_level(logging.INFO)
+    for name in ("httpx", "httpcore"):
+        assert logging.getLogger(name).level == logging.NOTSET
+    call(Telegram(ok(BOT)), get_me)
+    logging.getLogger("httpx").info("HTTP Request: GET https://example.org/other")
+    logging.getLogger("httpcore").info("a record that names %s", TOKEN)
+    assert "https://example.org/other" in caplog.text
+    assert SECRET not in caplog.text
+    assert "api.telegram.org" not in caplog.text
 
 
 def test_an_info_log_setup_shows_method_status_and_kind_but_never_the_url(caplog: pytest.LogCaptureFixture) -> None:
@@ -469,15 +478,19 @@ def test_the_debug_line_of_a_success_names_method_and_status(caplog: pytest.LogC
     assert messages == ["telegram getUpdates: status 200"]
 
 
-def test_without_the_forced_level_httpx_would_log_the_token(caplog: pytest.LogCaptureFixture) -> None:
+def test_without_the_filter_httpx_would_log_the_token(caplog: pytest.LogCaptureFixture) -> None:
     """The canary sees what it guards against: httpx itself logs the request URL with the token at INFO."""
+    caplog.set_level(logging.INFO)
     httpx_logger = logging.getLogger("httpx")
+    filters = list(httpx_logger.filters)
     try:
-        httpx_logger.setLevel(logging.NOTSET)
+        for found in filters:
+            httpx_logger.removeFilter(found)
         call(Telegram(ok(BOT)), get_me)
         assert SECRET in caplog.text
     finally:
-        httpx_logger.setLevel(logging.WARNING)
+        for found in filters:
+            httpx_logger.addFilter(found)
         caplog.clear()
 
 

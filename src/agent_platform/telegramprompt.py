@@ -36,9 +36,9 @@ from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
 from agent_platform.session import checked_uuid, read_input
 from agent_platform.telegrambot import LINK_PHASES
+from agent_runner.telegram.forms import CHANNEL
 
 COMMAND = "telegram-prompt"
-CHANNEL = "telegram"
 
 
 def is_orchestrator(answer: object, session_id: str, task_id: str) -> bool:

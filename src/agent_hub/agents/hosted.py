@@ -48,6 +48,7 @@ from typing import Any, cast
 from uuid import UUID
 
 import psycopg
+from psycopg.rows import dict_row
 
 from agent_hub.agents import orchestrator, store
 from agent_hub.agents.hosted_rows import ROWS
@@ -75,10 +76,6 @@ A user created after ADR-763 has exactly one, so the order decides only for user
 section 4: nothing of theirs is closed or deleted automatically; the owner decides what happens to the others)."""
 
 
-VIEW_SESSION_ID, VIEW_SESSION_DEVICE = 8, 10
-"""The columns `s.id` and `s.device_id` of a row of `_view_sql` (the newest main session and its device)."""
-
-
 def _view_sql() -> str:
     """The row of `view`: the user's hosted orchestrator (`THE_ONE_ORDER`) with its task, the task's newest main session
     (with what `status` judges) and that session's newest orchestrator agent."""
@@ -87,7 +84,8 @@ def _view_sql() -> str:
 
     return (
         "SELECT t.id, t.org_id, t.wg_id, t.state, h.created_at, h.number, t.state_reason, t.state_at,"
-        " s.id, s.state, s.device_id, s.state_reason, s.wait_until, s.since, s.interrupted,"
+        " s.id AS session_id, s.state, s.device_id AS session_device, s.state_reason, s.wait_until, s.since,"
+        " s.interrupted,"
         " a.id, a.state, a.expires_at, a.last_used_at"
         f" FROM {ROWS} h JOIN hub.task t ON t.id = h.task_id"
         " LEFT JOIN LATERAL (SELECT s.id, s.state, s.device_id, s.state_reason, s.wait_until,"
@@ -134,10 +132,10 @@ def newest_main(connection: Connection, user: UUID) -> tuple[UUID, UUID | None] 
     `GET /v1/me/orchestrator` names as `orchestrator`, `THE_ONE_ORDER`; the device None before the session has one),
     None without a hosted orchestrator or without a main session. The Telegram channel runs in
     that session (its status, `agent_hub.telegram`)."""
-    row = connection.execute(_view_sql(), (user,)).fetchone()
+    row = connection.cursor(row_factory=dict_row).execute(_view_sql(), (user,)).fetchone()
     if row is None:
         return None
-    session_id, device = row[VIEW_SESSION_ID], row[VIEW_SESSION_DEVICE]
+    session_id, device = row["session_id"], row["session_device"]  # named in `_view_sql`
     return None if session_id is None else (cast(UUID, session_id), cast(UUID | None, device))
 
 

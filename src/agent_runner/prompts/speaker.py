@@ -11,10 +11,11 @@ produce it.
   person's own `member.profile` (`display_name`, `profiles.name`: the latest verified event with `ref` = the author),
   normalised (`clean_name`). The form is `PERSON`; the parenthesis names the full user ID, with `VIA_AGENT` when the
   hub reports the prompt came through the person's agent (`prompt_delivery.via_agent`), or instead `VIA_TELEGRAM` when
-  the verified prompt body says it came over Telegram (`channel: "telegram"`, `verify.Opened.channel`: the hosted
-  orchestrator's agent signed a text the person sent from their linked Telegram account; such a prompt always comes
-  through the agent, so the one wording replaces `VIA_AGENT`; it names the signed body, as the hub reports no
-  channel). Optional parts, in this order:
+  the hub reports `via_agent` and the verified prompt body says it came over Telegram (`channel: "telegram"`,
+  `verify.Opened.channel`: the hosted orchestrator's agent signed a text the person sent from their linked Telegram
+  account; the one wording replaces `VIA_AGENT`). Without `via_agent` the body's `channel` is ignored: a prompt the
+  person signed never gets the Telegram wording (the hub reports no channel, so the body names it). Optional parts,
+  in this order:
 
   * `SAME_NAME` after the name when another member of the organisation has a stored profile whose name is equal after
     NFKC and case folding (`name_key`);
@@ -66,6 +67,7 @@ from psycopg import AsyncConnection
 
 from agent_runner.guestlink.errors import GuestRefused
 from agent_runner.sessions import profiles
+from agent_runner.telegram.forms import CHANNEL
 
 PREFIX = "agent.dfx.swiss instruction from: "
 MAX_LENGTH = 2048
@@ -78,7 +80,7 @@ PERSON = (
 )
 VIA_AGENT = "; the hub reports it came through their agent"
 VIA_TELEGRAM = "; it came over Telegram from their linked account, as the signed instruction says"
-TELEGRAM = "telegram"
+TELEGRAM = CHANNEL
 """The `channel` of a verified prompt body that `VIA_TELEGRAM` names."""
 SAME_NAME = " (another member uses the same name)"
 CHANGED = " The person instructing you changed: the previous instruction came from {name} (member {user_id})."

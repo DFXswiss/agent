@@ -52,7 +52,7 @@ from agent_platform.credentials import (
 from agent_platform.errors import PlatformError
 from agent_runner.crypto.agent import crockford32
 from agent_runner.crypto.encoding import format_time
-from agent_runner.telegram.linkcode import code_hash
+from agent_runner.telegram.forms import code_hash
 
 KIND = "telegram_bot"
 PATH = f"/v1/me/credentials/{KIND}"

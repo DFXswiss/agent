@@ -54,7 +54,7 @@ from agent_runner.sessions.records import time_text
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import runtime
 from agent_runner.telegram import bot
-from agent_runner.telegram.linkcode import code_hash
+from agent_runner.telegram.forms import code_hash
 
 KIND = "telegram.link"
 COMMAND = "/start"

@@ -8,9 +8,10 @@ it asks only for the update kinds of `ALLOWED_UPDATES`, so the bridge can refuse
 
 The token is checked against `TOKEN_RE` once, kept in the client until `aclose` and used only to build the request URL.
 It never reaches an exception (`str`, `repr`, `args`, `__cause__`, `__context__`: a transport error is classified
-after its `except` block, so no httpx exception with the URL is chained), a log line or a `repr`. This module forces
-the `httpx` and `httpcore` loggers to WARNING (httpx logs every request URL at INFO) and logs only the method, the
-HTTP status and the error kind.
+after its `except` block, so no httpx exception with the URL is chained), a log line or a `repr`. This module
+filters the records of the `httpx` and `httpcore` loggers that name the Bot API host or a token (httpx logs every
+request URL at INFO) without changing those loggers' level for anyone else, and logs only the method, the HTTP status
+and the error kind.
 
 Answers are classified into `TelegramError` with a closed `kind`; the client never calls `raise_for_status`:
 
@@ -49,8 +50,10 @@ import httpx
 
 from agent_runner.httpshare import tls_context
 from agent_runner.quota.reader import retry_after as header_retry_after
+from agent_runner.telegram.forms import TOKEN_PATTERN
 
-API_URL = "https://api.telegram.org"
+API_HOST = "api.telegram.org"
+API_URL = f"https://{API_HOST}"
 METHODS = frozenset({"getMe", "getUpdates", "sendMessage"})
 """The Bot API methods this client can call; there is no other."""
 ALLOWED_UPDATES = ("message", "edited_message", "channel_post")
@@ -69,7 +72,7 @@ TEXT_MAX_UNITS = 4096
 DEFAULT_RETRY_AFTER_S = 30.0
 MAX_RETRY_AFTER_S = 3600.0
 MAX_DESCRIPTION_CHARS = 300
-TOKEN_RE = re.compile(r"^([0-9]{5,20}):[A-Za-z0-9_-]{30,64}$")
+TOKEN_RE = re.compile(f"^{TOKEN_PATTERN}$")
 """A bot token: the bot's numeric ID (group 1), a colon and the secret - the bounds of the record's contract
 (`contracts/credentials/telegram_bot.json`), the agent tool and the web client; the one pattern of the runner."""
 TOKEN_LIKE_RE = re.compile(r"[0-9]{3,}:[A-Za-z0-9_-]{20,}")
@@ -82,8 +85,22 @@ _STATUS_KINDS = {400: "bad_request", 401: "unauthorized", 403: "forbidden", 409:
 _PARAGRAPH, _LINE, _SPACE = "\n\n", "\n", " "
 
 logger = logging.getLogger(__name__)
+
+
+_TOKEN_ANYWHERE = re.compile(TOKEN_PATTERN)
+
+
+class _NoBotApiRecords(logging.Filter):
+    """Drops the records of `httpx` and `httpcore` about a Bot API request (they name the URL, with the token, at
+    INFO); every other record of those loggers passes, and no logger's level changes."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        text = record.getMessage()
+        return API_HOST not in text and _TOKEN_ANYWHERE.search(text) is None
+
+
 for _name in ("httpx", "httpcore"):
-    logging.getLogger(_name).setLevel(logging.WARNING)  # httpx logs every request URL, with the token, at INFO
+    logging.getLogger(_name).addFilter(_NoBotApiRecords())
 
 
 class TelegramError(Exception):
