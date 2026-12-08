@@ -41,25 +41,29 @@ def valid(line: str) -> bool:
 
 
 def test_the_person_line_names_telegram_instead_of_the_agent() -> None:
-    for via_agent in (False, True):
-        line = person_line(
-            user_id=ALICE,
-            name="Alice A.",
-            same_name=False,
-            via_agent=via_agent,
-            previous=None,
-            text="x",
-            channel="telegram",
-        )
-        assert line == (
-            f'{PREFIX}"Alice A." (member {ALICE}; it came over Telegram from their linked account, as the signed'
-            f" instruction says){TRAILER}"
-        )
-        assert VIA_AGENT not in line
-        assert valid(line)
+    line = person_line(
+        user_id=ALICE, name="Alice A.", same_name=False, via_agent=True, previous=None, text="x", channel="telegram"
+    )
+    assert line == (
+        f'{PREFIX}"Alice A." (member {ALICE}; it came over Telegram from their linked account, as the signed'
+        f" instruction says){TRAILER}"
+    )
+    assert VIA_AGENT not in line
+    assert valid(line)
     plain = person_line(user_id=ALICE, name="A", same_name=False, via_agent=True, previous=None, text="x", channel=None)
     assert VIA_AGENT in plain
     assert VIA_TELEGRAM not in plain
+
+
+def test_the_channel_counts_only_with_the_hubs_via_agent() -> None:
+    """The body's channel is the author's word: a prompt the person signed in the web (the hub reports no agent) that
+    names `telegram` gets no qualifier at all, neither Telegram nor the agent."""
+    line = person_line(
+        user_id=ALICE, name="Alice A.", same_name=False, via_agent=False, previous=None, text="x", channel="telegram"
+    )
+    assert line == f'{PREFIX}"Alice A." (member {ALICE}){TRAILER}'
+    assert VIA_TELEGRAM not in line
+    assert VIA_AGENT not in line
 
 
 def test_the_longest_telegram_line_fits_the_contract() -> None:

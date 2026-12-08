@@ -83,7 +83,7 @@ def test_the_hub_stores_and_returns_no_token(
     kept(other.put(other.record(sealed=body()), 0))  # refused: bot_in_use
     kept(bot.put(bot.record(version=3, record_id=record_id), 2, bot_id=None, extensions=NO_CONTRACT))
     assert len(answers) == 10
-    assert sorted({answer.status_code for answer in answers}) == [200, 400, 404, 409]
+    assert sorted({answer.status_code for answer in answers}) == [200, 400, 403, 409]
     texts = {
         "answers": "\n".join(answer.text for answer in answers),
         "audit": "\n".join(str(row) for row in bot.rows("SELECT t::text FROM hub.audit t")),

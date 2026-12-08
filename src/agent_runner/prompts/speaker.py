@@ -203,8 +203,10 @@ def person_line(
     channel: str | None = None,
 ) -> str:
     """The line of a person (module docstring); `previous` = (user ID, name) of another person who spoke before,
-    `channel` the verified prompt body's channel."""
-    via = VIA_TELEGRAM if channel == TELEGRAM else VIA_AGENT if via_agent else ""
+    `channel` the verified prompt body's channel. `VIA_TELEGRAM` only together with the hub's `via_agent`: the body's
+    channel is the author's word, and only the hosted orchestrator's agent sends a Telegram text; a prompt the person
+    signed in the web that names the channel gets no qualifier."""
+    via = "" if not via_agent else VIA_TELEGRAM if channel == TELEGRAM else VIA_AGENT
 
     def build(room: int) -> str:
         line = PREFIX + PERSON.format(

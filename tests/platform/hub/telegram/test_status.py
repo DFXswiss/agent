@@ -1,10 +1,11 @@
 """U-HUB-telegram (I5): the status of the owner's bot, metadata only. `PUT /v1/device/telegram/{owner}` by the device of
-the newest main session of the owner's newest hosted orchestrator, naming that session, writes state, counters,
-`state_at` and the device (audit `telegram.status` on a change, nothing on an unchanged report); an unknown, malformed
-or foreign owner is `404`, another device or another session `403 device_not_assigned` (also another hosted
-orchestrator's session on the same device; closing the newer orchestrator hands the status back to the older one's
-session), an owner without a `telegram_bot` record `404`. `GET /v1/me/telegram` answers `{"telegram": null}` or the
-metadata, with the read audit `read.me.telegram`."""
+the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also
+when closed), naming that session, writes state, counters, `state_at` and the device (audit `telegram.status` on a
+change, nothing on an unchanged report); with `ok` the `bot_id` the device confirmed, which must be the row's. Another
+device or session and an unknown, malformed or foreign owner are `403 device_not_assigned` alike (also another hosted
+orchestrator row's session on the same device: of rows from before ADR-763 an open one comes first), the serving device
+of an owner without a `telegram_bot` record `404`. `GET /v1/me/telegram` answers `{"telegram": null}` or the metadata,
+with the read audit `read.me.telegram`."""
 
 from __future__ import annotations
 
@@ -96,9 +97,10 @@ def test_only_the_device_of_the_hosted_orchestrator_reports(world: World, fleet:
     # another device, also one eligible for the owner, is refused
     refused(bot.status(device=bot.other_device()), 403, "device_not_assigned")
     refused(bot.status(device=bot.other_device(assigned=False)), 403, "device_not_assigned")
-    # unknown and malformed owners, and an owner whose hosted orchestrator runs elsewhere
-    refused(bot.status(owner=uuid7()), 404, "not_found")
-    refused(bot.status(owner="x", extensions=NO_CONTRACT), 404, "not_found")
+    # unknown and malformed owners, and an owner whose hosted orchestrator runs elsewhere: the same refusal, so the
+    # route tells no device whether a user has a hosted orchestrator
+    refused(bot.status(owner=uuid7()), 403, "device_not_assigned")
+    refused(bot.status(owner="x", extensions=NO_CONTRACT), 403, "device_not_assigned")
     other = Bot.build(world, fleet)
     # one bot serves one user: the other owner has a bot of its own
     assert other.put(other.record(), 0, bot_id=BOT_ID + 1).status_code == 200
@@ -113,12 +115,41 @@ def test_only_the_device_of_the_hosted_orchestrator_reports(world: World, fleet:
     # a session without a device yet, and no hosted orchestrator at all, serve nobody
     bot.hub.clock.advance(1)
     insert_session(bot.hub, bot.scene.draft, bot.user, None, task=bot.scene.task, state="requested")
-    refused(bot.status(device=moved), 404, "not_found")
+    refused(bot.status(device=moved), 403, "device_not_assigned")
     bot.forget()
-    refused(bot.status(device=moved), 404, "not_found")
+    refused(bot.status(device=moved), 403, "device_not_assigned")
     assert audits(bot) == [
         ("device", moved.id, moved.id, "user", bot.user.id, {"state": "ok", "refused": 0, "blocked": 0})
     ]
+
+
+def test_ok_names_the_bot_the_device_confirmed(world: World, fleet: Fleet, bot: Bot) -> None:
+    """Defect 4 of Review 1: with `ok` the device names the `bot_id` its `getMe` confirmed. Without it the report is
+    `400 request_invalid` `/bot_id`. A user who stored a record whose sealed token is its own bot A with the plaintext
+    `bot_id` V of another person's bot gets `ok` with A from its device: refused, and the row's claim on V released,
+    so V stays free for its owner; the state and the counters stay as they were."""
+    record = bot.created()
+    response = bot.client().put(
+        f"/v1/device/telegram/{bot.user.id}",
+        json={"session_id": bot.scene.session, "state": "ok", "refused": 0, "blocked": 0},
+        extensions=NO_CONTRACT,
+    )
+    assert (response.status_code, response.json()) == (
+        400,
+        {"error": "request_invalid", "detail": {"pointers": ["/bot_id"]}},
+    )
+    assert bot.status("ok").status_code == 200
+    assert bot.claimed()
+    mismatch = bot.status("ok", 3, 0, bot_id=BOT_ID + 1)
+    assert (mismatch.status_code, mismatch.json()["detail"]) == (400, {"pointers": ["/bot_id"]})
+    assert not bot.claimed()
+    assert bot.stored() == [(record["header"]["id"], BOT_ID, "ok", 0, 0, bot.stored()[0][5], bot.device.id)]
+    assert len(audits(bot)) == 1  # the refused report wrote no audit row of its own
+    # the owner of V stores and claims it now
+    owner_of_v = Bot.build(world, fleet)
+    assert owner_of_v.put(owner_of_v.record(), 0).status_code == 200
+    assert owner_of_v.status("ok").status_code == 200
+    assert owner_of_v.claimed()
 
 
 def test_an_owner_without_a_record_has_no_status(bot: Bot) -> None:
@@ -142,7 +173,7 @@ def test_no_device_and_no_other_user_reads_the_status(world: World, fleet: Fleet
     # every agent of the owner reads it as the owner does (reads stay open, ADR-320 section 3); none writes the status
     agent = stored_agent(bot.hub, uuid.UUID(bot.user.id)).client(bot.hub)
     assert bot.me(agent) == bot.me()
-    sent = {"state": "ok", "refused": 0, "blocked": 0}
+    sent = {"state": "ok", "refused": 0, "blocked": 0, "bot_id": BOT_ID}
     refused(agent.put(f"/v1/device/telegram/{bot.user.id}", json=sent, extensions=NO_CONTRACT), 403, "forbidden")
 
 
@@ -196,4 +227,4 @@ def test_a_hosted_orchestrator_without_a_main_session_serves_nobody(bot: Bot) ->
     )
     bot.hosted(task, 2)
     assert bot.serving_session() is None
-    refused(bot.status(session=bot.scene.session), 404, "not_found")
+    refused(bot.status(session=bot.scene.session), 403, "device_not_assigned")

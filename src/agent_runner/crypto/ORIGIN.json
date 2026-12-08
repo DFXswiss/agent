@@ -118,7 +118,7 @@
     {
       "adaptations": [],
       "copy": "src/agent_runner/crypto/ids.py",
-      "sha256": "3a7e3161049a187e125ef9fefe361b114dd6e5a2486d7e6ee3e0a1ff0b431ffb",
+      "sha256": "244f540badd0087d90cd6d842deb63fb317f48890ef573ac73104bda927f2f68",
       "source": "src/agent_hub/crypto/ids.py"
     },
     {

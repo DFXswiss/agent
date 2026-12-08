@@ -188,28 +188,36 @@ def world() -> World:
 
 class TelegramHub(CredHub):
     """The credential hub with `PUT /v1/device/telegram/{owner}` (I5): `statuses` the taken reports without their
-    session, `sessions` the session of every report (also a refused one); `serving` (when set) the session the hub
-    names - a report of another one is `403 device_not_assigned`, as the hub's rule answers it."""
+    session and `bot_id`, `sessions` the session and `confirmed` the `bot_id` of every report (also a refused one);
+    `serving` (when set) the session the hub names - a report of another one is `403 device_not_assigned`, and an `ok`
+    whose `bot_id` is not the stored one `400 request_invalid`, as the hub's rules answer them."""
 
     statuses: list[tuple[str, Json]]
     status_refusals: list[tuple[int, Json]]
     sessions: list[str]
+    confirmed: list[int | None]
+    """The `bot_id` of every report (None without one); an `ok` must name the owner's stored one (`bot_ids`)."""
     serving: str | None
 
     def setup(self) -> None:
         super().setup()
         self.statuses, self.status_refusals, self.sessions, self.serving = [], [], [], None
+        self.confirmed = []
 
     def route(self, method: str, target: str, body: Any) -> tuple[int, dict[str, Any]]:
         parts = urlsplit(target).path.strip("/").split("/")
         if parts[:3] == ["v1", "device", "telegram"] and len(parts) == 4 and method == "PUT":
             self.check("api/device-telegram-put.request.json", body)
             self.sessions.append(body["session_id"])
+            self.confirmed.append(body.get("bot_id"))
             if self.status_refusals:
                 return self.status_refusals.pop(0)
             if self.serving is not None and body["session_id"] != self.serving:
                 return 403, {"error": "device_not_assigned"}
-            self.statuses.append((parts[3], {key: value for key, value in body.items() if key != "session_id"}))
+            if body["state"] == "ok" and body.get("bot_id") != self.bot_ids.get(parts[3]):  # the hub's claim rule
+                return 400, {"error": "request_invalid", "detail": {"pointers": ["/bot_id"]}}
+            kept = {key: value for key, value in body.items() if key not in ("session_id", "bot_id")}
+            self.statuses.append((parts[3], kept))
             return 200, {}
         return super().route(method, target, body)
 
@@ -233,10 +241,12 @@ class Rig:
     async def record(
         self, body: Json | None = None, *, owner: str = ALICE, version: int = 1, author: str = "alice"
     ) -> None:
-        """The owner's `telegram_bot` record at the hub, read into the device's cache."""
+        """The owner's `telegram_bot` record at the hub with its `bot_id` mirror, read into the device's cache."""
+        written = body or bot_body()
         self.hub.records[(owner, bot.KIND)] = make_record(
-            body or bot_body(), owner=owner, kind=bot.KIND, version=version, author=author
+            written, owner=owner, kind=bot.KIND, version=version, author=author
         )
+        self.hub.bot_ids[owner] = int(written["bot_id"])
         await cache.fetch(self.context, owner, bot.KIND)
 
     async def rows(self, sql: str, *params: object) -> list[tuple[Any, ...]]:

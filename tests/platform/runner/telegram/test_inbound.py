@@ -227,37 +227,59 @@ def test_not_orchestrator_gets_the_not_running_text_at_once(store_dsn: str, monk
     run(store_dsn, monkeypatch, body)
 
 
-def test_an_uncertain_outcome_is_never_sent_again(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A timeout, an unreachable guest, `unavailable` or any error nobody can tell: stored `uncertain`, the fixed "may
-    not have arrived" text, the offset confirmed; the text is not handed over a second time. `request_invalid`: nothing
-    was sent and never will be - "not delivered"."""
+def test_an_unknown_outcome_is_handed_over_again_with_the_same_id(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A timeout, an unreachable guest, `unavailable` or any error nobody can tell: the update is kept and handed over
+    again at the next pass with the same event ID - a repeat the hub already holds is `prompt_taken` and settles it
+    `accepted` with no text, so nothing arrives twice. After `MAX_HOLDS` passes of unknown outcomes: `uncertain` with
+    the fixed "may not have arrived" text. `request_invalid`: nothing was sent and never will be - "not delivered"."""
 
     async def body(rig: Rig) -> None:
         await ready(rig)
         delivery = guest(rig, monkeypatch)
-        delivery.env.failures = [
+        rig.bot.updates = [message(1, "text 1")]
+        for failure in (
             GuestUnreachable("orchestrator"),
             GuestRefused("orchestrator", 503, "unavailable"),
             RunnerError("guest_protocol", "orchestrator"),
             ValueError("odd"),
-            GuestRefused("orchestrator", 400, "request_invalid"),
-        ]
-        rig.bot.updates = [message(n, f"text {n}") for n in range(1, 6)]
+        ):
+            delivery.env.failures = [failure]
+            assert await poll(rig) == bridge.HOLD_S
+            assert (await updates(rig))[1][0] == store.HELD
+        assert rig.bot.sent == []
+        # the hub got the first hand-over after all: the repeat is `prompt_taken` - accepted, nothing sent
+        delivery.env.failures = [GuestRefused("orchestrator", 409, "id_conflict", cause="prompt_taken")]
         assert await poll(rig) == 0.0
-        assert [text for _sid, text in delivery.env.handed] == [f"text {n}" for n in range(1, 6)]
-        assert rig.bot.sent == [(CHAT, texts.MAY_NOT_HAVE_ARRIVED)] * 4 + [(CHAT, texts.NOT_DELIVERED)]
         found = await updates(rig)
-        assert [found[n][0] for n in range(1, 6)] == [store.UNCERTAIN] * 4 + [store.ANSWERED]
-        assert "deliver_error owner=" in rig.env.log()
+        assert found[1] == (store.ACCEPTED, found[1][1], inbound.prompt_id(rig.hub.bot_ids[ALICE], message(1, "x")))
+        assert len(set(delivery.env.prompt_ids)) == 1  # every hand-over of the update carried the same ID
+        assert rig.bot.sent == []
+        assert "deliver_unknown owner=" in rig.env.log()
+        # unknown outcomes until `MAX_HOLDS`: "may not have arrived", `uncertain`
+        monkeypatch.setattr(inbound, "MAX_HOLDS", 2)
+        rig.bot.updates = [message(2, "text 2")]
+        delivery.env.failures = [ValueError("odd"), GuestRefused("orchestrator", 503, "unavailable")]
+        assert await poll(rig) == bridge.HOLD_S
+        assert await poll(rig) == 0.0
+        assert (await updates(rig))[2][0] == store.UNCERTAIN
+        assert rig.bot.sent == [(CHAT, texts.MAY_NOT_HAVE_ARRIVED)]
         assert "error=ValueError" in rig.env.log()
-        assert (await row(rig)).update_offset == 6
+        # `request_invalid`: "not delivered" at once
+        rig.bot.updates = [message(3, "text 3")]
+        delivery.env.failures = [GuestRefused("orchestrator", 400, "request_invalid")]
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent[-1] == (CHAT, texts.NOT_DELIVERED)
+        assert (await row(rig)).update_offset == 4
 
     run(store_dsn, monkeypatch, body)
 
 
-def test_a_hand_over_cut_by_a_stop_is_uncertain(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """An update found `delivering` was handed to the guest before the daemon stopped: `uncertain`, the fixed text, no
-    second hand-over; an account removed meanwhile gets no text."""
+def test_a_hand_over_cut_by_a_stop_is_handed_over_again(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An update found `delivering` was handed to the guest before the daemon stopped: handed over again with the same
+    event ID (the hub refuses a repeat as `prompt_taken`, so it arrives once); an account removed meanwhile settles it
+    `uncertain` with no text."""
 
     async def body(rig: Rig) -> None:
         await ready(rig)
@@ -267,11 +289,11 @@ def test_a_hand_over_cut_by_a_stop_is_uncertain(store_dsn: str, monkeypatch: pyt
             await store.mark(conn, ALICE, 2, store.DELIVERING)
         rig.bot.updates = [message(1, "cut"), message(2, "cut", user=9999, chat=9999)]
         assert await poll(rig) == 0.0
-        assert delivery.env.handed == []
-        assert rig.bot.sent == [(CHAT, texts.MAY_NOT_HAVE_ARRIVED)]
+        assert delivery.env.handed == [(MAIN, "cut")]
+        assert delivery.env.prompt_ids == [inbound.prompt_id(rig.hub.bot_ids[ALICE], message(1, "cut"))]
+        assert rig.bot.sent == []
         found = await updates(rig)
-        assert (found[1][0], found[2][0]) == (store.UNCERTAIN, store.UNCERTAIN)
-        assert "uncertain owner=" in rig.env.log()
+        assert (found[1][0], found[2][0]) == (store.ACCEPTED, store.UNCERTAIN)
 
     run(store_dsn, monkeypatch, body)
 

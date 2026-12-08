@@ -313,12 +313,17 @@ class Bot:
         owner: str | None = None,
         device: Actor | None = None,
         session: str | None = None,
+        bot_id: int | None = None,
         **options: Any,
     ) -> httpx.Response:
         """The report of `device` for `session` (default: the session the hub names, `serving_session`, or the scene's
-        session without one)."""
+        session without one); with `ok` the `bot_id` the device's `getMe` confirmed (default: the one the owner's row
+        names, as an honest device of an honest owner confirms it)."""
         named = session or self.serving_session() or self.scene.session
-        sent = {"session_id": named, "state": state, "refused": refused, "blocked": blocked}
+        sent: Json = {"session_id": named, "state": state, "refused": refused, "blocked": blocked}
+        if state == "ok":
+            stored = self.rows("SELECT bot_id FROM hub.telegram_bot_use WHERE owner_id = %s", self.user.id)
+            sent["bot_id"] = bot_id if bot_id is not None else int(stored[0][0]) if stored else BOT_ID
         return self.client(device).put(f"/v1/device/telegram/{owner or self.user.id}", json=sent, **options)
 
     def serving_session(self) -> str | None:

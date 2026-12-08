@@ -328,6 +328,32 @@ def test_the_record_write_and_its_failures(store_dsn: str, monkeypatch: pytest.M
     run(store_dsn, monkeypatch, body)
 
 
+def test_the_write_names_the_stored_bot(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Defect 2 of Review 1: the device's write carries the opened body's `bot_id`, which the hub requires equal to its
+    stored mirror (`require_stored`; the hub double refuses as the hub does); a mirror of another bot refuses the write
+    (`request_invalid`) and links nothing."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        sent: list[dict[str, Any]] = []
+        original = rig.hub.put
+
+        def put(owner: str, kind: str, written: Any) -> tuple[int, dict[str, Any]]:
+            sent.append(dict(written))
+            return original(owner, kind, written)
+
+        monkeypatch.setattr(rig.hub, "put", put)
+        assert (await attempt(rig))[:2] == (linking.LINKED, [{"step": "done"}])
+        assert [item["bot_id"] for item in sent] == [rig.hub.bot_ids[ALICE]]
+        rig.hub.bot_ids[ALICE] += 1  # the hub's mirror names another bot than the record's body
+        outcome, answers, log = await attempt(rig, 6002)
+        assert (outcome, answers) == (linking.FAILED, FAILED)
+        assert "code=request_invalid" in log
+        assert 6002 not in [a["user_id"] for a in accounts(rig)]
+
+    run(store_dsn, monkeypatch, body)
+
+
 def test_the_record_read_and_its_failures(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     async def body(rig: Rig) -> None:
         await ready(rig)

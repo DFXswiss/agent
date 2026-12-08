@@ -25,8 +25,9 @@ authorization code typed during `claude.login`). Rules:
   `device_request.org_id`, and the device stores no record while answering it (`agent_hub.github.routes`);
 - a `telegram.link` (the user links a Telegram account to the bot of its hosted orchestrator) is sent by the user or the
   user's own agent (the hosted orchestrator's agent is refused at the gate, `agent_hub.agents.scope`) and only to the
-  device of the newest main session of the user's newest hosted orchestrator
-  (`agent_hub.agents.hosted.newest_main_device`; any other device is `403 device_not_assigned`); its slot is the
+  device of the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator`
+  `orchestrator`, also when closed; `agent_hub.agents.hosted.newest_main_device`; any other device is `403
+  device_not_assigned`); its slot is the
   user, so a new link replaces the open one; it lives 10 minutes (`TTL_BY_KIND`) and lets the device write the user's
   `telegram_bot` record (`CREDENTIAL_KINDS`);
 - a follow-up is accepted only while its root (same user - senders compared through the user they act for, ADR-082
@@ -309,7 +310,8 @@ def _checked_header(
 
 def _telegram_slot(connection: Connection, user_id: UUID, device_id: UUID) -> UUID:
     """The slot of a `telegram.link` (the user: one open link per user) after its rule: only to the device of the newest
-    main session of the user's newest hosted orchestrator, where its Telegram channel runs (`403 device_not_assigned`
+    main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when
+    closed), where its Telegram channel runs (`403 device_not_assigned`
     for any other device, as for a device that cannot serve the user). The sender is the user or the user's own agent
     as for every request; the hosted orchestrator's agent never reaches this route (`POST /v1/device-requests` is not
     in `agent_hub.agents.scope.ORCHESTRATION_WRITES`: `403 forbidden` at the gate)."""
@@ -356,12 +358,17 @@ def create_request(
     else:
         # one open root per device, kind and slot; a `telegram.link` is one per user on any device (its slot is the
         # user), so a link to the device the orchestrator moved to ends the one still open on the former device
+        params: tuple[object, ...]
+        if header["kind"] == TELEGRAM_LINK:
+            where, params = "kind = %s", (TELEGRAM_LINK,)
+        else:
+            where, params = "device_id = %s AND kind = %s", (device_id, header["kind"])
         for record in connection.execute(
-            f"SELECT {_COLUMNS} FROM hub.device_request WHERE user_id = %s AND (device_id = %s OR kind = %s)"
-            " AND kind = %s AND slot IS NOT DISTINCT FROM %s"
+            f"SELECT {_COLUMNS} FROM hub.device_request WHERE user_id = %s AND {where}"
+            " AND slot IS NOT DISTINCT FROM %s"
             " AND state IN ('pending', 'delivered') AND envelope::jsonb #>> '{header,follows}' = ''"
             " ORDER BY created_at, id",
-            (user_id, device_id, TELEGRAM_LINK, header["kind"], slot),
+            (user_id, *params, slot),
         ).fetchall():
             end_chain(connection, _row(record).id, FAILED, now=now, actor=Actor("user", user_id))
             replaced = True

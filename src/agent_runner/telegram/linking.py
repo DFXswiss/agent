@@ -22,10 +22,10 @@ learns the code itself.
 `add_account` writes as the device answering the request (`PUT /v1/device/credentials/{owner}/telegram_bot`): the
 current record is read and verified (`credentials.cache.fetch`), the account is added to its body (a known `user_id`
 gets the new chat; at most `bot.MAX_ACCOUNTS`; `bot_id`, token and every other field unchanged), sealed under the
-newest `CK` epoch at version + 1 with `expected_version` (`{record, expected_version, request_id}`; the hub keeps the
-stored `bot_id` of `hub.telegram_bot_use`, 03-api.md section 6.1). A `version_conflict` reads the record again and adds
-the account to the new body (never a body of an older version); a write lost in transport is sent again with the same
-bytes. `credentials.cache.put` is not used: it seals one body for every attempt, and after a conflict that body would
+newest `CK` epoch at version + 1 with `expected_version` (`{record, expected_version, request_id, bot_id}`: the opened
+body's `bot_id`, which the hub requires equal to the stored one of `hub.telegram_bot_use`, 03-api.md section 6.1). A
+`version_conflict` reads the record again and adds the account to the new body (never a body of an older version); a
+write lost in transport is sent again with the same bytes. `credentials.cache.put` is not used: it seals one body for every attempt, and after a conflict that body would
 drop a change another writer (the browser removing an account) made in between.
 """
 
@@ -203,8 +203,9 @@ async def _send(context: Any, flow: Flow, target: str, body: dict[str, object]) 
             attempt += 1
 
 
-async def _prepared(context: Any, owner: str, account: bot.Account) -> tuple[int, str, bytes]:
-    """`(version, record ID, plaintext of the next body)` of the owner's current record."""
+async def _prepared(context: Any, owner: str, account: bot.Account) -> tuple[int, str, bytes, int]:
+    """`(version, record ID, plaintext of the next body, bot_id)` of the owner's current record; the `bot_id` of the
+    opened body, which the hub requires unchanged with the write (`require_stored`)."""
     try:
         record = await cache.fetch(context, owner, bot.KIND)
     except HubRefusal as refusal:
@@ -218,13 +219,13 @@ async def _prepared(context: Any, owner: str, account: bot.Account) -> tuple[int
     header = record["header"]
     try:
         async with cache.opened(context, owner, bot.KIND) as body:
-            _token, _bot_id, accounts = bot.checked(body)
+            _token, bot_id, accounts = bot.checked(body)
             changed = with_account(body, accounts, account)
             plaintext = body_json(changed)
             changed.clear()
     except CredentialUnavailable as unavailable:
         raise LinkFailed(unavailable.reason) from None
-    return int(header["version"]), str(header["id"]), plaintext
+    return int(header["version"]), str(header["id"]), plaintext, bot_id
 
 
 async def add_account(context: Any, flow: Flow, user_id: int, chat_id: int) -> int:
@@ -236,7 +237,7 @@ async def add_account(context: Any, flow: Flow, user_id: int, chat_id: int) -> i
     account = bot.Account(user_id=user_id, chat_id=chat_id, linked_at=time_text(sync.wall()))
     target = f"/v1/device/credentials/{owner}/{bot.KIND}"
     for _attempt in range(cache.PUT_ATTEMPTS):
-        version, record_id, plaintext = await _prepared(context, owner, account)
+        version, record_id, plaintext, bot_id = await _prepared(context, owner, account)
         epoch = await cache.newest_epoch(context, owner)
         async with session(context.pool) as conn:
             key = None if epoch is None else await load_scope_key(conn, sync.storage_key, CRED, owner, epoch)
@@ -252,7 +253,12 @@ async def add_account(context: Any, flow: Flow, user_id: int, chat_id: int) -> i
             ts=time_text(sync.wall()),
         )
         record = credential_format.seal_credential(key, header, plaintext, context.identity.keys.signing_key())
-        sent: dict[str, object] = {"record": record, "expected_version": version, "request_id": flow.id}
+        sent: dict[str, object] = {
+            "record": record,
+            "expected_version": version,
+            "request_id": flow.id,
+            "bot_id": bot_id,
+        }
         try:
             answer = await _send(context, flow, target, sent)
         except HubRefusal as refusal:

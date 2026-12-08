@@ -44,6 +44,8 @@ class Poll:
     retired: bool
     served: bool
     """The hub took a status of this device with `session_id` (the mirror sends only then)."""
+    confirmed_version: int | None = None
+    """The record version whose `getMe` named the record's bot (None until it did): `ok` is reported only for it."""
 
     @property
     def status(self) -> tuple[str, int, int]:
@@ -53,7 +55,7 @@ class Poll:
 
 _POLL = (
     "owner_id::text, session_id::text, session_created_at, record_version, bot_id, update_offset, state, refused,"
-    " blocked, reported_state, reported_refused, reported_blocked, retired, served"
+    " blocked, reported_state, reported_refused, reported_blocked, retired, served, confirmed_version"
 )
 
 
@@ -71,6 +73,7 @@ def _poll(row: tuple[Any, ...]) -> Poll:
         reported=(row[9], row[10], row[11]),
         retired=bool(row[12]),
         served=bool(row[13]),
+        confirmed_version=row[14],
     )
 
 
@@ -99,19 +102,29 @@ async def serve(conn: AsyncConnection[Any], owner: str, session_id: str, created
 
 
 async def set_record(conn: AsyncConnection[Any], owner: str, version: int, bot_id: int) -> None:
-    """A new version of the owner's record: the state starts again at `unchecked` (a revoked or mismatched token is
-    checked again once the record changed) and a retired owner is served again (the status tells the hub). Another bot
+    """A new version of the owner's record: the state starts again at `unchecked` and no version is confirmed (a revoked
+    or mismatched token is checked again once the record changed) and a retired owner is served again (the status tells
+    the hub). Another bot
     starts its updates afresh: Telegram numbers the updates per bot, so the offset goes back to 0 and the rows of the
     former bot's updates are deleted (an update of the new bot with the same ID is never taken for one of the old)."""
     found = await poll(conn, owner)
     other_bot = found is not None and found.bot_id not in (None, bot_id)  # the first record follows no former bot
     await conn.execute(
         "UPDATE runner.telegram_poll SET record_version = %s, bot_id = %s, state = 'unchecked', retired = false,"
-        " update_offset = CASE WHEN %s THEN 0 ELSE update_offset END, updated_at = now() WHERE owner_id = %s",
+        " confirmed_version = NULL, update_offset = CASE WHEN %s THEN 0 ELSE update_offset END, updated_at = now()"
+        " WHERE owner_id = %s",
         (version, bot_id, other_bot, owner),
     )
     if other_bot:
         await conn.execute("DELETE FROM runner.telegram_update WHERE owner_id = %s", (owner,))
+
+
+async def confirm_bot(conn: AsyncConnection[Any], owner: str, version: int) -> None:
+    """`getMe` with the token of record version `version` named the record's bot: `ok` may be reported for it."""
+    await conn.execute(
+        "UPDATE runner.telegram_poll SET confirmed_version = %s, updated_at = now() WHERE owner_id = %s",
+        (version, owner),
+    )
 
 
 async def set_state(conn: AsyncConnection[Any], owner: str, state: str) -> None:

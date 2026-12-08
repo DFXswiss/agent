@@ -1704,6 +1704,7 @@
   },
   "contracts/api/device-telegram-put.request.json": {
    "/properties/blocked/maximum": "integer",
+   "/properties/bot_id/maximum": "integer",
    "/properties/refused/maximum": "integer"
   },
   "contracts/api/device-workgroup-audit.response.json": {

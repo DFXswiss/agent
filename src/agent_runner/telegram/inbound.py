@@ -28,9 +28,11 @@ offers it again):
   with the cause `not_orchestrator` (the hub names no running hosted orchestrator for this session) gets the fixed
   "not running" text at once; any other `state_conflict` or `not_found` keeps it; `request_invalid` (nothing was sent,
   and this text never will be) gets the fixed "not delivered" text; anything else - a timeout, an unreachable guest,
-  `unavailable` - stores `uncertain` and sends the fixed "may not have arrived" text, and the text is never sent again
-  by itself. An update found `delivering` (the daemon stopped after the hand-over) is `uncertain` the same way. A kept
-  update gets `MAX_HOLDS` passes, then the fixed "not delivered" text.
+  `unavailable`, an outcome nobody can tell - keeps it too, and it is handed over again with the same event ID: the
+  hub refuses a repeat (`prompt_taken`, then `accepted`), so the text arrives at most once. An update found
+  `delivering` (the daemon stopped after the hand-over) is handed over again the same way (an account that is no
+  longer linked settles it `uncertain`, nothing sent). A kept update gets `MAX_HOLDS` passes, then the fixed "not
+  delivered" text, or "may not have arrived" (`uncertain`) when its last hand-over had an unknown outcome.
 - the fixed texts are sent once, best effort; a `403` counts a blocked chat, a `401` raises `Revoked` (the poller stops
   until the record changes).
 
@@ -279,11 +281,12 @@ async def _hand_over(item: _Item, env: SessionEnv, row: vm_records.VmRow) -> boo
             answer = await guest.orchestrator_telegram(item.poll.session_id, item.verdict.text, item.prompt_id)
     except GuestRefused as refused:
         return await _refused(item, refused)
-    except (GuestError, RunnerError):
-        return await _uncertain(item)
-    except Exception as exc:  # an outcome nobody can tell: never sent again by itself
+    except (GuestError, RunnerError) as error:
+        _line(item.context, f"deliver_unknown owner={item.owner} error={type(error).__name__}")
+        return await _hold(item, unknown=True)
+    except Exception as exc:  # an outcome nobody can tell: handed over again with the same event ID
         _line(item.context, f"deliver_error owner={item.owner} error={type(exc).__name__}")
-        return await _uncertain(item)
+        return await _hold(item, unknown=True)
     await _mark(item.context, item.owner, item.update_id, store.ACCEPTED, _event_id(answer))
     return True
 
@@ -298,13 +301,15 @@ async def _refused(item: _Item, refused: GuestRefused) -> bool:
         return await _hold(item)
     if refused.error == "request_invalid":  # nothing was sent, and this text never will be
         return await _answer(item, texts.NOT_DELIVERED)
-    return await _uncertain(item)
+    return await _hold(item, unknown=True)
 
 
-async def _hold(item: _Item) -> bool:
-    """Keep the update for a later pass; after `MAX_HOLDS` passes the fixed "not delivered" text settles it."""
+async def _hold(item: _Item, *, unknown: bool = False) -> bool:
+    """Keep the update for a later pass; after `MAX_HOLDS` passes a fixed text settles it: "not delivered", or for an
+    update whose last hand-over had an unknown outcome (`unknown`) "may not have arrived" (`uncertain`). A kept update
+    is handed over again with the same event ID: the hub refuses a repeat (`prompt_taken`), so nothing arrives twice."""
     if item.attempts + 1 >= MAX_HOLDS:
-        return await _answer(item, texts.NOT_DELIVERED)
+        return await (_uncertain(item) if unknown else _answer(item, texts.NOT_DELIVERED))
     await _mark(item.context, item.owner, item.update_id, store.HELD)
     return False
 
@@ -328,13 +333,12 @@ async def handle(context: Any, poll: Poll, bot: Bot, client: TelegramClient, upd
         return SETTLED  # a duplicate delivery of an update handled before
     attempts = 0 if found is None else found[1]
     item = _Item(context, poll, client, update_id, attempts, classify(update, bot), prompt_id(bot.bot_id, update))
-    if found is None or found[0] != store.DELIVERING:
-        if item.verdict.action == START:
-            return await _start(item, bot)
-        return SETTLED if await _act(item, bot) else WAIT
-    # handed over before the daemon stopped: the outcome is unknown (an account removed meanwhile gets nothing)
-    if item.verdict.action != PROMPT:
+    if found is not None and found[0] == store.DELIVERING and item.verdict.action != PROMPT:
+        # handed over before the daemon stopped, and its account is no longer linked: nothing is sent again
         await _settle(context, owner, update_id, store.UNCERTAIN)
-    else:
-        await _uncertain(item)
-    return SETTLED
+        return SETTLED
+    if item.verdict.action == START:
+        return await _start(item, bot)
+    # also an update found `delivering` (the daemon stopped after the hand-over): handed over again with the same
+    # event ID (module docstring)
+    return SETTLED if await _act(item, bot) else WAIT

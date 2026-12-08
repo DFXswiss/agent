@@ -2,12 +2,12 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-telegram-put.request.json",
   "title": "PUT /v1/device/telegram/{owner} request",
-  "description": "ADR-706: the device that runs the newest main session of the owner's newest hosted orchestrator reports, naming that session, the state of the owner's Telegram bot (metadata only): 404 not_found for an unknown or malformed owner, an owner without an open hosted orchestrator whose newest main session has a device, or an owner without a telegram_bot record; 403 device_not_assigned for any other device or session (the code of telegram.link for a device that does not serve the channel); 409 id_conflict with reason bot_in_use for ok while another user's claim holds the bot. The hub stores it with the time and the device in hub.telegram_bot_use; ok claims the bot for the owner, token_revoked and mismatch release the claim.",
+  "description": "ADR-706: the device that runs the newest main session of the user's hosted orchestrator (ADR-763, GET /v1/me/orchestrator orchestrator, also when closed) reports, naming that session, the state of the owner's Telegram bot (metadata only): 403 device_not_assigned for any other device or session and for every device when the user has no hosted orchestrator with a main session on a device (also an unknown or malformed owner), so the route tells no device whether a user has one (the code of telegram.link for a device that does not serve the channel); 404 not_found for the serving device of an owner without a telegram_bot record; 400 request_invalid with pointer /bot_id for ok without bot_id, or with a bot_id that is not the stored one (the claim of the record is released); 409 id_conflict with reason bot_in_use for ok while another user's claim holds the bot. The hub stores it with the time and the device in hub.telegram_bot_use; ok claims the bot for the owner, token_revoked and mismatch release the claim.",
   "type": "object",
   "properties": {
     "session_id": {
       "$ref": "../common.json#/$defs/uuid",
-      "description": "the main session the device serves the channel in (it must be the newest main session of the owner's newest hosted orchestrator)"
+      "description": "the main session the device serves the channel in (it must be the newest main session of the user's hosted orchestrator)"
     },
     "state": {
       "type": "string",
@@ -28,6 +28,12 @@
       "type": "integer",
       "minimum": 0,
       "maximum": 2147483647
+    },
+    "bot_id": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991,
+      "description": "the numeric ID of the bot the device's getMe named for the current record version with the record's token; sent with ok (the hub requires it there and claims the bot only when it equals the stored bot_id)"
     }
   },
   "required": [

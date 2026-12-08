@@ -250,6 +250,47 @@ def test_the_channel_comes_back(store_dsn: str, monkeypatch: pytest.MonkeyPatch)
     run(store_dsn, monkeypatch, body)
 
 
+def test_ok_names_only_a_bot_get_me_confirmed(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Defect 4 of Review 1: `ok` carries the `bot_id` that `getMe` confirmed, and only for the confirmed record version
+    that is also the cached one (the hub claims the bot on it). Neither the forced report after a start nor a retired
+    owner's question sends `ok` for a newer record this device has not checked: the retired owner opens the new record,
+    checks it with `getMe` and only then asks the hub with it. An `ok` the hub refuses (the stored `bot_id` is not the
+    confirmed bot: the owner's write named another bot than its token's) polls nothing."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        assert await poll(rig) == 0.0
+        found = await row(rig)
+        assert (found.state, found.confirmed_version, found.record_version) == ("ok", 1, 1)
+        assert rig.hub.confirmed == [BOT_ID]
+        # a newer record reaches the cache: the forced report after a start sends no `ok` for it
+        await rig.record(version=2)
+        asked = len(rig.hub.sessions)
+        assert await bridge.report(rig.context, ALICE, force=True)
+        assert len(rig.hub.sessions) == asked
+        # retired with the former version: the owner opens the new record, checks it, then asks with it
+        rig.hub.status_refusals = [FORBIDDEN]
+        assert await bridge.serving(rig.context, ALICE, backoff()) == bridge.IDLE_S  # `ok` of version 1: not sent
+        assert len(rig.hub.sessions) == asked
+        async with rig.env.pool.connection() as conn:
+            await store.retire(conn, ALICE, MAIN)
+        calls = len(rig.bot.calls)
+        rig.hub.status_refusals = []
+        assert await poll(rig) == 0.0
+        assert rig.bot.calls[calls:][:1] == ["getMe"]  # checked before the hub was asked
+        found = await row(rig)
+        assert (found.retired, found.confirmed_version, found.record_version) == (False, 2, 2)
+        assert rig.hub.confirmed[asked:][0] == BOT_ID
+        # the stored `bot_id` names another bot than the confirmed one: the hub refuses `ok`, nothing is polled
+        rig.hub.bot_ids[ALICE] = OTHER_BOT_ID
+        polls = rig.bot.calls.count("getUpdates")
+        assert await poll(rig) == bridge.IDLE_S
+        assert rig.bot.calls.count("getUpdates") == polls
+        assert "code=request_invalid" in rig.env.log()
+
+    run(store_dsn, monkeypatch, body)
+
+
 def test_the_next_candidate() -> None:
     """`following`: the candidate after the current one, cyclically; the first when the current one is none of them;
     the current one without candidates."""

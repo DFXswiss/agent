@@ -93,25 +93,38 @@ def require_stored(connection: Connection, owner: UUID, bot_id: int | None) -> N
 
 @dataclass(frozen=True)
 class Report:
-    """A status report of the bridge: the state of the bot and the counters of refused and blocked updates."""
+    """A status report of the bridge: the state of the bot, the counters of refused and blocked updates and the
+    `bot_id` the device's `getMe` confirmed (required with `ok`)."""
 
     state: str
     refused: int
     blocked: int
+    bot_id: int | None = None
 
 
-def report(connection: Connection, owner: UUID, device: UUID, found: Report, now: datetime) -> bool | None:
-    """Store a report of the owner's bot (module docstring); None without a `telegram_bot` record, else whether the
-    row changed. `state_at` moves only with a new (or the first) state; the claim follows the state (`CLAIMING`,
-    `RELEASING`, else unchanged)."""
+MISMATCH: Literal["bot_mismatch"] = "bot_mismatch"
+"""`report`'s outcome for a confirmed `bot_id` that is not the row's: the claim is released, the report refused."""
+
+
+def report(
+    connection: Connection, owner: UUID, device: UUID, found: Report, now: datetime
+) -> bool | Literal["bot_mismatch"] | None:
+    """Store a report of the owner's bot (module docstring); None without a `telegram_bot` record, `MISMATCH` (the
+    claim released, nothing else written) when the report names another `bot_id` than the row's - the device confirmed
+    another bot than the one the owner's write named, so the plaintext `bot_id` is not the sealed token's -, else
+    whether the row changed. `state_at` moves only with a new (or the first) state; the claim follows the state
+    (`CLAIMING`, `RELEASING`, else unchanged)."""
     row = connection.execute(
-        "SELECT state, refused, blocked, state_at, device_id, claimed FROM hub.telegram_bot_use WHERE owner_id = %s"
-        " FOR UPDATE",
+        "SELECT state, refused, blocked, state_at, device_id, claimed, bot_id FROM hub.telegram_bot_use"
+        " WHERE owner_id = %s FOR UPDATE",
         (owner,),
     ).fetchone()
     if row is None:
         return None
-    state, refused, blocked, state_at, reporter, claimed = row
+    state, refused, blocked, state_at, reporter, claimed, bot_id = row
+    if found.bot_id is not None and found.bot_id != bot_id:
+        connection.execute("UPDATE hub.telegram_bot_use SET claimed = false WHERE owner_id = %s", (owner,))
+        return MISMATCH
     moved = state_at is None or state != found.state
     if not moved and (refused, blocked, reporter) == (found.refused, found.blocked, device):
         return False
