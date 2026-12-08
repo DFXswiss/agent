@@ -33,7 +33,9 @@ earlier, the owner's setting or the task's consent allows a DFX access). An inte
 the switch sentence (`SWITCHED`) when its access kind changed, else `AVAILABLE`; a session that was idle stays
 suspended until its next prompt, which is then delivered. **Credit first**: while the session's credit pause holds
 (`billing.pause.credit_holds`) nothing is continued here. **No flapping**: a running session is never moved back;
-the next resume or start resolves anew.
+the next resume or start resolves anew. A session whose access was withdrawn (an ended release, ADR-788 section 4)
+is always suspended first, also when its access is free again before this run: its gateway holds no credential, and
+only the resume resolves one anew.
 
 **Removed own access** (ADR-081 section 4 point 9): a `switch` pause without `until` is written by `model.gateways`
 when the owner's own record of a running main session was deleted and another access is allowed; it is carried on
@@ -343,7 +345,11 @@ async def carry_on(deliverer: Any, session: LocalSession, pause: pauses.Pause) -
         else:
             _label, key = await label_of(env, session)
             starting = session.state not in SUSPENDABLE
-            if isinstance(outcome, Resolved) and not pause.interrupted and (starting or outcome.key == key):
+            # a session whose access was withdrawn (an ended release, `model.gateways`) holds no credential any more:
+            # it is suspended, so its resume resolves the access anew, even when that access is free again
+            withdrawn = session.id in access.provisions(env.context).withdrawn
+            free = isinstance(outcome, Resolved) and not pause.interrupted and (starting or outcome.key == key)
+            if free and not withdrawn:
                 # free again before it was suspended; a start that waits on another access than the one now free
                 # gets its prompt there and, should that access still be used up, is moved like a running session
                 await _end(env, session.id)

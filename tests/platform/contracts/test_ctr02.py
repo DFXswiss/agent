@@ -100,7 +100,7 @@ SPEC_GUEST = {
     ("POST", "/v1/sessions/{id}/orchestrator/export"): ("", "pairing_id files"),
     ("POST", "/v1/sessions/{id}/orchestrator/import"): ("pairing_id files", ""),
     ("POST", "/v1/relay/{id}/answer"): ("status headers body error", ""),
-    ("GET", "/v1/metrics"): ("", "vm sessions"),
+    ("GET", "/v1/metrics"): ("", "vm sessions services"),  # services: optional, HOT-55 (#394)
     ("POST", "/v1/profile"): (
         "process mode seconds rate threads gil idle native subprocesses",
         "process mode pid format bytes sha256 data",

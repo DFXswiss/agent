@@ -707,7 +707,7 @@ def test_a_pull_request_the_task_only_continues_is_told_to_its_live_session(
         [(to, _id, text, _line)] = files.prompts
         assert to == sid
         assert "Conflicting files (1): src/app.py" in text
-        assert [link.local for link in watch.memory(r.ok.kit.session_env.context).links] == [True]
+        assert [link.local_only for link in watch.memory(r.ok.kit.session_env.context).links] == [True]
         # a failed session of such a task: nothing is sealed (the hub keeps no notice without a link)
         advance(github, "feature", {"docs/other.md": "x\n"})
         advance(github, "main", {"docs/other.md": "y\n"})
@@ -738,7 +738,7 @@ def test_a_continued_pull_request_is_never_the_keepers_and_reaches_an_idle_sessi
         await state(r, sid, "idle")
         assert await watch.run_once(deliverer) == 0
         context = r.ok.kit.session_env.context
-        assert [link.local for link in watch.memory(context).links] == [True]
+        assert [link.local_only for link in watch.memory(context).links] == [True]
         assert watch.extra(context, []) == []
         [(to, _id, text, _line)] = files.prompts
         assert to == sid
@@ -1111,7 +1111,7 @@ def test_a_round_reads_nothing_it_may_not_or_cannot_read(
             assert any(reason in line for line in r.ok.lines), reason
         monkeypatch.setattr(watch, "_link_round", lambda *_a: _async(None))  # nothing read, no failure
         assert (await watch._one(deliverer, link) or {}).get("state") == watch.CHECKING
-        assert await watch._one(deliverer, watch.Link(**{**link.__dict__, "local": True})) is None
+        assert await watch._one(deliverer, watch.Link(**{**link.__dict__, "local_only": True})) is None
         assert hub.reports == []
         assert files.prompts == []
 
@@ -1197,7 +1197,8 @@ def test_local_links_skip_what_they_cannot_name(
         hub.notices = [{"tag": TAG}]
         await watch.run_once(deliverer)
         found = watch.memory(r.ok.kit.session_env.context).links
-        assert [(link.number, link.local) for link in found] == [(1, False)]  # assigned once, the bad name left out
+        # assigned once, the bad name left out
+        assert [(link.number, link.local_only) for link in found] == [(1, False)]
         hub.items = []
         workgroup_key = watch._workgroup_key
 

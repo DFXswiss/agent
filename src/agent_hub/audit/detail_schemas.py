@@ -1756,6 +1756,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org": {"properties": {}, "required": []},
     "read.org.log": {"properties": {}, "required": []},
     "read.org.main_agents": {"properties": {}, "required": []},
+    "read.org.session_starts": {"properties": {}, "required": []},
     "read.org.models": {"properties": {}, "required": []},
     "read.org.people.agents": {"properties": {}, "required": []},
     "read.org.quotas": {"properties": {}, "required": []},
@@ -2670,6 +2671,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["device_id", "vm_id"],
     },
+    "task.pin": {"properties": {}, "required": []},
     "task.unlink": {
         "properties": {
             "link_id": [
@@ -2683,6 +2685,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["link_id", "kind", "other_task_id", "direction"],
     },
+    "task.unpin": {"properties": {}, "required": []},
     "terminal.close": {
         "properties": {
             "reason": [

@@ -7,9 +7,10 @@ export const COVERS = ['route:/o/:org'];
 test('route:/o/:org', async ({ volume }, info) => {
   await openView(volume, info, {
     id: 'route:/o/:org',
-    // the tile "Result ready" of the one overview (HOT-53): the volume tasks lie idle, so its list holds the most of
-    // them (the first tile, "Waiting for an answer", holds none)
-    path: orgPath(volume.data, '?show=result'),
+    // the tile "No agent started" of the one overview (HOT-53, 06-web.md section 4.0): the volume tasks lie idle and
+    // never had a main session (`done/unstarted`), so its list holds the most of them (the first tile, "Waiting for an
+    // answer", holds none)
+    path: orgPath(volume.data, '?show=todo'),
     ready: (page) => page.getByTestId('attention.item').first(),
     primary: (page) => page.getByTestId('composer.prompt'),
   });
