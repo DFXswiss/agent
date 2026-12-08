@@ -48,6 +48,7 @@ IMAGE_MASKED_UNITS = (
     "multipathd.socket",
     "multipathd.service",
     "lxd-installer.socket",
+    "lxd-installer.service",
     "snapd.socket",
     "snapd.service",
     "snapd.seeded.service",
@@ -115,7 +116,8 @@ def _services_last(name: str) -> tuple[bool, str]:
 @pytest.fixture(scope="session", autouse=True)
 def image_settings() -> None:
     """The golden image's settings the session units rely on (ADR-045, ATS-03), on every host the tests run on (the
-    GitHub job and the guest-ci VM have neither): no executable memfd (`vm.memfd_noexec = 2`,
+    GitHub job and a guest-ci VM from template:ubuntu-24.04 have neither; on a guest-ci VM cloned from a golden image
+    they are already set): no executable memfd (`vm.memfd_noexec = 2`,
     images/files/etc/sysctl.d/60-agent-guest.conf) and no root service a session unit could reach or start through a
     unix socket (`IMAGE_MASKED_UNITS`; images/provision/10-slim.sh masks or purges them). Kept after the run, as in
     the image: the tests run only on hosts used for nothing else (the guest-ci VM, kept for the next run, and the
