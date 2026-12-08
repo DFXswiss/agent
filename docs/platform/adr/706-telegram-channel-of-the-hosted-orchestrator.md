@@ -75,8 +75,10 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   each row has its own ID; deleting the record sets `removed_at` and clears `claimed`, and a record with another bot
   (or a removed record's ID written again) marks the old row `removed_at` and unclaimed and gets a new row - the old
   row keeps the state it had. The state and counters of the row not removed follow each report of the serving device
-  (§6; a report that names another bot stores the state `mismatch` and keeps the counters), every change audited as
-  `telegram.status`. The credential row itself is still deleted by the existing credential path.
+  (§6; a report that names another bot stores the state `mismatch` and keeps the counters), every change of the state,
+  the claim or the reporting device audited as `telegram.status`; a change of the counters alone is stored without a
+  row of its own (a stranger who writes to the bot raises `refused` on every pass), the pipeline's windowed
+  `request.write` is its trace. The credential row itself is still deleted by the existing credential path.
 - Connecting a new token (in the web while no record opens or the status is `token_revoked` or `mismatch`, or with
   `agent-platform telegram connect`) replaces the record: a token of the same bot (`bot_id`) keeps the linked accounts
   of the stored record when it opens; another bot, or a record that does not open, starts without accounts.

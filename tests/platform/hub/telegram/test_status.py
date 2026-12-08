@@ -12,6 +12,7 @@ from __future__ import annotations
 import uuid
 from typing import get_args
 
+from agent_hub.audit.generic_routes import GENERIC
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.telegram import routes, store
@@ -65,12 +66,39 @@ def test_the_device_reports_and_the_owner_reads(bot: Bot) -> None:
             "blocked": 1,
         }
     }
+    # the counters alone were stored without a `telegram.status` row; the new state is audited
     assert [row[5] for row in audits(bot)] == [
         detail,
-        {"state": "ok", "refused": 4, "blocked": 1, "claimed": True},
         {"state": "token_revoked", "refused": 4, "blocked": 1, "claimed": False},
     ]
     assert bot.rows("SELECT count(*) > 0 FROM hub.audit WHERE action = 'read.me.telegram'") == [(True,)]
+
+
+def test_a_stranger_who_writes_to_the_bot_adds_no_audit_rows(bot: Bot) -> None:
+    """Defect 2 of Review 1 at d6264b36: a stranger who writes to the bot raises `refused` on every pass. Counters alone
+    are stored without a `telegram.status` row (the pipeline's windowed `request.write` is their trace,
+    `generic_routes.GENERIC`); a change of the state, the claim or the device is still audited."""
+    bot.created()
+    assert bot.status("ok", 0, 0).status_code == 200
+    for refused_count in range(1, 21):
+        bot.hub.clock.advance(1)
+        assert bot.status("ok", refused_count, 0).status_code == 200
+    assert bot.stored()[0][2:5] == ("ok", 20, 0)
+    assert results(bot) == ["ok"]
+    assert ("PUT", "/v1/device/telegram/{owner}") in GENERIC
+    written = bot.rows(
+        "SELECT count(*) FROM hub.audit WHERE action = 'request.write' AND detail->>'route' = %s",
+        "/v1/device/telegram/{owner}",
+    )
+    assert written[0][0] <= 1
+    # a new state with new counters is audited once more, and so is another reporting device's first report
+    assert bot.status("unreachable", 21, 0).status_code == 200
+    assert results(bot) == ["ok", "ok"]
+    moved = bot.other_device()
+    bot.hub.clock.advance(1)
+    insert_session(bot.hub, bot.scene.draft, bot.user, moved, task=bot.scene.task)
+    assert bot.status("unreachable", 21, 0, device=moved).status_code == 200
+    assert results(bot) == ["ok", "ok", "ok"]
 
 
 def test_every_reported_state_is_accepted(bot: Bot) -> None:

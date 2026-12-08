@@ -21,7 +21,8 @@ so a `bot_id` named without its token never keeps the bot from its owner:
   unchanged, else `400 request_invalid` (pointer `/bot_id`).
 - `report(...)`: `PUT /v1/device/telegram/{owner}` - `state`, `state_at` (when the state was last set), the counters,
   the reporting device and the claim (`CLAIMING`, `RELEASING`); an `Outcome` that says whether the row changed (an
-  unchanged report writes nothing) and whether the report named another bot (stored as `mismatch`). A report `ok`
+  unchanged report writes nothing), whether the state, the claim or the device changed (only that is audited) and
+  whether the report named another bot (stored as `mismatch`). A report `ok`
   while another owner's row claims the bot is `409 id_conflict` (`bot_in_use`) and writes nothing.
 - `status(connection, owner)`: `GET /v1/me/telegram` - `{bot_id, state, state_at, refused, blocked}` or None.
 - `claimed(connection, owner)`: whether the owner's row holds the claim (the `telegram.status` audit detail).
@@ -124,10 +125,13 @@ class Report:
 @dataclass(frozen=True)
 class Outcome:
     """What `report` did: `changed` whether the row changed (an unchanged report writes nothing and is not audited),
-    `mismatch` whether the report named another `bot_id` than the row's (the report is refused afterwards)."""
+    `mismatch` whether the report named another `bot_id` than the row's (the report is refused afterwards), `audited`
+    whether the state, the claim or the reporting device changed (a change of the counters alone is stored without a
+    `telegram.status` row: a stranger who writes to the bot raises `refused` on every pass)."""
 
     changed: bool
     mismatch: bool = False
+    audited: bool = False
 
 
 def report(connection: Connection, owner: UUID, device: UUID, found: Report, now: datetime) -> Outcome | None:
@@ -164,7 +168,7 @@ def report(connection: Connection, owner: UUID, device: UUID, found: Report, now
         if error.diag.constraint_name != BOT_CONSTRAINT:
             raise
         raise _in_use() from None
-    return Outcome(changed=True, mismatch=mismatch)
+    return Outcome(changed=True, mismatch=mismatch, audited=moved or (reporter, bool(claimed)) != (device, claim))
 
 
 def claimed(connection: Connection, owner: UUID) -> bool:

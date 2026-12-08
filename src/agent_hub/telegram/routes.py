@@ -17,9 +17,11 @@ a `telegram_bot` record gets `404 not_found`. With `ok` the device names the `bo
 request_invalid` `/bot_id` without it, and with any other state); one that is not the row's is stored as the state
 `mismatch` (the record's claim on its bot released, `state_at` moved, the counters kept) and answered `400
 request_invalid` `/bot_id` (the owner's write named another bot than its sealed token's). The report also decides the
-claim (`store.report`: `409 id_conflict` with reason `bot_in_use` when another user's claim holds the bot). A change is
-audited as `telegram.status` (state, counters and the claim afterwards; a stored mismatch with result `rejected`); an
-unchanged report - also a repeated mismatch - writes nothing and is not audited. `GET /v1/me/telegram` answers
+claim (`store.report`: `409 id_conflict` with reason `bot_in_use` when another user's claim holds the bot). A change of
+the state, the claim or the reporting device is audited as `telegram.status` (state, counters and the claim afterwards;
+a stored mismatch with result `rejected`); a change of the counters alone is stored without a row of its own (a stranger
+who writes to the bot raises `refused` on every pass), so the pipeline's windowed `request.write` is its trace
+(`agent_hub.audit.generic_routes`); an unchanged report - also a repeated mismatch - writes nothing. `GET /v1/me/telegram` answers
 `{"telegram": null}` without a record, else `{"telegram": {bot_id, state, state_at, refused, blocked}}` (read audit
 `read.me.telegram`). The routes add no write of the hosted orchestrator's agent
 (`agent_hub.agents.scope.ORCHESTRATION_WRITES`); its reads stay open as for every agent.
@@ -79,6 +81,8 @@ async def put_status(context: Context, principal: ActiveDevice, owner: str, body
         if not outcome.changed:  # also a repeated mismatch: nothing written, nothing audited
             unchanged()
             return not outcome.mismatch
+        if not outcome.audited:  # the counters alone: stored, the pipeline's windowed `request.write` is their trace
+            return True
         # a mismatch is stored (state `mismatch`, the claim released) and audited; the report is refused afterwards
         stored = store.status(connection, owner_id)
         assert stored is not None  # the row `report` just changed
