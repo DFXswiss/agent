@@ -8,12 +8,16 @@ with every candidate to the log (`hub.access_decision`, never deleted, E-66) and
 placement of a main session (`agent_hub.sessions.lifecycle.place`) and the creation of a child session
 (`agent_hub.operations.children.create_child`) -, with what `agent_hub.scheduler.settings` bound.
 
-**Built so far (ADR-818 section 14, step 1).** The order is computed and recorded, but no runner obeys it yet (the
-protocol is step 3): every order is recorded as not applied (`applied` false), and an order that is not applied is no
-placement and counts for no later choice (ADR-818 section 7). The limits the hub will keep itself (`hub.access_limit`,
-step 2) reach the choice as `marks` - access key to exclusion reason -, which no caller fills yet; a token file's
-block, deferral and exhaustion come from its device's snapshot until then. The model of a child session is the task's
-or the owner's (the model a subagent asks for is known to the runner alone until step 3), and the budget of the
+**Built so far (ADR-818 section 14, steps 1 and 2).** The order is computed and recorded, but no runner obeys it yet
+(the protocol is step 3): every order is recorded as not applied (`applied` false), and an order that is not applied
+is no placement and counts for no later choice (ADR-818 section 7). The hub keeps the limits of the accesses itself
+(`agent_hub.models.limits`, `hub.access_limit`) from what the runners observe, and every reader - this decision, "My
+subscriptions" and the model picker - reads them through the same functions (`quotas.further_usage`,
+`quotas.own_release`, `quotas.operator_files`); a token file also keeps the state its device reports until the
+runner's own marks are removed (step 5). `redecide` decides again for the sessions on an access when an observation
+limits it or a reading shows it used up (`agent_hub.models.outbox`): such a session keeps its subscription while that
+stays eligible and gets a new order only when its access must change. The model of a child session is the task's or
+the owner's (the model a subagent asks for is known to the runner alone until step 3), and the budget of the
 organization's DFX access is still refused by the runner.
 
 **The order between the kinds** (ADR-818 section 2; moved from `agent_runner.model.access.plan`, `_steps` and
@@ -44,10 +48,13 @@ waited for, the session gets no access (`model_access_unavailable`).
 `choose`). Candidates are the further subscriptions the one rule releases for the organization
 (`agent_hub.subscriptions.shared.released_in`) and, when the verified platform log grants the organization the
 operator's subscriptions, the token files the session's device reports (`hub.operator_quota`). Each excluded one keeps
-its reason: `not_eligible` (the device may not open the owner's records), `token` (the device cannot read the file,
-or a file the session ran on is gone), `blocked` and `deferred` (the device's state of a file), `used_up`
-(`quotas.subscription_state` with the family of the session's model names a release), `not_released` (a subscription
-the session ran on that the rule no longer releases), and `refuses_model` and `runner_refused` from `marks`. Among
+its reason: `not_eligible` (the device may not open the owner's records), `token` (the measuring device reported the
+record's token expired or refused, `hub.subscription_need`; the device cannot read the file, or a file the session ran
+on is gone), `blocked` and `deferred` (a central limit, or the device's state of a file), `used_up`
+(`quotas.subscription_state` with the family of the session's model, or a central limit, names a release),
+`not_released` (a subscription the session ran on that the rule no longer releases), and - for this session only,
+`limits.marks` - `refuses_model` (the access refused its model) and `runner_refused` (the runner of its device
+refused the order; written from step 3 on). Among
 the rest the highest **rank** wins: the free figure of "My subscriptions" (`summary.account_free`, the Fable variant
 for a Fable model) less `START_SHARE` points for each other session placed on it - on any device - after the
 `fetched_at` of the reading the figure comes from. A candidate without a figure ranks after every one with a figure,
@@ -62,7 +69,7 @@ rows, so the order of the two never differs between two transactions.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
@@ -78,7 +85,7 @@ from agent_hub.credentials.eligibility import is_eligible
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.log.platform import PlatformState
-from agent_hub.models import dfx, quotas
+from agent_hub.models import dfx, limits, quotas
 from agent_hub.orgs.logs import platform_state
 from agent_hub.profiles.model import ORCHESTRATOR
 from agent_hub.profiles.store import effective
@@ -116,7 +123,9 @@ FILE_STATES = {"ignored": TOKEN, "blocked": BLOCKED}
 UNAVAILABLE = "model_access_unavailable"
 QUOTA = "model_quota_exhausted"
 START, CHILD = "start", "child"
-"""The triggers of a decision so far: the placement of a main session and the creation of a child session."""
+OBSERVATION, READING = "observation", "reading"
+"""The triggers of a decision so far: the placement of a main session and the creation of a child session, and - for
+a session that has an order - an observation of its runner and a new reading of the access it runs on."""
 
 START_SHARE = 10.0
 """Points of the free figure one session placed on a subscription after its reading is expected to draw before the
@@ -287,7 +296,9 @@ def order_of(out: Outcome, *, depth: int, credit_exhausted: bool) -> Order:
 @dataclass(frozen=True)
 class Scope:
     """Whose candidates are asked: the session, the organization whose subscriptions serve it, its device, the
-    verified platform state (a platform device's only), the family of its model and the hub time."""
+    verified platform state (a platform device's only), the family of its model and the hub time; `model` the model
+    it runs on a subscription (None: the subscription's default) and `keep` the subscription it runs on, which it
+    keeps while that stays eligible (None: a new choice)."""
 
     session: UUID
     org: UUID
@@ -295,6 +306,8 @@ class Scope:
     platform: PlatformState | None
     family: str | None
     now: datetime
+    model: str | None = None
+    keep: str | None = None
 
 
 @dataclass(frozen=True)
@@ -368,19 +381,44 @@ def _figure(row: summary.Row | None, fable: bool, now: datetime) -> tuple[float 
     return figure.free, summary.EPOCH + timedelta(milliseconds=shown.reading.at)
 
 
+NEEDS_LOGIN = (
+    "SELECT credential_id::text FROM hub.subscription_need WHERE credential_id = ANY(%s)"
+    " AND cause IN ('token_expired', 'token_refused')"
+)
+"""The records whose measuring device reported that their token expired or was refused (`quota.need`, 05-runner.md
+section 10.6a): the hub's only knowledge of a record's token - its `expires_at` is sealed in the record."""
+
+
+def _first(*found: tuple[bool, str]) -> str | None:
+    """The first reason that holds."""
+    return next((reason for holds, reason in found if holds), None)
+
+
 def _shared(connection: Connection, scope: Scope) -> list[Draft]:
-    """The further subscriptions the one rule releases for the organization (ADR-788)."""
+    """The further subscriptions the one rule releases for the organization (ADR-788), each with the limit the hub
+    keeps centrally for it (`limits.state`) - the state "My subscriptions" shows of it."""
     releases = released_in(connection, [str(scope.org)], scope.platform)
     usable = [Shared(release.id, release.owner, bool(release.pooled), release.named) for release in releases]
+    held = limits.states(connection, [str(release.id) for release in releases], scope.now)
+    stale = {row[0] for row in connection.execute(NEEDS_LOGIN, ([release.id for release in releases],)).fetchall()}
     found = []
     for release, row in zip(releases, summary.shared_rows(connection, usable, scope.now), strict=True):
+        key = str(release.id)
         reading = reading_of(connection, release.id, release.owner, False)
         windows = [] if reading is None else reading["windows"]
-        until = quotas.subscription_state(windows, scope.now, family=scope.family)
-        reason = None if until is None else USED_UP
-        if not is_eligible(connection, scope.device, release.owner):
-            reason = NOT_ELIGIBLE
-        found.append(Draft(str(release.id), SHARED, row, reason, until))
+        kind, end = (None, None) if key not in held else (held[key].kind, held[key].until)
+        exhausted = kind == limits.EXHAUSTED
+        until = quotas.subscription_state(
+            windows, scope.now, limited=exhausted, until=end if exhausted else None, family=scope.family
+        )
+        reason = _first(
+            (not is_eligible(connection, scope.device, release.owner), NOT_ELIGIBLE),
+            (key in stale, TOKEN),
+            (kind == limits.BLOCKED, BLOCKED),
+            (until is not None, USED_UP),
+            (kind == limits.DEFERRED, DEFERRED),
+        )
+        found.append(Draft(key, SHARED, row, reason, until))
     return found
 
 
@@ -395,8 +433,11 @@ def _files(connection: Connection, scope: Scope) -> list[Draft]:
     if scope.platform is None or not scope.platform.operator_subscribed(str(scope.org)):
         return []
     row = connection.execute("SELECT snapshot FROM hub.operator_quota WHERE device_id = %s", (scope.device,)).fetchone()
-    own = [] if row is None else sorted(row[0], key=lambda entry: str(entry["name"]))
-    listed = (_readings(own, scope.now), _readings(quotas.operator_files(connection, scope.org), scope.now))
+    reported = [] if row is None else sorted(row[0], key=lambda entry: str(entry["name"]))
+    # with the limits the hub keeps centrally for the labels, as every reader of the token files sees them
+    own = quotas.limited_files(connection, reported, scope.now)
+    others = quotas.operator_files(connection, scope.org, scope.now)
+    listed = (_readings(own, scope.now), _readings(others, scope.now))
     newest = {entry["label"]: entry for entry in summary.newest_files(listed)}
     found = []
     for entry in own:
@@ -437,13 +478,16 @@ def _count(placed: Sequence[tuple[datetime, bool]], measured_at: datetime | None
     return sum(1 for at, _live in placed if at > measured_at)
 
 
-def candidates(connection: Connection, scope: Scope, marks: Mapping[str, str]) -> list[Candidate]:
+def candidates(connection: Connection, scope: Scope) -> list[Candidate]:
     """Every candidate of a session with its reason, figure, counted placements and release, by key (module
-    docstring). `marks`: access key to the reason the hub's limits exclude it for."""
+    docstring)."""
     drafts = [*_shared(connection, scope), *_files(connection, scope)]
     drafts += _former(connection, scope, {draft.key for draft in drafts})
+    # what excludes a candidate for this session only: a model it refused, a refusal of this device's runner
+    keys = [draft.key for draft in drafts]
+    marks = limits.marks(connection, keys, scope.now, model=scope.model, device=scope.device)
     placed: dict[str, list[tuple[datetime, bool]]] = {}
-    for key, at, live in connection.execute(PLACED, ([draft.key for draft in drafts], scope.session)).fetchall():
+    for key, at, live in connection.execute(PLACED, (keys, scope.session)).fetchall():
         placed.setdefault(key, []).append((at, bool(live)))
     found = []
     for draft in drafts:
@@ -462,15 +506,18 @@ def candidates(connection: Connection, scope: Scope, marks: Mapping[str, str]) -
     return sorted(found, key=lambda candidate: candidate.key)
 
 
-def pool(connection: Connection, scope: Scope, marks: Mapping[str, str]) -> tuple[Step, list[Candidate]]:
-    """The step of the organization's subscriptions under the advisory lock (module docstring): the chosen candidate,
-    else the used-up one with the earliest known release, else none; and every candidate for the log. The lock of the
+def pool(connection: Connection, scope: Scope) -> tuple[Step, list[Candidate]]:
+    """The step of the organization's subscriptions under the advisory lock (module docstring): the subscription the
+    session runs on while it stays eligible (`Scope.keep`: a session is moved only when its access must change), else
+    the chosen candidate, else the used-up one with the earliest known release, else none; and every candidate for
+    the log. The lock of the
     audit chain is taken first: the transactions that place a session write audit rows before and after the decision,
     so the two locks are taken in one order everywhere and no two placements can wait for each other."""
     connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
     connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (ACCESS_LOCK,))
-    found = candidates(connection, scope, marks)
-    chosen = choose(found)
+    found = candidates(connection, scope)
+    kept = next((item for item in found if item.key == scope.keep and item.reason is None), None)
+    chosen = kept or choose(found)
     if chosen is not None:
         return Step(FREE, chosen.source, chosen.key, offered=True), found
     waiting = [(item.until, item.key) for item in found if item.reason == USED_UP and item.until is not None]
@@ -544,7 +591,9 @@ def has_record(connection: Connection, owner: UUID, kind: str) -> bool:
 
 def own_step(connection: Connection, facts: Facts, step: str) -> Step:
     """The owner's own access of a step (module docstring): the subscription is used up by the rule of "My
-    subscriptions" with its latest limit, for a required model with the week of its family; an API key never is."""
+    subscriptions" with its latest limit and the limit the hub keeps centrally (`quotas.own_release`), for a required
+    model with the week of its family, and while it refused the session's model (`limits`, HOT-26); an API key never
+    is."""
     if not has_record(connection, facts.owner, CREDENTIAL[step]):
         return Step(MISSING)
     if not is_eligible(connection, facts.device, facts.owner):
@@ -554,15 +603,27 @@ def own_step(connection: Connection, facts: Facts, step: str) -> Step:
     reading = reading_of(connection, facts.owner, facts.owner, True)
     windows = [] if reading is None else reading["windows"]
     week = quotas.model_family(facts.model) if facts.required and facts.model is not None else None
-    until = quotas.own_release(connection, facts.owner, windows, facts.now, family=week)
-    return Step(FREE) if until is None else Step(USED_UP, until=until)
+    release = quotas.own_release(connection, facts.owner, windows, facts.now, family=week)
+    key = limits.own_key(facts.owner)
+    refused = [
+        limit.until
+        for limit in limits.active(connection, [key], facts.now).get(key, [])
+        if limit.kind == limits.REFUSED_MODEL and limit.model == facts.model and limit.until is not None
+    ]
+    ends = [*([] if release is None else [release]), *refused]
+    return Step(USED_UP, until=max(ends)) if ends else Step(FREE)
 
 
 def platform_step(connection: Connection, facts: Facts) -> Step:
     """DFX access on the session's device: the platform key of a platform device, or a live per-device DFX key of the
-    organization on an org device (ADR-081 section 7)."""
-    held = facts.platform_device or any(key["org_id"] == str(facts.org) for key in dfx.held(connection, facts.device))
-    return Step(FREE, offered=True) if held else Step(MISSING)
+    organization on an org device (ADR-081 section 7) - used up while the hub keeps a limit for that key (its `402`,
+    `limits`)."""
+    if facts.platform_device:
+        return Step(FREE, offered=True)
+    if not any(key["org_id"] == str(facts.org) for key in dfx.held(connection, facts.device)):
+        return Step(MISSING)
+    limit = limits.of(connection, limits.dfx_key(facts.device), facts.now)
+    return Step(FREE, offered=True) if limit is None else Step(USED_UP, until=limit.until)
 
 
 ORCHESTRATOR_ORG = (
@@ -612,36 +673,35 @@ def pool_org(connection: Connection, facts: Facts) -> UUID | None:
 @dataclass
 class Reader:
     """The accesses of a session's steps as the hub knows them, read when the walk asks; `org` is the organization
-    whose subscriptions serve it, `candidates` those of the step of the organization's subscriptions once it was
-    asked."""
+    whose subscriptions serve it, `keep` the subscription the session runs on and keeps while it stays eligible,
+    `candidates` those of the step of the organization's subscriptions once it was asked."""
 
     connection: Connection
     facts: Facts
     catalog: ModelCatalog
     org: UUID
-    marks: Mapping[str, str]
+    keep: str | None = None
     candidates: list[Candidate] = field(default_factory=list)
 
     def serves(self, step: str) -> bool:
         """The catalog allows the session's model for the step's access kind: always, unless the model is required."""
         return not self.facts.required or self.facts.model in self.catalog.allowed[KIND_OF[step]]
 
-    def family(self) -> str | None:
-        """The family of the model the session runs on a subscription: the model it prefers when the catalog allows
-        it there, else the subscription's default, which has none."""
+    def model(self) -> str | None:
+        """The model the session runs on a subscription: the model it prefers when the catalog allows it there, else
+        the subscription's default (None)."""
         model = self.facts.model
-        return (
-            quotas.model_family(model) if model is not None and model in self.catalog.allowed["subscription"] else None
-        )
+        return model if model is not None and model in self.catalog.allowed["subscription"] else None
 
     def look(self, step: str) -> Step:
         if step in OWN_STEPS:
             return own_step(self.connection, self.facts, step)
         if step == "platform":
             return platform_step(self.connection, self.facts)
-        facts = self.facts
-        scope = Scope(facts.session, self.org, facts.device, facts.platform, self.family(), facts.now)
-        found, self.candidates = pool(self.connection, scope, self.marks)
+        facts, model = self.facts, self.model()
+        family = None if model is None else quotas.model_family(model)
+        scope = Scope(facts.session, self.org, facts.device, facts.platform, family, facts.now, model, self.keep)
+        found, self.candidates = pool(self.connection, scope)
         return found
 
 
@@ -719,16 +779,18 @@ def decide(
     catalog: ModelCatalog,
     root_key: bytes,
     applied: bool = False,
-    marks: Mapping[str, str] | None = None,
+    again: bool = False,
 ) -> Order | None:
     """Decide and record the model access of a session placed on a device (module docstring); None for a session
-    that is not placed. `applied`: a runner carries the order out, so it counts as a placement; `marks`: the access
-    keys the hub's limits exclude, with their reason."""
+    that is not placed. `applied`: a runner carries the order out, so it counts as a placement. `again`: the hub
+    decides again for a session that has an order (ADR-818 section 6) - the session keeps the subscription it runs
+    on while that stays eligible, and the decision is recorded only when the order differs from the current one."""
     facts = facts_of(connection, session_id, now, root_key)
     if facts is None:
         return None
+    current = connection.execute(CURRENT, (facts.session,)).fetchone() if again else None
     hosted = pool_org(connection, facts)
-    reader = Reader(connection, facts, catalog, hosted or facts.org, marks or {})
+    reader = Reader(connection, facts, catalog, hosted or facts.org, None if current is None else current[2])
     if hosted is not None:
         out = pooled(reader.serves, reader.look)
     else:
@@ -736,8 +798,13 @@ def decide(
         out = walk(facts.preference, facts.settings, reader.serves, reader.look, duplicate=duplicate)
     exhausted = out.choice and credit.exhausted(connection, facts.org, now)
     order = order_of(out, depth=facts.depth, credit_exhausted=exhausted)
-    record(connection, facts, order, reader.candidates, trigger=trigger, applied=applied)
+    if current is None or tuple(current) != (order.kind, order.source, order.key, order.wait()):
+        record(connection, facts, order, reader.candidates, trigger=trigger, applied=applied)
     return order
+
+
+CURRENT = "SELECT kind, source, key, wait FROM hub.session_access WHERE session_id = %s"
+"""The current order of a session as far as a new decision is compared with it."""
 
 
 def decide_placed(connection: Connection, session_id: UUID | str, now: datetime, *, trigger: str) -> Order | None:
@@ -748,3 +815,22 @@ def decide_placed(connection: Connection, session_id: UUID | str, now: datetime,
         LOG.warning("access.undecided session=%s trigger=%s reason=unbound", session_id, trigger)
         return None
     return decide(connection, session_id, now, trigger=trigger, catalog=known.catalog, root_key=known.root_key)
+
+
+def redecide(
+    connection: Connection, keys: Iterable[str], now: datetime, *, trigger: str, waiting: bool = False
+) -> list[UUID]:
+    """Decide again for the live sessions whose order a runner carried out names one of the accesses `keys` (with
+    `waiting` only for those that wait on it), because a fact about that access changed (ADR-818 section 6: an
+    observation, a reading); the sessions asked. A session whose order stays the same gets no new one. Until the
+    runner obeys the orders (ADR-818 section 14, step 3) the new order is recorded as not applied. Without a bound
+    configuration nothing is decided (`access.undecided`)."""
+    sessions = limits.sessions_on(connection, keys, waiting=waiting)
+    known = bound.access()
+    if known is None:
+        for session in sessions:
+            LOG.warning("access.undecided session=%s trigger=%s reason=unbound", session, trigger)
+        return []
+    for session in sessions:
+        decide(connection, session, now, trigger=trigger, catalog=known.catalog, root_key=known.root_key, again=True)
+    return sessions

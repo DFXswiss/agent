@@ -527,6 +527,35 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("applied", BOOL),
         ("decided_at", TS),
     ],
+    # what the runners observed of the model accesses and the limits the hub keeps from it (ADR-818 section 6,
+    # migration 0098_access_limits): IDs, access keys, status codes, model IDs and times
+    "access_observation": [
+        ("id", U),
+        ("session_id", U),
+        ("seq", INT),
+        ("org_id", U),
+        ("device_id", U),
+        ("access_key", T),
+        ("status", T),
+        ("model", T),
+        ("effect", T),
+        ("at", TS),
+        ("received_at", TS),
+    ],
+    "access_limit": [
+        ("id", U),
+        ("access_key", T),
+        ("kind", T),
+        ("model", T),
+        ("identity", T),
+        ("at", TS),
+        ("until", TS),
+        ("ended_at", TS),
+        ("org_id", U),
+        ("session_id", U),
+        ("device_id", U),
+        ("created_at", TS),
+    ],
     "vm": [
         ("id", T),
         ("device_id", U),
@@ -1374,6 +1403,13 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         # organization by time
         ("session_access", "(key) WHERE ((key IS NOT NULL) AND applied)"),
         ("access_decision", "(org_id, decided_at)"),
+        # ADR-818 section 6, migration 0098_access_limits: the observations of an access (its streak), of a session
+        # (the limit of the untrusted guest) and of an organization; the limits of an access and of an organization
+        ("access_observation", "(access_key, at) WHERE (access_key IS NOT NULL)"),
+        ("access_observation", "(session_id, at)"),
+        ("access_observation", "(org_id, received_at)"),
+        ("access_limit", "(access_key, at)"),
+        ("access_limit", "(org_id, created_at)"),
         # the time window of the audit lists, migration 0084_audit_time_window (rule E-58)
         ("audit", "(org_id, at) WHERE (org_id IS NOT NULL)"),
         ("audit", "(actor_id, at) WHERE ((actor_id IS NOT NULL) AND (org_id IS NULL))"),
@@ -1588,12 +1624,12 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # a cursor the audit job moves (ADR-063), the task numbers, never reused (KOR-52), and the counts of the
             # pruned terminal output (HOT-37): never removed
             assert granted == {"SELECT", "INSERT", "UPDATE"}
-        elif table in APPEND_ONLY or table in ("market_price", "access_decision"):
+        elif table in APPEND_ONLY or table in ("market_price", "access_decision", "access_observation"):
             # the market prices (ADR-477 section 7) are append-only for the writer by its grant alone: no refuse-change
             # trigger, since a restore replaces the seeded rows (`agent_hub.backup.restore.insert`); so is the log of
             # the decisions of a session's model access (E-66; ADR-818 section 8, migration 0097_access_decisions)
             assert granted == {"SELECT", "INSERT"}, table
-        elif table in ("task_pin", "session_access"):
+        elif table in ("task_pin", "session_access", "access_limit"):
             # a pin is ended, never deleted (E-66; ADR-715, migration 0096_task_pins); the current access order of a
             # session is replaced by its newest one, never deleted (ADR-818, migration 0097_access_decisions)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table

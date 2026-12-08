@@ -61,7 +61,7 @@ from agent_hub.config import ModelCatalog
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.errors import HubError
 from agent_hub.log.platform import PlatformState
-from agent_hub.models import access, quotas
+from agent_hub.models import access, limits, quotas
 from agent_hub.models.allowed import check, require_feature
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
@@ -183,22 +183,34 @@ def _operator(files: list[dict[str, Any]] | None, model: str, now: datetime) -> 
 
 
 SHARED_WITH = (
-    "SELECT q.windows, q.unreadable FROM unnest(%(ids)s::uuid[]) r(id)"
+    "SELECT r.id::text, q.windows, q.unreadable FROM unnest(%(ids)s::uuid[]) r(id)"
     " LEFT JOIN hub.subscription_quota q ON q.credential_id = r.id ORDER BY r.id"
 )
 
 
-def shared_with(connection: Connection, org: UUID, platform: PlatformState | None) -> list[dict[str, Any]]:
+def shared_with(
+    connection: Connection, org: UUID, platform: PlatformState | None, now: datetime
+) -> list[dict[str, Any]]:
     """The further subscriptions the organization's pool serves besides the operator's token files: those the one rule
     of the list and of the placement releases for the organization (`agent_hub.subscriptions.shared.released_in`,
     ADR-788), as pool entries with their newest reading (`subscription_quota`). One without a reading, or whose reading
-    is unreadable, counts as usable: the runner tries it (`agent_runner.model.operator.Pool`)."""
+    is unreadable, counts as usable: the runner tries it (`agent_runner.model.operator.Pool`). The limit the hub keeps
+    centrally for one (`agent_hub.models.limits.state`, ADR-818 section 6) is its state, as a token file brings its
+    state from its device: `blocked`, `exhausted` until its end, or `deferred`."""
     ids = [release.id for release in released_in(connection, [str(org)], platform)]
     rows = connection.execute(SHARED_WITH, {"ids": ids}).fetchall()
-    return [
-        {"state": USABLE, "windows": [] if windows is None or unreadable else list(windows), "until": None}
-        for windows, unreadable in rows
-    ]
+    held = limits.states(connection, [record for record, _windows, _unreadable in rows], now)
+    found = []
+    for record, windows, unreadable in rows:
+        limit = held.get(record)
+        found.append(
+            {
+                "state": USABLE if limit is None else limit.kind,
+                "windows": [] if windows is None or unreadable else list(windows),
+                "until": None if limit is None or limit.until is None else format_time(limit.until),
+            }
+        )
+    return found
 
 
 PREFERRED = {preference: frozenset(access.plan(preference)) for preference in access.PREFERENCES}
@@ -291,8 +303,8 @@ def org_models(
         (user,),
     ).fetchone()
     granted = platform is not None and platform.operator_subscribed(str(org))
-    shared = shared_with(connection, org, platform)
-    pool = (quotas.operator_files(connection, org) if granted else []) + shared
+    shared = shared_with(connection, org, platform, now)
+    pool = (quotas.operator_files(connection, org, now) if granted else []) + shared
     accesses = {
         "preference": "auto" if settings is None else settings[0],
         "own_to_dfx": False if settings is None else settings[2],

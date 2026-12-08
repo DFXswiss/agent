@@ -252,6 +252,10 @@ session_access: tasks | session_id:uuid seq:number kind:code source:code key:cod
   decided_at:time
 access_decision: tasks | id:uuid session_id:uuid seq:number org_id:uuid device_id:uuid trigger:code kind:code
   source:code chosen:code wait:json reason:code candidates:json applied:flag decided_at:time
+access_observation: tasks | id:uuid session_id:uuid seq:number org_id:uuid device_id:uuid access_key:code
+  status:code model:code effect:code at:time received_at:time
+access_limit: tasks | id:uuid access_key:code kind:code model:code identity:code at:time until:time ended_at:time
+  org_id:uuid session_id:uuid device_id:uuid created_at:time
 task: tasks | id:uuid org_id:uuid wg_id:uuid owner_id:uuid state:code state_reason:code created_at:time
   state_at:time last_activity_at:time closed_at:time placement_device_id:uuid placement_vm_id:code
   github_identity:uuid model_consent:flag agent_profile:json@profiles analysis:json

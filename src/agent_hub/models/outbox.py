@@ -5,7 +5,17 @@ handlers claimed with `BASE_KINDS`, ADR-037).
   subscriptions replaces the stored one unless the stored one was taken later (`hub.operator_quota`, one row per
   device; `GET /v1/orgs/{org}/quotas` reads it), and every token file of a kept snapshot keeps its sample for the
   course of "net free" (`agent_hub.subscriptions.history.record_operator`, ADR-091 section 3c; an older snapshot
-  changes no sample either).
+  changes no sample either). Each file the snapshot shows read is a new reading of its label (`_read`, ADR-818
+  section 6): it ends the limits a newer fact ends, and the hub decides again for the sessions on a label it shows
+  used up (`agent_hub.models.access.redecide`).
+- `access_observation` (ADR-818 section 6; `device:session`, else `404 not_found` / `403 forbidden`; `404 not_found`
+  also for an order `seq` the hub never made for the session): what the gateway of a session observed of the access
+  of that order. The hub keeps the observation and the limit it makes (`agent_hub.models.limits.observe`:
+  `hub.access_observation`, `hub.access_limit`) and decides again for the sessions on an access that is limited now
+  (not for a deferral, which holds for new placements only). Only the item's own content refuses it: an error of
+  the hub or its database fails the push.
+- `quota` (an extension after the usage area's handler): a stored reading of a subscription - a further one or the
+  owner's own - is a new reading of its access, as a token file's (`_read`).
 - `dfx_key_state` (platform devices only): `issuer: true` enters the device in `hub.dfx_issuer`, `false` removes it
   (`agent_hub.models.dfx.issuer` elects among them).
 - `dfx_key_issued`, `dfx_key_usage` (platform devices only): `agent_hub.models.dfx.issued` and `usage_booked`.
@@ -22,21 +32,32 @@ handlers claimed with `BASE_KINDS`, ADR-037).
 - `usage` (an extension after the usage and billing handlers): the provider cost of a request an **org device** made
   on DFX access (`access_origin: platform`) is the weight of its session in the next booking of the device's key
   (`agent_hub.models.dfx.record_cost`; only while the device holds a live key of the session's org). Platform devices
-  are charged per request by the billing area instead.
+  are charged per request by the billing area instead. An item with output tokens is an answered request: it ends
+  the open streak of `429` answers of the access the session runs on (`agent_hub.models.limits.success`).
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import cast
+from datetime import datetime
+from typing import Any, cast
 from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
-from agent_hub.models import dfx
+from agent_hub.errors import HubError
+from agent_hub.models import access, dfx, limits, quotas
 from agent_hub.notifications import rules
 from agent_hub.outbox.base import Handler, ItemContext, moment, session_on_device
-from agent_hub.outbox.bodies import AuditBody, DfxKeyStateBody, OperatorQuotaBody, SessionWaitBody, UsageBody
+from agent_hub.outbox.bodies import (
+    AccessObservationBody,
+    AuditBody,
+    DfxKeyStateBody,
+    OperatorQuotaBody,
+    QuotaBody,
+    SessionWaitBody,
+    UsageBody,
+)
 from agent_hub.sessions.taskstate import Actor, TaskRow, lock_task, refresh_task
 from agent_hub.subscriptions import history
 
@@ -49,15 +70,79 @@ UPSERT_SNAPSHOT = (
 )
 
 
+Reading = tuple[str, list[dict[str, Any]], datetime]
+"""A readable reading of one access: its access key, its windows and the time it was taken."""
+
+
+def _read(item: ItemContext, readings: list[Reading]) -> None:
+    """New readings of some accesses (ADR-818 section 6): each ends the limits a newer fact ends (`limits.read`: the
+    block of a token file, and a streak mark once the reading shows the whole subscription used up), and the hub
+    decides again for the sessions on an access a reading shows used up - a window at 100 % or more, also the week of
+    one model - or freed of a limit, else only for the sessions that wait on it."""
+    changed: list[str] = []
+    other: list[str] = []
+    for key, windows, fetched in readings:
+        full = quotas.subscription_state(windows, fetched) is not None
+        ended = limits.read(item.connection, key, fetched, full=full)
+        used = any(window["used_percent"] >= quotas.FULL for window in windows)
+        (changed if used or ended else other).append(key)
+    access.redecide(item.connection, changed, item.now, trigger=access.READING)
+    access.redecide(item.connection, other, item.now, trigger=access.READING, waiting=True)
+
+
 def operator_quota(item: ItemContext, body: OperatorQuotaBody) -> None:
     """Keep the newest snapshot of the device (module docstring)."""
     dfx.require_platform(item)
     snapshot = [entry.model_dump() for entry in body.subscriptions]
-    kept = item.connection.execute(UPSERT_SNAPSHOT, (item.device, moment(body.at), Jsonb(snapshot), item.now))
+    at = moment(body.at)
+    kept = item.connection.execute(UPSERT_SNAPSHOT, (item.device, at, Jsonb(snapshot), item.now))
     # a snapshot older than the stored one changes nothing, not even the samples: with the same read it would replace
     # the newer entry (state, limit) of a file in its bucket
-    if kept.rowcount:
-        history.record_operator(item.connection, item.device, snapshot, moment(body.at))
+    if not kept.rowcount:
+        return
+    _read(
+        item,
+        [
+            (limits.operator_key(entry["name"]), entry["windows"], moment(entry["fetched_at"]))
+            for entry in snapshot
+            if entry["readable"] and entry["fetched_at"] is not None
+        ],
+    )
+    # the samples hold the state every reader saw then: the device's, with the limits the hub keeps centrally
+    history.record_operator(item.connection, item.device, quotas.limited_files(item.connection, snapshot, at), at)
+
+
+def quota_read(item: ItemContext, body: QuotaBody) -> None:
+    """After the usage area stored a reading of a subscription (module docstring): the limits and the sessions on
+    it."""
+    if body.unavailable:
+        return
+    key = body.subscription_id or limits.own_key(body.owner_id)
+    _read(item, [(key, [entry.model_dump() for entry in body.windows], moment(body.fetched_at))])
+
+
+def access_observation(item: ItemContext, body: AccessObservationBody) -> None:
+    """Keep what a session's gateway observed and the limit it makes (module docstring)."""
+    org, _wg, _task, session = session_on_device(item, body.session_id)
+    found = limits.ordered(item.connection, session, body.seq)
+    if found is None:
+        raise HubError("not_found")
+    key, provisioned = found
+    # the device's time, never later than the hub's: a limit never starts or ends by a clock that runs ahead
+    at = min(moment(body.at), item.now)
+    seen = limits.Observed(session, body.seq, org, item.device, key, body.status, body.model, at, provisioned)
+    made = limits.observe(item.connection, seen, item.now)
+    # a deferral holds for new placements only: the sessions on the access stay
+    if key is not None and set(made) - {limits.DEFERRED}:
+        access.redecide(item.connection, [key], item.now, trigger=access.OBSERVATION)
+
+
+def usage_item(item: ItemContext, body: UsageBody) -> None:
+    """The extensions of `usage` of this area (module docstring): the weight of an org device's session on its key,
+    and the success that ends an open streak of the session's access."""
+    key_cost(item, body)
+    if body.delta.output_tokens > 0:
+        limits.success(item.connection, UUID(body.session_id), item.now)
 
 
 def dfx_key_state(item: ItemContext, body: DfxKeyStateBody) -> None:
@@ -124,9 +209,13 @@ HANDLERS: Mapping[str, Handler] = {
     "dfx_key_state": dfx_key_state,
     "dfx_key_issued": dfx.issued,
     "dfx_key_usage": dfx.usage_booked,
-    "usage": key_cost,
+    "usage": usage_item,
+    "quota": quota_read,
     "audit": switch_notice,
     "session_wait": session_wait,
+    "access_observation": access_observation,
 }
-BASE_KINDS = frozenset({"operator_quota", "dfx_key_state", "dfx_key_issued", "dfx_key_usage", "session_wait"})
+BASE_KINDS = frozenset(
+    {"operator_quota", "dfx_key_state", "dfx_key_issued", "dfx_key_usage", "session_wait", "access_observation"}
+)
 """This area's handlers are the base handlers of these kinds (`agent_hub.outbox.chains`, ADR-037)."""

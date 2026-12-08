@@ -1464,6 +1464,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "session_wait",
                         "session_release",
                         "child_prompt",
+                        "access_observation",
                     ],
                 }
             ],

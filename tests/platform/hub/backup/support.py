@@ -281,6 +281,17 @@ class Estate:
                 (new_id(), self.session, org, device.id, now),
             ),
             (
+                # what the session's gateway observed of that access, and the limit the hub made of it (ADR-818)
+                "INSERT INTO hub.access_observation (id, session_id, seq, org_id, device_id, access_key, status,"
+                " effect, at, received_at) VALUES (%s, %s, 1, %s, %s, 'operator:max-01', '429', 'deferred', %s, %s)",
+                (new_id(), self.session, org, device.id, now, now),
+            ),
+            (
+                "INSERT INTO hub.access_limit (id, access_key, kind, at, until, org_id, session_id, device_id,"
+                " created_at) VALUES (%s, 'operator:max-01', 'deferred', %s, %s, %s, %s, %s, %s)",
+                (new_id(), now, now + timedelta(minutes=5), org, self.session, device.id, now),
+            ),
+            (
                 "INSERT INTO hub.vm (id, device_id, wg_id, state, golden_version, cpus, memory_mib, disk_gib,"
                 " created_at, state_at) VALUES ('vm-0000000a', %s, %s, 'running', 'g1', 2, 4096, 20, %s, %s),"
                 " ('vm-0000000b', %s, NULL, 'pool', 'g1', 2, 4096, 20, %s, %s)",

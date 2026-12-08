@@ -94,7 +94,7 @@ copying them: it calls the same implementation as `decide`, so the list of model
 | `blocked` | the provider refused its credential (`401`/`403`), until a new login or a new file content |
 | `deferred` | the provider answered `429`, for 300 s, for new placements only |
 | `refuses_model` | the provider refused the session's model on it ("not in the plan") |
-| `token` | its token is expired, or the record or file cannot be read |
+| `token` | its token is expired or refused, as the measuring device reported it (`quota.need`, `hub.subscription_need`: the record's `expires_at` is sealed, the hub knows only that report), or the device cannot read the file |
 | `not_released` | the rule of ADR-788 does not release it for O (any more) |
 | `not_eligible` | D may not open the owner's records |
 | `runner_refused` | the runner's own check refused the order for it (section 5) |
@@ -170,18 +170,34 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
 ### 6. After the choice: the runner reports, the hub decides
 
 - **Facts from the runner.** The runner sends what its gateway observed as a new outbox item
-  `access_observation {session, seq, status, at}`, with `status` one of `401`, `403`, `429`, `402` or
-  `model_not_in_plan`. It marks nothing and moves nothing.
+  `access_observation {session_id, seq, status, at}`, with `status` one of `401`, `403`, `429`, `402` or
+  `model_not_in_plan` (as strings; with `model_not_in_plan` also `model`, the model the access refused - the hub must
+  know which model an access does not cover). It marks nothing and moves nothing. A **success** needs no item of its
+  own: the `usage` item of an answered request (output tokens) of a session is the success that ends a streak of the
+  access the session runs on. The hub never counts the device's time later than its own.
 - **Limits in the hub.** The hub keeps the limits in a new table `hub.access_limit` and applies today's rules
   unchanged in value: a streak of 3 `429` within 300 s without a success marks an access used up for 900 s
   (`model.exhaustion`, `model.limits`); a `401`/`403` blocks a subscription until its record or file changes, a `429`
   defers it for 300 s for new placements; an observation within 60 s after a provisioning counts against nothing; one
   session acts against at most one subscription per 600 s, because the guest that reports is untrusted
   (`Pool.observe`, ADR-052 §6); a `401` after a renewal and a refused model are handled as `model.revocation` does
-  today (ADR-081 §4 points 7 and 8). A reading replaces a streak mark by the provider's figures.
+  today (ADR-081 §4 points 7 and 8). A reading that shows the access used up replaces a streak mark by the
+  provider's figures; a streak mark a reading does not confirm keeps its probe time, because the figures may lag
+  (`limits.apply` of the runner, unchanged). Three things follow from what the hub knows: the grace of 60 s is
+  measured from the time the order was made; a refused model is kept for 6 hours and, for a record, only while its
+  version is the refused one (the runner kept it in memory with the same time); and a **token file** has no identity
+  of its content at the hub (`operator_quota` names a file's state and windows only), so its block ends with a
+  reading of the file taken after the block - only a working content is read -, while a record's block ends with a
+  new version of the record. The `402` of a per-device DFX key limits it for 120 s; the rule that it stays limited
+  until 00:00 UTC while the issuer's room of the day is used up stays with the runner until step 4. Nothing is
+  deleted: a limit ends by its time, by a new version of its record or by an end a newer fact sets
+  ([E-66](../KONZEPT.md#e-66)).
 - **When the hub decides again.** On a new reading, on an observation or a refusal of the runner, when a release
   changes (ADR-788 §4), when a setting, a consent or a credential changes, and from a periodic job (release times
-  pass without any event). When the result differs it raises `seq` and sends `reconcile`.
+  pass without any event). When the result differs it raises `seq` and sends `reconcile`. A session that has an
+  order keeps the subscription it runs on while that stays eligible: it is moved only when its access must change,
+  never because another subscription has more free quota now. A deferral holds for new placements only and moves
+  nobody.
 - **What the runner does with a new order.** Same kind: it provisions the ordered entry in place (the gateway
   renewal, the model stays). Another kind: interrupt, suspend and resume as today (ADR-081 §4 point 2). None with a
   `wait`: it withdraws the access and pauses the session with the hub's `wait`. An order that ends an access is
@@ -302,7 +318,20 @@ Each is applied in its simplest reading until the owner decides otherwise.
    device's snapshot, and the reasons `refuses_model` and `runner_refused` are never given. The callers of the
    placement get no configuration: `decide_placed` reads what `agent_hub.scheduler.settings` bound (the platform root
    key and the model catalog).
-2. Observations and `hub.access_limit`; the states of the model picker on the central limits.
+2. Observations and `hub.access_limit`; the states of the model picker on the central limits. Built: the outbox
+   item `access_observation` with its contract (`contracts/changes/ADR-818.md`; no runner sends it before step 3),
+   `hub.access_observation` (the append-only record of the facts) and `hub.access_limit`
+   (`agent_hub.models.limits`, hub migration `0098_access_limits`), the rules of section 6, and one state for every
+   reader: the decision, "My subscriptions" (list, summary, the samples of the course) and the model picker read the
+   central limits through the same functions (`quotas.further_usage`, `own_release`, `operator_files`). A token file
+   also keeps the state its device reports until the runner's own marks are removed (step 5). The hub decides again
+   (`access.redecide`) for the live sessions whose order a runner carried out when an observation limits their access
+   and when a reading shows it used up or ends a limit, and for the sessions that wait on an access at every reading
+   of it; the new order is recorded and stays not applied until step 3. The other occasions of section 6 (a release
+   that changes, a setting, a consent, a credential, the periodic job) and `reconcile` come with steps 3 and 4. The
+   reason `runner_refused` is read from `hub.access_limit` (per device) and written from step 3 on.
+   Stored samples of the course keep the state they were stored with: the figure's formula is unchanged, no central
+   limit existed before this step, so both rules give an old sample the same state.
 3. Protocol: the access order, `child_access`, the feature, `subscriptions.api` 6; the runner obeys and checks.
 4. Moves, waits and pauses decided centrally.
 5. The runner's logic removed, the architecture test, the rule for an old hub.

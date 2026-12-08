@@ -80,7 +80,8 @@ from agent_hub.credentials.records import MAX_SUBSCRIPTIONS
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.errors import HubError
 from agent_hub.log.platform import PlatformState
-from agent_hub.models.quotas import is_fable, operator_subscriptions, subscription_usage
+from agent_hub.models import limits
+from agent_hub.models.quotas import further_usage, is_fable, operator_subscriptions
 from agent_hub.orgs.logs import member_orgs
 from agent_hub.subscriptions import history
 from agent_hub.subscriptions.shared import Shared, usable_by
@@ -1033,11 +1034,13 @@ def shared_rows(connection: Connection, usable: Sequence[Shared], now: datetime)
     the rule of a further subscription, as `shared` of `GET /v1/me/subscriptions` names them; never a name (it
     stays sealed for everybody but the owner). Also the rows the hub ranks the further subscriptions of an
     organization by when it decides the model access of a session (`agent_hub.models.access`, ADR-818 section 3):
-    one figure for the page and for the choice."""
+    one figure for the page and for the choice. The states hold the limits the hub keeps centrally
+    (`agent_hub.models.limits`, ADR-818 section 6), read once for all of them."""
+    held = limits.states(connection, [str(shared.id) for shared in usable], now)
     rows = []
     for shared in usable:
         reading = stored_reading(connection, shared.id, shared.owner, False)
-        windows = None if reading is None else reading["windows"]
+        windows, limit = None if reading is None else reading["windows"], held.get(str(shared.id))
         rows.append(
             Row(
                 key=str(shared.id),
@@ -1045,10 +1048,10 @@ def shared_rows(connection: Connection, usable: Sequence[Shared], now: datetime)
                 category=WORKSPACE,
                 verdict=VERIFIED,
                 reading=reading_of(reading),
-                usage=None if windows is None else usage_of(subscription_usage(windows, now)),
+                usage=None if windows is None else usage_of(further_usage(windows, now, limit)),
                 fable_usage=None
                 if windows is None
-                else usage_of(subscription_usage(windows, now, fable=True), fable=True),
+                else usage_of(further_usage(windows, now, limit, fable=True), fable=True),
                 fable_windows=None,
                 name=None,
                 entry=None,

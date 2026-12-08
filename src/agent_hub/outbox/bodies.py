@@ -43,6 +43,7 @@ ITEM_KINDS = (
     "session_wait",
     "session_release",
     "child_prompt",
+    "access_observation",
 )
 """A copy of `contracts/enums/outbox-item-kinds.json` (a test compares them)."""
 OUTBOX_AUDIT_ACTIONS = (
@@ -140,6 +141,7 @@ ItemKind = Literal[
     "session_wait",
     "session_release",
     "child_prompt",
+    "access_observation",
 ]
 Time = Annotated[
     str,
@@ -587,6 +589,25 @@ class SessionWaitBody(Strict):
     at: Time
 
 
+class AccessObservationBody(Strict):
+    """`access_observation` (ADR-818 section 6): the provider's answer to a request a session sent on the access of
+    its order `seq` - a refused credential (`401`, `403`), a limit (`429`), the limit of the per-device DFX key (`402`)
+    or a model the access does not cover (`model_not_in_plan`, then with `model`)."""
+
+    session_id: Uuid7
+    seq: Annotated[int, Field(ge=1, le=MAX_SAFE_INTEGER, strict=True)]
+    status: Literal["401", "403", "429", "402", "model_not_in_plan"]
+    model: ModelId | None = None
+    at: Time
+
+    @model_validator(mode="after")
+    def _model_of_a_refused_model(self) -> AccessObservationBody:
+        _absent_not_null(self, ("model",))
+        if (self.model is not None) != (self.status == "model_not_in_plan"):
+            raise ValueError("model names the model of a refused model, and only that")
+        return self
+
+
 class SessionReleaseBody(Strict):
     """`session_release` (ADR-631 sections 3 and 6): the device's answer to the release request of a main session."""
 
@@ -1007,6 +1028,7 @@ BODIES: dict[str, type[Strict]] = {
     "session_wait": SessionWaitBody,
     "session_release": SessionReleaseBody,
     "child_prompt": ChildPromptBody,
+    "access_observation": AccessObservationBody,
 }
 
 

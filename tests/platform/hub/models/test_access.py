@@ -326,6 +326,30 @@ def _settings(keys: Keys, access_pref: str = "auto", model: str | None = None, *
     )
 
 
+def _limit(keys: Keys, key: str, kind: str, session: str, **columns: Any) -> None:
+    """A limit the hub keeps for an access (`hub.access_limit`), made an hour before `T0` on the scene's device
+    unless `columns` say otherwise."""
+    values = {
+        "at": T0 - timedelta(hours=1),
+        "until": None,
+        "model": None,
+        "identity": None,
+        "device_id": keys.device.id,
+    }
+    values.update(columns)
+    keys.execute(
+        "INSERT INTO hub.access_limit (id, access_key, kind, org_id, session_id, created_at, at, until, model,"
+        " identity, device_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        uuid7(),
+        key,
+        kind,
+        keys.org,
+        session,
+        values["at"],
+        *values.values(),
+    )
+
+
 def _log(keys: Keys, session: str) -> list[tuple[Any, ...]]:
     return keys.rows(
         "SELECT seq, trigger, kind, source, chosen, wait, reason, applied, candidates FROM hub.access_decision"
@@ -529,16 +553,18 @@ def test_two_simultaneous_starts_on_different_devices_see_each_other(keys: Keys)
     threads[0].start()
     assert decided.wait(30)
     threads[1].start()
+    # the advisory locks of this test's database (other tests use the same server)
+    ours = "locktype = 'advisory' AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"
     waiting: list[tuple[Any, ...]] = []
     for _ in range(600):
-        waiting = keys.rows("SELECT objid FROM pg_locks WHERE locktype = 'advisory' AND NOT granted")
+        waiting = keys.rows(f"SELECT objid FROM pg_locks WHERE {ours} AND NOT granted")
         if waiting:
             break
         threads[1].join(0.05)
     # the second start waits for the first one's commit under the advisory locks: the first holds the lock of the
     # audit chain and the lock of the choice, and the second waits for the audit chain's first - the order every
     # transaction that places a session takes them in, so two placements never wait for each other
-    held = keys.rows("SELECT objid FROM pg_locks WHERE locktype = 'advisory' AND granted ORDER BY objid")
+    held = keys.rows(f"SELECT objid FROM pg_locks WHERE {ours} AND granted ORDER BY objid")
     assert held == [(AUDIT_LOCK,), (access.ACCESS_LOCK,)]
     assert waiting == [(AUDIT_LOCK,)]
     assert 1 not in orders
@@ -579,11 +605,15 @@ def test_every_reason_a_candidate_is_excluded_for(keys: Keys) -> None:
         gone,
         T0,
     )
-    marks = {refusing: access.REFUSES_MODEL, refused: access.RUNNER_REFUSED, full: access.BLOCKED}
-    assert _decide(keys, session, T0, marks=marks) == Order("subscription", SHARED, fable_full)
+    # what holds for this session only: a model the subscription refused, a refusal of this device's runner
+    _settings(keys, "subscription", OPUS)
+    for model in (OPUS, FABLE):
+        _limit(keys, refusing, "refused_model", session, model=model, until=LATER)
+    _limit(keys, refused, "runner_refused", session)
+    assert _decide(keys, session, T0) == Order("subscription", SHARED, fable_full)
     found = _candidates(keys, session)
     assert {key: item["reason"] for key, item in found.items()} == {
-        full: "used_up",  # what the hub knows itself comes before a mark
+        full: "used_up",
         fable_full: None,
         refusing: "refuses_model",
         refused: "runner_refused",
@@ -605,20 +635,20 @@ def test_every_reason_a_candidate_is_excluded_for(keys: Keys) -> None:
     assert (found["operator:deferred"]["free"], found["operator:ignored"]["free"]) == (0.0, None)
     # a token file the session ran on that its device no longer reports
     keys.execute("UPDATE hub.session_access SET source = 'file', key = 'operator:gone' WHERE session_id = %s", session)
-    _decide(keys, session, T0, marks=marks)
+    _decide(keys, session, T0)
     assert _candidates(keys, session)["operator:gone"]["reason"] == "token"
     # used up for the session's model: the week of Fable counts for a Fable session only
     _settings(keys, "subscription", FABLE)
-    waits = _decide(keys, session, T0, marks=marks)
+    waits = _decide(keys, session, T0)
     assert _candidates(keys, session)[fable_full]["reason"] == "used_up"
     # nothing is eligible: the session waits on the used-up subscription with the earliest release
     assert waits == Order("subscription", SHARED, fable_full, soon, False)
     assert _current(keys, session)[4] == {"until": format_time(soon), "dfx_choice": False}
     # no known release at all: no access
     _settings(keys, "subscription")
-    keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = ANY(%s::uuid[])", [full, fable_full])
+    keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = ANY(%s::uuid[])", [full, fable_full, refusing])
     _files(keys, device, _file("unknown", state="exhausted"))
-    assert _decide(keys, session, T0, marks=marks) == Order(reason=access.UNAVAILABLE)
+    assert _decide(keys, session, T0) == Order(reason=access.UNAVAILABLE)
     assert _current(keys, session)[1:7] == (
         None,
         None,

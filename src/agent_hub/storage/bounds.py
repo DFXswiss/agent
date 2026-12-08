@@ -202,6 +202,16 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "task_transition": ("record", "the state changes of a task"),
         "session_transition": ("record", "the state changes of a session"),
         "operation_transition": ("record", "the state changes of an operation"),
+        "access_observation": (
+            "record",
+            "one per refusal a runner observed of a session's model access, and per success that ends a streak; never"
+            " deleted (E-66, ADR-818 section 6)",
+        ),
+        "access_limit": (
+            "record",
+            "one per limit the hub made from the observations; ended by its time or a newer fact, never deleted (E-66,"
+            " ADR-818 section 6)",
+        ),
         "access_decision": (
             "record",
             "one per decision of a session's model access, with its candidates; never deleted (E-66, ADR-818)",

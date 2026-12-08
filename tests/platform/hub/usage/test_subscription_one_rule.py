@@ -140,7 +140,7 @@ def test_the_set_placed_equals_the_set_listed_for_every_difference(meter: Meter)
     assert listed == placed == {named, pooled}
     # the model picker of the organization counts the same ones
     with meter.hub.pool.connection() as connection:
-        assert len(shared_with(connection, UUID(org), platform)) == len(placed)
+        assert len(shared_with(connection, UUID(org), platform, meter.hub.clock())) == len(placed)
     # (b) the other organization keeps its own release; the device is told for which organization each row counts
     assert _released(meter, [org, second], platform) == {named: [org], pooled: [org], elsewhere: [second]}
     for record in (left, not_operator, other_kind, primary):
@@ -225,7 +225,7 @@ def test_an_organization_the_log_does_not_grant_gets_no_pool(meter: Meter) -> No
     platform = _platform(meter, operator=admin, granted=False)
     assert _listed(writer) == _placed(meter, [org], platform, org) == set()
     with meter.hub.pool.connection() as connection:
-        assert shared_with(connection, UUID(org), platform) == []
+        assert shared_with(connection, UUID(org), platform, meter.hub.clock()) == []
         assert shared.released_in(connection, [], platform) == []
 
 
