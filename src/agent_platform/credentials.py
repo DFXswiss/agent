@@ -27,7 +27,7 @@ from agent_runner.crypto.encoding import body_json, format_time, parse_json, par
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7, uuid7
 from agent_runner.github.app_form import app_of, is_app
-from agent_runner.telegram.forms import MAX_ACCOUNTS, TOKEN_PATTERN
+from agent_runner.telegram.forms import BOT_KIND, MAX_ACCOUNTS, TOKEN_PATTERN
 
 KINDS = (
     "github",
@@ -38,7 +38,7 @@ KINDS = (
     "personal_rules",
     "kas",
     "cloudflare_pages",
-    "telegram_bot",
+    BOT_KIND,
 )
 RULES_MAX_CHARS = 20000
 """The `text` bound of `contracts/credentials/personal_rules.json` (ADR-344)."""
@@ -318,7 +318,7 @@ BODY_CHECKS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "personal_rules": _personal_rules,
     "kas": valid_kas,
     "cloudflare_pages": valid_cloudflare_pages,
-    "telegram_bot": valid_telegram_bot,
+    BOT_KIND: valid_telegram_bot,
 }
 """The body check of each kind; every other kind is a subscription record."""
 
