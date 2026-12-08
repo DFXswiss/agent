@@ -7,8 +7,12 @@
 -- of its last heartbeat; a connect writes the row for the new connection and clears the column.
 --
 -- Every row stored before this migration belongs to a connection the hub still counts (the hub deleted ended ones), so
--- every row keeps NULL; the expiry job marks a row of a connection that has ended since. Devices offline at this
--- migration have no row: their last contact time was deleted before and is not invented here.
+-- every row keeps NULL; the expiry job marks a row of a connection that has ended since. A device offline at this
+-- migration had its row deleted; for it the last contact the hub recorded in its audit is carried over: an ended row
+-- (`hub_instance` 'migration-0094', which no code reads) whose `last_heartbeat_at` and `disconnected_at` are the time
+-- of its newest `device.connect` or `device.disconnect` and whose `connected_at` is its newest `device.connect`. That is
+-- the time the hub saw the connection end, which for an expiry lies at most the online window plus the expiry interval
+-- after the last heartbeat. Only a device without an audited contact keeps no row (`last_seen_at` null).
 --
 -- The previous hub code runs on this schema during a rollout and does not know the column. The trigger
 -- `device_presence_kept` keeps the rule for its writes as well:
@@ -30,6 +34,15 @@
 -- a close; it ends with the rollout.
 
 ALTER TABLE hub.device_presence ADD COLUMN disconnected_at timestamptz NULL;
+
+INSERT INTO hub.device_presence
+  (device_id, hub_instance, connected_at, last_heartbeat_at, inbox_drained, disconnected_at)
+  SELECT a.device_id, 'migration-0094',
+      coalesce(max(a.at) FILTER (WHERE a.action = 'device.connect'), max(a.at)), max(a.at), NULL, max(a.at)
+    FROM hub.audit a JOIN hub.device d ON d.id = a.device_id
+    WHERE a.action IN ('device.connect', 'device.disconnect')
+      AND NOT EXISTS (SELECT 1 FROM hub.device_presence p WHERE p.device_id = a.device_id)
+    GROUP BY a.device_id;
 
 CREATE FUNCTION hub.device_presence_kept() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN

@@ -82,8 +82,9 @@ and request audit rows have no org: credentials belong to a user, not to an org)
     the device is assigned and the user has access; newest enrolment first, then device and org ID descending;
     `online` = a connection that has not ended with a heartbeat within `AGENT_HUB_DEVICE_ONLINE_SECONDS`,
     `last_seen_at` = last heartbeat of the newest connection, also after it ended (migration
-    0094_device_presence_kept), or null for a device without a stored contact (never connected, or offline when
-    that migration ran and not connected since).
+    0094_device_presence_kept), for a device offline when that migration ran the last contact the hub
+    recorded in its audit (the time the hub saw the connection end), or null only for a device without an audited
+    contact.
 
 ## Ownership
 
