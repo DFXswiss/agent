@@ -55,6 +55,35 @@ test('shows the session tree and the detail of a subagent', async ({ page, baseU
   await expect(page).toHaveURL(new RegExp(`/o/${user.org}/t/${task}$`));
 });
 
+test('every session that runs has its button "tmux starten" with its own link (E-56, 2026-12-04)', async ({
+  page,
+  baseURL,
+}) => {
+  await freshUser(page, baseURL!, { poolReady: 2 });
+  const task = await sendPrompt(page, 'Attach to every session');
+  const main = await mainSession(task);
+  await walk(main.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });
+  const child = await childSession(main.session_id, { state: 'idle' });
+  const ended = await childSession(main.session_id, { state: 'stopped' });
+  await page.getByTestId('task.tabs.sessions').click();
+  await expect(page.getByTestId('sessions.node')).toHaveCount(3);
+  const button = (session: string) =>
+    page.locator(`[data-testid="sessions.node"][data-session="${session}"]`).getByTestId('sessions.tmux');
+  for (const session of [main.session_id, child]) {
+    await expect(button(session)).toHaveText('Start tmux');
+    await expect(button(session)).toHaveAttribute('href', `dfx-agent://open?task=${task}&session=${session}`);
+  }
+  await expect(button(ended)).toHaveCount(0); // an ended subagent has no pane any more
+  // no handler took the link (none is installed in this browser): the row names the install command
+  await page.evaluate(() => {
+    document.addEventListener('click', (event) => event.preventDefault(), { once: true });
+  });
+  await button(child).click();
+  await expect(
+    page.locator(`[data-testid="sessions.node"][data-session="${child}"]`).getByTestId('sessions.tmux.missing'),
+  ).toHaveText('No terminal opened? Run this once in Terminal on your Mac: agent-platform window install');
+});
+
 test('an unknown session is an error', async ({ page, baseURL }) => {
   const user = await freshUser(page, baseURL!);
   await page.goto(`/o/${user.org}/s/0190f000-0000-7000-8000-000000000000`);

@@ -9,7 +9,10 @@
   "empty": "Noch kein Abo. Füge eines hinzu, dann meldet die Plattform es an und misst es für dich.",
   "add": "Abo hinzufügen",
   "login": "Jetzt anmelden",
-  "sort": "am wenigsten frei zuerst",
+  "sort": "Sortiert nach",
+  "sort.name": "alphabetisch",
+  "sort.least-free": "am wenigsten frei",
+  "sort.usable-again": "wieder nutzbar",
   "fable": "Nur Fable (5 h, Woche und Woche Fable)",
   "total.one": "1 Abo",
   "total.many": "{n} Abos",
@@ -25,7 +28,7 @@
   "hours.series": "Tokens",
   "hours.axis.x": "Stunde (deine Zeit)",
   "hours.axis.y": "Tokens pro Stunde",
-  "preview.switch": "Vorschau gleich lang wie der Zeitraum",
+  "preview.switch": "Vorschau",
   "preview.note": "Rechts von „jetzt“: wie sich netto frei erholt, wenn ab jetzt nichts mehr verbraucht wird – jede Stufe ist der Reset eines Fensters oder eine Freigabe.",
   "preview.caption": "Vorschau · ohne weiteren Verbrauch",
   "preview.short": "Vorschau",
@@ -136,7 +139,6 @@
   "why.item": "{name}: {p}",
   "why.sum": "({terms}) ÷ {n} = {p}",
   "why.left": "Nicht gezählt:",
-  "why.left.category": "{name} – nur Ansicht",
   "why.left.unmeasured": "{name} – noch nicht gemessen",
   "why.left.unreadable": "{name} – {status}, noch keine Messung zum Zählen",
   "why.left.unverifiable": "{name} – nicht prüfbar: nie nutzbar",
@@ -153,5 +155,7 @@
   "shared.title": "Von deinen Aufgaben genutzt, im Besitz anderer",
   "mine.link": "Deine Nutzung davon und deine Aufgaben darauf: Wer hat wie viel verbraucht",
   "shared.truncated": "Nur die 100 zuletzt geänderten sind aufgeführt und gezählt; deine Sessions dürfen mehr nutzen.",
-  "shared.hint": "Abos aus dem Pool des Betreibers oder mit deinen Organisationen geteilt: deine Sessions dürfen sie nutzen, sie zählen in „netto frei“ und „jetzt nutzbar“. Ihr Besitzer wird nicht gezeigt."
+  "shared.hint": "Abos aus dem Pool des Betreibers oder mit deinen Organisationen geteilt: deine Sessions dürfen sie nutzen, sie zählen in „netto frei“ und „jetzt nutzbar“. Ein mit einer Organisation geteiltes nennt seinen Besitzer wie die Mitgliederliste der Organisation; eines aus dem Pool des Betreibers nennt niemanden. Ändern kannst du sie nicht.",
+  "shared.group.org": "Geteilt mit der Organisation",
+  "shared.group.pool": "Pool des Betreibers"
 }

@@ -314,7 +314,9 @@ describe('startHosted', () => {
     const started = (await startHosted(s.env, null, (step, task) => steps.push([step, task]))) as Started;
     expect(started.sessionId).toBe(SESSION);
     expect(steps[0]).toEqual(['create', null]);
-    expect([...new Set(steps.slice(1).map(([step]) => step))]).toEqual([
+    // the page learns the prepared task before it is sent
+    expect(steps[1]).toEqual(['create', TASK]);
+    expect([...new Set(steps.slice(2).map(([step]) => step))]).toEqual([
       'find',
       'session',
       'resume',
@@ -336,6 +338,28 @@ describe('startHosted', () => {
     expect(mocks.confirmPairing).toHaveBeenCalledTimes(1);
     expect(mocks.handOver.mock.calls[0]![3]).toBe(SESSION);
     expect(mocks.loadAgents).toHaveBeenCalledTimes(2);
+  });
+
+  it('asks the hub about a task whose creation failed: goes on with a stored one, creates anew otherwise', async () => {
+    // the hub stored it: the start goes on with that task and sends nothing
+    const stored = await scene();
+    stored.answers.push(hosted(stored.t, running('working'), ACTIVE));
+    const steps: [Step, string | null][] = [];
+    const started = await startHosted(stored.env, TASK, (step, task) => steps.push([step, task]), true);
+    expect(started).toMatchObject({ taskId: TASK });
+    expect(steps[0]).toEqual(['find', TASK]);
+    expect(mocks.sendTask).not.toHaveBeenCalled();
+    // the hub never got it: one new orchestrator is created
+    const gone = await scene();
+    gone.answers.push(listed(), listed(), hosted(gone.t, running('working'), ACTIVE));
+    const again: [Step, string | null][] = [];
+    await startHosted(gone.env, OTHER, (step, task) => again.push([step, task]), true);
+    expect(again.slice(0, 3)).toEqual([
+      ['create', null],
+      ['create', TASK],
+      ['find', TASK],
+    ]);
+    expect(mocks.sendTask).toHaveBeenCalledTimes(1);
   });
 
   it('checks the pairing without a log state while the organization log is not read yet', async () => {
@@ -436,7 +460,20 @@ describe('startHosted', () => {
     // the page holds the created task before reading it, so a retry goes to this task and never creates another
     expect(lostSteps).toEqual([
       ['create', null],
+      ['create', TASK],
       ['find', TASK],
+    ]);
+    // the sending itself fails: the page still holds the prepared task
+    const unsent = await scene();
+    unsent.answers.push(listed());
+    mocks.sendTask.mockRejectedValueOnce(new HubError('unavailable', 0));
+    const unsentSteps: [Step, string | null][] = [];
+    await expect(startHosted(unsent.env, null, (step, task) => unsentSteps.push([step, task]))).rejects.toMatchObject({
+      code: 'unavailable',
+    });
+    expect(unsentSteps).toEqual([
+      ['create', null],
+      ['create', TASK],
     ]);
     // the chosen one was closed meanwhile (only the other one is listed)
     const closed = await scene();

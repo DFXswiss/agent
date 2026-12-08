@@ -73,6 +73,7 @@ describe('chat item browser.state', () => {
     expect(screen.getByTestId('chat.browser.state.implicit')).toHaveTextContent('Opened by a browser tool');
     const text = screen.getByTestId('chat.browser.countdown.text');
     expect(text).toHaveTextContent('Starting for 4.0 s, target under 10 s.');
+    await waitFor(() => expect(vi.getTimerCount()).toBeGreaterThan(0));
     act(() => vi.advanceTimersByTime(7000));
     expect(text).toHaveAttribute('data-overdue', 'true');
     expect(text).toHaveTextContent('Delayed: starting for 11.0 s.');

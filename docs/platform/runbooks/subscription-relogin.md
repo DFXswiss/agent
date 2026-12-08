@@ -62,8 +62,10 @@ signs in with the account of the first.
    ```
 
 8. **Verify.** `agent-platform subscriptions list` must show the subscription with `email` `<address>` at once. Its
-   `status` turns `logged_in` with the device's next measurement (up to about 15 minutes); until then it may still
-   show the old `check_needed` or `login_needed`. If the address is wrong, log it out at once
+   `status` turns `logged_in` with the device's next measurement, normally within a minute (later while the wait after
+   a `429` of the usage endpoint runs, or while a failing reading is tried again - at most about 8 minutes, then with
+   the next 900 s round; 05-runner.md §10.6a); until then it may still show the old
+   `check_needed` or `login_needed`. If the address is wrong, log it out at once
    (`subscriptions logout --id <subscription_id>`) and start again at step 1. Then sign out of claude.ai before the
    next subscription.
 

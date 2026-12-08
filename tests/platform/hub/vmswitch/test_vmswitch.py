@@ -5,15 +5,19 @@ session's `context_reason`."""
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 
 from agent_hub.outbox.bodies import VmStateBody
 from agent_hub.stream.publish import MemoryPublisher
+from agent_hub.vmswitch.service import shown as shown_status
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.outbox.support import Outbox, new_vm
 
 SESSION = "01930003-0000-7000-8000-000000000001"
+DERIVED = Path(__file__).parents[4] / "contracts/fixtures/api/workgroup-get.response/valid/derived.json"
 
 
 def upgrade(outbox: Outbox, *holds: dict[str, Any], state: str = "waiting") -> dict[str, Any]:
@@ -58,7 +62,8 @@ def test_the_reported_status_is_stored_shown_kept_and_cleared(outbox: Outbox) ->
     assert outbox.statuses(outbox.vm(1, vm, upgrade=status)) == [(1, "ok", None)]
     assert stored(outbox, vm)[0] == status
     [shown] = view_vms(outbox, outbox.scene.reader)
-    assert (shown["vm_id"], shown["golden_version"], shown["upgrade"]) == (vm, "golden-1", status)
+    served = {**status, "status": "held", "without_state": []}
+    assert (shown["vm_id"], shown["golden_version"], shown["upgrade"]) == (vm, "golden-1", served)
     # a report without the field leaves the status as it was
     assert outbox.statuses(outbox.vm(2, vm, state="stopped")) == [(2, "ok", None)]
     assert stored(outbox, vm)[0] == status
@@ -66,6 +71,48 @@ def test_the_reported_status_is_stored_shown_kept_and_cleared(outbox: Outbox) ->
     assert outbox.statuses(outbox.vm(3, vm, state="stopped", upgrade=None)) == [(3, "ok", None)]
     assert stored(outbox, vm)[0] is None
     assert view_vms(outbox, outbox.scene.reader)[0]["upgrade"] is None
+
+
+def test_the_hub_derives_the_status_and_the_sessions_without_state(outbox: Outbox) -> None:
+    """`status` and `without_state` (KONZEPT E-58, `vmswitch.service.shown`): switching, moves (waiting without holds)
+    or held; without state the `checkpoint_impossible` holds that name a session, with their save (null: fresh). The
+    workgroup view and the switch preview serve the same."""
+    vm = new_vm()
+    impossible = {"reason": "checkpoint_impossible", "session_id": SESSION, "since": outbox.now(-30)}
+    saved = {**impossible, "session_id": new_id(), "checkpoint_at": outbox.now(-90)}
+    unnamed = {"reason": "checkpoint_impossible", "since": outbox.now(-20)}
+    other = {"reason": "capacity", "since": outbox.now(-10)}
+    cases = [
+        (upgrade(outbox), "moves", []),
+        (upgrade(outbox, other, state="switching"), "switching", []),
+        (
+            upgrade(outbox, impossible, saved, unnamed, other),
+            "held",
+            [
+                {"session_id": SESSION, "checkpoint_at": None},
+                {"session_id": saved["session_id"], "checkpoint_at": saved["checkpoint_at"]},
+            ],
+        ),
+    ]
+    for seq, (status, expected, without) in enumerate(cases, start=1):
+        outbox.ok(outbox.vm(seq, vm, state="stopped", upgrade=status))
+        [shown] = view_vms(outbox, outbox.scene.reader)
+        assert shown["upgrade"] == {**status, "status": expected, "without_state": without}
+        preview = switch(outbox, outbox.scene.admin, vm).json()["upgrade"]
+        assert preview == shown["upgrade"]
+
+
+def test_the_shared_fixture_holds_what_the_hub_serves(outbox: Outbox) -> None:
+    """E-58 (`contracts/fixtures/api/workgroup-get.response/valid/derived.json`, which the web client renders and the
+    agent tool prints as well): the switch status the fixture's device reported is served with exactly the fixture's
+    `status` and `without_state`."""
+    vm_row = json.loads(DERIVED.read_text())["devices"][0]["vms"][0]
+    reported = {key: value for key, value in vm_row["upgrade"].items() if key not in ("status", "without_state")}
+    vm = new_vm()
+    outbox.ok(outbox.vm(1, vm, state="stopped", upgrade=reported))
+    [shown] = view_vms(outbox, outbox.scene.reader)
+    assert shown["upgrade"] == vm_row["upgrade"]
+    assert shown_status(None) is None
 
 
 def test_a_member_with_administration_rights_asks_for_the_switch(

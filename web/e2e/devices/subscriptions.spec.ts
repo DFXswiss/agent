@@ -1,7 +1,7 @@
 // "My subscriptions" with readings (KOR-68, ADR-091, rule E-30) against the real hub and the device double: the device
 // logs the user's subscription in (relay, it stores the record) and reports its windows; the card on the home page
 // and the page show what is left in three levels – the total, a click the subscription with its one line, a click its
-// 5 hours and week with their resets –, "Fable" on and off and "least free first" – on the desktop
+// 5 hours and week with their resets –, "Fable" on and off and "Sorted by" – on the desktop
 // and on both phones (layout, touch targets and accessibility). The page shows every subscription once (06-web.md
 // section 12.3b): in its category ("DFX Workspace" by its use), with what the former table showed on its third level and
 // an (i) at every figure. The pictures of the card and the page – light and with a dark colour scheme requested – are
@@ -16,10 +16,14 @@
 // course, the bar of the hour of the reported tokens with its exact value under the mouse, on the keyboard and in the
 // data table, the hours without use, and the range of the course's switch.
 import { expect, test } from '../fixtures/test.ts';
+import { addAuthenticator } from '../helpers/authenticator.ts';
 import { answer, reportQuotas } from '../helpers/credentials.ts';
-import { mainSession, walk } from '../helpers/director.ts';
+import { mainSession, newDevice, walk } from '../helpers/director.ts';
 import { layoutProblems } from '../helpers/layout-checks.ts';
+import { joinWithCode } from '../helpers/members.ts';
 import { seedUsage } from '../helpers/monitoring.ts';
+import { openPage } from '../helpers/nav.ts';
+import { onboard } from '../helpers/onboard.ts';
 import { freshUser, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
 
@@ -327,7 +331,8 @@ test('"net free" over time stands at the top: a line per category and provider, 
     await history.getByTestId('monitoring.chart.table-toggle').click();
     await expect(rows).toHaveCount(steps);
     await expect(rows.first()).toContainText('%');
-    await expect(history.getByTestId('subscriptions.history.failed')).toHaveCount(0);
+    // the summary with the course of the range was read without a refusal
+    await expect(page.getByTestId('subscriptions.load-failed')).toHaveCount(0);
   }
   // the range switch: the week in half-hour steps
   await history.getByTestId('subscriptions.history.range.7d').click();
@@ -544,7 +549,12 @@ test('the readings show once, in their category on three levels, sorted, with an
     'href',
     '/subscriptions/access#settings-credentials',
   );
-  await page.getByTestId('subscriptions.sort').check();
+  // "Sorted by" (2026-12-04): alphabetical by default, then the hub's order "least free"
+  const sort = page.getByRole('combobox', { name: 'Sorted by' });
+  await expect(sort).toHaveValue('name');
+  await sort.selectOption('least-free');
+  await expect(sort).toHaveValue('least-free');
+  await expect(page.getByTestId('subscriptions.account')).toHaveCount(1);
   await page.screenshot({ path: info.outputPath('page.png'), fullPage: true });
   expect(await layoutProblems(page)).toEqual([]);
   // the (i) of the subscription: the product of its two windows with the numbers, the week per model not counted
@@ -628,4 +638,78 @@ test('the readings show once, in their category on three levels, sorted, with an
     await expect(used).toHaveAttribute('data-usable', 'yes');
     await expect(used.getByTestId('subscriptions.account.free')).toHaveText(free);
   }
+});
+
+test('a member sees the subscription another member released for the organization, with its owner, until it is withdrawn', async ({
+  page,
+  baseURL,
+  newContext,
+}) => {
+  // ADR-754: the owner releases a further subscription for the organization; a member of that organization sees it on
+  // "My subscriptions" under the organization, named by the owner's member name, without anything to change
+  test.setTimeout(180_000); // two users with passkeys, a login started and withdrawn
+  const origin = baseURL!;
+  await addAuthenticator(page);
+  const device = await newDevice();
+  const owner = await onboard(page, { origin, name: 'Owner Example' });
+  const api = await PageUser.open(page, owner.recoveryCode);
+  await page.goto('/subscriptions/manage');
+  await page.getByTestId('login.submit').click();
+  await page.getByTestId('submanage.add-several').click();
+  await page.getByTestId('subbatch.entry.0.name').fill('Team seat');
+  await page.getByTestId('subbatch.entry.1.remove').click(); // one subscription: the form starts with two rows
+  await page.getByTestId(`subbatch.orgs.${owner.org}`).check();
+  await page.getByTestId('subbatch.start').click();
+  await expect(page.getByTestId('subbatch.progress')).toBeVisible();
+  // the record and the mirror of its use are written before the login (ADR-100 section 1)
+  const login = await answer(device, [{ body: { step: 'progress', stage: 'browser_started' } }]);
+  const record = (login.body as { subscription_id: string }).subscription_id;
+  await expect
+    .poll(
+      async () => ((await api.request('GET', '/v1/me/subscriptions')) as { subscriptions: unknown[] }).subscriptions,
+    )
+    .toHaveLength(1);
+
+  await openPage(page, 'members');
+  await page.getByTestId('members.invite.open').click();
+  await page.getByTestId('members.invite.name').fill('Invited person');
+  await page.getByTestId('members.invite.submit').click();
+  const code = (await page.getByTestId('members.invite.code').textContent())!;
+  const memberPage = await (await newContext()).newPage();
+  await addAuthenticator(memberPage);
+  const joined = await onboard(memberPage, { origin, name: 'Member Example' });
+  await joinWithCode(await PageUser.open(memberPage, joined.recoveryCode), origin, code, 'Member Example');
+
+  await memberPage.goto('/subscriptions');
+  await memberPage.getByTestId('login.submit').click();
+  const workspace = memberPage.getByTestId('subscriptions.section');
+  await workspace.getByTestId('subscriptions.section.toggle').click();
+  const group = memberPage.getByTestId('subscriptions.shared.group');
+  await expect(group).toHaveAttribute('data-org', owner.org);
+  await expect(group.getByTestId('subscriptions.shared.group.title')).toContainText('Shared with the organization');
+  const shared = group.getByTestId('subscriptions.account');
+  await expect(shared).toHaveAttribute('data-key', record);
+  await expect(shared.getByTestId('subscriptions.account.shared')).toContainText('Subscription of Owner Example');
+  await expect(shared.getByTestId('subscriptions.account.shared')).toContainText(record);
+  // its own name stays sealed: the member never reads it
+  await expect(memberPage.getByTestId('subscriptions.page')).not.toContainText('Team seat');
+  await shared.getByTestId('subscriptions.account.toggle').click();
+  await expect(shared.getByTestId('subscriptions.account.fact.listed')).toHaveText('shared with you');
+  await expect(shared.getByTestId('subscriptions.account.manage')).toHaveCount(0);
+  await expect(shared.getByTestId('subscriptions.account.login')).toHaveCount(0);
+  expect(await layoutProblems(memberPage)).toEqual([]);
+
+  // the owner withdraws the release (measure only): the member no longer sees it
+  await page.goto('/subscriptions/manage');
+  await page.getByTestId('login.submit').click();
+  const card = page.getByTestId(`subcard.${record}`);
+  await card.getByTestId('subcard.use').click();
+  await card.getByTestId('subuse.measure').check();
+  await card.getByTestId('subuse.save').click();
+  await expect(card.getByTestId('subuse.saved')).toBeVisible();
+  await memberPage.goto('/subscriptions');
+  await memberPage.getByTestId('login.submit').click();
+  await expect(memberPage.getByTestId('subscriptions.page')).toBeVisible();
+  await expect(memberPage.getByTestId('subscriptions.shared')).toHaveCount(0);
+  await expect(memberPage.locator(`[data-key="${record}"]`)).toHaveCount(0);
 });

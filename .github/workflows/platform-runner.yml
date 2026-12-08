@@ -1,4 +1,4 @@
-# Platform test gate of every pull request to develop and of every push to it (docs/platform/spec/07-testing.md
+# Platform test gate of every pull request to develop, staging and main and of every push to them (docs/platform/spec/07-testing.md
 # section 8; ADR-552: the tests of this public repository run on GitHub-hosted runners, never in a work VM). The tests
 # of tests/platform run in shards on ubuntu, each with four xdist workers; the Linux-only guest tests run in the
 # reusable workflow platform-guest-linux.yml; `combine` merges their coverage and holds the 100 % gate of
@@ -6,6 +6,8 @@
 # ten minutes (shards, docs and guest at most 9, scope, plan and review 1 at most 3 or 4, combine 2). On a pull request
 # the tests wait for the job `review 1` (ADR-692): it passes only once the defect-free Review 1 comment of the head
 # exists, and platform-review-hold re-runs a held run then; `combine` fails while the run is held, it is never skipped.
+# No job waits for a build job: each shard builds the OPAQUE binding (native/opaque) itself from a cached wheel; the
+# docs job needs no binding (no top-level test of tests/platform imports it).
 #
 # `combine` is a required check of the pull-request lifecycle for the target branch develop (.github/pr-guard.json,
 # conditional_workflows): the guard marks no pull request into develop ready without it, so every pull request into
@@ -31,11 +33,13 @@
 # review gate.
 name: platform-runner
 
+# staging and main are the branches of the STG and production environments (ADR-758): their release pull requests and
+# every push to them run the same gate, so each environment's branch is tested as develop is.
 on:
   pull_request:
-    branches: [develop]
+    branches: [develop, staging, main]
   push:
-    branches: [develop]
+    branches: [develop, staging, main]
 
 # actions, pull-requests and issues: the job `review 1` reads whether the release workflow is active, the pull request
 # and its comments
@@ -223,6 +227,20 @@ jobs:
       - name: PostgreSQL binaries for the ephemeral test clusters
         run: find /usr/lib/postgresql -mindepth 2 -maxdepth 2 -name bin | sort -V | tail -1 >> "$GITHUB_PATH"
       - run: pip install -e ".[platform,platform-test,login]"
+      # The repository's own OPAQUE binding (native/opaque, 04-crypto.md section 1). Each shard builds it itself, so no
+      # job waits for another: the wheel is cached under the hash of native/opaque (sources, Cargo.lock, maturin pin);
+      # a hit installs it in seconds, a miss compiles it from the pinned Cargo.lock with the runner image's Rust
+      # toolchain (well under a minute) and saves it for the next runs.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .opaque-wheel
+          key: opaque-wheel-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/opaque/**') }}
+      - name: OPAQUE binding
+        run: |
+          if ! ls .opaque-wheel/agent_opaque-*.whl > /dev/null 2>&1; then
+            python -m pip wheel --no-deps --wheel-dir .opaque-wheel ./native/opaque
+          fi
+          pip install --no-index --no-deps .opaque-wheel/agent_opaque-*.whl
       # Headless Chromium for the mailbox-automation suites of the runner (RUN-13, Playwright for Python).
       - run: python -m playwright install --with-deps chromium
       - run: >-

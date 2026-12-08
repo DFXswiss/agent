@@ -10,6 +10,11 @@
       "online": true,
       "last_seen_at": "2026-12-01T21:22:00.000Z",
       "agent_version": "0.1.0",
+      "pause": {
+        "at": "2026-12-01T20:00:00.000Z",
+        "by": "01930003-0000-7000-8000-000000000002",
+        "reason": "Hardware maintenance until Friday"
+      },
       "capacity": {
         "vm_memory_budget_mib": 65536,
         "vm_memory_used_mib": 16384,

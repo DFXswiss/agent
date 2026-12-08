@@ -3,9 +3,11 @@
 The records are the runner's `runner.operation` rows - the same operations the hub has as rows, with the parameters
 and results the hub cannot read:
 
-- `session_commits(conn, session_id)`: the commits a session made (`github.commit` results) or pushed (`github.push`);
+- `session_commits(conn, session_id)`: the commits a session made (`github.commit` results), pushed (`github.push`) or
+  wrote by a rebase (`github.rebase` results: `new_sha` of a rebase that wrote commits, and each sha of `written`; a
+  result stored before `written` was recorded names only its new head);
   the head-changing types of `contracts/ops/classes.json`;
-- `committers(conn, wg_id, shas)`: the sessions of the workgroup that made or pushed any of `shas`;
+- `committers(conn, wg_id, shas)`: the sessions of the workgroup that made, pushed or rebased any of `shas`;
 - `verdicts(conn, wg_id, repo, number, task_id)`: the succeeded `review.verdict` operations for a pull request
   (repository compared case-insensitively), oldest first, of the workgroup or - with `task_id` - of one task.
 """
@@ -23,7 +25,14 @@ _COMMITS = (
     " AND state = 'succeeded' AND result ? 'commit_sha' AND {where}"
     " UNION SELECT session_id::text, params->>'commit_sha' FROM runner.operation WHERE type = 'github.push'"
     " AND state = 'succeeded' AND {where}"
+    " UNION SELECT session_id::text, result->>'new_sha' FROM runner.operation WHERE type = 'github.rebase'"
+    " AND state = 'succeeded' AND result ? 'new_sha' AND result->'commits' <> '0'::jsonb AND {where}"
+    " UNION SELECT session_id::text, written->>'sha' FROM runner.operation,"
+    " jsonb_array_elements(CASE WHEN jsonb_typeof(result->'written') = 'array' THEN result->'written'"
+    " ELSE '[]'::jsonb END) AS written WHERE type = 'github.rebase' AND state = 'succeeded' AND {where}"
 )
+_PARTS = 4
+"""The parts of `_COMMITS`: each takes the `{where}` value once."""
 
 
 @dataclass(frozen=True)
@@ -48,12 +57,12 @@ class Verdict:
 
 
 async def session_commits(conn: AsyncConnection[Any], session_id: str) -> set[str]:
-    cursor = await conn.execute(_COMMITS.format(where="session_id = %s"), (session_id, session_id))
+    cursor = await conn.execute(_COMMITS.format(where="session_id = %s"), (session_id,) * _PARTS)
     return {str(row[1]).lower() for row in await cursor.fetchall() if row[1] is not None}
 
 
 async def committers(conn: AsyncConnection[Any], wg_id: str, shas: set[str]) -> set[str]:
-    cursor = await conn.execute(_COMMITS.format(where="wg_id = %s"), (wg_id, wg_id))
+    cursor = await conn.execute(_COMMITS.format(where="wg_id = %s"), (wg_id,) * _PARTS)
     return {str(row[0]) for row in await cursor.fetchall() if row[1] is not None and str(row[1]).lower() in shas}
 
 

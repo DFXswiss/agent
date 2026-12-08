@@ -134,6 +134,7 @@ SPEC_OUTBOX_AUDIT = (
     " session.continued"  # ADR-070 addendum HOT-28 (contracts/changes/HOT-28.md)
     " ci.job"  # spec 16 section 18.1 (contracts/changes/CI-01.md)
     " session.pr_missing"  # the draft pull request before the code (contracts/changes/DRAFT-PR.md)
+    " cloudflare.pages"  # ADR-524 section 6 (contracts/changes/CFP-01.md)
 )
 # 03-api.md section 8.1: the session platform tools that read (request_operation writes).
 SPEC_MCP_TOOLS = (
@@ -228,6 +229,8 @@ KOR74_AUDIT = "mail.read"
 KOR75_AUDIT = "task.mode_on task.mode_off task.mode_driver"  # ADR-098 sections 3 and 4
 # ADR-110 section 6 (contracts/changes/DBG-01.md): a session queried the DFX debug endpoint.
 DBG01_AUDIT = "dfx.read"
+# ADR-524 section 6 (contracts/changes/CFP-01.md): a session deployed to Cloudflare Pages or rolled production back.
+CFP01_AUDIT = "cloudflare.pages"
 HOT28_AUDIT = "session.continued"
 """ADR-070 addendum HOT-28 (contracts/changes/HOT-28.md): the runner continued an interrupted turn itself."""
 HOT51_AUDIT = "session.recovered session.recovery_exhausted"
@@ -249,6 +252,9 @@ PWA_PUSH_AUDIT = "notification.push_subscribe notification.push_unsubscribe"
 DRAFT_PR_AUDIT = "session.pr_missing"
 ADR631_AUDIT = "task.moved ci.handover ci.handover_reported ci.handover_cancelled"
 """ADR-631 section 9 (contracts/changes/ADR-631.md): the hub moved a task off a device that was short of room."""
+DEVICE_PAUSE_AUDIT = "device.pause device.resume"
+"""ADR-075 addendum 11 (contracts/changes/DEVICE-PAUSE.md): a platform operator closed a device for new
+sessions or opened it again."""
 SPEC_TASK_STATES = "scheduling starting working idle failed closed"
 # 03-api.md section 4.6.2, ADR-075 section 7: reasons of a waiting task beyond the session failure reasons
 SPEC_WAITING_REASONS = (
