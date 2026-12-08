@@ -456,6 +456,31 @@ def test_link_sends_the_code_hash_to_the_orchestrators_device_and_follows_it(
     no_token_anywhere(hub, started)
 
 
+def test_a_link_goes_only_to_the_newest_main_sessions_device(tool: Tool, hub: HubFake, account: User) -> None:
+    """Defect D8 of Review 1: the double answers as the hub (`agent_hub.requests.store._telegram_slot`): a new
+    `telegram.link` ends the user's open one on any device, and a link to a device that is not the newest main
+    session's is `403 device_not_assigned`."""
+    _org, _wg, first = assign_device(tool, hub, account)
+    _org, _wg, second = assign_device(tool, hub, account)
+    assert connect(tool, "--confirm-notice")[0] == 0
+    hosted(hub, account, first)
+    earlier = tool.run("telegram", "link")[1]["request_id"]
+    # the orchestrator moved: the new link goes to the second device and ends the one still open on the first
+    hosted(hub, account, second)
+    later = tool.run("telegram", "link")[1]
+    assert later["device_id"] == second
+    assert relay_of(hub).requests[earlier]["state"] == "failed"
+    assert relay_of(hub).requests[later["request_id"]]["state"] == "pending"
+    # a tool that still sees the first device: the hub refuses the link there
+    hosted(hub, account, first)
+    fake.state(hub).raw_hosted[account.id] = {"orchestrator": fake.state(hub).hosted[account.id], "orchestrators": []}
+    hosted(hub, account, second)
+    code, refused = tool.run("telegram", "link")
+    assert code == 1
+    assert "device_not_assigned" in json.dumps(refused)
+    assert relay_of(hub).requests[later["request_id"]]["state"] == "pending"
+
+
 def test_a_link_that_expired_or_failed(tool: Tool, hub: HubFake, account: User) -> None:
     """`timeout` is the state `expired`; every other failure of the device is `device_request_failed` - also
     `code_invalid`, which no device answers a link with any more (wrong codes bar their sender, never the request)."""
