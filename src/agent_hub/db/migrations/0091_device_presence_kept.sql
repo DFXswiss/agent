@@ -19,6 +19,10 @@
 -- - the row of an ended connection is never deleted: the disconnect and expiry of the previous code skip it, so they
 --   neither delete its last contact time nor audit `device.disconnect` a second time. A row of a connection that has
 --   not ended is still deleted by that code while it serves.
+-- The reads of the previous code do not know the column: while it serves, it counts a row the new code ended as online
+-- until its last heartbeat is older than the online window (`AGENT_HUB_DEVICE_ONLINE_SECONDS`, 30 s) - for scheduling,
+-- the DFX issuer, its device lists, the end of an interruption and its connect's online signal. That is the window the
+-- previous code already had for a socket that dropped without a close; it ends with the rollout.
 
 ALTER TABLE hub.device_presence ADD COLUMN disconnected_at timestamptz NULL;
 
