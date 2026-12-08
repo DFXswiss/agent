@@ -169,7 +169,7 @@ the audit (224 MB), going down as the open tasks take new checkpoints; growth fr
 
 **Measured** on the production hub on 2026-12-08 (read-only; database 99 GB, 39 GB on 2026-12-04, 11 GB on
 2026-11-30): `hub.context_chunk` 78 GB, of which 77 GB TOAST, while its live chunks hold 43 GB (`sum(pg_column_size)`)
-and `hub.context_object` sums to 42 GB - 962 complete checkpoints (42.2 GB) and 21 450 complete logs (1.1 GB). TOAST
+and `hub.context_object` sums to 43.3 GB - 962 complete checkpoints (42.2 GB) and 21 450 complete logs (1.1 GB). TOAST
 statistics (`pg_stat_all_tables`, PostgreSQL's running estimates): about 13.1 million live and 1.7 million dead rows,
 32 autovacuum runs. `hub.event` 14 GB (6.6 GB TOAST, no dead
 rows), `hub.audit` 4.5 GB, `hub.outbox_receipt` 0.9 GB. The live checkpoints by task state: closed 28.1 GB (766
@@ -205,7 +205,7 @@ measured choices for that decision:
 
 | Closed tasks keep their checkpoints | Live checkpoints in steady state | Note |
 |---|---|---|
-| 2 days | about 22 GB (open 14.3 + closed 7.5 + logs 0.6) | the device that ran a task keeps its newest checkpoint in its cache (`agent_runner.contexts.checkpoint`, "Cache"), so a reopening there still restores; elsewhere `context_missing` |
+| 2 days | about 22 GB (open 14.3 + closed 7.4, i.e. 3.7 GB a day for 2 days + logs 0.6: 0.4 of open tasks measured, about 0.15 of tasks closed within 2 days, from 0.49 GB in 7 days) | the device that ran a task keeps its newest checkpoint in its cache (`agent_runner.contexts.checkpoint`, "Cache"), so a reopening there still restores; elsewhere `context_missing` |
 | 30 days (today) | about 125 GB (open 14.3 + closed 110 + logs) | reached about four weeks after HOT-37 |
 | for ever (E-66 without exception) | grows by about 3.7 GB a day, about 1.35 TB a year | nothing of a closed task is lost |
 
