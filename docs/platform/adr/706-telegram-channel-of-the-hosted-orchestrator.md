@@ -62,7 +62,7 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   `accounts` the linked Telegram accounts (at most 10, unique `user_id`), `notice_confirmed_at` when the user confirmed
   the end-to-end notice (§5). One record per user (not a kind with several records).
 - `PUT /v1/me/credentials/telegram_bot` carries `bot_id` in plaintext next to the sealed record (required for this
-  kind, refused for every other kind). The hub keeps it in `hub.telegram_bot_use` (hub migration `0095_telegram_bot`):
+  kind, refused for every other kind). The hub keeps it in `hub.telegram_bot_use` (hub migration `0096_telegram_bot`):
   a bot can serve one user only, so two users' data never meet in one bot. The hub cannot see whose token it holds,
   and a bot's numeric ID is no secret, so a `bot_id` alone claims nothing: the claim holds once the serving device's
   `getMe` with the user's token named that bot (the device reports `ok`, the row becomes `claimed`), and a report
@@ -260,7 +260,7 @@ status (§4). This ADR adds no limit of orchestrators made by hand and changes n
 ## Consequences
 
 - Hub: credential kind `telegram_bot` (one per user, `bot_id` mirror), `hub.telegram_bot_use`, device request kind
-  `telegram.link`, `PUT /v1/device/telegram/{owner}`, `GET /v1/me/telegram`; hub migration `0095_telegram_bot`.
+  `telegram.link`, `PUT /v1/device/telegram/{owner}`, `GET /v1/me/telegram`; hub migration `0096_telegram_bot`.
 - Contracts: the record body, the optional `channel` of the `prompt` body, the device request, the status routes.
 - Runner: the Telegram client (`getMe`, `getUpdates`, `sendMessage` only, closed error kinds) and the bridge (a
   reconcile step, the link, the inbound and the mirror; runner migration `0076_telegram`).
