@@ -797,8 +797,9 @@ describe('task list and home', () => {
     fireEvent.click(screen.getByTestId('tasks.more'));
     await waitFor(() => expect(screen.getAllByTestId('tasks.row')).toHaveLength(3));
     const last = screen.getAllByTestId('tasks.row')[2]!;
-    // a row without the hub's attention record shows no state word: the client never guesses one
-    expect(last.querySelector('[data-testid="tasks.row.state"]')).toBeNull();
+    // a row without the hub's attention record shows loading: the client never guesses a state
+    expect(last.querySelector('[data-testid="tasks.row.state"]')).toHaveTextContent('Loading…');
+    expect(last.querySelector('[data-testid="tasks.row.state"]')).toHaveAttribute('data-situation', '');
     expect(last.querySelector('[data-testid="tasks.row.owner"]')).toHaveTextContent('Member');
     expect(screen.queryByTestId('tasks.more')).toBeNull();
     act(() =>
