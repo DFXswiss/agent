@@ -167,6 +167,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "mailbox_use": ("entity", "one per released mailbox"),
         "personal_rules_use": ("entity", "one per personal rules record of a workgroup"),
         "pr_link": ("entity", "one per pull request of a task"),
+        "pr_link_watch": ("entity", "at most one per pull-request link (cascade)"),
+        "pr_link_notice": ("entity", "at most one per pull-request link (cascade)"),
         "pr_involvement": (
             "entity",
             "one per succeeded operation that touched a pull request, or per request of a person",

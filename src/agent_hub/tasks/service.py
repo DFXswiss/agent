@@ -400,7 +400,12 @@ def create_task(
             context, connection, user=user, wg_id=wg_id, requested=requested, now=now, captured=captured
         )
         stored = append_events(
-            connection, list(events), author or str(user), now=now, root_key=context.config.platform_root_key
+            connection,
+            list(events),
+            author or str(user),
+            now=now,
+            root_key=context.config.platform_root_key,
+            created_tasks={str(task_id): str(wg_id)},
         )
         if any(item.replayed for item in stored):
             if not all(item.replayed for item in stored):
@@ -507,15 +512,16 @@ def task_for_write(connection: Connection, user: UUID, task_id: UUID) -> TaskRow
 def _prompt_time(connection: Connection, context: HubContext, task_id: UUID) -> datetime:
     """Serialise the follow-up prompts of one task and give the receipt time (A-09).
 
-    A transaction-level advisory lock per task is taken before any other lock (only `add_prompt` takes it, so it
-    cannot invert the lock order of the tasks area), and the hub time is read only after it, always later than the
-    newest main session (by one tick of PostgreSQL's microsecond resolution at least, so the order of the sessions
-    never depends on their IDs). A prompt is thus never received before a main session that a concurrent follow-up
-    created first, and it belongs to the session it was routed to (`agent_hub.sessions.prompts`). The one main session
-    created outside this lock - by `prompts.carry_over` when the device ends a session (it holds the task lock, which
-    is taken after this one, so it cannot take this lock without inverting the order) - can be created after this
-    time was read; the prompt then belongs to the ended session and is carried over to that new one, so it is still
-    delivered once and in order (only a replay of the request answers the ended session's ID)."""
+    A transaction-level advisory lock per task is taken before any other lock (`add_prompt`, the withdrawal of a
+    prompt in `agent_hub.tasks.queue` and the conflict watch's report in `agent_hub.contexts.watch` take it, each
+    before any other lock, so it cannot invert the lock order of the tasks area), and the hub time is read only after
+    it, always later than the newest main session (by one tick of PostgreSQL's microsecond resolution at least, so the
+    order of the sessions never depends on their IDs). A prompt is thus never received before a main session that a
+    concurrent follow-up created first, and it belongs to the session it was routed to (`agent_hub.sessions.prompts`).
+    The one main session created outside this lock - by `prompts.carry_over` when the device ends a session (it holds
+    the task lock, which is taken after this one, so it cannot take this lock without inverting the order) - can be
+    created after this time was read; the prompt then belongs to the ended session and is carried over to that new
+    one, so it is still delivered once and in order (only a replay of the request answers the ended session's ID)."""
     connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (PROMPT_LOCK, str(task_id)))
     newest = cast(
         tuple[datetime | None],

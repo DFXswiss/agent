@@ -38,7 +38,8 @@ decides; `start(...)` creates the attempt after the failure is stored:
   (`agent_runner.contexts.restore`).
 - **Limit against loops** (count and spacing). The attempts in a row since the last session a person caused (a
   session whose first transition `requested` has no reason) are counted; the hub's other attempts in between
-  (capacity, model access, device failure) do not count but do not break the row either. Attempt `n` (1-based) waits
+  (capacity, model access, device failure, the conflict watch's start `platform_branch` of ADR-608) do not count but
+  do not break the row either. Attempt `n` (1-based) waits
   `BACKOFF_SECONDS[n - 1]` (`session.not_before`, honoured by `agent_hub.scheduler.reschedule`); the task meanwhile
   is `scheduling` with the reason `recovering`; a person who writes meanwhile ends the wait (`hurry`, the prompt goes
   to the attempt). After `MAX_ATTEMPTS` the hub gives up: audit
