@@ -195,20 +195,39 @@ in 3 h 40 min on 30 November (about 0.8 GB/h at the checkpoint sizes of that day
 "Context"); the measurement of 1 December (`tests/platform/hub/storage/test_measured_sizes.py`): `context_chunk`
 9.8 GB in 5200 chunks, `event` 6.4 GB, `outbox_receipt` 683 MB for 3.6 million rows of 7 days, `metric_sample` 484 MB
 for 1.15 million rows of 48 hours; quota readings every 15 minutes (`agent_hub/subscriptions/history.py`), device
-samples every 15 s ([08-monitoring.md](../spec/08-monitoring.md)). Expected growth per day of what is now kept:
+samples every 15 s ([08-monitoring.md](../spec/08-monitoring.md)). Expected growth per day of what is now kept
+(rows a day = cadence × count; bytes = rows × the row size):
 
-| Table | Per day | Basis |
-|---|---|---|
-| `outbox_receipt_removed` | about 0.5 million rows, about 100 MB | 3.6 million rows / 683 MB in 7 days |
-| `metric_sample_removed` | about 575 000 rows, about 240 MB | 1.15 million rows / 484 MB in 48 h |
-| `metric_rollup_removed` | about 10 MB, from day 90 on | estimate; rollups leave the live table after 90 days |
-| `context_object_removed`, `context_chunk_removed` | unknown; upper bound about 20 GB | 0.8 GB/h on 30 November; checkpoints are smaller since section 1, no figure in the repository - the main risk |
-| `row_history` | below 10 MB (about 3-6 MB for 20 owners and 10 devices) | estimate |
-| subscription samples | about 0.1-0.2 MB per subscription, from day 90 on | estimate; 96 readings a day |
+| Table (what writes) | Rows per day | Bytes per day | Basis |
+|---|---|---|---|
+| `outbox_receipt_removed` | about 514 000 | about 98 MB | 3.6 million rows / 683 MB in the 7 days the receipts were kept on 1 December (`test_measured_sizes.py`; section 3) |
+| `metric_sample_removed` | about 575 000 | about 242 MB | 1.15 million rows / 484 MB in the 48 h the samples were kept on 1 December (same; 420 B a row) |
+| `metric_rollup_removed`, from day 90 | about 28 800 | about 12 MB | 575 000 samples a day / 5 760 samples per entity a day (one per 15 s, `agent_runner/metrics/tasks.py:30`) = about 100 entities × 288 five-minute buckets; 420 B a row like a sample (a rollup has as many columns) |
+| `context_object_removed`, `context_chunk_removed` | – | unknown; at most about 19 GB | 0.8 GB/h × 24 h at the full checkpoints of 30 November (section "Context"); checkpoints are smaller since section 1, and the repository has no figure for them since - the main risk, measured before the rollout |
+| `row_history`: `usage_counter` (`context_used_tokens` and the other latest values) | at most 8 640 per session that makes requests all day | at most 2.9 MB per such session | one `usage` item per session at most every 10 s (`agent_runner/model/merge.py:53`, `WINDOW_S`), each an UPSERT that sets the latest values (`agent_hub/usage/outbox.py:82`, `UPSERT_COUNTER`); 0.33 KB a row |
+| `row_history`: `device.capacity` | at most 5 760 per device | at most 2.9 MB per device | a heartbeat every 15 s (`agent_hub/scheduler/jobs.py:6`, 03-api.md §6.2) writes the capacity only when it changed (`agent_hub/stream/presence.py:160-163`); 0.5 KB a row (the capacity object of about ten counters) |
+| `row_history`: `device_vm_queue` | at most 5 760 per device | at most about 115 MB per device whose full queue changes at every sample; 0 while it is empty or unchanged | one device sample every 15 s (`agent_runner/metrics/tasks.py:30`) replaces the queue, a row only when `counts` or `entries` changed; up to 100 entries of about 0.2 KB (kind, task, size, since, reason), about 20 KB a row before TOAST compression |
+| `row_history`: session placement | 1 per placement, plus 1 per wait, retry or move | about 0.4 KB per placement | the watched placement columns of `session` (`agent_hub.storage.history.SESSION_PLACEMENT`) |
+| `row_history`: quota readings | at most 96 per window of a primary record (`five_hour`, `seven_day`, `weekly:<model>`), per further subscription and per platform device | about 34 KB per window, 58 KB per further subscription, 96 × (0.2 + 0.3 per token file) KB per platform device | a reading every 900 s (`agent_runner/quota/subscription.py:79`, `agent_runner/quota/operator.py:29`), a row only when a watched value changed; 0.35 KB (one window), 0.6 KB (the windows of a subscription) |
+| `row_history`: `subscription_sample`, `operator_sample`, from day 90 | 96 per subscription or token file (at most 288) | about 86 KB per subscription or file (at most 0.26 MB) | one sample per reading (900 s) in a 300 s bucket (`agent_hub/subscriptions/history.py:18-20`, `:65`), leaving the live table after 90 days; 0.9 KB a row (reading, state, `fable_state`) |
+| `row_history`: every other table | one per change a person or device makes (sign-in, record, link, setting, mute) | small against the rows above | one row per change |
 
-**Rollout precondition.** Before deploying, the operator measures the daily sum of the sizes in
-`session.context_saved` of the audit and the free disk of the hub, and sizes the data disk for the expected growth
-([runbooks/hub-storage.md](../runbooks/hub-storage.md)).
+Row sizes of `row_history` follow from its column list (`02-data-model.md` §2.10): about 210 B in the table (tuple
+header 24 B, `id` 16, `sel_id` 16, `changed_at` 8, `xact` 8, the short texts, `row_key` as jsonb about 50-60 B) and
+about 120 B in its three indexes, plus the jsonb of the changed values (about 45 B for one number, more for objects).
+The repository names no count of working sessions, devices, owners or subscriptions of the production hub: the
+operator multiplies the figures per unit by the counts of the deployment. Together without the checkpoints: about
+352 MB a day (receipts, samples, from day 90 rollups) plus per working session up to 2.9 MB, per device up to
+2.9 MB (and up to 115 MB with a busy start queue), per further subscription about 0.06 MB and per primary record
+about 0.03 MB per window (0.1 MB with three windows), from day 90 another 0.09 MB per subscription.
+
+**Rollout.** Before deploying, the operator measures the daily sum of the sizes in `session.context_saved` of the
+audit, the counts the table needs (working sessions, devices, subscriptions) and the free disk of the hub, and sizes the
+data disk for the expected growth ([runbooks/hub-storage.md](../runbooks/hub-storage.md) §6). During the rollout the
+export of the previous hub code refuses to run against the new schema (its rules do not know the new tables) until the
+new code runs - as with every new table; take the export before the migration or after the new code is up. A restore
+from several export files keeps only the newest version of a row in its merge (`agent_hub.backup.restore.merged_sql`);
+the older versions travel inside the export as `row_history`.
 
 ## Consequences
 - Since E-66 (section 7) nothing of the consequences below frees disk except the phases `terminal` and `browser`;

@@ -99,26 +99,32 @@ AGENT_HUB_OWNER_DATABASE=… agent-hub storage-reclaim --plain          # withou
 
 ## 6. Growth under E-66 and sizing the disk
 
-Nothing the hub received is deleted any more, so the database grows. Figures from this repository (ADR-111 and
-`tests/platform/hub/storage/test_measured_sizes.py`; quota readings every 15 minutes,
-`agent_hub/subscriptions/history.py`; device samples every 15 s, `08-monitoring.md`):
-
-| Table | Expected growth per day | Basis |
-|---|---|---|
-| `outbox_receipt_removed` | about 0.5 million rows, about 100 MB | 3.6 million rows / 683 MB in 7 days (1 December) |
-| `metric_sample_removed` | about 575 000 rows, about 240 MB | 1.15 million rows / 484 MB in 48 h (1 December) |
-| `metric_rollup_removed` | about 10 MB from day 90 on | estimate |
-| `context_object_removed`, `context_chunk_removed` | unknown, upper bound about 20 GB | 0.8 GB/h on 30 November at the full checkpoint sizes of that day; checkpoints are smaller since ADR-111 §1, no figure in the repository - the main risk |
-| `row_history` | below 10 MB (about 3-6 MB for 20 owners and 10 devices) | estimate |
-| subscription samples | about 0.1-0.2 MB per subscription from day 90 on | estimate |
+Nothing the hub received is deleted any more, so the database grows. The expected growth per table, each figure with
+its basis (cadence in the code with file and line, the measurement of 1 December, the row size from the column list),
+is the table of [ADR-111](../adr/111-bounded-hub-storage.md) §7. In short: about 352 MB a day for receipts, raw
+samples and (from day 90) rollups; the checkpoint archives at most about 19 GB a day (0.8 GB/h on 30 November,
+smaller since, no figure since - the main risk); in `row_history` up to 2.9 MB a day per session that makes requests
+all day (`usage_counter`, one item per 10 s), up to 2.9 MB per device (capacity, a heartbeat per 15 s) and up to
+115 MB per device whose full VM start queue changes at every 15 s sample, about 0.06-0.1 MB per subscription for the
+quota readings and from day 90 about 0.09 MB per subscription for the samples. The repository names no count of
+sessions, devices or subscriptions: measure them.
 
 Before deploying E-66:
 
 1. Measure the daily sum of the checkpoint sizes from the audit, as the owner or writer role:
    `SELECT date_trunc('day', at) AS day, sum((detail->>'size')::bigint) AS bytes FROM hub.audit WHERE action =
    'session.context_saved' AND at > now() - interval '14 days' GROUP BY 1 ORDER BY 1;`
-2. Measure the free space of the hub's data disk (`df -h` of the PostgreSQL data directory) and the database size
+2. Measure the counts the table multiplies: sessions with requests in the last day
+   (`SELECT count(*) FROM hub.usage_counter WHERE updated_at > now() - interval '1 day';`), active devices
+   (`SELECT count(*) FROM hub.device WHERE state = 'active';`) and Claude subscription records
+   (`SELECT count(*) FROM hub.credential WHERE kind = 'claude_subscription';`).
+3. Measure the free space of the hub's data disk (`df -h` of the PostgreSQL data directory) and the database size
    (`SELECT pg_database_size(current_database());`).
-3. Size the data disk for at least the measured daily checkpoint bytes plus about 0.4 GB a day for the other archives,
+4. Size the data disk for the measured daily checkpoint bytes plus the other rows of the table for the measured counts,
    over the time until the next resize, with margin. The data disk was 95 % full on 30 November (ADR-111): do not deploy
    E-66 onto a disk without that room.
+5. Export before the migration (or after the new code runs): during the rollout the export of the previous hub code
+   refuses to run against the new schema, whose new tables its rules do not know - as with every new table.
+
+A restore from several export files keeps only the newest version of each row in its merge; the older versions are in
+the export as `row_history` rows and are restored with it.
