@@ -838,9 +838,7 @@ has "Tasks", its introduction and "Capture task" (the form is collapsed initiall
 offers List, Table and Board; `?view=<id>` names an applied saved view, never a presentation mode. The first white card
 has title search, organization where applicable, workgroup, "Only my tasks" and reset. The closed
 "More filters and figures" card contains the counters, situation, task state and order plus status, urgency, person,
-topic, GitHub organization and repository. The counters are shortcuts for the "Open tasks" (the hub's situations,
-field `overview`), status and urgency filters, whose selects are also in this card (in the table, status and urgency sit
-in their column headers instead).
+topic, GitHub organization and repository.
 
 **List.** From `md` it is one table-like white card with a gray 1 px border, shared header and row separators: Title,
 Workgroup, Status, Owner and Last activity. The title cell keeps every secondary fact of §5.1; Status is the mark
