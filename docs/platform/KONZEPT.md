@@ -818,6 +818,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   `agent-platform subscriptions list`). Geändert 2026-12-07 („If I can use it, it must be shown to me“): ein mit einer
   Organisation geteiltes Abo nennt den Mitgliedern dieser Organisation seinen Besitzer, nach Organisation gruppiert;
   der Pool des Betreibers bleibt ohne Besitzer – [ADR-754](adr/754-the-owner-of-an-organizations-shared-subscription.md).
+  **Geschärft durch [E-67](#e-67)** (2026-12-08): Die Zahl „netto frei“ je Abo ist auch die Zahl, nach der der Hub
+  das Abo einer Session wählt ([ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md)).
 
 <a id="e-31"></a>
 
@@ -840,6 +842,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Abo, das eine Anmeldung braucht ([ADR-642](adr/642-every-view-in-one-place.md) §3, §6).
   **Geschärft durch [E-62](#e-62)** (2026-12-03): Anmeldung, Messung und Erneuerung laufen beim zentralen
   Ausführungsdienst der Plattform, nie auf einem Runner-Gerät ([ADR-538](adr/538-a-runner-is-only-hardware.md)).
+  **Geschärft durch [E-67](#e-67)** (2026-12-08): Welches der freigegebenen Abos eine Session nutzt, wählt der Hub,
+  nicht das Gerät ([ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md)).
 
 <a id="e-32"></a>
 
@@ -1293,6 +1297,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   nie auf einem Runner-Gerät; „auf jedem Gerät verfügbar“ heisst, dass jede Sitzung auf jedem Gerät nutzen kann, was
   sie braucht, nicht, dass jedes Gerät die Zugangsdaten hält
   ([ADR-538](adr/538-a-runner-is-only-hardware.md)).
+  **Geschärft durch [E-67](#e-67)** (2026-12-08): Zentral liegt auch die Entscheidung, welches Abo und welchen
+  Modellzugang eine Session nutzt; kein Gerät trifft sie für sich
+  ([ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md)).
 
 <a id="e-51"></a>
 
@@ -1882,7 +1889,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   blind ([§5](#k-5)). Ersetzt die Teile älterer Entscheide, die Anmeldung, Erneuerung, Messung und Zugangsdaten auf
   das Gerät legen ([ADR-538](adr/538-a-runner-is-only-hardware.md), Abschnitt „Superseded“).
 - **Umsetzung:** offen – [ADR-538](adr/538-a-runner-is-only-hardware.md); was heute noch widerspricht, steht unter
-  [Offene Abweichungen](#d-offen).
+  [Offene Abweichungen](#d-offen). **Geschärft durch [E-67](#e-67)** (2026-12-08): Ein Runner-Gerät entscheidet auch
+  nicht, auf welchem Abo oder Modellzugang eine Session läuft; das entscheidet der Hub
+  ([ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md)).
 
 <a id="e-63"></a>
 
@@ -1972,6 +1981,34 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** teils – die letzte Kontaktzeit eines Geräts bleibt erhalten (`device_presence.disconnected_at`,
   Migration `0095_device_presence_kept`); die übrigen Stellen, an denen der Hub löscht, stehen unter
   [Offene Abweichungen](#d-offen).
+
+<a id="e-67"></a>
+
+### E-67 – Der Hub wählt das Abo einer Session, nicht das Gerät: das Abo mit dem meisten freien Kontingent
+
+- **Datum:** 2026-12-08
+- **Regel:** Der Hub, nicht das Gerät, wählt für jede Session, auf welchem Abo – und allgemein auf welchem
+  Modellzugang – sie läuft, und er entscheidet alles, was daraus folgt: den Wechsel, wenn ein Abo aufgebraucht,
+  gesperrt, entzogen oder nicht mehr freigegeben ist, das Warten und die Pausen, die Folgen der Kontingent-Messungen
+  und die Gründe, die Menschen sehen. Unter den Abos, die eine Session nutzen darf, gewinnt das mit dem meisten freien
+  Kontingent: die Zahl „netto frei“ der Seite „Meine Abos“. Ein Runner-Gerät führt die Entscheidung nur aus; es
+  enthält keine Auswahl, keine Rangfolge, keine Schätzung und keine Ausweichreihenfolge. Jede Entscheidung ist zentral
+  protokolliert und an der Session sichtbar.
+- **Wortlaut:** „es kann nicht sein, dass ein Gerät selber entscheidet, welches Abo es benutzt. Das ist alles
+  Hub-Arbeit, nicht Gerätearbeit. Die ganze Logik gehört in den Hub, sicher nicht auf das lokale Gerät. […] Die
+  einzelnen Geräte sind eigentlich nur Runner, die sollten überhaupt keine Logik beinhalten, außer das zu tun, was der
+  Hub ihnen vorgibt.“
+- **Bezug:** Anlass war die Frage des Auftraggebers, ob eine neue Session immer das Abo mit dem meisten freien
+  Kontingent nimmt. Sie tat es nicht: Jedes Gerät wählte für sich das Abo mit der geringsten geschätzten Last und
+  zählte dabei nur die Sessions des eigenen Dienstes (`Pool.choose` in `src/agent_runner/model/operator.py`). Schärft
+  [E-62](#e-62) (ein Runner ist nur Hardware, [ADR-538](adr/538-a-runner-is-only-hardware.md)) und [E-50](#e-50)
+  (alles zentral): Nicht nur die Zugangsdaten, auch die Entscheidung über ihre Verwendung liegt zentral. Schärft
+  [E-31](#e-31) (Abos zentral) und [E-30](#e-30) (die Kontingente der Abos): Die Zahl, die Menschen auf „Meine Abos“
+  sehen, ist die Zahl, nach der gewählt wird. Folgt [E-58](#e-58) (Berechnungen gehören in den Hub). Die Reihenfolge
+  zwischen den Arten von Zugängen (eigenes Abo, eigener API-Schlüssel, Abos der Organisation, DFX-Zugang) und die
+  Regeln der Zustimmung bleiben; der Hub bleibt blind ([§5](#k-5)) und entscheidet nur auf Metadaten.
+- **Umsetzung:** in Arbeit – [ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md); was heute noch
+  widerspricht, steht unter [Offene Abweichungen](#d-offen).
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
@@ -2152,4 +2189,5 @@ Stand 2026-12-04. Was hier steht, widerspricht dem gebauten Stand noch und wird 
 | [E-62](#e-62) Ein Runner ist nur Hardware | Der Runner-Dienst auf jedem Plattform-Gerät hält den Plattform-Schlüssel und die `CK` aller Personen, öffnet jede Zugangsdaten-Aufzeichnung, gibt Modell-Zugangsdaten im Klartext an das Gateway der VM, meldet Claude-Abos an (Setup-Token über Claude Code auf dem Gerät, Postfach-Automation mit Chromium), erneuert und misst sie, führt jede GitHub-, Postfach- und `dfx.debug`-Operation mit Zugangsdaten aus und liest Dateien des Betreibers (`OPERATOR_SUBSCRIPTION_DIR`, `OPERATOR_GITHUB_TOKEN_FILE`, `OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE`); auf einem Mac-Controller ruft er mit dem Konnektor `MAC_MDM_COMMAND` die Programmierschnittstelle des MDM mit dem Zugang des Betreibers auf; der CI-Controller `agent-ci` eines Pool-Geräts hält den privaten Schlüssel der GitHub App „agent CI“ und ruft GitHub damit auf; er hält die Schlüssel der Organisationen und öffnet damit Prompts und Sitzungsdaten, die er nur weiterleiten soll; auch ohne diese Schlüssel liest er in seinem Prozess, was seine Sitzungen durch ihn schicken: die Antworten der Lese-Werkzeuge der Plattform, Parameter und Ergebnisse der Operationen, die er auf seinen VMs ausführt (`workvm.*`, `test.run`, `browser.*` mit dem dort getippten Text, auch Passwörtern, und den Aufzeichnungen `browser.action` und `browser.state`, dem Live-Bild des Browsers und dem Bildschirm von `vnc.open` der Art `session`, `subagent.*`), den Text der Aufgaben-Operationen sowie von `review.verdict` und `security.report`, die Protokolle der Testläufe und Work-VM-Jobs, den gespiegelten Workspace und, auf einem dedizierten Mac, Befehle, Ausgabe und Workspace von `mac.*` und dessen Bildschirm | [ADR-538](adr/538-a-runner-is-only-hardware.md), Pakete P1–P7 (P7 erst mit seinen letzten Schritten, §4a und §7); dedizierte Macs: eigener Schritt nach P7, den der Auftraggeber bestellt (§4a) |
 | [E-62](#e-62) Geräte einer Organisation | Ausnahme bis zum Entscheid: Geräte einer Organisation (eigene Hardware eines Kunden, auch der eigene Mac von [ADR-074](adr/074-own-device-without-terminal.md)) behalten auch nach P6 die `cred`-Schlüssel, die sie mit der Zustimmung von [ADR-060](adr/060-direct-admission-of-existing-accounts.md) bekommen, die Zugangsdaten-Funktionen, die sie heute ausführen, und die Programme dafür ([ADR-538](adr/538-a-runner-is-only-hardware.md) §6) | Entscheid D-538-1 des Auftraggebers ([ADR-538](adr/538-a-runner-is-only-hardware.md) §9), dann Paket |
 | [E-66](#e-66) Der Hub löscht nicht | Der Hub löscht an diesen Stellen Daten, die er bekommen hat, oder ersetzt sie durch neuere (Stand 2026-12-07): Fristen und Aufräumjobs – Kontext-Checkpoints und Protokollobjekte (`storage.context_retention`, `contexts/store.py`, `agent-hub storage-cleanup`), abgebrochene Uploads (`contexts.expire`, `attachments/store.py`), Outbox-Quittungen (`outbox.prune_receipts`), Rohmesswerte und Rollups (`monitoring/rollup.py`), Abo- und Token-Verläufe (`subscriptions.prune_history`), Zeremonien (`auth.ceremony_purge`), Anfrage-Nonces (`http/nonces.py`), Browser-Beobachtung und Live-Bild (`stream/browser.py`), UI-Zähler (`telemetry/store.py`), offene Kopplungen von Agenten (`agents/store.py`), nicht abgeschlossene Registrierungen mit allem Gespeicherten (`auth.orphan_registrations`), gelesene Zugangsdaten-Hinweise (`credentials.prune_notices`); das Entfernen gespeicherter `session.terminal`- und vorbereitet `browser.action`-Ereignisse ([ADR-111](adr/111-bounded-hub-storage.md), [E-46](#e-46)); Tabellen der Art `latest` in `src/agent_hub/storage/bounds.py`, deren Zeile die neuere ersetzt (Quota- und Abo-Lesungen, VM-Startwarteschlange, `device.capacity`, `device.features`, `device_presence`: ein Verbinden ersetzt `hub_instance`, `connected_at` und `inbox_drained` der vorigen Verbindung) oder die beim Zustellen, Buchen oder Lesen gehen (`session_ping`, `charge_pending`, `dfx_key_cost`, `quota_snapshot`, `quota_unreadable`, `subscription_need`); Zeilen, die eine Person oder ein Gerät entfernt (Passkeys, Bundles, Agenten, Zugangsdaten und ihre Nutzung, GitHub-Vorgaben, Profile, Push-Abos, Aufgaben-Links, Pull-Request-Links, Support-Freigaben, Moderatoren, Beitrittsanfragen, DFX-Aussteller, Platzierung, Duplikat-Slots); Projektionen, die aus den signierten Logs neu aufgebaut werden (`orgs/projection.py`, `platform/projections.py`, `whiteboards/projection.py`); der Restore, der Zeilen durch die exportierten ersetzt (`backup/restore.py`); und der Export, der die Tabellen von `EXCLUDED` in `backup/tables.py` nicht mitnimmt (darunter `device_presence` mit der letzten Kontaktzeit, so dass ein Restore sie verliert); dazu (zweite Durchsicht, Stand 2026-12-08): Überschreiben ohne Verlauf – mehrere Lesungen im selben 5-Minuten-Fenster (`subscriptions/history.py`), `device.name_hint`, die VM-Zeile (`outbox/handlers_vm.py`), die Platzierung einer Session (`sessions/lifecycle.py`), Einstellungen und Definitionen per `ON CONFLICT … DO UPDATE`; Zurücksetzen auf NULL – `device.offline_since`, Herkunft einer Kopplung (`agent.source`, `source_net`), Inhalt gelöschter Community-Nachrichten und Stummschaltungen (`community/store.py`), voriger Besitzer eines Pull-Request-Links und sein Hinweisstand (`contexts/store.py`, `contexts/watch.py`), Grund und Treiberzustand eines Arbeitsmodus (`modes/store.py`), ein erledigter VM-Wechselwunsch (`vmswitch/service.py`), versiegeltes Schlüsselmaterial (Einladungspakete, DFX-Schlüssel, Agenten-Bundles, Schlüssel-Wraps, Identitäts-Bundles); Kaskaden über `ON DELETE CASCADE` (das Löschen eines Zugangs nimmt auch `subscription_usage` und den Abo-Verlauf mit; Kaskaden von `pr_link`, `principal`, `device` und `task`); einmalige Datenänderungen in Migrationen (0022, 0054, 0065, 0076, 0089, 0092); eingehende Daten, die der Hub gar nicht speichert (abgewiesene `session.terminal`-Ereignisse, Zwischenbilder des Live-Browsers im Speicher) | Entscheid des Auftraggebers je Stelle, dann Paket |
+| [E-67](#e-67) Der Hub wählt das Abo einer Session | Der Runner-Dienst jedes Geräts wählt selbst: die Art des Zugangs und ihre Reihenfolge (`model/access.py`, `model/selection.py`, `model/policy.py`, `model/hosted.py`), unter den Abos der Organisation das mit der geringsten geschätzten Last nach den eigenen Messungen und den Sessions des eigenen Dienstes (`Pool.choose` in `model/operator.py`), die Marken für aufgebrauchte, gesperrte und zurückgestellte Abos (`model/limits.py`, `model/exhaustion.py`, `runner.access_limit`) und Wechsel, Pausen und Warten laufender Sessions (`model/fallback.py`, `model/gateways.py`, `model/revocation.py`); er öffnet jedes gelistete Abo, nicht nur ein angewiesenes; der Hub kennt die Wahl nicht und zeigt ihren Grund nicht; die Modellauswahl des Hubs bildet die Regeln des Runners nach (`agent_hub/models/choice.py`). Spezifikation, Verträge und die älteren ADRs beschreiben bis zum jeweiligen Schritt diesen gebauten Stand | Umsetzung: in Arbeit, [ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md), Schritte 1–6 (§14) |
 | Ideen 27–47, §16 | Stand je Idee in [spec/01-requirements.md](spec/01-requirements.md) Block R-16 | dort genannt |

@@ -1,6 +1,8 @@
 # ADR-641: Choose the cloud model of every task freely, from one list of the platform
 
-Status: Accepted (2026-12-04)
+Status: Accepted (2026-12-04); amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md)
+(2026-12-08, rule E-67): sections 2 and 6 - the hub resolves the access of a required model and checks the week of its
+family; the runner carries the hub's order out
 
 - [KONZEPT](../KONZEPT.md): [E-65](../KONZEPT.md#e-65), [E-56](../KONZEPT.md#e-56), [E-50](../KONZEPT.md#e-50), [E-30](../KONZEPT.md#e-30)
 - Deviates from DESIGN.md: no
@@ -46,7 +48,10 @@ Decision for [E-65](../KONZEPT.md#e-65). (Numbered after its pull request, `adr/
    whose catalog allows the model, in the order of the person's access preference; no access that serves it fails the
    session `model_access_unavailable` (it is never run on another model), a used-up one makes it wait as before
    (ADR-081 section 3). A subagent that names a `model_id` of its own keeps it (HOT-31); one that names none runs on the
-   task's model (its entry of the device state carries it; until it is listed, the parent's entry).
+   task's model (its entry of the device state carries it; until it is listed, the parent's entry). (Amended by
+   [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) sections 1, 2 and 5, 2026-12-08: the hub resolves
+   the access by these rules and names it in the access order of the session's entry; a child gets its order with
+   the answer of its registration, so the parent's entry no longer stands in.)
 3. **From the next turn.** A main session whose task's model differs from the model it runs on gets the new model at
    its next turn: the runner suspends it while it is idle (the guest action `suspend` of the idle rule, at once instead
    of after `SESSION_IDLE_SECONDS`) and resumes it with the next prompt (`claude --resume` with the new `--model`: the
@@ -105,7 +110,10 @@ Decision for [E-65](../KONZEPT.md#e-65). (Numbered after its pull request, `adr/
    (`quotas.subscription_state(..., family=...)`, generalizing the Fable switch of ADR-091 section 3a). Billing already
    counts per model (`usage_model_counter`, ADR-477) at the catalog's list prices, which now exist for every model. The
    urgency rule of task 01a2421b (pull request #639: pause by urgency when the remaining quota falls low) applies per
-   the figure of the task's model, the state of this rule.
+   the figure of the task's model, the state of this rule. (Amended by
+   [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) sections 3 and 6, 2026-12-08: the week of the
+   required model is checked in the hub alone, with `quotas.subscription_state(..., family=...)`; the runner's copy of
+   the rule goes.)
 7. **The clients.** Web: a model picker in the form "New task" and on the task page (tab "Details"), both from the list
    of section 4; the default entry is "Default (settings)". Agent tool: `--model` on `task create`, `task start` and
    `window new`, `task model --task <task> --model <model|default>` changes it (the option form of the other `task`
